@@ -1,0 +1,105 @@
+"use strict";
+// Home and Monitor
+
+S.metrics={};
+async function fetchMetrics(ids){await Promise.all(ids.map(async id=>{try{S.metrics[id]=await api("/api/metrics",undefined,undefined,id)}catch(e){}}))}
+function sensorsOf(m,kind){return (m&&m.sensors||[]).filter(s=>s.kind===kind)}
+function cpuTemp(m){const t=sensorsOf(m,"temp");const p=t.find(s=>/package|tctl|tdie|cpu/i.test(s.name)&&/cpu|intel|amd|ryzen|core|soc/i.test(s.hw+" "+s.name))||t.find(s=>/cpu|core|soc|k10temp|coretemp/i.test(s.hw+" "+s.name));return p?p.value:null}
+function fanMain(m){const f=sensorsOf(m,"fan").filter(s=>s.value>0);return f.length?f[0].value:(sensorsOf(m,"fan")[0]||{}).value}
+function memPct(m){return m&&m.memTotal?100*m.memUsed/m.memTotal:0}
+const hidden=k=>!!(S.prefs.hidden||{})[k];
+
+const HOME_TILES=[["cpu","CPU"],["mem","Memory"],["temp","CPU temp"],["fan","Fan rpm"],["disk","Fullest disk"],["net","Network"],["gpu","GPU"]];
+function tileVal(k,m){if(!m)return"–";switch(k){case"cpu":return pct(m.cpu);case"mem":return pct(memPct(m));case"temp":{const t=cpuTemp(m);return t==null?"–":temp(t)}
+ case"fan":{const f=fanMain(m);return f==null?"–":Math.round(f)}case"disk":{const d=(m.disks||[]).map(d=>d.total?100*(d.total-d.free)/d.total:0);return d.length?pct(Math.max(...d)):"–"}
+ case"net":return fmtRate(m.rx+m.tx);case"gpu":{const g=(m.sensors||[]).find(s=>s.kind==="load"&&/gpu/i.test(s.hw)&&/core|3d/i.test(s.name));return g?pct(g.value):"–"}}return"–"}
+
+// Home is tiles the user picks per device (same choice as the Android app: it is saved with the account).
+const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"]];
+const DEFAULT_TILES=["cpu","temp","cpuGraph","mem","power","wake","web"];
+const isNas=n=>n&&n.os==="synology";
+const canRemote=n=>n&&!isNas(n)&&(hasCap(n,"remote")||n.os==="windows");
+function devIcon(n){return n.os==="synology"?"nas":n.os==="raspberrypi"?"pi":n.os==="android"?"phone":"pc"}
+function tileKinds(n){return TILE_KINDS.filter(t=>t[0]==="power"?hasCap(n,"power"):t[0]==="remote"?canRemote(n):t[0]==="web"?!!n.webUi:t[0]==="gpu"?n.os==="windows":true)}
+function homeTiles(){if(Array.isArray(S.prefs.homeTiles))return S.prefs.homeTiles;
+ return S.site.nodes.flatMap(n=>tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>n.id+":"+t[0])).concat((S.site.wakeDevices||[]).map(d=>"wake:"+d.id))}
+const wakeLabel=w=>({ready:"Wakes from sleep and off","sleep-only":"Wakes from sleep only","not-ready":"Wake-on-LAN off"}[w]||"Wake untested");
+S.hist=S.hist||{};
+function pushHist(id,m){const h=S.hist[id]||(S.hist[id]=[]);h.push({cpu:m.cpu,mem:memPct(m),net:(m.rx||0)+(m.tx||0),temp:cpuTemp(m)||0});if(h.length>60)h.shift()}
+const POWER_ACTS=[["sleep","Sleep","power.sleep","moon"],["hibernate","Hibernate","power.sleep","snow"],["restart","Restart","power.restart","restart",1],["shutdown","Shut down","power.restart","power",1],["lock","Lock","power.lock","lock"],["displayoff","Display off","power.lock","screenoff"]];
+function powerActs(n){return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0])))}
+
+function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);if(!def)return"";const span=def[2]===2?" span2":"";
+ const lbl=`<span class="lbl">${esc(def[1].replace(/ graph$/,""))}</span>`;
+ switch(k){
+  case"wake":return n.online?`<div class="htile">${lbl}<b class="good" style="font-size:16px">${svg("bolt",16)} Online</b></div>`
+   :`<button class="htile act" data-act="wake" data-arg="${n.id}" ${can("power.wake",n.id)?"":"disabled"}><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`;
+  case"power":return `<div class="htile span2"><div class="row between nowrap"><span class="lbl">Power</span><button class="btn sm ghost icon" data-act="power" data-arg="${n.id}" title="More power options (delay, when transfers finish)">${svg("more",16)}</button></div>
+   <div class="prow">${powerActs(n).map(a=>`<button class="btn icon${a[4]?" warnb":""}" data-act="pwr" data-arg="${n.id}" data-a="${a[0]}" title="${a[1]}" aria-label="${a[1]}">${svg(a[3],18)}</button>`).join("")}</div></div>`;
+  case"remote":return `<button class="htile act" data-act="rdp" data-arg="${n.id}">${lbl}<b style="font-size:16px">${svg("pc",16)} Connect</b></button>`;
+  case"web":return `<a class="htile act" href="${esc(n.webUi)}" target="_blank" rel="noopener"><span class="lbl">${isNas(n)?"DSM":"Web interface"}</span><b style="font-size:16px">${svg("link",16)} Open</b></a>`;
+  case"cpuGraph":case"memGraph":case"netGraph":case"tempGraph":{const h=S.hist[n.id]||[];const f={cpuGraph:"cpu",memGraph:"mem",netGraph:"net",tempGraph:"temp"}[k];
+   const vals=k==="cpuGraph"&&m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x[f]);
+   return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="${k}"><div class="row between nowrap" style="width:100%">${lbl}<span class="num small">${tileVal(f==="temp"?"temp":f==="net"?"net":f,m)}</span></div>${sparkSVG(vals,k==="netGraph"?0:100,"hspark")}</button>`}
+  default:{const v=tileVal(k,m);const hot=k==="temp"&&cpuTemp(m)>85||k==="cpu"&&m&&m.cpu>90;
+   return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="${k}">${lbl}<b class="${hot?"crit":""}">${v}${k==="fan"&&v!=="–"?' <span class="xs muted">rpm</span>':""}</b></button>`}}}
+
+VIEWS.home=V=>{
+ const draw=()=>{
+  const ns=S.site.nodes,on=ns.filter(n=>n.online).length,en=homeTiles();
+  const unp=(S.site.unpaired||[]);
+  const groups=ns.map(n=>{const ks=en.filter(x=>x.startsWith(n.id+":")).map(x=>x.slice(n.id.length+1)).filter(k=>tileKinds(n).some(t=>t[0]===k)).filter(k=>n.online||k==="wake");
+   return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.relay?`<span class="muted" title="Relay holder: reaches the other devices for you">${svg("hub",14)}</span>`:""}<span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}" title="${esc(nodeState(n))}"></span>${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${n.id}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${n.id}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
+    <span class="grow"></span>${n.online&&n.webUi?`<a class="btn sm ghost icon" href="${esc(n.webUi)}" target="_blank" rel="noopener" title="Open ${isNas(n)?"DSM":"its web interface"}">${svg("link",16)}</a>`:""}<button class="btn sm ghost icon" data-act="devInfo" data-arg="${n.id}" title="About this device">${svg("info",16)}</button></div>
+    ${ks.length?`<div class="hgrid">${ks.map(k=>homeTile(n,k)).join("")}</div>`:""}</section>`}).join("");
+  const wake=(S.site.wakeDevices||[]).filter(d=>en.includes("wake:"+d.id));
+  V.innerHTML=head("Home",`${ns.length} device${ns.length===1?"":"s"} · ${on} online`,`<button class="btn icon" data-act="homeLayout" title="Edit layout" aria-label="Edit layout">${svg("edit",18)}</button>${can("devices.pair")?`<button class="btn icon" data-act="go" data-arg="admin/devices" title="Pair a device" aria-label="Pair a device">${svg("plus",18)}</button>`:""}`)+
+   unp.map(u=>`<div class="banner"><div class="grow"><b>${esc(u.name)}</b> at ${esc(u.ip)} runs Action Tunnel but is not in this site.</div>${can("devices.pair")?`<button class="btn pri sm" data-act="adopt" data-arg="${esc(u.id)}" data-name="${esc(u.name)}">Add to site</button>`:""}</div>`).join("")+
+   `<div class="hcols">${groups}${wake.length?`<section class="hdev"><div class="dhead"><span class="lbl">OTHER DEVICES</span></div><div class="hgrid">${wake.map(d=>`<button class="htile act" data-act="wake" data-arg="${d.id}"><span class="lbl">${esc(d.name)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`).join("")}</div></section>`:""}</div>`+
+   `<div class="cols" id="homeExtra">${S.homeExtra||""}</div>`;
+  if(!S.homeExtraAt||Date.now()-S.homeExtraAt>60000)drawHomeExtra()};
+ draw();
+ every(5000,async()=>{const ids=S.site.nodes.filter(n=>n.online&&can("metrics.view",n.id)).map(n=>n.id);await fetchMetrics(ids);ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});if(S.view==="home"&&!$("dialog[open]").open)draw()});
+ S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
+
+ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
+ if(act[4]&&!await confirmDo(`${act[1]} <b>${esc(n.name)}</b>?`,act[1],true))return;
+ await api("/api/power","POST",{action:act[0]},a);toast(act[1]+": sent to "+n.name)};
+ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
+ await dialog({title:n.name,cancel:"Close",body:`${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':"Asleep · seen "+ago(n.lastSeen)}</dd>
+  <dt>Address</dt><dd>${esc((n.nets[0]||{}).ip||"–")}</dd>${m?`<dt>Up for</dt><dd>${dur(m.uptime)}</dd>`:""}<dt>System</dt><dd>${esc(n.os)} · ${esc(n.version)}</dd><dt>Wake-on-LAN</dt><dd>${wakeLabel(n.wake)}</dd>
+  ${n.relay?"<dt>Role</dt><dd>Relay holder</dd>":n.kind==="agent"?"<dt>Role</dt><dd>Always-on agent</dd>":""}${n.webUi?`<dt>Web interface</dt><dd><a href="${esc(n.webUi)}" target="_blank" rel="noopener">${esc(n.webUi)}</a></dd>`:""}</dl>
+  ${can("devices.config",a)?`<p class="xs muted">Description and web address: Settings › General on that device.</p>`:""}`})};
+ACT.tileInfo=async(a,b)=>{const n=nodeById(a),m=S.metrics[a],k=b.dataset.k,h=S.hist[a]||[];if(!m)return;let body="";
+ if(/^cpu/.test(k))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist&&m.cpuHist.length?m.cpuHist:h.map(x=>x.cpu),100,"chart")}<p class="small muted">${esc(m.cpuName||"")} · ${m.threads||""} threads</p><div class="cores">${(m.cores||[]).map(c=>`<div class="bar" title="${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
+ else if(/^mem/.test(k))body=`<div class="big">${bytes(m.memUsed)} <span class="muted small">of ${bytes(m.memTotal)}</span></div>${sparkSVG(h.map(x=>x.mem),100,"chart")}`;
+ else if(/^temp/.test(k)){const g={};sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).forEach(s=>{(g[tempGroup(s)]=g[tempGroup(s)]||[]).push(s)});
+  body=sparkSVG(h.map(x=>x.temp),100,"chart")+Object.entries(g).map(([gn,l])=>`<h4 class="lbl">${gn}</h4><dl class="kv">${l.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</dd>`).join("")}</dl>`).join("")}
+ else if(k==="fan")body=`<dl class="kv">${sensorsOf(m,"fan").map(s=>`<dt>${esc(fanName(a,s.name))}</dt><dd>${Math.round(s.value)} rpm</dd>`).join("")}</dl>`;
+ else if(k==="disk")body=(m.disks||[]).map(d=>`<div class="li"><span>${esc(d.name)} ${esc(d.label||"")}</span><span class="small">${bytes(d.total-d.free)} of ${bytes(d.total)}</span></div><div class="bar"><i style="width:${d.total?100*(d.total-d.free)/d.total:0}%"></i></div>`).join("");
+ else if(/^net/.test(k))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>${sparkSVG(h.map(x=>x.net),0,"chart")}<dl class="kv">${(m.adapters||[]).filter(x=>x.up).map(x=>`<dt>${esc(x.name)}</dt><dd>↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}</dd>`).join("")}</dl>`;
+ else if(k==="gpu")body=`<dl class="kv">${(m.sensors||[]).filter(s=>/gpu|nvidia|radeon/i.test(s.hw)).map(s=>`<dt>${esc(s.name)}</dt><dd>${s.kind==="temp"?temp(s.value):s.kind==="load"?pct(s.value):Math.round(s.value)}</dd>`).join("")}</dl>`;
+ await dialog({title:(TILE_KINDS.find(t=>t[0]===k)||[k,k])[1].replace(/ graph$/,"")+" · "+n.name,cancel:"Close",body:`<div class="col">${body}</div>`})};
+function tempGroup(s){const t=(s.hw+" "+s.name).toLowerCase();return /gpu|nvidia|radeon|geforce/.test(t)?"GPU":/nvme|ssd|hdd|disk|drive|sata|wdc|samsung|crucial|seagate|toshiba/.test(t)?"Disks":/cpu|core|package|tctl|tdie|k10temp|coretemp|ryzen|intel|soc/.test(t)?"CPU":/board|chipset|pch|vrm|system|motherboard|acpi|nct|it8/.test(t)?"Motherboard":"Other"}
+function fanName(node,orig){return ((S.prefs.fanNames||{})[node]||{})[orig]||orig}
+
+// The cards below the devices are cached and refreshed once a minute, so the 5-second
+// redraw of the device cards never blanks them (they used to blink).
+async function drawHomeExtra(){if(S.homeExtraBusy)return;S.homeExtraBusy=1;S.homeExtraAt=Date.now();
+ const self=S.site.nodes.find(n=>n.self);let html="";
+ try{const j=await api("/api/jobs");const act=j.jobs.filter(x=>!x.finished).slice(0,4);
+  if(act.length)html+=`<section class="card"><div class="row between"><h3>Active transfers</h3><a href="#/transfers" class="small">All transfers</a></div>${act.map(jobRow).join("")}</section>`}catch(e){}
+ if(self&&hasCap(self,"wolcheck")&&can("metrics.view",self.id)){try{const w=await api("/api/wol/readiness");html+=wolCard(w,self.id)}catch(e){}}
+ S.homeExtra=html;S.homeExtraBusy=0;const el=$("#homeExtra");if(S.view==="home")el.innerHTML=html}
+function wolCard(w,node){const st={done:["good","check"],on:["good","check"],blocks:["warn","warn"],manual:["muted","eye"],warn:["warn","warn"]};
+ return `<section class="card"><div class="row between"><h3>Wake-on-LAN readiness · ${esc(nodeName(node))}</h3><span class="pill ${w.summary==="ready"?"good":w.summary==="not-ready"?"crit":"warn"}">${esc({ready:"Ready","sleep-only":"Ready from sleep",["not-ready"]:"Not ready"}[w.summary]||"Unknown")}</span></div>
+ <div>${(w.checks||[]).map(c=>`<div class="check"><span class="ico ${st[c.state]?st[c.state][0]:""}">${svg(st[c.state]?st[c.state][1]:"eye",16)}</span><div class="grow"><b>${esc(c.name)}</b><p class="small muted">${esc(c.text)}</p></div>${c.fix&&can("devices.config",node)?`<button class="btn sm" data-act="wolfix" data-arg="${c.fix}" data-node="${node}">Fix</button>`:""}</div>`).join("")}</div>
+ <p class="small">${esc(w.why||"")}</p></section>`}
+ACT.wolfix=async(a,b)=>{const nd=b.dataset.node;if(!await confirmDo(a==="faststartup"?"Turn off Windows Fast Startup so the PC can be woken from shutdown? Startup after a full shutdown takes a few seconds longer.":"Turn on wake-on-magic-packet for the wired adapters?","Fix"))return;
+ await api("/api/wol/fix","POST",{fix:a},nd);toast("Done");S.homeExtraAt=0;route()};
+ACT.adopt=async(a,b)=>{await dialog({title:"Add "+b.dataset.name+" to the site",body:`<p class="small">Enter the 8-digit setup code shown in the Action Tunnel window on ${esc(b.dataset.name)}. The site's accounts and settings are copied to it, sealed with that code.</p>`,
+ fields:[{key:"code",label:"Setup code",required:true}],ok:"Add",onOk:async v=>{const r=await api("/api/nodes/adopt","POST",{address:a,code:v.code});toast(r.name+" joined the site");setTimeout(async()=>{await refreshSite();route()},2500)}})};
+ACT.homeLayout=async()=>{const en=homeTiles();
+ const body=S.site.nodes.map(n=>`<h4 class="lbl">${esc(n.name)}</h4><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk"><input type="checkbox" data-tile="${n.id}:${t[0]}" ${en.includes(n.id+":"+t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div>`).join("")+
+  ((S.site.wakeDevices||[]).length?`<h4 class="lbl">Other devices</h4><div class="chkgrid">${S.site.wakeDevices.map(d=>`<label class="chk"><input type="checkbox" data-tile="wake:${d.id}" ${en.includes("wake:"+d.id)?"checked":""}><span>Wake ${esc(d.name)}</span></label>`).join("")}</div>`:"");
+ await dialog({title:"Home layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device.</p>${body}`,ok:"Save",onOk:async(v,d)=>{S.prefs.homeTiles=[...d.querySelectorAll("[data-tile]")].filter(x=>x.checked).map(x=>x.dataset.tile);await savePrefs();route()}})};

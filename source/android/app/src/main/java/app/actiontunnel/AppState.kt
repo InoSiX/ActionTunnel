@@ -1,0 +1,227 @@
+package app.actiontunnel
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+
+enum class Screen { Sites, Pair, Login, Request, Main }
+
+object AppState {
+    lateinit var ctx: Context
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    var screen by mutableStateOf(Screen.Sites)
+    var conn: SiteConn? by mutableStateOf(null)
+    var me by mutableStateOf(JSONObject())
+    var site by mutableStateOf(JSONObject())
+    var node by mutableStateOf("")
+    var path by mutableStateOf("")
+    var message by mutableStateOf("")
+    var notesUnseen by mutableStateOf(0)
+    var prefs by mutableStateOf(JSONObject())
+    var tab by mutableStateOf("home")
+    var sub by mutableStateOf("")
+    var biometric: (suspend (String) -> Boolean)? = null
+    /** where the user came from, so Back returns there */
+    val history = androidx.compose.runtime.mutableStateListOf<Pair<String, String>>()
+
+    fun go(t: String, s: String = "") {
+        if (t == tab && s == sub) return
+        history.add(tab to sub)
+        if (history.size > 30) history.removeAt(0)
+        tab = t; sub = s
+    }
+
+    fun back(): Boolean {
+        val last = history.removeLastOrNull() ?: return false
+        tab = last.first; sub = last.second
+        return true
+    }
+
+    fun init(c: Context) {
+        ctx = c.applicationContext
+        Store.init(ctx)
+        Theme.load()
+        val s = Store.site()
+        screen = when {
+            s == null -> Screen.Sites
+            s.token.isEmpty() -> Screen.Login
+            else -> Screen.Main
+        }
+        if (s != null) {
+            conn = SiteConn(s)
+            if (s.token.isNotEmpty()) scope.launch { refresh() }
+        }
+    }
+
+    fun toast(m: String) { message = m }
+
+    fun selectSite(s: SiteEntry) {
+        Store.current = s.id
+        conn = SiteConn(s)
+        me = JSONObject(); site = JSONObject(); node = ""
+        screen = if (s.token.isEmpty()) Screen.Login else Screen.Main
+        if (s.token.isNotEmpty()) scope.launch { refresh() }
+    }
+
+    suspend fun api(method: String, p: String, body: JSONObject? = null, node: String? = null): JSONObject {
+        val c = conn ?: throw ApiError(0, "No site")
+        try {
+            return c.call(method, p, body, node)
+        } catch (e: ApiError) {
+            if (e.code == 401 && !p.startsWith("/api/login")) {
+                c.site.token = ""; Store.upsert(c.site)
+                screen = Screen.Login
+            }
+            throw e
+        }
+    }
+
+    suspend fun nodeApi(method: String, p: String, body: JSONObject? = null) = api(method, p, body, node)
+
+    suspend fun login(user: String, pass: String, totp: String): JSONObject {
+        val c = conn ?: throw ApiError(0, "No site")
+        // sessions belong to the device that issued them: sign in through the always-on
+        // agent (relay holder) when it answers, so the session survives PCs going to sleep
+        c.connect(preferRelay = true)
+        val r = c.call("POST", "/api/login", jobj("user" to user, "password" to pass, "totp" to totp, "kind" to "app"), null,
+            mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}"))
+        c.site.token = r.s("token"); c.site.user = user; c.site.keySeed = r.s("keySeed")
+        Store.upsert(c.site)
+        refresh()
+        screen = Screen.Main
+        return r
+    }
+
+    /** Signs out at once on the phone, even when no device answers; the session is ended on the device in the background. */
+    suspend fun logout() {
+        val c = conn
+        val token = c?.site?.token ?: ""
+        c?.site?.let { it.token = ""; it.keySeed = ""; Store.upsert(it) }
+        me = JSONObject(); site = JSONObject(); node = ""
+        screen = Screen.Login
+        if (c != null && token.isNotEmpty()) scope.launch(Dispatchers.IO) { c.endSession(token) }
+    }
+
+    /** Loads the user, the site and every device's addresses, and stores them for offline use (e.g. waking while all PCs sleep). */
+    suspend fun refresh() {
+        try {
+            val m = api("GET", "/api/me")
+            val s = api("GET", "/api/site")
+            me = m; site = s
+            path = conn?.path ?: ""
+            prefs = (m.optJSONObject("layout") ?: JSONObject())
+            m.optJSONObject("theme")?.let { Theme.fromServer(it) }
+            if (node.isEmpty() || nodes().none { it.s("id") == node }) node = m.s("node")
+            // The chosen device stopped answering (asleep, or seen but unreachable): show one
+            // that answers instead of leaving every screen waiting for it.
+            val cur = nodeObj(node)
+            if (cur != null && !cur.b("online")) {
+                val alt = nodes().find { it.s("id") == conn?.nodeId && it.b("online") } ?: nodes().find { it.b("online") }
+                if (alt != null && alt.s("id") != node) {
+                    toast(if (notAnswering(cur)) "${cur.s("name")} is not answering. Showing ${alt.s("name")}." else "${cur.s("name")} is offline. Showing ${alt.s("name")}.")
+                    node = alt.s("id")
+                }
+            }
+            conn?.site?.let { st ->
+                val dir = s.a("nodes").objs().map { n ->
+                    val nets = n.a("nets").objs()
+                    val port = n.i("port", 47110)
+                    val pub = mutableListOf<String>()
+                    if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$port"
+                    if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$port"
+                    val macs = n.a("wakeMacs").objs().map { it.s("mac") to it.s("broadcast") }
+                    NodeEntry(n.s("id"), n.s("name"), n.s("kind"), nets.map { "${it.s("ip")}:$port" }, pub, n.s("fp"),
+                        macs.firstOrNull()?.first ?: nets.firstOrNull()?.s("mac") ?: "", macs.firstOrNull()?.second ?: nets.firstOrNull()?.s("broadcast") ?: "",
+                        n.b("relay"), macs)
+                }
+                st.nodes = dir
+                st.name = s.s("site", st.name)
+                Store.upsert(st)
+            }
+        } catch (e: ApiError) {
+            if (e.code != 401) toast(e.message ?: "Cannot reach the site")
+        }
+    }
+
+    fun nodes(): List<JSONObject> = site.a("nodes").objs()
+    fun nodeObj(id: String = node): JSONObject? = nodes().find { it.s("id") == id }
+    fun nodeName(id: String) = nodeObj(id)?.s("name") ?: Store.site()?.nodes?.find { it.id == id }?.name ?: id
+
+    fun can(perm: String, n: String = node): Boolean {
+        if (me.b("master")) return true
+        val l = me.o("perms").optJSONArray(perm) ?: return false
+        val s = l.strs()
+        return "*" in s || n in s
+    }
+
+    fun canAny(perm: String) = me.b("master") || me.o("perms").has(perm)
+
+    fun hidden(k: String) = prefs.o("hidden").b(k)
+
+    fun savePrefs() = scope.launch { try { api("POST", "/api/me/prefs", jobj("layout" to prefs)) } catch (_: Exception) {} }
+
+    fun onWifi(): Boolean {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    /** Wake: the phone sends the magic packet itself when on the LAN, and asks the site to send it from every awake device too. */
+    suspend fun wake(id: String): String {
+        val senders = mutableListOf<String>()
+        val entry = Store.site()?.nodes?.find { it.id == id }
+        val wd = site.a("wakeDevices").objs().find { it.s("id") == id }
+        // every remembered adapter: a PC last seen on Wi-Fi still has its wired card
+        val targets = (entry?.macs ?: emptyList()).ifEmpty { listOf((entry?.mac ?: wd?.s("mac") ?: "") to (entry?.broadcast ?: wd?.s("broadcast") ?: "")) }
+            .filter { it.first.isNotEmpty() }
+        if (onWifi() && targets.map { sendMagic(it.first, it.second) }.any { it }) senders += "this phone"
+        try {
+            val r = api("POST", "/api/wake", jobj("id" to id))
+            senders += r.a("senders").strs()
+        } catch (e: Exception) {
+            if (senders.isEmpty()) throw e
+        }
+        return senders.joinToString(", ")
+    }
+
+    suspend fun sendMagic(mac: String, bcast: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val hw = mac.split(":", "-").map { it.toInt(16).toByte() }
+            if (hw.size != 6) return@withContext false
+            val pkt = ByteArray(6) { 0xFF.toByte() } + (1..16).flatMap { hw }.toByteArray()
+            val wifi = ctx.getSystemService(WifiManager::class.java)
+            val lock = wifi.createMulticastLock("at-wake").apply { acquire() }
+            DatagramSocket().use { s ->
+                s.broadcast = true
+                val targets = mutableSetOf("255.255.255.255")
+                if (bcast.isNotEmpty()) targets += bcast
+                repeat(3) { for (t in targets) for (port in listOf(9, 7)) s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(t), port)) }
+            }
+            lock.release()
+            true
+        } catch (_: Exception) { false }
+    }
+
+    /** Destructive actions ask for fingerprint, face or the screen lock first. */
+    suspend fun confirmBiometric(what: String): Boolean {
+        if (!Store.bool("biometric", true)) return true
+        return biometric?.invoke(what) ?: true
+    }
+
+    fun jsonArr(l: List<String>) = JSONArray(l)
+}

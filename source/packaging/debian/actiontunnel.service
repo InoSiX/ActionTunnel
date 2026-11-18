@@ -1,0 +1,12 @@
+[Unit]
+Description=Action Tunnel agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/actiontunnel -agent -data /var/lib/actiontunnel
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

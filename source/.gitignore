@@ -1,0 +1,10 @@
+keystore.properties
+*.jks
+release-key/
+build/
+.gradle/
+local.properties
+bin/
+obj/
+node/actiontunnel
+.kotlin/

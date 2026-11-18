@@ -1,0 +1,880 @@
+package main
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// ---------- access checks and routing ----------
+
+func scopeCovers(sc []string, l Loc) bool {
+	if len(sc) == 0 {
+		return true
+	}
+	s := l.String()
+	for _, x := range sc {
+		if p, ok := strings.CutPrefix(x, "fs:"); ok && (s == p || strings.HasPrefix(s, strings.TrimSuffix(p, "/")+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) fsAuth(c *Ctx, l Loc, write bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !scopeCovers(c.Scope, l) {
+		return errors.New("this transfer is not allowed to touch that location")
+	}
+	if l.Kind == "n" {
+		perm := "files.read"
+		if write {
+			perm = "files.write"
+		}
+		if !c.U.can(perm, l.ID) && !(write && len(c.Scope) > 0 && c.U.can("files.transfer", l.ID)) {
+			return errors.New("your account may not " + map[bool]string{true: "change", false: "browse"}[write] + " files on that device")
+		}
+		if l.Folder != "" && !c.U.folderOK(l.ID, l.Folder) {
+			return errors.New("your account may not open that folder")
+		}
+		return nil
+	}
+	if !canSome(c.U, "nas.use") || !c.U.storageOK(l.ID, write) {
+		return errors.New("your account may not " + map[bool]string{true: "write to", false: "use"}[write] + " that storage connection")
+	}
+	return nil
+}
+
+// fsRoute forwards the request when the location lives elsewhere; returns true if handled.
+func (a *App) fsRoute(w http.ResponseWriter, r *http.Request, c *Ctx, l Loc) bool {
+	a.mu.Lock()
+	self := a.node.NodeID
+	target := ""
+	if l.Kind == "n" && l.ID != self {
+		target = l.ID
+	} else if l.Kind == "s" {
+		if s := decode[StorageRec](a.recGet("storage", l.ID)); s != nil && s.Via != "" && s.Via != self && a.isOnline(s.Via) {
+			target = s.Via
+		}
+	}
+	a.mu.Unlock()
+	if target == "" {
+		return false
+	}
+	if c.Proxied {
+		fail(w, 400, "that location is not on this device")
+		return true
+	}
+	a.proxy(w, r, c, target)
+	return true
+}
+
+func (a *App) locFromReq(w http.ResponseWriter, r *http.Request) (Loc, bool) {
+	l, err := parseLoc(r.URL.Query().Get("loc"))
+	if err != nil {
+		fail(w, 400, err.Error())
+		return l, false
+	}
+	return l, true
+}
+
+// ---------- roots ----------
+
+func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	nodes := []map[string]any{}
+	for _, rr := range a.recList("node") {
+		n := decode[NodeRec](rr)
+		if n == nil || !c.U.can("files.read", rr.ID) {
+			continue
+		}
+		fs := []string{}
+		for _, f := range n.Folders {
+			if c.U.folderOK(rr.ID, f) {
+				fs = append(fs, f)
+			}
+		}
+		idx := int64(0)
+		if ix := a.indexes[rr.ID]; ix != nil {
+			idx = ix.At
+		}
+		nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "indexAt": idx, "wake": n.Wake})
+	}
+	stores := []map[string]any{}
+	if c.U.can("nas.use", a.node.NodeID) {
+		for _, rr := range a.recList("storage") {
+			if s := decode[StorageRec](rr); s != nil && c.U.storageOK(rr.ID, false) {
+				stores = append(stores, map[string]any{"id": rr.ID, "name": s.Name, "type": s.Type, "host": s.Host, "rw": c.U.storageOK(rr.ID, true)})
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{"nodes": nodes, "storage": stores, "self": a.node.NodeID})
+}
+
+// ---------- list ----------
+
+func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	l, ok := a.locFromReq(w, r)
+	if !ok {
+		return
+	}
+	if err := a.fsAuth(c, l, false); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	// a sleeping node: answer from the saved index
+	if l.Kind == "n" && !c.Proxied {
+		a.mu.Lock()
+		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
+		ix := a.indexes[l.ID]
+		a.mu.Unlock()
+		if off {
+			if ix == nil {
+				fail(w, 409, "that device is asleep and no saved index exists yet; wake it to browse")
+				return
+			}
+			ents := ix.list(l.Folder, l.Path)
+			writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path, "cached": true, "indexAt": ix.At})
+			return
+		}
+	}
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	if r.URL.Query().Get("stat") == "1" {
+		e, err := st.Stat(l.Path)
+		if err != nil {
+			fail(w, 404, "not found")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"entry": e})
+		return
+	}
+	ents, err := st.List(l.Path)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	sortEntries(ents)
+	writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path})
+}
+
+func sortEntries(e []Entry) {
+	sort.Slice(e, func(i, j int) bool {
+		if e[i].Dir != e[j].Dir {
+			return e[i].Dir
+		}
+		return strings.ToLower(e[i].Name) < strings.ToLower(e[j].Name)
+	})
+}
+
+// ---------- read (download, resumable) ----------
+
+func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	l, ok := a.locFromReq(w, r)
+	if !ok {
+		return
+	}
+	if err := a.fsAuth(c, l, false); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	if len(c.Scope) == 0 {
+		a.mu.Lock()
+		dl := c.U.can("files.download", a.node.NodeID) || c.U.can("files.download", l.ID)
+		a.mu.Unlock()
+		if !dl && r.URL.Query().Get("preview") != "1" {
+			fail(w, 403, "your account may not download files")
+			return
+		}
+	}
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	name := l.Base()
+	if ls, ok := st.(*localStore); ok {
+		p, err := ls.abs(l.Path)
+		if err != nil {
+			fail(w, 404, err.Error())
+			return
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			fail(w, 404, "cannot open the file")
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || fi.IsDir() {
+			fail(w, 400, "not a file")
+			return
+		}
+		setDownloadHeaders(w, r, name)
+		if off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64); off > 0 {
+			f.Seek(off, io.SeekStart)
+			w.Header().Set("Content-Length", strconv.FormatInt(fi.Size()-off, 10))
+			io.Copy(w, f)
+			return
+		}
+		http.ServeContent(w, r, "", fi.ModTime(), f)
+		return
+	}
+	e, err := st.Stat(l.Path)
+	if err != nil || e.Dir {
+		fail(w, 404, "not a file")
+		return
+	}
+	off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64)
+	if rg := r.Header.Get("Range"); strings.HasPrefix(rg, "bytes=") && strings.HasSuffix(rg, "-") {
+		off, _ = strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"), 10, 64)
+	}
+	if off > e.Size {
+		off = 0
+	}
+	rd, err := st.Open(l.Path, off)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	defer rd.Close()
+	setDownloadHeaders(w, r, name)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Content-Length", strconv.FormatInt(e.Size-off, 10))
+	if off > 0 && r.Header.Get("Range") != "" {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, e.Size-1, e.Size))
+		w.WriteHeader(206)
+	}
+	io.CopyBuffer(w, rd, make([]byte, 512<<10))
+}
+
+func setDownloadHeaders(w http.ResponseWriter, r *http.Request, name string) {
+	ct := mime.TypeByExtension(path.Ext(name))
+	if ct == "" || r.URL.Query().Get("preview") != "1" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	disp := "attachment"
+	if r.URL.Query().Get("preview") == "1" {
+		disp = "inline"
+	}
+	w.Header().Set("Content-Disposition", disp+"; filename*=UTF-8''"+urlEscape(name))
+}
+
+func urlEscape(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// ---------- write (upload, resumable) ----------
+
+func (a *App) hFsWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	l, ok := a.locFromReq(w, r)
+	if !ok {
+		return
+	}
+	if err := a.fsAuth(c, l, true); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	if l.Path == "" {
+		fail(w, 400, "no file name")
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64)
+	if off > 0 {
+		if e, err := st.Stat(l.Path); err != nil || e.Size != off {
+			cur := int64(0)
+			if err == nil {
+				cur = e.Size
+			}
+			writeJSON(w, 409, map[string]any{"error": "the partial file has a different size", "size": cur})
+			return
+		}
+	}
+	wr, err := st.Create(l.Path, off)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	n, err := io.CopyBuffer(wr, r.Body, make([]byte, 512<<10))
+	if cerr := wr.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	indexDirty.Store(true)
+	if len(c.Scope) == 0 {
+		a.auditLog(c, "file.upload", l.String(), true)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "written": n, "size": off + n})
+}
+
+// ---------- operations ----------
+
+func (a *App) hFsOp(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var in struct{ Op, Loc, To, Name string }
+	if json.Unmarshal(body, &in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	l, err := parseLoc(in.Loc)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if err := a.fsAuth(c, l, true); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	r.ContentLength = int64(len(body))
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	switch in.Op {
+	case "mkdir":
+		p := l.Path
+		if in.Name != "" {
+			p = cleanRel(p + "/" + path.Base("/"+in.Name))
+		}
+		err = st.Mkdir(p)
+	case "delete":
+		if l.Path == "" {
+			err = errors.New("the top folder cannot be deleted")
+		} else {
+			err = st.Remove(l.Path)
+		}
+	case "rename":
+		to := in.Name
+		if to == "" {
+			if tl, e := parseLoc(in.To); e == nil && tl.Root() == l.Root() {
+				to = tl.Path
+			}
+		} else {
+			to = cleanRel(path.Dir("/"+l.Path) + "/" + path.Base("/"+to))
+		}
+		if to == "" {
+			err = errors.New("missing new name")
+		} else {
+			err = st.Rename(l.Path, to)
+		}
+	default:
+		err = errors.New("unknown operation")
+	}
+	indexDirty.Store(true)
+	if len(c.Scope) == 0 {
+		a.auditLog(c, "file."+in.Op, l.String()+" "+in.Name, err == nil)
+	}
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}
+
+func (a *App) hFsSearch(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	l, ok := a.locFromReq(w, r)
+	if !ok {
+		return
+	}
+	if err := a.fsAuth(c, l, false); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if q == "" {
+		fail(w, 400, "enter something to search for")
+		return
+	}
+	if l.Kind == "n" {
+		a.mu.Lock()
+		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
+		ix := a.indexes[l.ID]
+		a.mu.Unlock()
+		if off && ix != nil {
+			writeJSON(w, 200, map[string]any{"results": ix.search(l.Folder, l.Path, q), "cached": true})
+			return
+		}
+	}
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	type hit struct {
+		Path string `json:"path"`
+		Entry
+	}
+	out := []hit{}
+	end := time.Now().Add(20 * time.Second)
+	var walk func(p string, depth int)
+	walk = func(p string, depth int) {
+		if depth > 10 || len(out) >= 300 || time.Now().After(end) {
+			return
+		}
+		ents, err := st.List(p)
+		if err != nil {
+			return
+		}
+		for _, e := range ents {
+			cp := cleanRel(p + "/" + e.Name)
+			if strings.Contains(strings.ToLower(e.Name), q) {
+				out = append(out, hit{"/" + cp, e})
+			}
+			if e.Dir {
+				walk(cp, depth+1)
+			}
+		}
+	}
+	walk(l.Path, 0)
+	writeJSON(w, 200, map[string]any{"results": out})
+}
+
+// ---------- folder index (browse a sleeping PC) ----------
+
+type IndexEntry struct {
+	P string `json:"p"` // folder/relative/path
+	S int64  `json:"s"`
+	M int64  `json:"m"`
+	D bool   `json:"d,omitempty"`
+}
+
+type FolderIndex struct {
+	Node    string       `json:"node"`
+	At      int64        `json:"at"`
+	Entries []IndexEntry `json:"entries"`
+}
+
+func (ix *FolderIndex) list(folder, p string) []Entry {
+	out := []Entry{}
+	prefix := folder + "/"
+	if p != "" {
+		prefix += p + "/"
+	}
+	for _, e := range ix.Entries {
+		if folder == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(e.P, prefix); ok && rest != "" && !strings.Contains(rest, "/") {
+			out = append(out, Entry{Name: rest, Dir: e.D, Size: e.S, Mod: e.M})
+		}
+	}
+	sortEntries(out)
+	return out
+}
+
+func (ix *FolderIndex) search(folder, p, q string) []map[string]any {
+	out := []map[string]any{}
+	prefix := folder + "/"
+	if p != "" {
+		prefix += p + "/"
+	}
+	for _, e := range ix.Entries {
+		if rest, ok := strings.CutPrefix(e.P, prefix); ok && strings.Contains(strings.ToLower(path.Base(rest)), q) {
+			out = append(out, map[string]any{"path": "/" + strings.TrimPrefix(e.P, folder+"/"), "name": path.Base(rest), "dir": e.D, "size": e.S, "mod": e.M})
+			if len(out) >= 300 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (a *App) buildIndex() *FolderIndex {
+	a.mu.Lock()
+	folders := append([]Folder{}, a.node.Folders...)
+	id := a.node.NodeID
+	a.mu.Unlock()
+	ix := &FolderIndex{Node: id, At: time.Now().Unix()}
+	const max = 200000
+	for _, f := range folders {
+		base := f.Path
+		filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+			if err != nil || len(ix.Entries) >= max {
+				if d != nil && d.IsDir() && p != base {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if p == base {
+				return nil
+			}
+			if f.NoSub && d.IsDir() {
+				return filepath.SkipDir
+			}
+			rel, _ := filepath.Rel(base, p)
+			fi, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			ix.Entries = append(ix.Entries, IndexEntry{P: f.Name + "/" + filepath.ToSlash(rel), S: fi.Size(), M: fi.ModTime().Unix(), D: d.IsDir()})
+			return nil
+		})
+	}
+	return ix
+}
+
+func (a *App) indexLoop() {
+	// load saved peer indexes
+	if ents, err := os.ReadDir(a.dir); err == nil {
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), "index-") {
+				var ix FolderIndex
+				if a.vault.Load(e.Name(), &ix) == nil {
+					a.mu.Lock()
+					a.indexes[ix.Node] = &ix
+					a.mu.Unlock()
+				}
+			}
+		}
+	}
+	time.Sleep(20 * time.Second)
+	for {
+		if a.inSite() {
+			a.mu.Lock()
+			own := a.indexes[a.node.NodeID]
+			a.mu.Unlock()
+			if own == nil || indexDirty.Swap(false) || time.Since(time.Unix(own.At, 0)) > 30*time.Minute {
+				ix := a.buildIndex()
+				a.mu.Lock()
+				a.indexes[ix.Node] = ix
+				a.mu.Unlock()
+			}
+			for _, p := range a.onlinePeers() {
+				a.fetchIndex(p)
+			}
+		}
+		time.Sleep(2 * time.Minute)
+	}
+}
+
+// indexDirty is set when files change through the app, so the index is rebuilt soon.
+var indexDirty atomic.Bool
+
+func (a *App) fetchIndex(id string) {
+	a.mu.Lock()
+	since := int64(0)
+	if ix := a.indexes[id]; ix != nil {
+		since = ix.At
+	}
+	a.mu.Unlock()
+	resp, err := a.peerDo(id, "GET", "/api/peer/index?since="+strconv.FormatInt(since, 10), nil, "", 2*time.Minute)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return
+	}
+	gz, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		return
+	}
+	var ix FolderIndex
+	if json.NewDecoder(gz).Decode(&ix) != nil || ix.Node != id {
+		return
+	}
+	a.mu.Lock()
+	a.indexes[id] = &ix
+	a.mu.Unlock()
+	a.vault.Save("index-"+id+".dat", &ix)
+}
+
+func (a *App) hPeerIndex(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	ix := a.indexes[a.node.NodeID]
+	a.mu.Unlock()
+	if ix == nil || indexDirty.Swap(false) || time.Since(time.Unix(ix.At, 0)) > 30*time.Minute {
+		ix = a.buildIndex()
+		a.mu.Lock()
+		a.indexes[ix.Node] = ix
+		a.mu.Unlock()
+	}
+	if since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); since >= ix.At {
+		w.WriteHeader(304)
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	gz := gzip.NewWriter(w)
+	json.NewEncoder(gz).Encode(ix)
+	gz.Close()
+}
+
+// ---------- published folders and the folder picker ----------
+
+func (a *App) hBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	type dir struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	p := r.URL.Query().Get("path")
+	out := []dir{}
+	if p == "" {
+		for _, d := range rootDirs() {
+			out = append(out, dir{d, d})
+		}
+		writeJSON(w, 200, map[string]any{"path": "", "parent": "", "dirs": out})
+		return
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		fail(w, 400, "not a full path")
+		return
+	}
+	ents, err := os.ReadDir(p)
+	if err != nil {
+		fail(w, 400, "cannot open that folder")
+		return
+	}
+	for _, e := range ents {
+		isDir := e.IsDir()
+		if !isDir && e.Type()&os.ModeSymlink != 0 {
+			if fi, err := os.Stat(filepath.Join(p, e.Name())); err == nil {
+				isDir = fi.IsDir()
+			}
+		}
+		if isDir && !strings.HasPrefix(e.Name(), "$") {
+			out = append(out, dir{e.Name(), filepath.Join(p, e.Name())})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	parent := filepath.Dir(p)
+	if parent == p {
+		parent = ""
+	}
+	writeJSON(w, 200, map[string]any{"path": p, "parent": parent, "dirs": out})
+}
+
+func (a *App) hFolderAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Name, Path string
+		Subfolders *bool // nil = include subfolders
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name, in.Path = strings.TrimSpace(in.Name), strings.TrimSpace(in.Path)
+	fi, err := os.Stat(in.Path)
+	if in.Name == "" || len(in.Name) > 40 || strings.ContainsAny(in.Name, "/\\:") || err != nil || !fi.IsDir() || !filepath.IsAbs(in.Path) {
+		fail(w, 400, "enter a name (no slashes) and the full path of a folder that exists on this device")
+		return
+	}
+	a.mu.Lock()
+	for _, f := range a.node.Folders {
+		if strings.EqualFold(f.Name, in.Name) {
+			a.mu.Unlock()
+			fail(w, 409, "a folder with that name is already published")
+			return
+		}
+	}
+	a.node.Folders = append(a.node.Folders, Folder{Name: in.Name, Path: filepath.Clean(in.Path), NoSub: in.Subfolders != nil && !*in.Subfolders})
+	a.saveNode()
+	a.publishSelfLocked()
+	a.mu.Unlock()
+	a.auditLog(c, "folder.publish", in.Name+" = "+in.Path, true)
+	go func() {
+		ix := a.buildIndex()
+		a.mu.Lock()
+		a.indexes[ix.Node] = ix
+		a.mu.Unlock()
+	}()
+	okJSON(w)
+}
+
+func (a *App) hFolderDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	name := r.URL.Query().Get("name")
+	a.mu.Lock()
+	kept := []Folder{}
+	for _, f := range a.node.Folders {
+		if f.Name != name {
+			kept = append(kept, f)
+		}
+	}
+	a.node.Folders = kept
+	a.saveNode()
+	a.publishSelfLocked()
+	a.mu.Unlock()
+	a.auditLog(c, "folder.unpublish", name, true)
+	okJSON(w)
+}
+
+func (a *App) hShares(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	writeJSON(w, 200, smbShares())
+}
+
+// ---------- storage connections ----------
+
+var secretOpts = []string{"token", "key", "keyPass", "secret_access_key", "client_secret"}
+
+func (a *App) hStorageSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID string
+		StorageRec
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s := in.StorageRec
+	s.Name = strings.TrimSpace(s.Name)
+	valid := map[string]bool{"smb": true, "ftp": true, "ftps": true, "sftp": true, "webdav": true, "webdavs": true, "cloud": true, "path": true, "nfs": true}
+	if s.Name == "" || !valid[s.Type] {
+		fail(w, 400, "enter a name and choose a type")
+		return
+	}
+	if s.Type != "cloud" && s.Type != "path" && s.Type != "nfs" && strings.TrimSpace(s.Host) == "" {
+		fail(w, 400, "enter the server name or address")
+		return
+	}
+	if s.Opts == nil {
+		s.Opts = map[string]string{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id := in.ID
+	if id == "" {
+		id = "st-" + randHex(6)
+	} else if old := decode[StorageRec](a.recGet("storage", id)); old != nil && sameServer(old, &s) {
+		if s.Pass == "" {
+			s.Pass = old.Pass
+		}
+		for _, k := range append(secretOpts, "hostkey") {
+			if s.Opts[k] == "" && old.Opts[k] != "" {
+				s.Opts[k] = old.Opts[k]
+			}
+		}
+	}
+	if err := a.sput(c, "storage", id, s, false); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	go a.auditLog(c, "storage.save", s.Name, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
+}
+
+// sameServer: saved passwords and keys are only reused for the same server and account,
+// so changing the address cannot send a stored password somewhere else.
+func sameServer(o, n *StorageRec) bool {
+	return o.Type == n.Type && strings.EqualFold(o.Host, n.Host) && o.Port == n.Port && o.User == n.User && o.Opts["provider"] == n.Opts["provider"]
+}
+
+func (a *App) hStorageDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
+	if a.delSigned(w, c, "storage", id) {
+		a.auditLog(c, "storage.delete", id, true)
+	}
+}
+
+func (a *App) hStorageTest(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID string
+		StorageRec
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s := in.StorageRec
+	a.mu.Lock()
+	if in.ID != "" {
+		if old := decode[StorageRec](a.recGet("storage", in.ID)); old != nil {
+			if s.Type == "" {
+				s = *old
+			} else if sameServer(old, &s) {
+				if s.Pass == "" {
+					s.Pass = old.Pass
+				}
+				if s.Opts == nil {
+					s.Opts = map[string]string{}
+				}
+				for k, v := range old.Opts {
+					if s.Opts[k] == "" {
+						s.Opts[k] = v
+					}
+				}
+			}
+		}
+	}
+	rc := a.rclonePath()
+	a.mu.Unlock()
+	if storageMasterOnly(&s) && !c.U.Master {
+		fail(w, 403, "only the master can use mounted-path or custom cloud storage")
+		return
+	}
+	if s.Opts == nil {
+		s.Opts = map[string]string{}
+	}
+	start := time.Now()
+	st, err := openBackend(&s, rc)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer st.Close()
+	ents, err := st.List("")
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	names := []string{}
+	for i, e := range ents {
+		if i >= 8 {
+			break
+		}
+		names = append(names, e.Name)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "ms": time.Since(start).Milliseconds(), "count": len(ents), "sample": names, "hostkey": s.Opts["seenHostkey"], "providers": cloudProviders})
+}

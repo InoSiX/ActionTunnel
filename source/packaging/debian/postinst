@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+systemctl daemon-reload || true
+systemctl enable --now actiontunnel.service || true
+sleep 2
+if [ -f /var/lib/actiontunnel/setup-code.txt ]; then
+  echo "Action Tunnel is running. Open https://$(hostname -I | cut -d' ' -f1):47110"
+  echo "Setup code: $(cat /var/lib/actiontunnel/setup-code.txt)"
+fi

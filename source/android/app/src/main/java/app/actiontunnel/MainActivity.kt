@@ -1,0 +1,378 @@
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package app.actiontunnel
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("alerts", "Alerts from your devices", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("push", "Alert connection", NotificationManager.IMPORTANCE_MIN))
+        AppState.init(this)
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action == Intent.ACTION_BOOT_COMPLETED && Store.bool("push", false)) PushService.start(c)
+    }
+}
+
+class MainActivity : FragmentActivity() {
+    private var scanResult: CompletableDeferred<String?>? = null
+    private val scanner = registerForActivityResult(ScanContract()) { r -> scanResult?.complete(r.contents) }
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var photoResult: CompletableDeferred<String?>? = null
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoResult?.complete(uri?.let { decodeQr(it) }) }
+
+    /** Reads a QR code from a photo or screenshot (the phone's own camera app focuses better on some tablets). */
+    suspend fun qrFromPhoto(): String? {
+        val d = CompletableDeferred<String?>()
+        photoResult = d
+        photoPicker.launch("image/*")
+        return d.await()
+    }
+
+    private fun decodeQr(uri: android.net.Uri): String? = try {
+        val bmp = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val src = com.google.zxing.RGBLuminanceSource(bmp.width, bmp.height, px)
+        val hints = mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)
+        com.google.zxing.qrcode.QRCodeReader().decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(src)), hints).text
+    } catch (_: Exception) { "" }
+
+    suspend fun scanQr(): String? {
+        val d = CompletableDeferred<String?>()
+        scanResult = d
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Hold the code inside the frame. Too small? Tap \"Enlarge the code\" on the PC.")
+            .setBeepEnabled(false).setOrientationLocked(false).setCameraId(0).addExtra("SCAN_TYPE", 0))
+        return d.await()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        AppState.biometric = { what -> biometric(what) }
+        Act.scan = { scanQr() }
+        Act.photo = { qrFromPhoto() }
+        setContent { AppTheme { Root() } }
+    }
+
+    private suspend fun biometric(what: String): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { d.complete(true) }
+            override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                // no lock screen set up: allow, as the app itself is signed in
+                d.complete(code == BiometricPrompt.ERROR_NO_BIOMETRICS || code == BiometricPrompt.ERROR_HW_NOT_PRESENT || code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL || code == BiometricPrompt.ERROR_HW_UNAVAILABLE)
+            }
+        })
+        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirm").setSubtitle(what).setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+        return d.await()
+    }
+}
+
+object Act {
+    var scan: (suspend () -> String?)? = null
+    var photo: (suspend () -> String?)? = null
+}
+
+@Composable
+fun Root() {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        when (AppState.screen) {
+            Screen.Sites -> SitesScreen()
+            Screen.Pair -> PairScreen()
+            Screen.Login -> LoginScreen()
+            Screen.Request -> RequestScreen()
+            Screen.Main -> MainScaffold()
+        }
+    }
+}
+
+@Composable
+fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(top = 48.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
+    }
+}
+
+@Composable
+fun Logo() = Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+    Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_stat), null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+}
+
+@Composable
+fun SitesScreen() = Centered {
+    Logo()
+    Text("Action Tunnel", style = MaterialTheme.typography.headlineSmall)
+    Text("Pair with the code from Admin › Devices › Pair a phone.", color = muted(), fontSize = 14.sp)
+    Store.sites.forEach { s ->
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(s.name, style = MaterialTheme.typography.titleMedium); Text("${s.nodes.size} devices${if (s.user.isNotEmpty()) " · " + s.user else ""}", color = muted(), fontSize = 12.sp) }
+                Button({ AppState.selectSite(s) }) { Text("Open") }
+            }
+        }
+    }
+    Button({ AppState.screen = Screen.Pair }, Modifier.fillMaxWidth().height(52.dp)) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Pair with a site") }
+}
+
+@Composable
+fun PairScreen() {
+    var addr by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var fp by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun doPair(p: Pairing.Payload) {
+        busy = true; err = ""
+        scope.launch {
+            try { val s = Pairing.pair(p) { fp = it }; AppState.selectSite(s) } catch (e: Exception) { err = e.message ?: "Pairing failed" } finally { busy = false }
+        }
+    }
+    Centered {
+        Logo()
+        Text("Pair with a site", style = MaterialTheme.typography.headlineSmall)
+        Text("Admin › Devices › Pair a phone on a PC, then scan.", color = muted(), fontSize = 14.sp)
+        Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "That is not an Action Tunnel code" } },
+            Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Scan the code") }
+        OutlinedButton({ scope.launch { val t = Act.photo?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "No Action Tunnel code found in that picture" } },
+            Modifier.fillMaxWidth(), enabled = !busy) { Text("From a photo or screenshot") }
+        Text("Or type it", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(addr, { addr = it }, label = { Text("PC address, e.g. 192.168.1.20") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(code, { code = it.filter { c -> c.isDigit() } }, label = { Text("8-digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        OutlinedButton({
+            val a = addr.trim().let { if (it.contains(":")) it else "$it:47110" }
+            doPair(Pairing.Payload("", "", "", "", listOf(a), emptyList(), "", code))
+        }, Modifier.fillMaxWidth(), enabled = !busy && addr.isNotBlank() && code.length == 8) { Text(if (busy) "Pairing…" else "Pair") }
+        if (fp.isNotEmpty()) Text("Certificate fingerprint: ${fp.take(32)}… Check it matches Settings › General on the PC.", fontSize = 12.sp, color = muted(), fontFamily = FontFamily.Monospace)
+        if (err.isNotEmpty()) Text(err, color = crit())
+        TextButton({ AppState.screen = Screen.Sites }) { Text("Back") }
+    }
+}
+
+@Composable
+fun LoginScreen() {
+    val site = Store.site()
+    var user by remember { mutableStateOf(site?.user ?: "") }
+    var pass by remember { mutableStateOf("") }
+    var totp by remember { mutableStateOf("") }
+    var needTotp by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Centered {
+        Logo()
+        Text("Sign in", style = MaterialTheme.typography.headlineSmall)
+        Text(site?.name ?: "", color = muted())
+        OutlinedTextField(user, { user = it }, label = { Text("User name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        if (needTotp) OutlinedTextField(totp, { totp = it }, label = { Text("Two-factor code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        Button({
+            busy = true; err = ""
+            scope.launch {
+                try { AppState.login(user.trim(), pass, totp) } catch (e: ApiError) { if (e.data.b("totp")) needTotp = true; err = e.message ?: "" } catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
+            }
+        }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Text(if (busy) "Signing in…" else "Sign in") }
+        if (err.isNotEmpty()) Text(err, color = crit())
+        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Sites }) { Text("Other sites") } }
+    }
+}
+
+@Composable
+fun RequestScreen() {
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Centered {
+        Text("Request an account", style = MaterialTheme.typography.headlineSmall)
+        Text("The master of ${Store.site()?.name ?: "the site"} approves it and chooses what you can do.", color = muted())
+        OutlinedTextField(user, { user = it }, label = { Text("User name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pass, { pass = it }, label = { Text("Password (10 or more characters)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(note, { note = it }, label = { Text("Note for the master") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button({ scope.launch { msg = try { AppState.api("POST", "/api/account/request", jobj("user" to user.trim(), "password" to pass, "note" to note)).s("message") } catch (e: Exception) { e.message ?: "" } } },
+            Modifier.fillMaxWidth()) { Text("Send request") }
+        if (msg.isNotEmpty()) Text(msg)
+        TextButton({ AppState.screen = Screen.Login }) { Text("Back to sign in") }
+    }
+}
+
+data class NavItem(val key: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+val NAV = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor", "Monitor", Icons.AutoMirrored.Outlined.ShowChart),
+    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows),
+    NavItem("more", "More", Icons.Outlined.MoreHoriz))
+
+@Composable
+fun MainScaffold() {
+    val snack = remember { SnackbarHostState() }
+    LaunchedEffect(AppState.message) { if (AppState.message.isNotEmpty()) { snack.showSnackbar(AppState.message); AppState.message = "" } }
+    Every(30_000) { Notes.poll() }
+    Every(20_000) { AppState.refresh() }
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
+    var menu by remember { mutableStateOf(false) }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snack) },
+        topBar = {
+            TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = {
+                    Column {
+                        Text(AppState.site.s("site", Store.site()?.name ?: ""), fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1,
+                            modifier = Modifier.basicMarquee())
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (AppState.path.isNotEmpty()) Icon(when (AppState.path) { "LAN" -> Icons.Outlined.Wifi; "relay" -> Icons.Outlined.Hub; else -> Icons.Outlined.Public },
+                                AppState.path, Modifier.size(13.dp), tint = if (AppState.path == "LAN") good() else MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.size(4.dp))
+                            Text("${AppState.nodes().count { it.b("online") }} of ${AppState.nodes().size} online", color = muted(), fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                },
+                actions = {
+                    IconButton({ AppState.go("more", "notes") }) {
+                        BadgedBox(badge = { if (AppState.notesUnseen > 0) Badge { Text("${AppState.notesUnseen}") } }) { Icon(Icons.Outlined.Notifications, "Notifications") }
+                    }
+                    Box {
+                        Box(Modifier.padding(end = 12.dp).size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { menu = true }, contentAlignment = Alignment.Center) {
+                            Text(AppState.me.s("user", "?").take(1).uppercase(), fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("Signed in as ${AppState.me.s("user")}") }, onClick = {}, enabled = false)
+                            Store.sites.filter { it.id != Store.current }.forEach { s -> DropdownMenuItem(text = { Text("Switch to ${s.name}") }, onClick = { menu = false; AppState.selectSite(s) }) }
+                            DropdownMenuItem(text = { Text("Pair with another site") }, onClick = { menu = false; AppState.screen = Screen.Pair })
+                            DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; AppState.scope.launch { AppState.logout() } })
+                        }
+                    }
+                })
+        },
+        bottomBar = {
+            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.height(72.dp)) {
+                NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
+            }
+        }
+    ) { pad ->
+        Row(Modifier.padding(pad).fillMaxSize()) {
+            if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                NAV.forEach { n -> NavigationRailItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, null) }, label = { Text(n.label) }) }
+            }
+            Column(Modifier.weight(1f).fillMaxSize()) {
+                Box(Modifier.padding(horizontal = 12.dp)) { RelayBanner() }
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                when (AppState.tab) {
+                    "home" -> HomeScreen()
+                    "monitor" -> MonitorScreen()
+                    "files" -> FilesScreen()
+                    "transfers" -> TransfersScreen()
+                    else -> MoreScreen()
+                }
+                }
+            }
+        }
+    }
+}
+

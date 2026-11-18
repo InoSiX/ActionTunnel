@@ -1,0 +1,862 @@
+package main
+
+// Connectors link the site to outside services through one fixed interface:
+// a settings form, status tiles, a list of items with columns, actions and events.
+// The apps draw them generically, so a new connector needs no app update.
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os/exec"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type ConnRule struct {
+	Event      string   `json:"event"`    // finished, errored, lowspace
+	Category   string   `json:"category"` // "" = any
+	Action     string   `json:"action"`   // notify, transfer, pause_all
+	SrcLoc     string   `json:"srcLoc"`   // location that holds the save path
+	SavePrefix string   `json:"savePrefix"`
+	Dst        string   `json:"dst"`
+	Wake       bool     `json:"wake"`
+	Threshold  float64  `json:"threshold"` // GB for lowspace
+	Notify     []string `json:"notify"`
+	Owner      string   `json:"owner"`
+	Grant      string   `json:"grant"`
+}
+
+type ConnRec struct {
+	Name     string            `json:"name"`
+	Type     string            `json:"type"` // qbittorrent, exec
+	Host     string            `json:"host"`
+	Settings map[string]string `json:"settings"`
+	Rules    []ConnRule        `json:"rules"`
+}
+
+type ConnView struct {
+	Status      string           `json:"status"`
+	Error       string           `json:"error,omitempty"`
+	Version     string           `json:"version,omitempty"`
+	Tiles       []map[string]any `json:"tiles"`
+	Columns     []map[string]any `json:"columns"`
+	Items       []map[string]any `json:"items"`
+	Actions     []map[string]any `json:"actions"`
+	ItemActions []map[string]any `json:"itemActions"`
+	Events      []string         `json:"events,omitempty"`
+}
+
+type Connector interface {
+	View() (*ConnView, error)
+	Action(action string, items []string, args map[string]string) error
+	Poll() ([]connEvent, error)
+}
+
+type connEvent struct {
+	Type     string
+	Name     string
+	Category string
+	Path     string
+	Detail   string
+}
+
+type connRuntime struct {
+	id   string
+	rec  ConnRec
+	c    Connector
+	last *ConnView
+	err  string
+	mu   sync.Mutex
+}
+
+// ---------- qBittorrent ----------
+
+type qbit struct {
+	base   string
+	user   string
+	pass   string
+	cl     *http.Client
+	ver    string
+	logged bool
+	prog   map[string]float64
+	state  map[string]string
+	mu     sync.Mutex
+}
+
+// normalizeURL accepts what people type: "192.168.1.5:8080", "nas.local/qbittorrent",
+// "http://…" or "https://…". Without a scheme it assumes http (https for DSM's 5001).
+func normalizeURL(raw string) string {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u == "" {
+		return ""
+	}
+	l := strings.ToLower(u)
+	if !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") {
+		u = strings.TrimLeft(u, "/:")
+		if strings.Contains(strings.SplitN(u, "/", 2)[0], ":5001") || strings.Contains(strings.SplitN(u, "/", 2)[0], ":443") {
+			u = "https://" + u
+		} else {
+			u = "http://" + u
+		}
+	}
+	return u
+}
+
+func newQbit(s map[string]string) *qbit {
+	jar, _ := cookiejar.New(nil)
+	return &qbit{base: normalizeURL(s["url"]), user: s["user"], pass: s["pass"],
+		cl: &http.Client{Jar: jar, Timeout: 12 * time.Second, Transport: connTransport(s)}}
+}
+
+// connTransport: connectors may accept an invalid certificate (expired, self-signed)
+// when the user chose to; traffic stays encrypted but the server is not verified.
+func connTransport(s map[string]string) http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	if s["insecure"] == "1" {
+		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	return t
+}
+
+func explainNetErr(err error, what string) error {
+	msg := err.Error()
+	if strings.Contains(msg, "x509") || strings.Contains(msg, "certificate") {
+		return fmt.Errorf("%s has an invalid certificate (%s). If you trust this server, turn on \"Accept an invalid certificate\" in the connector settings", what, msg[strings.LastIndex(msg, ": ")+2:])
+	}
+	return fmt.Errorf("cannot reach %s: %v", what, err)
+}
+
+func (q *qbit) req(method, p string, form url.Values) (*http.Response, error) {
+	if !q.logged {
+		if err := q.login(); err != nil {
+			return nil, err
+		}
+	}
+	do := func() (*http.Response, error) {
+		var body io.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		}
+		r, _ := http.NewRequest(method, q.base+p, body)
+		if form != nil {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		r.Header.Set("Referer", q.base)
+		return q.cl.Do(r)
+	}
+	resp, err := do()
+	if err == nil && resp.StatusCode == 403 {
+		resp.Body.Close()
+		if err := q.login(); err != nil {
+			return nil, err
+		}
+		resp, err = do()
+	}
+	if err == nil && resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		resp.Body.Close()
+		return nil, fmt.Errorf("qBittorrent answered %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return resp, err
+}
+
+// login works with qBittorrent 4.x and 5.x: success is "Ok." with 200, an empty 204,
+// or simply a session cookie. With no user name it assumes authentication is bypassed
+// (qBittorrent's "bypass for clients on localhost / in whitelisted subnets").
+func (q *qbit) login() error {
+	if q.user == "" {
+		if _, err := q.getText("/api/v2/app/version"); err != nil {
+			return explainNetErr(err, "qBittorrent")
+		}
+		q.logged = true
+		q.ver, _ = q.getText("/api/v2/app/webapiVersion")
+		return nil
+	}
+	r, _ := http.NewRequest("POST", q.base+"/api/v2/auth/login", strings.NewReader(url.Values{"username": {q.user}, "password": {q.pass}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Referer", q.base)
+	r.Header.Set("Origin", q.base)
+	resp, err := q.cl.Do(r)
+	if err != nil {
+		return explainNetErr(err, "qBittorrent")
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+	resp.Body.Close()
+	body := strings.TrimSpace(string(b))
+	hasSID := false
+	if u, err := url.Parse(q.base); err == nil {
+		for _, c := range q.cl.Jar.Cookies(u) {
+			if strings.EqualFold(c.Name, "SID") || strings.HasPrefix(strings.ToUpper(c.Name), "QBT_SID") {
+				hasSID = true
+			}
+		}
+	}
+	switch {
+	case resp.StatusCode == 403:
+		return errors.New("qBittorrent blocked this address after too many failed sign-ins; wait, or restart qBittorrent")
+	case strings.HasPrefix(body, "Fails"):
+		return errors.New("qBittorrent refused the user name or password")
+	case resp.StatusCode == 404:
+		return errors.New("no qBittorrent Web API at this address; check the Web UI address (including any path, such as /qbittorrent)")
+	case (resp.StatusCode == 200 || resp.StatusCode == 204) && (strings.HasPrefix(body, "Ok") || body == "" || hasSID):
+	default:
+		return fmt.Errorf("unexpected answer from qBittorrent (%d %s)", resp.StatusCode, body)
+	}
+	q.logged = true
+	if v, err := q.getText("/api/v2/app/webapiVersion"); err == nil {
+		q.ver = v
+	}
+	return nil
+}
+
+func (q *qbit) getText(p string) (string, error) {
+	r, _ := http.NewRequest("GET", q.base+p, nil)
+	r.Header.Set("Referer", q.base)
+	resp, err := q.cl.Do(r)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	return strings.TrimSpace(string(b)), nil
+}
+
+func (q *qbit) getJSON(p string, v any) error {
+	resp, err := q.req("GET", p, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+type torrent struct {
+	Hash     string  `json:"hash"`
+	Name     string  `json:"name"`
+	Size     int64   `json:"size"`
+	Progress float64 `json:"progress"`
+	DL       int64   `json:"dlspeed"`
+	UL       int64   `json:"upspeed"`
+	State    string  `json:"state"`
+	Category string  `json:"category"`
+	SavePath string  `json:"save_path"`
+	Content  string  `json:"content_path"`
+	Ratio    float64 `json:"ratio"`
+	ETA      int64   `json:"eta"`
+}
+
+// newAPI: Web API 2.11 (qBittorrent 5) renamed pause/resume to stop/start.
+func (q *qbit) newAPI() bool { return newerVersion(q.ver, "2.10.99") }
+
+func (q *qbit) View() (*ConnView, error) {
+	var ts []torrent
+	if err := q.getJSON("/api/v2/torrents/info", &ts); err != nil {
+		return nil, err
+	}
+	var info struct {
+		DL int64 `json:"dl_info_speed"`
+		UL int64 `json:"up_info_speed"`
+	}
+	q.getJSON("/api/v2/transfer/info", &info)
+	var main struct {
+		Server struct {
+			Free     int64 `json:"free_space_on_disk"`
+			AltSpeed bool  `json:"use_alt_speed_limits"`
+		} `json:"server_state"`
+	}
+	q.getJSON("/api/v2/sync/maindata?rid=0", &main)
+	var cats map[string]any
+	q.getJSON("/api/v2/torrents/categories", &cats)
+	catList := []string{}
+	for k := range cats {
+		catList = append(catList, k)
+	}
+	sort.Strings(catList)
+	down, seed := 0, 0
+	items := []map[string]any{}
+	sort.Slice(ts, func(i, j int) bool { return ts[i].Progress < ts[j].Progress })
+	for _, t := range ts {
+		st := qState(t.State)
+		if st == "Downloading" {
+			down++
+		}
+		if st == "Seeding" {
+			seed++
+		}
+		acts := []string{"pause", "recheck", "delete", "deleteData", "category"}
+		if st == "Paused" {
+			acts[0] = "resume"
+		}
+		items = append(items, map[string]any{"id": t.Hash, "state": st, "actions": acts,
+			"cells": map[string]any{"name": t.Name, "size": humanBytes(t.Size), "progress": fmt.Sprintf("%.0f%%", t.Progress*100), "progressValue": t.Progress,
+				"state": st, "down": humanBytes(t.DL) + "/s", "up": humanBytes(t.UL) + "/s", "category": t.Category, "ratio": fmt.Sprintf("%.2f", t.Ratio), "path": t.SavePath}})
+	}
+	alt := "Off"
+	if main.Server.AltSpeed {
+		alt = "On"
+	}
+	v := &ConnView{Status: "connected", Version: "Web API " + q.ver,
+		Tiles: []map[string]any{{"label": "Downloading", "value": down}, {"label": "Seeding", "value": seed},
+			{"label": "Down", "value": humanBytes(info.DL) + "/s"}, {"label": "Up", "value": humanBytes(info.UL) + "/s"},
+			{"label": "Free space", "value": humanBytes(main.Server.Free)}, {"label": "Alternative speed", "value": alt}},
+		Columns: []map[string]any{{"key": "name", "label": "Name"}, {"key": "size", "label": "Size"}, {"key": "progress", "label": "Progress", "bar": "progressValue"},
+			{"key": "state", "label": "State"}, {"key": "down", "label": "Down"}, {"key": "up", "label": "Up"}, {"key": "category", "label": "Category"}},
+		Items: items,
+		Actions: []map[string]any{
+			{"id": "add", "label": "Add", "fields": []map[string]any{{"key": "urls", "label": "Magnet link or URL", "type": "text"},
+				{"key": "category", "label": "Category", "type": "select", "options": catList}, {"key": "savepath", "label": "Save path (optional)", "type": "text"}}},
+			{"id": "addFile", "label": "Add .torrent file", "fields": []map[string]any{{"key": "file", "label": ".torrent file", "type": "file"},
+				{"key": "category", "label": "Category", "type": "select", "options": catList}}},
+			{"id": "pauseAll", "label": "Pause all"}, {"id": "resumeAll", "label": "Resume all"}, {"id": "altSpeed", "label": "Toggle alternative speed"},
+			{"id": "limits", "label": "Global speed limits", "fields": []map[string]any{{"key": "down", "label": "Download limit (KB/s, 0 = none)", "type": "number"},
+				{"key": "up", "label": "Upload limit (KB/s, 0 = none)", "type": "number"}}},
+		},
+		ItemActions: []map[string]any{{"id": "pause", "label": "Pause"}, {"id": "resume", "label": "Resume"}, {"id": "recheck", "label": "Recheck"},
+			{"id": "delete", "label": "Remove", "confirm": "Remove the torrent and keep the files?"},
+			{"id": "deleteData", "label": "Remove with data", "confirm": "Remove the torrent AND delete its files?", "danger": true},
+			{"id": "category", "label": "Set category", "fields": []map[string]any{{"key": "category", "label": "Category", "type": "select", "options": catList}}},
+			{"id": "limit", "label": "Speed limit", "fields": []map[string]any{{"key": "down", "label": "Download (KB/s)", "type": "number"}, {"key": "up", "label": "Upload (KB/s)", "type": "number"}}}},
+	}
+	return v, nil
+}
+
+func qState(s string) string {
+	switch s {
+	case "downloading", "forcedDL", "metaDL", "forcedMetaDL", "stalledDL", "queuedDL", "checkingDL", "allocating":
+		return "Downloading"
+	case "uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP":
+		return "Seeding"
+	case "pausedDL", "pausedUP", "stoppedDL", "stoppedUP":
+		return "Paused"
+	case "error", "missingFiles":
+		return "Error"
+	case "checkingResumeData", "moving":
+		return "Checking"
+	}
+	return s
+}
+
+func (q *qbit) post(p string, form url.Values) error {
+	resp, err := q.req("POST", p, form)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
+func (q *qbit) Action(action string, items []string, args map[string]string) error {
+	h := strings.Join(items, "|")
+	pause, resume := "/api/v2/torrents/pause", "/api/v2/torrents/resume"
+	if q.newAPI() {
+		pause, resume = "/api/v2/torrents/stop", "/api/v2/torrents/start"
+	}
+	kb := func(s string) string { n, _ := strconv.Atoi(s); return strconv.Itoa(n * 1024) }
+	switch action {
+	case "add":
+		if strings.TrimSpace(args["urls"]) == "" {
+			return errors.New("enter a magnet link or URL")
+		}
+		f := url.Values{"urls": {args["urls"]}}
+		if args["category"] != "" {
+			f.Set("category", args["category"])
+		}
+		if args["savepath"] != "" {
+			f.Set("savepath", args["savepath"])
+		}
+		return q.post("/api/v2/torrents/add", f)
+	case "addFile":
+		data, err := base64.StdEncoding.DecodeString(args["file"])
+		if err != nil || len(data) == 0 {
+			return errors.New("choose a .torrent file")
+		}
+		var b bytes.Buffer
+		mw := multipart.NewWriter(&b)
+		fw, _ := mw.CreateFormFile("torrents", "upload.torrent")
+		fw.Write(data)
+		if args["category"] != "" {
+			mw.WriteField("category", args["category"])
+		}
+		mw.Close()
+		if !q.logged {
+			q.login()
+		}
+		r, _ := http.NewRequest("POST", q.base+"/api/v2/torrents/add", &b)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		r.Header.Set("Referer", q.base)
+		resp, err := q.cl.Do(r)
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return fmt.Errorf("qBittorrent refused the file (%d)", resp.StatusCode)
+		}
+		return nil
+	case "pause":
+		return q.post(pause, url.Values{"hashes": {h}})
+	case "resume":
+		return q.post(resume, url.Values{"hashes": {h}})
+	case "pauseAll":
+		return q.post(pause, url.Values{"hashes": {"all"}})
+	case "resumeAll":
+		return q.post(resume, url.Values{"hashes": {"all"}})
+	case "recheck":
+		return q.post("/api/v2/torrents/recheck", url.Values{"hashes": {h}})
+	case "delete", "deleteData":
+		return q.post("/api/v2/torrents/delete", url.Values{"hashes": {h}, "deleteFiles": {strconv.FormatBool(action == "deleteData")}})
+	case "category":
+		return q.post("/api/v2/torrents/setCategory", url.Values{"hashes": {h}, "category": {args["category"]}})
+	case "limit":
+		if err := q.post("/api/v2/torrents/setDownloadLimit", url.Values{"hashes": {h}, "limit": {kb(args["down"])}}); err != nil {
+			return err
+		}
+		return q.post("/api/v2/torrents/setUploadLimit", url.Values{"hashes": {h}, "limit": {kb(args["up"])}})
+	case "altSpeed":
+		return q.post("/api/v2/transfer/toggleSpeedLimitsMode", url.Values{})
+	case "limits":
+		if err := q.post("/api/v2/transfer/setDownloadLimit", url.Values{"limit": {kb(args["down"])}}); err != nil {
+			return err
+		}
+		return q.post("/api/v2/transfer/setUploadLimit", url.Values{"limit": {kb(args["up"])}})
+	}
+	return errors.New("unknown action")
+}
+
+func (q *qbit) Poll() ([]connEvent, error) {
+	var ts []torrent
+	if err := q.getJSON("/api/v2/torrents/info", &ts); err != nil {
+		return nil, err
+	}
+	var main struct {
+		Server struct {
+			Free int64 `json:"free_space_on_disk"`
+		} `json:"server_state"`
+	}
+	q.getJSON("/api/v2/sync/maindata?rid=0", &main)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	first := q.prog == nil
+	if first {
+		q.prog, q.state = map[string]float64{}, map[string]string{}
+	}
+	ev := []connEvent{}
+	for _, t := range ts {
+		p := filepathJoin(t.SavePath, t.Name)
+		if t.Content != "" {
+			p = t.Content
+		}
+		if !first {
+			if old, ok := q.prog[t.Hash]; ok && old < 1 && t.Progress >= 1 {
+				ev = append(ev, connEvent{Type: "finished", Name: t.Name, Category: t.Category, Path: p})
+			}
+			if st := qState(t.State); st == "Error" && q.state[t.Hash] != "Error" {
+				ev = append(ev, connEvent{Type: "errored", Name: t.Name, Category: t.Category, Path: p, Detail: t.State})
+			}
+		}
+		q.prog[t.Hash], q.state[t.Hash] = t.Progress, qState(t.State)
+	}
+	if main.Server.Free > 0 {
+		ev = append(ev, connEvent{Type: "space", Detail: strconv.FormatInt(main.Server.Free, 10)})
+	}
+	return ev, nil
+}
+
+func filepathJoin(a, b string) string {
+	a = strings.TrimRight(strings.ReplaceAll(a, "\\", "/"), "/")
+	return a + "/" + b
+}
+
+// ---------- external process connectors ----------
+
+// An exec connector is a program the master installs. It is called with one
+// argument (view, poll or action) and reads a JSON request on stdin; it answers
+// with JSON on stdout. Settings arrive as AT_SETTING_<NAME> environment variables.
+type execConn struct {
+	cmd      string
+	settings map[string]string
+}
+
+func (e *execConn) call(verb string, req any) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, e.cmd, verb)
+	hideWindow(c)
+	for k, v := range e.settings {
+		c.Env = append(c.Env, "AT_SETTING_"+strings.ToUpper(k)+"="+v)
+	}
+	b, _ := json.Marshal(req)
+	c.Stdin = bytes.NewReader(b)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		return nil, fmt.Errorf("connector program failed: %v %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func (e *execConn) View() (*ConnView, error) {
+	out, err := e.call("view", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var v ConnView
+	if err := json.Unmarshal(out, &v); err != nil {
+		return nil, errors.New("connector program returned bad JSON")
+	}
+	if v.Status == "" {
+		v.Status = "connected"
+	}
+	return &v, nil
+}
+
+func (e *execConn) Action(action string, items []string, args map[string]string) error {
+	_, err := e.call("action", map[string]any{"action": action, "items": items, "args": args})
+	return err
+}
+
+func (e *execConn) Poll() ([]connEvent, error) {
+	out, err := e.call("poll", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var ev []connEvent
+	json.Unmarshal(out, &ev)
+	return ev, nil
+}
+
+// ---------- runtime ----------
+
+func makeConnector(r ConnRec) (Connector, error) {
+	switch r.Type {
+	case "qbittorrent":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the qBittorrent Web UI address")
+		}
+		return newQbit(r.Settings), nil
+	case "synology":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the DSM address")
+		}
+		return newSyno(r.Settings), nil
+	case "exec":
+		if r.Settings["command"] == "" {
+			return nil, errors.New("enter the connector program path")
+		}
+		return &execConn{cmd: r.Settings["command"], settings: r.Settings}, nil
+	}
+	return nil, errors.New("unknown connector type")
+}
+
+func (a *App) connectorHost(r ConnRec) string {
+	if r.Host != "" && a.recGet("node", r.Host) != nil {
+		return r.Host
+	}
+	return a.relayHolder()
+}
+
+func (a *App) connectorLoop() {
+	spaceWarned := map[string]time.Time{}
+	for {
+		a.mu.Lock()
+		self := a.node.NodeID
+		want := map[string]ConnRec{}
+		for _, rr := range a.recList("connector") {
+			if c := decode[ConnRec](rr); c != nil && a.connectorHost(*c) == self {
+				want[rr.ID] = *c
+			}
+		}
+		for id, rt := range a.conns {
+			if w, ok := want[id]; !ok || !equalJSON(w, rt.rec) {
+				delete(a.conns, id)
+			}
+		}
+		for id, rec := range want {
+			if a.conns[id] == nil {
+				c, err := makeConnector(rec)
+				rt := &connRuntime{id: id, rec: rec, c: c}
+				if err != nil {
+					rt.err = err.Error()
+				}
+				a.conns[id] = rt
+			}
+		}
+		rts := []*connRuntime{}
+		for _, rt := range a.conns {
+			rts = append(rts, rt)
+		}
+		a.mu.Unlock()
+		for _, rt := range rts {
+			if rt.c == nil {
+				continue
+			}
+			ev, err := rt.c.Poll()
+			rt.mu.Lock()
+			if err != nil {
+				rt.err = err.Error()
+			} else {
+				rt.err = ""
+			}
+			rt.mu.Unlock()
+			for _, e := range ev {
+				a.connectorEvent(rt, e, spaceWarned)
+			}
+		}
+		time.Sleep(10 * time.Second)
+	}
+}
+
+func (a *App) connectorEvent(rt *connRuntime, e connEvent, warned map[string]time.Time) {
+	for i, rule := range rt.rec.Rules {
+		match := false
+		switch {
+		case rule.Event == "finished" && e.Type == "finished", rule.Event == "errored" && e.Type == "errored":
+			match = rule.Category == "" || strings.EqualFold(rule.Category, e.Category)
+		case rule.Event == "lowspace" && e.Type == "space":
+			free, _ := strconv.ParseFloat(e.Detail, 64)
+			key := rt.id + strconv.Itoa(i)
+			if free < rule.Threshold*1e9 && time.Since(warned[key]) > 6*time.Hour {
+				warned[key] = time.Now()
+				match = true
+				e.Detail = humanBytes(int64(free)) + " free"
+			}
+		}
+		if !match {
+			continue
+		}
+		users := rule.Notify
+		if len(users) == 0 && rule.Owner != "" {
+			users = []string{rule.Owner}
+		}
+		title := rt.rec.Name + ": " + map[string]string{"finished": "download finished", "errored": "download error", "space": "free space low"}[e.Type]
+		switch rule.Action {
+		case "transfer":
+			if rule.SrcLoc == "" || rule.Dst == "" || rule.Grant == "" {
+				break
+			}
+			rel := strings.TrimPrefix(strings.ReplaceAll(e.Path, "\\", "/"), strings.TrimRight(strings.ReplaceAll(rule.SavePrefix, "\\", "/"), "/"))
+			src := strings.TrimRight(rule.SrcLoc, "/") + "/" + cleanRel(rel)
+			j, err := a.startJob(JobSpec{Name: e.Name, Src: []string{src}, Dst: rule.Dst, Mode: "copy", Conflict: "skip", Verify: true, WakeDst: rule.Wake, SleepAfter: rule.Wake}, rule.Owner, rule.Grant, "connector")
+			if err != nil {
+				a.raiseFor(users, "connector", "", title, e.Name+": could not start the transfer: "+err.Error(), "warning")
+				continue
+			}
+			a.raiseFor(users, "connector", "", title, e.Name+": copying to "+rule.Dst+" (job "+j.ID+")", "info")
+			continue
+		case "pause_all":
+			rt.c.Action("pauseAll", nil, nil)
+			e.Detail += " · all downloads paused"
+		}
+		a.raiseFor(users, "connector", "", title, strings.TrimSpace(e.Name+" "+e.Detail), map[string]string{"errored": "warning", "space": "warning"}[e.Type])
+	}
+}
+
+func (a *App) connectorStep(id, action string) error {
+	a.mu.Lock()
+	rt := a.conns[id]
+	a.mu.Unlock()
+	if rt == nil || rt.c == nil {
+		return errors.New("connector is not running on this device")
+	}
+	return rt.c.Action(action, nil, nil)
+}
+
+// ---------- handlers ----------
+
+func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []map[string]any{}
+	for _, rr := range a.recList("connector") {
+		cr := decode[ConnRec](rr)
+		if cr == nil {
+			continue
+		}
+		host := a.connectorHost(*cr)
+		hn := decode[NodeRec](a.recGet("node", host))
+		hostName := host
+		if hn != nil {
+			hostName = hn.Name
+		}
+		safe := map[string]string{}
+		for k, v := range cr.Settings {
+			if k != "pass" && k != "password" && k != "token" {
+				safe[k] = v
+			}
+		}
+		rules := []ConnRule{}
+		for _, ru := range cr.Rules {
+			ru.Grant = ""
+			rules = append(rules, ru)
+		}
+		out = append(out, map[string]any{"id": rr.ID, "name": cr.Name, "type": cr.Type, "host": host, "hostName": hostName, "hostOnline": a.isOnline(host), "settings": safe, "rules": rules})
+	}
+	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "exec", "name": "External program (master only)"}}})
+}
+
+func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID string
+		ConnRec
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Name == "" || (in.Type != "qbittorrent" && in.Type != "synology" && in.Type != "exec") {
+		fail(w, 400, "enter a name and choose the service")
+		return
+	}
+	if in.Type == "exec" && !c.U.Master {
+		fail(w, 403, "only the master can install external connector programs")
+		return
+	}
+	if in.Settings == nil {
+		in.Settings = map[string]string{}
+	}
+	if in.Type != "exec" && in.Settings["url"] != "" {
+		in.Settings["url"] = normalizeURL(in.Settings["url"])
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range in.Rules { // grants and owners are never taken from the client
+		in.Rules[i].Grant, in.Rules[i].Owner = "", ""
+	}
+	if in.ID == "" {
+		in.ID = "cn-" + randHex(6)
+	} else if old := decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
+		for _, k := range []string{"pass", "password", "token"} {
+			if in.Settings[k] == "" && old.Settings[k] != "" {
+				in.Settings[k] = old.Settings[k]
+			}
+		}
+		for i := range in.Rules {
+			if i < len(old.Rules) && in.Rules[i].Grant == "" && in.Rules[i].Dst == old.Rules[i].Dst && in.Rules[i].SrcLoc == old.Rules[i].SrcLoc {
+				in.Rules[i].Grant, in.Rules[i].Owner = old.Rules[i].Grant, old.Rules[i].Owner
+			}
+		}
+	}
+	for i := range in.Rules {
+		ru := &in.Rules[i]
+		if ru.Action == "transfer" && ru.Grant == "" {
+			if c.Sess == nil || c.Sess.Priv == nil {
+				fail(w, 400, "sign in again on this device to save transfer rules")
+				return
+			}
+			spec := JobSpec{Src: []string{ru.SrcLoc}, Dst: ru.Dst}
+			a.mu.Unlock()
+			g, err := a.makeGrant(c, spec, 365, "connector:"+in.ID)
+			a.mu.Lock()
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			ru.Grant, ru.Owner = g, c.Name
+		}
+		if ru.Owner == "" {
+			ru.Owner = c.Name
+		}
+	}
+	if err := a.sput(c, "connector", in.ID, in.ConnRec, false); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	go a.auditLog(c, "connector.save", in.Name, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "id": in.ID})
+}
+
+func (a *App) hConnectorDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.delSigned(w, c, "connector", r.URL.Query().Get("id"))
+}
+
+func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	rt := a.conns[r.URL.Query().Get("id")]
+	a.mu.Unlock()
+	if rt == nil {
+		fail(w, 404, "this connector does not run on this device")
+		return
+	}
+	if rt.c == nil {
+		writeJSON(w, 200, &ConnView{Status: "error", Error: rt.err})
+		return
+	}
+	// A slow or unreachable service must not hold the request open: browsers, the DSM
+	// window relay and proxies give up and show "Failed to fetch". Answer within a few
+	// seconds with the last good view (or "connecting") and let the call finish behind.
+	type res struct {
+		v   *ConnView
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		v, err := rt.c.View()
+		if err == nil {
+			rt.mu.Lock()
+			rt.last = v
+			rt.mu.Unlock()
+		}
+		ch <- res{v, err}
+	}()
+	select {
+	case x := <-ch:
+		if x.err != nil {
+			writeJSON(w, 200, &ConnView{Status: "error", Error: x.err.Error()})
+			return
+		}
+		writeJSON(w, 200, x.v)
+	case <-time.After(6 * time.Second):
+		rt.mu.Lock()
+		last, perr := rt.last, rt.err
+		rt.mu.Unlock()
+		if last != nil {
+			writeJSON(w, 200, last)
+			return
+		}
+		msg := "the service is slow to answer; still trying"
+		if perr != "" {
+			msg = perr
+		}
+		writeJSON(w, 200, &ConnView{Status: "connecting", Error: msg})
+	}
+}
+
+func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID     string
+		Action string
+		Items  []string
+		Args   map[string]string
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	rt := a.conns[in.ID]
+	a.mu.Unlock()
+	if rt == nil || rt.c == nil {
+		fail(w, 404, "this connector does not run on this device")
+		return
+	}
+	err := rt.c.Action(in.Action, in.Items, in.Args)
+	a.auditLog(c, "connector."+in.Action, rt.rec.Name+" "+path.Base(strings.Join(in.Items, ",")), err == nil)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}

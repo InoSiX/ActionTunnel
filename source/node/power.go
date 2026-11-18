@@ -1,0 +1,712 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ---------- power actions ----------
+
+type PendingPower struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	At     int64  `json:"at,omitempty"`
+	When   string `json:"when,omitempty"` // "", transfers
+	By     string `json:"by"`
+	Force  bool   `json:"force"`
+}
+
+type PowerState struct {
+	mu      sync.Mutex
+	pending *PendingPower
+	cancel  chan struct{}
+	holds   int
+}
+
+func powerPerm(action string) string {
+	switch action {
+	case "sleep", "hibernate":
+		return "power.sleep"
+	case "shutdown", "restart":
+		return "power.restart"
+	case "lock", "signout", "displayoff":
+		return "power.lock"
+	}
+	return ""
+}
+
+func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Action string
+		Delay  int
+		When   string
+		Force  bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	allowed := false
+	if in.Action == "cancel" {
+		allowed = c.U.can("power.sleep", a.node.NodeID) || c.U.can("power.restart", a.node.NodeID)
+	} else if p := powerPerm(in.Action); p != "" {
+		allowed = c.U.can(p, a.node.NodeID) && (len(c.Scope) == 0 || scopeHas(c.Scope, "power:"+a.node.NodeID))
+	}
+	kind := a.node.Kind
+	a.mu.Unlock()
+	if !allowed {
+		fail(w, 403, "your account may not do this")
+		return
+	}
+	if kind == "agent" && in.Action != "cancel" && !hasCap("power") {
+		fail(w, 400, "the always-on agent has no power controls")
+		return
+	}
+	if in.Action == "cancel" {
+		a.power.mu.Lock()
+		if a.power.cancel != nil {
+			close(a.power.cancel)
+			a.power.cancel = nil
+		}
+		a.power.pending = nil
+		a.power.mu.Unlock()
+		cancelPower()
+		a.helper.add(HelperCmd{Type: "warn-cancel"})
+		a.auditLog(c, "power.cancel", "", true)
+		okJSON(w)
+		return
+	}
+	pp := &PendingPower{ID: randHex(4), Action: in.Action, When: in.When, By: c.Name, Force: in.Force}
+	if in.Delay > 0 {
+		pp.At = time.Now().Add(time.Duration(in.Delay) * time.Second).Unix()
+	}
+	a.power.mu.Lock()
+	if a.power.cancel != nil {
+		close(a.power.cancel)
+	}
+	ch := make(chan struct{})
+	a.power.cancel, a.power.pending = ch, pp
+	a.power.mu.Unlock()
+	a.auditLog(c, "power."+in.Action, fmt.Sprintf("delay=%ds when=%s force=%v", in.Delay, in.When, in.Force), true)
+	writeJSON(w, 200, map[string]any{"ok": true, "pending": pp})
+	go a.runPower(pp, ch, time.Duration(in.Delay)*time.Second)
+}
+
+func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Duration) {
+	if pp.When == "transfers" {
+		for a.jobs.active() > 0 {
+			select {
+			case <-cancel:
+				return
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}
+	select {
+	case <-cancel:
+		return
+	case <-time.After(delay + 700*time.Millisecond):
+	}
+	a.mu.Lock()
+	warn := a.node.WarnSec
+	a.mu.Unlock()
+	if pp.Force {
+		warn = 0
+	}
+	// a signed-in user sees a countdown they can cancel
+	if warn > 0 && (pp.Action == "sleep" || pp.Action == "hibernate" || pp.Action == "signout") && a.helper.connected() {
+		a.helper.add(HelperCmd{Type: "warn", Action: pp.Action, Seconds: warn, Text: pp.By + " asked this PC to " + pp.Action})
+		select {
+		case <-cancel:
+			return
+		case <-time.After(time.Duration(warn) * time.Second):
+		}
+	}
+	a.power.mu.Lock()
+	if a.power.pending != pp {
+		a.power.mu.Unlock()
+		return
+	}
+	a.power.pending, a.power.cancel = nil, nil
+	a.power.mu.Unlock()
+	var err error
+	switch pp.Action {
+	case "lock", "displayoff":
+		if runtime.GOOS == "windows" {
+			if !a.helper.connected() {
+				err = errors.New("nobody is signed in to the desktop, or the tray app is not running")
+			} else {
+				a.helper.add(HelperCmd{Type: pp.Action})
+			}
+		} else {
+			err = powerAction(pp.Action, 0, pp.Force)
+		}
+	default:
+		if pp.Action == "shutdown" || pp.Action == "restart" {
+			a.jobs.saveNow()
+			a.met.saveHistory()
+		}
+		err = powerAction(pp.Action, warn, pp.Force)
+	}
+	if err != nil {
+		logf("power action %s failed: %v", pp.Action, err)
+		a.raise("power_failed", "", "Power action failed", fmt.Sprintf("%s on %s: %v", pp.Action, a.node.Name, err), "warning")
+	}
+}
+
+func (a *App) powerView() any {
+	a.power.mu.Lock()
+	defer a.power.mu.Unlock()
+	return a.power.pending
+}
+
+func scopeHas(sc []string, s string) bool {
+	for _, x := range sc {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCap(c string) bool {
+	for _, x := range caps(app.node.Kind) {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// keepAwakeLoop holds the system awake while transfers or scheduled jobs run.
+func (a *App) keepAwakeLoop() {
+	held := false
+	for range time.Tick(15 * time.Second) {
+		a.mu.Lock()
+		want := a.node.KeepAwake || true
+		a.mu.Unlock()
+		a.power.mu.Lock()
+		h := a.power.holds
+		a.power.mu.Unlock()
+		need := want && (a.jobs.active() > 0 || h > 0)
+		if need != held {
+			keepAwake(need)
+			held = need
+		}
+	}
+}
+
+func (a *App) hold(on bool) {
+	a.power.mu.Lock()
+	if on {
+		a.power.holds++
+	} else if a.power.holds > 0 {
+		a.power.holds--
+	}
+	a.power.mu.Unlock()
+}
+
+// ---------- Wake-on-LAN ----------
+
+func magicPacket(mac string) ([]byte, error) {
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) != 6 {
+		return nil, errors.New("invalid MAC address")
+	}
+	pkt := bytes.Repeat([]byte{0xFF}, 6)
+	for i := 0; i < 16; i++ {
+		pkt = append(pkt, hw...)
+	}
+	return pkt, nil
+}
+
+func sendWake(mac, bcast string, port, repeat int) error {
+	pkt, err := magicPacket(mac)
+	if err != nil {
+		return err
+	}
+	targets := map[string]bool{"255.255.255.255": true}
+	if net.ParseIP(bcast) != nil {
+		targets[bcast] = true
+	}
+	for _, i := range localNets() {
+		targets[i.Bcast] = true
+	}
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	sent := 0
+	if repeat < 1 {
+		repeat = 1
+	}
+	ports := []int{9, 7}
+	if port != 0 && port != 9 && port != 7 {
+		ports = append(ports, port)
+	}
+	for k := 0; k < repeat; k++ {
+		for t := range targets {
+			for _, p := range ports {
+				if _, err := c.WriteToUDP(pkt, &net.UDPAddr{IP: net.ParseIP(t), Port: p}); err == nil {
+					sent++
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if sent == 0 {
+		return errors.New("could not send the wake packet on any network")
+	}
+	return nil
+}
+
+func sendWakeTo(mac, hostport string) error {
+	pkt, err := magicPacket(mac)
+	if err != nil {
+		return err
+	}
+	c, err := net.Dial("udp", hostport)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	for i := 0; i < 3; i++ {
+		c.Write(pkt)
+	}
+	return nil
+}
+
+type wakeTarget struct {
+	Name   string
+	MACs   []string
+	Bcasts []string
+}
+
+// wakeTargetOf resolves a node or manual device. Caller holds a.mu.
+func (a *App) wakeTargetOf(id string) *wakeTarget {
+	if n := decode[NodeRec](a.recGet("node", id)); n != nil {
+		t := &wakeTarget{Name: n.Name}
+		for _, x := range n.WakeMACs {
+			t.MACs = append(t.MACs, x.MAC)
+			t.Bcasts = append(t.Bcasts, x.Bcast)
+		}
+		if len(t.MACs) > 0 {
+			return t
+		}
+		for _, x := range n.Nets {
+			t.MACs = append(t.MACs, x.MAC)
+			t.Bcasts = append(t.Bcasts, x.Bcast)
+		}
+		return t
+	}
+	if d := decode[WakeDevRec](a.recGet("wakedev", id)); d != nil {
+		return &wakeTarget{Name: d.Name, MACs: []string{d.MAC}, Bcasts: []string{d.Broadcast}}
+	}
+	return nil
+}
+
+// wakeNode sends wake packets from this node, from every awake peer, and through the router forward.
+func (a *App) wakeNode(id string) ([]string, error) {
+	a.mu.Lock()
+	t := a.wakeTargetOf(id)
+	st := a.settings()
+	port, rep, self := a.node.WakePort, a.node.WakeRepeat, a.node.Name
+	a.mu.Unlock()
+	if t == nil || len(t.MACs) == 0 {
+		return nil, errors.New("no MAC address is known for that device")
+	}
+	senders := []string{}
+	for i, m := range t.MACs {
+		if sendWake(m, t.Bcasts[i], port, rep) == nil && (len(senders) == 0 || senders[0] != self) {
+			senders = append([]string{self}, senders...)
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"macs": t.MACs, "bcasts": t.Bcasts})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, p := range a.onlinePeers() {
+		if p == id {
+			continue
+		}
+		wg.Add(1)
+		go func(p string) {
+			defer wg.Done()
+			resp, err := a.peerDo(p, "POST", "/api/peer/wake", bytes.NewReader(body), "", 6*time.Second)
+			if err == nil {
+				var out struct{ Name string }
+				json.NewDecoder(resp.Body).Decode(&out)
+				resp.Body.Close()
+				if resp.StatusCode == 200 {
+					mu.Lock()
+					senders = append(senders, out.Name)
+					mu.Unlock()
+				}
+			}
+		}(p)
+	}
+	wg.Wait()
+	if st.RouterWake != "" {
+		for _, m := range t.MACs {
+			if sendWakeTo(m, st.RouterWake) == nil {
+				senders = append(senders, "router forward ("+st.RouterWake+")")
+				break
+			}
+		}
+	}
+	return senders, nil
+}
+
+func (a *App) hWake(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	ok := c.U.can("power.wake", in.ID) && (len(c.Scope) == 0 || scopeHas(c.Scope, "power:"+in.ID))
+	t := a.wakeTargetOf(in.ID)
+	a.mu.Unlock()
+	if !ok {
+		fail(w, 403, "your account may not wake this device")
+		return
+	}
+	if t == nil {
+		fail(w, 404, "device not found")
+		return
+	}
+	senders, err := a.wakeNode(in.ID)
+	a.auditLog(c, "power.wake", t.Name, err == nil)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "senders": senders})
+}
+
+func (a *App) hPeerWake(w http.ResponseWriter, r *http.Request) {
+	var in struct{ MACs, Bcasts []string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	port, rep, name := a.node.WakePort, a.node.WakeRepeat, a.node.Name
+	a.mu.Unlock()
+	sent := false
+	for i, m := range in.MACs {
+		b := ""
+		if i < len(in.Bcasts) {
+			b = in.Bcasts[i]
+		}
+		if sendWake(m, b, port, rep) == nil {
+			sent = true
+		}
+	}
+	if !sent {
+		fail(w, 500, "could not send")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "name": name})
+}
+
+// waitOnline waits for a node to answer after a wake.
+func (a *App) waitOnline(id string, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		a.mu.Lock()
+		on := a.isOnline(id)
+		a.mu.Unlock()
+		if on {
+			return true
+		}
+		if resp, err := a.peerDo(id, "GET", "/api/status", nil, "", 3*time.Second); err == nil {
+			resp.Body.Close()
+			return true
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return false
+}
+
+// ---------- Wake-on-LAN readiness ----------
+
+type WolAdapter struct {
+	Name     string `json:"name"`
+	MAC      string `json:"mac"`
+	Wired    bool   `json:"wired"`
+	Magic    string `json:"magic"`     // on, off, unknown
+	AllowWak string `json:"allowWake"` // on, off, unknown
+	Up       bool   `json:"up"`
+}
+
+type WolReport struct {
+	Summary       string       `json:"summary"` // ready, sleep-only, not-ready, unknown
+	Why           string       `json:"why"`
+	Adapters      []WolAdapter `json:"adapters"`
+	FastStartup   string       `json:"fastStartup"`   // on, off, unknown
+	ModernStandby bool         `json:"modernStandby"` // S0 low power idle
+	Hibernate     bool         `json:"hibernate"`
+	Firmware      string       `json:"firmware"`
+	Checks        []WolCheck   `json:"checks"`
+}
+
+type WolCheck struct {
+	Name  string `json:"name"`
+	State string `json:"state"` // done, on, blocks, manual, warn
+	Text  string `json:"text"`
+	Fix   string `json:"fix,omitempty"`
+}
+
+func finishWolReport(r *WolReport) {
+	if len(r.Checks) > 0 {
+		return
+	}
+	wired := false
+	magic := false
+	for _, ad := range r.Adapters {
+		if ad.Wired {
+			wired = true
+			if ad.Magic != "off" && ad.AllowWak != "off" {
+				magic = true
+			}
+		}
+	}
+	r.Checks = append(r.Checks, WolCheck{Name: "MAC address shared with site", State: "done", Text: "Every adapter's address is published to the site."})
+	if !wired {
+		r.Checks = append(r.Checks, WolCheck{Name: "Wired adapter", State: "warn", Text: "No wired adapter found. Wake-on-LAN over Wi-Fi rarely works."})
+	} else if magic {
+		r.Checks = append(r.Checks, WolCheck{Name: "Adapter wakes on magic packet", State: "on", Text: "On"})
+	} else {
+		r.Checks = append(r.Checks, WolCheck{Name: "Adapter wakes on magic packet", State: "blocks", Text: "Off in the adapter's power settings", Fix: "adapter"})
+	}
+	switch r.FastStartup {
+	case "on":
+		r.Checks = append(r.Checks, WolCheck{Name: "Fast Startup", State: "blocks", Text: "Blocks wake from off", Fix: "faststartup"})
+	case "off":
+		r.Checks = append(r.Checks, WolCheck{Name: "Fast Startup", State: "on", Text: "Off"})
+	}
+	if r.ModernStandby {
+		r.Checks = append(r.Checks, WolCheck{Name: "Modern Standby", State: "warn", Text: "This PC uses Modern Standby (S0). Wake from sleep may not work; wake from hibernate or off usually does."})
+	}
+	r.Checks = append(r.Checks, WolCheck{Name: "Firmware wake setting", State: "manual", Text: "Check manually: in the BIOS/UEFI, enable Wake on LAN, \"Power on by PCI-E\" or similar, and disable ErP / deep sleep."})
+	switch {
+	case !wired || !magic:
+		r.Summary, r.Why = "not-ready", "The network adapter is not set to wake the PC."
+	case r.FastStartup == "on":
+		r.Summary, r.Why = "sleep-only", "Ready from sleep. Turn off Fast Startup to wake from shutdown as well."
+	case r.ModernStandby:
+		r.Summary, r.Why = "sleep-only", "Modern Standby may block wake from sleep; hibernate or shut down instead."
+	default:
+		r.Summary, r.Why = "ready", "Ready from sleep and shutdown (if the firmware allows it)."
+	}
+}
+
+func (a *App) hWolReadiness(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	rep := wolReadiness()
+	a.met.setWake(rep.Summary, rep.Why)
+	writeJSON(w, 200, rep)
+}
+
+func (a *App) hWolFix(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Fix string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	err := wolFix(in.Fix)
+	a.auditLog(c, "wol.fix", in.Fix, err == nil)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	rep := wolReadiness()
+	a.met.setWake(rep.Summary, rep.Why)
+	a.mu.Lock()
+	a.publishSelfLocked()
+	a.mu.Unlock()
+	writeJSON(w, 200, rep)
+}
+
+// ---------- session helper (tray app) queue ----------
+
+type HelperCmd struct {
+	ID      string            `json:"id"`
+	Type    string            `json:"type"` // toast, warn, warn-cancel, lock, displayoff, launch, script
+	Text    string            `json:"text,omitempty"`
+	Action  string            `json:"action,omitempty"`
+	Seconds int               `json:"seconds,omitempty"`
+	Exe     string            `json:"exe,omitempty"`
+	Cmd     string            `json:"cmd,omitempty"`
+	Session int               `json:"session,omitempty"`
+	Shell   string            `json:"shell,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+type HelperQueue struct {
+	mu      sync.Mutex
+	cmds    []HelperCmd
+	seen    map[int]time.Time
+	results map[string]chan string
+	issued  map[string]int // command ID -> session it was delivered to
+	wake    chan struct{}
+}
+
+func newHelperQueue() *HelperQueue {
+	return &HelperQueue{seen: map[int]time.Time{}, results: map[string]chan string{}, issued: map[string]int{}, wake: make(chan struct{}, 1)}
+}
+
+func (h *HelperQueue) add(c HelperCmd) string {
+	h.mu.Lock()
+	if c.ID == "" {
+		c.ID = randHex(6)
+	}
+	if c.Session == 0 {
+		c.Session = activeSession() // the person at the screen, not whichever session asks first
+	}
+	h.cmds = append(h.cmds, c)
+	if len(h.cmds) > 50 {
+		h.cmds = h.cmds[len(h.cmds)-50:]
+	}
+	h.mu.Unlock()
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+	return c.ID
+}
+
+func (h *HelperQueue) connected() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, t := range h.seen {
+		if time.Since(t) < 60*time.Second {
+			return true
+		}
+	}
+	return false
+}
+
+// call sends a command and waits for the helper's answer.
+func (h *HelperQueue) call(c HelperCmd, d time.Duration) (string, error) {
+	if !h.connected() {
+		return "", errors.New("nobody is signed in to the desktop, or the tray app is not running")
+	}
+	c.ID = randHex(6)
+	ch := make(chan string, 1)
+	h.mu.Lock()
+	h.results[c.ID] = ch
+	h.mu.Unlock()
+	h.add(c)
+	defer func() {
+		h.mu.Lock()
+		delete(h.results, c.ID)
+		h.mu.Unlock()
+	}()
+	select {
+	case s := <-ch:
+		return s, nil
+	case <-time.After(d):
+		return "", errors.New("the tray app did not answer in time")
+	}
+}
+
+func (a *App) hHelperPoll(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) {
+		fail(w, 403, "local only")
+		return
+	}
+	sess, _ := strconv.Atoi(r.URL.Query().Get("session"))
+	if s, err := helperSession(r); err == nil && runtime.GOOS == "windows" {
+		sess = s // the session comes from the connection's owner, not the caller's claim
+	} else if runtime.GOOS == "windows" {
+		fail(w, 403, "cannot identify the caller")
+		return
+	}
+	h := a.helper
+	end := time.Now().Add(25 * time.Second)
+	for {
+		h.mu.Lock()
+		h.seen[sess] = time.Now()
+		var mine, rest []HelperCmd
+		for _, c := range h.cmds {
+			if c.Session == 0 || c.Session == sess {
+				h.issued[c.ID] = sess
+				mine = append(mine, c)
+			} else {
+				rest = append(rest, c)
+			}
+		}
+		if len(mine) > 0 {
+			h.cmds = rest
+		}
+		h.mu.Unlock()
+		if len(mine) > 0 || time.Now().After(end) {
+			a.mu.Lock()
+			info := map[string]any{"name": a.node.Name, "port": a.node.Port, "fp": a.certFP, "setup": !a.inSite(), "site": a.node.SiteName}
+			a.mu.Unlock()
+			writeJSON(w, 200, map[string]any{"cmds": mine, "node": info})
+			return
+		}
+		select {
+		case <-h.wake:
+		case <-time.After(time.Until(end)):
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) {
+		fail(w, 403, "local only")
+		return
+	}
+	var in struct{ ID, Result string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	// a result counts only from the session the command was delivered to
+	a.helper.mu.Lock()
+	want, known := a.helper.issued[in.ID]
+	delete(a.helper.issued, in.ID)
+	a.helper.mu.Unlock()
+	sess, serr := helperSession(r)
+	if !known || (runtime.GOOS == "windows" && (serr != nil || sess != want)) {
+		fail(w, 403, "unknown command")
+		return
+	}
+	if in.Result == "cancelled" {
+		a.power.mu.Lock()
+		if a.power.cancel != nil {
+			close(a.power.cancel)
+			a.power.cancel = nil
+			logf("the signed-in user cancelled the pending %v", a.power.pending.Action)
+			a.power.pending = nil
+		}
+		a.power.mu.Unlock()
+	}
+	a.helper.mu.Lock()
+	if ch, ok := a.helper.results[in.ID]; ok {
+		ch <- in.Result
+	}
+	a.helper.mu.Unlock()
+	okJSON(w)
+}
+
+func joinNonEmpty(sep string, xs ...string) string {
+	out := []string{}
+	for _, x := range xs {
+		if strings.TrimSpace(x) != "" {
+			out = append(out, x)
+		}
+	}
+	return strings.Join(out, sep)
+}

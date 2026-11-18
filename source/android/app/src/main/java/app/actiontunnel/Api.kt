@@ -1,0 +1,233 @@
+package app.actiontunnel
+
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.IOException
+import java.net.InetAddress
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+
+class ApiError(val code: Int, msg: String, val data: JSONObject = JSONObject()) : Exception(msg)
+
+fun sha256Hex(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+/** Accepts a server only if its certificate's SHA-256 is one of the site's pinned device fingerprints. */
+class PinnedTrust(private val pins: () -> Set<String>, private val tofu: ((String) -> Unit)? = null) : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
+        if (chain.isEmpty()) throw java.security.cert.CertificateException("no certificate")
+        val fp = sha256Hex(chain[0].encoded)
+        val p = pins()
+        if (p.isEmpty() && tofu != null) { tofu.invoke(fp); return }
+        if (fp !in p) throw java.security.cert.CertificateException("certificate does not match the site (pinned fingerprint)")
+    }
+    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+}
+
+fun pinnedClient(pins: () -> Set<String>, timeoutSec: Long = 20, tofu: ((String) -> Unit)? = null): OkHttpClient {
+    val tm = PinnedTrust(pins, tofu)
+    val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }
+    return OkHttpClient.Builder()
+        .sslSocketFactory(ctx.socketFactory, tm)
+        .hostnameVerifier { _, _ -> true } // identity is the pinned certificate, not the name
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(timeoutSec, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+}
+
+fun isPrivate(host: String): Boolean = try {
+    val a = InetAddress.getByName(host.substringBeforeLast(":").trim('[', ']'))
+    a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || (a.address.size == 4 && (a.address[0].toInt() and 0xff) == 100 && (a.address[1].toInt() and 0xc0) == 64)
+} catch (_: Exception) { false }
+
+private val JSON = "application/json".toMediaType()
+
+/** One connection to a site: picks the first path that answers (LAN, then direct, then relay). */
+class SiteConn(val site: SiteEntry) {
+    var addr = ""
+    var nodeId = ""
+    var path = ""
+    private val pins: () -> Set<String> = { site.nodes.flatMap { listOf(it.fp, it.nextFp) }.filter { it.isNotEmpty() }.toSet() }
+    val client: OkHttpClient = pinnedClient(pins)
+    val longClient: OkHttpClient = client.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+
+    /** Addresses that just failed are tried last for two minutes, so one stuck device does not hold up the app. */
+    private val bad = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun isBad(a: String) = (bad[a] ?: 0L) > System.currentTimeMillis()
+    fun markBad(a: String) { if (a.isNotEmpty()) bad[a] = System.currentTimeMillis() + 120_000 }
+
+    /** Ends a session on the device that issued it; best effort, a few seconds at most. */
+    fun endSession(token: String) {
+        if (addr.isEmpty()) return
+        val quick = client.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).build()
+        try {
+            quick.newCall(Request.Builder().url("https://$addr/api/logout").post("{}".toRequestBody(JSON)).header("Authorization", "Bearer $token").header("X-AT", "1").build()).execute().close()
+        } catch (_: Exception) {}
+    }
+
+    suspend fun connect(preferRelay: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val cands = mutableListOf<Pair<String, String>>() // address, expected node
+        if (preferRelay) site.nodes.filter { it.relay || it.kind == "agent" }.forEach { n -> (n.addrs + n.pub).forEach { cands += it to n.id } }
+        if (site.lastAddr.isNotEmpty()) cands += site.lastAddr to site.lastNode
+        site.nodes.sortedBy { if (it.relay) 0 else 1 }.forEach { n -> n.addrs.forEach { cands += it to n.id } }
+        site.nodes.sortedBy { if (it.relay) 0 else 1 }.forEach { n -> n.pub.forEach { cands += it to n.id } }
+        val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
+        val distinct = cands.distinctBy { it.first }.sortedBy { if (isBad(it.first)) 1 else 0 }
+        val found = coroutineScope {
+            distinct.map { (a, _) ->
+                async {
+                    try {
+                        probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
+                            val o = JSONObject(r.body?.string() ?: "{}")
+                            if (o.s("siteId") == site.id) Triple(a, o.s("node"), distinct.indexOfFirst { it.first == a }) else null
+                        }
+                    } catch (_: Exception) { null }
+                }
+            }.awaitAll().filterNotNull().minByOrNull { it.third }
+        } ?: return@withContext false
+        addr = found.first; nodeId = found.second
+        val n = site.nodes.find { it.id == nodeId }
+        path = when { isPrivate(addr) -> "LAN"; n?.relay == true && site.nodes.size > 1 -> "relay"; else -> "direct" }
+        site.lastAddr = addr; site.lastNode = nodeId
+        Store.upsert(site)
+        true
+    }
+
+    private fun build(method: String, p: String, body: RequestBody?, node: String?, auth: Boolean = true): Request {
+        val b = Request.Builder().url("https://$addr$p").method(method, body)
+        if (auth && site.token.isNotEmpty()) b.header("Authorization", "Bearer ${site.token}")
+        if (node != null && node.isNotEmpty() && node != nodeId) b.header("X-AT-Node", node)
+        b.header("X-AT", "1")
+        return b.build()
+    }
+
+    suspend fun call(method: String, p: String, body: JSONObject? = null, node: String? = null, extraHeaders: Map<String, String> = emptyMap()): JSONObject =
+        withContext(Dispatchers.IO) {
+            if (addr.isEmpty() && !connect()) throw ApiError(0, "Cannot reach ${site.name}. Check the network, or wake a device.")
+            val rb = body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(JSON) else null
+            var req = build(method, p, rb, node)
+            if (extraHeaders.isNotEmpty()) req = req.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
+            val resp = try { client.newCall(req).execute() } catch (e: IOException) {
+                // the path went away (left home Wi-Fi, device slept or stopped answering): find another and retry once
+                markBad(addr)
+                if (!connect()) throw ApiError(0, "Cannot reach ${site.name}: ${e.message}")
+                client.newCall(build(method, p, rb, node)).execute()
+            }
+            val first = resp.use { r ->
+                val txt = r.body?.string() ?: ""
+                val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
+                if (r.code == 401 && !p.startsWith("/api/login") && deviceLogin()) null
+                else if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o)
+                else o
+            }
+            first ?: client.newCall(build(method, p, rb, node).let { q -> if (extraHeaders.isEmpty()) q else q.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build() })
+                .execute().use { r ->
+                    val txt = r.body?.string() ?: ""
+                    val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
+                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o)
+                    o
+                }
+        }
+
+    /**
+     * The session belongs to the device that issued it. When that device is asleep and
+     * another one answers, sign in there with the account key kept from the last password
+     * sign-in (the phone must still be paired). Returns true when a new session was made.
+     */
+    private fun deviceLogin(): Boolean {
+        if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
+        val body = jobj("user" to site.user, "seed" to site.keySeed).toString().toRequestBody(JSON)
+        val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
+            .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").build()
+        return try {
+            client.newCall(req).execute().use { r ->
+                val o = JSONObject(r.body?.string() ?: "{}")
+                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; Store.upsert(site) }; return false }
+                site.token = o.s("token"); Store.upsert(site); true
+            }
+        } catch (_: Exception) { false }
+    }
+
+    fun rawGet(p: String, rangeFrom: Long = 0): Response {
+        val b = build("GET", p, null, null).newBuilder()
+        if (rangeFrom > 0) b.header("Range", "bytes=$rangeFrom-")
+        return longClient.newCall(b.build()).execute()
+    }
+
+    fun rawPut(p: String, body: RequestBody): Response = longClient.newCall(build("PUT", p, body, null)).execute()
+}
+
+object Pairing {
+    /** Payload of the QR code shown by a node ("actiontunnel:{json}"). */
+    data class Payload(val site: String, val siteName: String, val node: String, val name: String, val addrs: List<String>, val pub: List<String>, val fp: String, val code: String)
+
+    /** Compact form "AT1|code|fingerprint(base64url)|addr,addr" (0.3), or the older JSON form. */
+    fun parse(text: String): Payload? = try {
+        val t = text.trim()
+        if (t.startsWith("AT1|")) {
+            val p = t.split("|")
+            val fp = android.util.Base64.decode(p[2], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+                .joinToString("") { "%02x".format(it) }
+            val addrs = p.getOrElse(3) { "" }.split(",").filter { it.isNotBlank() }
+            Payload("", "", "", "", addrs.filter { isPrivate(it.substringBeforeLast(":")) }, addrs.filter { !isPrivate(it.substringBeforeLast(":")) }, fp, p[1])
+        } else {
+            val o = JSONObject(t.removePrefix("actiontunnel:"))
+            Payload(o.s("site"), o.s("siteName"), o.s("node"), o.s("name"), o.a("addrs").strs(), o.a("pub").strs(), o.s("fp"), o.s("code"))
+        }
+    } catch (_: Exception) { null }
+
+    /** Pairs this phone. With a typed code (no QR) the first certificate seen is trusted and shown to the user. */
+    suspend fun pair(p: Payload, onFingerprint: (String) -> Unit = {}): SiteEntry = withContext(Dispatchers.IO) {
+        var seen = ""
+        val cl = pinnedClient({ if (p.fp.isNotEmpty()) setOf(p.fp) else emptySet() }, 20) { seen = it; onFingerprint(it) }
+        var last: Exception? = null
+        for (a in (p.addrs + p.pub).distinct()) {
+            try {
+                val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android").toString().toRequestBody(JSON)
+                cl.newCall(Request.Builder().url("https://$a/api/pair").post(body).header("X-AT", "1").build()).execute().use { r ->
+                    val o = JSONObject(r.body?.string() ?: "{}")
+                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Pairing failed"))
+                    var nodes = o.a("nodes").objs().map { NodeEntry.from(it) }
+                    if (p.fp.isEmpty() && seen.isNotEmpty()) nodes = nodes.map { if (it.fp.isEmpty()) it.copy(fp = seen) else it }
+                    val s = SiteEntry(o.s("site"), o.s("siteName"), nodes, o.s("device"), o.s("secret"), lastAddr = a, lastNode = p.node)
+                    Store.upsert(s)
+                    Store.current = s.id
+                    return@withContext s
+                }
+            } catch (e: ApiError) { throw e } catch (e: Exception) { last = e }
+        }
+        throw ApiError(0, "Could not reach the device: ${last?.message ?: "no address answered"}")
+    }
+}
+
+/** The name the owner gave this phone (Settings › About phone), else maker and model. */
+fun phoneName(): String {
+    val cr = AppState.ctx.contentResolver
+    val named = listOf(
+        { android.provider.Settings.Global.getString(cr, android.provider.Settings.Global.DEVICE_NAME) },
+        { android.provider.Settings.Secure.getString(cr, "bluetooth_name") },
+        { android.provider.Settings.System.getString(cr, "device_name") },
+    ).firstNotNullOfOrNull { f -> runCatching { f() }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() } }
+    val model = (if (Build.MODEL.startsWith(Build.MANUFACTURER, true)) Build.MODEL else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}").trim()
+    return when {
+        named == null -> model
+        named.equals(Build.MODEL, true) || named.equals(model, true) -> model
+        else -> "$named ($model)".take(60)
+    }
+}

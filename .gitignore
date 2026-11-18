@@ -1,0 +1,14 @@
+# signing material never belongs here
+*.jks
+*.keystore
+keystore.properties
+*private.key
+*.REVOKED
+release-key/
+# build output inside the source tree
+source/**/build/
+source/**/.gradle/
+source/**/bin/
+source/**/obj/
+source/android/.kotlin/
+source/node/actiontunnel

@@ -1,0 +1,64 @@
+{
+  "channel": "stable",
+  "expires": 1858078445,
+  "files": {
+    "linux-amd64": {
+      "sha256": "d3f94470386529800d04930ca6fe5aaf8cf377014cc854e34330233d9ca95507",
+      "size": "11206840",
+      "url": "linux-x64/actiontunnel"
+    },
+    "linux-arm64": {
+      "sha256": "f011f0a34b092efbfdca54f6b92e9da046226b546b776711b3f43c3f0f0d5e53",
+      "size": "10617016",
+      "url": "raspberry-pi-arm64/actiontunnel"
+    },
+    "pkg-android": {
+      "label": "Android app",
+      "sha256": "a4b2cf10233ca09819ba22811e1ab321fc08bb973ee9af0f3fd0ef02b9fe527d",
+      "size": "3894734",
+      "url": "android/ActionTunnel-0.4.0.apk"
+    },
+    "pkg-deb-amd64": {
+      "label": "Debian/Ubuntu package (x64)",
+      "sha256": "89a6ff62e78a601ec6fe969f19ddd2c3c698d49867e706b4d174a8609aba39b1",
+      "size": "3770748",
+      "url": "linux-x64/actiontunnel_0.4.0_amd64.deb"
+    },
+    "pkg-deb-arm64": {
+      "label": "Raspberry Pi package (arm64)",
+      "sha256": "0a923bcef234dc0a60ad386077ff626b21428a8626aa6fa92a81cabdaee6e4e3",
+      "size": "3391130",
+      "url": "raspberry-pi-arm64/actiontunnel_0.4.0_arm64.deb"
+    },
+    "pkg-synology-amd64": {
+      "label": "Synology package (DSM 7, x86-64)",
+      "sha256": "25b6666e0c6f404a43fafab2c3cffd5da2d8db37190b19f2de6988825417ccbf",
+      "size": "4567040",
+      "url": "synology/ActionTunnel-0.4.0-x86_64.spk"
+    },
+    "pkg-windows": {
+      "label": "Windows package (folder on GitHub)",
+      "link": "https://github.com/InoSiX/ActionTunnel/tree/main/windows"
+    },
+    "windows-amd64": {
+      "sha256": "23d4ca01b535da0015009ba453f84660030d79c687c100072552ed956e94e421",
+      "size": "11750912",
+      "url": "windows/app/ActionTunnel.exe"
+    },
+    "windows-amd64+desktop": {
+      "file": "ActionTunnel.Desktop.exe",
+      "sha256": "8d18dc491294dada172ba690983f0c4037e93f21c15c3942c7bc70d1de327fe9",
+      "size": "69120",
+      "url": "windows/app/ActionTunnel.Desktop.exe"
+    },
+    "windows-amd64+sensors": {
+      "file": "ActionTunnel.Sensors.exe",
+      "sha256": "8b2695ffde9d29d4b87f8a142f18f49bac8d28b325c08b06f407cc4759434e13",
+      "size": "22528",
+      "url": "windows/app/ActionTunnel.Sensors.exe"
+    }
+  },
+  "notes": "Join handshake and QR join, relay holder warnings, backups, profile import/export, units, PawnIO install, updates from GitHub.",
+  "sig": "74e1tfq8qcDWGBpL8ikTj28//GwTnTCIDXKPt2K1ABLjPVVcaIxecu8CJJ2JKqh02bVjWRQnOhVYufGQ/3vJAg==",
+  "version": "0.4.0"
+}

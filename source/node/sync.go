@@ -1,0 +1,728 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// ---------- presence ----------
+
+// isOnline: the node was heard from recently and, if this node tried to reach it,
+// it answered. A device that only sends beacons or makes outgoing calls, but cannot
+// be reached (a firewall, Windows treating the network as Public, a service still
+// starting after a wake), is "seen" but not online. Caller holds a.mu.
+func (a *App) isOnline(id string) bool {
+	if id == a.node.NodeID {
+		return true
+	}
+	t, ok := a.online[id]
+	// Devices sync every 30 seconds in both directions and send beacons every 5 on the
+	// LAN. 65 seconds rides out a missed sync without flapping; a device that goes away
+	// is marked offline sooner, by the first call to it that fails.
+	return ok && time.Since(t) < 65*time.Second && !a.notAnswering(id)
+}
+
+// isSeen: a sign of life within 25 seconds. Caller holds a.mu.
+func (a *App) isSeen(id string) bool {
+	t, ok := a.online[id]
+	return ok && time.Since(t) < 25*time.Second
+}
+
+// notAnswering: the last attempt to reach the node failed, within 90 seconds, and
+// nothing reached it since. Caller holds a.mu.
+func (a *App) notAnswering(id string) bool {
+	f, ok := a.unreach[id]
+	return ok && time.Since(f) < 90*time.Second
+}
+
+// markReach records the result of an attempt to reach a peer. Caller does not hold a.mu.
+func (a *App) markReach(id string, ok bool) {
+	a.mu.Lock()
+	if ok {
+		delete(a.unreach, id)
+		a.online[id] = time.Now()
+	} else {
+		a.unreach[id] = time.Now()
+		delete(a.addrs, id)
+	}
+	a.mu.Unlock()
+}
+
+// relayHolder is the first online node in the site's relay order. Caller holds a.mu.
+func (a *App) relayHolder() string {
+	st := a.settings()
+	order := append([]string{}, st.RelayOrder...)
+	for _, r := range a.recList("node") {
+		if n := decode[NodeRec](r); n != nil && n.Kind == "agent" {
+			order = append(order, r.ID)
+		}
+	}
+	for _, r := range a.recList("node") {
+		order = append(order, r.ID)
+	}
+	for _, id := range order {
+		if a.recGet("node", id) != nil && a.isOnline(id) {
+			return id
+		}
+	}
+	return a.node.NodeID
+}
+
+func (a *App) publicAddrs() []string {
+	out := []string{}
+	port := a.node.Port
+	if a.node.PublicPort > 0 && a.node.PublicPort < 65536 {
+		port = a.node.PublicPort
+	}
+	if a.node.DDNSDomain != "" {
+		out = append(out, net.JoinHostPort(a.node.DDNSDomain, strconv.Itoa(port)))
+	}
+	if a.pubIP != "" {
+		out = append(out, net.JoinHostPort(a.pubIP, strconv.Itoa(port)))
+	}
+	return out
+}
+
+// publishSelfLocked writes this node's record (addresses, MACs, folders, capabilities) to the site.
+func (a *App) publishSelfLocked() {
+	if !a.inSite() {
+		return
+	}
+	folders := []string{}
+	for _, f := range a.node.Folders {
+		folders = append(folders, f.Name)
+	}
+	a.updateWakeMACs()
+	prev := decode[NodeRec](a.recGet("node", a.node.NodeID))
+	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: localNets(), Port: a.node.Port,
+		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
+		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: netProfileWarning()}
+	if prev != nil {
+		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
+	}
+	if wk, wy := a.met.getWakeSafe(); wk != "" {
+		n.Wake, n.WakeWhy = wk, wy
+	}
+	if prev != nil && equalJSON(prev, n) {
+		return
+	}
+	a.recPut("node", a.node.NodeID, n, false, "", nil)
+}
+
+var leaving atomic.Bool
+
+func (a *App) onDBChange() {
+	// If this node was removed from the site by another node, leave. The check is
+	// repeated under the lock, because a re-adopted node publishes a fresh record
+	// right after merging the old tombstone.
+	if a.inSite() {
+		if r := a.db.Recs[rkey("node", a.node.NodeID)]; r != nil && r.Del && r.Origin != a.node.NodeID && leaving.CompareAndSwap(false, true) {
+			go func() {
+				defer leaving.Store(false)
+				time.Sleep(time.Second)
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				r := a.db.Recs[rkey("node", a.node.NodeID)]
+				if !a.inSite() || r == nil || !r.Del || r.Origin == a.node.NodeID {
+					return
+				}
+				logf("this node was removed from the site")
+				a.leaveLocked()
+			}()
+		}
+	}
+}
+
+// ---------- replication ----------
+
+func (a *App) syncLoop() {
+	t := time.NewTicker(30 * time.Second)
+	for {
+		select {
+		case <-t.C:
+		case <-a.syncNow:
+			time.Sleep(500 * time.Millisecond)
+		}
+		a.mu.Lock()
+		if !a.inSite() {
+			a.mu.Unlock()
+			continue
+		}
+		a.publishSelfLocked()
+		recs := make([]*Record, 0, len(a.db.Recs))
+		for _, r := range a.db.Recs {
+			recs = append(recs, r)
+		}
+		peers := []string{}
+		for _, r := range a.recList("node") {
+			if r.ID != a.node.NodeID {
+				peers = append(peers, r.ID)
+			}
+		}
+		a.mu.Unlock()
+		body, _ := json.Marshal(map[string]any{"recs": recs})
+		for _, id := range peers {
+			go func(id string) {
+				resp, err := a.peerDo(id, "POST", "/api/peer/sync", bytes.NewReader(body), "", 20*time.Second)
+				if err != nil {
+					return
+				}
+				defer resp.Body.Close()
+				var out struct{ Recs []*Record }
+				if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&out) == nil {
+					a.mu.Lock()
+					a.merge(out.Recs)
+					a.mu.Unlock()
+				}
+			}(id)
+		}
+	}
+}
+
+func (a *App) hPeerSync(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Recs []*Record }
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	a.mu.Lock()
+	a.merge(in.Recs)
+	recs := make([]*Record, 0, len(a.db.Recs))
+	for _, rr := range a.db.Recs {
+		recs = append(recs, rr)
+	}
+	a.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"recs": recs})
+}
+
+// ---------- site views ----------
+
+func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	nodes := []map[string]any{}
+	for _, rr := range a.recList("node") {
+		n := decode[NodeRec](rr)
+		if n == nil {
+			continue
+		}
+		nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
+			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": n.DDNS, "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
+	}
+	wake := []map[string]any{}
+	for _, rr := range a.recList("wakedev") {
+		if d := decode[WakeDevRec](rr); d != nil {
+			wake = append(wake, map[string]any{"id": rr.ID, "name": d.Name, "mac": d.MAC, "ip": d.IP, "broadcast": d.Broadcast})
+		}
+	}
+	devs := []map[string]any{}
+	for _, rr := range a.recList("device") {
+		if d := decode[DeviceRec](rr); d != nil && !d.Revoked {
+			devs = append(devs, map[string]any{"id": rr.ID, "name": d.Name, "kind": d.Kind, "owner": d.Owner, "created": d.Created, "expires": d.Expires})
+		}
+	}
+	sess := []map[string]any{}
+	for k, s := range a.sessions {
+		if s.Kind == "web" && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+			sess = append(sess, map[string]any{"id": k[:12], "user": s.User, "ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "expires": s.Exp.Unix(), "current": c.Sess == s})
+		}
+	}
+	stores := []map[string]any{}
+	for _, rr := range a.recList("storage") {
+		if s := decode[StorageRec](rr); s != nil && (c.U.storageOK(rr.ID, false) || c.U.can("nas.edit", a.node.NodeID)) {
+			opts := map[string]string{}
+			for k, v := range s.Opts {
+				if !strings.Contains(strings.ToLower(k), "token") && !strings.Contains(strings.ToLower(k), "secret") {
+					opts[k] = v
+				}
+			}
+			stores = append(stores, map[string]any{"id": rr.ID, "name": s.Name, "type": s.Type, "host": s.Host, "port": s.Port, "share": s.Share, "user": s.User,
+				"via": s.Via, "opts": opts, "access": map[bool]string{true: "rw", false: "r"}[c.U.storageOK(rr.ID, true)]})
+		}
+	}
+	labels := map[string]string{}
+	for _, rr := range a.recList("label") {
+		var l string
+		json.Unmarshal(rr.Data, &l)
+		labels[rr.ID] = l
+	}
+	unpaired := []map[string]any{}
+	for id, b := range a.beacons {
+		if time.Since(b.seen) < 30*time.Second {
+			unpaired = append(unpaired, map[string]any{"id": id, "name": b.Name, "ip": b.from, "port": b.Port})
+		}
+	}
+	st := a.settings()
+	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs,
+		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "permDefs": permDefs, "relayChange": a.relayChangeJSON()}
+	if c.U.can("devices.config", a.node.NodeID) {
+		safe := *st
+		safe.PushKey = ""
+		safe.UpdateToken = map[bool]string{true: "set", false: ""}[st.UpdateToken != ""]
+		if safe.SMTP != nil {
+			sm := map[string]string{}
+			for k, v := range safe.SMTP {
+				if k != "pass" {
+					sm[k] = v
+				}
+			}
+			safe.SMTP = sm
+		}
+		sm := map[string]any{}
+		b, _ := json.Marshal(safe)
+		json.Unmarshal(b, &sm)
+		if c.U.Master {
+			sm["pushKeyShown"] = st.PushKey
+		}
+		out["settings"] = sm
+	}
+	writeJSON(w, 200, out)
+}
+
+func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in map[string]json.RawMessage
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.settings()
+	cur, _ := json.Marshal(st)
+	var m map[string]json.RawMessage
+	json.Unmarshal(cur, &m)
+	for k, v := range in {
+		if k == "pushKey" || (k == "roles" && !c.U.Master) {
+			continue
+		}
+		if k == "updateToken" {
+			var t string
+			json.Unmarshal(v, &t)
+			if t == "set" {
+				continue // unchanged
+			}
+		}
+		switch k {
+		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken":
+			if !c.U.Master && !c.U.can("users.manage", "*") {
+				continue // security settings: master or user managers only
+			}
+		}
+		if k == "smtp" {
+			var nv map[string]string
+			json.Unmarshal(v, &nv)
+			if nv == nil {
+				nv = map[string]string{}
+			}
+			if nv["pass"] == "" && st.SMTP != nil {
+				nv["pass"] = st.SMTP["pass"]
+			}
+			v, _ = json.Marshal(nv)
+		}
+		m[k] = v
+	}
+	if name, ok := in["siteName"]; ok {
+		var s string
+		json.Unmarshal(name, &s)
+		if s = strings.TrimSpace(s); s != "" && len(s) < 60 {
+			a.node.SiteName = s
+			a.saveNode()
+		}
+	}
+	b, _ := json.Marshal(m)
+	var ns SiteSettings
+	if json.Unmarshal(b, &ns) != nil {
+		fail(w, 400, "bad settings")
+		return
+	}
+	if ns.PushKey == "" {
+		ns.PushKey = randHex(32)
+	}
+	clamp := func(v *int, lo, hi int) {
+		if *v < lo {
+			*v = lo
+		}
+		if *v > hi {
+			*v = hi
+		}
+	}
+	clamp(&ns.SessionHours, 1, 720)
+	clamp(&ns.LockoutN, 3, 20)
+	clamp(&ns.AuditDays, 30, 3650)
+	if err := a.sput(c, "settings", "site", ns, false); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	go a.auditLog(c, "site.settings", "", true)
+	okJSON(w)
+}
+
+func (a *App) hWakeDevAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID, Name, MAC, IP, Broadcast string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	hw, err := net.ParseMAC(strings.TrimSpace(in.MAC))
+	in.Name = strings.TrimSpace(in.Name)
+	if err != nil || len(hw) != 6 || in.Name == "" || len(in.Name) > 40 {
+		fail(w, 400, "enter a name and a MAC address like 00:11:22:33:44:55")
+		return
+	}
+	for _, s := range []string{in.IP, in.Broadcast} {
+		if s != "" && net.ParseIP(strings.TrimSpace(s)) == nil {
+			fail(w, 400, "the IP or broadcast address is not valid")
+			return
+		}
+	}
+	if in.ID == "" {
+		in.ID = "w-" + randHex(6)
+	}
+	a.mu.Lock()
+	err = a.sput(c, "wakedev", in.ID, WakeDevRec{Name: in.Name, MAC: hw.String(), IP: strings.TrimSpace(in.IP), Broadcast: strings.TrimSpace(in.Broadcast)}, false)
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}
+
+func (a *App) hWakeDevDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.delSigned(w, c, "wakedev", r.URL.Query().Get("id"))
+}
+
+func (a *App) hNodeRemove(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rr := a.recGet("node", in.ID)
+	if rr == nil {
+		fail(w, 404, "node not found")
+		return
+	}
+	if in.ID == a.node.NodeID {
+		fail(w, 400, "use Settings > Backup and reset > Leave site on this device instead")
+		return
+	}
+	if err := a.sput(c, "node", in.ID, struct{}{}, true); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	a.rotateSiteKeyLocked()
+	a.pruneRelayOrderLocked(c, in.ID)
+	go a.auditLog(c, "node.remove", in.ID, true)
+	okJSON(w)
+}
+
+func (a *App) hLabel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ MAC, Label string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	hw, err := net.ParseMAC(in.MAC)
+	if err != nil {
+		fail(w, 400, "bad MAC address")
+		return
+	}
+	a.mu.Lock()
+	err = a.sput(c, "label", hw.String(), strings.TrimSpace(in.Label), strings.TrimSpace(in.Label) == "")
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}
+
+// leaveLocked removes this node from its site and returns to setup state.
+func (a *App) leaveLocked() {
+	a.node.SiteID, a.node.SiteKey, a.node.SiteRoot, a.node.SiteName = "", nil, "", ""
+	a.db = SiteDB{Recs: map[string]*Record{}}
+	a.saveDB()
+	a.saveNode()
+	a.sessions = map[string]*Session{}
+	a.setupCode = randDigits(8)
+	os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
+	logf("left the site; new setup code %s", a.setupCode)
+	go a.unmapIfMapped() // a device that left must not keep the router port pointed at itself
+}
+
+func (a *App) hLeave(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Reset bool }
+	readJSON(w, r, &in)
+	a.auditLog(c, "node.leave", "", true)
+	a.mu.Lock()
+	if rr := a.recGet("node", a.node.NodeID); rr != nil {
+		a.recPut("node", rr.ID, struct{}{}, true, "", nil) // a node may always remove itself
+	}
+	a.mu.Unlock()
+	// give the removal a moment to reach the peers
+	select {
+	case a.syncNow <- struct{}{}:
+	default:
+	}
+	time.Sleep(2 * time.Second)
+	a.mu.Lock()
+	a.leaveLocked()
+	if in.Reset {
+		a.node.Folders = nil
+		a.node.Mode = "lan"
+		a.saveNode()
+		os.Remove(filepath.Join(a.dir, "jobs.dat"))
+		os.Remove(filepath.Join(a.dir, "history.dat"))
+		os.Remove(filepath.Join(a.dir, "notes.dat"))
+	}
+	a.mu.Unlock()
+	okJSON(w)
+}
+
+// ---------- config export / import ----------
+
+func (a *App) hExport(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Passphrase string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Passphrase) < 10 {
+		fail(w, 400, "choose a passphrase of at least 10 characters")
+		return
+	}
+	a.mu.Lock()
+	b, _ := json.Marshal(map[string]any{"node": a.node, "db": a.db, "version": version, "exported": time.Now().Unix()})
+	name := a.node.Name
+	a.mu.Unlock()
+	sealed := sealWithPass(in.Passphrase, b)
+	a.auditLog(c, "config.export", "", true)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="ActionTunnel-%s-%s.atbackup"`, safeName(name), time.Now().Format("2006-01-02")))
+	w.Write(sealed)
+}
+
+func (a *App) hImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Passphrase, Data string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(in.Data)
+	if err != nil {
+		fail(w, 400, "bad file")
+		return
+	}
+	pl, err := unsealWithPass(in.Passphrase, raw)
+	if err != nil {
+		fail(w, 400, "wrong passphrase or damaged file")
+		return
+	}
+	var b struct {
+		Node NodeConf
+		DB   SiteDB
+	}
+	if json.Unmarshal(pl, &b) != nil {
+		fail(w, 400, "bad file")
+		return
+	}
+	a.mu.Lock()
+	if b.Node.SiteID == a.node.SiteID {
+		// same site: restore this node's own settings and merge the database
+		id, port := a.node.NodeID, a.node.Port
+		a.node = b.Node
+		a.node.NodeID, a.node.Port = id, port
+		recs := []*Record{}
+		for _, rr := range b.DB.Recs {
+			recs = append(recs, rr)
+		}
+		a.merge(recs)
+		a.saveNode()
+	} else {
+		a.mu.Unlock()
+		fail(w, 400, "this backup belongs to a different site; leave the current site first")
+		return
+	}
+	a.mu.Unlock()
+	a.auditLog(c, "config.import", "", true)
+	okJSON(w)
+}
+
+func safeName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`\/:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, s)
+}
+
+// ---------- audit log ----------
+
+type auditEntry struct {
+	T      int64  `json:"t"`
+	User   string `json:"user"`
+	Device string `json:"device,omitempty"`
+	IP     string `json:"ip,omitempty"`
+	Node   string `json:"node"`
+	Action string `json:"action"`
+	Detail string `json:"detail,omitempty"`
+	OK     bool   `json:"ok"`
+}
+
+var auditMu = make(chan struct{}, 1)
+
+func (a *App) auditLog(c *Ctx, action, detail string, ok bool) {
+	if c == nil {
+		c = &Ctx{Name: "system"}
+	}
+	e := auditEntry{T: time.Now().Unix(), User: c.Name, Device: c.Dev, IP: c.IP, Node: a.node.Name, Action: action, Detail: detail, OK: ok}
+	b, _ := json.Marshal(e)
+	auditMu <- struct{}{}
+	defer func() { <-auditMu }()
+	f, err := os.OpenFile(filepath.Join(a.dir, "audit.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	f.Write(append(b, '\n'))
+	f.Close()
+}
+
+func (a *App) readAudit(limit int, q string) []auditEntry {
+	f, err := os.Open(filepath.Join(a.dir, "audit.log"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	out := []auditEntry{}
+	sc := bufio.NewScanner(f)
+	q = strings.ToLower(q)
+	for sc.Scan() {
+		if q != "" && !strings.Contains(strings.ToLower(sc.Text()), q) {
+			continue
+		}
+		var e auditEntry
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
+}
+
+func (a *App) hPeerAudit(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"entries": a.readAudit(500, r.URL.Query().Get("q"))})
+}
+
+func (a *App) hAudit(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	q := r.URL.Query().Get("q")
+	all := a.readAudit(500, q)
+	for _, id := range a.onlinePeers() {
+		resp, err := a.peerDo(id, "GET", "/api/peer/audit?q="+urlQ(q), nil, "", 8*time.Second)
+		if err != nil {
+			continue
+		}
+		var out struct{ Entries []auditEntry }
+		json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		all = append(all, out.Entries...)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].T > all[j].T })
+	if len(all) > 1000 {
+		all = all[:1000]
+	}
+	if r.URL.Query().Get("format") == "csv" {
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Content-Disposition", `attachment; filename="audit-log.csv"`)
+		fmt.Fprintln(w, "time,user,device,ip,node,action,detail,result")
+		for _, e := range all {
+			fmt.Fprintf(w, "%s,%q,%q,%q,%q,%q,%q,%v\n", time.Unix(e.T, 0).Format(time.RFC3339), e.User, e.Device, e.IP, e.Node, e.Action, e.Detail, e.OK)
+		}
+		return
+	}
+	writeJSON(w, 200, map[string]any{"entries": all})
+}
+
+func (a *App) onlinePeers() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []string{}
+	for _, r := range a.recList("node") {
+		if r.ID != a.node.NodeID && a.isOnline(r.ID) {
+			out = append(out, r.ID)
+		}
+	}
+	return out
+}
+
+// ---------- housekeeping ----------
+
+func (a *App) housekeeping() {
+	for range time.Tick(5 * time.Minute) {
+		a.mu.Lock()
+		for k, v := range a.sessions {
+			if time.Now().After(v.Exp) {
+				delete(a.sessions, k)
+			}
+		}
+		for k, v := range a.pairs {
+			if time.Now().After(v.Exp) {
+				delete(a.pairs, k)
+			}
+		}
+		for k, v := range a.fails {
+			if time.Now().After(v.until) && v.n == 0 {
+				delete(a.fails, k)
+			}
+		}
+		days := a.settings().AuditDays
+		a.mu.Unlock()
+		a.pruneAudit(days)
+	}
+}
+
+func (a *App) pruneAudit(days int) {
+	p := filepath.Join(a.dir, "audit.log")
+	st, err := os.Stat(p)
+	if err != nil || st.Size() < 1<<20 {
+		return
+	}
+	cut := time.Now().AddDate(0, 0, -days).Unix()
+	b, _ := os.ReadFile(p)
+	var keep bytes.Buffer
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		var e auditEntry
+		if json.Unmarshal(l, &e) == nil && e.T >= cut {
+			keep.Write(append(l, '\n'))
+		}
+	}
+	auditMu <- struct{}{}
+	os.WriteFile(p, keep.Bytes(), 0o600)
+	<-auditMu
+}
+
+func urlQ(s string) string {
+	return strings.NewReplacer("%", "%25", "&", "%26", "#", "%23", " ", "%20", "+", "%2B", "?", "%3F").Replace(s)
+}
+
+func unixOr0(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}

@@ -1,0 +1,669 @@
+// Action Tunnel node 0.3.2.
+// One codebase for the Windows node, the always-on agent (Synology, Raspberry Pi,
+// any Linux box) and the self-hosted push gateway.
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	version       = "0.4.0"
+	defaultPort   = 47110
+	discoveryPort = 47111
+)
+
+//go:embed web
+var webFS embed.FS
+
+type Folder struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// NoSub publishes only the files directly in the folder; subfolders are included by default
+	NoSub bool `json:"noSub,omitempty"`
+}
+
+type NodeConf struct {
+	NodeID   string   `json:"nodeId"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Port     int      `json:"port"`
+	SiteID   string   `json:"siteId"`
+	SiteName string   `json:"siteName"`
+	SiteKey  []byte   `json:"siteKey"`
+	SiteRoot string   `json:"siteRoot"`
+	KeyGen   int      `json:"keyGen"`
+	PrevKeys [][]byte `json:"prevKeys,omitempty"`
+	Folders  []Folder `json:"folders"`
+	Desc     string   `json:"desc,omitempty"`  // shown behind the (i) of the device
+	WebUI    string   `json:"webUi,omitempty"` // the device's own web interface, overrides the detected one
+
+	Mode        string   `json:"mode"` // lan, direct, vpn, relay
+	ListenIPs   []string `json:"listenIps"`
+	UPnP        bool     `json:"upnp"`
+	DDNSProv    string   `json:"ddnsProvider"` // duckdns, url
+	DDNSDomain  string   `json:"ddnsDomain"`
+	PublicPort  int      `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
+	DDNSToken   string   `json:"ddnsToken"`
+	DDNSURL     string   `json:"ddnsUrl"`
+	PublicIPURL string   `json:"publicIpUrl"`
+	HomeNet     string   `json:"homeNet"`
+
+	SampleSec     int                      `json:"sampleSec"`
+	HistoryDays   int                      `json:"historyDays"`
+	KeepAwake     bool                     `json:"keepAwake"`
+	WarnSec       int                      `json:"warnSec"`
+	WakePort      int                      `json:"wakePort"`
+	WakeRepeat    int                      `json:"wakeRepeat"`
+	ChunkKB       int                      `json:"chunkKb"`
+	BwLimitKB     int                      `json:"bwLimitKb"`
+	RclonePath    string                   `json:"rclonePath"`
+	AutoUpdate    bool                     `json:"autoUpdate"`
+	UpdateChan    string                   `json:"updateChannel"`
+	LogLevel      string                   `json:"logLevel"`
+	NotifyConn    bool                     `json:"notifyConnect"`
+	PushGateway   bool                     `json:"pushGateway"`
+	TokenOverride map[string]string        `json:"tokenOverride,omitempty"`
+	Pending       map[string]PendingChange `json:"pending,omitempty"`
+	NextFP        string                   `json:"nextFp,omitempty"`
+	NextPub       string                   `json:"nextPub,omitempty"`
+	WakeMACs      []WakeMAC                `json:"wakeMacs,omitempty"`
+	PresetSites   []string                 `json:"-"`
+}
+
+type failRec struct {
+	n     int
+	until time.Time
+}
+
+type App struct {
+	mu        sync.Mutex
+	node      NodeConf
+	db        SiteDB
+	vault     *Vault
+	dir       string
+	exeDir    string
+	setupCode string
+	cert      tls.Certificate
+	certFP    string
+
+	sessions  map[string]*Session
+	fails     map[string]*failRec
+	pairs     map[string]pairCode
+	syncNow   chan struct{}
+	online    map[string]time.Time // node ID -> last contact
+	addrs     map[string]string    // node ID -> last working host:port
+	beacons   map[string]beacon    // unpaired nodes seen on the LAN
+	dsmKey    string
+	sitesSeen map[string]*siteSeen // sites seen on the LAN while this device is not set up
+
+	met     *Metrics
+	jobs    *JobQueue
+	notes   []Note
+	helper  *HelperQueue
+	power   *PowerState
+	conns   map[string]*connRuntime
+	indexes map[string]*FolderIndex
+	push    *PushHub
+	alertSt map[string]*alertState
+	logBuf  []string
+	pubIP   string
+	stopCh  chan struct{}
+
+	unreach    map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
+	netKick    chan bool            // runs the reachability loop now; true = reset first
+	lastHolder string               // relay holder last seen by holderWatch
+	candHolder string               // holder being confirmed by holderWatch
+	candSince  time.Time
+	relayChg   relayChange          // last relay holder change, shown to clients
+}
+
+var app *App
+
+// logMu guards logBuf only. logf is called while a.mu is held (saveDB, leaveLocked),
+// so it must never take a.mu.
+var logMu sync.Mutex
+
+func logf(f string, v ...any) {
+	s := fmt.Sprintf(f, v...)
+	log.Print(s)
+	if app != nil {
+		logMu.Lock()
+		app.logBuf = append(app.logBuf, time.Now().Format("2006-01-02 15:04:05 ")+s)
+		if len(app.logBuf) > 500 {
+			app.logBuf = app.logBuf[len(app.logBuf)-500:]
+		}
+		logMu.Unlock()
+	}
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func randDigits(n int) string {
+	s := ""
+	for i := 0; i < n; i++ {
+		d, _ := rand.Int(rand.Reader, big.NewInt(10))
+		s += d.String()
+	}
+	return s
+}
+
+func (a *App) saveNode() {
+	if err := a.vault.Save("node.dat", a.node); err != nil {
+		logf("cannot save node settings: %v", err)
+	}
+}
+
+func (a *App) inSite() bool { return a.node.SiteID != "" }
+
+func (a *App) defaults() {
+	n := &a.node
+	if n.NodeID == "" {
+		n.NodeID = randHex(8)
+	}
+	if n.Name == "" {
+		n.Name, _ = os.Hostname()
+	}
+	if n.Port == 0 {
+		n.Port = defaultPort
+	}
+	if n.Kind == "" {
+		n.Kind = "node"
+		if runtime.GOOS != "windows" {
+			n.Kind = "agent"
+		}
+	}
+	if n.Mode == "" {
+		n.Mode = "lan"
+	}
+	if n.SampleSec == 0 {
+		n.SampleSec = 2
+	}
+	if n.HistoryDays == 0 {
+		n.HistoryDays = 30
+	}
+	if n.WarnSec == 0 {
+		n.WarnSec = 30
+	}
+	if n.WakePort == 0 {
+		n.WakePort = 9
+	}
+	if n.WakeRepeat == 0 {
+		n.WakeRepeat = 3
+	}
+	if n.ChunkKB == 0 {
+		n.ChunkKB = 1024
+	}
+	if n.UpdateChan == "" {
+		n.UpdateChan = "stable"
+	}
+}
+
+// migrate imports a 0.1.x config.json (plain JSON) on first start of 0.2.
+func (a *App) migrate() {
+	p := filepath.Join(a.dir, "config.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var old struct {
+		NodeID, Name string
+		Port         int
+		Folders      []Folder
+	}
+	if jsonUnmarshal(b, &old) == nil {
+		a.node.NodeID, a.node.Name, a.node.Port, a.node.Folders = old.NodeID, old.Name, old.Port, old.Folders
+	}
+	os.Rename(p, p+".v01-backup")
+	logf("imported settings from version 0.1; the account must be created again (0.2 uses a new, encrypted account store)")
+}
+
+func main() {
+	dataDir := flag.String("data", defaultDataDir(), "folder for configuration and certificate")
+	port := flag.Int("port", 0, "port to listen on (default 47110, or the saved one)")
+	install := flag.Bool("install", false, "install as a system service, open the firewall (run as administrator)")
+	uninstall := flag.Bool("uninstall", false, "remove the service and firewall rules")
+	agent := flag.Bool("agent", false, "run as the always-on agent (no process or power functions)")
+	pushOnly := flag.Bool("push-gateway", false, "run only the push gateway (for a server outside the home)")
+	pushKey := flag.String("push-key", "", "push key shown in Settings > Notifications (push gateway mode)")
+	showVer := flag.Bool("version", false, "print the version")
+	showCode := flag.Bool("show-code", false, "show the first-time setup code (administrator)")
+	cgi := flag.Bool("cgi", false, "relay one request from the Synology DSM window (used by the package)")
+	wizard := flag.Bool("firstrun-from-env", false, "store the Synology install wizard's answers (used by the package)")
+	flag.Parse()
+	if *cgi || strings.HasSuffix(os.Args[0], ".cgi") {
+		runCGI(*dataDir)
+		return
+	}
+	if *wizard {
+		if err := writeFirstRunFromEnv(*dataDir); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	attachConsole()
+	if *showCode {
+		b, err := os.ReadFile(filepath.Join(*dataDir, "setup-code.txt"))
+		if err != nil {
+			showMessage("Action Tunnel", "No setup code: this device is already set up, or the service has not started yet.")
+		} else {
+			code := strings.TrimSpace(string(b))
+			note := ""
+			if setClipboard(code) {
+				note = " (copied to the clipboard)"
+			}
+			showMessage("Action Tunnel", "Setup code: "+code+note+"\n\nPaste it in Action Tunnel on another device to add this PC to your site. On this PC itself no code is needed.")
+		}
+		return
+	}
+	if *showVer {
+		fmt.Println("Action Tunnel", version)
+		return
+	}
+	if *pushOnly {
+		runPushGateway(*port, *pushKey, *dataDir)
+		return
+	}
+	if *install || *uninstall {
+		exe, _ := os.Executable()
+		var err error
+		p := *port
+		if p == 0 {
+			p = defaultPort
+		}
+		if *install {
+			err = installService(exe, *dataDir, p)
+		} else {
+			err = uninstallService()
+		}
+		if err != nil {
+			fmt.Println("Failed:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Done.")
+		return
+	}
+	runMaybeService(func(stop chan struct{}) { run(*dataDir, *port, *agent, stop) })
+}
+
+func run(dataDir string, port int, agent bool, stop chan struct{}) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		log.Fatalf("cannot create data folder %s: %v", dataDir, err)
+	}
+	secureDataDir(dataDir)
+	if f, err := os.OpenFile(filepath.Join(dataDir, "actiontunnel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		if st, _ := f.Stat(); st != nil && st.Size() > 5<<20 {
+			f.Truncate(0)
+		}
+		log.SetOutput(io.MultiWriter(os.Stdout, f))
+	}
+	exe, _ := os.Executable()
+	a := &App{dir: dataDir, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
+		syncNow: make(chan struct{}, 1), online: map[string]time.Time{}, unreach: map[string]time.Time{}, netKick: make(chan bool, 1), addrs: map[string]string{}, beacons: map[string]beacon{},
+		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, indexes: map[string]*FolderIndex{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
+	theApp = a
+	app = a
+	v, err := openVault(dataDir)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	a.vault = v
+	if err := v.Load("node.dat", &a.node); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Fatalf("cannot read node settings: %v", err)
+	}
+	if a.node.NodeID == "" {
+		a.migrate()
+	}
+	if err := v.Load("site.dat", &a.db); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Fatalf("cannot read the site database: %v", err)
+	}
+	if a.db.Recs == nil {
+		a.db.Recs = map[string]*Record{}
+	}
+	if agent {
+		a.node.Kind = "agent"
+	}
+	if port != 0 {
+		a.node.Port = port
+	}
+	a.defaults()
+	a.saveNode()
+
+	if !a.inSite() {
+		a.setupCode = randDigits(8)
+		os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
+		if isDSM() { // where a DSM administrator can see it without opening any folder
+			logf("Setup code: %s (only needed when setting up from another computer)", a.setupCode)
+			go dsmNotify("Action Tunnel setup code: " + a.setupCode)
+		}
+	}
+	a.cert, err = a.ensureCert()
+	if err != nil {
+		log.Fatalf("cannot prepare the certificate: %v", err)
+	}
+	fp := sha256.Sum256(a.cert.Certificate[0])
+	a.certFP = hex.EncodeToString(fp[:])
+	publishFingerprint(a.certFP)
+
+	a.met = newMetrics(a)
+	a.jobs = newJobQueue(a)
+	a.helper = newHelperQueue()
+	a.power = &PowerState{}
+	a.push = newPushHub()
+	a.loadNotes()
+
+	if runtime.GOOS == "linux" {
+		a.writeDSMKey()
+	}
+	if !a.inSite() {
+		go a.firstRun()
+	}
+	go a.met.run()
+	go a.discovery()
+	go a.syncLoop()
+	go a.housekeeping()
+	go a.jobs.run()
+	go a.scheduler()
+	go a.alertLoop()
+	go a.connectorLoop()
+	go a.indexLoop()
+	go a.netLoop()
+	go a.holderWatch()
+	go a.updateLoop()
+	go a.backupLoop()
+	go a.resumeWatch()
+	go a.keepAwakeLoop()
+
+	fmt.Printf("Action Tunnel %s on %s (%s)\n", version, a.node.Name, a.node.Kind)
+	fmt.Printf("Open in a browser:  https://localhost:%d\n", a.node.Port)
+	for _, n := range localNets() {
+		fmt.Printf("From other devices: https://%s:%d\n", n.IP, a.node.Port)
+	}
+	if a.setupCode != "" {
+		fmt.Printf("\nFirst-time setup code: %s\n(also saved in %s)\n\n", a.setupCode, filepath.Join(a.dir, "setup-code.txt"))
+	}
+	srvs := a.listen()
+	if stop != nil {
+		<-stop
+		for _, s := range srvs {
+			s.Close()
+		}
+		a.jobs.saveNow()
+		a.met.saveHistory()
+		return
+	}
+	select {}
+}
+
+func (a *App) listen() []*http.Server {
+	tc := &tls.Config{Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS12}
+	addrs := []string{fmt.Sprintf(":%d", a.node.Port)}
+	if (a.node.Mode == "vpn" || len(a.node.ListenIPs) > 0) && len(a.node.ListenIPs) > 0 {
+		addrs = []string{fmt.Sprintf("127.0.0.1:%d", a.node.Port)}
+		for _, ip := range a.node.ListenIPs {
+			addrs = append(addrs, net.JoinHostPort(ip, fmt.Sprint(a.node.Port)))
+		}
+	}
+	var out []*http.Server
+	h := a.routes()
+	for _, ad := range addrs {
+		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+		out = append(out, s)
+		go func(s *http.Server) {
+			if err := s.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logf("cannot listen on %s: %v", s.Addr, err)
+				if len(addrs) == 1 {
+					os.Exit(1)
+				}
+			}
+		}(s)
+	}
+	return out
+}
+
+func (a *App) routes() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := webFS.ReadFile("web/index.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(b)
+	})
+	m.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		b, err := webFS.ReadFile("web/" + name)
+		if err != nil || strings.Contains(name, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}[filepath.Ext(name)]
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(b)
+	})
+	// open
+	m.HandleFunc("GET /api/status", a.hStatus)
+	m.HandleFunc("POST /api/setup", a.hSetup)
+	m.HandleFunc("GET /api/setup/sites", a.hSetupSites)
+	m.HandleFunc("POST /api/setup/join", a.hSetupJoin)
+	m.HandleFunc("POST /api/setup/probe", a.hSetupProbe)
+	m.HandleFunc("POST /api/setup/restore", a.hSetupRestore)
+	m.HandleFunc("POST /api/site/admit", a.hAdmit)
+	m.HandleFunc("POST /api/join", a.hJoin)
+	m.HandleFunc("POST /api/login", a.hLogin)
+	m.HandleFunc("POST /api/login/device", a.hLoginDevice)
+	m.HandleFunc("POST /api/logout", a.hLogout)
+	m.HandleFunc("POST /api/account/request", a.hAccountRequest)
+	m.HandleFunc("POST /api/pair", a.hPair)
+	m.HandleFunc("GET /api/push/stream", a.hPushStream)
+	m.HandleFunc("POST /api/push/send", a.hPushSend)
+	// node to node
+	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
+	m.HandleFunc("POST /api/peer/sitekey", a.hPeerSiteKey)
+	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
+	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
+	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
+	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
+	m.HandleFunc("GET /api/peer/speed", a.peer(a.hPeerSpeed))
+	m.HandleFunc("GET /api/peer/notes", a.peer(a.hPeerNotes))
+	m.HandleFunc("GET /api/peer/audit", a.peer(a.hPeerAudit))
+	m.HandleFunc("GET /api/peer/jobs", a.peer(a.hPeerJobs))
+	// local session helper (tray app)
+	m.HandleFunc("GET /api/local/helper", a.hHelperPoll)
+	m.HandleFunc("POST /api/local/helper", a.hHelperResult)
+
+	site := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, false, h) }
+	node := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, true, h) }
+
+	m.HandleFunc("GET /api/me", site("", a.hMe))
+	m.HandleFunc("POST /api/me/password", site("", a.hMyPassword))
+	m.HandleFunc("POST /api/me/totp", site("", a.hMyTOTP))
+	m.HandleFunc("POST /api/me/prefs", site("", a.hMyPrefs))
+	m.HandleFunc("GET /api/site", site("", a.hSite))
+	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))
+	m.HandleFunc("GET /api/site/joinqr", site("devices.pair", a.hJoinQR))
+	m.HandleFunc("GET /api/users", site("", a.hUsers))
+	m.HandleFunc("POST /api/users", site("users.manage", a.hUserSave))
+	m.HandleFunc("POST /api/users/approve", site("users.approve", a.hUserApprove))
+	m.HandleFunc("POST /api/users/decline", site("users.approve", a.hUserDecline))
+	m.HandleFunc("DELETE /api/users", site("users.manage", a.hUserDelete))
+	m.HandleFunc("POST /api/pair/code", site("devices.pair", a.hPairCode))
+	m.HandleFunc("GET /api/pair/qr", site("devices.pair", a.hPairQR))
+	m.HandleFunc("POST /api/devices/revoke", site("", a.hDeviceRevoke))
+	m.HandleFunc("POST /api/wakedev", site("devices.config", a.hWakeDevAdd))
+	m.HandleFunc("DELETE /api/wakedev", site("devices.config", a.hWakeDevDel))
+	m.HandleFunc("POST /api/nodes/remove", site("devices.pair", a.hNodeRemove))
+	m.HandleFunc("POST /api/nodes/adopt", site("devices.pair", a.hNodeAdopt))
+	m.HandleFunc("POST /api/wake", site("", a.hWake))
+	m.HandleFunc("GET /api/notifications", site("", a.hNotes))
+	m.HandleFunc("POST /api/notifications/read", site("", a.hNotesRead))
+	m.HandleFunc("GET /api/audit", site("logs.audit", a.hAudit))
+	m.HandleFunc("GET /api/push/token", site("", a.hPushToken))
+	m.HandleFunc("POST /api/config/export", site("users.manage", a.hExport))
+	m.HandleFunc("POST /api/config/import", site("users.manage", a.hImport))
+	m.HandleFunc("POST /api/labels", site("net.diag", a.hLabel))
+	// storage, schedules, alerts, scripts, saved jobs, connectors (site records)
+	m.HandleFunc("POST /api/storage", site("nas.edit", a.hStorageSave))
+	m.HandleFunc("DELETE /api/storage", site("nas.edit", a.hStorageDel))
+	m.HandleFunc("POST /api/storage/test", site("nas.edit", a.hStorageTest))
+	m.HandleFunc("GET /api/schedules", site("sched.view", a.hSchedules))
+	m.HandleFunc("POST /api/schedules", site("sched.edit", a.hScheduleSave))
+	m.HandleFunc("DELETE /api/schedules", site("sched.edit", a.hScheduleDel))
+	m.HandleFunc("POST /api/schedules/run", site("sched.edit", a.hScheduleRun))
+	m.HandleFunc("GET /api/alerts", site("sched.view", a.hAlerts))
+	m.HandleFunc("POST /api/alerts", site("sched.edit", a.hAlertSave))
+	m.HandleFunc("DELETE /api/alerts", site("sched.edit", a.hAlertDel))
+	m.HandleFunc("GET /api/scripts", site("", a.hScripts))
+	m.HandleFunc("POST /api/scripts", site("scripts.edit", a.hScriptSave))
+	m.HandleFunc("DELETE /api/scripts", site("scripts.edit", a.hScriptDel))
+	m.HandleFunc("GET /api/savedjobs", site("", a.hSavedJobs))
+	m.HandleFunc("POST /api/savedjobs", site("files.transfer", a.hSavedJobSave))
+	m.HandleFunc("DELETE /api/savedjobs", site("files.transfer", a.hSavedJobDel))
+	m.HandleFunc("POST /api/savedjobs/run", site("files.transfer", a.hSavedJobRun))
+	m.HandleFunc("GET /api/connectors", site("connectors.view", a.hConnectors))
+	m.HandleFunc("POST /api/connectors", site("connectors.config", a.hConnectorSave))
+	m.HandleFunc("DELETE /api/connectors", site("connectors.config", a.hConnectorDel))
+	// files (location-routed)
+	m.HandleFunc("GET /api/fs/roots", site("", a.hFsRoots))
+	m.HandleFunc("GET /api/fs/list", site("", a.hFsList))
+	m.HandleFunc("GET /api/fs/read", site("", a.hFsRead))
+	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
+	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
+	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
+	m.HandleFunc("GET /api/jobs", site("", a.hJobs))
+	m.HandleFunc("POST /api/jobs", site("files.transfer", a.hJobCreate))
+	m.HandleFunc("POST /api/jobs/action", site("", a.hJobAction))
+	// node-scoped (proxied to the target node)
+	m.HandleFunc("GET /api/metrics", node("metrics.view", a.hMetrics))
+	m.HandleFunc("GET /api/history", node("metrics.history", a.hHistory))
+	m.HandleFunc("GET /api/processes", node("procs.view", a.hProcs))
+	m.HandleFunc("POST /api/processes/action", node("procs.control", a.hProcAction))
+	m.HandleFunc("GET /api/services", node("services.view", a.hServices))
+	m.HandleFunc("POST /api/services/action", node("services.control", a.hServiceAction))
+	m.HandleFunc("GET /api/startup", node("services.view", a.hStartup))
+	m.HandleFunc("POST /api/startup/action", node("services.control", a.hStartupAction))
+	m.HandleFunc("POST /api/power", node("", a.hPower))
+	m.HandleFunc("GET /api/wol/readiness", node("metrics.view", a.hWolReadiness))
+	m.HandleFunc("POST /api/wol/fix", node("devices.config", a.hWolFix))
+	m.HandleFunc("GET /api/node/settings", node("devices.config", a.hNodeSettings))
+	m.HandleFunc("POST /api/node/settings", node("devices.config", a.hNodeSettingsSave))
+	m.HandleFunc("GET /api/node/pending", node("devices.config", a.hPending))
+	m.HandleFunc("POST /api/node/apply", node("devices.config", a.hPendingApply))
+	m.HandleFunc("POST /api/node/cert", node("devices.config", a.hCertImport))
+	m.HandleFunc("GET /api/browse", node("devices.config", a.hBrowse))
+	m.HandleFunc("POST /api/folders", node("devices.config", a.hFolderAdd))
+	m.HandleFunc("DELETE /api/folders", node("devices.config", a.hFolderDel))
+	m.HandleFunc("GET /api/fs/shares", node("files.read", a.hShares))
+	m.HandleFunc("POST /api/tools/ping", node("net.diag", a.hPing))
+	m.HandleFunc("POST /api/tools/trace", node("net.diag", a.hTrace))
+	m.HandleFunc("POST /api/tools/dns", node("net.diag", a.hDNS))
+	m.HandleFunc("POST /api/tools/port", node("net.diag", a.hPort))
+	m.HandleFunc("POST /api/tools/scan", node("net.diag", a.hPortScan))
+	m.HandleFunc("POST /api/tools/lanscan", node("net.diag", a.hLanScan))
+	m.HandleFunc("POST /api/tools/speed", node("net.diag", a.hSpeed))
+	m.HandleFunc("GET /api/tools/connections", node("net.diag", a.hConnections))
+	m.HandleFunc("GET /api/tools/adapters", node("net.diag", a.hAdapters))
+	m.HandleFunc("POST /api/tools/adapter", node("net.change", a.hAdapterAction))
+	m.HandleFunc("GET /api/tools/reach", node("net.diag", a.hReach))
+	m.HandleFunc("POST /api/tools/reach/reset", node("devices.config", a.hReachReset))
+	m.HandleFunc("GET /api/discover", node("nas.edit", a.hDiscover))
+	m.HandleFunc("POST /api/scripts/run", node("scripts.run", a.hScriptRun))
+	m.HandleFunc("GET /api/eventlog", node("logs.event", a.hEventLog))
+	m.HandleFunc("GET /api/updates", node("logs.event", a.hUpdates))
+	m.HandleFunc("GET /api/applog", node("logs.event", a.hAppLog))
+	m.HandleFunc("GET /api/connector", node("connectors.view", a.hConnector))
+	m.HandleFunc("POST /api/connector/action", node("connectors.control", a.hConnectorAction))
+	m.HandleFunc("GET /api/update/check", node("", a.hUpdateCheck)) // version info only; installing needs devices.config
+	m.HandleFunc("POST /api/update/apply", node("devices.config", a.hUpdateApply))
+	m.HandleFunc("GET /api/update/download", node("", a.hUpdateDownload))
+	m.HandleFunc("GET /api/backup", node("users.manage", a.hBackupGet))
+	m.HandleFunc("POST /api/backup", node("users.manage", a.hBackupSave))
+	m.HandleFunc("GET /api/backup/file", node("users.manage", a.hBackupFile))
+	m.HandleFunc("POST /api/sensors/pawnio", node("devices.config", a.hPawnIOInstall))
+	m.HandleFunc("POST /api/node/leave", node("users.manage", a.hLeave))
+	m.HandleFunc("GET /api/tunnel", node("remote.desktop", a.hTunnel))
+	m.HandleFunc("POST /api/rdp/open", site("", a.hRDPOpen))
+	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
+	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		if r.Header.Get("X-AT-From") != "" {
+			a.mu.Lock()
+			h.Set("X-AT-KeyGen", strconv.Itoa(a.node.KeyGen))
+			a.mu.Unlock()
+		}
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+		if !privateIP(clientIP(r)) && r.URL.Path == "/" && !a.settings0().WebInternet {
+			http.Error(w, "The web interface is not available from the internet on this site. Use the app, or turn this on in Settings.", 403)
+			return
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) settings0() *SiteSettings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings()
+}
+
+func clientIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+func privateIP(s string) bool {
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	// carrier-grade NAT range used by Tailscale and other VPNs
+	_, cg, _ := net.ParseCIDR("100.64.0.0/10")
+	return cg.Contains(ip)
+}
+
+var theApp *App
+
+func isLoopback(r *http.Request) bool {
+	ip := net.ParseIP(clientIP(r))
+	return ip != nil && ip.IsLoopback()
+}
+
+func trimLower(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

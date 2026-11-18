@@ -1,0 +1,395 @@
+"use strict";
+// Action Tunnel web interface: core (theme, API, auth, shell, dialogs, charts).
+
+const PAL=[["Glacier",212,18,"#55D2F1","#091F25","#0B748E"],["Graphite",220,6,"#63A3E3","#091725","#206BB6"],["Midnight",232,28,"#5188F6","#091225","#0C52DF"],["Ember",20,14,"#F47852","#251009","#C0360C"],["Forest",150,16,"#6CDA9A","#092515","#1F7A45"],["Moss",95,12,"#ACD671","#19240A","#4E6F20"],["Ocean",205,30,"#55BDF1","#091C25","#0D6FA0"],["Lagoon",185,22,"#63E3D9","#092522","#157971"],["Amethyst",265,18,"#9D63EE","#150925","#6617D3"],["Orchid",290,14,"#D963E3","#220925","#B222BF"],["Rose",340,12,"#ED5A8B","#250912","#CA1652"],["Coral",10,12,"#F16A55","#250D09","#C62810"],["Sunset",25,16,"#F89E4F","#251609","#A65107"],["Amber",38,14,"#FAC04C","#251C09","#8B5E04"],["Honey",48,14,"#F6D551","#251F09","#7E6607"],["Sand",35,18,"#D69B71","#24150A","#96582C"],["Slate",210,10,"#889FBF","#10161E","#4F6B92"],["Steel",205,12,"#71ACD6","#0A1924","#2E6F9E"],["Mint",160,14,"#68DFB7","#09251C","#197657"],["Sage",120,8,"#91BF88","#121E10","#497740"],["Cobalt",222,24,"#5182F6","#091125","#0C4BDF"],["Indigo",245,22,"#7F75F0","#0B0925","#2717D3"],["Plum",310,16,"#D671BC","#240A1D","#AE328F"],["Crimson",350,12,"#EE586C","#25090D","#CC142D"],["Mono",0,0,"#E0E0E0","#171717","#262626"]];
+// $ returns a detached element when nothing matches, so late async renders after navigation are harmless
+const ACT={};
+const NOWHERE=document.createElement("div");const $=s=>document.querySelector(s)||NOWHERE, $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const MARK='<span class="mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 19v-7a8 8 0 0 1 16 0v7"/><path d="M9 19v-7a3 3 0 0 1 6 0v7"/></svg></span>';
+
+// ---------- theme ----------
+let theme={mode:"system",pal:"Glacier",sync:true};
+try{const t=JSON.parse(localStorage.getItem("at_theme"));if(t&&t.pal)theme=Object.assign(theme,t)}catch(e){}
+function vars(p,dark){const h=p[1],s=p[2];return dark?{bg:`hsl(${h} ${s}% 7%)`,surface:`hsl(${h} ${s}% 10.5%)`,raised:`hsl(${h} ${s}% 14.5%)`,line:`hsl(${h} ${s}% 21%)`,text:`hsl(${h} ${Math.min(s,15)}% 92%)`,muted:`hsl(${h} ${Math.min(s,14)}% 68%)`,accent:p[3],on:p[4]}:{bg:`hsl(${h} ${s}% 96.5%)`,surface:"#fff",raised:`hsl(${h} ${s}% 93%)`,line:`hsl(${h} ${s}% 85%)`,text:`hsl(${h} ${Math.min(s,25)}% 12%)`,muted:`hsl(${h} ${Math.min(s,12)}% 36%)`,accent:p[5],on:"#fff"}}
+function isDark(){return theme.mode==="dark"||(theme.mode==="system"&&matchMedia("(prefers-color-scheme: dark)").matches)}
+function applyTheme(save){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark()),r=document.documentElement;for(const k in v)r.style.setProperty("--"+k,v[k]);r.classList.toggle("light",!isDark());r.style.colorScheme=isDark()?"dark":"light";
+ const m=$('meta[name=theme-color]');if(m)m.content=v.surface;try{localStorage.setItem("at_theme",JSON.stringify(theme))}catch(e){}
+ if(save&&theme.sync&&S.me&&S.me.user)api("/api/me/prefs","POST",{theme}).catch(()=>{})}
+applyTheme();matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>applyTheme());
+
+// ---------- state, API ----------
+const S={me:null,site:null,node:null,view:"home",sub:"",timers:[],adv:false,prefs:{},notesSeen:0};
+try{S.adv=localStorage.getItem("at_adv")==="1";S.notesSeen=+localStorage.getItem("at_seen")||0;S.node=localStorage.getItem("at_node")}catch(e){}
+async function api(path,method,body,node){
+ const o={method:method||"GET",headers:{"X-AT":"1"},credentials:"same-origin"};
+ if(node&&S.me&&node!==S.me.node)o.headers["X-AT-Node"]=node;
+ if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
+ const r=await fetch(path,o);let j={};const ct=r.headers.get("content-type")||"";
+ if(ct.includes("json")){try{j=await r.json()}catch(e){}}
+ if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){boot();throw new Error(j.error||"Signed out")}
+ if(!r.ok){const e=new Error(j.error||("Request failed ("+r.status+")"));e.data=j;throw e}
+ return j}
+const nodeApi=(path,method,body)=>api(path,method,body,S.node);
+let toastT;function toast(m,ms){const t=$("#toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add("hide"),ms||3500)}
+
+// ---------- format ----------
+// units follow the profile (Settings › Theme and units): sizes in 1024 or 1000 steps, rates in bits or bytes, °C or °F
+const bytes=n=>{if(!n||n<0)return"0 B";const si=S.prefs.units_size==="si",k=si?1000:1024,u=si?["B","kB","MB","GB","TB","PB"]:["B","KB","MB","GB","TB","PB"];let i=0;while(n>=k&&i<5){n/=k;i++}return n.toFixed(n<10&&i?1:0)+" "+u[i]};
+const rate=n=>bytes(n)+"/s";
+const bits=n=>{n*=8;const u=["b/s","Kb/s","Mb/s","Gb/s"];let i=0;while(n>=1000&&i<3){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+" "+u[i]};
+const fmtRate=n=>S.prefs.units==="bytes"?rate(n):bits(n);
+const dur=s=>{s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+h+" h":h?h+" h "+m+" min":m?m+" min":s+" s"};
+const ago=t=>{if(!t)return"never";const s=Math.floor(Date.now()/1000)-t;return s<45?"just now":s<3600?Math.floor(s/60)+" min ago":s<86400?Math.floor(s/3600)+" h ago":Math.floor(s/86400)+" d ago"};
+const hc=()=>S.prefs.units_clock==="12"?{hour12:true}:S.prefs.units_clock==="24"?{hour12:false}:{};
+const when=t=>t?new Date(t*1000).toLocaleString([], Object.assign({dateStyle:"medium",timeStyle:"short"},hc())):"";
+const day=t=>t?new Date(t*1000).toLocaleDateString([], {day:"numeric",month:"short",year:"numeric"}):"";
+const temp=c=>S.prefs.units_temp==="F"?Math.round(c*9/5+32)+"°F":Math.round(c)+"°C";
+const pct=v=>Math.round(v||0)+"%";
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
+
+// ---------- icons ----------
+const IC={qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',upload:'<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',monitor:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',tasks:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h8"/>',files:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',transfers:'<path d="M7 7h13l-3-3M17 17H4l3 3"/>',tools:'<path d="M14 7a4 4 0 0 0 5 5l-8 8a2.1 2.1 0 0 1-3-3z"/>',connectors:'<path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/>',admin:'<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',bell:'<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',folder:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',file:'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>',power:'<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',plus:'<path d="M12 5v14M5 12h14"/>',down:'<path d="M12 4v12M6 10l6 6 6-6M5 20h14"/>',up:'<path d="M12 20V8M6 14l6-6 6 6M5 4h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',check:'<path d="M5 12l5 5 9-10"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',refresh:'<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',nas:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 17h.01"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',warn:'<path d="M12 3l10 18H2zM12 10v5M12 18h.01"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',play:'<path d="M7 4l13 8-13 8z"/>',pause:'<path d="M7 4h4v16H7zM13 4h4v16h-4z"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',back:'<path d="M15 6l-6 6 6 6"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',snow:'<path d="M12 2v20M4.9 7l14.2 10M4.9 17L19.1 7M9 4l3 3 3-3M9 20l3-3 3 3"/>',restart:'<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',screenoff:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M3 3l18 18"/>',hub:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',pi:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',chev:'<path d="M6 9l6 6 6-6"/>',chevup:'<path d="M6 15l6-6 6 6"/>'};
+const svg=(k,s)=>`<svg width="${s||20}" height="${s||20}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]||""}</svg>`;
+
+// ---------- permissions ----------
+function can(perm,node){if(!S.me)return false;if(S.me.master)return true;const l=S.me.perms[perm];return !!l&&(l.includes("*")||l.includes(node||S.node))}
+function canAny(perm){if(!S.me)return false;if(S.me.master)return true;return !!S.me.perms[perm]}
+function hasCap(n,c){return n&&n.caps&&n.caps.includes(c)}
+
+// ---------- dialogs ----------
+function fieldHTML(f){
+ const v=f.value==null?"":f.value,id="f_"+f.key,adv=f.adv?' data-adv="1"':"";if(f.adv&&!S.adv)return"";
+ if(f.type==="check")return `<label class="chk"${adv}><input type="checkbox" name="${f.key}" ${v?"checked":""}><span>${esc(f.label)}</span></label>${f.help?`<p class="small muted">${esc(f.help)}</p>`:""}`;
+ if(f.type==="html")return f.html;
+ let inp;
+ if(f.type==="select")inp=`<select id="${id}" name="${f.key}">${(f.options||[]).map(o=>{const ov=Array.isArray(o)?o[0]:o,ol=Array.isArray(o)?o[1]:o;return `<option value="${esc(ov)}" ${String(ov)===String(v)?"selected":""}>${esc(ol)}</option>`}).join("")}</select>`;
+ else if(f.type==="textarea")inp=`<textarea id="${id}" name="${f.key}" ${f.mono?'class="mono"':""} placeholder="${esc(f.placeholder||"")}">${esc(v)}</textarea>`;
+ else inp=`<input id="${id}" type="${f.type||"text"}" name="${f.key}" value="${esc(v)}" placeholder="${esc(f.placeholder||"")}" ${f.required?"required":""} ${f.min!=null?`min="${f.min}"`:""} ${f.max!=null?`max="${f.max}"`:""} autocomplete="${f.autocomplete||"off"}">`;
+ return `<label class="f"${adv} style="${f.wide?"flex-basis:100%":""}">${esc(f.label)}${inp}${f.help?`<span class="xs muted">${esc(f.help)}</span>`:""}</label>`}
+function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>{if(e.type==="radio"){if(e.checked)o[e.name]=e.value;return}o[e.name]=e.type==="checkbox"?e.checked:e.type==="number"?(e.value===""?0:+e.value):e.value});return o}
+// dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
+function dialog(o){
+ const d=$("#dlg");d.className=o.wide?"wide":"";
+ d.innerHTML=`<div class="dh"><h3>${esc(o.title)}</h3><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div>
+ <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row end">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
+ <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
+ return new Promise(res=>{
+  const close=v=>{d.close();res(v)};
+  d.querySelectorAll("[data-close]").forEach(b=>b.onclick=e=>{e.preventDefault();close(null)});
+  const okb=d.querySelector("#dok");
+  const go=async e=>{e&&e.preventDefault();const vals=formValues(d.querySelector("#dform"));if(!o.onOk){close(vals);return}
+   okb.disabled=true;try{const r=await o.onOk(vals,d);if(r!==false)close(r===undefined?vals:r)}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}finally{okb.disabled=false}};
+  if(okb)okb.onclick=go;
+  d.querySelector("#dform").onsubmit=go;
+  d.onclose=()=>res(null);
+  if(o.init)o.init(d);
+  d.showModal()})}
+// copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
+function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
+async function copyText(t){try{await navigator.clipboard.writeText(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
+ACT.copy=a=>copyText(a);
+ACT.qrZoom=a=>{const o=document.createElement("div");o.className="qrzoom";o.innerHTML=`<img src="${a}" alt="Pairing QR code, enlarged"><p>Tap anywhere to close</p>`;o.onclick=()=>o.remove();document.body.appendChild(o)};
+document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){const r=document.createRange();r.selectNodeContents(s);const g=getSelection();g.removeAllRanges();g.addRange(r)}});
+async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
+
+// ---------- charts ----------
+function sparkSVG(vals,max,cls){vals=vals||[];if(!vals.length)return`<svg class="${cls||"spark"}"></svg>`;max=max||Math.max(1,...vals);
+ const w=300,h=60,pts=vals.map((v,i)=>`${(i/Math.max(vals.length-1,1)*w).toFixed(1)},${(h-2-(v/max)*(h-4)).toFixed(1)}`).join(" ");
+ return `<svg class="${cls||"spark"}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="trend"><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--accent)" fill-opacity=".12" stroke="none"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`}
+function lineChart(points,key,fmt,max){
+ if(!points||points.length<2)return '<p class="muted small">Not enough history yet.</p>';
+ const vals=points.map(p=>p[key]||0),mx=max||Math.max(1,...vals)*1.1,w=600,h=160,t0=points[0].t,t1=points[points.length-1].t;
+ const xs=p=>((p.t-t0)/Math.max(1,t1-t0)*w).toFixed(1),ys=v=>(h-4-(v/mx)*(h-12)).toFixed(1);
+ const pts=points.map(p=>xs(p)+","+ys(p[key]||0)).join(" ");const avg=vals.reduce((a,b)=>a+b,0)/vals.length,peak=Math.max(...vals);
+ return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(key)} history"><line x1="0" x2="${w}" y1="${ys(mx/2)}" y2="${ys(mx/2)}" stroke="var(--line)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--accent)" fill-opacity=".1"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+ <div class="row between small muted"><span>${when(t0)}</span><span>average ${fmt(avg)} · peak ${fmt(peak)}</span><span>${when(t1)}</span></div>`}
+const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100)));const w=warnAt||90;return `<div class="bar ${w<=100&&p>w?"crit":w<=100&&p>w-10?"hot":""}"><i style="width:${p}%"></i></div>`};
+
+// ---------- auth screens ----------
+async function boot(){
+ S.timers.forEach(clearInterval);S.timers=[];
+ let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
+ S.status=st;
+ if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
+  if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false){theme=Object.assign(theme,S.me.theme);applyTheme()}
+  try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
+  if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
+  $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
+  S.bg=setInterval(refreshSite,15000);pollNotes();setInterval(pollNotes,30000);return}
+ $("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");
+ if(st.setup)return setupScreen(a,st);
+ loginScreen(a,st)}
+function loginScreen(a,st,msg){
+ a.innerHTML=`<form class="card" id="flogin"><div class="row">${MARK}<div><h2>Sign in</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name)}</p></div></div>
+ ${msg?`<div class="banner">${esc(msg)}</div>`:""}
+ <label class="f">User name<input type="text" name="user" autocomplete="username" required></label>
+ <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
+ <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+ <button class="btn pri">Sign in</button><p class="crit small" id="aerr"></p>
+ <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.</p></form>`;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
+  try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
+function requestScreen(a,st){
+ a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
+ <p class="muted small">Your request goes to the master of ${esc(st.site||"this site")}, who chooses what you can do.</p>
+ <label class="f">User name<input type="text" name="user" required autocomplete="username"></label>
+ <label class="f">Password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
+ <label class="f">Note for the master (optional)<input type="text" name="note" maxlength="200"></label>
+ <button class="btn pri">Send request</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();try{const r=await api("/api/account/request","POST",formValues(e.target));loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
+function codeField(st){if(st.local)return "";
+ const where=st.dsm?`DSM could not confirm that you are signed in as a DSM administrator, so a code is needed. Sign in to DSM with an administrator account and reopen this window, or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
+  :st.nas?`You opened this NAS from its own address. Open Action Tunnel from the DSM main menu instead, where no code is needed. Or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
+  :`Only needed because you are setting this device up from another computer. Windows: tray icon › Show setup code. Pi or Linux: run <span class="mono">sudo actiontunnel -show-code</span>.`;
+ return `<label class="f">Setup code<input type="text" name="code" inputmode="numeric" autocomplete="off" required><span class="xs muted">${where}</span></label>`}
+// ---------- joining: handshake first, then sign-in ----------
+// tgt: {addrs:[...], fp, site} from a typed address, a discovered site or a join QR code
+function joinScreen(a,st,tgt){
+ clearInterval(S.siteScan);
+ const addrs=(tgt.addrs||[]).filter(Boolean);
+ a.innerHTML=`<div class="card" id="fjoin"><div class="row">${MARK}<div><h2>Join ${esc(tgt.site||"a site")}</h2><p class="muted small">${esc(addrs.join(", "))}</p></div></div>
+  <ol class="hs" id="hs"></ol>
+  <form id="hscode" class="col${st.local?" hide":""}">${codeField(st)}<button class="btn">Check the address</button></form>
+  <div id="hsact" class="row"></div><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></div>`;
+ const hs=$("#hs"),act=$("#hsact"),err=$("#aerr");let code="";
+ const line=(state,text)=>`<li class="${state}"><span class="hsi">${state==="ok"?"✓":state==="bad"?"✕":state==="run"?'<span class="spin"></span>':"•"}</span><span>${text}</span></li>`;
+ const run=async()=>{
+  err.textContent="";act.innerHTML="";let last=null;
+  for(const ad of addrs){
+   hs.innerHTML=line("run",`Contacting <b>${esc(ad)}</b>…`);
+   let r;try{r=await api("/api/setup/probe","POST",{address:ad,code})}catch(e){
+    if(/setup code/i.test(e.message)){$("#hscode").classList.remove("hide");hs.innerHTML="";err.textContent=e.message;return}
+    r={ok:false,address:ad,stage:"connect",error:e.message}}
+   if(r.ok&&tgt.fp&&r.fp!==tgt.fp){r={ok:false,address:r.address,stage:"tls",error:"A device answers there, but its certificate is not the one in the QR code. Make sure you scanned the code of your own site."}}
+   if(r.ok){signIn(r);return}
+   last=r;if(addrs.length>1)continue}
+  const r=last||{stage:"connect",error:"No address to try."},st2=["dns","connect","tls","protocol"],at=st2.indexOf(r.stage);
+  const steps=[["dns","Name found"+(r.resolved?` (${esc(r.resolved)})`:"")],["connect","Port open"],["tls","Action Tunnel answers"],["protocol","Site found"]];
+  hs.innerHTML=steps.map((x,i)=>i<at?line("ok",x[1]):i===at?line("bad",x[1]):line("todo",x[1])).join("");
+  err.innerHTML=esc(r.error||"No answer.")+(r.notSite?' <button type="button" class="btn sm" data-act="setupnew">Create the site here</button>':"");
+  act.innerHTML=`<button class="btn pri" type="button" id="hsretry">Try again</button><button class="btn" type="button" data-act="setupback">Change the address</button>`;
+  $("#hsretry").onclick=run};
+ $("#hscode").onsubmit=e=>{e.preventDefault();code=formValues(e.target).code||"";$("#hscode").classList.add("hide");run()};
+ const signIn=r=>{
+  a.innerHTML=`<form class="card" id="fjoin"><div class="row">${MARK}<div><h2>Join ${esc(r.site)}</h2><p class="muted small">${esc(r.address)}</p></div></div>
+  <ol class="hs">${line("ok",`Connected to <b>${esc(r.device)}</b>, Action Tunnel ${esc(r.version)} (${r.ms} ms)`)}${line("ok",`Site <b>${esc(r.site)}</b> found`)}</ol>
+  <p class="xs muted">Certificate ${esc((r.fp||"").slice(0,16).replace(/(..)/g,"$1:").replace(/:$/,""))}… The sign-in goes only to this device.</p>
+  <label class="f">Your user name on that site<input type="text" name="user" autocomplete="username" required></label>
+  <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
+  <label class="f hide" id="jtotp">Two-factor code<input type="text" name="totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+  <p class="xs muted">Your account needs permission to add devices (the master and admins have it).</p>
+  <button class="btn pri">Join</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
+  a.querySelector("input[name=user]").focus();
+  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.address=r.address;d.fp=r.fp;d.code=code;const btn=e.target.querySelector("button.pri");btn.disabled=true;btn.textContent="Joining…";
+   try{await api("/api/setup/join","POST",d);location.hash="#/welcome";boot()}catch(err){if(err.data&&err.data.totp){$("#jtotp").classList.remove("hide");$("#jtotp input").focus()}$("#aerr").textContent=err.message;
+    if(err.data&&err.data.notSite)$("#aerr").insertAdjacentHTML("beforeend",' <button type="button" class="btn sm" data-act="setupnew">Create the site here</button>')}finally{btn.disabled=false;btn.textContent="Join"}}};
+ if(st.local)run()}
+
+// ---------- QR codes on computers: camera, image file or pasted screenshot ----------
+function loadJsQR(){if(window.jsQR)return Promise.resolve();return new Promise((res,rej)=>{const s=document.createElement("script");const u="/assets/jsqr.js";s.src=window.AT_FIX?window.AT_FIX(u):u;s.onload=res;s.onerror=()=>rej(new Error("The QR reader could not be loaded"));document.head.appendChild(s)})}
+function qrFromImageData(d){const r=window.jsQR(d.data,d.width,d.height,{inversionAttempts:"attemptBoth"});return r&&r.data}
+async function qrFromBlob(blob){await loadJsQR();const url=URL.createObjectURL(blob);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error("That file is not an image"));i.src=url});
+  for(const max of[1600,800,2400]){const k=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(img,0,0,c.width,c.height);const t=qrFromImageData(x.getImageData(0,0,c.width,c.height));if(t)return t}
+  return null}finally{URL.revokeObjectURL(url)}}
+// scanQR opens the reader and resolves with the text of the first code found, or null.
+function scanQR(title,hint){let stream=null,timer=0,done=false;const stop=()=>{done=true;clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop())};
+ return new Promise(resolve=>{
+  const finish=t=>{if(done)return;stop();$("#dlg").close();resolve(t)};
+  dialog({title,cancel:"Cancel",body:`<p class="small">${hint}</p>
+   <div class="qrcam hide" id="qrcam"><video id="qrv" playsinline muted></video></div>
+   <div class="row"><button class="btn" type="button" id="qrcamb">${svg("camera",16)}Use the camera</button><label class="btn" style="cursor:pointer">${svg("image",16)}Open an image…<input type="file" accept="image/*" id="qrfile" class="hide"></label></div>
+   <p class="xs muted">Or press Ctrl+V to paste a screenshot of the code.</p><p class="small" id="qrmsg"></p>`,
+   init:d=>{const msg=d.querySelector("#qrmsg");
+    const tryBlob=async b=>{msg.textContent="Reading…";try{const t=await qrFromBlob(b);if(t)finish(t);else msg.textContent="No QR code found in that image. Try a sharper or closer picture."}catch(e){msg.textContent=e.message}};
+    d.querySelector("#qrfile").onchange=e=>{const f=e.target.files[0];if(f)tryBlob(f)};
+    d.onpaste=e=>{const it=[...(e.clipboardData||{}).items||[]].find(i=>i.type.startsWith("image/"));if(it){e.preventDefault();tryBlob(it.getAsFile())}};
+    d.querySelector("#qrcamb").onclick=async()=>{
+     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.textContent="This window cannot use a camera. Open an image of the code instead.";return}
+     try{await loadJsQR();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1280}}})}catch(e){msg.textContent=e.name==="NotAllowedError"?"Camera access was refused.":e.name==="NotFoundError"?"No camera was found on this computer.":"The camera cannot be used: "+e.message;return}
+     const v=d.querySelector("#qrv");v.srcObject=stream;await v.play();d.querySelector("#qrcam").classList.remove("hide");msg.textContent="Hold the code in front of the camera.";
+     const c=document.createElement("canvas"),x=c.getContext("2d",{willReadFrequently:true});
+     timer=setInterval(()=>{if(!v.videoWidth)return;const k=Math.min(1,800/v.videoWidth);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;x.drawImage(v,0,0,c.width,c.height);const t=qrFromImageData(x.getImageData(0,0,c.width,c.height));if(t)finish(t)},300)}}
+  }).then(()=>{stop();resolve(null)})})}
+// parseJoinCode accepts the join QR code, or a plain address
+function parseJoinCode(t){t=(t||"").trim();
+ try{const p=JSON.parse(t);if(p&&p.at==="join"&&Array.isArray(p.a)&&p.a.length)return{addrs:p.a.slice(0,8).map(String),fp:String(p.fp||""),site:String(p.site||"")};
+  if(p&&(p.c||p.code)&&(p.a||p.addr))throw new Error("That is a phone pairing code. On this device, use the join code from Admin › Devices › Add a PC or agent.")}catch(e){if(e.message.startsWith("That"))throw e}
+ if(/^actiontunnel:/i.test(t))throw new Error("That is a phone pairing code. On this device, use the join code from Admin › Devices › Add a PC or agent.");
+ if(/^[\w.\-\[\]:]+$/.test(t))return{addrs:[t]};
+ throw new Error("That QR code is not an Action Tunnel join code.")}
+ACT.setupqr=async()=>{const t=await scanQR("Scan the join code","On a device already in the site, open Admin › Devices › <b>Add a PC or agent</b>. It shows the join QR code.");if(!t)return;
+ try{const tgt=parseJoinCode(t);joinScreen($("#auth"),S.status,tgt)}catch(e){toast(e.message,6000)}};
+
+// ---------- restoring a site from a backup ----------
+function restoreScreen(a,st){
+ clearInterval(S.siteScan);
+ a.innerHTML=`<form class="card" id="frestore"><div class="row">${MARK}<div><h2>Restore from a backup</h2><p class="muted small">For a site whose devices are all gone, for example after reinstalling the only PC. If another device of the site still runs, join it instead: nothing is lost that way.</p></div></div>
+ ${codeField(st)}
+ <label class="f">Backup file (.atbackup)<input type="file" name="file" accept=".atbackup" required></label>
+ <label class="f">Passphrase of the backup<input type="password" name="passphrase" autocomplete="off" required></label>
+ <button class="btn pri">Restore</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const f=e.target.querySelector("input[type=file]").files[0];if(!f)return;const btn=e.target.querySelector("button.pri");btn.disabled=true;btn.textContent="Restoring…";
+  try{const data=await fileB64(f);const v=formValues(e.target);const r=await api("/api/setup/restore","POST",{data,passphrase:v.passphrase,code:v.code||""});toast("Site "+r.site+" restored. Sign in with your account.",6000);boot()}
+  catch(err){$("#aerr").textContent=err.message}finally{btn.disabled=false;btn.textContent="Restore"}}}
+function fileB64(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]||"");r.onerror=()=>rej(new Error("The file cannot be read"));r.readAsDataURL(f)})}
+// downloadJSON saves an object as a file
+function downloadJSON(name,obj){const b=new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),l=document.createElement("a");l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+function pickFile(accept){return new Promise(res=>{const i=document.createElement("input");i.type="file";i.accept=accept||"";i.onchange=()=>res(i.files[0]||null);i.click()})}
+function setupScreen(a,st,step,pre){
+ clearInterval(S.siteScan);
+ if(!step){
+  a.innerHTML=`<div class="card"><div class="row">${MARK}<div><h2>Set up ${esc(st.name)}</h2><p class="muted small">Action Tunnel ${esc(st.version)}</p></div></div>
+  <div class="setup-hero col" style="gap:8px"><b>Add this device to your existing site</b><span class="small muted">Already using Action Tunnel on another PC or NAS? Join it here. Sign in with your account on that site.</span>
+   <div id="sitelist" class="col" style="gap:6px"><p class="small muted">Looking for sites on this network…</p></div>
+   <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a device of the site">${svg("qr",16)}QR code</button></form>
+   <p class="xs muted">The QR code is under Admin › Devices › <b>Add a PC or agent</b> on any device of the site. Scan it with this computer's camera, or open a photo or screenshot of it.</p></div>
+  <div class="row between" style="margin-top:4px"><span class="small muted">First Action Tunnel device you set up?</span><button class="btn sm" data-act="setupnew">Create a new site</button></div>
+  <div class="row between"><span class="small muted">Reinstalled, and the site's other devices are gone?</span><button class="btn sm ghost" data-act="setuprestore">Restore from a backup</button></div></div>`;
+  const scan=async()=>{try{const r=await fetch("/api/setup/sites").then(x=>x.json());const l=$("#sitelist");if(!l){clearInterval(S.siteScan);return}
+   const h=r.sites.length?r.sites.map(x=>{const ad=Object.values(x.nodes)[0]||"";return `<div class="siteitem"><span class="dot on"></span><div class="grow"><b>${esc(x.name)}</b><div class="xs muted">${esc(Object.keys(x.nodes).join(", "))}</div></div><button class="btn pri sm" data-act="setupjoin" data-arg="${esc(ad)}" data-name="${esc(x.name)}">Join</button></div>`}).join("")
+    :'<p class="small muted">No site found on this network yet. Still looking… Devices on another network or behind a VPN: enter the address below.</p>';
+   // only redraw on change, so a click on Join is never lost to the 3-second refresh
+   if(l.dataset.h!==h){l.dataset.h=h;l.innerHTML=h}}catch(e){}};
+  scan();S.siteScan=setInterval(scan,3000);
+  a.querySelector("#fmanual").onsubmit=e=>{e.preventDefault();setupScreen(a,st,"join",formValues(e.target).address)};return}
+ if(step==="join"){joinScreen(a,st,typeof pre==="string"?{addrs:[pre]}:pre);return}
+ if(step==="restore"){restoreScreen(a,st);return}
+ a.innerHTML=`<form class="card" id="fsetup"><div class="row">${MARK}<h2>Create a new site</h2></div>
+ <p class="muted small">You become the master: only the master approves other accounts and grants the admin role.</p>
+ ${codeField(st)}
+ <div class="row end"><label class="f grow">Site name<input type="text" name="site" value="Home site" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
+ <div class="row end"><label class="f grow">Master user name<input type="text" name="user" autocomplete="username" required></label><label class="f grow">Password (10+ characters)<input type="password" name="password" autocomplete="new-password" minlength="10" required></label></div>
+ <label class="chk"><input type="checkbox" id="use2fa"><span>Turn on two-factor sign-in now (recommended)</span></label>
+ <div id="tfa" class="hide col"></div>
+ <button class="btn pri">Create site</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
+ let secret="";
+ $("#use2fa").onchange=async e=>{const t=$("#tfa");if(!e.target.checked){t.classList.add("hide");secret="";return}
+  const k=new Uint8Array(20);crypto.getRandomValues(k);const A="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let bitsS="";k.forEach(b=>bitsS+=b.toString(2).padStart(8,"0"));secret="";for(let i=0;i+5<=bitsS.length;i+=5)secret+=A[parseInt(bitsS.slice(i,i+5),2)];
+  t.innerHTML=`<p class="small">Add this key to your authenticator app, then enter the code it shows.</p>${copyField("Key",secret.match(/.{1,4}/g).join(" "),secret)}<label class="f">Code from the app<input name="totp" inputmode="numeric" maxlength="6"></label>`;t.classList.remove("hide")};
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.totpSecret=secret;try{await api("/api/setup","POST",d);location.hash="#/welcome";boot()}catch(err){$("#aerr").textContent=err.message}}}
+
+// ---------- staged settings ("settings changed" banner) ----------
+function renderPending(){const b=$("#pendbar");if(!b||!S.site)return;
+ const ns=S.site.nodes.filter(n=>(n.pending||[]).length&&can("devices.config",n.id));
+ if(!ns.length){b.classList.add("hide");b.innerHTML="";return}
+ b.classList.remove("hide");
+ b.innerHTML=`<h4>Settings changed · restart needed</h4>${ns.map(n=>`<div class="row between" style="align-items:flex-start"><div><b class="small">${esc(n.name)}</b>
+  <table><tr class="xs muted"><td>Setting</td><td>Before</td><td>Now</td></tr>${n.pending.map(p=>`<tr><td>${esc(p.label)}</td><td class="b">${esc(p.before||"—")}</td><td><b>${esc(p.now||"—")}</b></td></tr>`).join("")}</table></div>
+  <div class="row"><button class="btn sm" data-act="pendDiscard" data-arg="${n.id}">Discard</button><button class="btn sm pri" data-act="pendApply" data-arg="${n.id}">Restart ${esc(n.name)} now</button></div></div>`).join("")}
+ <p class="xs muted">Keep changing settings on any page; they are applied together when you restart.</p>`}
+async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];const port=(pend.find(p=>p.label==="Port")||{}).now;
+ const r=await api("/api/node/apply","POST",{},id);toast(r.message||"Restarting…",6000);
+ if(n&&n.self){setTimeout(()=>{if(port&&+port!==+location.port)location.href=`${location.protocol}//${location.hostname}:${port}/`;else boot()},7000)}else setTimeout(refreshSite,8000)}
+
+// ---------- shell ----------
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["transfers","Transfers"],["tools","Tools"],["connectors","Connectors"],["admin","Admin"],["settings","Settings"]];
+const MOBILE=["home","monitor","files","transfers"];
+function navVisible(k){switch(k){case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+ case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
+function shell(){
+ $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");
+ const items=NAV.filter(n=>navVisible(n[0]));
+ $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
+  `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
+  <div class="me"><b>${esc(S.me.user)}</b><span class="small muted">${S.me.master?"Master":cap(S.me.role||"")} · ${esc(S.me.site)}</span><button class="btn sm" data-act="logout">Sign out</button></div>`;
+ updateReach();updateBadges();renderPending();renderRelay()}
+function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
+ $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
+function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay()}catch(e){}}
+// The relay holder changed: phones and PCs outside the home reconnect through the new one.
+function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
+ if(!c||c.time<=seen){b.classList.add("hide");return}
+ b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Relay holder changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
+ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
+function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
+function nodeName(id){const n=nodeById(id);return n?n.name:id}
+function setNode(id){S.node=id;try{localStorage.setItem("at_node",id)}catch(e){}}
+function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
+ return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${n.id}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
+// a device that sends signs of life but does not accept connections
+const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
+function nodeState(n){return n.online?"Online":notAnswering(n)?"Seen, but not answering":"Offline"+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
+// explains "not answering", with what to check on the device
+ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};dialog({title:(n.name||"Device")+" is not answering",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.</p>
+ <p class="small"><b>Usual causes</b></p><ul class="small">${n.netWarn?`<li><b>${esc(n.netWarn)}</b></li>`:""}<li>Windows treats the network as <b>Public</b>. Action Tunnel accepts connections on Private and domain networks only. On the PC: Settings › Network &amp; internet › the network › <b>Private</b>.</li><li>It has just woken up and the service is still starting. Wait a minute.</li><li>Another firewall or antivirus blocks TCP port ${esc(n.port||47110)}.</li><li>Its address changed (DHCP) and the old one is still cached. Admin › Devices › its entry › reconnect, or restart the service there.</li></ul>
+ <p class="xs muted">The service's log is at C:\\ProgramData\\ActionTunnel\\actiontunnel.log on Windows, or <span class="mono">journalctl -u actiontunnel</span> on Linux.</p>`})};
+const head=(t,sub,right)=>`<div class="ph"><div><h2>${esc(t)}</h2>${sub?`<p class="muted small">${sub}</p>`:""}</div><div class="row">${right||""}</div></div>`;
+const tabs=(list,cur,act)=>`<div class="tabs" role="tablist">${list.map(t=>`<button role="tab" aria-selected="${t[0]===cur}" data-act="${act||"tab"}" data-arg="${t[0]}">${esc(t[1])}${t[2]!=null&&typeof t[2]!=="boolean"?` <span class="pill">${t[2]}</span>`:""}</button>`).join("")}</div>`;
+
+// ---------- router ----------
+const VIEWS={};
+function go(v){location.hash="#/"+v}
+function route(){
+ const h=(location.hash||"#/home").slice(2).split("/");S.view=h[0]||"home";S.sub=h.slice(1).join("/");
+ S.timers.forEach(clearInterval);S.timers=[];
+ const top=S.view==="more"?"more":S.view;
+ $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
+ const V=$("#view");const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
+ try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
+ window.scrollTo(0,0)}
+addEventListener("hashchange",()=>{if(S.me)route()});
+function every(ms,f){f();S.timers.push(setInterval(f,ms))}
+
+VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBILE.includes(n[0])&&navVisible(n[0])).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
+ <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
+
+// ---------- notifications ----------
+async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;const n=r.notes.filter(x=>x.t>S.notesSeen).length;
+ $("#bell").innerHTML=svg("bell")+(n?`<span class="pill acc" style="position:absolute;margin:-18px 0 0 18px;padding:0 6px">${n}</span>`:"")}catch(e){}}
+async function showNotes(){const l=S.notes||[];S.notesSeen=Math.floor(Date.now()/1000);try{localStorage.setItem("at_seen",S.notesSeen)}catch(e){}pollNotes();
+ dialog({title:"Notifications",body:l.length?l.map(n=>`<div class="check"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(n.node)} · ${ago(n.t)}</p></div></div>`).join(""):'<p class="empty">Nothing new.</p>',cancel:"Close"})}
+
+// ---------- global events ----------
+document.addEventListener("click",async e=>{
+ const b=e.target.closest("[data-act]");if(!b)return;const act=b.dataset.act,arg=b.dataset.arg;
+ if(b.tagName==="A")e.preventDefault();
+ try{
+  if(act==="go")go(arg);
+  else if(act==="logout"){await api("/api/logout","POST",{});S.me=null;boot()}
+  else if(act==="request")requestScreen($("#auth"),S.status);
+  else if(act==="tologin")loginScreen($("#auth"),S.status);
+  else if(act==="setupnew")setupScreen($("#auth"),S.status,1);
+  else if(act==="setupback")setupScreen($("#auth"),S.status);
+  else if(act==="setupjoin"){clearInterval(S.siteScan);setupScreen($("#auth"),S.status,"join",{addrs:[arg],site:b.dataset.name||""})}
+  else if(act==="setuprestore")setupScreen($("#auth"),S.status,"restore");
+  else if(act==="notes")showNotes();
+  else if(act==="pick"){setNode(arg);route()}
+  else if(ACT[act])await ACT[act](arg,b,e);
+ }catch(err){toast(err.message,5000)}
+});
+document.addEventListener("change",e=>{const t=e.target.closest("[data-change]");if(t&&ACT[t.dataset.change])Promise.resolve(ACT[t.dataset.change](t.value,t,e)).catch(err=>toast(err.message))});
+document.addEventListener("input",e=>{const t=e.target.closest("[data-input]");if(t&&ACT[t.dataset.input])ACT[t.dataset.input](t.value,t,e)});
+
+// ---------- shared actions ----------
+async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","Sleep","power.sleep"],["hibernate","Hibernate","power.sleep"],["restart","Restart","power.restart"],["shutdown","Shut down","power.restart"],["lock","Lock","power.lock"],["signout","Sign out the desktop user","power.lock"],["displayoff","Turn the display off","power.lock"]].filter(a=>can(a[2],nodeId));
+ if(!acts.length){toast("Your account has no power permissions on this device");return}
+ const r=await dialog({title:"Power · "+n.name,fields:[{key:"action",label:"Action",type:"select",options:acts.map(a=>[a[0],a[1]])},{key:"delay",label:"Delay (minutes)",type:"number",value:0,min:0},
+  {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When the transfer queue finishes"]]},{key:"force",label:"Force (skip the countdown the signed-in user sees)",type:"check"}],ok:"Send"});
+ if(!r)return;
+ await api("/api/power","POST",{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force},nodeId);toast("Sent to "+n.name)}
+ACT.power=a=>powerMenu(a);
+ACT.sleep=async a=>{const n=nodeById(a);if(await confirmDo(`Put <b>${esc(n.name)}</b> to sleep?`,"Sleep")){await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" is going to sleep")}};
+ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
+ const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
+ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled")};
+ACT.tab=a=>{location.hash="#/"+S.view+"/"+a};
+ACT.toggleAdv=async()=>{S.adv=!S.adv;try{localStorage.setItem("at_adv",S.adv?"1":"0")}catch(e){}route()};
+async function savePrefs(){try{await api("/api/me/prefs","POST",{layout:S.prefs})}catch(e){toast(e.message)}}
+ACT.pendApply=a=>applyPending(a);
+ACT.pendDiscard=async a=>{if(!await confirmDo("Discard the staged changes? The current values stay.","Discard"))return;await api("/api/node/apply","POST",{discard:true},a);await refreshSite();toast("Changes discarded");route()};
+
+// ---------- remote desktop ----------
+ACT.rdp=async id=>{const n=nodeById(id);
+ const r=await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:"3389",options:[["3389","Windows Remote Desktop"],["5900","VNC"]]}],
+  body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
+ if(!r)return;
+ if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the site.</p>`,cancel:"Close"});return}
+ const o=await api("/api/rdp/open","POST",{node:id,port:+r.port});
+ const wv=window.chrome&&window.chrome.webview;
+ if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}
+ const url=URL.createObjectURL(new Blob([o.rdp],{type:"application/x-rdp"}));
+ await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
+  ${r.port==="3389"?`<a class="btn pri" download="${esc(n.name)}.rdp" href="${url}" style="align-self:flex-start">Download the connection file</a>`:""}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`})};
+ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast(r.message,8000)};

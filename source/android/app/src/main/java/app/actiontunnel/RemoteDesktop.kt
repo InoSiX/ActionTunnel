@@ -1,0 +1,107 @@
+package app.actiontunnel
+
+import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import kotlin.concurrent.thread
+
+/**
+ * Remote desktop from the phone: a port on the phone itself (127.0.0.1) leads, through
+ * the site's encrypted connection, to the Remote Desktop or VNC port of a PC. The
+ * Microsoft Remote Desktop app (or any VNC viewer) connects to that local port.
+ */
+object RemoteDesktop {
+    private class Open(val server: ServerSocket, val node: String, val port: Int)
+    private val open = mutableMapOf<String, Open>()
+
+    /** Starts (or reuses) the local port for [node]; returns it. */
+    suspend fun start(conn: SiteConn, node: String, port: Int): Int = withContext(Dispatchers.IO) {
+        if (conn.addr.isEmpty() && !conn.connect()) throw ApiError(0, "Cannot reach ${conn.site.name}")
+        val key = "$node:$port"
+        open[key]?.let { if (!it.server.isClosed) return@withContext it.server.localPort }
+        // check that the PC answers before handing a port to the desktop app
+        tunnel(conn, node, port).close()
+        val ss = ServerSocket()
+        ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+        open[key] = Open(ss, node, port)
+        thread(name = "rdp-$key", isDaemon = true) {
+            while (!ss.isClosed) {
+                val local = try { ss.accept() } catch (_: Exception) { break }
+                thread(isDaemon = true) {
+                    try {
+                        val up = tunnel(conn, node, port)
+                        pipe(local, up)
+                    } catch (_: Exception) { local.close() }
+                }
+            }
+        }
+        ss.localPort
+    }
+
+    fun stopAll() { open.values.forEach { runCatching { it.server.close() } }; open.clear() }
+
+    /** One tunnel: TLS to the connected device (pinned), HTTP/1.1 upgrade, then raw bytes. */
+    private fun tunnel(conn: SiteConn, node: String, port: Int): Socket {
+        val pins = conn.site.nodes.flatMap { listOf(it.fp, it.nextFp) }.filter { it.isNotEmpty() }.toSet()
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust({ pins })), SecureRandom()) }
+        val host = conn.addr.substringBeforeLast(":").trim('[', ']')
+        val p = conn.addr.substringAfterLast(":").toIntOrNull() ?: 47110
+        val s = ctx.socketFactory.createSocket() as SSLSocket
+        s.connect(InetSocketAddress(host, p), 6000)
+        s.soTimeout = 15000
+        s.startHandshake()
+        val req = buildString {
+            append("GET /api/tunnel?port=$port HTTP/1.1\r\nHost: ${conn.addr}\r\nUpgrade: at-tunnel\r\nConnection: Upgrade\r\nX-AT: 1\r\n")
+            append("Authorization: Bearer ${conn.site.token}\r\n")
+            if (node != conn.nodeId) append("X-AT-Node: $node\r\n")
+            append("\r\n")
+        }
+        s.outputStream.write(req.toByteArray()); s.outputStream.flush()
+        val head = readHead(s.inputStream)
+        val status = head.lineSequence().first().split(" ").getOrNull(1)?.toIntOrNull() ?: 0
+        if (status != 101) {
+            val body = runCatching { ByteArray(2000).let { b -> val n = s.inputStream.read(b); if (n > 0) String(b, 0, n) else "" } }.getOrDefault("")
+            s.close()
+            val msg = Regex("\"error\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: "the PC refused the connection ($status)"
+            throw ApiError(status, msg)
+        }
+        s.soTimeout = 0
+        return s
+    }
+
+    private fun readHead(i: InputStream): String {
+        val b = StringBuilder()
+        while (!b.endsWith("\r\n\r\n")) {
+            val c = i.read()
+            if (c < 0 || b.length > 16384) break
+            b.append(c.toChar())
+        }
+        return b.toString()
+    }
+
+    private fun pipe(a: Socket, b: Socket) {
+        val close = { runCatching { a.close() }; runCatching { b.close() } }
+        thread(isDaemon = true) { try { a.getInputStream().copyTo(b.getOutputStream()) } catch (_: Exception) {}; close() }
+        try { b.getInputStream().copyTo(a.getOutputStream()) } catch (_: Exception) {}
+        close()
+    }
+
+    /** Opens the desktop app on the local port: Microsoft Remote Desktop (rdp://) or a VNC viewer (vnc://). */
+    fun launch(localPort: Int, port: Int, name: String): Boolean {
+        val uri = if (port == 5900) Uri.parse("vnc://127.0.0.1:$localPort")
+        else Uri.parse("rdp://full%20address=s:127.0.0.1:$localPort&prompt%20for%20credentials=i:1")
+        return try {
+            AppState.ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) { false }
+    }
+}

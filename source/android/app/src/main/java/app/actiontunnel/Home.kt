@@ -1,0 +1,664 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+
+package app.actiontunnel
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DesktopAccessDisabled
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Sample(val cpu: Double, val mem: Double, val net: Double, val temp: Double)
+
+object Metrics {
+    val cache = mutableStateMapOf<String, JSONObject>()
+    /** recent samples per device, for the live graph tiles */
+    val hist = mutableStateMapOf<String, List<Sample>>()
+    fun sensors(m: JSONObject?, kind: String) = m?.a("sensors")?.objs()?.filter { it.s("kind") == kind } ?: emptyList()
+    fun cpuTemp(m: JSONObject?): Double? {
+        val t = sensors(m, "temp")
+        val rx = Regex("package|tctl|tdie|cpu", RegexOption.IGNORE_CASE)
+        return (t.find { rx.containsMatchIn(it.s("name")) && Regex("cpu|intel|amd|ryzen|core|soc", RegexOption.IGNORE_CASE).containsMatchIn(it.s("hw") + " " + it.s("name")) }
+            ?: t.find { Regex("cpu|core|soc|k10temp|coretemp", RegexOption.IGNORE_CASE).containsMatchIn(it.s("hw") + " " + it.s("name")) })?.d("value")
+    }
+    fun fan(m: JSONObject?): Double? = sensors(m, "fan").let { f -> (f.firstOrNull { it.d("value") > 0 } ?: f.firstOrNull())?.d("value") }
+    fun memPct(m: JSONObject?) = if (m == null || m.d("memTotal") == 0.0) 0.0 else 100 * m.d("memUsed") / m.d("memTotal")
+    fun diskPct(m: JSONObject?) = m?.a("disks")?.objs()?.maxOfOrNull { if (it.d("total") > 0) 100 * (it.d("total") - it.d("free")) / it.d("total") else 0.0 }
+    suspend fun fetch(ids: List<String>) = coroutineScope {
+        ids.map { id ->
+            async {
+                try {
+                    val m = AppState.api("GET", "/api/metrics", null, id)
+                    cache[id] = m
+                    hist[id] = ((hist[id] ?: emptyList()) + Sample(m.d("cpu"), memPct(m), m.d("rx") + m.d("tx"), cpuTemp(m) ?: 0.0)).takeLast(60)
+                } catch (_: Exception) {}
+            }
+        }.awaitAll()
+    }
+}
+
+/** Temperature sensors sorted into the groups shown on Monitor. */
+fun tempGroup(s: JSONObject): String {
+    val t = (s.s("hw") + " " + s.s("name")).lowercase()
+    return when {
+        Regex("gpu|nvidia|radeon|geforce|arc ").containsMatchIn(t) -> "GPU"
+        Regex("nvme|ssd|hdd|disk|drive|sata|wdc|samsung|crucial|seagate|toshiba|sd[a-z]\\b").containsMatchIn(t) -> "Disks"
+        Regex("cpu|core|package|tctl|tdie|k10temp|coretemp|ryzen|intel|soc").containsMatchIn(t) -> "CPU"
+        Regex("board|chipset|pch|vrm|system|motherboard|acpi|nct|it8").containsMatchIn(t) -> "Motherboard"
+        else -> "Other"
+    }
+}
+
+fun wakeLabel(w: String) = when (w) { "ready" -> "Wakes from sleep and off"; "sleep-only" -> "Wakes from sleep only"; "not-ready" -> "Wake-on-LAN off"; else -> "Wake untested" }
+
+/** What a device supports, so the interface only offers what works there. */
+fun isNas(n: JSONObject?) = n?.s("os") == "synology"
+fun canRemote(n: JSONObject?) = n != null && !isNas(n) && ("remote" in n.a("caps").strs() || n.s("os") == "windows")
+fun hasPower(n: JSONObject?) = n != null && "power" in n.a("caps").strs()
+
+fun fanName(node: String, orig: String) = AppState.prefs.o("fanNames").o(node).s(orig).ifEmpty { orig }
+
+// ---------- Home: tiles the user chooses ----------
+
+data class TileDef(val kind: String, val label: String, val span: Int = 1)
+
+val TILE_KINDS = listOf(
+    TileDef("cpu", "CPU"), TileDef("temp", "CPU temp"), TileDef("cpuGraph", "CPU graph"), TileDef("mem", "Memory"),
+    TileDef("memGraph", "Memory graph"), TileDef("fan", "Fan"), TileDef("disk", "Fullest disk"), TileDef("net", "Network"),
+    TileDef("netGraph", "Network graph"), TileDef("tempGraph", "Temp graph"), TileDef("power", "Power buttons", 2), TileDef("wake", "Wake"),
+    TileDef("remote", "Remote desktop"), TileDef("web", "Web interface"),
+)
+
+fun tileKinds(n: JSONObject): List<TileDef> = TILE_KINDS.filter {
+    when (it.kind) {
+        "power" -> hasPower(n)
+        "remote" -> canRemote(n)
+        "web" -> n.s("webUi").isNotEmpty()
+        "fan" -> n.s("os") == "windows" || Metrics.sensors(Metrics.cache[n.s("id")], "fan").isNotEmpty()
+        else -> true
+    }
+}
+
+val DEFAULT_TILES = listOf("cpu", "temp", "cpuGraph", "mem", "power", "wake", "web")
+
+/** The enabled tile keys ("<device>:<kind>" or "wake:<id>"), saved with the account so every device shows the same. */
+fun homeTiles(): List<String> {
+    val saved = AppState.prefs.optJSONArray("homeTiles")?.strs()
+    if (saved != null) return saved
+    return AppState.nodes().flatMap { n -> tileKinds(n).filter { it.kind in DEFAULT_TILES }.map { "${n.s("id")}:${it.kind}" } } +
+        AppState.site.a("wakeDevices").objs().map { "wake:${it.s("id")}" }
+}
+
+fun tileValue(k: String, m: JSONObject?): String {
+    if (m == null) return "–"
+    return when (k) {
+        "cpu", "cpuGraph" -> pct(m.d("cpu")); "mem", "memGraph" -> pct(Metrics.memPct(m))
+        "temp", "tempGraph" -> Metrics.cpuTemp(m)?.let { temp(it) } ?: "–"
+        "fan" -> Metrics.fan(m)?.toInt()?.let { "$it rpm" } ?: "–"
+        "disk" -> Metrics.diskPct(m)?.let { pct(it) } ?: "–"
+        "net", "netGraph" -> rate(m.d("rx") + m.d("tx")); else -> "–"
+    }
+}
+
+@Composable
+fun HomeScreen() {
+    var power by remember { mutableStateOf<JSONObject?>(null) }
+    var layout by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var info by remember { mutableStateOf<JSONObject?>(null) }
+    Every(5000, AppState.site.s("siteId")) { Metrics.fetch(AppState.nodes().filter { it.b("online") && AppState.can("metrics.view", it.s("id")) }.map { it.s("id") }) }
+    val nodes = AppState.nodes().ifEmpty {
+        // offline: show what this phone remembers, so it can still wake devices
+        Store.site()?.nodes?.map { jobj("id" to it.id, "name" to it.name, "kind" to it.kind, "online" to false, "wake" to "unknown") } ?: emptyList()
+    }
+    val enabled = homeTiles()
+    val cols = if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
+    LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
+            }
+        }
+        nodes.forEach { n ->
+            val id = n.s("id")
+            val mine = enabled.filter { it.startsWith("$id:") }.map { it.substringAfter(":") }
+                .filter { k -> tileKinds(n).any { it.kind == k } || AppState.nodes().isEmpty() }
+                .filter { k -> n.b("online") || k == "wake" }
+            item(key = "h$id", span = { GridItemSpan(maxLineSpan) }) { DeviceHeader(n) { info = n } }
+            mine.forEach { k ->
+                val def = TILE_KINDS.find { it.kind == k } ?: return@forEach
+                item(key = "$id:$k", span = { GridItemSpan(if (def.span > 1) maxLineSpan else 1) }) {
+                    HomeTile(n, def, onOpen = { detail = id to k }, onPower = { power = n })
+                }
+            }
+        }
+        val wake = AppState.site.a("wakeDevices").objs().filter { "wake:${it.s("id")}" in enabled }
+        if (wake.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SmallTitle("Other devices") }
+            wake.forEach { d ->
+                item(key = "w" + d.s("id")) {
+                    TileBox(onClick = { wakeNow(d.s("id"), d.s("name")) }) {
+                        TileLabel(d.s("name"))
+                        Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(4.dp)); Text("Wake", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+    }
+    power?.let { n -> PowerDialog(n) { power = null } }
+    info?.let { n -> AlertDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
+    detail?.let { (id, k) -> TileDetail(id, k) { detail = null } }
+    if (layout) HomeLayoutDialog(nodes) { layout = false }
+}
+
+@Composable
+fun SmallTitle(t: String) = Text(t.uppercase(), fontSize = 10.sp, letterSpacing = 0.8.sp, color = muted(), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+
+@Composable
+fun TileLabel(t: String) = Text(t, fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+@Composable
+fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Column(modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
+        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
+}
+
+@Composable
+fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
+    val online = n.b("online")
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = if (online) MaterialTheme.colorScheme.primary else muted())
+        Spacer(Modifier.width(8.dp))
+        Text(n.s("name"), Modifier.weight(1f, fill = false).basicMarquee(), maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        if (n.b("relay")) Icon(Icons.Outlined.Hub, "Relay holder", Modifier.padding(start = 6.dp).size(15.dp), tint = muted())
+        Spacer(Modifier.width(6.dp))
+        var why by remember { mutableStateOf(false) }
+        if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
+        if (why) NotAnsweringDialog(n) { why = false }
+        Spacer(Modifier.weight(1f))
+        if (online && n.s("webUi").isNotEmpty()) IconButton({ openUrl(n.s("webUi")) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
+        IconButton(onInfo, Modifier.size(32.dp)) { Icon(Icons.Outlined.Info, "About this device", Modifier.size(18.dp), tint = muted()) }
+    }
+}
+
+fun openUrl(u: String) {
+    try { AppState.ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { AppState.toast("No browser to open $u") }
+}
+
+@Composable
+fun DeviceInfo(n: JSONObject) {
+    val m = Metrics.cache[n.s("id")]
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (n.s("desc").isNotEmpty()) Text(n.s("desc"), fontSize = 14.sp)
+        KV("Status", if (n.b("online")) "Online" else "Asleep · seen ${ago(n.l("lastSeen"))}")
+        n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
+        if (m != null) KV("Up for", dur(m.l("uptime")))
+        KV("System", listOf(n.s("os"), n.s("version")).filter { it.isNotEmpty() }.joinToString(" · "))
+        KV("Wake-on-LAN", wakeLabel(n.s("wake")))
+        if (n.b("relay")) KV("Role", "Relay holder (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
+        if (n.s("webUi").isNotEmpty()) TextButton({ openUrl(n.s("webUi")) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Open web interface") }
+    }
+}
+
+fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
+    val by = AppState.wake(id)
+    AppState.toast("Wake sent by $by. Waiting for $name…")
+    repeat(18) { kotlinx.coroutines.delay(5000); AppState.refresh(); if (AppState.nodeObj(id)?.b("online") == true) { AppState.toast("$name is online"); return@launchSafe } }
+    if (AppState.nodeObj(id) != null) AppState.toast("No response after 90 seconds. Check the Wake-on-LAN setting of $name.")
+}
+
+@Composable
+fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Unit) {
+    val id = n.s("id"); val m = Metrics.cache[id]; val online = n.b("online")
+    when (def.kind) {
+        "wake" -> TileBox(onClick = if (!online && (AppState.can("power.wake", id) || AppState.me.length() == 0)) ({ wakeNow(id, n.s("name")) }) else null) {
+            TileLabel(if (online) "Awake" else "Asleep · ${ago(n.l("lastSeen"))}")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp), tint = if (online) good() else MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(4.dp))
+                Text(if (online) "Online" else "Wake", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        "power" -> TileBox {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TileLabel("Power"); Spacer(Modifier.weight(1f))
+                IconButton(onPower, Modifier.size(28.dp)) { Icon(Icons.Outlined.MoreHoriz, "More power options", Modifier.size(18.dp), tint = muted()) }
+            }
+            PowerButtons(n)
+        }
+        "remote" -> TileBox(onClick = { remote(n, 3389) }) {
+            TileLabel("Remote desktop")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (n.s("os") == "windows") Text("RDP", Modifier.clickable { remote(n, 3389) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                Text("VNC", Modifier.clickable { remote(n, 5900) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        "web" -> TileBox(onClick = { openUrl(n.s("webUi")) }) {
+            TileLabel(if (isNas(n)) "DSM" else "Web interface")
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Open", fontWeight = FontWeight.SemiBold) }
+        }
+        "cpuGraph", "memGraph", "netGraph", "tempGraph" -> TileBox(onClick = onOpen) {
+            Row(verticalAlignment = Alignment.CenterVertically) { TileLabel(def.label.removeSuffix(" graph")); Spacer(Modifier.weight(1f)); Text(tileValue(def.kind, m), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            val h = Metrics.hist[id] ?: emptyList()
+            val vals = when (def.kind) { "cpuGraph" -> m?.a("cpuHist")?.nums()?.takeIf { it.size > 1 } ?: h.map { it.cpu }; "memGraph" -> h.map { it.mem }; "tempGraph" -> h.map { it.temp }; else -> h.map { it.net } }
+            Spark(vals, if (def.kind == "netGraph") (vals.maxOrNull() ?: 1.0).coerceAtLeast(1.0) else 100.0, 34)
+        }
+        else -> TileBox(onClick = onOpen) {
+            TileLabel(def.label)
+            val v = tileValue(def.kind, m)
+            val warn = when (def.kind) { "temp" -> (Metrics.cpuTemp(m) ?: 0.0) > 85; "disk" -> (Metrics.diskPct(m) ?: 0.0) > 90; "cpu" -> (m?.d("cpu") ?: 0.0) > 90; else -> false }
+            Text(v, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, color = if (warn) crit() else Color.Unspecified)
+        }
+    }
+}
+
+fun remote(n: JSONObject, port: Int) = AppState.scope.launchSafe {
+    val c = AppState.conn ?: throw ApiError(0, "Not connected")
+    val lp = RemoteDesktop.start(c, n.s("id"), port)
+    if (!RemoteDesktop.launch(lp, port, n.s("name")))
+        AppState.toast(if (port == 3389) "Install Microsoft Remote Desktop (Windows App), then connect to 127.0.0.1:$lp" else "Install a VNC viewer, then connect to 127.0.0.1:$lp")
+}
+
+data class PowerAct(val id: String, val label: String, val perm: String, val icon: ImageVector, val confirm: Boolean)
+
+val POWER_ACTS = listOf(
+    PowerAct("sleep", "Sleep", "power.sleep", Icons.Outlined.Bedtime, false), PowerAct("hibernate", "Hibernate", "power.sleep", Icons.Outlined.AcUnit, false),
+    PowerAct("restart", "Restart", "power.restart", Icons.Outlined.RestartAlt, true), PowerAct("shutdown", "Shut down", "power.restart", Icons.Outlined.PowerSettingsNew, true),
+    PowerAct("lock", "Lock", "power.lock", Icons.Outlined.Lock, false), PowerAct("signout", "Sign out the desktop user", "power.lock", Icons.AutoMirrored.Outlined.Logout, true),
+    PowerAct("displayoff", "Display off", "power.lock", Icons.Outlined.DesktopAccessDisabled, false),
+)
+
+fun powerActs(n: JSONObject) = POWER_ACTS.filter { AppState.can(it.perm, n.s("id")) && (n.s("os") == "windows" || it.id !in listOf("hibernate", "signout", "displayoff", "lock")) }
+
+@Composable
+fun PowerButtons(n: JSONObject) {
+    val id = n.s("id")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        powerActs(n).forEach { a ->
+            IconButton({
+                AppState.scope.launchSafe {
+                    if (a.confirm && !AppState.confirmBiometric("${a.label} ${n.s("name")}")) return@launchSafe
+                    AppState.api("POST", "/api/power", jobj("action" to a.id), id); AppState.toast("${a.label}: sent to ${n.s("name")}")
+                }
+            }, Modifier.size(40.dp)) { Icon(a.icon, a.label, Modifier.size(21.dp), tint = if (a.confirm) warnC() else MaterialTheme.colorScheme.onSurface) }
+        }
+    }
+}
+
+@Composable
+fun PowerDialog(n: JSONObject, onDismiss: () -> Unit) {
+    val id = n.s("id")
+    val acts = powerActs(n)
+    FormDialog("Power · ${n.s("name")}", listOf(
+        Field("action", "Action", "select", acts.firstOrNull()?.id ?: "", acts.map { it.id to it.label }),
+        Field("delay", "Delay (minutes)", "number", "0"),
+        Field("when", "When", "select", "", listOf("" to "Now (or after the delay)", "transfers" to "When the transfer queue finishes")),
+        Field("force", "Skip the countdown for the signed-in user", "check", "false")), "Send", onDismiss = onDismiss) { v ->
+        val a = v["action"] ?: return@FormDialog
+        if (a in listOf("restart", "shutdown", "signout") && !AppState.confirmBiometric("${cap(a)} ${n.s("name")}")) return@FormDialog
+        AppState.api("POST", "/api/power", jobj("action" to a, "delay" to ((v["delay"]?.toIntOrNull() ?: 0) * 60), "when" to v["when"], "force" to (v["force"] == "true")), id)
+        AppState.toast("Sent to ${n.s("name")}")
+    }
+}
+
+/** Expanded view of a tile. */
+@Composable
+fun TileDetail(id: String, kind: String, onDismiss: () -> Unit) {
+    val m = Metrics.cache[id]
+    val title = (TILE_KINDS.find { it.kind == kind }?.label ?: kind).removeSuffix(" graph") + " · " + AppState.nodeName(id)
+    AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text("Close") } }, title = { Text(title, fontSize = 18.sp) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (m == null) { Text("No data yet", color = muted()); return@Column }
+            val h = Metrics.hist[id] ?: emptyList()
+            when (kind) {
+                "cpu", "cpuGraph" -> {
+                    Text(pct(m.d("cpu")), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Spark(m.a("cpuHist").nums().ifEmpty { h.map { it.cpu } }, 100.0, 80)
+                    Text("${m.s("cpuName")} · ${m.i("threads")} threads", color = muted(), fontSize = 12.sp)
+                    m.a("cores").nums().chunked(8).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { row.forEach { c -> Column(Modifier.weight(1f)) { Bar(c / 100) } } } }
+                }
+                "mem", "memGraph" -> {
+                    Text("${bytes(m.d("memUsed"))} of ${bytes(m.d("memTotal"))}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Bar(Metrics.memPct(m) / 100); Spark(h.map { it.mem }, 100.0, 70)
+                    KV("Available", bytes(m.o("mem").d("available")))
+                }
+                "temp", "tempGraph" -> {
+                    Spark(h.map { it.temp }, 100.0, 70)
+                    Metrics.sensors(m, "temp").filter { it.d("value") in 1.0..149.0 }.groupBy { tempGroup(it) }.forEach { (g, l) ->
+                        SmallTitle(g); l.forEach { s -> KV(s.s("name"), temp(s.d("value")), tempColor(s.d("value"))) }
+                    }
+                }
+                "fan" -> Metrics.sensors(m, "fan").forEach { KV(fanName(id, it.s("name")), "${it.d("value").toInt()} rpm") }
+                "disk" -> m.a("disks").objs().forEach { d ->
+                    KV("${d.s("name")} ${d.s("label")}", "${bytes(d.d("total") - d.d("free"))} of ${bytes(d.d("total"))}")
+                    Bar(if (d.d("total") > 0) (d.d("total") - d.d("free")) / d.d("total") else 0.0)
+                }
+                "net", "netGraph" -> {
+                    Text("↓ ${rate(m.d("rx"))}  ↑ ${rate(m.d("tx"))}", fontWeight = FontWeight.SemiBold)
+                    Spark(h.map { it.net }, (h.maxOfOrNull { it.net } ?: 1.0).coerceAtLeast(1.0), 70)
+                    m.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name"), "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                }
+            }
+        }
+    })
+}
+
+@Composable
+fun tempColor(v: Double) = if (v > 85) crit() else if (v > 70) warnC() else Color.Unspecified
+
+/** Every tile for every device, each with a checkbox. Saved with the account. */
+@Composable
+fun HomeLayoutDialog(nodes: List<JSONObject>, onDismiss: () -> Unit) {
+    val on = remember { mutableStateListOf<String>().apply { addAll(homeTiles()) } }
+    fun toggle(k: String) { if (k in on) on.remove(k) else on.add(k) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Home layout") }, text = {
+        LazyColumn(Modifier.heightIn(max = 480.dp)) {
+            nodes.forEach { n ->
+                item { SmallTitle(n.s("name")) }
+                tileKinds(n).forEach { t ->
+                    val k = "${n.s("id")}:${t.kind}"
+                    item { CheckRow(t.label, k in on) { toggle(k) } }
+                }
+            }
+            val wake = AppState.site.a("wakeDevices").objs()
+            if (wake.isNotEmpty()) item { SmallTitle("Other devices") }
+            wake.forEach { d -> val k = "wake:${d.s("id")}"; item { CheckRow("Wake ${d.s("name")}", k in on) { toggle(k) } } }
+        }
+    }, confirmButton = {
+        TextButton({ AppState.prefs = JSONObject(AppState.prefs.put("homeTiles", JSONArray(on.toList())).toString()); AppState.savePrefs(); onDismiss() }) { Text("Save") }
+    }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+fun CheckRow(label: String, checked: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, { onToggle() }); Text(label, fontSize = 14.sp)
+    }
+}
+
+// ---------- Monitor ----------
+
+val MON_SECTIONS = listOf("cpu" to "CPU", "mem" to "Memory", "temps" to "Temperatures", "fans" to "Fans", "gpu" to "GPU", "disks" to "Disks", "net" to "Network", "sys" to "System", "history" to "History")
+
+fun collapsed(k: String) = AppState.prefs.o("collapsed").b(k)
+fun setCollapsed(k: String, v: Boolean) {
+    val c = AppState.prefs.optJSONObject("collapsed") ?: JSONObject()
+    c.put(k, v); AppState.prefs = JSONObject(AppState.prefs.put("collapsed", c).toString()); AppState.savePrefs()
+}
+
+/** A section with a small header that folds it away; remembered with the account. */
+@Composable
+fun Fold(key: String, title: String, right: String = "", sub: Boolean = false, content: @Composable () -> Unit) {
+    val c = collapsed(key)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { setCollapsed(key, !c) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (sub) Text(title, fontSize = 12.sp, color = muted(), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            else Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (right.isNotEmpty()) Text(right, fontSize = if (sub) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
+            Icon(if (c) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (c) "Expand" else "Collapse", Modifier.size(18.dp), tint = muted())
+        }
+        if (!c) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+    }
+}
+
+@Composable
+fun MonitorScreen() {
+    var m by remember { mutableStateOf<JSONObject?>(null) }
+    var hist by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var hours by remember { mutableStateOf(24) }
+    var layout by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val refresh = Store.long("refresh", 2).coerceAtLeast(1)
+    Every(refresh * 1000, AppState.node) { try { m = AppState.nodeApi("GET", "/api/metrics"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
+    Every(60_000, AppState.node to hours) { if (AppState.can("metrics.history")) hist = AppState.nodeApi("GET", "/api/history?hours=$hours").a("points").objs() }
+    val sec = { k: String -> !AppState.hidden("mon.$k") }
+    val node = AppState.node
+    var pawn by remember { mutableStateOf<JSONObject?>(null) }
+    pawn?.let { PawnDialog(it) { pawn = null } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { NodeChips { AppState.can("metrics.view", it.s("id")) && it.b("online") } }
+                IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
+            }
+        }
+        item { PawnBanner { pawn = it } }
+        if (err.isNotEmpty()) item { Banner(err, crit()) }
+        val x = m ?: return@LazyColumn
+        if (sec("cpu")) item {
+            Card(padding = 12) {
+                Fold("cpu", "CPU", pct(x.d("cpu"))) {
+                    Spark(x.a("cpuHist").nums(), 100.0, 44)
+                    Text("${x.s("cpuName")} · ${x.i("threads")} threads${Metrics.cpuTemp(x)?.let { " · " + temp(it) } ?: ""}", color = muted(), fontSize = 12.sp)
+                    val cores = x.a("cores").nums()
+                    if (cores.isNotEmpty()) cores.chunked(8).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { row.forEach { c -> Column(Modifier.weight(1f)) { Bar(c / 100) } } } }
+                }
+            }
+        }
+        if (sec("mem")) item {
+            Card(padding = 12) {
+                Fold("mem", "Memory", "${bytes(x.d("memUsed"))} / ${bytes(x.d("memTotal"))}") {
+                    Bar(Metrics.memPct(x) / 100)
+                    val e = x.o("mem")
+                    KV("Available", bytes(e.d("available")))
+                    if (e.has("commitLimit")) KV("Committed", "${bytes(e.d("commitUsed"))} of ${bytes(e.d("commitLimit"))}")
+                }
+            }
+        }
+        val temps = Metrics.sensors(x, "temp").filter { it.d("value") in 1.0..149.0 && !AppState.hidden("temp.$node.${it.s("hw")}.${it.s("name")}") }
+        val fans = Metrics.sensors(x, "fan").filter { !AppState.hidden("fan.$node.${it.s("name")}") }
+        val needsDriver = AppState.nodeObj()?.s("os") == "windows" && !x.b("sensorDriver")
+        if (needsDriver && (sec("temps") || sec("fans"))) item {
+            Card(padding = 12) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Temperatures and fans need the PawnIO sensor driver on this PC.", Modifier.weight(1f), color = muted(), fontSize = 13.sp)
+                    IconButton({ pawn = AppState.nodeObj() }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Info, "About PawnIO", Modifier.size(18.dp), tint = muted()) }
+                }
+            }
+        } else {
+            if (sec("temps") && temps.isNotEmpty()) item {
+                Card(padding = 12) {
+                    Fold("temps", "Temperatures", temps.maxOf { it.d("value") }.let { "max " + temp(it) }) {
+                        temps.groupBy { tempGroup(it) }.toSortedMap(compareBy { listOf("CPU", "GPU", "Disks", "Motherboard", "Other").indexOf(it) }).forEach { (g, l) ->
+                            Fold("temps.$g", g, temp(l.maxOf { it.d("value") }), sub = true) {
+                                l.forEach { s -> KV(s.s("name").ifEmpty { s.s("hw") }, temp(s.d("value")), tempColor(s.d("value"))) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (sec("fans") && fans.isNotEmpty()) item {
+                Card(padding = 12) { Fold("fans", "Fans") { fans.forEach { KV(fanName(node, it.s("name")), "${it.d("value").toInt()} rpm") } } }
+            }
+        }
+        val gpu = x.a("sensors").objs().filter { Regex("gpu|nvidia|radeon", RegexOption.IGNORE_CASE).containsMatchIn(it.s("hw")) }
+        if (sec("gpu") && gpu.isNotEmpty()) item {
+            Card(padding = 12) {
+                Fold("gpu", "GPU", gpu.firstOrNull { it.s("kind") == "load" }?.let { pct(it.d("value")) } ?: "") {
+                    Text(gpu.first().s("hw"), color = muted(), fontSize = 12.sp)
+                    gpu.filter { it.s("kind") == "load" }.take(3).forEach { KV(it.s("name"), pct(it.d("value"))) }
+                    gpu.filter { it.s("kind") == "temp" }.forEach { KV(it.s("name"), temp(it.d("value")), tempColor(it.d("value"))) }
+                }
+            }
+        }
+        if (sec("disks")) item {
+            Card(padding = 12) {
+                Fold("disks", "Disks") {
+                    x.a("disks").objs().forEach { d ->
+                        val u = if (d.d("total") > 0) (d.d("total") - d.d("free")) / d.d("total") else 0.0
+                        KV("${d.s("name")} ${d.s("label")}", "${bytes(d.d("total") - d.d("free"))} of ${bytes(d.d("total"))}")
+                        Bar(u)
+                    }
+                    x.a("physDisks").objs().forEach { p ->
+                        // SMART status sits beside the drive name
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.s("name"), Modifier.weight(1f, fill = false), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(6.dp))
+                            val ok = p.s("health") == "healthy"
+                            Pill(if (ok) "SMART OK" else cap(p.s("health")), if (ok) good() else if (p.s("health") == "unknown") muted() else crit())
+                            Spacer(Modifier.weight(1f))
+                            if (p.d("temp") > 0) Text(temp(p.d("temp")), fontSize = 13.sp, color = tempColor(p.d("temp")))
+                        }
+                    }
+                }
+            }
+        }
+        if (sec("net")) item {
+            Card(padding = 12) {
+                Fold("net", "Network", "↓ ${rate(x.d("rx"))}  ↑ ${rate(x.d("tx"))}") {
+                    x.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name") + if (a.l("speed") > 0) " · ${a.l("speed") / 1_000_000} Mb" else "", "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                }
+            }
+        }
+        if (sec("sys")) item {
+            Card(padding = 12) {
+                Fold("sys", "System") {
+                    KV("System", "${x.s("os")} · ${x.s("arch")}"); KV("Up for", dur(x.l("uptime")))
+                    if (x.o("sys").has("rebootPending")) KV("Restart pending", if (x.o("sys").b("rebootPending")) "Yes" else "No", if (x.o("sys").b("rebootPending")) warnC() else Color.Unspecified)
+                    val users = x.o("sys").a("users")
+                    if (users.length() > 0) KV("Signed in", (0 until users.length()).joinToString { i -> users.optJSONObject(i)?.s("user") ?: users.optString(i) })
+                    val w = AppState.nodeObj()?.s("wake") ?: x.s("wake")
+                    KV("Wake-on-LAN", wakeLabel(w))
+                }
+            }
+        }
+        if (sec("history") && hist.size > 1) item {
+            Card(padding = 12) {
+                Fold("history", "History") {
+                    Row { listOf(24 to "24 h", 168 to "7 d", 720 to "30 d").forEach { (h, l) -> FilterChip(h == hours, { hours = h }, { Text(l, fontSize = 12.sp) }, Modifier.padding(end = 4.dp).height(28.dp)) } }
+                    SmallTitle("CPU"); Spark(hist.map { it.d("cpu") }, 100.0, 60)
+                    SmallTitle("Memory"); Spark(hist.map { it.d("mem") }, 100.0, 60)
+                    if (hist.any { it.d("temp") > 0 }) { SmallTitle("Hottest sensor"); Spark(hist.map { it.d("temp") }, 100.0, 60) }
+                    Text("${whenStr(hist.first().l("t"))} – ${whenStr(hist.last().l("t"))}", color = muted(), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+    if (layout) MonitorLayoutDialog(node, m) { layout = false }
+}
+
+/** Every Monitor item with a checkbox, plus names for fans. Saved with the account and shared by all its devices. */
+@Composable
+fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
+    val hidden = remember { mutableStateMapOf<String, Boolean>().apply { MON_SECTIONS.forEach { put("mon.${it.first}", AppState.hidden("mon.${it.first}")) } } }
+    val temps = Metrics.sensors(m, "temp").filter { it.d("value") in 1.0..149.0 }
+    val fans = Metrics.sensors(m, "fan")
+    temps.forEach { val k = "temp.$node.${it.s("hw")}.${it.s("name")}"; if (k !in hidden) hidden[k] = AppState.hidden(k) }
+    fans.forEach { val k = "fan.$node.${it.s("name")}"; if (k !in hidden) hidden[k] = AppState.hidden(k) }
+    val names = remember { mutableStateMapOf<String, String>().apply { fans.forEach { put(it.s("name"), fanName(node, it.s("name"))) } } }
+    var refresh by remember { mutableStateOf(Store.long("refresh", 2).toString()) }
+    var ut by remember { mutableStateOf(unit("units_temp", "C")) }
+    var un by remember { mutableStateOf(unit("units", "bits")) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Monitor layout") }, text = {
+        LazyColumn(Modifier.heightIn(max = 500.dp)) {
+            item { SmallTitle("Sections") }
+            MON_SECTIONS.forEach { (k, l) -> item { CheckRow(l, hidden["mon.$k"] != true) { hidden["mon.$k"] = hidden["mon.$k"] != true } } }
+            if (temps.isNotEmpty()) item { SmallTitle("Temperatures · ${AppState.nodeName(node)}") }
+            temps.forEach { s -> val k = "temp.$node.${s.s("hw")}.${s.s("name")}"; item { CheckRow("${tempGroup(s)} · ${s.s("name")}", hidden[k] != true) { hidden[k] = hidden[k] != true } } }
+            if (fans.isNotEmpty()) item { SmallTitle("Fans · ${AppState.nodeName(node)}") }
+            fans.forEach { f ->
+                val k = "fan.$node.${f.s("name")}"
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(hidden[k] != true, { hidden[k] = !it })
+                        OutlinedTextField(names[f.s("name")] ?: "", { names[f.s("name")] = it }, Modifier.weight(1f), singleLine = true, textStyle = MaterialTheme.typography.bodyMedium,
+                            placeholder = { Text(f.s("name"), fontSize = 13.sp) })
+                    }
+                }
+            }
+            item { SmallTitle("Display") }
+            item { OutlinedTextField(refresh, { refresh = it.filter { c -> c.isDigit() } }, label = { Text("Refresh (seconds)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+            item { Row { listOf("C" to "°C", "F" to "°F").forEach { (k, l) -> FilterChip(ut == k, { ut = k }, { Text(l) }, Modifier.padding(end = 6.dp)) }; Spacer(Modifier.width(10.dp))
+                listOf("bits" to "Mb/s", "bytes" to "MB/s").forEach { (k, l) -> FilterChip(un == k, { un = k }, { Text(l) }, Modifier.padding(end = 6.dp)) } } }
+        }
+    }, confirmButton = {
+        TextButton({
+            val h = AppState.prefs.optJSONObject("hidden") ?: JSONObject()
+            hidden.forEach { (k, v) -> h.put(k, v) }
+            val fn = AppState.prefs.optJSONObject("fanNames") ?: JSONObject()
+            val mine = fn.optJSONObject(node) ?: JSONObject()
+            names.forEach { (orig, nm) -> if (nm.isBlank() || nm == orig) mine.remove(orig) else mine.put(orig, nm.trim()) }
+            fn.put(node, mine)
+            Store.putLong("refresh", refresh.toLongOrNull()?.coerceIn(1, 600) ?: 2)
+            AppState.prefs = JSONObject(AppState.prefs.put("hidden", h).put("fanNames", fn).put("units_temp", ut).put("units", un).toString()); AppState.savePrefs(); onDismiss()
+        }) { Text("Save") }
+    }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}

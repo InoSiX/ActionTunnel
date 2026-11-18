@@ -1,0 +1,493 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Sensor struct {
+	HW    string  `json:"hw"`
+	Name  string  `json:"name"`
+	Kind  string  `json:"kind"` // temp, fan, load, power, volt, clock, data, level, throughput, control
+	Value float64 `json:"value"`
+}
+
+type Disk struct {
+	Name  string  `json:"name"`
+	Label string  `json:"label,omitempty"`
+	FS    string  `json:"fs,omitempty"`
+	Total uint64  `json:"total"`
+	Free  uint64  `json:"free"`
+	Read  float64 `json:"read"`  // bytes/s
+	Write float64 `json:"write"` // bytes/s
+}
+
+type PhysDisk struct {
+	Name   string  `json:"name"`
+	Model  string  `json:"model,omitempty"`
+	Media  string  `json:"media,omitempty"`
+	Size   uint64  `json:"size"`
+	Health string  `json:"health"` // healthy, warning, failing, unknown
+	Temp   float64 `json:"temp,omitempty"`
+	Wear   float64 `json:"wear,omitempty"`
+	Hours  float64 `json:"hours,omitempty"`
+	Detail string  `json:"detail,omitempty"`
+}
+
+type AdapterStat struct {
+	Name  string  `json:"name"`
+	RX    uint64  `json:"-"`
+	TX    uint64  `json:"-"`
+	RXps  float64 `json:"rx"`
+	TXps  float64 `json:"tx"`
+	Speed uint64  `json:"speed"` // bits/s
+	Up    bool    `json:"up"`
+	WiFi  string  `json:"wifi,omitempty"`
+}
+
+type HistPoint struct {
+	T    int64   `json:"t"`
+	CPU  float32 `json:"cpu"`
+	Mem  float32 `json:"mem"`
+	Temp float32 `json:"temp"`
+	RX   float32 `json:"rx"`
+	TX   float32 `json:"tx"`
+	GPU  float32 `json:"gpu"`
+}
+
+type Metrics struct {
+	a  *App
+	mu sync.Mutex
+
+	cpu      float64
+	cores    []float64
+	cpuHist  []float64
+	rx, tx   float64
+	adapters []AdapterStat
+	disks    []Disk
+	sensors  []Sensor
+	phys     []PhysDisk
+	sys      map[string]any
+	wake     string
+	wakeWhy  string
+	viewed   time.Time
+
+	prevIdle, prevTot uint64
+	prevCores         [][2]uint64
+	prevAd            map[string][2]uint64
+	prevIO            map[string][2]uint64
+	prevAt            time.Time
+
+	hist    []HistPoint
+	acc     HistPoint
+	accN    int
+	accMin  int64
+	helperS []Sensor
+	helperT time.Time
+}
+
+func newMetrics(a *App) *Metrics {
+	m := &Metrics{a: a, prevAd: map[string][2]uint64{}, prevIO: map[string][2]uint64{}, sys: map[string]any{}}
+	var h []HistPoint
+	if a.vault.Load("history.dat", &h) == nil {
+		m.hist = h
+	}
+	return m
+}
+
+func (m *Metrics) saveHistory() {
+	m.mu.Lock()
+	h := append([]HistPoint{}, m.hist...)
+	m.mu.Unlock()
+	m.a.vault.Save("history.dat", h)
+}
+
+func (m *Metrics) run() {
+	go m.sensorHelper()
+	go m.slowLoop()
+	lastSave := time.Now()
+	for {
+		m.sample()
+		if time.Since(lastSave) > 10*time.Minute {
+			m.saveHistory()
+			lastSave = time.Now()
+		}
+		m.mu.Lock()
+		watched := time.Since(m.viewed) < 30*time.Second
+		m.mu.Unlock()
+		m.a.mu.Lock()
+		d := time.Duration(m.a.node.SampleSec) * time.Second
+		m.a.mu.Unlock()
+		if !watched {
+			d = 15 * time.Second
+		}
+		time.Sleep(d)
+	}
+}
+
+func (m *Metrics) sample() {
+	now := time.Now()
+	idle, tot, err := cpuTimes()
+	cores := perCoreTimes()
+	ads := netAdapters()
+	io := diskIO()
+	disks := diskList()
+	var sens []Sensor
+	if runtime.GOOS == "windows" {
+		m.mu.Lock()
+		if time.Since(m.helperT) < 20*time.Second {
+			sens = m.helperS
+		}
+		m.mu.Unlock()
+	} else {
+		sens = sensors()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dt := now.Sub(m.prevAt).Seconds()
+	if err == nil && m.prevTot != 0 && tot > m.prevTot {
+		m.cpu = 100 * (1 - float64(idle-m.prevIdle)/float64(tot-m.prevTot))
+		if m.cpu < 0 {
+			m.cpu = 0
+		}
+		m.cpuHist = append(m.cpuHist, m.cpu)
+		if len(m.cpuHist) > 60 {
+			m.cpuHist = m.cpuHist[len(m.cpuHist)-60:]
+		}
+	}
+	m.prevIdle, m.prevTot = idle, tot
+	if len(cores) > 0 && len(cores) == len(m.prevCores) {
+		m.cores = make([]float64, len(cores))
+		for i, c := range cores {
+			di, dtot := c[0]-m.prevCores[i][0], c[1]-m.prevCores[i][1]
+			if dtot > 0 {
+				m.cores[i] = 100 * (1 - float64(di)/float64(dtot))
+			}
+		}
+	} else if runtime.GOOS == "windows" {
+		m.cores = nil
+		for _, s := range sens {
+			if s.Kind == "load" && len(s.Name) > 9 && s.Name[:9] == "CPU Core " {
+				m.cores = append(m.cores, s.Value)
+			}
+		}
+	}
+	m.prevCores = cores
+	var rx, tx float64
+	for i := range ads {
+		p, ok := m.prevAd[ads[i].Name]
+		if ok && dt > 0 {
+			ads[i].RXps = float64(sub32(ads[i].RX, p[0])) / dt
+			ads[i].TXps = float64(sub32(ads[i].TX, p[1])) / dt
+		}
+		m.prevAd[ads[i].Name] = [2]uint64{ads[i].RX, ads[i].TX}
+		rx += ads[i].RXps
+		tx += ads[i].TXps
+	}
+	m.adapters, m.rx, m.tx = ads, rx, tx
+	for i := range disks {
+		if c, ok := io[disks[i].Name]; ok {
+			if p, ok := m.prevIO[disks[i].Name]; ok && dt > 0 {
+				disks[i].Read = float64(c[0]-p[0]) / dt
+				disks[i].Write = float64(c[1]-p[1]) / dt
+			}
+			m.prevIO[disks[i].Name] = c
+		}
+	}
+	if runtime.GOOS == "windows" {
+		// throughput from the sensor helper
+		for i := range disks {
+			for _, s := range sens {
+				if s.Kind == "throughput" && s.HW == disks[i].Name {
+					if s.Name == "Read Rate" {
+						disks[i].Read = s.Value
+					} else if s.Name == "Write Rate" {
+						disks[i].Write = s.Value
+					}
+				}
+			}
+		}
+	}
+	m.disks = disks
+	m.sensors = sens
+	m.prevAt = now
+	// minute history
+	total, used := memInfo()
+	mp := 0.0
+	if total > 0 {
+		mp = 100 * float64(used) / float64(total)
+	}
+	maxT, gpu := 0.0, 0.0
+	for _, s := range sens {
+		if s.Kind == "temp" && s.Value > maxT && s.Value < 150 {
+			maxT = s.Value
+		}
+		if s.Kind == "load" && (s.Name == "GPU Core" || s.Name == "D3D 3D") && s.Value > gpu {
+			gpu = s.Value
+		}
+	}
+	min := now.Unix() / 60
+	if m.accMin != 0 && min != m.accMin && m.accN > 0 {
+		n := float32(m.accN)
+		m.hist = append(m.hist, HistPoint{T: m.accMin * 60, CPU: m.acc.CPU / n, Mem: m.acc.Mem / n, Temp: m.acc.Temp / n, RX: m.acc.RX / n, TX: m.acc.TX / n, GPU: m.acc.GPU / n})
+		m.acc, m.accN = HistPoint{}, 0
+		m.a.mu.Lock()
+		days := m.a.node.HistoryDays
+		m.a.mu.Unlock()
+		cut := now.Unix() - int64(days)*86400
+		i := 0
+		for i < len(m.hist) && m.hist[i].T < cut {
+			i++
+		}
+		if i > 0 {
+			m.hist = append([]HistPoint{}, m.hist[i:]...)
+		}
+	}
+	m.accMin = min
+	m.acc.CPU += float32(m.cpu)
+	m.acc.Mem += float32(mp)
+	m.acc.Temp += float32(maxT)
+	m.acc.RX += float32(rx)
+	m.acc.TX += float32(tx)
+	m.acc.GPU += float32(gpu)
+	m.accN++
+}
+
+func sub32(cur, prev uint64) uint64 {
+	if cur >= prev {
+		return cur - prev
+	}
+	return cur + (1 << 32) - prev // 32-bit counter wrapped
+}
+
+// slowLoop refreshes things that are expensive to read.
+func (m *Metrics) slowLoop() {
+	n := 0
+	for {
+		sys := systemInfo()
+		var phys []PhysDisk
+		if n%10 == 0 {
+			phys = physDisks()
+		}
+		var wake, why string
+		if n%30 == 0 {
+			r := wolReadiness()
+			wake, why = r.Summary, r.Why
+		}
+		m.mu.Lock()
+		m.sys = sys
+		if phys != nil {
+			// merge temperatures from sensors
+			m.phys = phys
+		}
+		if ow, oy := m.getWake(); wake != "" && (wake != ow || why != oy) {
+			m.setWake(wake, why)
+			go func() {
+				m.a.mu.Lock()
+				m.a.publishSelfLocked()
+				m.a.mu.Unlock()
+			}()
+		}
+		m.mu.Unlock()
+		n++
+		time.Sleep(60 * time.Second)
+	}
+}
+
+// sensorHelper runs ActionTunnel.Sensors.exe (LibreHardwareMonitor) on Windows and reads its JSON lines.
+func (m *Metrics) sensorHelper() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	p := filepath.Join(m.a.exeDir, "ActionTunnel.Sensors.exe")
+	for {
+		if _, err := os.Stat(p); err != nil {
+			time.Sleep(60 * time.Second)
+			continue
+		}
+		cmd := exec.Command(p, "--interval", "2")
+		hideWindow(cmd)
+		out, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			time.Sleep(60 * time.Second)
+			continue
+		}
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 1<<20), 4<<20)
+		for sc.Scan() {
+			var msg struct{ Sensors []Sensor }
+			if json.Unmarshal(sc.Bytes(), &msg) == nil {
+				live := msg.Sensors[:0]
+				for _, s := range msg.Sensors {
+					if !notLive(s) {
+						live = append(live, s)
+					}
+				}
+				m.mu.Lock()
+				m.helperS, m.helperT = live, time.Now()
+				m.mu.Unlock()
+			}
+		}
+		cmd.Wait()
+		logf("sensor helper stopped; restarting in 30 s")
+		time.Sleep(30 * time.Second)
+	}
+}
+
+// The Wake-on-LAN summary has its own lock: it is read while a.mu is held
+// (publishSelfLocked), and m.mu is sometimes held while taking a.mu.
+var wakeMu sync.Mutex
+
+func (m *Metrics) getWakeSafe() (string, string) {
+	if m == nil {
+		return "", ""
+	}
+	return m.getWake()
+}
+
+func (m *Metrics) setWake(s, why string) { wakeMu.Lock(); m.wake, m.wakeWhy = s, why; wakeMu.Unlock() }
+func (m *Metrics) getWake() (string, string) {
+	wakeMu.Lock()
+	defer wakeMu.Unlock()
+	return m.wake, m.wakeWhy
+}
+
+// notLive drops readings that are fixed limits, not measurements: drives report their
+// "Warning" and "Critical" temperatures, CPUs a "Distance to TjMax".
+var limitName = regexp.MustCompile(`(?i)warning|critical|limit|threshold|distance|tjmax|trip`)
+
+func notLive(s Sensor) bool {
+	return (s.Kind == "temp" || s.Kind == "fan") && limitName.MatchString(s.Name)
+}
+
+func (m *Metrics) snapshot() map[string]any {
+	wk, wy := m.getWake()
+	total, used := memInfo()
+	host, _ := os.Hostname()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.viewed = time.Now()
+	a := m.a
+	a.mu.Lock()
+	name, id, kind := a.node.Name, a.node.NodeID, a.node.Kind
+	a.mu.Unlock()
+	return map[string]any{
+		"node": id, "name": name, "kind": kind, "host": host, "os": osName(), "arch": runtime.GOARCH, "threads": runtime.NumCPU(),
+		"cpuName": cpuName(), "uptime": uptimeSec(), "cpu": m.cpu, "cores": m.cores, "cpuHist": append([]float64{}, m.cpuHist...),
+		"memTotal": total, "memUsed": used, "mem": memExtra(), "rx": m.rx, "tx": m.tx, "adapters": m.adapters, "disks": m.disks,
+		"physDisks": m.phys, "sensors": m.sensors, "sys": m.sys, "nets": localNets(), "wake": wk, "wakeWhy": wy,
+		"sensorDriver": runtime.GOOS != "windows" || len(m.sensors) > 0, "caps": caps(kind), "time": time.Now().Unix(),
+	}
+}
+
+func (a *App) hMetrics(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	writeJSON(w, 200, a.met.snapshot())
+}
+
+func (a *App) hHistory(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	hours, _ := strconv.Atoi(r.URL.Query().Get("hours"))
+	if hours <= 0 {
+		hours = 24
+	}
+	cut := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
+	a.met.mu.Lock()
+	pts := []HistPoint{}
+	for _, p := range a.met.hist {
+		if p.T >= cut {
+			pts = append(pts, p)
+		}
+	}
+	a.met.mu.Unlock()
+	// thin out to about 300 points
+	if step := len(pts) / 300; step > 1 {
+		th := []HistPoint{}
+		for i := 0; i < len(pts); i += step {
+			agg := HistPoint{T: pts[i].T}
+			n := 0
+			for j := i; j < i+step && j < len(pts); j++ {
+				agg.CPU += pts[j].CPU
+				agg.Mem += pts[j].Mem
+				agg.Temp += pts[j].Temp
+				agg.RX += pts[j].RX
+				agg.TX += pts[j].TX
+				agg.GPU += pts[j].GPU
+				n++
+			}
+			f := float32(n)
+			agg.CPU, agg.Mem, agg.Temp, agg.RX, agg.TX, agg.GPU = agg.CPU/f, agg.Mem/f, agg.Temp/f, agg.RX/f, agg.TX/f, agg.GPU/f
+			th = append(th, agg)
+		}
+		pts = th
+	}
+	writeJSON(w, 200, map[string]any{"points": pts, "hours": hours})
+}
+
+// caps lists what this node can do, so clients hide what it cannot.
+func caps(kind string) []string {
+	c := []string{"metrics", "files", "transfers", "tools", "storage", "connectors", "scripts", "schedules"}
+	if kind == "agent" && runtime.GOOS != "windows" {
+		c = append(c, "agent")
+		if os.Geteuid() == 0 {
+			c = append(c, "processes", "services", "power")
+		}
+		return c
+	}
+	c = append(c, "processes", "services", "power", "eventlog")
+	if runtime.GOOS == "windows" {
+		c = append(c, "startup", "updates", "wolcheck", "sensors-driver", "shares", "remote")
+	} else if osName() == "linux" || osName() == "raspberrypi" {
+		c = append(c, "remote") // VNC
+	}
+	return c
+}
+
+// webUI is the device's own management page: the configured address, or DSM's
+// on a Synology (from synoinfo.conf, https port first).
+func (a *App) webUI() string {
+	if u := strings.TrimSpace(a.node.WebUI); u != "" {
+		return normalizeURL(u)
+	}
+	if osName() != "synology" {
+		return ""
+	}
+	ip := ""
+	for _, n := range localNets() {
+		if n.IP != "" {
+			ip = n.IP
+			break
+		}
+	}
+	if ip == "" {
+		return ""
+	}
+	conf := map[string]string{}
+	for _, f := range []string{"/etc/synoinfo.conf", "/etc.defaults/synoinfo.conf"} {
+		if b, err := os.ReadFile(f); err == nil {
+			for _, l := range strings.Split(string(b), "\n") {
+				if k, v, ok := strings.Cut(l, "="); ok {
+					conf[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
+				}
+			}
+			break
+		}
+	}
+	if p := conf["secure_admin_port"]; p != "" && conf["enable_https"] != "no" {
+		return "https://" + net.JoinHostPort(ip, p)
+	}
+	p := conf["admin_port"]
+	if p == "" {
+		p = "5000"
+	}
+	return "http://" + net.JoinHostPort(ip, p)
+}

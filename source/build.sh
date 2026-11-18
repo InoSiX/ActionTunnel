@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Builds every Action Tunnel deliverable from source into the release folder next to "source/".
+# Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), JDK 17+ with the
+# Android SDK (ANDROID_HOME), python3 (packaging), tar, dpkg-deb.
+set -euo pipefail
+VERSION=0.4.0
+SRC="$(cd "$(dirname "$0")" && pwd)"
+OUT="$(dirname "$SRC")"
+export GOTOOLCHAIN=local CGO_ENABLED=0
+LDF="-s -w"
+
+echo "== Go node / agent / push gateway"
+cd "$SRC/node"
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF -H windowsgui" -o "$OUT/windows/app/ActionTunnel.exe" .
+GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$OUT/linux-x64/actiontunnel" .
+GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDF" -o "$OUT/raspberry-pi-arm64/actiontunnel" .
+
+echo "== Windows tray app and sensor helper"
+dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -o "$OUT/windows/app" -nologo -v q
+dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -o "$OUT/windows/app" -nologo -v q
+rm -f "$OUT/windows/app/"*.pdb "$OUT/windows/app/"*.config.bak
+# WebView2 loader next to the exe as well as in runtimes/
+cp "$OUT/windows/app/runtimes/win-x64/native/WebView2Loader.dll" "$OUT/windows/app/" 2>/dev/null || true
+cp "$SRC/packaging/windows/Install.cmd" "$SRC/packaging/windows/Uninstall.cmd" "$OUT/windows/"
+
+echo "== Synology package (DSM 7, x86-64)"
+T="$(mktemp -d)"
+mkdir -p "$T/pkg/bin" "$T/pkg/ui/images" "$T/pkg/app" "$T/spk/scripts" "$T/spk/conf"
+cp "$OUT/linux-x64/actiontunnel" "$T/pkg/bin/"
+cp "$SRC/packaging/synology/ui-config" "$T/pkg/ui/config"
+cp "$SRC/packaging/synology/ActionTunnel.sc" "$T/pkg/app/"
+cp "$SRC/packaging/synology/index.cgi" "$T/pkg/ui/" && chmod 755 "$T/pkg/ui/index.cgi"
+for s in 16 24 32 48 64 72 256; do cp "$SRC/assets/icon-$s.png" "$T/pkg/ui/images/icon_$s.png"; done
+(cd "$T/pkg" && tar czf "$T/spk/package.tgz" .)
+sed "s/@VERSION@/$VERSION/" "$SRC/packaging/synology/INFO.in" > "$T/spk/INFO"
+cp "$SRC/packaging/synology/scripts/"* "$T/spk/scripts/"
+cp "$SRC/packaging/synology/conf/"* "$T/spk/conf/"
+cp -r "$SRC/packaging/synology/WIZARD_UIFILES" "$T/spk/"
+cp "$SRC/assets/icon-64.png" "$T/spk/PACKAGE_ICON.PNG"
+cp "$SRC/assets/icon-256.png" "$T/spk/PACKAGE_ICON_256.PNG"
+mkdir -p "$OUT/synology"
+(cd "$T/spk" && tar cf "$OUT/synology/ActionTunnel-$VERSION-x86_64.spk" INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG)
+rm -rf "$T"
+
+echo "== Debian packages (Raspberry Pi arm64, Linux x64)"
+for arch in arm64 amd64; do
+  T="$(mktemp -d)"
+  bin="$OUT/raspberry-pi-arm64/actiontunnel"; dir="$OUT/raspberry-pi-arm64"
+  [ "$arch" = amd64 ] && bin="$OUT/linux-x64/actiontunnel" && dir="$OUT/linux-x64"
+  mkdir -p "$T/DEBIAN" "$T/usr/bin" "$T/lib/systemd/system"
+  cp "$bin" "$T/usr/bin/actiontunnel"
+  cp "$SRC/packaging/debian/actiontunnel.service" "$T/lib/systemd/system/"
+  cp "$SRC/packaging/debian/postinst" "$SRC/packaging/debian/prerm" "$T/DEBIAN/"
+  cat > "$T/DEBIAN/control" <<EOF
+Package: actiontunnel
+Version: $VERSION
+Architecture: $arch
+Maintainer: Action Tunnel
+Section: net
+Priority: optional
+Description: Action Tunnel always-on agent
+ Wakes PCs, relays connections, indexes folders of sleeping PCs, queues
+ transfers, hosts connectors and the self-hosted push gateway.
+EOF
+  dpkg-deb --build --root-owner-group "$T" "$dir/actiontunnel_${VERSION}_${arch}.deb" >/dev/null
+  rm -rf "$T"
+done
+
+echo "== Android"
+cd "$SRC/android"
+# signing keys are kept outside the source tree (default: ../../ActionTunnel-keys)
+export AT_KEYSTORE_PROPS="${AT_KEYSTORE_PROPS:-$(dirname "$OUT")/ActionTunnel-keys/keystore.properties}"
+if [ -f "$AT_KEYSTORE_PROPS" ]; then gradle_task=assembleRelease; else gradle_task=assembleDebug; fi
+(./gradlew ":app:$gradle_task" -q 2>/dev/null || gradle ":app:$gradle_task" -q)
+mkdir -p "$OUT/android"
+cp app/build/outputs/apk/*/app-*.apk "$OUT/android/ActionTunnel-$VERSION.apk"
+
+echo "== Signed update manifest (updates/stable/manifest.json)"
+KEY="${AT_RELEASE_KEY:-$(dirname "$OUT")/ActionTunnel-keys/release-private.key}"
+if [ -f "$KEY" ]; then
+  (cd "$SRC/tools/mkmanifest" && go run . -root "$OUT" -version "$VERSION" -key "$KEY" -notes "${AT_NOTES:-}" \
+    -f windows-amd64=windows/app/ActionTunnel.exe \
+    -f windows-amd64+desktop=windows/app/ActionTunnel.Desktop.exe \
+    -f windows-amd64+sensors=windows/app/ActionTunnel.Sensors.exe \
+    -f linux-amd64=linux-x64/actiontunnel \
+    -f linux-arm64=raspberry-pi-arm64/actiontunnel \
+    -f "pkg-android=android/ActionTunnel-$VERSION.apk:Android app" \
+    -f "pkg-synology-amd64=synology/ActionTunnel-$VERSION-x86_64.spk:Synology package (DSM 7, x86-64)" \
+    -f "pkg-deb-amd64=linux-x64/actiontunnel_${VERSION}_amd64.deb:Debian/Ubuntu package (x64)" \
+    -f "pkg-deb-arm64=raspberry-pi-arm64/actiontunnel_${VERSION}_arm64.deb:Raspberry Pi package (arm64)" \
+    -link "pkg-windows=https://github.com/InoSiX/ActionTunnel/tree/main/windows:Windows package (folder on GitHub)")
+else
+  echo "   release key not found ($KEY): no manifest written, devices will not offer this build"
+fi
+
+echo "Done. Deliverables are in $OUT"

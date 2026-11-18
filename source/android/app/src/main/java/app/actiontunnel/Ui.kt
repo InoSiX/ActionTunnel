@@ -1,0 +1,281 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package app.actiontunnel
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import kotlin.math.max
+
+// ---------- formatting ----------
+
+/** Units come from the profile (shared with web and Windows); older phones kept them locally. */
+fun unit(key: String, def: String): String = AppState.prefs.optString(key, "").ifEmpty {
+    Store.str(mapOf("units_temp" to "units.temp").getOrDefault(key, key), def) }
+
+fun bytes(n: Double): String {
+    if (n <= 0) return "0 B"
+    val si = unit("units_size", "bin") == "si"; val k = if (si) 1000.0 else 1024.0
+    val u = if (si) listOf("B", "kB", "MB", "GB", "TB", "PB") else listOf("B", "KB", "MB", "GB", "TB", "PB"); var v = n; var i = 0
+    while (v >= k && i < 5) { v /= k; i++ }
+    return if (v < 10 && i > 0) "%.1f %s".format(v, u[i]) else "%.0f %s".format(v, u[i])
+}
+fun bytes(n: Long) = bytes(n.toDouble())
+fun rate(n: Double): String {
+    if (unit("units", "bits") == "bytes") return bytes(n) + "/s"
+    var v = n * 8; val u = listOf("b/s", "Kb/s", "Mb/s", "Gb/s"); var i = 0
+    while (v >= 1000 && i < 3) { v /= 1000; i++ }
+    return if (v < 10 && i > 0) "%.1f %s".format(v, u[i]) else "%.0f %s".format(v, u[i])
+}
+fun temp(c: Double): String = if (unit("units_temp", "C") == "F") "${(c * 9 / 5 + 32).toInt()}°F" else "${c.toInt()}°C"
+fun is12h(ctx: android.content.Context): Boolean = when (unit("units_clock", "")) { "12" -> true; "24" -> false; else -> !android.text.format.DateFormat.is24HourFormat(ctx) }
+fun pct(v: Double) = "${v.toInt()}%"
+fun dur(sec: Long): String {
+    val d = sec / 86400; val h = sec % 86400 / 3600; val m = sec % 3600 / 60
+    return when { d > 0 -> "$d d $h h"; h > 0 -> "$h h $m min"; m > 0 -> "$m min"; else -> "$sec s" }
+}
+fun ago(t: Long): String {
+    if (t <= 0) return "never"
+    val s = System.currentTimeMillis() / 1000 - t
+    return when { s < 45 -> "just now"; s < 3600 -> "${s / 60} min ago"; s < 86400 -> "${s / 3600} h ago"; else -> "${s / 86400} d ago" }
+}
+fun whenStr(t: Long): String = if (t <= 0) "" else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(t * 1000))
+fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
+
+// ---------- building blocks ----------
+
+@Composable
+fun muted() = MaterialTheme.colorScheme.onSurfaceVariant
+@Composable
+fun good() = Status.good(Theme.dark)
+@Composable
+fun warnC() = Status.warn(Theme.dark)
+@Composable
+fun crit() = Status.crit(Theme.dark)
+
+@Composable
+fun Card(modifier: Modifier = Modifier, padding: Int = 16, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+        Column(Modifier.padding(padding.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+fun Tile(label: String, value: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(label, color = muted(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+    }
+}
+
+@Composable
+fun Pill(text: String, color: Color = Color.Unspecified) {
+    Text(text, Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 4.dp),
+        fontSize = 12.sp, color = color, fontWeight = FontWeight.Medium, maxLines = 1)
+}
+
+@Composable
+fun Dot(on: Boolean) = Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) good() else warnC()))
+
+@Composable
+fun SectionTitle(text: String, right: (@Composable RowScope.() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        right?.invoke(this)
+    }
+}
+
+@Composable
+fun KV(k: String, v: String, vColor: Color = Color.Unspecified) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(k, color = muted(), modifier = Modifier.weight(1f), fontSize = 14.sp)
+        Text(v, color = vColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun Bar(fraction: Double, warnAt: Double = 0.9) {
+    val f = fraction.coerceIn(0.0, 1.0).toFloat()
+    LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+        color = if (f > warnAt) crit() else if (f > warnAt - 0.1) warnC() else MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.outline, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {})
+}
+
+@Composable
+fun Spark(values: List<Double>, max: Double = 100.0, height: Int = 56) {
+    val c = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxWidth().height(height.dp)) {
+        if (values.size < 2) return@Canvas
+        val mx = max(max, values.max())
+        val step = size.width / (values.size - 1)
+        val path = Path()
+        values.forEachIndexed { i, v ->
+            val x = i * step; val y = size.height - 2 - (v / mx * (size.height - 4)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        val fill = Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        drawPath(fill, c.copy(alpha = 0.12f))
+        drawPath(path, c, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun NodeChips(filter: (JSONObject) -> Boolean = { true }) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppState.nodes().filter(filter).forEach { n ->
+            FilterChip(selected = n.s("id") == AppState.node, onClick = { AppState.node = n.s("id") },
+                label = { Text(n.s("name")) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
+        }
+    }
+}
+
+@Composable
+fun Tabs(list: List<Pair<String, String>>, cur: String, onPick: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        list.forEach { (k, l) -> FilterChip(selected = k == cur, onClick = { onPick(k) }, label = { Text(l) }) }
+    }
+}
+
+@Composable
+fun Banner(text: String, color: Color = MaterialTheme.colorScheme.primary, actions: (@Composable RowScope.() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        .border(width = 0.dp, color = Color.Transparent).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(3.dp).height(36.dp).background(color))
+        Spacer(Modifier.width(10.dp))
+        Text(text, Modifier.weight(1f), fontSize = 14.sp)
+        actions?.invoke(this)
+    }
+}
+
+@Composable
+fun Empty(text: String) = Text(text, color = muted(), modifier = Modifier.fillMaxWidth().padding(24.dp), fontSize = 14.sp)
+
+@Composable
+fun IconLabelButton(icon: ImageVector, text: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
+    if (primary) Button(onClick, modifier.height(48.dp), shape = RoundedCornerShape(12.dp)) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(text) }
+    else OutlinedButton(onClick, modifier.height(48.dp), shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface)) {
+        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(text)
+    }
+}
+
+/** Refreshes while the composable is on screen. */
+@Composable
+fun Every(ms: Long, key: Any? = Unit, block: suspend () -> Unit) {
+    LaunchedEffect(key) { while (true) { try { block() } catch (_: Exception) {}; delay(ms) } }
+}
+
+// ---------- form dialogs ----------
+
+data class Field(val key: String, val label: String, val type: String = "text", val value: String = "", val options: List<Pair<String, String>> = emptyList())
+
+@Composable
+fun SelectField(label: String, value: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(open, { open = it }) {
+        OutlinedTextField(options.find { it.first == value }?.second ?: value, {}, readOnly = true, label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth())
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            options.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onChange(k); open = false }) }
+        }
+    }
+}
+
+@Composable
+fun FormDialog(title: String, fields: List<Field>, ok: String, text: String = "", danger: Boolean = false, onDismiss: () -> Unit, onOk: suspend (Map<String, String>) -> Unit) {
+    val vals = remember { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.value) } } }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (text.isNotEmpty()) Text(text, fontSize = 14.sp)
+            fields.forEach { f ->
+                when (f.type) {
+                    "select" -> SelectField(f.label, vals[f.key] ?: "", f.options) { vals[f.key] = it }
+                    "check" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { vals[f.key] = if (vals[f.key] == "true") "false" else "true" }) {
+                        Checkbox(vals[f.key] == "true", { vals[f.key] = it.toString() }); Text(f.label, fontSize = 14.sp)
+                    }
+                    else -> OutlinedTextField(vals[f.key] ?: "", { vals[f.key] = it }, label = { Text(f.label) }, modifier = Modifier.fillMaxWidth(),
+                        singleLine = f.type != "multiline", minLines = if (f.type == "multiline") 3 else 1,
+                        visualTransformation = if (f.type == "password") PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                        keyboardOptions = KeyboardOptions(keyboardType = when (f.type) { "number" -> KeyboardType.Number; "password" -> KeyboardType.Password; else -> KeyboardType.Text }))
+                }
+            }
+            if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
+        }
+    }, confirmButton = {
+        Button({ if (!busy) { busy = true; AppState.scope.launchSafe { try { onOk(vals.toMap()); onDismiss() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } } } },
+            colors = if (danger) ButtonDefaults.buttonColors(containerColor = crit()) else ButtonDefaults.buttonColors()) { Text(ok) }
+    }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+fun ConfirmDialog(title: String, text: String, ok: String, danger: Boolean = false, onDismiss: () -> Unit, onOk: suspend () -> Unit) =
+    FormDialog(title, emptyList(), ok, text, danger, onDismiss) { onOk() }
+
+@Composable
+fun FlowChips(content: @Composable () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }

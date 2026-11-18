@@ -1,0 +1,617 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.actiontunnel
+
+import android.app.Notification
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Environment
+import android.os.IBinder
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.URLEncoder
+
+fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+/** One side of the Files split: a device (or storage), then a published folder, then its files. */
+class Pane {
+    var dev by mutableStateOf("")       // "n/<node>" or "s/<storage>"; "" = none chosen
+    var loc by mutableStateOf("")       // full location; "" = the device's folder list
+    var picking by mutableStateOf(false)
+    val entries = mutableStateListOf<JSONObject>()
+    var cached by mutableStateOf(0L)
+    var err by mutableStateOf("")
+    var loading by mutableStateOf(false)
+}
+
+object FilesState {
+    var roots by mutableStateOf(JSONObject())
+    val src = Pane()
+    val dst = Pane()
+    val sel = mutableStateListOf<String>()
+    /** fraction of the height given to Source; shifts to Destination after OK */
+    var split by mutableStateOf(0.68f)
+    var confirmed by mutableStateOf(false)
+    var focus by mutableStateOf("src")
+    var withSub by mutableStateOf(true)
+    var sleepAfter by mutableStateOf(true)
+    // kept for other screens that refer to the current folder
+    val loc get() = src.loc
+}
+
+data class Dev(val key: String, val name: String, val icon: ImageVector, val online: Boolean, val folders: List<String>)
+
+/** Icon for a device by what it is: PC, Raspberry Pi, NAS, phone or cloud. */
+fun devIcon(os: String, kind: String = "", storageType: String = ""): ImageVector = when {
+    storageType == "cloud" -> Icons.Outlined.Cloud
+    storageType.isNotEmpty() -> Icons.Outlined.Storage
+    os == "synology" -> Icons.Outlined.Storage
+    os == "raspberrypi" -> Icons.Outlined.DeveloperBoard
+    os == "android" || kind == "android" -> Icons.Outlined.PhoneAndroid
+    os == "linux" && kind == "agent" -> Icons.Outlined.Dns
+    else -> Icons.Outlined.Computer
+}
+
+fun devices(): List<Dev> {
+    val out = mutableListOf<Dev>()
+    FilesState.roots.a("nodes").objs().forEach { n ->
+        val os = AppState.nodeObj(n.s("id"))?.s("os") ?: ""
+        out += Dev("n/${n.s("id")}", n.s("name"), devIcon(os, n.s("kind")), n.b("online"), n.a("folders").strs())
+    }
+    FilesState.roots.a("storage").objs().forEach { s -> out += Dev("s/${s.s("id")}", s.s("name"), devIcon("", "", s.s("type")), true, emptyList()) }
+    return out
+}
+
+fun devOf(key: String) = devices().find { it.key == key }
+
+fun locLabel(loc: String): String {
+    if (loc.isEmpty()) return ""
+    val p = loc.split("/")
+    return if (p[0] == "n") (listOf(AppState.nodeName(p[1])) + p.drop(2)).joinToString(" / ")
+    else (listOf(AppState.site.a("storage").objs().find { it.s("id") == p[1] }?.s("name") ?: p[1]) + p.drop(2)).joinToString(" / ")
+}
+
+fun rootOf(loc: String): String { val p = loc.split("/"); return p.take(if (p[0] == "n") 3 else 2).joinToString("/") }
+
+/** The path below the published folder (or storage root), for the path row. */
+fun subPath(loc: String): String {
+    val p = loc.split("/")
+    return p.drop(if (p[0] == "n") 2 else 1).let { l -> if (p[0] == "s") listOf(devOf(p.take(2).joinToString("/"))?.name ?: "") + l else l }.joinToString(" / ")
+}
+
+fun loadPane(p: Pane) = AppState.scope.launchSafe {
+    if (p.loc.isEmpty()) return@launchSafe
+    p.err = ""; p.loading = true
+    if (p === FilesState.src) FilesState.sel.clear()
+    try {
+        val r = AppState.api("GET", "/api/fs/list?loc=" + enc(p.loc))
+        p.entries.clear(); p.entries.addAll(r.a("entries").objs()); p.cached = if (r.b("cached")) r.l("indexAt") else 0
+    } catch (e: Exception) { p.entries.clear(); p.err = e.message ?: "" } finally { p.loading = false }
+}
+
+fun openDev(p: Pane, d: Dev) {
+    p.dev = d.key; p.picking = false; p.entries.clear(); p.err = ""
+    p.loc = when {
+        d.key.startsWith("s/") -> d.key
+        d.folders.size == 1 -> d.key + "/" + d.folders[0]
+        else -> ""
+    }
+    loadPane(p)
+}
+
+/** Back inside a pane: parent folder, then the folder list, then the device list. */
+fun paneCanUp(p: Pane) = p.picking.not() && p.dev.isNotEmpty()
+fun paneUp(p: Pane): Boolean {
+    if (!paneCanUp(p)) return false
+    val parts = p.loc.split("/")
+    val min = if (parts[0] == "n") 3 else 2
+    val d = devOf(p.dev)
+    when {
+        p.loc.isNotEmpty() && parts.size > min -> { p.loc = parts.dropLast(1).joinToString("/"); loadPane(p) }
+        p.loc.isNotEmpty() && parts[0] == "n" && (d?.folders?.size ?: 0) > 1 -> { p.loc = ""; p.entries.clear() }
+        else -> p.picking = true
+    }
+    return true
+}
+
+@Composable
+fun FilesScreen() {
+    val ctx = LocalContext.current
+    val st = FilesState
+    val scope = rememberCoroutineScope()
+    val split = remember { Animatable(st.split) }
+    LaunchedEffect(Unit) {
+        try {
+            st.roots = AppState.api("GET", "/api/fs/roots")
+            val l = devices()
+            if (st.src.dev.isEmpty() || devOf(st.src.dev) == null) l.firstOrNull { it.online }?.let { openDev(st.src, it) } ?: run { st.src.picking = true }
+            else if (st.src.loc.isNotEmpty()) loadPane(st.src)
+            if (st.dst.dev.isEmpty() || devOf(st.dst.dev) == null) l.firstOrNull { it.key != st.src.dev }?.let { openDev(st.dst, it) } ?: run { st.dst.picking = true }
+            else if (st.dst.loc.isNotEmpty()) loadPane(st.dst)
+        } catch (e: Exception) { st.src.err = e.message ?: "" }
+    }
+    fun setSplit(v: Float, animate: Boolean) = scope.launch { st.split = v; if (animate) split.animateTo(v, tween(350)) else split.snapTo(v) }
+    // back steps out of the focused pane first, then leaves the tab
+    val focused = if (st.focus == "dst") st.dst else st.src
+    BackHandler(enabled = paneCanUp(focused)) { paneUp(focused) }
+    val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty() && st.dst.loc.isNotEmpty()) AppState.scope.launchSafe { uris.forEach { uploadUri(ctx, it, st.dst.loc) }; loadPane(st.dst) }
+    }
+    var dialog by remember { mutableStateOf("") }
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+        val h = constraints.maxHeight.toFloat()
+        Column(Modifier.fillMaxSize()) {
+            PaneView("Source", st.src, true, Modifier.weight(split.value), onUp = { st.focus = "src" }) {
+                if (st.sel.isNotEmpty()) SourceBar(ctx, onOk = { st.confirmed = true; st.focus = "dst"; setSplit(0.34f, true) }, onRename = { dialog = "rename" }, onDelete = { dialog = "delete" })
+            }
+            // drag handle: always adjustable
+            Box(Modifier.fillMaxWidth().height(18.dp).draggable(rememberDraggableState { d -> setSplit((split.value + d / h).coerceIn(0.14f, 0.86f), false) }, Orientation.Vertical),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.width(44.dp).height(4.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.outline))
+            }
+            PaneView("Destination", st.dst, false, Modifier.weight(1f - split.value), onUp = { st.focus = "dst" },
+                tools = {
+                    if (st.dst.loc.isNotEmpty()) {
+                        SmallIcon(Icons.Outlined.CreateNewFolder, "New folder") { dialog = "mkdir" }
+                        SmallIcon(Icons.Outlined.Upload, "Upload from this phone") { upload.launch(arrayOf("*/*")) }
+                    }
+                }) {
+                if (st.sel.isNotEmpty() && st.dst.loc.isNotEmpty()) DestBar { setSplit(0.68f, true); st.confirmed = false; st.focus = "src" }
+            }
+        }
+    }
+    when (dialog) {
+        "mkdir" -> FormDialog("New folder", listOf(Field("name", "Folder name")), "Create", onDismiss = { dialog = "" }) { v ->
+            AppState.api("POST", "/api/fs/op", jobj("op" to "mkdir", "loc" to st.dst.loc, "name" to v["name"])); loadPane(st.dst)
+        }
+        "rename" -> FormDialog("Rename", listOf(Field("name", "New name", "text", st.sel.firstOrNull() ?: "")), "Rename", onDismiss = { dialog = "" }) { v ->
+            AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to st.src.loc.trimEnd('/') + "/" + st.sel.first(), "name" to v["name"])); loadPane(st.src)
+        }
+        "delete" -> ConfirmDialog("Delete ${st.sel.size} item${if (st.sel.size == 1) "" else "s"}?", st.sel.take(5).joinToString("\n") + if (st.sel.size > 5) "\n…" else "", "Delete", true, onDismiss = { dialog = "" }) {
+            if (!AppState.confirmBiometric("Delete ${st.sel.size} item(s)")) return@ConfirmDialog
+            st.sel.toList().forEach { AppState.api("POST", "/api/fs/op", jobj("op" to "delete", "loc" to st.src.loc.trimEnd('/') + "/" + it)) }
+            loadPane(st.src)
+        }
+    }
+}
+
+@Composable
+fun SmallIcon(icon: ImageVector, desc: String, tint: Color = Color.Unspecified, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.size(34.dp)) { Icon(icon, desc, Modifier.size(19.dp), tint = if (tint == Color.Unspecified) LocalContentColor.current else tint) }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: () -> Unit, tools: @Composable RowScope.() -> Unit = {}, bottom: @Composable ColumnScope.() -> Unit) {
+    val d = devOf(p.dev)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
+        .border(1.dp, if (FilesState.focus == (if (source) "src" else "dst")) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+        .padding(horizontal = 8.dp, vertical = 6.dp)) {
+        // the box title doubles as the device picker
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onUp(); p.picking = !p.picking }.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title.uppercase(), fontSize = 10.sp, letterSpacing = 0.8.sp, color = muted(), fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            if (d != null) {
+                Icon(d.icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(d.name, Modifier.weight(1f).basicMarquee(), maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                if (!d.online) Text("asleep", fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(end = 4.dp))
+            } else Text("Choose a device", Modifier.weight(1f), color = muted(), fontSize = 15.sp)
+            Icon(if (p.picking) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, "Choose device", Modifier.size(20.dp), tint = muted())
+        }
+        when {
+            p.picking || d == null -> LazyColumn(Modifier.weight(1f)) {
+                items(devices(), key = { it.key }) { x ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); openDev(p, x) }.padding(horizontal = 6.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(x.icon, null, Modifier.size(20.dp), tint = if (x.key == p.dev) MaterialTheme.colorScheme.primary else muted())
+                        Spacer(Modifier.width(10.dp))
+                        Text(x.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = if (x.key == p.dev) FontWeight.SemiBold else FontWeight.Normal)
+                        Dot(x.online)
+                    }
+                }
+            }
+            p.loc.isEmpty() -> LazyColumn(Modifier.weight(1f)) {
+                items(d.folders, key = { it }) { f ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); p.loc = p.dev + "/" + f; loadPane(p) }.padding(horizontal = 6.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Text(f, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                    }
+                }
+                if (d.folders.isEmpty()) item { Text("No published folders", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+            }
+            else -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SmallIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Up") { onUp(); paneUp(p) }
+                    Text(subPath(p.loc), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis, fontSize = 12.sp, color = muted())
+                    tools()
+                    SmallIcon(Icons.Outlined.Refresh, "Refresh") { loadPane(p) }
+                }
+                if (p.cached > 0) Text("Asleep · saved index from ${ago(p.cached)}", fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(start = 6.dp))
+                if (p.err.isNotEmpty()) Text(p.err, fontSize = 12.sp, color = crit(), modifier = Modifier.padding(6.dp))
+                LazyColumn(Modifier.weight(1f)) {
+                    items(p.entries, key = { it.s("name") }) { e -> EntryRow(p, e, source, onUp) }
+                    if (p.entries.isEmpty() && p.err.isEmpty() && !p.loading) item { Text("Empty", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                }
+            }
+        }
+        bottom()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
+    val name = e.s("name"); val dir = e.b("dir")
+    val sel = FilesState.sel
+    val on = source && name in sel
+    fun toggle() { if (name in sel) sel.remove(name) else sel.add(name); onFocus() }
+    fun open() { onFocus(); p.loc = p.loc.trimEnd('/') + "/" + name; loadPane(p) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
+        .combinedClickable(onClick = { if (dir) open() else if (source) toggle() }, onLongClick = { if (source) toggle() })
+        .padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        // the icon is the selection control: tap it to select a folder without opening it
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).clickable(enabled = source) { toggle() }, contentAlignment = Alignment.Center) {
+            Icon(if (on) Icons.Outlined.CheckCircle else if (dir) Icons.Outlined.Folder else Icons.Outlined.Description, if (source) "Select" else null,
+                Modifier.size(19.dp), tint = if (on || dir) MaterialTheme.colorScheme.primary else muted())
+        }
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            if (dir) Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+            else Text(name, Modifier.basicMarquee(), maxLines = 1, fontSize = 14.sp)
+            if (!dir) Text("${bytes(e.d("size"))} · ${whenStr(e.l("mod")).substringBefore(",")}", color = muted(), fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    val st = FilesState
+    val items = st.src.entries.filter { it.s("name") in st.sel }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        SmallIcon(Icons.Outlined.Close, "Clear selection") { st.sel.clear() }
+        Text("${st.sel.size} · ${bytes(items.sumOf { it.d("size") })}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (st.src.cached == 0L) {
+            if (items.any { !it.b("dir") } && AppState.canAny("files.download")) SmallIcon(Icons.Outlined.Download, "Download to this phone") {
+                items.filter { !it.b("dir") }.forEach { Downloads.add(ctx, st.src.loc.trimEnd('/') + "/" + it.s("name"), it.s("name"), it.l("size")) }
+                AppState.toast("Downloading to this phone"); st.sel.clear()
+            }
+            if (st.sel.size == 1) SmallIcon(Icons.Outlined.Edit, "Rename", onClick = onRename)
+            SmallIcon(Icons.Outlined.Delete, "Delete", crit(), onDelete)
+        }
+        if (!st.confirmed) Button(onOk, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("OK", fontSize = 13.sp) }
+    }
+}
+
+@Composable
+fun DestBar(onDone: () -> Unit) {
+    val st = FilesState
+    val hasDir = st.src.entries.any { it.s("name") in st.sel && it.b("dir") }
+    val asleep = st.src.cached > 0 || devOf(st.dst.dev)?.online == false
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (hasDir) IconToggle(Icons.Outlined.AccountTree, "Include subfolders", st.withSub) { st.withSub = it }
+        if (asleep) IconToggle(Icons.Outlined.Bedtime, "Put devices I wake back to sleep", st.sleepAfter) { st.sleepAfter = it }
+        Text("${st.sel.size} → ${subPath(st.dst.loc).substringAfterLast(" / ")}", Modifier.weight(1f).padding(horizontal = 6.dp), fontSize = 12.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (AppState.canAny("files.transfer")) Button({
+            AppState.scope.launchSafe {
+                val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(st.sel.map { st.src.loc.trimEnd('/') + "/" + it }), "dst" to st.dst.loc,
+                    "verify" to true, "wake" to true, "sleepAfter" to st.sleepAfter, "topOnly" to !st.withSub))
+                AppState.toast("Copying on ${j.s("nodeName")}"); st.sel.clear(); onDone()
+            }
+        }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
+            Icon(if (asleep) Icons.Outlined.Bolt else Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (asleep) "Wake & copy" else "Copy here", fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun IconToggle(icon: ImageVector, desc: String, on: Boolean, onChange: (Boolean) -> Unit) =
+    IconButton({ onChange(!on); AppState.toast("$desc: ${if (!on) "on" else "off"}") }, Modifier.size(34.dp).clip(RoundedCornerShape(50))
+        .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)) {
+        Icon(icon, desc, Modifier.size(18.dp), tint = if (on) MaterialTheme.colorScheme.primary else muted())
+    }
+
+suspend fun uploadUri(ctx: Context, uri: Uri, folder: String) = withContext(Dispatchers.IO) {
+    val c = AppState.conn ?: return@withContext
+    var name = "upload"; var size = -1L
+    ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+        if (cur.moveToFirst()) { name = cur.getString(cur.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)); size = cur.getLong(cur.getColumnIndexOrThrow(OpenableColumns.SIZE)) }
+    }
+    val loc = folder.trimEnd('/') + "/" + name
+    ctx.contentResolver.openInputStream(uri)?.use { inp ->
+        var off = 0L
+        val buf = ByteArray(8 shl 20)
+        while (true) {
+            val n = inp.readNBytesCompat(buf)
+            if (n <= 0 && off > 0) break
+            val body = buf.copyOf(maxOf(n, 0)).toRequestBody("application/octet-stream".toMediaType())
+            c.rawPut("/api/fs/write?loc=${enc(loc)}&off=$off", body).use { r -> if (!r.isSuccessful) throw ApiError(r.code, "Upload failed: " + (r.body?.string() ?: "")) }
+            off += n
+            withContext(Dispatchers.Main) { AppState.toast("Uploading $name: ${if (size > 0) (100 * off / size) else off / 1048576}${if (size > 0) "%" else " MB"}") }
+            if (n < buf.size) break
+        }
+    }
+    withContext(Dispatchers.Main) { AppState.toast("Uploaded $name") }
+}
+
+fun java.io.InputStream.readNBytesCompat(buf: ByteArray): Int {
+    var total = 0
+    while (total < buf.size) { val n = read(buf, total, buf.size - total); if (n < 0) break; total += n }
+    return total
+}
+
+// ---------- downloads to the phone (foreground service, resumable) ----------
+
+class Dl(val id: Long, val siteId: String, val loc: String, val name: String, val size: Long) {
+    var done by mutableStateOf(0L)
+    var status by mutableStateOf("queued") // queued, running, waiting, done, failed
+    var error by mutableStateOf("")
+}
+
+object Downloads {
+    val list = mutableStateListOf<Dl>()
+    fun add(ctx: Context, loc: String, name: String, size: Long) {
+        list.add(Dl(System.nanoTime(), Store.current, loc, name, size))
+        ctx.startForegroundService(Intent(ctx, DownloadService::class.java))
+    }
+}
+
+class DownloadService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var running = false
+    override fun onBind(i: Intent?): IBinder? = null
+
+    private fun note(text: String, progress: Int = -1): Notification = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat)
+        .setContentTitle("Action Tunnel download").setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
+        .apply { if (progress >= 0) setProgress(100, progress, false) }.build()
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(2, note("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (!running) { running = true; scope.launch { work(); stopSelf() } }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun work() {
+        while (true) {
+            val d = Downloads.list.firstOrNull { it.status == "queued" || it.status == "waiting" } ?: break
+            val site = Store.sites.find { it.id == d.siteId } ?: run { d.status = "failed"; d.error = "site removed"; null } ?: continue
+            val conn = if (AppState.conn?.site?.id == site.id) AppState.conn!! else SiteConn(site)
+            val part = File(getExternalFilesDir("partial"), sha256Hex(d.loc.toByteArray()).take(24))
+            var attempts = 0
+            while (d.status != "done" && d.status != "failed") {
+                try {
+                    d.status = "running"
+                    if (conn.addr.isEmpty()) conn.connect()
+                    val from = if (part.exists()) part.length() else 0L
+                    conn.rawGet("/api/fs/read?loc=${enc(d.loc)}", from).use { r ->
+                        if (!r.isSuccessful && r.code != 206) throw ApiError(r.code, r.body?.string() ?: "HTTP ${r.code}")
+                        val append = r.code == 206
+                        FileOutputStream(part, append).use { out ->
+                            val inp = r.body!!.byteStream(); val buf = ByteArray(256 shl 10)
+                            var have = if (append) from else 0L
+                            var last = 0L
+                            while (true) {
+                                val n = inp.read(buf); if (n < 0) break
+                                out.write(buf, 0, n); have += n; d.done = have
+                                if (System.currentTimeMillis() - last > 1000) {
+                                    last = System.currentTimeMillis()
+                                    getSystemService(android.app.NotificationManager::class.java).notify(2, note("${d.name} · ${bytes(have)} of ${bytes(d.size)}", if (d.size > 0) (100 * have / d.size).toInt() else 0))
+                                }
+                            }
+                        }
+                    }
+                    publish(part, d.name)
+                    part.delete()
+                    d.status = "done"
+                } catch (e: ApiError) {
+                    if (e.code in 400..499) { d.status = "failed"; d.error = e.message ?: "" } else retry(d, ++attempts, e)
+                } catch (e: IOException) {
+                    // network lost: keep the partial file and continue from it
+                    conn.addr = ""
+                    retry(d, ++attempts, e)
+                }
+            }
+        }
+        running = false
+    }
+
+    private suspend fun retry(d: Dl, attempts: Int, e: Exception) {
+        if (attempts > 30) { d.status = "failed"; d.error = e.message ?: "network"; return }
+        d.status = "waiting"; d.error = "Waiting for the network… (${e.message})"
+        delay(minOf(60_000L, 2000L * attempts))
+    }
+
+    private fun publish(f: File, name: String) {
+        val cv = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Action Tunnel")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw IOException("cannot save to Downloads")
+        contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out, 1 shl 20) } }
+        cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0)
+        contentResolver.update(uri, cv, null, null)
+    }
+
+    override fun onDestroy() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
+}
+
+// ---------- Transfers ----------
+
+@Composable
+fun TransfersScreen() {
+    var tab by remember { mutableStateOf("active") }
+    var jobs by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var choose by remember { mutableStateOf<JSONObject?>(null) }
+    Every(3000) { jobs = AppState.api("GET", "/api/jobs").a("jobs").objs() }
+    val list = jobs.filter { if (tab == "done") it.l("finished") > 0 else it.l("finished") == 0L }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            val att = jobs.count { it.s("status") == "attention" }
+            Tabs(listOf("active" to "Active · ${jobs.count { it.l("finished") == 0L }}${if (att > 0) " · $att !" else ""}", "done" to "Done", "phone" to "Phone"), tab) { tab = it }
+        }
+        if (tab == "phone") {
+            items(Downloads.list.reversed(), key = { it.id }) { d ->
+                Card(padding = 14) {
+                    Text(d.name, fontWeight = FontWeight.SemiBold)
+                    Text("${locLabel(d.loc)} → this phone", color = muted(), fontSize = 12.sp)
+                    Bar(if (d.size > 0) d.done.toDouble() / d.size else 0.0, 2.0)
+                    Text("${cap(d.status)} · ${bytes(d.done)} of ${bytes(d.size)}${if (d.error.isNotEmpty()) " · " + d.error else ""}", color = muted(), fontSize = 12.sp)
+                }
+            }
+            if (Downloads.list.isEmpty()) item { Empty("Downloads to this phone appear here. They resume from the partial file after a dropped connection and are saved in Downloads › Action Tunnel.") }
+        } else {
+            items(list, key = { it.s("id") }) { j -> JobCard(j) { choose = j } }
+            if (list.isEmpty()) item { Empty(if (tab == "done") "No finished transfers yet." else "Nothing running. Start a copy from Files.") }
+        }
+    }
+    choose?.let { j ->
+        FormDialog("Choose the new path", listOf(Field("path", "New location", "text", j.o("attention").s("item"))), "Use this path", "The item is missing. Enter where it is now.", onDismiss = { choose = null }) { v ->
+            AppState.api("POST", "/api/jobs/action", jobj("id" to j.s("id"), "node" to j.s("node"), "action" to "choose", "path" to v["path"]))
+        }
+    }
+}
+
+@Composable
+fun JobCard(j: JSONObject, onChoose: () -> Unit) {
+    val st = j.s("status"); val total = j.d("total"); val done = j.d("done")
+    fun act(a: String) = AppState.scope.launchSafe {
+        if (a == "cancel" && !AppState.confirmBiometric("Cancel ${j.s("name")}")) return@launchSafe
+        AppState.api("POST", "/api/jobs/action", jobj("id" to j.s("id"), "node" to j.s("node"), "action" to a))
+    }
+    Card(padding = 14) {
+        if (st == "attention") {
+            Banner(j.o("attention").s("msg"), warnC())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                j.o("attention").a("options").strs().forEach { o ->
+                    OutlinedButton({ if (o == "choose") onChoose() else act(o) }) { Text(mapOf("choose" to "Choose path", "skip" to "Skip item", "cancel" to "Cancel", "retry" to "Try again")[o] ?: o) }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(j.s("name"), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${j.a("src").strs().joinToString { locLabel(it) }.take(60)} → ${locLabel(j.s("dst"))}", color = muted(), fontSize = 12.sp, maxLines = 2)
+            }
+            Pill(cap(st), when (st) { "done" -> good(); "failed" -> crit(); "attention", "paused" -> warnC(); else -> MaterialTheme.colorScheme.primary })
+        }
+        Bar(if (total > 0) done / total else 0.0, 2.0)
+        Text(buildString {
+            append("${if (total > 0) (100 * done / total).toInt() else 0}% · ${bytes(done)} of ${bytes(total)}")
+            if (st == "running" && j.d("speed") > 0) append(" · ${bytes(j.d("speed"))}/s · ${dur(((total - done) / j.d("speed")).toLong())} left")
+            if (j.b("resumed")) append(" · resumed from partial file")
+        }, color = muted(), fontSize = 12.sp)
+        if (j.s("error").isNotEmpty()) Text(j.s("error"), color = crit(), fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (j.l("finished") > 0) { TextButton({ act("rerun") }) { Text("Run again") }; TextButton({ act("remove") }) { Text("Remove") } }
+            else { if (st == "paused") TextButton({ act("resume") }) { Text("Resume") } else TextButton({ act("pause") }) { Text("Pause") }; TextButton({ act("cancel") }) { Text("Cancel", color = crit()) } }
+        }
+    }
+}

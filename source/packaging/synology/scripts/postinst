@@ -1,0 +1,5 @@
+#!/bin/sh
+# Store the install wizard's answers; the agent creates or joins the site when it starts.
+"$SYNOPKG_PKGDEST/bin/actiontunnel" -firstrun-from-env -data "$SYNOPKG_PKGVAR" >/dev/null 2>&1
+echo "Action Tunnel is installed. Open it from the DSM main menu to finish or change its settings." > "$SYNOPKG_TEMP_LOGFILE" 2>/dev/null
+exit 0

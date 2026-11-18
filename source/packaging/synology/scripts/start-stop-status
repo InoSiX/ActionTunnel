@@ -1,0 +1,23 @@
+#!/bin/sh
+# Action Tunnel agent for Synology DSM 7 (runs as the package user, not root).
+BIN="$SYNOPKG_PKGDEST/bin/actiontunnel"
+DATA="$SYNOPKG_PKGVAR"
+PID="$DATA/actiontunnel.pid"
+case "$1" in
+  start)
+    [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+    SYNOPKG_PKGVAR="$DATA" nohup "$BIN" -agent -data "$DATA" >> "$DATA/console.log" 2>&1 &
+    echo $! > "$PID"
+    exit 0 ;;
+  stop)
+    [ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null
+    rm -f "$PID"
+    exit 0 ;;
+  status)
+    [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+    exit 3 ;;
+  log)
+    echo "$DATA/actiontunnel.log"
+    exit 0 ;;
+esac
+exit 0

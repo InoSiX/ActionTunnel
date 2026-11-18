@@ -1,0 +1,1490 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/skip2/go-qrcode"
+	"golang.org/x/crypto/argon2"
+)
+
+// ---------- HTTP helpers ----------
+
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func okJSON(w http.ResponseWriter) { writeJSON(w, 200, map[string]bool{"ok": true}) }
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		fail(w, 400, "bad request")
+		return false
+	}
+	return true
+}
+
+// ---------- TLS certificate ----------
+
+func (a *App) ensureCert() (tls.Certificate, error) {
+	cf, kf := filepath.Join(a.dir, "cert.pem"), filepath.Join(a.dir, "key.pem")
+	if c, err := tls.LoadX509KeyPair(cf, kf); err == nil {
+		return c, nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	host, _ := os.Hostname()
+	tpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "Action Tunnel " + host, Organization: []string{"Action Tunnel"}},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		DNSNames:     []string{"localhost", host},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	if a.node.DDNSDomain != "" {
+		tpl.DNSNames = append(tpl.DNSNames, a.node.DDNSDomain)
+	}
+	for _, i := range localNets() {
+		tpl.IPAddresses = append(tpl.IPAddresses, net.ParseIP(i.IP))
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	kb, _ := x509.MarshalECPrivateKey(key)
+	os.WriteFile(cf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	os.WriteFile(kf, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
+	return tls.LoadX509KeyPair(cf, kf)
+}
+
+// ---------- passwords, keys, two-factor ----------
+
+// argonSem bounds concurrent Argon2 work (64 MiB each), so sign-in floods cannot exhaust memory.
+var argonSem = make(chan struct{}, 2)
+
+var setupFails int
+
+// setupFailed counts wrong setup codes; after ten, a new code is made. Caller holds a.mu.
+func (a *App) setupFailed() {
+	setupFails++
+	if setupFails >= 10 && a.setupCode != "" {
+		setupFails = 0
+		a.setupCode = randDigits(8)
+		os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
+		logf("too many wrong setup codes: a new setup code was made")
+	}
+}
+
+func hashPw(pw string, salt []byte) string {
+	argonSem <- struct{}{}
+	defer func() { <-argonSem }()
+	return hex.EncodeToString(argon2.IDKey([]byte(pw), salt, 3, 64*1024, 2, 32))
+}
+
+func newUserKeys(pw string) (pub, privEnc string, priv ed25519.PrivateKey) {
+	pk, sk, _ := ed25519.GenerateKey(rand.Reader)
+	return base64.StdEncoding.EncodeToString(pk), base64.StdEncoding.EncodeToString(sealWithPass(pw, sk)), sk
+}
+
+func (u *UserRec) checkPw(pw string) bool {
+	salt, _ := hex.DecodeString(u.Salt)
+	return subtle.ConstantTimeCompare([]byte(hashPw(pw, salt)), []byte(u.Hash)) == 1
+}
+
+func (u *UserRec) unlockKey(pw string) ed25519.PrivateKey {
+	b, err := base64.StdEncoding.DecodeString(u.PrivEnc)
+	if err != nil {
+		return nil
+	}
+	k, err := unsealWithPass(pw, b)
+	if err != nil || len(k) != ed25519.PrivateKeySize {
+		return nil
+	}
+	return ed25519.PrivateKey(k)
+}
+
+func setPassword(u *UserRec, pw string, oldKey ed25519.PrivateKey) {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	u.Salt, u.Hash = hex.EncodeToString(salt), hashPw(pw, salt)
+	if oldKey != nil {
+		u.PrivEnc = base64.StdEncoding.EncodeToString(sealWithPass(pw, oldKey))
+	} else {
+		u.PubKey, u.PrivEnc, _ = newUserKeys(pw)
+	}
+}
+
+func totpCode(secret string, t int64) string {
+	k, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(secret))
+	if err != nil {
+		return ""
+	}
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], uint64(t/30))
+	m := hmac.New(sha1.New, k)
+	m.Write(msg[:])
+	h := m.Sum(nil)
+	o := h[len(h)-1] & 0xf
+	v := (binary.BigEndian.Uint32(h[o:]) & 0x7fffffff) % 1000000
+	return fmt.Sprintf("%06d", v)
+}
+
+func totpOK(secret, code string) bool {
+	code = strings.ReplaceAll(strings.TrimSpace(code), " ", "")
+	now := time.Now().Unix()
+	for _, d := range []int64{-30, 0, 30} {
+		if subtle.ConstantTimeCompare([]byte(totpCode(secret, now+d)), []byte(code)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- sessions and request context ----------
+
+type Session struct {
+	Token   string
+	User    string
+	Kind    string // web, app
+	Device  string
+	Exp     time.Time
+	Priv    ed25519.PrivateKey
+	IP      string
+	Created time.Time
+	Agent   string
+}
+
+type Ctx struct {
+	U       *UserRec
+	Name    string
+	Sess    *Session
+	Dev     string
+	IP      string
+	Proxied bool
+	Scope   []string
+	Target  string
+}
+
+type ctxHandler func(http.ResponseWriter, *http.Request, *Ctx)
+
+// grantPaths are the only endpoints a job or schedule grant can call on another node.
+var grantPaths = map[string]bool{"GET /api/fs/list": true, "GET /api/fs/read": true, "PUT /api/fs/write": true, "POST /api/fs/op": true,
+	"POST /api/power": true, "POST /api/scripts/run": true}
+
+type assertion struct {
+	U  string   `json:"u"`
+	N  string   `json:"n"`
+	E  int64    `json:"e"`
+	M  string   `json:"m"`
+	P  string   `json:"p"`
+	D  string   `json:"d,omitempty"`
+	J  string   `json:"j,omitempty"`
+	Sc []string `json:"sc,omitempty"`
+}
+
+func signAssertion(key ed25519.PrivateKey, as assertion) string {
+	b, _ := json.Marshal(as)
+	p := base64.RawURLEncoding.EncodeToString(b)
+	return p + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(p)))
+}
+
+// verifyAssertion checks the user's signature; caller holds a.mu.
+func (a *App) verifyAssertion(tok, method, path string) (*assertion, *UserRec, error) {
+	i := strings.IndexByte(tok, '.')
+	if i < 0 {
+		return nil, nil, errors.New("bad assertion")
+	}
+	pb, err1 := base64.RawURLEncoding.DecodeString(tok[:i])
+	sig, err2 := base64.RawURLEncoding.DecodeString(tok[i+1:])
+	var as assertion
+	if err1 != nil || err2 != nil || json.Unmarshal(pb, &as) != nil {
+		return nil, nil, errors.New("bad assertion")
+	}
+	u := a.userRec(as.U)
+	if u == nil || u.Status != "active" {
+		return nil, nil, errors.New("unknown or disabled user")
+	}
+	pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
+	if len(pk) != ed25519.PublicKeySize || !ed25519.Verify(pk, []byte(tok[:i]), sig) {
+		return nil, nil, errors.New("assertion signature does not match the user")
+	}
+	if time.Now().Unix() > as.E {
+		return nil, nil, errors.New("assertion expired")
+	}
+	if as.N != "*" && as.N != a.node.NodeID {
+		return nil, nil, errors.New("assertion is for another node")
+	}
+	if as.M != "*" && (as.M != method || as.P != path) {
+		return nil, nil, errors.New("assertion does not cover this request")
+	}
+	if as.M == "*" {
+		// a long-lived grant: it must be scoped and still belong to a live job, schedule,
+		// saved job or connector rule; and it opens only the endpoints jobs need
+		if len(as.Sc) == 0 {
+			return nil, nil, errors.New("unscoped grant")
+		}
+		if kind, id, ok := strings.Cut(as.J, ":"); ok && a.recGet(kind, id) == nil {
+			return nil, nil, errors.New("the schedule, saved job or rule behind this grant was removed")
+		} else if !ok && as.J != "job" {
+			return nil, nil, errors.New("unbound grant")
+		}
+		if path != "*" && !grantPaths[method+" "+path] {
+			return nil, nil, errors.New("this grant does not open " + path)
+		}
+	}
+	return &as, u, nil
+}
+
+func (a *App) deviceOK(hdr string) (string, bool) {
+	id, sec, ok := strings.Cut(hdr, ":")
+	if !ok {
+		return "", false
+	}
+	d := decode[DeviceRec](a.recGet("device", id))
+	if d == nil || d.Revoked || (d.Expires > 0 && time.Now().Unix() > d.Expires) {
+		return "", false
+	}
+	h := sha256.Sum256([]byte(sec))
+	return id, subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(d.SecretHash)) == 1
+}
+
+// api authenticates the caller, routes node-scoped calls to their node, and checks the permission.
+func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, code, msg := a.authenticate(r)
+		if c == nil {
+			fail(w, code, msg)
+			return
+		}
+		if nodeScoped {
+			t := r.Header.Get("X-AT-Node")
+			if t == "" {
+				t = r.URL.Query().Get("node")
+			}
+			if t != "" && t != a.node.NodeID {
+				if c.Proxied {
+					fail(w, 400, "already forwarded")
+					return
+				}
+				if r.URL.Path == "/api/tunnel" {
+					a.hTunnelRelay(w, r, c, t)
+					return
+				}
+				a.proxy(w, r, c, t)
+				return
+			}
+		}
+		a.mu.Lock()
+		allowed := perm == "" || c.U.can(perm, a.node.NodeID)
+		a.mu.Unlock()
+		if !allowed {
+			fail(w, 403, "your account does not have permission for this ("+perm+")")
+			return
+		}
+		h(w, r, c)
+	}
+}
+
+func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
+	if !a.inSite() {
+		return nil, 409, "this device is not set up yet"
+	}
+	ip := clientIP(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// 1. forwarded from another node, carrying the user's signed assertion
+	if from := r.Header.Get("X-AT-From"); from != "" {
+		if !a.peerOK(from, r) {
+			return nil, 401, "node authentication failed"
+		}
+		as, u, err := a.verifyAssertion(r.Header.Get("X-AT-Assert"), r.Method, r.URL.Path)
+		if err != nil {
+			return nil, 401, err.Error()
+		}
+		return &Ctx{U: u, Name: as.U, Dev: as.D, IP: r.Header.Get("X-AT-Client"), Proxied: true, Scope: as.Sc}, 0, ""
+	}
+	var s *Session
+	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
+		s = a.sessions[strings.TrimPrefix(b, "Bearer ")]
+		if s != nil && s.Kind == "app" {
+			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
+				delete(a.sessions, s.Token)
+				return nil, 401, "this device has been removed from the site"
+			}
+		}
+	} else if ck, err := r.Cookie("at_session"); err == nil {
+		s = a.sessions[ck.Value]
+		if s != nil && r.Method != http.MethodGet && r.Header.Get("X-AT") != "1" {
+			return nil, 403, "missing request header"
+		}
+		if s != nil && !privateIP(ip) && !a.settings().WebInternet {
+			return nil, 403, "the web interface is not enabled for internet access"
+		}
+	}
+	if s == nil || time.Now().After(s.Exp) {
+		if s != nil {
+			delete(a.sessions, s.Token)
+		}
+		return nil, 401, "sign in first"
+	}
+	u := a.userRec(s.User)
+	if u == nil || u.Status != "active" {
+		delete(a.sessions, s.Token)
+		return nil, 401, "your account is disabled"
+	}
+	return &Ctx{U: u, Name: strings.ToLower(u.Name), Sess: s, Dev: s.Device, IP: ip}, 0, ""
+}
+
+func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		from := r.Header.Get("X-AT-From")
+		a.mu.Lock()
+		ok := a.peerOK(from, r)
+		if ok {
+			a.online[from] = time.Now()
+			// learn where it answers from, so this node can reach it too
+			if n := decode[NodeRec](a.recGet("node", from)); n != nil && a.addrs[from] == "" && n.Port > 0 {
+				a.addrs[from] = net.JoinHostPort(clientIP(r), strconv.Itoa(n.Port))
+			}
+		} else if r.URL.Path == "/api/peer/sync" && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0 {
+			// a removed node may still sync once: it receives only its own removal, and leaves
+			if t := a.db.Recs[rkey("node", from)]; t != nil && t.Del {
+				a.mu.Unlock()
+				writeJSON(w, 200, map[string]any{"recs": []*Record{t}})
+				return
+			}
+		}
+		a.mu.Unlock()
+		if !ok {
+			fail(w, 401, "node authentication failed")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (a *App) newSession(u *UserRec, kind, dev string, key ed25519.PrivateKey, r *http.Request) *Session {
+	hours := a.settings().SessionHours
+	if kind == "web" && hours > 24*14 {
+		hours = 24 * 14
+	}
+	s := &Session{Token: randHex(32), User: strings.ToLower(u.Name), Kind: kind, Device: dev, Exp: time.Now().Add(time.Duration(hours) * time.Hour),
+		Priv: key, IP: clientIP(r), Created: time.Now(), Agent: r.UserAgent()}
+	a.sessions[s.Token] = s
+	return s
+}
+
+func setCookie(w http.ResponseWriter, s *Session) {
+	http.SetCookie(w, &http.Cookie{Name: "at_session", Value: s.Token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, Expires: s.Exp})
+}
+
+// ---------- open endpoints ----------
+
+func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
+	c, _, _ := a.authenticate(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string]any{"setup": !a.inSite(), "loggedIn": c != nil, "local": trustedLocal(r), "name": a.node.Name, "node": a.node.NodeID, "kind": a.node.Kind,
+		"site": a.node.SiteName, "siteId": a.node.SiteID, "version": version, "os": osName(), "fp": a.certFP,
+		"dsm": strings.HasPrefix(r.Header.Get("X-AT-Forwarded"), "dsm"), "nas": isDSM()}
+	if c != nil {
+		out["user"] = c.U.Name
+	}
+	writeJSON(w, 200, out)
+}
+
+// hJoin lets an unpaired node accept a site bundle from a node already in the site.
+// The bundle is sealed with this node's setup code, so only someone who can see
+// this PC's screen can add it.
+func (a *App) hJoin(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Sealed string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	if a.inSite() || a.setupCode == "" {
+		a.mu.Unlock()
+		fail(w, 409, "this device is already in a site")
+		return
+	}
+	code := a.setupCode
+	a.mu.Unlock()
+	raw, _ := base64.StdEncoding.DecodeString(in.Sealed)
+	pl, err := unsealWithPass(code, raw)
+	if err != nil {
+		a.mu.Lock()
+		a.setupFailed()
+		a.mu.Unlock()
+		fail(w, 403, "wrong setup code")
+		return
+	}
+	var b struct {
+		SiteID, SiteName, SiteRoot string
+		SiteKey                    []byte
+		Recs                       []*Record
+		From                       string
+	}
+	if json.Unmarshal(pl, &b) != nil || len(b.SiteKey) != 32 {
+		fail(w, 400, "bad bundle")
+		return
+	}
+	a.mu.Lock()
+	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey = b.SiteID, b.SiteName, b.SiteRoot, b.SiteKey
+	a.merge(b.Recs)
+	a.publishSelfLocked()
+	a.saveNode()
+	a.setupCode = ""
+	a.mu.Unlock()
+	os.Remove(filepath.Join(a.dir, "setup-code.txt"))
+	logf("joined site %s", b.SiteName)
+	select {
+	case a.syncNow <- struct{}{}:
+	default:
+	}
+	a.mu.Lock()
+	var rec json.RawMessage
+	if rr := a.recGet("node", a.node.NodeID); rr != nil {
+		rec = rr.Data
+	}
+	a.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "node": a.node.NodeID, "name": a.node.Name, "fp": a.certFP, "record": rec})
+}
+
+// hNodeAdopt adds an unpaired node (found by discovery or typed by address) to the site.
+func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Address, Code string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	addr := strings.TrimSpace(in.Address)
+	a.mu.Lock()
+	if b, ok := a.beacons[addr]; ok && len(b.Nets) > 0 {
+		addr = net.JoinHostPort(b.from, strconv.Itoa(b.Port))
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, strconv.Itoa(defaultPort))
+	}
+	// only what the new device needs to sign people in and reach the others;
+	// everything else (storage passwords, schedules, grants) arrives by normal sync
+	recs := []*Record{}
+	for _, rr := range a.db.Recs {
+		if rr.Kind == "user" || rr.Kind == "node" || rr.Kind == "settings" {
+			recs = append(recs, rr)
+		}
+	}
+	bundle, _ := json.Marshal(map[string]any{"SiteID": a.node.SiteID, "SiteName": a.node.SiteName, "SiteRoot": a.node.SiteRoot, "SiteKey": a.node.SiteKey, "Recs": recs, "From": a.node.NodeID})
+	a.mu.Unlock()
+	sealed := base64.StdEncoding.EncodeToString(sealWithPass(strings.ReplaceAll(strings.TrimSpace(in.Code), "-", ""), bundle))
+	body, _ := json.Marshal(map[string]string{"sealed": sealed})
+	req, _ := http.NewRequest("POST", "https://"+addr+"/api/join", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := insecureClient(20 * time.Second).Do(req)
+	if err != nil {
+		fail(w, 502, "cannot reach "+addr+": "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != 200 {
+		fail(w, resp.StatusCode, fmt.Sprint(out["error"]))
+		return
+	}
+	// create its node record here, so this site accepts it as a peer right away
+	if id, _ := out["node"].(string); id != "" {
+		fp, _ := out["fp"].(string)
+		name, _ := out["name"].(string)
+		nr := NodeRec{Name: name, CertFP: fp, Kind: "node", Wake: "unknown"}
+		if raw, err := json.Marshal(out["record"]); err == nil {
+			var full NodeRec
+			if json.Unmarshal(raw, &full) == nil && full.CertFP == fp && fp != "" {
+				nr = full // the joiner's own record: addresses, MACs, folders
+			}
+		}
+		a.mu.Lock()
+		if a.recGet("node", id) == nil {
+			a.recPut("node", id, nr, false, "", nil)
+		}
+		a.addrs[id] = addr
+		a.mu.Unlock()
+	}
+	a.auditLog(c, "node.add", fmt.Sprint(out["name"]), true)
+	writeJSON(w, 200, out)
+}
+
+func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct{ User, Password, Totp, Kind string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ip := clientIP(r)
+	devHdr := r.Header.Get("X-AT-Device")
+	a.mu.Lock()
+	st := a.settings()
+	if f := a.fails[ip]; f != nil && time.Now().Before(f.until) {
+		a.mu.Unlock()
+		fail(w, 429, "too many attempts; wait five minutes")
+		return
+	}
+	devID, devOK := "", false
+	if devHdr != "" {
+		devID, devOK = a.deviceOK(devHdr)
+	}
+	if in.Kind == "app" && !devOK {
+		a.mu.Unlock()
+		fail(w, 401, "this phone is not paired with the site (or was removed); pair it again")
+		return
+	}
+	if !privateIP(ip) && !devOK && !st.WebInternet {
+		a.mu.Unlock()
+		fail(w, 403, "sign-in from the internet needs a paired device")
+		return
+	}
+	u := a.userRec(in.User)
+	a.mu.Unlock()
+	ok := u != nil && u.checkPw(in.Password)
+	if ok && u.Status == "pending" {
+		fail(w, 403, "your account is waiting for approval by the master")
+		return
+	}
+	if ok && u.Status != "active" {
+		fail(w, 403, "this account is disabled")
+		return
+	}
+	if ok && u.TOTP != "" {
+		if in.Totp == "" {
+			writeJSON(w, 401, map[string]any{"error": "enter the six-digit code from your authenticator app", "totp": true})
+			return
+		}
+		ok = totpOK(u.TOTP, in.Totp)
+	}
+	var key ed25519.PrivateKey
+	if ok {
+		key = u.unlockKey(in.Password) // Argon2 work, done outside the lock
+	}
+	a.mu.Lock()
+	if !ok {
+		f := a.fails[ip]
+		if f == nil {
+			f = &failRec{}
+			a.fails[ip] = f
+		}
+		f.n++
+		if f.n >= st.LockoutN {
+			f.n, f.until = 0, time.Now().Add(5*time.Minute)
+			go a.raise("login_failed", "", "Repeated failed sign-ins", fmt.Sprintf("Sign-in was locked for five minutes for %s after %d wrong attempts (user %q) on %s.", ip, st.LockoutN, in.User, a.node.Name), "warning")
+		}
+		a.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+		go a.auditLog(&Ctx{Name: trimLower(in.User), IP: ip, Dev: devID}, "login", "failed", false)
+		fail(w, 401, "wrong user name or password")
+		return
+	}
+	delete(a.fails, ip)
+	kind := "web"
+	if in.Kind == "app" {
+		kind = "app"
+	}
+	s := a.newSession(u, kind, devID, key, r)
+	a.mu.Unlock()
+	if kind == "web" {
+		setCookie(w, s)
+	}
+	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", kind, true)
+	if a.node.NotifyConn {
+		a.helper.add(HelperCmd{Type: "toast", Text: u.Name + " signed in from " + ip})
+	}
+	out := map[string]any{"ok": true, "token": s.Token, "expires": s.Exp.Unix()}
+	if kind == "app" && key != nil {
+		// a paired phone keeps the account key (in its hardware-backed store) so it can
+		// sign in on any device of the site when this one is asleep or unreachable
+		out["keySeed"] = base64.StdEncoding.EncodeToString(key.Seed())
+	}
+	writeJSON(w, 200, out)
+}
+
+// hLoginDevice: a paired phone signs in on this device with the account key it got
+// at its last password sign-in. The phone must not be removed and the account must be
+// active; the key must match the account's public key.
+func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
+	var in struct{ User, Seed string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ip := clientIP(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if f := a.fails[ip]; f != nil && time.Now().Before(f.until) {
+		fail(w, 429, "too many attempts; wait five minutes")
+		return
+	}
+	devID, devOK := a.deviceOK(r.Header.Get("X-AT-Device"))
+	u := a.userRec(in.User)
+	seed, _ := base64.StdEncoding.DecodeString(in.Seed)
+	ok := devOK && u != nil && len(seed) == ed25519.SeedSize
+	var key ed25519.PrivateKey
+	if ok {
+		key = ed25519.NewKeyFromSeed(seed)
+		pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
+		ok = subtle.ConstantTimeCompare(pk, key.Public().(ed25519.PublicKey)) == 1
+	}
+	if !ok {
+		f := a.fails[ip]
+		if f == nil {
+			f = &failRec{}
+			a.fails[ip] = f
+		}
+		if f.n++; f.n >= 5 {
+			f.n, f.until = 0, time.Now().Add(5*time.Minute)
+		}
+		fail(w, 401, "sign in with your password again")
+		return
+	}
+	if u.Status != "active" {
+		fail(w, 403, "this account is disabled")
+		return
+	}
+	delete(a.fails, ip)
+	s := a.newSession(u, "app", devID, key, r)
+	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", "app (device key)", true)
+	writeJSON(w, 200, map[string]any{"ok": true, "token": s.Token, "expires": s.Exp.Unix()})
+}
+
+func (a *App) hLogout(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if ck, err := r.Cookie("at_session"); err == nil {
+		delete(a.sessions, ck.Value)
+	}
+	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
+		delete(a.sessions, strings.TrimPrefix(b, "Bearer "))
+	}
+	a.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "at_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	okJSON(w)
+}
+
+// hAccountRequest records a pending account; the master approves it.
+func (a *App) hAccountRequest(w http.ResponseWriter, r *http.Request) {
+	var in struct{ User, Password, Note string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.User = strings.TrimSpace(in.User)
+	if len(in.User) < 2 || len(in.User) > 40 || strings.ContainsAny(in.User, "/:* ") || len(in.Password) < 10 {
+		fail(w, 400, "choose a user name (no spaces) and a password of at least 10 characters")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.inSite() {
+		fail(w, 409, "this device is not set up yet")
+		return
+	}
+	if a.db.Recs[rkey("user", strings.ToLower(in.User))] != nil {
+		fail(w, 409, "that user name is taken")
+		return
+	}
+	pending := 0
+	for _, r := range a.recList("user") {
+		if u := decode[UserRec](r); u != nil && u.Status == "pending" {
+			pending++
+		}
+	}
+	if pending >= 10 {
+		fail(w, 429, "too many open account requests")
+		return
+	}
+	u := &UserRec{Name: in.User, Status: "pending", Created: time.Now().Unix(), Requested: a.node.Name + " · " + clientIP(r), Note: in.Note}
+	setPassword(u, in.Password, nil)
+	if err := a.recPut("user", strings.ToLower(in.User), u, false, "", nil); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	go a.raise("account_request", "", "Account request", in.User+" asked for an account from "+a.node.Name+".", "info")
+	writeJSON(w, 200, map[string]any{"ok": true, "message": "Request sent. The master must approve it before you can sign in."})
+}
+
+// ---------- pairing a phone ----------
+
+type pairCode struct {
+	Exp  time.Time
+	User string
+	Priv ed25519.PrivateKey // signs the new device record on behalf of the user who made the code
+}
+
+var pairFails int // wrong pairing codes since the last code was issued
+
+func (a *App) pairPayload(code string) map[string]any {
+	addrs := []string{}
+	for _, n := range localNets() {
+		addrs = append(addrs, net.JoinHostPort(n.IP, strconv.Itoa(a.node.Port)))
+	}
+	pub := a.publicAddrs()
+	return map[string]any{"v": 2, "site": a.node.SiteID, "siteName": a.node.SiteName, "node": a.node.NodeID, "name": a.node.Name,
+		"addrs": addrs, "pub": pub, "fp": a.certFP, "code": code}
+}
+
+// pairText is the compact QR content: AT1|code|fingerprint (base64url)|addresses.
+// Short content gives a QR code with large squares, easy to scan from a tablet or a
+// small screen. Public addresses (dynamic DNS, public IP) come first when known.
+func pairText(p map[string]any) string {
+	fpHex, _ := p["fp"].(string)
+	fp, _ := hex.DecodeString(fpHex)
+	addrs := append(append([]string{}, p["pub"].([]string)...), p["addrs"].([]string)...)
+	return "AT1|" + p["code"].(string) + "|" + base64.RawURLEncoding.EncodeToString(fp) + "|" + strings.Join(addrs, ",")
+}
+
+func qrPNG(text string, size int) []byte {
+	png, _ := qrcode.Encode(text, qrcode.Low, size)
+	return png
+}
+
+func (a *App) hPairCode(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	code := randDigits(8)
+	a.mu.Lock()
+	for k, v := range a.pairs {
+		if time.Now().After(v.Exp) {
+			delete(a.pairs, k)
+		}
+	}
+	if c.Sess == nil || c.Sess.Priv == nil {
+		a.mu.Unlock()
+		fail(w, 400, "sign in again on this device to pair a phone")
+		return
+	}
+	pairFails = 0
+	a.pairs[code] = pairCode{Exp: time.Now().Add(10 * time.Minute), User: c.Name, Priv: c.Sess.Priv}
+	p := a.pairPayload(code)
+	a.mu.Unlock()
+	txt := pairText(p)
+	writeJSON(w, 200, map[string]any{"code": code, "payload": p, "text": txt, "qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(txt, 512)), "expires": time.Now().Add(10 * time.Minute).Unix()})
+}
+
+func (a *App) hPairQR(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	code := r.URL.Query().Get("code")
+	a.mu.Lock()
+	_, ok := a.pairs[code]
+	p := a.pairPayload(code)
+	a.mu.Unlock()
+	if !ok {
+		fail(w, 404, "code expired")
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Write(qrPNG(pairText(p), 1024))
+}
+
+func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Code, Name, Kind string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	code := strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(in.Code))
+	if f := a.fails[clientIP(r)]; f != nil && time.Now().Before(f.until) {
+		fail(w, 429, "too many wrong codes; wait ten minutes")
+		return
+	}
+	pc, ok := a.pairs[code]
+	if !ok || time.Now().After(pc.Exp) {
+		f := a.fails[clientIP(r)]
+		if f == nil {
+			f = &failRec{}
+			a.fails[clientIP(r)] = f
+		}
+		f.n++
+		if f.n >= 5 {
+			f.n, f.until = 0, time.Now().Add(10*time.Minute)
+		}
+		// many wrong guesses from anywhere: void every open code
+		if pairFails++; pairFails >= 20 {
+			a.pairs = map[string]pairCode{}
+			pairFails = 0
+			logf("pairing codes voided after repeated wrong guesses")
+		}
+		fail(w, 403, "the pairing code is wrong or has expired")
+		return
+	}
+	delete(a.pairs, code)
+	id := "d-" + randHex(8)
+	secret := randHex(32)
+	h := sha256.Sum256([]byte(secret))
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 60 {
+		name = "Phone"
+	}
+	kind := "android"
+	if in.Kind == "web" {
+		kind = "web"
+	}
+	if err := a.recPut("device", id, DeviceRec{Name: name, Kind: kind, Owner: pc.User, SecretHash: hex.EncodeToString(h[:]), Created: time.Now().Unix()}, false, pc.User, pc.Priv); err != nil {
+		fail(w, 400, "the person who made the pairing code must sign in again: "+err.Error())
+		return
+	}
+	go a.auditLog(&Ctx{Name: pc.User, IP: clientIP(r), Dev: id}, "device.pair", name, true)
+	writeJSON(w, 200, map[string]any{"device": id, "secret": secret, "site": a.node.SiteID, "siteName": a.node.SiteName, "nodes": a.nodeDirectory()})
+}
+
+// nodeDirectory lists every node with its addresses and certificate fingerprint,
+// so the phone can reach any of them and pin their certificates. Caller holds a.mu.
+func (a *App) nodeDirectory() []map[string]any {
+	out := []map[string]any{}
+	for _, r := range a.recList("node") {
+		n := decode[NodeRec](r)
+		if n == nil {
+			continue
+		}
+		addrs := []string{}
+		for _, x := range n.Nets {
+			addrs = append(addrs, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
+		}
+		pub := []string{}
+		if n.DDNS != "" {
+			pub = append(pub, net.JoinHostPort(n.DDNS, strconv.Itoa(n.Port)))
+		}
+		if n.PublicIP != "" {
+			pub = append(pub, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.Port)))
+		}
+		mac, bc := "", ""
+		if len(n.WakeMACs) > 0 {
+			mac, bc = n.WakeMACs[0].MAC, n.WakeMACs[0].Bcast
+		} else if len(n.Nets) > 0 {
+			mac, bc = n.Nets[0].MAC, n.Nets[0].Bcast
+		}
+		out = append(out, map[string]any{"id": r.ID, "name": n.Name, "kind": n.Kind, "addrs": addrs, "pub": pub, "fp": n.CertFP, "nextFp": n.NextFP, "mac": mac, "broadcast": bc, "wakeMacs": n.WakeMACs,
+			"online": a.isOnline(r.ID), "relay": a.relayHolder() == r.ID})
+	}
+	return out
+}
+
+// ---------- me ----------
+
+func (a *App) hMe(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	perms := map[string][]string{}
+	for _, p := range permDefs {
+		if c.U.Master {
+			perms[p.Key] = []string{"*"}
+		} else if v := c.U.Perms[p.Key]; len(v) > 0 {
+			perms[p.Key] = v
+		}
+	}
+	writeJSON(w, 200, map[string]any{"user": c.U.Name, "master": c.U.Master, "role": c.U.Role, "perms": perms, "totp": c.U.TOTP != "",
+		"theme": c.U.Theme, "layout": c.U.Layout, "node": a.node.NodeID, "nodeName": a.node.Name, "site": a.node.SiteName, "siteId": a.node.SiteID,
+		"device": c.Dev, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage})
+}
+
+// selfUpdate re-signs the caller's own user record.
+func (a *App) selfUpdate(c *Ctx, f func(u *UserRec)) error {
+	if c.Sess == nil || c.Sess.Priv == nil {
+		return errors.New("sign in again on this device to change your account")
+	}
+	u := a.userRec(c.Name)
+	if u == nil {
+		return errors.New("user not found")
+	}
+	f(u)
+	return a.recPut("user", c.Name, u, false, c.Name, c.Sess.Priv)
+}
+
+func (a *App) hMyPassword(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Old, New string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.New) < 10 {
+		fail(w, 400, "the new password needs at least 10 characters")
+		return
+	}
+	if !c.U.checkPw(in.Old) {
+		fail(w, 403, "the current password is wrong")
+		return
+	}
+	a.mu.Lock()
+	err := a.selfUpdate(c, func(u *UserRec) { setPassword(u, in.New, c.Sess.Priv) })
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	a.auditLog(c, "password.change", "", true)
+	okJSON(w)
+}
+
+func (a *App) hMyTOTP(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Action, Secret, Code string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	switch in.Action {
+	case "begin":
+		k := make([]byte, 20)
+		rand.Read(k)
+		sec := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(k)
+		uri := "otpauth://totp/" + url.PathEscape("Action Tunnel:"+c.U.Name) + "?secret=" + sec + "&issuer=Action%20Tunnel"
+		png, _ := qrcode.Encode(uri, qrcode.Medium, 280)
+		writeJSON(w, 200, map[string]any{"secret": sec, "uri": uri, "qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)})
+	case "confirm":
+		if !totpOK(in.Secret, in.Code) {
+			fail(w, 400, "the code does not match")
+			return
+		}
+		a.mu.Lock()
+		err := a.selfUpdate(c, func(u *UserRec) { u.TOTP = in.Secret })
+		a.mu.Unlock()
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		a.auditLog(c, "totp.enable", "", true)
+		okJSON(w)
+	case "disable":
+		if c.U.TOTP != "" && !totpOK(c.U.TOTP, in.Code) {
+			fail(w, 400, "the code does not match")
+			return
+		}
+		a.mu.Lock()
+		err := a.selfUpdate(c, func(u *UserRec) { u.TOTP = "" })
+		a.mu.Unlock()
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		a.auditLog(c, "totp.disable", "", true)
+		okJSON(w)
+	default:
+		fail(w, 400, "unknown action")
+	}
+}
+
+func (a *App) hMyPrefs(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Theme  json.RawMessage
+		Layout json.RawMessage
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Layout) >= 65536 || len(in.Theme) >= 4096 {
+		fail(w, 413, "the layout is too large to save; remove some tiles or line items")
+		return
+	}
+	a.mu.Lock()
+	err := a.selfUpdate(c, func(u *UserRec) {
+		if len(in.Theme) > 0 {
+			u.Theme = in.Theme
+		}
+		if len(in.Layout) > 0 {
+			u.Layout = in.Layout
+		}
+	})
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}
+
+// ---------- users ----------
+
+func publicUser(u *UserRec) map[string]any {
+	return map[string]any{"name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.Perms, "folders": u.Folders,
+		"storage": u.Storage, "totp": u.TOTP != "", "created": u.Created, "requested": u.Requested, "note": u.Note}
+}
+
+func (a *App) hUsers(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !c.U.can("users.manage", a.node.NodeID) && !c.U.can("users.approve", a.node.NodeID) {
+		fail(w, 403, "no permission")
+		return
+	}
+	out := []map[string]any{}
+	for _, rr := range a.recList("user") {
+		if u := decode[UserRec](rr); u != nil {
+			out = append(out, publicUser(u))
+		}
+	}
+	writeJSON(w, 200, map[string]any{"users": out, "permDefs": permDefs, "roles": a.settings().Roles})
+}
+
+func (a *App) signer(c *Ctx) (ed25519.PrivateKey, error) {
+	if c.Sess == nil || c.Sess.Priv == nil {
+		return nil, errors.New("sign in again on this device to change users")
+	}
+	return c.Sess.Priv, nil
+}
+
+func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Name     string
+		Password string
+		Role     string
+		Status   string
+		Perms    map[string][]string
+		Folders  []string
+		Storage  map[string]string
+		New      bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.signer(c)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	id := trimLower(in.Name)
+	u := a.userRec(id)
+	if in.New {
+		if u != nil || len(id) < 2 || strings.ContainsAny(id, "/:* ") || len(in.Password) < 10 {
+			fail(w, 400, "choose a new user name and a password of at least 10 characters")
+			return
+		}
+		u = &UserRec{Name: strings.TrimSpace(in.Name), Status: "active", Created: time.Now().Unix()}
+		setPassword(u, in.Password, nil)
+	} else if u == nil {
+		fail(w, 404, "user not found")
+		return
+	} else if in.Password != "" {
+		if len(in.Password) < 10 {
+			fail(w, 400, "password too short")
+			return
+		}
+		if id == c.Name {
+			setPassword(u, in.Password, c.Sess.Priv) // keep the own key (the master's is the site root)
+		} else {
+			setPassword(u, in.Password, nil) // new key pair; the user's old key no longer opens
+		}
+	}
+	if u.Master && !c.U.Master {
+		fail(w, 403, "only the master can change the master account")
+		return
+	}
+	if !u.Master {
+		if in.Role != "" {
+			u.Role = in.Role
+		}
+		if in.Perms != nil {
+			valid := map[string]bool{}
+			for _, p := range permDefs {
+				valid[p.Key] = true
+			}
+			u.Perms = map[string][]string{}
+			for k, v := range in.Perms {
+				if valid[k] && len(v) > 0 {
+					u.Perms[k] = v
+				}
+			}
+		} else if in.Role != "" {
+			u.Perms = permsForRole(a.settings().Roles, in.Role)
+		}
+		if in.Folders != nil {
+			u.Folders = in.Folders
+		}
+		if in.Storage != nil {
+			u.Storage = in.Storage
+		}
+		if in.Status == "active" || in.Status == "disabled" {
+			u.Status = in.Status
+		}
+	}
+	if err := a.recPut("user", id, u, false, c.Name, key); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	go a.auditLog(c, "user.save", id, true)
+	okJSON(w)
+}
+
+func (a *App) hUserApprove(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Name    string
+		Role    string
+		Perms   map[string][]string
+		Folders []string
+		Storage map[string]string
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.signer(c)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	id := trimLower(in.Name)
+	u := a.userRec(id)
+	if u == nil || u.Status != "pending" {
+		fail(w, 404, "no pending request for that user")
+		return
+	}
+	if in.Role == "" {
+		in.Role = "viewer"
+	}
+	if in.Role == "admin" && !c.U.Master {
+		fail(w, 403, "only the master can grant the admin role")
+		return
+	}
+	u.Status, u.Role = "active", in.Role
+	u.Perms = map[string][]string{}
+	if in.Perms == nil {
+		in.Perms = permsForRole(a.settings().Roles, in.Role)
+	}
+	valid := map[string]bool{}
+	for _, p := range permDefs {
+		valid[p.Key] = true
+	}
+	for k, v := range in.Perms {
+		if !valid[k] || len(v) == 0 {
+			continue
+		}
+		if !c.U.Master && (strings.HasPrefix(k, "users.") || strings.HasPrefix(k, "devices.")) {
+			fail(w, 403, "only the master can grant user or device management")
+			return
+		}
+		u.Perms[k] = v
+	}
+	u.Folders = in.Folders
+	if u.Folders == nil {
+		u.Folders = []string{"*"}
+	}
+	u.Storage = in.Storage
+	if u.Storage == nil {
+		u.Storage = map[string]string{} // storage access is granted explicitly
+	}
+	if err := a.recPut("user", id, u, false, c.Name, key); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	go a.auditLog(c, "user.approve", id+" as "+in.Role, true)
+	okJSON(w)
+}
+
+func (a *App) hUserDecline(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Name string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.signer(c)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	id := trimLower(in.Name)
+	u := a.userRec(id)
+	if u == nil || u.Status != "pending" {
+		fail(w, 404, "no pending request")
+		return
+	}
+	a.recPut("user", id, u, true, c.Name, key)
+	go a.auditLog(c, "user.decline", id, true)
+	okJSON(w)
+}
+
+func (a *App) hUserDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := trimLower(r.URL.Query().Get("name"))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, err := a.signer(c)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	u := a.userRec(id)
+	if u == nil {
+		fail(w, 404, "user not found")
+		return
+	}
+	if u.Master {
+		fail(w, 403, "the master account cannot be deleted")
+		return
+	}
+	a.recPut("user", id, u, true, c.Name, key)
+	for k, s := range a.sessions {
+		if s.User == id {
+			delete(a.sessions, k)
+		}
+	}
+	go a.auditLog(c, "user.delete", id, true)
+	okJSON(w)
+}
+
+// ---------- devices ----------
+
+func (a *App) hDeviceRevoke(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID, Session string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if in.Session != "" {
+		for k, s := range a.sessions {
+			if strings.HasPrefix(k, in.Session) && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+				delete(a.sessions, k)
+			}
+		}
+		okJSON(w)
+		return
+	}
+	d := decode[DeviceRec](a.recGet("device", in.ID))
+	if d == nil {
+		fail(w, 404, "device not found")
+		return
+	}
+	if d.Owner != c.Name && !c.U.can("devices.pair", a.node.NodeID) {
+		fail(w, 403, "no permission")
+		return
+	}
+	d.Revoked = true
+	if err := a.sput(c, "device", in.ID, d, false); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	for k, s := range a.sessions {
+		if s.Device == in.ID {
+			delete(a.sessions, k)
+		}
+	}
+	go a.auditLog(c, "device.revoke", d.Name, true)
+	okJSON(w)
+}
+
+// ---------- proxy to another node ----------
+
+func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string, error) {
+	a.mu.Lock()
+	n := decode[NodeRec](a.recGet("node", id))
+	addr := a.addrs[id]
+	a.mu.Unlock()
+	if n == nil {
+		return nil, "", errors.New("unknown node")
+	}
+	fp, next := n.CertFP, n.NextFP
+	tc := &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+		if len(raw) == 0 {
+			return errors.New("no certificate")
+		}
+		h := sha256.Sum256(raw[0])
+		if got := hex.EncodeToString(h[:]); fp != "" && got != fp && (next == "" || got != next) {
+			return errors.New("certificate does not match the site record")
+		}
+		return nil
+	}}
+	cl := &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext}}
+	if addr == "" {
+		addr = a.findAddr(id, n, cl)
+		if addr == "" {
+			return nil, "", fmt.Errorf("%s is not reachable (asleep or offline?)", n.Name)
+		}
+	}
+	return cl, addr, nil
+}
+
+// findAddr tries every known address of a node: LAN, then public.
+func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
+	cands := []string{}
+	for _, x := range n.Nets {
+		cands = append(cands, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
+	}
+	if n.DDNS != "" {
+		cands = append(cands, net.JoinHostPort(n.DDNS, strconv.Itoa(n.Port)))
+	}
+	if n.PublicIP != "" {
+		cands = append(cands, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.Port)))
+	}
+	short := &http.Client{Timeout: 3 * time.Second, Transport: cl.Transport}
+	for _, c := range cands {
+		resp, err := short.Get("https://" + c + "/api/status")
+		if err == nil {
+			var st struct{ Node string }
+			json.NewDecoder(resp.Body).Decode(&st)
+			resp.Body.Close()
+			if st.Node == id {
+				a.mu.Lock()
+				a.addrs[id] = c
+				a.mu.Unlock()
+				return c
+			}
+		}
+	}
+	return ""
+}
+
+func (a *App) signPeer(req *http.Request) {
+	a.mu.Lock()
+	k := a.node.SiteKey
+	a.mu.Unlock()
+	a.signPeerWith(req, k)
+}
+
+// signPeerWith: site key MAC plus this device's own signature over the same fields.
+func (a *App) signPeerWith(req *http.Request, key []byte) {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	a.mu.Lock()
+	id := a.node.NodeID
+	a.mu.Unlock()
+	mac := macWith(key, id, ts, req.Method, req.URL.Path)
+	req.Header.Set("X-AT-From", id)
+	req.Header.Set("X-AT-TS", ts)
+	req.Header.Set("X-AT-MAC", mac)
+	req.Header.Set("X-AT-Sig", a.nodeSign(peerDigest(id, ts, req.Method, req.URL.Path, mac)))
+}
+
+// peerDo sends a request to another node; assert is optional (user authority).
+func (a *App) peerDo(id, method, path string, body io.Reader, assert string, timeout time.Duration) (*http.Response, error) {
+	cl, addr, err := a.peerClient(id, timeout)
+	if err != nil {
+		if !strings.Contains(err.Error(), "unknown node") {
+			a.markReach(id, false)
+		}
+		return nil, err
+	}
+	req, err := http.NewRequest(method, "https://"+addr+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	a.signPeer(req)
+	if assert != "" {
+		req.Header.Set("X-AT-Assert", assert)
+	}
+	resp, err := cl.Do(req)
+	if err != nil {
+		a.markReach(id, false)
+		return nil, err
+	}
+	a.markReach(id, true)
+	a.noteKeyGen(id, resp)
+	return resp, nil
+}
+
+func (a *App) userAssert(c *Ctx, target, method, path string) (string, error) {
+	if c.Sess == nil || c.Sess.Priv == nil {
+		return "", errors.New("this session cannot act on other devices; sign in again")
+	}
+	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev}), nil
+}
+
+func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target string) {
+	as, err := a.userAssert(c, target, r.Method, r.URL.Path)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	timeout := 60 * time.Second
+	if strings.HasPrefix(r.URL.Path, "/api/fs/") {
+		timeout = 0
+	}
+	cl, addr, err := a.peerClient(target, timeout)
+	if err != nil {
+		a.markReach(target, false)
+		fail(w, 502, err.Error()+a.notAnsweringHint(target))
+		return
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), r.Method, "https://"+addr+r.URL.RequestURI(), r.Body)
+	for _, h := range []string{"Content-Type", "Range", "If-Range", "Content-Length"} {
+		if v := r.Header.Get(h); v != "" {
+			req.Header.Set(h, v)
+		}
+	}
+	req.ContentLength = r.ContentLength
+	req.Header.Del("X-AT-Node")
+	q := req.URL.Query()
+	q.Del("node")
+	req.URL.RawQuery = q.Encode()
+	a.signPeer(req)
+	req.Header.Set("X-AT-Assert", as)
+	req.Header.Set("X-AT-Client", c.IP)
+	resp, err := cl.Do(req)
+	if err != nil {
+		if r.Context().Err() == nil {
+			a.markReach(target, false)
+		}
+		fail(w, 502, "the device did not answer: "+err.Error()+a.notAnsweringHint(target))
+		return
+	}
+	a.markReach(target, true)
+	defer resp.Body.Close()
+	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "Last-Modified", "Cache-Control"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	w.Header().Set("X-AT-Via", a.node.Name)
+	w.WriteHeader(resp.StatusCode)
+	buf := make([]byte, 256<<10)
+	fl, _ := w.(http.Flusher)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if fl != nil && strings.Contains(resp.Header.Get("Content-Type"), "event-stream") {
+				fl.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func insecureClient(t time.Duration) *http.Client {
+	return &http.Client{Timeout: t, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil}}
+}

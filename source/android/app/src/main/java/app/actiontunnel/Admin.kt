@@ -1,0 +1,269 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package app.actiontunnel
+
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+
+// ---------- Connectors (drawn generically from what the connector declares) ----------
+
+@Composable
+fun ConnectorsScreen() {
+    var list by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var cur by remember { mutableStateOf("") }
+    var view by remember { mutableStateOf(JSONObject()) }
+    var action by remember { mutableStateOf<Pair<JSONObject, String?>?>(null) }
+    Every(30000) { list = AppState.api("GET", "/api/connectors").a("connectors").objs(); if (cur.isEmpty()) cur = list.firstOrNull()?.s("id") ?: "" }
+    val c = list.find { it.s("id") == cur }
+    Every(5000, cur) { if (c != null) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (list.size > 1) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+        if (c == null) { item { Empty("No connectors yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
+        item {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(c.s("name"), style = MaterialTheme.typography.titleMedium); Text("Hosted by ${c.s("hostName")}", color = muted(), fontSize = 12.sp) }
+                    Pill(cap(view.s("status", "…")), if (view.s("status") == "connected") good() else crit())
+                }
+                if (view.s("error").isNotEmpty()) Text(view.s("error"), color = crit(), fontSize = 13.sp)
+                view.a("tiles").objs().chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { Tile(it.s("label"), it.s("value"), Modifier.weight(1f)) } } }
+                if (AppState.can("connectors.control", c.s("host"))) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    view.a("actions").objs().forEach { a -> OutlinedButton({ action = a to null }) { Text(a.s("label")) } }
+                }
+            }
+        }
+        val cols = view.a("columns").objs()
+        items(view.a("items").objs(), key = { it.s("id") }) { it2 ->
+            val cells = it2.o("cells")
+            Card(Modifier.clickable { if (AppState.can("connectors.control", c.s("host"))) action = jobj("id" to "_item", "label" to cells.s("name")) to it2.s("id") }, padding = 12) {
+                Text(cells.s(cols.firstOrNull()?.s("key") ?: "name"), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                cols.firstOrNull { it.s("bar").isNotEmpty() }?.let { Bar(cells.d(it.s("bar")), 2.0) }
+                Text(cols.drop(1).joinToString(" · ") { cells.s(it.s("key")) }.replace(Regex("( · )+"), " · "), color = muted(), fontSize = 12.sp)
+            }
+        }
+    }
+    action?.let { (a, item) ->
+        if (a.s("id") == "_item") {
+            val acts = view.a("items").objs().find { it.s("id") == item }?.a("actions")?.strs() ?: emptyList()
+            val defs = view.a("itemActions").objs()
+            FormDialog(a.s("label"), listOf(Field("act", "Action", "select", acts.firstOrNull() ?: "", acts.map { k -> k to (defs.find { it.s("id") == k }?.s("label") ?: k) }),
+                Field("category", "Category (Set category)", "text", ""), Field("down", "Download limit KB/s (Speed limit)", "number", "0"), Field("up", "Upload limit KB/s (Speed limit)", "number", "0")),
+                "Apply", onDismiss = { action = null }) { v ->
+                val act = v["act"] ?: return@FormDialog
+                if (act.startsWith("delete") && !AppState.confirmBiometric("Remove ${a.s("label")}")) return@FormDialog
+                AppState.api("POST", "/api/connector/action", jobj("id" to cur, "action" to act, "items" to AppState.jsonArr(listOf(item ?: "")),
+                    "args" to jobj("category" to v["category"], "down" to v["down"], "up" to v["up"])), c?.s("host")); AppState.toast("Done")
+            }
+        } else {
+            val fields = a.a("fields").objs().filter { it.s("type") != "file" }.map { f ->
+                Field(f.s("key"), f.s("label"), if (f.s("type") == "select") "select" else if (f.s("type") == "number") "number" else "text", "",
+                    if (f.s("type") == "select") listOf("" to "(none)") + f.a("options").strs().map { it to it } else emptyList())
+            }
+            FormDialog(a.s("label"), fields, a.s("label"), onDismiss = { action = null }) { v ->
+                AppState.api("POST", "/api/connector/action", jobj("id" to cur, "action" to a.s("id"), "args" to JSONObject(v)), c?.s("host")); AppState.toast("Done")
+            }
+        }
+    }
+}
+
+// ---------- Admin ----------
+
+@Composable
+fun AdminScreen() {
+    var tab by remember { mutableStateOf("users") }
+    var users by remember { mutableStateOf(JSONObject()) }
+    var sched by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var alerts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var audit by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var approve by remember { mutableStateOf<JSONObject?>(null) }
+    Every(20000, tab) {
+        when (tab) {
+            "users" -> users = AppState.api("GET", "/api/users")
+            "schedules" -> sched = AppState.api("GET", "/api/schedules").a("schedules").objs()
+            "alerts" -> alerts = AppState.api("GET", "/api/alerts").a("alerts").objs()
+            "audit" -> audit = AppState.api("GET", "/api/audit").a("entries").objs()
+        }
+    }
+    val tabs = listOf("users" to "Users", "devices" to "Devices", "schedules" to "Schedules", "alerts" to "Alerts", "audit" to "Audit log")
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Tabs(tabs, tab) { tab = it } }
+        when (tab) {
+            "users" -> {
+                val l = users.a("users").objs()
+                l.filter { it.s("status") == "pending" }.forEach { u ->
+                    item { Banner("${u.s("name")} asked for an account ${ago(u.l("created"))}${if (u.s("note").isNotEmpty()) ": “${u.s("note")}”" else ""}", MaterialTheme.colorScheme.primary) {
+                        if (AppState.canAny("users.approve")) TextButton({ approve = u }) { Text("Review") } } }
+                }
+                items(l.filter { it.s("status") != "pending" }) { u ->
+                    Card(padding = 12) {
+                        KV(u.s("name"), if (u.b("master")) "Master" else cap(u.s("role", "custom")))
+                        Text("${if (u.b("totp")) "Two-factor on" else "Two-factor off"} · ${if (u.s("status") == "active") "Active" else "Disabled"}", color = muted(), fontSize = 12.sp)
+                    }
+                }
+                item { Text("Edit permissions one by one in the Windows app or web interface.", color = muted(), fontSize = 12.sp) }
+            }
+            "devices" -> {
+                items(AppState.nodes()) { n -> Card(padding = 10) { Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(n.s("name"), fontWeight = FontWeight.SemiBold); Text("${n.s("os")} · ${n.s("version")}${if (n.b("relay")) " · relay holder" else ""}", color = muted(), fontSize = 12.sp) }
+                    Dot(n.b("online")) } } }
+                items(AppState.site.a("devices").objs()) { d ->
+                    Card(padding = 12) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(d.s("name"), fontWeight = FontWeight.SemiBold); Text("Phone · paired by ${d.s("owner")} ${ago(d.l("created"))}${if (d.s("id") == AppState.me.s("device")) " · this phone" else ""}", color = muted(), fontSize = 12.sp) }
+                            if (AppState.canAny("devices.pair") && d.s("id") != AppState.me.s("device")) TextButton({ AppState.scope.launchSafe { if (AppState.confirmBiometric("Revoke ${d.s("name")}")) { AppState.api("POST", "/api/devices/revoke", jobj("id" to d.s("id"))); AppState.refresh() } } }) { Text("Revoke", color = crit()) }
+                        }
+                    }
+                }
+            }
+            "schedules" -> items(sched) { s ->
+                val x = s.o("sched")
+                Card(padding = 12) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(x.s("name"), fontWeight = FontWeight.SemiBold); Text("Next ${if (s.l("next") > 0) whenStr(s.l("next")) else "–"} · on ${AppState.nodeName(x.s("exec"))}", color = muted(), fontSize = 12.sp) }
+                        if (AppState.canAny("sched.edit")) TextButton({ AppState.scope.launchSafe { AppState.api("POST", "/api/schedules/run", jobj("id" to s.s("id"))); AppState.toast("Started") } }) { Text("Run now") }
+                    }
+                }
+            }
+            "alerts" -> items(alerts) { a -> val r = a.o("rule"); Card(padding = 12) { KV(r.s("name"), if (r.b("enabled")) "On" else "Off"); Text("${r.s("type")} ${if (r.d("threshold") != 0.0) r.d("threshold").toString() else ""} · notify ${r.a("users").strs().joinToString()}", color = muted(), fontSize = 12.sp) } }
+            "audit" -> items(audit.take(200)) { e -> Card(padding = 10) { Text("${e.s("user")} · ${e.s("action")}", fontWeight = FontWeight.SemiBold, color = if (e.b("ok")) androidx.compose.ui.graphics.Color.Unspecified else crit()); Text("${e.s("detail")} · ${e.s("node")} · ${whenStr(e.l("t"))}", color = muted(), fontSize = 12.sp) } }
+        }
+    }
+    approve?.let { u ->
+        FormDialog("Approve ${u.s("name")}", listOf(Field("role", "Role", "select", "viewer", listOf("viewer" to "Viewer (metrics and file browsing)", "operator" to "Operator (adds power, transfers, processes)") +
+            if (AppState.me.b("master")) listOf("admin" to "Admin (everything except the master)") else emptyList())), "Approve",
+            "Fine-grained permissions per device can be set later from the Windows app or the web interface.", onDismiss = { approve = null }) { v ->
+            AppState.api("POST", "/api/users/approve", jobj("name" to u.s("name"), "role" to v["role"])); AppState.toast("${u.s("name")} approved")
+            users = AppState.api("GET", "/api/users")
+        }
+    }
+}
+
+// ---------- Settings ----------
+
+@Composable
+fun SettingsScreen() {
+    val ctx = LocalContext.current
+    var pw by remember { mutableStateOf(false) }
+    // collapsed each time Settings opens: only the chosen theme and an arrow
+    var themeOpen by remember { mutableStateOf(false) }
+    var tileNode by remember { mutableStateOf(Store.str("tile.node")) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Card(padding = 12) {
+                val cur = palette(Theme.pal, Theme.dark)
+                if (!themeOpen) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(androidx.compose.material.icons.Icons.Outlined.Palette, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text("Theme", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp).weight(1f))
+                        Swatch(Theme.pal, cur, true) { themeOpen = true }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (k, l) -> FilterChip(Theme.mode == k, { Theme.mode = k; Theme.save() }, { Text(l, fontSize = 12.sp) }) }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PALETTES.forEach { p -> val name = p[0] as String; Swatch(name, palette(name, Theme.dark), Theme.pal == name) { Theme.pal = name; Theme.dynamic = false; Theme.save() } }
+                    }
+                    Toggle("Wallpaper colours (Material You)", Theme.dynamic) { Theme.dynamic = it; Theme.save(false) }
+                    Toggle("Same theme on all my devices", Theme.sync) { Theme.sync = it; Theme.save() }
+                }
+                Box(Modifier.fillMaxWidth().clickable { themeOpen = !themeOpen }, contentAlignment = Alignment.Center) {
+                    Icon(if (themeOpen) androidx.compose.material.icons.Icons.Outlined.ExpandLess else androidx.compose.material.icons.Icons.Outlined.ExpandMore,
+                        if (themeOpen) "Collapse" else "Expand", tint = muted())
+                }
+            }
+        }
+        item { UnitsCard() }
+        item { UpdateCard() }
+        item { ProfileCard() }
+        item {
+            Card(padding = 12) {
+                Toggle("Push alerts while the app is closed", Store.bool("push", false)) {
+                    Store.putBool("push", it); if (it) PushService.start(ctx) else ctx.stopService(Intent(ctx, PushService::class.java))
+                }
+                Toggle("Confirm risky actions with fingerprint or screen lock", Store.bool("biometric", true)) { Store.putBool("biometric", it) }
+                SelectField("Quick Settings wake tile", tileNode, (AppState.nodes().map { it.s("id") to it.s("name") } + AppState.site.a("wakeDevices").objs().map { it.s("id") to it.s("name") })) {
+                    tileNode = it; Store.putStr("tile.node", it); Store.putStr("tile.name", AppState.nodeName(it))
+                }
+            }
+        }
+        item {
+            Card(padding = 12) {
+                KV("Site", Store.site()?.name ?: ""); KV("Connection", AppState.path.ifEmpty { "not connected" }); KV("Entry point", AppState.nodeName(AppState.conn?.nodeId ?: ""))
+                KV("This phone", phoneName()); KV("App version", BuildConfigVersion)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton({ pw = true }) { Text("Change password", fontSize = 13.sp) }
+                    TextButton({ AppState.scope.launchSafe { AppState.logout() } }) { Text("Sign out", fontSize = 13.sp) }
+                    TextButton({ Store.site()?.let { Store.remove(it.id) }; AppState.screen = Screen.Sites }) { Text("Forget site", color = crit(), fontSize = 13.sp) }
+                }
+            }
+        }
+    }
+    if (pw) FormDialog("Change password", listOf(Field("old", "Current password", "password"), Field("new", "New password (10 or more characters)", "password")), "Change", onDismiss = { pw = false }) { v ->
+        AppState.api("POST", "/api/me/password", jobj("old" to v["old"], "new" to v["new"])); AppState.toast("Password changed")
+    }
+}
+
+@Composable
+fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.bg)
+        .border(if (selected) 2.dp else 1.dp, if (selected) pal.accent else pal.line, RoundedCornerShape(10.dp))
+        .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(pal.accent))
+        Text(name, color = pal.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+const val BuildConfigVersion = "0.4.0"
+
+@Composable
+fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onChange(!value) }) {
+        Text(text, Modifier.weight(1f), fontSize = 14.sp)
+        Switch(value, onChange)
+    }
+}

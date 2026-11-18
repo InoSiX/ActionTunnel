@@ -1,0 +1,271 @@
+package main
+
+// Synology DSM integration: the package's own window inside DSM (a CGI that relays to
+// the local agent) and the install wizard's answers.
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const dsmBase = "/webman/3rdparty/ActionTunnel/index.cgi"
+
+// dsmKey: a random secret the DSM window relay reads from the data folder, to tell the
+// agent that a DSM administrator is the one asking (no setup code needed then).
+func (a *App) writeDSMKey() {
+	b := make([]byte, 24)
+	rand.Read(b)
+	a.dsmKey = hex.EncodeToString(b)
+	os.WriteFile(filepath.Join(a.dir, "dsm.key"), []byte(a.dsmKey), 0o600)
+	os.WriteFile(filepath.Join(a.dir, "port.txt"), []byte(strconv.Itoa(a.node.Port)), 0o644) // the DSM relay may run as another user
+}
+
+func (a *App) dsmAdmin(r *http.Request) bool {
+	f := r.Header.Get("X-AT-Forwarded")
+	if a.dsmKey != "" && strings.HasPrefix(f, "dsm-admin:") &&
+		subtle.ConstantTimeCompare([]byte(f[len("dsm-admin:"):]), []byte(a.dsmKey)) == 1 {
+		return true
+	}
+	// The relay forwards the DSM sign-in (cookie and SynoToken); ask DSM ourselves.
+	if strings.HasPrefix(f, "dsm") {
+		return dsmCheckAdmin(r.Header.Get("Cookie"), r.Header.Get("X-Syno-Token"), r.Header.Get("X-AT-DSM-Remote"))
+	}
+	return false
+}
+
+var dsmAuthCGI = "/usr/syno/synoman/webman/modules/authenticate.cgi"
+var dsmCache = struct {
+	sync.Mutex
+	m map[string]time.Time
+}{m: map[string]time.Time{}}
+
+// dsmCheckAdmin: DSM 7 tells who is signed in only with the session cookie AND its
+// SynoToken. The answer is cached for a minute per token.
+func dsmCheckAdmin(cookie, token, remote string) bool {
+	if cookie == "" || token == "" || len(token) > 200 || len(cookie) > 8192 {
+		return false
+	}
+	key := token + "|" + remote
+	dsmCache.Lock()
+	t, ok := dsmCache.m[key]
+	dsmCache.Unlock()
+	if ok && time.Since(t) < time.Minute {
+		return true
+	}
+	if p := os.Getenv("AT_TEST_DSM_AUTH"); p != "" { // tests only
+		dsmAuthCGI = p
+	}
+	if _, err := os.Stat(dsmAuthCGI); err != nil {
+		return false
+	}
+	cmd := exec.Command(dsmAuthCGI)
+	cmd.Env = []string{"REQUEST_METHOD=GET", "HTTP_COOKIE=" + cookie, "HTTP_X_SYNO_TOKEN=" + token,
+		"QUERY_STRING=SynoToken=" + url.QueryEscape(token), "REMOTE_ADDR=" + remote, "SERVER_PROTOCOL=HTTP/1.1", "PATH=/usr/bin:/bin:/usr/syno/bin"}
+	b, err := cmd.Output()
+	if err != nil {
+		logf("DSM sign-in check failed: %v", err)
+		return false
+	}
+	user := strings.TrimSpace(string(b))
+	if i := strings.LastIndexByte(user, '\n'); i >= 0 { // some versions print headers first
+		user = strings.TrimSpace(user[i+1:])
+	}
+	if !dsmUserIsAdmin(user) {
+		logf("DSM window: %q is not a DSM administrator (or DSM did not confirm the sign-in)", user)
+		return false
+	}
+	dsmCache.Lock()
+	dsmCache.m[key] = time.Now()
+	dsmCache.Unlock()
+	return true
+}
+
+func dsmUserIsAdmin(user string) bool {
+	if user == "" || strings.ContainsAny(user, " \n/\\:") || len(user) > 64 {
+		return false
+	}
+	g, err := exec.Command("id", "-Gn", user).Output()
+	if err == nil {
+		for _, x := range strings.Fields(string(g)) {
+			if x == "administrators" {
+				return true
+			}
+		}
+	}
+	// fallback: the administrators line of /etc/group
+	b, _ := os.ReadFile("/etc/group")
+	for _, l := range strings.Split(string(b), "\n") {
+		if p := strings.Split(l, ":"); len(p) == 4 && p[0] == "administrators" {
+			for _, m := range strings.Split(p[3], ",") {
+				if m == user {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// runCGI relays one request from the DSM window to the agent on this NAS.
+// Paths travel in the query (?p=/api/...) so it works whatever DSM does with PATH_INFO.
+func runCGI(dataDir string) {
+	out := bufio.NewWriter(os.Stdout)
+	defer out.Flush()
+	bad := func(code int, msg string) {
+		fmt.Fprintf(out, "Status: %d\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\n", code, msg)
+	}
+	port := 47110
+	if b, err := os.ReadFile(filepath.Join(dataDir, "port.txt")); err == nil {
+		if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && p > 0 {
+			port = p
+		}
+	}
+	q, _ := url.ParseQuery(os.Getenv("QUERY_STRING"))
+	p := q.Get("p")
+	q.Del("p")
+	if p == "" {
+		p = "/"
+	}
+	if !strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+		bad(400, "bad path")
+		return
+	}
+	target := "https://127.0.0.1:" + strconv.Itoa(port) + p
+	if len(q) > 0 {
+		target += "?" + q.Encode()
+	}
+	method := os.Getenv("REQUEST_METHOD")
+	var body io.Reader
+	if n, _ := strconv.ParseInt(os.Getenv("CONTENT_LENGTH"), 10, 64); n > 0 {
+		body = io.LimitReader(os.Stdin, n)
+	} else if method == "POST" || method == "PUT" {
+		body = os.Stdin
+	}
+	req, err := http.NewRequest(method, target, body)
+	if err != nil {
+		bad(400, err.Error())
+		return
+	}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "HTTP_") && k != "HTTP_HOST" && !strings.HasPrefix(k, "HTTP_X_AT_") {
+			req.Header.Set(strings.ReplaceAll(k[5:], "_", "-"), v)
+		}
+	}
+	if ct := os.Getenv("CONTENT_TYPE"); ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	req.Header.Set("X-AT-Forwarded", "dsm")
+	req.Header.Set("X-AT-DSM-Remote", os.Getenv("REMOTE_ADDR"))
+	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // loopback to our own agent
+	resp, err := (&http.Client{Transport: tr, Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		bad(502, "The Action Tunnel agent on this NAS is not answering. Start the package in Package Center.")
+		return
+	}
+	defer resp.Body.Close()
+	secure := strings.EqualFold(os.Getenv("HTTPS"), "on")
+	h := resp.Header
+	h.Del("Strict-Transport-Security") // never set HSTS for the DSM address
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Security-Policy", strings.ReplaceAll(h.Get("Content-Security-Policy"), "frame-ancestors 'none'", "frame-ancestors 'self'"))
+	if cs := h.Values("Set-Cookie"); len(cs) > 0 {
+		h.Del("Set-Cookie")
+		for _, c := range cs {
+			if !secure {
+				c = strings.ReplaceAll(c, "; Secure", "")
+			}
+			h.Add("Set-Cookie", c)
+		}
+	}
+	isHTML := strings.HasPrefix(h.Get("Content-Type"), "text/html")
+	var page []byte
+	if isHTML {
+		page, _ = io.ReadAll(resp.Body)
+		page = bytes.ReplaceAll(page, []byte(`"/assets/`), []byte(`"`+dsmBase+`?p=/assets/`))
+		page = bytes.Replace(page, []byte("<head>"), []byte(`<head><script>window.AT_BASE="`+dsmBase+`"</script>`), 1)
+		h.Set("Content-Length", strconv.Itoa(len(page)))
+	}
+	fmt.Fprintf(out, "Status: %d\r\n", resp.StatusCode)
+	h.Write(out)
+	out.WriteString("\r\n")
+	if isHTML {
+		out.Write(page)
+		return
+	}
+	buf := make([]byte, 32<<10)
+	for { // flush as it arrives, for event streams and large downloads
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			out.Write(buf[:n])
+			out.Flush()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// writeFirstRunFromEnv turns the DSM install wizard's answers (environment variables)
+// into firstrun.json, read once by the agent when it starts.
+func writeFirstRunFromEnv(dataDir string) error {
+	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+	mode := ""
+	switch {
+	case env("wiz_join") == "true":
+		mode = "join"
+	case env("wiz_create") == "true":
+		mode = "create"
+	default:
+		return nil // set up later in the browser
+	}
+	f := map[string]string{"mode": mode, "site": env("wiz_site"), "name": env("wiz_name"), "user": env("wiz_user"),
+		"password": os.Getenv("wiz_password"), "address": env("wiz_address"), "totp": env("wiz_totp")}
+	if f["name"] == "" {
+		h, _ := os.Hostname()
+		f["name"] = h
+	}
+	b, _ := json.Marshal(f)
+	os.MkdirAll(dataDir, 0o700)
+	return os.WriteFile(filepath.Join(dataDir, "firstrun.json"), b, 0o600)
+}
+
+// firstRunResult waits for the agent's first-run outcome (for the install log).
+func firstRunResult(dataDir string, wait time.Duration) string {
+	t := time.Now().Add(wait)
+	for time.Now().Before(t) {
+		if b, err := os.ReadFile(filepath.Join(dataDir, "firstrun-result.txt")); err == nil {
+			return string(b)
+		}
+		time.Sleep(time.Second)
+	}
+	return ""
+}
+
+func isDSM() bool { _, err := os.Stat("/usr/syno/synoman"); return err == nil }
+
+// dsmNotify shows a DSM desktop notification to administrators (best effort).
+func dsmNotify(text string) {
+	for _, p := range []string{"/usr/syno/bin/synodsmnotify", "/usr/syno/bin/synonotify"} {
+		if _, err := os.Stat(p); err == nil {
+			exec.Command(p, "@administrators", "Action Tunnel", text).Run()
+			return
+		}
+	}
+}

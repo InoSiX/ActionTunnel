@@ -1,0 +1,147 @@
+"use strict";
+// Task Manager, Files, Transfers
+
+// ---------- Task Manager ----------
+const TM={procs:[],svcs:[],start:[],q:"",sort:"cpu",self:0};
+VIEWS.tasks=V=>{
+ const t=S.sub||"processes",n=nodeById(S.node);
+ V.innerHTML=head("Task Manager","Processes, services and startup apps",`<input type="search" placeholder="Filter" aria-label="Filter" data-input="tmq" value="${esc(TM.q)}" style="width:220px">`)+
+  nodeChips(x=>can("procs.view",x.id)||can("services.view",x.id))+tabs([["processes","Processes"],["services","Services"],["startup","Startup apps"]],t)+`<section class="card tight"><div class="scroll" id="tm"><p class="empty">Loading…</p></div></section>`;
+ if(!n||!n.online){$("#tm").innerHTML=`<p class="empty">${esc(n?n.name:"")} is asleep or offline.</p>`;return}
+ if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}every(3000,async()=>{try{const r=await nodeApi("/api/processes");TM.procs=r.procs;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
+ else if(t==="services")loadSvcs();else loadStartup()};
+ACT.tmq=v=>{TM.q=v.toLowerCase();const t=S.sub||"processes";t==="processes"?drawProcs():t==="services"?drawSvcs():drawStartup()};
+ACT.tmsort=a=>{TM.sort=a;drawProcs()};
+function drawProcs(){const q=TM.q,ctl=can("procs.control");
+ const l=TM.procs.filter(p=>!q||p.name.toLowerCase().includes(q)||String(p.pid).includes(q)||(p.user||"").toLowerCase().includes(q));
+ const k=TM.sort;l.sort((a,b)=>k==="name"?a.name.localeCompare(b.name):k==="mem"?b.mem-a.mem:k==="disk"?b.disk-a.disk:b.cpu-a.cpu);
+ $("#tm").innerHTML=`<table><thead><tr><th data-act="tmsort" data-arg="name">Name</th><th>PID</th><th>User</th><th data-act="tmsort" data-arg="cpu" class="r">CPU${k==="cpu"?" ▾":""}</th><th data-act="tmsort" data-arg="mem" class="r">Memory${k==="mem"?" ▾":""}</th><th data-act="tmsort" data-arg="disk" class="r">Disk${k==="disk"?" ▾":""}</th><th></th></tr></thead><tbody>`+
+ l.slice(0,400).map(p=>`<tr><td><b>${esc(p.name)}</b>${p.prio&&p.prio!=="normal"?` <span class="pill xs">${esc(p.prio)}</span>`:""}</td><td class="muted">${p.pid}</td><td class="muted small">${esc(p.user||"")}</td><td class="r num ${p.cpu>50?"warn":""}">${p.cpu.toFixed(1)}%</td><td class="r num">${bytes(p.mem)}</td><td class="r small">${p.disk?rate(p.disk):"0"}</td>
+ <td class="r" style="white-space:nowrap">${p.pid===TM.self?'<span class="muted small">This app</span>':p.protected?'<span class="muted small">Protected</span>':ctl?`<button class="btn sm" data-act="proc" data-arg="restart" data-pid="${p.pid}" data-name="${esc(p.name)}">Restart</button> <button class="btn sm" data-act="proc" data-arg="kill" data-pid="${p.pid}" data-name="${esc(p.name)}">End task</button> <button class="btn sm ghost" data-act="procmore" data-pid="${p.pid}" data-name="${esc(p.name)}">⋯</button>`:""}</td></tr>`).join("")+`</tbody></table><p class="muted small" style="padding:8px 10px">${TM.procs.length} processes${l.length>400?" · showing 400":""}</p>`}
+ACT.proc=async(a,b)=>{const nm=b.dataset.name,pid=+b.dataset.pid;const verb={kill:"End",tree:"End the whole tree of",restart:"Restart"}[a];
+ if(!await confirmDo(`${verb} <b>${esc(nm)}</b> (PID ${pid}) on ${esc(nodeName(S.node))}?`,verb,a!=="restart"))return;
+ await nodeApi("/api/processes/action","POST",{pid,action:a});toast(a==="restart"?"Restarted "+nm:"Ended "+nm)};
+ACT.procmore=async(a,b)=>{const r=await dialog({title:b.dataset.name+" · PID "+b.dataset.pid,fields:[{key:"action",label:"Action",type:"select",options:[["tree","End process tree"],["priority","Change priority"]]},
+ {key:"value",label:"Priority",type:"select",value:"normal",options:[["idle","Low"],["below","Below normal"],["normal","Normal"],["above","Above normal"],["high","High"]]}],ok:"Apply"});
+ if(!r)return;await nodeApi("/api/processes/action","POST",{pid:+b.dataset.pid,action:r.action,value:r.value});toast("Done")};
+async function loadSvcs(){try{const r=await nodeApi("/api/services");TM.svcs=r.services;drawSvcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function pins(){S.prefs.pins=S.prefs.pins||{};return S.prefs.pins[S.node]||[]}
+function drawSvcs(){const q=TM.q,ctl=can("services.control"),pn=pins();
+ const l=TM.svcs.filter(s=>!q||s.display.toLowerCase().includes(q)||s.name.toLowerCase().includes(q));l.sort((a,b)=>(pn.includes(b.name)-pn.includes(a.name)));
+ $("#tm").innerHTML=`<table><thead><tr><th></th><th>Service</th><th>State</th><th>Startup</th><th></th></tr></thead><tbody>`+l.map(s=>`<tr><td><button class="btn sm ghost" data-act="pin" data-arg="${esc(s.name)}" aria-label="Pin" title="Pin">${pn.includes(s.name)?"★":"☆"}</button></td>
+ <td><b>${esc(s.display)}</b><div class="xs muted">${esc(s.name)}</div></td><td><span class="pill ${s.state==="running"?"good":""}">${esc(cap(s.state))}</span></td>
+ <td>${ctl?`<select data-change="svcstart" data-name="${esc(s.name)}" style="min-height:32px;width:auto">${["auto","delayed","manual","disabled"].map(o=>`<option ${o===s.start?"selected":""} value="${o}">${{auto:"Automatic",delayed:"Automatic (delayed)",manual:"Manual",disabled:"Disabled"}[o]}</option>`).join("")}${["boot","system"].includes(s.start)?`<option selected>${s.start}</option>`:""}</select>`:esc(s.start)}</td>
+ <td class="r" style="white-space:nowrap">${ctl?(s.state==="running"?`<button class="btn sm" data-act="svc" data-arg="restart" data-name="${esc(s.name)}">Restart</button> <button class="btn sm" data-act="svc" data-arg="stop" data-name="${esc(s.name)}">Stop</button>`:`<button class="btn sm" data-act="svc" data-arg="start" data-name="${esc(s.name)}">Start</button>`):""}</td></tr>`).join("")+`</tbody></table>`}
+ACT.pin=async a=>{const p=pins();const i=p.indexOf(a);i>=0?p.splice(i,1):p.push(a);S.prefs.pins[S.node]=p;drawSvcs();await savePrefs()};
+ACT.svc=async(a,b)=>{if(a!=="start"&&!await confirmDo(`${cap(a)} the service <b>${esc(b.dataset.name)}</b>?`,cap(a)))return;await nodeApi("/api/services/action","POST",{name:b.dataset.name,action:a});toast("Done");loadSvcs()};
+ACT.svcstart=async(v,t)=>{await nodeApi("/api/services/action","POST",{name:t.dataset.name,action:"startType",start:v});toast("Startup type changed")};
+async function loadStartup(){try{const r=await nodeApi("/api/startup");TM.start=r.items;drawStartup()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function drawStartup(){const q=TM.q,ctl=can("services.control");const l=TM.start.filter(s=>!q||s.name.toLowerCase().includes(q));
+ $("#tm").innerHTML=l.length?`<table><thead><tr><th>Name</th><th>Source</th><th>For</th><th>Enabled</th></tr></thead><tbody>`+l.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="xs muted mono" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.command)}</div></td><td class="small">${esc(s.source)}</td><td class="small muted">${esc(s.scope)}</td>
+ <td>${ctl?`<label class="sw"><input type="checkbox" data-change="startup" data-id="${esc(s.id)}" ${s.enabled?"checked":""}><i></i></label>`:s.enabled?"Yes":"No"}</td></tr>`).join("")+`</tbody></table>`:'<p class="empty">No startup apps on this device.</p>'}
+ACT.startup=async(v,t)=>{await nodeApi("/api/startup/action","POST",{id:t.dataset.id,enable:t.checked});toast(t.checked?"Enabled":"Disabled")};
+
+// ---------- Files ----------
+const F={roots:null,panes:[{loc:"",ents:[],sel:new Set(),cached:false},{loc:"",ents:[],sel:new Set(),cached:false}]};
+function locLabel(loc){if(!loc)return"";const p=loc.split("/");if(p[0]==="n")return [nodeName(p[1])].concat(p.slice(2)).join(" / ");const s=(S.site.storage||[]).find(x=>x.id===p[1]);return [s?s.name:p[1]].concat(p.slice(2)).join(" / ")}
+const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
+VIEWS.files=async V=>{
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+ `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
+ try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
+ for(const i of [0,1]){if(!F.panes[i].loc){const first=i===0?F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length):null;
+  const all=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>all.push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
+  F.panes[i].loc=first?`n/${first.id}/${first.folders[0]}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||"")}
+  loadPane(i)}
+ drawQueue()};
+function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type.toUpperCase()})`]));
+ const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
+async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();
+ if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
+ el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.cached=!!r.cached;P.indexAt=r.indexAt;drawPane(i)}
+ catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");
+ return `<div class="row between"><select data-change="paneRoot" data-pane="${i}" aria-label="Location" style="flex:1;min-width:180px">${rootOptions(P.loc)}</select>
+ <div class="row" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
+ <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button></div></div>
+ <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
+function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
+ el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
+ `<div class="filelist"><table><thead><tr><th style="width:28px"><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name</th><th class="r">Size</th><th class="r">Modified</th></tr></thead><tbody>`+
+ (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}"><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
+ <td><div class="fname">${svg(e.dir?"folder":"file",18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}</div></td>
+ <td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="4" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
+ `<div class="row small" id="pact${i}"></div>`;paneActions(i)}
+function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===NOWHERE)return;
+ const files=P.ents.filter(e=>P.sel.has(e.name)&&!e.dir);
+ el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+(e.size||0),0))}</span>
+ ${files.length&&!P.cached&&canAny("files.download")?`<button class="btn sm" data-act="paneDownload" data-arg="${i}">${svg("down",16)}Download</button>`:""}
+ ${files.length===1&&/\.(png|jpe?g|gif|webp|txt|log|md|json|csv|pdf|mp4|mp3)$/i.test(files[0].name)?`<button class="btn sm" data-act="panePreview" data-arg="${i}">${svg("eye",16)}Preview</button>`:""}
+ ${n===1&&!P.cached?`<button class="btn sm" data-act="paneRename" data-arg="${i}">Rename</button>`:""}${!P.cached?`<button class="btn sm danger" data-act="paneDelete" data-arg="${i}">Delete</button>`:""}`:"";
+ const s0=F.panes[0].sel.size,s1=F.panes[1].sel.size,b=$("#copybtn");if(b){b.disabled=!(s0||s1)||!canAny("files.transfer");b.textContent=s0?"Copy to right →":s1?"← Copy to left":"Copy"}
+ const si=$("#selinfo");if(si)si.textContent=""}
+ACT.paneRoot=(v,t)=>{F.panes[+t.dataset.pane].loc=v;loadPane(+t.dataset.pane)};
+ACT.paneCd=(a,b)=>{F.panes[+b.dataset.pane].loc=a;loadPane(+b.dataset.pane)};
+ACT.paneUp=a=>{const P=F.panes[+a],p=P.loc.split("/"),min=p[0]==="n"?3:2;if(p.length>min){P.loc=p.slice(0,-1).join("/");loadPane(+a)}};
+ACT.paneRefresh=a=>loadPane(+a);
+ACT.paneSel=(v,t)=>{const P=F.panes[+t.dataset.pane];t.checked?P.sel.add(t.dataset.name):P.sel.delete(t.dataset.name);t.closest("tr").classList.toggle("sel",t.checked);
+ const o=F.panes[1-(+t.dataset.pane)];if(t.checked&&o.sel.size){o.sel.clear();drawPane(1-(+t.dataset.pane))}paneActions(+t.dataset.pane)};
+ACT.paneAll=(v,t)=>{const P=F.panes[+t.dataset.pane];P.sel=t.checked?new Set(P.ents.map(e=>e.name)):new Set();drawPane(+t.dataset.pane)};
+ACT.paneMkdir=async a=>{const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;await api("/api/fs/op","POST",{op:"mkdir",loc:F.panes[+a].loc,name:r.name});loadPane(+a)};
+ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const r=await dialog({title:"Rename",fields:[{key:"name",label:"New name",value:nm,required:true}],ok:"Rename"});if(!r||r.name===nm)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:r.name});loadPane(+a)};
+ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel.size} item(s) from ${esc(locLabel(P.loc))}? This cannot be undone.`,"Delete",true))return;
+ for(const nm of P.sel)await api("/api/fs/op","POST",{op:"delete",loc:joinLoc(P.loc,nm)});toast("Deleted");loadPane(+a)};
+ACT.paneDownload=a=>{const P=F.panes[+a];P.ents.filter(e=>P.sel.has(e.name)&&!e.dir).forEach((e,k)=>setTimeout(()=>{const l=document.createElement("a");l.href="/api/fs/read?loc="+encodeURIComponent(joinLoc(P.loc,e.name));l.download=e.name;document.body.appendChild(l);l.click();l.remove()},k*400))};
+ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];open("/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,nm)),"_blank","noopener")};
+ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+locLabel(P.loc),wide:true,fields:[{key:"q",label:"Name contains",required:true}],ok:"Search",
+ onOk:async(v,d)=>{const r=await api("/api/fs/search?loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
+  d.querySelector("#sres")?.remove();d.querySelector(".db").insertAdjacentHTML("beforeend",`<div id="sres" class="filelist"><table><tbody>${r.results.map(x=>`<tr><td>${svg(x.dir?"folder":"file",16)} <a href="#" data-act="paneJump" data-pane="${a}" data-arg="${esc(joinLoc(P.loc,(x.path||"").replace(/^\//,"").split("/").slice(0,-1).join("/")))}">${esc(x.path)}</a></td><td class="r small muted">${x.dir?"":bytes(x.size)}</td></tr>`).join("")||'<tr><td class="empty">No matches</td></tr>'}</tbody></table></div>`);return false}})};
+ACT.paneJump=(a,b)=>{$("#dlg").close();F.panes[+b.dataset.pane].loc=a.replace(/\/$/,"");loadPane(+b.dataset.pane)};
+ACT.paneUpload=a=>{const inp=document.createElement("input");inp.type="file";inp.multiple=true;inp.onchange=()=>uploadFiles(+a,[...inp.files]);inp.click()};
+async function uploadFiles(i,files){const P=F.panes[i];for(const f of files){const loc=joinLoc(P.loc,f.name);let off=0;const chunk=8<<20;
+ while(off<f.size||(off===0&&f.size===0)){const blob=f.slice(off,Math.min(off+chunk,f.size));
+  const r=await fetch("/api/fs/write?loc="+encodeURIComponent(loc)+"&off="+off,{method:"PUT",headers:{"X-AT":"1"},body:blob,credentials:"same-origin"});
+  if(r.status===409){const j=await r.json();off=j.size;continue}if(!r.ok){const j=await r.json().catch(()=>({}));toast("Upload failed: "+(j.error||r.status),6000);return}
+  off+=blob.size;toast(`Uploading ${f.name}: ${Math.round(100*off/Math.max(1,f.size))}%`,2000);if(f.size===0)break}}
+ toast("Upload finished");loadPane(i)}
+function copySpec(){const s=F.panes[0].sel.size?0:1,P=F.panes[s],D=F.panes[1-s];return {src:[...P.sel].map(n=>joinLoc(P.loc,n)),dst:D.loc,srcLabel:locLabel(P.loc),dstLabel:locLabel(D.loc),side:s}}
+const jobFields=(v)=>[{key:"mode",label:"Mode",type:"select",value:v.mode||"copy",options:[["copy","Copy"],["move","Move (delete the original after a verified copy)"],["sync","One-way sync (copy new and changed files)"]]},
+ {key:"conflict",label:"If a file already exists",type:"select",value:v.conflict||"skip",options:[["skip","Skip it"],["overwrite","Overwrite"],["keepboth","Keep both"],["newer","Keep the newer one"]]},
+ {key:"verify",label:"Check every file by hash after copying",type:"check",value:v.verify!==false},{key:"wake",label:"Wake sleeping devices first",type:"check",value:v.wake!==false},
+ {key:"sleepAfter",label:"Put devices I woke back to sleep when done",type:"check",value:!!v.sleepAfter},{key:"bwKb",label:"Bandwidth limit (KB/s, 0 = none)",type:"number",value:v.bwKb||0,adv:true}];
+ACT.copyto=async()=>{const sp=copySpec();if(!sp.src.length)return;const asleep=[F.panes[0].cached,F.panes[1].cached].some(Boolean);
+ await dialog({title:"Copy "+sp.src.length+" item(s)",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b><br>to <b>${esc(sp.dstLabel)}</b></p>${asleep?'<div class="banner warn small">A device here is asleep. It is woken first, then the job checks the paths still exist.</div>':""}<p class="small muted">The devices move the data directly; this browser can be closed while it runs.</p>`,
+ fields:jobFields({sleepAfter:asleep}),ok:asleep?"Wake and transfer":"Start",onOk:async v=>{const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Transfer started on "+(j.nodeName||""));F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}})};
+ACT.savejob=async()=>{const sp=copySpec();if(!sp.src.length){toast("Select files or folders first");return}
+ await dialog({title:"Save as job",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b> to <b>${esc(sp.dstLabel)}</b>. Saved jobs run on demand or from a schedule (Admin › Schedules).</p>`,
+ fields:[{key:"name",label:"Job name",required:true,value:"Copy to "+sp.dstLabel}].concat(jobFields({mode:"sync"})),ok:"Save",onOk:async v=>{await api("/api/savedjobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Saved")}})};
+async function drawQueue(){const el=$("#fqueue");if(el===NOWHERE)return;try{const j=await api("/api/jobs");const l=j.jobs.filter(x=>!x.finished||x.finished>Date.now()/1000-3600).slice(0,8);
+ el.innerHTML=l.length?`<section class="card"><div class="row between"><h3>Queue</h3><span class="small muted">Devices are kept awake while jobs run</span></div>${l.map(jobRow).join("")}</section>`:""}catch(e){}}
+
+// ---------- Transfers ----------
+function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
+ const route=`${esc((j.src||[]).map(locLabel).join(", ").slice(0,90))} → ${esc(locLabel(j.dst))}`;
+ const att=j.attention?`<div class="banner warn"><div class="grow"><b>${esc(j.attention.msg)}</b></div>${(j.attention.options||[]).map(o=>`<button class="btn sm ${o==="cancel"?"danger":""}" data-act="jobans" data-arg="${o}" data-id="${j.id}" data-node="${j.node}" data-item="${esc(j.attention.item||"")}">${{choose:"Choose path",skip:"Skip item",cancel:"Cancel",retry:"Try again"}[o]||o}</button>`).join("")}</div>`:"";
+ const acts=j.finished?`<button class="btn sm" data-act="jobact" data-arg="rerun" data-id="${j.id}" data-node="${j.node}">Run again</button><button class="btn sm ghost" data-act="jobact" data-arg="remove" data-id="${j.id}" data-node="${j.node}">Remove</button>`
+  :`${st==="paused"?`<button class="btn sm" data-act="jobact" data-arg="resume" data-id="${j.id}" data-node="${j.node}">${svg("play",14)}Resume</button>`:`<button class="btn sm" data-act="jobact" data-arg="pause" data-id="${j.id}" data-node="${j.node}">${svg("pause",14)}Pause</button>`}${st==="queued"?`<button class="btn sm ghost" data-act="jobact" data-arg="up" data-id="${j.id}" data-node="${j.node}" aria-label="Move up">↑</button>`:""}<button class="btn sm danger" data-act="jobact" data-arg="cancel" data-id="${j.id}" data-node="${j.node}">Cancel</button>`;
+ const pill={running:"acc",done:"good",failed:"crit",attention:"warn",canceled:"",queued:"",waiting:"acc",paused:"warn"}[st]||"";
+ return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow"><b>${esc(j.name)}</b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p></div><span class="pill ${pill}">${esc(cap(st))}</span></div>
+ ${!j.finished||st==="done"?barHTML(p,100,101):""}<div class="row between small muted"><span>${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.skipped?` · ${j.skipped} skipped`:""}${j.resumed?" · resumed from partial file":""}</span><span>${st==="running"&&j.speed?rate(j.speed)+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):j.finished?when(j.finished):esc(j.current||"")}</span></div>
+ ${j.error?`<p class="small crit">${esc(j.error)}</p>`:""}<div class="row" style="gap:6px">${acts}<button class="btn sm ghost" data-act="joblog" data-id="${j.id}">Details</button></div></div>`}
+S.jobs=[];
+VIEWS.transfers=V=>{const t=S.sub||"active";
+ V.innerHTML=head("Transfers","Jobs run on the devices themselves; this page only shows them")+tabs([["active","Active"],["scheduled","Saved and scheduled"],["done","Done"]],t)+`<section class="card" id="jl"><p class="empty">Loading…</p></section>`;
+ if(t==="scheduled")return drawSaved();
+ every(3000,async()=>{try{const r=await api("/api/jobs");S.jobs=r.jobs;if(S.view!=="transfers")return;const l=r.jobs.filter(j=>t==="done"?!!j.finished:!j.finished);
+  const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":"Nothing running. Start a copy from Files."}</p>`)}catch(e){}})};
+ACT.jobact=async(a,b)=>{if(a==="cancel"&&!await confirmDo("Cancel this transfer? Files already copied stay where they are.","Cancel transfer",true))return;await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a});toast("Done");drawQueue()};
+ACT.jobans=async(a,b)=>{let path="";if(a==="choose"){const r=await dialog({title:"Choose the new path",body:`<p class="small">The item <span class="mono">${esc(b.dataset.item)}</span> is missing. Enter its new location (same folder or storage, a path inside it).</p>`,fields:[{key:"path",label:"New location",value:b.dataset.item,wide:true}],ok:"Use this path"});if(!r)return;path=r.path}
+ await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a,path});toast("Sent")};
+ACT.joblog=a=>{const j=(S.jobs||[]).find(x=>x.id===a);if(!j)return;dialog({title:j.name,wide:true,cancel:"Close",body:`<dl class="kv"><dt>From</dt><dd>${(j.src||[]).map(x=>esc(locLabel(x))).join("<br>")}</dd><dt>To</dt><dd>${esc(locLabel(j.dst))}</dd><dt>Runs on</dt><dd>${esc(j.nodeName)}</dd><dt>Started by</dt><dd>${esc(j.owner)} (${esc(j.source||"user")})</dd><dt>Mode</dt><dd>${esc(j.mode)} · if exists: ${esc(j.conflict)} · hash check ${j.verify?"on":"off"}</dd></dl><pre>${esc((j.log||[]).join("\n"))||"No log yet"}</pre>`})};
+async function drawSaved(){try{const [s,sc]=await Promise.all([api("/api/savedjobs"),canAny("sched.view")?api("/api/schedules"):Promise.resolve({schedules:[]})]);
+ $("#jl").innerHTML=`<h3>Saved jobs</h3>${s.jobs.length?s.jobs.map(x=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><div class="grow"><b>${esc(x.spec.name)}</b><p class="small muted">${esc((x.spec.src||[]).map(locLabel).join(", "))} → ${esc(locLabel(x.spec.dst))} · ${esc(x.spec.mode)}</p></div><button class="btn sm" data-act="runsaved" data-arg="${x.id}">${svg("play",14)}Run now</button><button class="btn sm ghost danger" data-act="delsaved" data-arg="${x.id}">Delete</button></div>`).join(""):'<p class="small muted">None yet. In Files, select items and choose Save as job.</p>'}
+ <h3 style="margin-top:12px">Schedules</h3>${sc.schedules.length?sc.schedules.map(x=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><div><b>${esc(x.sched.name)}</b><p class="small muted">${esc(schedText(x.sched.when))} · next ${x.next>0?when(x.next):"–"}</p></div><span class="pill ${x.sched.enabled?"good":""}">${x.sched.enabled?"On":"Off"}</span></div>`).join(""):'<p class="small muted">No schedules. Add them in Admin › Schedules.</p>'}`}catch(e){$("#jl").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+ACT.runsaved=async a=>{const j=await api("/api/savedjobs/run","POST",{id:a});toast("Started on "+(j.nodeName||""));go("transfers")};
+ACT.delsaved=async a=>{if(await confirmDo("Delete this saved job?","Delete",true)){await api("/api/savedjobs?id="+a,"DELETE");drawSaved()}};
+function schedText(w){if(!w)return"";const D=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];switch(w.type){case"daily":return"Every day at "+w.time;case"weekly":return(w.days||[]).map(d=>D[d]).join(", ")+" at "+w.time;case"interval":return"Every "+w.every+" min";case"once":return"Once, "+when(w.at);case"idle":return"When idle for "+w.idle+" min"}return w.type}

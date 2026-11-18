@@ -1,0 +1,18 @@
+# Open questions (saved for later; defaults chosen so work could continue)
+
+| # | Question | Default used for now |
+|---|----------|----------------------|
+| 1 | Product name: "Windows" is a Microsoft trademark. What should ship? | "Action Tunnel" everywhere |
+| 2 | Second agent platform after Synology: Raspberry Pi or QNAP? | Raspberry Pi (.deb, arm64 binary already built) |
+| 3 | Windows versions: 10/11 only, or Windows Server too? | 10 22H2 and 11; Server 2019+ untested |
+| 4 | Minimum Android version | Android 10 (API 29) |
+| 5 | Who may pair devices? | Master plus anyone given "Pair devices" |
+| 6 | One phone managing several sites? | Yes, built in |
+| 7 | Bundle the PawnIO sensor driver, or separate download? | Not bundled. 0.4.0 can start the official installer from GitHub (namazso/PawnIO.Setup) on the PC, with the Windows prompt |
+| 8 | Firebase (FCM) push, or only the self-hosted gateway? | Self-hosted gateway only (plus ntfy, webhook, email). FCM needs your own Firebase project and a rebuilt app |
+| 9 | Update server: where will signed releases be hosted? | GitHub InoSiX/ActionTunnel (0.4.0). The repository is private: make it public, or give devices a read-only token in Settings › Updates |
+| 10 | Code-signing certificate for the Windows installer and binaries | Unsigned; SmartScreen will warn until signed |
+| 11 | Play Store: replace the generated release keystore with your own? | A generated keystore signs this build; use your own for the store |
+| 12 | Licensing model (free tier / paid remote access) | Not implemented |
+| 13 | rclone for cloud storage: bundle rclone.exe with the installer? | Not bundled; put rclone.exe next to ActionTunnel.exe |
+| 14 | Relay: byte-level splicing (end-to-end TLS through the relay) vs. the current API-level relay where the relay holder, a trusted site member, forwards authenticated requests | API-level relay |

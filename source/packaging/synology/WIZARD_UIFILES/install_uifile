@@ -1,0 +1,28 @@
+[{
+  "step_title": "Set up Action Tunnel",
+  "items": [{
+    "type": "singleselect",
+    "desc": "Action Tunnel devices form a site. Join the site you already have (another PC or NAS running Action Tunnel), or start a new one with this NAS.",
+    "subitems": [
+      {"key": "wiz_join", "desc": "Join my existing site (recommended)", "defaultValue": true},
+      {"key": "wiz_create", "desc": "Create a new site with this NAS", "defaultValue": false},
+      {"key": "wiz_later", "desc": "Set up later from the Action Tunnel window", "defaultValue": false}
+    ]
+  }]
+}, {
+  "step_title": "Your Action Tunnel account",
+  "items": [{
+    "type": "textfield",
+    "desc": "Joining: sign in with your account on the existing site (it needs permission to add devices). Creating: this becomes the master account. Nothing here is needed if you chose to set up later.",
+    "subitems": [
+      {"key": "wiz_user", "desc": "User name"},
+      {"key": "wiz_address", "desc": "Address of a device in the site (joining; leave empty to find it on the network)", "emptyText": "192.168.1.20 or myhome.duckdns.org:47110"},
+      {"key": "wiz_site", "desc": "Site name (creating)", "defaultValue": "Home site"},
+      {"key": "wiz_totp", "desc": "Two-factor code, if your account uses one"}
+    ]
+  }, {
+    "type": "password",
+    "desc": "Password (10 characters or more for a new master account)",
+    "subitems": [{"key": "wiz_password", "desc": "Password"}]
+  }]
+}]

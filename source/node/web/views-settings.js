@@ -1,0 +1,205 @@
+"use strict";
+// Settings
+
+VIEWS.settings=async V=>{const t=S.sub||"general";const cfg=canAny("devices.config");
+ const tl=[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["notifications","Notifications",true],["account","My account",true],["theme","Theme and units",true],["updates","Updates",cfg],["backup","Backup and reset",S.me.master||canAny("users.manage")]].filter(x=>x[2]).map(x=>[x[0],x[1]]);
+ V.innerHTML=head("Settings",["general","connection","folders","power","updates"].includes(t)?"This device: "+esc(nodeName(S.node)):"",`<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
+ (["general","connection","folders","power","updates"].includes(t)?nodeChips(x=>x.online&&can("devices.config",x.id)):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
+ const el=$("#sv");try{await ({general:setGeneral,connection:setConnection,folders:setFolders,power:setPower,notifications:setNotify,account:setAccount,theme:setTheme,updates:setUpdates,backup:setBackup}[t]||setGeneral)(el)}catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
+async function nodeCfg(){return await nodeApi("/api/node/settings")}
+async function saveNode(v){const id=S.node,r=await nodeApi("/api/node/settings","POST",v);await refreshSite();
+ if(!r.restartNeeded){toast("Saved");return}
+ const now=await dialog({title:"Restart needed",body:`<p>Saved. These changes take effect when Action Tunnel restarts on <b>${esc(nodeName(id))}</b>:</p><table class="small" style="margin:8px 0">${r.pending.map(p=>`<tr><td style="padding-right:12px">${esc(p.label)}</td><td class="muted" style="padding-right:12px;text-decoration:line-through">${esc(p.before)}</td><td><b>${esc(p.now)}</b></td></tr>`).join("")}</table><p class="small muted">Choose Later to change more settings first. The Settings changed banner keeps the list until you restart or discard.</p>`,ok:"Restart now",cancel:"Later"});
+ if(now)await applyPending(id)}
+const card=(title,body,sub)=>`<section class="card"><h3>${esc(title)}</h3>${sub?`<p class="small muted">${sub}</p>`:""}${body}</section>`;
+const form=(id,fields,btn)=>`<form class="col" id="${id}"><div class="row end">${fields.map(fieldHTML).join("")}</div><button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="${id}">${btn||"Save"}</button></form>`;
+const FORMS={};ACT.formSave=async(a,b,e)=>{e.preventDefault();const f=$("#"+a);await FORMS[a](formValues(f),f)};
+
+async function setGeneral(el){const c=await nodeCfg(),n=c.node;
+ FORMS.fgen=v=>saveNode({name:v.name,desc:(v.desc||"").trim(),webUi:(v.webUi||"").trim(),notifyConnect:v.notifyConnect,sampleSec:+v.sampleSec||n.sampleSec,historyDays:+v.historyDays||n.historyDays,logLevel:v.logLevel||n.logLevel,kind:v.kind||n.kind});
+ el.innerHTML=card("This device",form("fgen",[{key:"name",label:"Device name",value:n.name,required:true},{key:"desc",label:"Description (shown behind ⓘ)",value:n.desc||"",placeholder:"e.g. Office PC under the desk"},{key:"webUi",label:"Web interface address",value:n.webUi||"",placeholder:c.os==="synology"?"Found automatically (DSM)":"e.g. http://192.168.1.10:8080"},
+  {key:"notifyConnect",label:"Show a notification on this PC when someone signs in",type:"check",value:n.notifyConnect},
+  {key:"kind",label:"Role",type:"select",value:n.kind,options:[["node","Node (PC with power and process control)"],["agent","Always-on agent"]],adv:true},{key:"sampleSec",label:"Sampling every (seconds) while watched",type:"number",value:n.sampleSec,adv:true},{key:"historyDays",label:"Keep metric history (days)",type:"number",value:n.historyDays,adv:true},
+  {key:"logLevel",label:"Logging",type:"select",value:n.logLevel||"normal",options:[["normal","Normal"],["debug","Detailed"]],adv:true}]),`Version ${esc(c.version)} · ${esc(c.os)} · data in ${esc(c.dataDir)}`)+(c.os!=="windows"?"":
+ card("Start with Windows",`<p class="small">The service starts with the computer, before anyone signs in. The tray app starts at sign-in; change that from the tray icon menu.</p>`))+
+ card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other devices pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);if(c.os!=="synology")rdpCard(el)}
+async function rdpCard(el){if(!can("remote.desktop",S.node))return;try{const r=await nodeApi("/api/rdp/status");const p=r.ports;
+ el.insertAdjacentHTML("beforeend",card("Remote desktop",`<dl class="kv"><dt>Windows Remote Desktop</dt><dd>${p["3389"].open?'<span class="good">Accepting connections</span>':"Off"}</dd><dt>VNC</dt><dd>${p["5900"].open?'<span class="good">Accepting connections</span>':"Not installed or off"}</dd></dl>
+ ${r.os==="windows"&&!p["3389"].open&&can("devices.config",S.node)?`<button class="btn" data-act="rdpEnable" data-arg="${S.node}" style="align-self:flex-start">Turn on Remote Desktop</button>`:""}`,"Other PCs and the phone app connect through Action Tunnel; the port is never opened to the internet."))}catch(e){}}
+ACT.certImport=async()=>{await dialog({title:"Use my own certificate",body:'<p class="small">Paste a certificate and its private key in PEM format, for example one from Let\'s Encrypt for your dynamic DNS name. It takes effect at the next restart; phones learn the new fingerprint through the site.</p>',
+ fields:[{key:"cert",label:"Certificate (BEGIN CERTIFICATE…, with the chain)",type:"textarea",wide:true},{key:"key",label:"Private key (BEGIN PRIVATE KEY…)",type:"textarea",wide:true}],ok:"Stage",
+ onOk:async v=>{const r=await nodeApi("/api/node/cert","POST",{cert:v.cert,key:v.key});await refreshSite();toast("Staged. Restart from the Settings changed banner to use it.",6000)}})};
+
+async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{};
+ const modes=[["lan","Home network only","Phones and PCs connect only while on the same network."],["relay","Through the always-on agent","The agent holds the one open port for the whole site and passes connections on. This PC opens nothing to the internet."],
+  ["direct","Direct, with automatic port mapping","The router opens a port to this device (UPnP). Fastest path; this device is reachable from the internet."],["vpn","VPN only","Listen only on the adapters you pick, such as WireGuard, OpenVPN or Tailscale."]];
+ FORMS.fconn=async(v,f)=>{const ips=[...f.querySelectorAll("[data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const mode=f.querySelector("[name=mode]:checked").value;
+  if(mode==="vpn"&&!ips.length){toast("Pick at least one adapter to listen on");return}
+  const body={mode,upnp:v.upnp,listenIps:mode==="vpn"||S.adv?ips:[],port:+v.port||n.port,publicPort:+v.publicPort||0,ddnsProvider:v.ddnsProvider,ddnsDomain:(v.ddnsDomain||"").trim(),ddnsToken:v.ddnsToken,ddnsUrl:v.ddnsUrl};if(S.adv){body.publicIpUrl=v.publicIpUrl}
+  await saveNode(body);if(S.adv&&can("devices.config")){await api("/api/site/settings","POST",{webInternet:v.webInternet,relayOrder:v.relayOrder?[v.relayOrder].concat((st.relayOrder||[]).filter(x=>x!==v.relayOrder)):st.relayOrder})}};
+ el.innerHTML=`<section class="card"><h3>How this device is reached</h3><form class="col" id="fconn">
+ ${modes.map(m=>`<label class="row nowrap card" style="flex-direction:row;align-items:flex-start;padding:12px;cursor:pointer;gap:12px;${n.mode===m[0]?"border-color:var(--accent)":""}"><input type="radio" name="mode" value="${m[0]}" ${n.mode===m[0]?"checked":""} style="accent-color:var(--accent)"><div><b>${m[1]}</b><p class="small muted">${m[2]}</p></div></label>`).join("")}
+ ${fieldHTML({key:"upnp",label:"Open the port on the router automatically (UPnP, NAT-PMP)",type:"check",value:n.upnp})}
+ <div class="col" style="gap:4px"><span class="small muted">Listen on (VPN only mode)</span>${c.interfaces.map(i=>`<label class="chk"><input type="checkbox" data-listen="${esc(i.ip)}" ${(n.listenIps||[]).includes(i.ip)?"checked":""}><span>${esc(i.name)} · ${esc(i.ip)}${i.vpn?' <span class="pill acc">VPN</span>':""}</span></label>`).join("")}</div>
+ <h3 style="margin-top:8px">Internet address</h3><p class="small muted">The name phones use away from home. Pairing codes include it, so a phone paired at home keeps working outside. Use a dynamic DNS name your router already keeps up to date (for example an ASUS <span class="mono">asuscomm.com</span> name), or let Action Tunnel update Duck DNS or a custom service.</p>
+ <div class="row end">${[{key:"ddnsDomain",label:"Internet name (dynamic DNS)",value:n.ddnsDomain,placeholder:"myhome.asuscomm.com"},{key:"ddnsProvider",label:"Kept up to date by",type:"select",value:n.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
+  {key:"ddnsToken",label:"Duck DNS token",type:"password",value:n.ddnsToken},{key:"ddnsUrl",label:"Custom update address ({ip} is replaced)",value:n.ddnsUrl,wide:true},
+  {key:"port",label:"Port on this device (restart needed)",type:"number",value:n.port},{key:"publicPort",label:"Outside port on the router, if different",type:"number",value:n.publicPort||""}].map(fieldHTML).join("")}</div>
+ ${S.adv?`<div class="adv col"><div class="row end">${[{key:"publicIpUrl",label:"Public IP lookup address (when the router gives none)",value:n.publicIpUrl,placeholder:"https://api.ipify.org",wide:true},{key:"relayOrder",label:"Preferred relay holder",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
+ {key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet}].map(fieldHTML).join("")}</div></div>`:'<p class="small muted">Port, listening adapters, relay order, dynamic DNS and relay options are in advanced settings.</p>'}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconn">Save</button></form></section><section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>
+ <section class="card"><h3>Your home network</h3>${c.nets.map(x=>`<p class="small">${esc(x.name)} · ${esc(x.ip)}/${x.mask} · MAC ${esc(x.mac)}</p>`).join("")}<p class="small muted">Found automatically. A device discovery missed can be added in Admin › Devices or Admin › Storage.</p></section>`;
+ const showReach=r=>{$("#reachc").innerHTML=`<div class="row between"><h3>Reachability test</h3>${can("devices.config",S.node)?`<button class="btn sm" data-act="reachReset" title="Forget the last attempt and start again from the settings saved above">${svg("refresh",16)}Check again with these settings</button>`:""}</div>
+  ${r.netWarning?`<div class="banner warn">${svg("warn",18)}<span class="grow">${esc(r.netWarning)}</span></div>`:""}<dl class="kv"><dt>Public address</dt><dd>${esc(r.publicIp||r.routerIp||"unknown")}</dd><dt>Router port mapping</dt><dd>${r.mapped?`<span class="good">Open on port ${r.port}</span>`:r.upnp?`<span class="warn">Not mapped</span> <span class="small muted">${esc(r.mapError||r.routerError||"")}</span>`:"Off"}</dd><dt>Relay holder</dt><dd>${esc(nodeName(r.relayHolder))}</dd></dl>
+  ${!r.mapped&&n.mode!=="lan"?`<details><summary class="small">Show manual router steps</summary><ol class="small"><li>Open your router's settings page (often http://${esc(((c.nets[0]||{}).ip||"").replace(/\.\d+$/,".1"))}).</li><li>Find Port forwarding (sometimes under NAT, Virtual servers or Firewall).</li><li>Forward TCP port ${n.port} to ${esc((c.nets[0]||{}).ip||"this device")} port ${n.port}.</li><li>Save, then check here again. Behind carrier-grade NAT (common on mobile broadband) nothing at home can accept connections; use VPN mode or a relay outside the home.</li></ol></details>`:""}
+  <p class="xs muted">${r.checked?"Last checked "+ago(r.checked):""}${r.reset?" · started over "+ago(r.reset):""}</p>`};
+ S.showReach=showReach;nodeApi("/api/tools/reach").then(showReach).catch(()=>{})}
+// Start over: remove the old router mapping, forget errors and the cached public
+// address, and run port mapping, public address and dynamic DNS from the saved settings.
+ACT.reachReset=async(a,b)=>{b.disabled=true;b.innerHTML='<span class="spin"></span> Checking…';try{const r=await nodeApi("/api/tools/reach/reset","POST",{});S.showReach&&S.showReach(r);toast("Checked again with the current settings")}finally{b.disabled=false}};
+
+async function setFolders(el){const c=await nodeCfg(),fs=c.node.folders||[];
+ el.innerHTML=`<section class="card"><h3>Published folders on ${esc(c.node.name)}</h3><p class="small muted">Only these folders can be browsed or written through Action Tunnel, even though the service runs with system rights. Choose who sees each folder in Admin › Users.</p>
+ ${fs.map(f=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><div><b>${esc(f.name)}</b><p class="small muted">${esc(f.path)}${f.noSub?" · top level only":""}</p></div><button class="btn sm ghost danger" data-act="unpublish" data-arg="${esc(f.name)}">Stop publishing</button></div>`).join("")||'<p class="small muted">Nothing published yet.</p>'}
+ <form class="row end" id="ffold"><label class="f">Name<input name="name" maxlength="40" required></label><label class="f">Folder on this device<input name="path" required placeholder="${c.os==="windows"?"D:\\Media":"/volume1/media"}"></label><button type="button" class="btn" data-act="browse">Browse…</button><label class="chk" title="Subfolders can be opened and copied"><input type="checkbox" name="subfolders" checked><span>Include subfolders</span></label><button class="btn pri" data-act="publish">Publish</button></form></section>`}
+ACT.publish=async(a,b,e)=>{e.preventDefault();await nodeApi("/api/folders","POST",formValues($("#ffold")));toast("Published");refreshSite();route()};
+ACT.unpublish=async a=>{if(await confirmDo(`Stop publishing <b>${esc(a)}</b>? The files are not deleted.`,"Stop")){await nodeApi("/api/folders?name="+encodeURIComponent(a),"DELETE");route()}};
+ACT.browse=async()=>{let cur=($("#ffold [name=path]").value||"").trim();const load=async(p,d)=>{let r;try{r=await nodeApi("/api/browse?path="+encodeURIComponent(p||""))}catch(e){r=await nodeApi("/api/browse?path=")}cur=r.path;
+  d.querySelector("#bpath").textContent=r.path||"This device";d.querySelector("#blist").innerHTML=(r.parent||r.path?`<button class="btn sm ghost" type="button" data-bp="${esc(r.parent)}">↑ Up</button>`:"")+r.dirs.map(x=>`<button class="btn sm ghost" style="justify-content:flex-start" type="button" data-bp="${esc(x.path)}">${svg("folder",16)}${esc(x.name)}</button>`).join("")};
+ const r=await dialog({title:"Choose a folder",body:`<p class="small mono" id="bpath"></p><div id="blist" class="col" style="gap:2px;max-height:50vh;overflow:auto"></div>`,ok:"Use this folder",init:d=>{load(cur,d);d.addEventListener("click",e=>{const x=e.target.closest("[data-bp]");if(x){e.preventDefault();load(x.dataset.bp,d)}})},onOk:()=>cur});
+ if(r){const f=$("#ffold");f.elements.path.value=r;if(!f.elements.name.value)f.elements.name.value=r.replace(/[\\/]+$/,"").split(/[\\/]/).pop().replace(":","")||"Drive"}};
+
+async function setPower(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{};const nd=nodeById(S.node);
+ FORMS.fpow=async v=>{await saveNode({keepAwake:v.keepAwake,warnSec:+v.warnSec,wakePort:+v.wakePort||n.wakePort,wakeRepeat:+v.wakeRepeat||n.wakeRepeat,bwLimitKb:+v.bwLimitKb||0,rclonePath:v.rclonePath||""});
+  if(S.adv&&v.routerWake!==undefined)await api("/api/site/settings","POST",{routerWake:v.routerWake})};
+ el.innerHTML=`<div id="wolc"></div>`+card("Sleep and shut-down behaviour",form("fpow",[{key:"keepAwake",label:"Keep this device awake while transfers and scheduled jobs run",type:"check",value:n.keepAwake||true},
+  {key:"warnSec",label:"Countdown shown to a signed-in user before sleep or shut-down (seconds)",type:"number",value:n.warnSec},
+  {key:"wakePort",label:"Wake packet port",type:"number",value:n.wakePort,adv:true},{key:"wakeRepeat",label:"Send each wake packet this many times",type:"number",value:n.wakeRepeat,adv:true},
+  {key:"routerWake",label:"Router forward for waking from the internet (host:port, best effort)",value:st.routerWake||"",adv:true,help:"Forward a UDP port on the router to the subnet broadcast address; many routers refuse, so this is labelled best-effort."},
+  {key:"bwLimitKb",label:"Global transfer bandwidth limit on this device (KB/s, 0 = none)",type:"number",value:n.bwLimitKb||0,adv:true},{key:"rclonePath",label:"rclone program (for cloud storage)",value:n.rclonePath||"",placeholder:c.rclone,adv:true}]),"Who sends the wake packet: the phone (on the LAN), then any awake device on the same network, then the always-on agent, then the router forward.")+
+ (nd&&nd.os==="windows"?card("Temperature and fan sensors",`<p class="small">Temperatures, fan speeds, GPU data and disk activity come from <b>LibreHardwareMonitor</b>, which needs the <b>PawnIO</b> driver, a separate install. Without it every other metric still works.</p>
+  <p class="small">PawnIO on ${esc(nd.name)}: ${nd.pawnio==="ok"?'<span class="good">installed</span>':nd.pawnio==="missing"?'<span class="warn">not installed</span>':"unknown"}</p>
+  <div class="row">${nd.pawnio!=="ok"?`<button class="btn pri" data-act="pawnInfo" data-arg="${nd.id}">Install PawnIO…</button>`:""}<a class="btn" href="https://pawnio.eu" target="_blank" rel="noopener">${svg("link",16)}pawnio.eu</a></div>`):"");
+ if(hasCap(nd,"wolcheck")){try{const w=await nodeApi("/api/wol/readiness");$("#wolc").innerHTML=wolCard(w,S.node)+`<section class="card"><h3>Adapters</h3><table><tbody>${(w.adapters||[]).map(a=>`<tr><td><b>${esc(a.name)}</b><div class="xs muted">${esc(a.mac)}</div></td><td>${a.wired?"Wired":"Wireless"}</td><td>Magic packet: ${esc(a.magic)}</td><td>Allowed to wake: ${esc(a.allowWake)}</td></tr>`).join("")}</tbody></table></section>`}catch(e){}}}
+
+async function setNotify(el){const st=S.site.settings,cfg=can("devices.config");let tok=null;try{tok=await api("/api/push/token")}catch(e){}
+ FORMS.fpush=async v=>{await api("/api/site/settings","POST",{pushMode:v.pushMode,pushNode:v.pushNode,pushUrl:v.pushUrl});toast("Saved");refreshSite()};
+ FORMS.fdeliver=async v=>{await api("/api/site/settings","POST",{webhook:v.webhook,ntfy:v.ntfy,ntfyContent:v.ntfyContent,smtp:{host:v.host,port:v.port,user:v.user,pass:v.pass,from:v.from,to:v.to}});toast("Saved");refreshSite()};
+ el.innerHTML=(cfg&&st?card("Push to phones",form("fpush",[{key:"pushMode",label:"Push gateway",type:"select",value:st.pushMode||"node",options:[["node","Run it on one of my devices (recommended: the always-on agent)"],["external","My own push server outside the home"],["off","Off"]]},
+  {key:"pushNode",label:"Device that runs the gateway",type:"select",value:st.pushNode||"",options:[["","The relay holder"]].concat(S.site.nodes.map(n=>[n.id,n.name]))},{key:"pushUrl",label:"Address of my push server",value:st.pushUrl||"",placeholder:"https://push.example.com:47120"}]),
+  `The push carries no content: only a wake-up signal. The phone then fetches the alert text over its encrypted connection. No third party is involved: you run the gateway.`)+
+  (S.me.master?card("Run your own push server",`<p class="small">To get alerts while the home network cannot be reached, run the gateway on any small server outside the home (a VPS), with the same program used for Linux agents:</p>
+  <pre>./actiontunnel -push-gateway -port 47120 -push-key &lt;key below&gt;</pre><p class="small">Then choose “My own push server” above and enter its address. Open TCP port 47120 on that server.</p>
+  <details><summary class="small">Show the push key</summary><p class="mono" style="word-break:break-all">${esc(st.pushKeyShown||"(stored on the devices; open this page on the site's first device as master to see it)")}</p></details>`):"")+
+  card("Other ways to deliver alerts",form("fdeliver",[{key:"ntfy",label:"ntfy topic address (works with the ntfy app, self-hosted or ntfy.sh)",value:st.ntfy||"",placeholder:"https://ntfy.example.com/my-home-alerts",wide:true},{key:"ntfyContent",label:"Include the alert text in ntfy messages",type:"check",value:st.ntfyContent},
+  {key:"webhook",label:"Webhook (JSON POST)",value:st.webhook||"",wide:true},{key:"host",label:"SMTP server",value:(st.smtp||{}).host||""},{key:"port",label:"Port",value:(st.smtp||{}).port||"587"},{key:"user",label:"SMTP user",value:(st.smtp||{}).user||""},{key:"pass",label:"SMTP password",type:"password",placeholder:"(unchanged)"},
+  {key:"from",label:"From address",value:(st.smtp||{}).from||""},{key:"to",label:"Send warnings to (comma separated)",value:(st.smtp||{}).to||""}])):"")+
+ card("This browser",`<p class="small">Alerts for you appear under the bell at the top. ${tok?"Push is "+(tok.mode==="off"?"off":"available to the app")+".":""}</p>`)}
+
+async function setAccount(el){
+ FORMS.fpw=async(v,f)=>{if(v.new!==v.again){toast("The new passwords do not match");return}await api("/api/me/password","POST",{old:v.old,new:v.new});f.reset();toast("Password changed")};
+ el.innerHTML=card("Signed in as "+S.me.user,`<p class="small">${S.me.master?"Master of "+esc(S.me.site):"Role: "+esc(cap(S.me.role||"custom"))}</p>`)+
+ card("Change password",form("fpw",[{key:"old",label:"Current password",type:"password",autocomplete:"current-password"},{key:"new",label:"New password (10 or more characters)",type:"password",autocomplete:"new-password"},{key:"again",label:"New password again",type:"password",autocomplete:"new-password"}],"Change password"))+
+ card("Two-factor sign-in",S.me.totp?`<p class="small"><span class="good">On.</span> Signing in asks for a code from your authenticator app.</p><button class="btn danger" data-act="totpOff" style="align-self:flex-start">Turn off</button>`:`<p class="small">Off. Turn it on so a stolen password alone is not enough.</p><button class="btn pri" data-act="totpOn" style="align-self:flex-start">Turn on</button>`)}
+ACT.totpOn=async()=>{const r=await api("/api/me/totp","POST",{action:"begin"});await dialog({title:"Turn on two-factor sign-in",body:`<div class="row" style="gap:16px;align-items:flex-start"><img class="qr" src="${r.qr}" alt="QR code for the authenticator app"><div class="col grow"><p class="small">Scan with your authenticator app, or enter this key:</p><p class="mono" style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</p></div></div>`,
+ fields:[{key:"code",label:"Code from the app",required:true}],ok:"Turn on",onOk:async v=>{await api("/api/me/totp","POST",{action:"confirm",secret:r.secret,code:v.code});S.me.totp=true;toast("Two-factor sign-in is on");route()}})};
+ACT.totpOff=async()=>{await dialog({title:"Turn off two-factor sign-in",fields:[{key:"code",label:"Current code from the app",required:true}],ok:"Turn off",okDanger:true,onOk:async v=>{await api("/api/me/totp","POST",{action:"disable",code:v.code});S.me.totp=false;route()}})};
+
+function unitsCard(){const p=S.prefs;
+ const row=(key,label,opts,cur)=>`<div class="row between" style="gap:10px"><span>${label}</span><div class="chips">${opts.map(o=>`<button class="chip" data-act="unitSet" data-arg="${key}:${o[0]}" aria-pressed="${cur===o[0]}">${o[1]}</button>`).join("")}</div></div>`;
+ return `<section class="card"><h3>Units</h3><p class="small muted">Saved with your account, so the Android app, web and Windows app show the same.</p>
+ ${row("units_temp","Temperature",[["C","°C"],["F","°F"]],p.units_temp||"C")}
+ ${row("units","Network speed",[["bits","Mb/s"],["bytes","MB/s"]],p.units==="bytes"?"bytes":"bits")}
+ ${row("units_size","Sizes",[["bin","1 KB = 1024 B"],["si","1 kB = 1000 B"]],p.units_size==="si"?"si":"bin")}
+ ${row("units_clock","Clock",[["","Like this device"],["24","24-hour"],["12","12-hour"]],p.units_clock||"")}</section>`}
+ACT.unitSet=async a=>{const [k,v]=a.split(":");S.prefs[k]=v;await savePrefs();toast("Saved to your profile");route()};
+function setTheme(el){setThemeInner(el);el.insertAdjacentHTML("beforeend",unitsCard())}
+function setThemeInner(el){const dark=isDark();
+ if(!S.themeOpen){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,dark);
+  el.innerHTML=`<section class="card"><div class="row between"><h3>Theme</h3><span class="swatch" style="min-height:0;flex-direction:row;align-items:center;background:${v.bg};color:${v.text};border:2px solid ${v.accent}">${p[0]} · ${cap(theme.mode)}</span></div>
+  <button class="btn ghost" data-act="topen" style="align-self:center" aria-label="Show all themes" title="Show all themes">${svg("chev",20)}</button></section>`;return}
+ el.innerHTML=`<section class="card"><div class="row between"><h3>Mode</h3><div class="chips">${["system","light","dark"].map(m=>`<button class="chip" data-act="tmode" data-arg="${m}" aria-pressed="${theme.mode===m}">${cap(m)}</button>`).join("")}</div></div>
+ <h3>Palette</h3><div class="swatches">${PAL.map(p=>{const v=vars(p,dark);return `<button class="swatch" data-act="tpal" data-arg="${p[0]}" aria-pressed="${theme.pal===p[0]}" style="background:${v.bg};color:${v.text};${theme.pal===p[0]?"border:2px solid "+v.accent:"border-color:"+v.line}">${p[0]}<span><i style="background:${v.surface};border:1px solid ${v.line}"></i><i style="background:${v.raised}"></i><i style="background:${v.text}"></i><i style="background:${v.accent}"></i></span></button>`}).join("")}</div>
+ <label class="row" style="gap:10px"><label class="sw"><input type="checkbox" data-act="tsync" ${theme.sync!==false?"checked":""}><i></i></label><span>Use this theme on all my devices</span></label>
+ <button class="btn ghost" data-act="topen" style="align-self:center" aria-label="Collapse" title="Collapse">${svg("chevup",20)}</button></section>`}
+ACT.topen=()=>{S.themeOpen=!S.themeOpen;route()};
+// the theme list folds away whenever Settings is opened again
+addEventListener("hashchange",()=>{if(!/^#\/settings\/theme/.test(location.hash))S.themeOpen=false});
+ACT.tmode=a=>{theme.mode=a;applyTheme(true);route()};ACT.tpal=a=>{theme.pal=a;applyTheme(true);route()};ACT.tsync=()=>{theme.sync=!(theme.sync!==false);applyTheme(true)};
+
+async function setUpdates(el){const c=await nodeCfg(),st=S.site.settings||{};const nd=nodeById(S.node)||{};
+ FORMS.fupd=async v=>{await saveNode({autoUpdate:v.autoUpdate,updateChannel:v.updateChannel});if(S.me.master){const b={updateUrl:(v.updateUrl||"").trim()};if(v.updateToken)b.updateToken=v.updateToken.trim();await api("/api/site/settings","POST",b);await refreshSite()}};
+ el.innerHTML=card("Version",`<p>Action Tunnel <b>${esc(c.version)}</b> on ${esc(c.node.name)} <span class="xs muted">(${esc(c.os)})</span></p>
+  <div class="row"><button class="btn pri" data-act="updCheck">${svg("refresh",16)}Check for updates</button></div><div id="updr" class="col" style="gap:8px"></div>`,
+  "Looks for a newer release of this device's own package on GitHub. Each release is signed with the Action Tunnel release key, so nothing else is installed.")+
+ card("Update source",form("fupd",[{key:"updateUrl",label:"GitHub project or update address",value:st.updateUrl||"",placeholder:"https://github.com/InoSiX/ActionTunnel",wide:true,help:"Leave empty for the Action Tunnel project on GitHub."},
+  {key:"updateToken",label:"GitHub token (only for a private repository)",type:"password",value:"",placeholder:st.updateToken==="set"?"Saved. Type a new one to replace it.":"Read-only token with Contents: read",wide:true,help:"Create a fine-grained token on GitHub with read access to the repository's contents. It stays on your devices; downloads pass through them."},
+  {key:"updateChannel",label:"Channel",type:"select",value:c.node.updateChannel,options:[["stable","Stable"],["beta","Beta"]]},
+  {key:"autoUpdate",label:"Install updates on this device automatically (checked once a day)",type:"check",value:c.node.autoUpdate}]))}
+ACT.updCheck=async(a,b)=>{const out=$("#updr");out.innerHTML='<p class="small"><span class="spin"></span> Checking…</p>';b&&(b.disabled=true);let r;
+ try{r=await nodeApi("/api/update/check")}finally{b&&(b.disabled=false)}
+ const src=r.github?`GitHub ${esc(r.github)}`:esc(r.source||"");
+ if(r.error){out.innerHTML=`<div class="banner warn"><span>${esc(r.error)}</span></div><p class="xs muted">Source: ${src}</p>`;return}
+ const mine=(r.packages||[]).filter(p=>p.mine),other=(r.packages||[]).filter(p=>!p.mine);
+ const pk=p=>`<div class="row between" style="padding:6px 0;border-top:1px solid var(--line)"><div><b>${esc(p.label||p.key)}</b><div class="xs muted mono">${esc(p.file||"")}${p.size?" · "+bytes(+p.size):""}</div></div>${p.link?`<a class="btn sm" href="${esc(p.link)}" target="_blank" rel="noopener">${svg("link",16)}Open</a>`:`<button class="btn sm" data-act="updDownload" data-arg="${esc(p.key)}">${svg("download",16)}Download</button>`}</div>`;
+ out.innerHTML=(r.available?`<div class="banner"><span class="grow">Version <b>${esc(r.latest)}</b> is available (this device runs ${esc(r.current)}). ${esc(r.notes||"")}</span>${r.canApply?`<button class="btn sm pri" data-act="updApply">Install on ${esc(nodeName(S.node))}</button>`:""}</div>`
+  :`<p class="small"><span class="good">Up to date.</span> The newest release is ${esc(r.latest)}.</p>`)+
+  (mine.length?`<div><p class="small"><b>Package for this device</b></p>${mine.map(pk).join("")}</div>`:"")+
+  (other.length?`<details><summary class="small">Packages for other devices</summary>${other.map(pk).join("")}</details>`:"")+`<p class="xs muted">Source: ${src}</p>`};
+ACT.updDownload=a=>{const u="/api/update/download?key="+encodeURIComponent(a)+(S.node&&S.me&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.target="_blank";l.rel="noopener";document.body.appendChild(l);l.click();l.remove();toast("Downloading. Check the SHA-256 shown on GitHub if you copy the file elsewhere.",5000)};
+ACT.updApply=async()=>{if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.`,"Install"))return;const r=await nodeApi("/api/update/apply","POST",{});toast(r.message,6000);setTimeout(boot,12000)};
+
+async function setBackup(el){let bk=null;try{if(can("users.manage"))bk=await nodeApi("/api/backup")}catch(e){}
+ const hrs=[[0,"Off"],[6,"Every 6 hours"],[24,"Every day"],[168,"Every week"]];
+ FORMS.fbk=async v=>{const r=await nodeApi("/api/backup","POST",{dir:v.dir,hours:+v.hours,keep:+v.keep,pass:v.pass,now:false});toast("Saved");route()};
+ el.innerHTML=(bk?card("Automatic backups",form("fbk",[{key:"dir",label:"Folder on "+nodeName(S.node),value:bk.dir||"",placeholder:bk.suggest,wide:true,help:"A folder on this device, ideally another disk, a NAS share or a synced folder."},
+   {key:"hours",label:"How often",type:"select",value:bk.hours||0,options:hrs},{key:"keep",label:"Copies to keep",type:"number",value:bk.keep||10,min:1,max:365},
+   {key:"pass",label:"Passphrase (10+ characters)",type:"password",value:"",placeholder:bk.passSet?"Saved. Type a new one to replace it.":"",help:"Needed to restore. Keep it somewhere safe: without it the backups cannot be opened."}])+
+   `<div class="row"><button class="btn" data-act="bkNow">Back up now</button></div>
+   <p class="small">${bk.last?`Last backup: ${when(bk.last)} ${bk.lastError?`<span class="warn">failed: ${esc(bk.lastError)}</span>`:'<span class="good">OK</span>'}`:"No backup made yet."}</p>
+   ${bk.files.length?`<details><summary class="small">${bk.files.length} backup${bk.files.length>1?"s":""} in the folder</summary>${bk.files.map(f=>`<div class="row between" style="padding:4px 0"><span class="small mono">${esc(f.name)}</span><span class="row"><span class="xs muted">${bytes(f.size)}</span><button class="btn sm ghost" data-act="bkGet" data-arg="${esc(f.name)}">${svg("download",16)}</button></span></div>`).join("")}</details>`:""}`,
+   "The site (users, permissions, devices, storage, schedules) and this device's settings, encrypted with your passphrase. To restore on a reinstalled device, choose Restore from a backup on its setup screen."):"")+
+ card("Profile and settings",`<div class="col" style="gap:10px">
+   <div class="row between"><div><b>My profile</b><p class="xs muted">Theme, units, Home and Monitor layout, folded sections and fan names. Not your password.</p></div><div class="row"><button class="btn sm" data-act="profExport">${svg("download",16)}Export</button><button class="btn sm" data-act="profImport">${svg("upload",16)}Import</button></div></div>
+   ${can("devices.config",S.node)?`<div class="row between"><div><b>Settings of ${esc(nodeName(S.node))}</b><p class="xs muted">Connection, internet name, power, transfer and update settings, to copy to another device or keep. No keys, tokens or folders.</p></div><div class="row"><button class="btn sm" data-act="cfgExport">${svg("download",16)}Export</button><button class="btn sm" data-act="cfgImport">${svg("upload",16)}Import</button></div></div>`:""}</div>`,"Plain JSON files with nothing secret in them.")+
+ card("Export configuration",`<p class="small">An encrypted file with this device's settings and the site database (users, permissions, devices, storage, schedules). A rebuilt PC can rejoin from it without pairing everything again.</p><div class="row end"><label class="f">Passphrase (10 or more characters)<input type="password" id="expw"></label><button class="btn" data-act="export">Download backup</button></div>`)+
+ card("Import configuration",`<div class="row end"><label class="f">Backup file<input type="file" id="imfile" accept=".atbackup"></label><label class="f">Passphrase<input type="password" id="impw"></label><button class="btn" data-act="import">Import</button></div>`)+
+ card("Leave the site",`<p class="small">Removes this device from ${esc(S.me.site)}. It shows a new setup code and can be added to a site again. Other devices keep working.</p><div class="row"><button class="btn danger" data-act="leave" data-arg="0">Leave site</button><button class="btn danger" data-act="leave" data-arg="1">Factory reset this device</button></div>`)}
+ACT.bkNow=async(a,b)=>{b.disabled=true;b.textContent="Backing up…";try{const f=$("#fbk"),v=formValues(f);const r=await nodeApi("/api/backup","POST",{dir:v.dir,hours:+v.hours,keep:+v.keep,pass:v.pass,now:true});toast("Backup written: "+r.file,6000);route()}finally{b.disabled=false;b.textContent="Back up now"}};
+ACT.bkGet=a=>{const u="/api/backup/file?name="+encodeURIComponent(a)+(S.node&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.download=a;document.body.appendChild(l);l.click();l.remove()};
+ACT.profExport=()=>{downloadJSON(`ActionTunnel-profile-${S.me.user}.json`,{type:"actiontunnel-profile",version:1,exported:new Date().toISOString(),theme,layout:S.prefs})};
+ACT.profImport=async()=>{const f=await pickFile(".json,application/json");if(!f)return;let j;try{j=JSON.parse(await f.text())}catch(e){toast("That file is not a profile");return}
+ if(!j||j.type!=="actiontunnel-profile"){toast("That file is not an Action Tunnel profile");return}
+ if(!await confirmDo("Replace your theme, units and layouts with the ones in this file?","Import"))return;
+ if(j.layout&&typeof j.layout==="object")S.prefs=j.layout;if(j.theme&&j.theme.pal){theme=Object.assign(theme,j.theme)}
+ await api("/api/me/prefs","POST",{layout:S.prefs,theme});applyTheme();toast("Profile imported");route()};
+const CFG_KEYS=["mode","upnp","port","publicPort","ddnsProvider","ddnsDomain","ddnsUrl","publicIpUrl","homeNet","sampleSec","historyDays","keepAwake","warnSec","wakePort","wakeRepeat","chunkKb","bwLimitKb","rclonePath","autoUpdate","updateChannel","logLevel","notifyConnect","pushGateway","desc","webUi"];
+ACT.cfgExport=async()=>{const c=await nodeCfg(),n=c.node,o={};CFG_KEYS.forEach(k=>{if(n[k]!==undefined)o[k]=n[k]});downloadJSON(`ActionTunnel-settings-${n.name}.json`,{type:"actiontunnel-settings",version:1,from:n.name,os:c.os,exported:new Date().toISOString(),settings:o})};
+ACT.cfgImport=async()=>{const f=await pickFile(".json,application/json");if(!f)return;let j;try{j=JSON.parse(await f.text())}catch(e){toast("That file is not a settings export");return}
+ if(!j||j.type!=="actiontunnel-settings"||typeof j.settings!=="object"){toast("That file is not an Action Tunnel settings export");return}
+ const o={};CFG_KEYS.forEach(k=>{if(j.settings[k]!==undefined)o[k]=j.settings[k]});
+ if(!await confirmDo(`Apply ${Object.keys(o).length} settings from <b>${esc(j.from||"the file")}</b> to <b>${esc(nodeName(S.node))}</b>? Settings that need a restart are staged.`,"Apply"))return;
+ await saveNode(o);route()};
+ACT.export=async()=>{const pw=$("#expw").value;const r=await fetch("/api/config/export",{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify({passphrase:pw})});
+ if(!r.ok){const j=await r.json();toast(j.error);return}const b=await r.blob();const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=(r.headers.get("content-disposition")||"").split('"')[1]||"ActionTunnel.atbackup";a.click()};
+ACT.import=async()=>{const f=$("#imfile").files[0];if(!f)return;const data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result.split(",")[1]);fr.readAsDataURL(f)});await api("/api/config/import","POST",{passphrase:$("#impw").value,data});toast("Imported")};
+ACT.leave=async a=>{if(!await confirmDo(a==="1"?"Factory reset: leave the site and forget published folders, transfers and history on this device?":"Leave the site on this device?",a==="1"?"Reset":"Leave",true))return;await api("/api/node/leave","POST",{reset:a==="1"});toast("Done");setTimeout(boot,3000)};
+
+// ---------- welcome wizard, shown after creating or joining a site ----------
+const WSTEPS=[["connection","Internet access","How phones reach this device away from home, and its internet name (dynamic DNS)."],
+ ["power","Power and wake","Wake-on-LAN readiness and what this device does when asked to sleep or shut down."],
+ ["folders","Shared folders","Folders on this device that accounts can browse and transfer."],
+ ["devices","Your other devices","Other PCs, NAS boxes and agents in this site."],
+ ["phone","Your phone","Pair the Android app to control the site from anywhere."]];
+VIEWS.welcome=async V=>{const i=Math.max(0,WSTEPS.findIndex(s=>s[0]===S.sub));const st=WSTEPS[i];S.node=S.me.node;
+ V.innerHTML=head("Welcome to "+(S.me.site||"Action Tunnel"),"A few settings to finish. Each step is optional and can be changed later in Settings.")+
+  `<div class="steps">${WSTEPS.map((s,k)=>`<span class="${k===i?"on":""}">${k+1}. ${esc(s[1])}</span>`).join("")}</div>
+  <section class="card"><h3>${esc(st[1])}</h3><p class="small muted">${esc(st[2])}</p></section><div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>
+  <div class="row between" style="margin-top:12px">${i?`<a class="btn" href="#/welcome/${WSTEPS[i-1][0]}">Back</a>`:"<span></span>"}<div class="row"><a class="btn ghost" href="#/home">Skip the rest</a>
+  ${i<WSTEPS.length-1?`<a class="btn pri" href="#/welcome/${WSTEPS[i+1][0]}">Next</a>`:`<a class="btn pri" href="#/home">Finish</a>`}</div></div>`;
+ const el=$("#sv");
+ try{if(st[0]==="connection")await setConnection(el);else if(st[0]==="power")await setPower(el);else if(st[0]==="folders")await setFolders(el);
+  else if(st[0]==="devices"){await refreshSite();el.innerHTML=`<section class="card">${S.site.nodes.map(n=>`<div class="siteitem"><span class="dot ${n.online?"on":"off"}"></span><div class="grow"><b>${esc(n.name)}</b><div class="xs muted">${esc(n.os||n.kind||"")}${n.self?" · this device":""}</div></div></div>`).join("")}
+   <p class="small">To add another device, install Action Tunnel on it and open it: it finds this site on your network and offers to join. Devices elsewhere can join by entering the internet name from step 1.</p>${can("devices.pair")?`<button class="btn" data-act="addNode" style="align-self:flex-start">Add a device by address</button>`:""}</section>`}
+  else el.innerHTML=`<section class="card"><p class="small">Install Action Tunnel on the phone, tap <b>Pair with a site</b>, and scan the code. Set the internet name in step 1 first, so the phone also works away from home.</p>${can("devices.pair")?`<button class="btn pri" data-act="pairPhone" style="align-self:flex-start">Show the pairing code</button>`:'<p class="small muted">Your account cannot pair phones; ask an admin.</p>'}</section>`}
+ catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};

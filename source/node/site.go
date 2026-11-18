@@ -1,0 +1,658 @@
+package main
+
+// The site database: users, permissions, devices, storage connections,
+// schedules, alert rules, scripts, connectors and site settings. It is
+// replicated between nodes without a central server. Every record carries a
+// version; the higher version wins. User records must be signed by the master
+// (or by a user the master allowed to manage users), so a node cannot promote
+// anyone on its own.
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Record struct {
+	Kind   string          `json:"k"`
+	ID     string          `json:"i"`
+	Ver    int64           `json:"v"`
+	Origin string          `json:"o"`
+	Del    bool            `json:"d,omitempty"`
+	By     string          `json:"b,omitempty"`
+	Sig    string          `json:"s,omitempty"`
+	Data   json.RawMessage `json:"x,omitempty"`
+}
+
+type SiteDB struct {
+	Recs map[string]*Record `json:"recs"` // key kind/id
+}
+
+func rkey(kind, id string) string { return kind + "/" + id }
+
+func (r *Record) payload() []byte {
+	var b bytes.Buffer
+	b.WriteString(r.Kind + "|" + r.ID + "|" + strconv.FormatInt(r.Ver, 10) + "|" + strconv.FormatBool(r.Del) + "|" + r.By + "|")
+	b.Write(r.Data)
+	return b.Bytes()
+}
+
+// ---------- typed records ----------
+
+type UserRec struct {
+	Name      string              `json:"name"`
+	Master    bool                `json:"master,omitempty"`
+	Status    string              `json:"status"` // active, pending, disabled
+	Role      string              `json:"role"`
+	Perms     map[string][]string `json:"perms"`   // permission -> node IDs or "*"
+	Folders   []string            `json:"folders"` // "nodeID:folder", "*:folder" or "*"
+	Storage   map[string]string   `json:"storage"` // connection ID or "*" -> "r" or "rw"
+	Salt      string              `json:"salt"`
+	Hash      string              `json:"hash"`
+	TOTP      string              `json:"totp,omitempty"`
+	PubKey    string              `json:"pub"`
+	PrivEnc   string              `json:"privEnc"`
+	Theme     json.RawMessage     `json:"theme,omitempty"`
+	Layout    json.RawMessage     `json:"layout,omitempty"`
+	Created   int64               `json:"created"`
+	Requested string              `json:"requested,omitempty"`
+	Note      string              `json:"note,omitempty"`
+}
+
+type NodeRec struct {
+	Name     string          `json:"name"`
+	Kind     string          `json:"kind"` // node, agent
+	OS       string          `json:"os"`
+	Arch     string          `json:"arch"`
+	Version  string          `json:"version"`
+	Nets     []ifInfo        `json:"nets"`
+	Port     int             `json:"port"`
+	CertFP   string          `json:"certFp"`
+	PubKey   string          `json:"pubKey,omitempty"`  // the device's certificate key, signs its calls
+	NextPub  string          `json:"nextPub,omitempty"` // staged certificate's key
+	NextFP   string          `json:"nextFp,omitempty"`  // staged certificate, valid after the next restart
+	PublicIP string          `json:"publicIp,omitempty"`
+	DDNS     string          `json:"ddns,omitempty"`
+	Folders  []string        `json:"folders"`
+	Caps     []string        `json:"caps"`
+	Wake     string          `json:"wake"` // ready, sleep-only, not-ready, unknown
+	WakeWhy  string          `json:"wakeWhy,omitempty"`
+	Mode     string          `json:"mode"`
+	WakeMACs []WakeMAC       `json:"wakeMacs,omitempty"`
+	Pending  []PendingChange `json:"pending,omitempty"`
+	Desc     string          `json:"desc,omitempty"`
+	WebUI    string          `json:"webUi,omitempty"` // e.g. DSM's address; apps show a button for it
+	PawnIO   string          `json:"pawnio,omitempty"` // Windows: "ok" or "missing" (temperatures and fans need it)
+	NetWarn  string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
+}
+
+type WakeDevRec struct {
+	Name      string `json:"name"`
+	MAC       string `json:"mac"`
+	IP        string `json:"ip"`
+	Broadcast string `json:"broadcast"`
+}
+
+type DeviceRec struct { // phones and browsers
+	Name       string `json:"name"`
+	Kind       string `json:"kind"` // android, web
+	Owner      string `json:"owner"`
+	SecretHash string `json:"secretHash"`
+	Created    int64  `json:"created"`
+	Expires    int64  `json:"expires,omitempty"`
+	Revoked    bool   `json:"revoked,omitempty"`
+}
+
+type StorageRec struct {
+	Name  string            `json:"name"`
+	Type  string            `json:"type"` // smb, ftp, ftps, sftp, webdav, cloud, path
+	Host  string            `json:"host"`
+	Port  int               `json:"port"`
+	Share string            `json:"share"` // share name, base path or bucket
+	User  string            `json:"user"`
+	Pass  string            `json:"pass"`
+	Opts  map[string]string `json:"opts"`
+	Via   string            `json:"via"` // node ID that should access it, or "" for any
+}
+
+type SiteSettings struct {
+	RelayOrder   []string            `json:"relayOrder"`
+	WakeOrder    []string            `json:"wakeOrder"`
+	PushKey      string              `json:"pushKey"`
+	PushMode     string              `json:"pushMode"` // off, node, external
+	PushNode     string              `json:"pushNode"`
+	PushURL      string              `json:"pushUrl"`
+	SMTP         map[string]string   `json:"smtp"`
+	Webhook      string              `json:"webhook"`
+	Ntfy         string              `json:"ntfy"`
+	NtfyContent  bool                `json:"ntfyContent"`
+	RouterWake   string              `json:"routerWake"` // host:port
+	Roles        map[string][]string `json:"roles"`
+	SessionHours int                 `json:"sessionHours"`
+	LockoutN     int                 `json:"lockoutN"`
+	AuditDays    int                 `json:"auditDays"`
+	WebInternet  bool                `json:"webInternet"`
+	PairAnyone   bool                `json:"pairAnyone"`
+	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
+	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
+}
+
+// ---------- permissions ----------
+
+type permDef struct{ Key, Group, Label string }
+
+var permDefs = []permDef{
+	{"files.read", "Files", "Browse and read"},
+	{"files.write", "Files", "Write, rename, delete"},
+	{"files.transfer", "Files", "Start transfers between devices"},
+	{"files.download", "Files", "Download to phone or browser"},
+	{"nas.use", "Storage", "Use saved storage connections"},
+	{"nas.edit", "Storage", "Add or edit storage connections"},
+	{"metrics.view", "Metrics", "View live metrics"},
+	{"metrics.history", "Metrics", "View history"},
+	{"procs.view", "Processes", "View processes"},
+	{"procs.control", "Processes", "End, restart, change priority"},
+	{"services.view", "Services and startup", "View services and startup apps"},
+	{"services.control", "Services and startup", "Start, stop, change startup"},
+	{"power.wake", "Power", "Wake"},
+	{"power.sleep", "Power", "Sleep and hibernate"},
+	{"power.restart", "Power", "Restart and shut down"},
+	{"power.lock", "Power", "Lock and sign out"},
+	{"remote.desktop", "Remote desktop", "Connect to the desktop (Remote Desktop or VNC)"},
+	{"net.diag", "Network tools", "Run diagnostics"},
+	{"net.change", "Network tools", "Change adapter state"},
+	{"scripts.run", "Scripts", "Run saved scripts"},
+	{"scripts.edit", "Scripts", "Create and edit scripts"},
+	{"sched.view", "Schedules and alerts", "View"},
+	{"sched.edit", "Schedules and alerts", "Create and edit"},
+	{"devices.pair", "Devices", "Pair and remove devices"},
+	{"devices.config", "Devices", "Configure devices and node settings"},
+	{"users.manage", "Users", "Manage users and permissions"},
+	{"users.approve", "Users", "Approve account requests"},
+	{"logs.event", "Logs", "View Event Log"},
+	{"logs.audit", "Logs", "View audit log"},
+	{"connectors.view", "Connectors", "View"},
+	{"connectors.control", "Connectors", "Control (add, pause, remove items)"},
+	{"connectors.config", "Connectors", "Install and configure"},
+}
+
+func defaultRoles() map[string][]string {
+	viewer := []string{"files.read", "metrics.view", "metrics.history", "sched.view", "connectors.view"}
+	operator := append(append([]string{}, viewer...), "files.write", "files.transfer", "files.download", "nas.use", "procs.view", "procs.control",
+		"services.view", "power.wake", "power.sleep", "power.restart", "power.lock", "net.diag", "scripts.run", "logs.event", "connectors.control")
+	admin := []string{}
+	for _, p := range permDefs {
+		admin = append(admin, p.Key)
+	}
+	return map[string][]string{"viewer": viewer, "operator": operator, "admin": admin}
+}
+
+func permsForRole(roles map[string][]string, role string) map[string][]string {
+	out := map[string][]string{}
+	for _, p := range roles[role] {
+		out[p] = []string{"*"}
+	}
+	return out
+}
+
+func (u *UserRec) can(perm, node string) bool {
+	if u == nil || u.Status != "active" {
+		return false
+	}
+	if u.Master {
+		return true
+	}
+	for _, n := range u.Perms[perm] {
+		if n == "*" || n == node {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *UserRec) folderOK(node, folder string) bool {
+	if u.Master {
+		return true
+	}
+	for _, f := range u.Folders {
+		if f == "*" || f == node+":"+folder || f == "*:"+folder || f == node+":*" {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *UserRec) storageOK(id string, write bool) bool {
+	if u.Master {
+		return true
+	}
+	for _, k := range []string{id, "*"} {
+		if m, ok := u.Storage[k]; ok {
+			return !write || m == "rw"
+		}
+	}
+	return false
+}
+
+// ---------- database operations (caller holds a.mu) ----------
+
+func (a *App) recGet(kind, id string) *Record {
+	r := a.db.Recs[rkey(kind, id)]
+	if r == nil || r.Del {
+		return nil
+	}
+	return r
+}
+
+func (a *App) recList(kind string) []*Record {
+	out := []*Record{}
+	for _, r := range a.db.Recs {
+		if r.Kind == kind && !r.Del {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func decode[T any](r *Record) *T {
+	if r == nil {
+		return nil
+	}
+	var v T
+	if json.Unmarshal(r.Data, &v) != nil {
+		return nil
+	}
+	return &v
+}
+
+func (a *App) nextVer(prev *Record) int64 {
+	v := time.Now().UnixNano()
+	if prev != nil && prev.Ver >= v {
+		v = prev.Ver + 1
+	}
+	return v
+}
+
+// recPut stores a record and schedules replication. signer is required for users.
+func (a *App) recPut(kind, id string, data any, del bool, signer string, key ed25519.PrivateKey) error {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	prev := a.db.Recs[rkey(kind, id)]
+	r := &Record{Kind: kind, ID: id, Ver: a.nextVer(prev), Origin: a.node.NodeID, Del: del, Data: b}
+	if key != nil {
+		r.By = signer
+		r.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(key, r.payload()))
+	}
+	if err := a.validRec(r, prev); err != nil {
+		return err
+	}
+	a.db.Recs[rkey(kind, id)] = r
+	a.dirtyDB()
+	return nil
+}
+
+func (a *App) userRec(name string) *UserRec {
+	return decode[UserRec](a.recGet("user", strings.ToLower(name)))
+}
+
+func (a *App) settings() *SiteSettings {
+	s := decode[SiteSettings](a.recGet("settings", "site"))
+	if s == nil {
+		s = &SiteSettings{}
+	}
+	if s.Roles == nil {
+		s.Roles = defaultRoles()
+	}
+	if s.SessionHours == 0 {
+		s.SessionHours = 24 * 7
+	}
+	if s.LockoutN == 0 {
+		s.LockoutN = 5
+	}
+	if s.AuditDays == 0 {
+		s.AuditDays = 180
+	}
+	if s.PushMode == "" {
+		s.PushMode = "node"
+	}
+	return s
+}
+
+// kindPerm is the permission a user needs to sign each kind of replicated record.
+// Records are accepted from other nodes only with a valid signature by such a user,
+// so a node holding the site key cannot inject scripts, storage, connectors or settings.
+var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
+	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
+	"wakedev": "devices.config", "label": "net.diag"}
+
+func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
+
+// sput writes a record signed by the user behind the request.
+func (a *App) sput(c *Ctx, kind, id string, data any, del bool) error {
+	if c == nil || c.Sess == nil || c.Sess.Priv == nil {
+		return errors.New("sign in again on this device to make this change")
+	}
+	return a.recPut(kind, id, data, del, c.Name, c.Sess.Priv)
+}
+
+// delSigned deletes a record (leaving an empty tombstone) and answers the request.
+func (a *App) delSigned(w http.ResponseWriter, c *Ctx, kind, id string) bool {
+	a.mu.Lock()
+	var err error
+	if a.recGet(kind, id) != nil {
+		err = a.sput(c, kind, id, struct{}{}, true)
+	}
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return false
+	}
+	okJSON(w)
+	return true
+}
+
+func (a *App) signerOf(r *Record) (*UserRec, error) {
+	if r.Sig == "" || r.By == "" {
+		return nil, errors.New(r.Kind + " records must be signed")
+	}
+	su := a.userRec(r.By)
+	if su == nil || su.Status != "active" {
+		return nil, errors.New("unknown or disabled signer")
+	}
+	if err := a.verifyWith(su.PubKey, r); err != nil {
+		return nil, err
+	}
+	return su, nil
+}
+
+// validKind checks signed, non-user records.
+func (a *App) validKind(r, prev *Record) error {
+	if r.Kind == "node" {
+		// a node publishes its own record; others may create it (adoption) or, if signed
+		// by a user allowed to pair devices, remove it
+		if r.Origin == r.ID || prev == nil || (prev.Del && !r.Del) {
+			return nil
+		}
+		su, err := a.signerOf(r)
+		if err != nil {
+			return err
+		}
+		if !canSome(su, "devices.pair") {
+			return errors.New("signer may not remove devices")
+		}
+		return nil
+	}
+	perm, ok := kindPerm[r.Kind]
+	if !ok {
+		return errors.New("unknown record kind")
+	}
+	su, err := a.signerOf(r)
+	if err != nil {
+		return err
+	}
+	switch r.Kind {
+	case "device":
+		owner := ""
+		if d := decode[DeviceRec](r); d != nil {
+			owner = d.Owner
+		}
+		if prev != nil {
+			if d := decode[DeviceRec](prev); d != nil {
+				owner = d.Owner
+			}
+		}
+		if canSome(su, perm) || (prev != nil && owner == r.By) || (prev == nil && owner == r.By && canSome(su, perm)) {
+			return nil
+		}
+		return errors.New("signer may not change this device")
+	case "savedjob":
+		owner := ""
+		for _, x := range []*Record{prev, r} {
+			if s := decode[SavedJobRec](x); x != nil && s != nil && s.Owner != "" {
+				owner = s.Owner
+				break
+			}
+		}
+		if su.Master || (owner == r.By && canSome(su, perm)) {
+			return nil
+		}
+		return errors.New("only the owner can change a saved job")
+	case "storage":
+		for _, x := range []*Record{prev, r} {
+			if s := decode[StorageRec](x); x != nil && s != nil && storageMasterOnly(s) && !su.Master {
+				return errors.New("only the master can manage mounted-path or custom cloud storage")
+			}
+		}
+	case "connector":
+		for _, x := range []*Record{prev, r} {
+			if s := decode[ConnRec](x); x != nil && s != nil && s.Type == "exec" && !su.Master {
+				return errors.New("only the master can manage external connector programs")
+			}
+		}
+	case "settings":
+		if prev != nil && !su.Master && !su.can("users.manage", "*") {
+			o, n := decode[SiteSettings](prev), decode[SiteSettings](r)
+			if o != nil && n != nil && (o.WebInternet != n.WebInternet || o.SessionHours != n.SessionHours || o.LockoutN != n.LockoutN ||
+				o.AuditDays != n.AuditDays || o.PairAnyone != n.PairAnyone || o.UpdateURL != n.UpdateURL || o.UpdateToken != n.UpdateToken || o.PushKey != n.PushKey || !equalJSON(o.Roles, n.Roles)) {
+				return errors.New("only the master or a user manager can change security settings")
+			}
+		}
+	}
+	if !canSome(su, perm) {
+		return errors.New("signer lacks " + perm)
+	}
+	return nil
+}
+
+func storageMasterOnly(s *StorageRec) bool {
+	if s.Type == "path" || s.Type == "nfs" {
+		return true
+	}
+	if s.Type == "cloud" {
+		p := s.Opts["provider"]
+		return !cloudProviderAllowed(p)
+	}
+	return false
+}
+
+// validRec enforces the signing rules for every record kind.
+func (a *App) validRec(r, prev *Record) error {
+	if r.Kind != "user" {
+		return a.validKind(r, prev)
+	}
+	if r.Del {
+		return a.checkSig(r, prev)
+	}
+	u := decode[UserRec](r)
+	if u == nil {
+		return errors.New("bad user record")
+	}
+	if r.Sig == "" {
+		// Unsigned records are allowed only as new account requests.
+		if prev != nil || u.Status != "pending" || u.Master || len(u.Perms) > 0 {
+			return errors.New("unsigned user record refused")
+		}
+		return nil
+	}
+	if r.By == r.ID && prev != nil {
+		// A user may change their own password, two-factor, theme and layout.
+		old := decode[UserRec](prev)
+		if old != nil && old.Status == "active" && !old.Master && u.Master == old.Master && u.Status == old.Status && u.Role == old.Role &&
+			equalJSON(u.Perms, old.Perms) && equalJSON(u.Folders, old.Folders) && equalJSON(u.Storage, old.Storage) {
+			if err := a.verifyWith(old.PubKey, r); err == nil {
+				return nil
+			}
+		}
+	}
+	return a.checkSig(r, prev)
+}
+
+func equalJSON(x, y any) bool {
+	a, _ := json.Marshal(x)
+	b, _ := json.Marshal(y)
+	return bytes.Equal(a, b)
+}
+
+func (a *App) verifyWith(pub string, r *Record) error {
+	pk, err := base64.StdEncoding.DecodeString(pub)
+	if err != nil || len(pk) != ed25519.PublicKeySize {
+		return errors.New("bad public key")
+	}
+	sig, err := base64.StdEncoding.DecodeString(r.Sig)
+	if err != nil || !ed25519.Verify(pk, r.payload(), sig) {
+		return errors.New("bad signature")
+	}
+	return nil
+}
+
+// checkSig accepts a signature by the site root (master) key, or by an active
+// user whose own record is master-signed and holds users.manage.
+func (a *App) checkSig(r, prev *Record) error {
+	if r.Sig == "" {
+		return errors.New("user records must be signed")
+	}
+	if a.verifyWith(a.node.SiteRoot, r) == nil {
+		return nil
+	}
+	sr := a.recGet("user", r.By)
+	if sr == nil {
+		return errors.New("unknown signer")
+	}
+	su := decode[UserRec](sr)
+	if su == nil || su.Status != "active" {
+		return errors.New("unknown or disabled signer")
+	}
+	if err := a.verifyWith(su.PubKey, r); err != nil {
+		return err
+	}
+	nu := decode[UserRec](r)
+	var old *UserRec
+	if prev != nil && !prev.Del {
+		old = decode[UserRec](prev)
+	}
+	// only the master changes the master, in either direction
+	if (nu != nil && nu.Master) || (old != nil && old.Master) {
+		if !su.Master {
+			return errors.New("only the master can change the master")
+		}
+	}
+	// the signer's own record must come from the master
+	if a.verifyWith(a.node.SiteRoot, sr) != nil {
+		return errors.New("signer's account is not confirmed by the master")
+	}
+	if su.can("users.manage", "*") {
+		return nil
+	}
+	// a user who may only approve can turn a pending request into an account,
+	// granting no more than they hold and nothing about users or devices
+	if su.can("users.approve", "*") && old != nil && old.Status == "pending" {
+		if r.Del {
+			return nil
+		}
+		if nu == nil || nu.Status != "active" || nu.Master {
+			return errors.New("approvers can only activate pending requests")
+		}
+		for p, nodes := range nu.Perms {
+			if strings.HasPrefix(p, "users.") || strings.HasPrefix(p, "devices.") {
+				return errors.New("approvers cannot grant user or device management")
+			}
+			for _, n := range nodes {
+				if !su.can(p, n) {
+					return errors.New("approvers cannot grant more than they hold")
+				}
+			}
+		}
+		return nil
+	}
+	return errors.New("signer may not manage users")
+}
+
+// merge applies records from a peer; returns how many were taken.
+func (a *App) merge(in []*Record) int {
+	n := 0
+	for _, r := range in {
+		if r == nil || r.Kind == "" || r.ID == "" || len(r.ID) > 128 {
+			continue
+		}
+		k := rkey(r.Kind, r.ID)
+		cur := a.db.Recs[k]
+		if cur != nil && (cur.Ver > r.Ver || (cur.Ver == r.Ver && cur.Origin >= r.Origin)) {
+			continue
+		}
+		if a.validRec(r, cur) != nil {
+			continue
+		}
+		a.db.Recs[k] = r
+		n++
+	}
+	if n > 0 {
+		a.saveDB()
+		a.onDBChange()
+	}
+	return n
+}
+
+func (a *App) dirtyDB() {
+	a.saveDB()
+	select {
+	case a.syncNow <- struct{}{}:
+	default:
+	}
+	a.onDBChange()
+}
+
+func (a *App) saveDB() {
+	if err := a.vault.Save("site.dat", a.db); err != nil {
+		logf("cannot save the site database: %v", err)
+	}
+}
+
+// ---------- node-to-node authentication ----------
+
+func (a *App) peerMAC(from, ts, method, path string) string {
+	return macWith(a.node.SiteKey, from, ts, method, path)
+}
+
+func macWith(key []byte, from, ts, method, path string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(from + "|" + ts + "|" + method + "|" + path))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// peerOK: a valid node signature from a live member of the site. A removed node
+// keeps the key but loses access. Caller holds a.mu.
+// It must also be signed by the device's own key once its record carries one; a device
+// that missed a site key rotation is accepted on the previous key only with that
+// signature (and is told to fetch the new key).
+func (a *App) peerOK(from string, r *http.Request) bool {
+	n := decode[NodeRec](a.recGet("node", from))
+	if n == nil || !a.peerSigOK(from, r) {
+		return false
+	}
+	g := a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path)
+	return g == a.node.KeyGen || (g >= 0 && n.PubKey != "")
+}
+
+func (a *App) peerMACOK(from, ts, mac, method, path string) bool {
+	if len(a.node.SiteKey) == 0 || from == "" {
+		return false
+	}
+	t, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || time.Since(time.Unix(t, 0)).Abs() > 5*time.Minute {
+		return false
+	}
+	return hmac.Equal([]byte(mac), []byte(a.peerMAC(from, ts, method, path)))
+}

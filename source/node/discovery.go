@@ -1,0 +1,787 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+type ifInfo struct {
+	Name  string `json:"name"`
+	MAC   string `json:"mac"`
+	IP    string `json:"ip"`
+	Bcast string `json:"broadcast"`
+	Mask  int    `json:"mask"`
+}
+
+func localNets() []ifInfo {
+	var out []ifInfo
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || len(i.HardwareAddr) != 6 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, ad := range addrs {
+			n, ok := ad.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := n.IP.To4()
+			if ip4 == nil || len(n.Mask) != 4 || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			b := make(net.IP, 4)
+			for k := 0; k < 4; k++ {
+				b[k] = ip4[k] | ^n.Mask[k]
+			}
+			ones, _ := n.Mask.Size()
+			out = append(out, ifInfo{Name: i.Name, MAC: i.HardwareAddr.String(), IP: ip4.String(), Bcast: b.String(), Mask: ones})
+		}
+	}
+	return out
+}
+
+// ---------- Wake-on-LAN addresses ----------
+
+// WakeMAC is a physical adapter remembered for waking this device, even after it
+// was last seen on another adapter (a PC that is on Wi-Fi today keeps its wired MAC).
+type WakeMAC struct {
+	MAC   string `json:"mac"`
+	Bcast string `json:"broadcast"`
+	Name  string `json:"name"`
+	Wired bool   `json:"wired"`
+}
+
+var virtualAdapter = regexp.MustCompile(`(?i)vethernet|vmware|virtualbox|hyper-v|loopback|bluetooth|tap|wireguard|tailscale|zerotier|docker|^veth|^br-|^virbr|^wg|^tun|^utun|npcap|vpn`)
+
+func wirelessAdapter(name string) bool {
+	if fileExists("/sys/class/net/" + name + "/wireless") {
+		return true
+	}
+	return regexp.MustCompile(`(?i)wi-?fi|wireless|wlan|^wl`).MatchString(name)
+}
+
+// updateWakeMACs merges the current physical adapters into the remembered list. Caller holds a.mu.
+func (a *App) updateWakeMACs() {
+	list := append([]WakeMAC{}, a.node.WakeMACs...)
+	for _, n := range localNets() {
+		if virtualAdapter.MatchString(n.Name) {
+			continue
+		}
+		w := WakeMAC{MAC: n.MAC, Bcast: n.Bcast, Name: n.Name, Wired: !wirelessAdapter(n.Name)}
+		found := false
+		for i := range list {
+			if list[i].MAC == w.MAC {
+				list[i], found = w, true
+			}
+		}
+		if !found {
+			list = append(list, w)
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Wired && !list[j].Wired })
+	if len(list) > 6 {
+		list = list[:6]
+	}
+	if !equalJSON(list, a.node.WakeMACs) {
+		a.node.WakeMACs = list
+		a.saveNode()
+	}
+}
+
+// ---------- node beacons ----------
+
+type beacon struct {
+	AT   int      `json:"at"`
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	Port int      `json:"port"`
+	Site string   `json:"site"`
+	SN   string   `json:"sn,omitempty"` // site name
+	TS   int64    `json:"ts"`
+	MAC  string   `json:"mac,omitempty"`
+	Nets []ifInfo `json:"nets"`
+	from string
+	seen time.Time
+}
+
+func (a *App) beaconMAC(b beacon) string {
+	m := hmac.New(sha256.New, a.node.SiteKey)
+	fmt.Fprintf(m, "%s|%s|%d|%s|%d", b.ID, b.Name, b.Port, b.Site, b.TS)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (a *App) discovery() {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{Port: discoveryPort})
+	if err != nil {
+		logf("discovery is off: %v", err)
+		return
+	}
+	go func() {
+		for {
+			a.mu.Lock()
+			b := beacon{AT: 2, ID: a.node.NodeID, Name: a.node.Name, Port: a.node.Port, Site: a.node.SiteID, SN: a.node.SiteName, TS: time.Now().Unix(), Nets: localNets()}
+			if a.inSite() {
+				b.MAC = a.beaconMAC(b)
+			}
+			a.mu.Unlock()
+			msg, _ := json.Marshal(b)
+			for _, n := range b.Nets {
+				c.WriteToUDP(msg, &net.UDPAddr{IP: net.ParseIP(n.Bcast), Port: discoveryPort})
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}()
+	buf := make([]byte, 8192)
+	for {
+		n, from, err := c.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		var b beacon
+		if json.Unmarshal(buf[:n], &b) != nil || b.AT != 2 || b.ID == "" || len(b.ID) > 64 || len(b.Name) > 64 {
+			continue
+		}
+		a.mu.Lock()
+		if b.ID == a.node.NodeID {
+			a.mu.Unlock()
+			continue
+		}
+		switch {
+		case b.Site != "" && !a.inSite() && len(a.sitesSeen) < 16:
+			// not set up yet: remember sites around us so the user can join one
+			s := a.sitesSeen[b.Site]
+			if s == nil {
+				s = &siteSeen{ID: b.Site, Nodes: map[string]string{}}
+				a.sitesSeen[b.Site] = s
+			}
+			if b.SN != "" && len(b.SN) <= 60 {
+				s.Name = b.SN
+			}
+			if len(s.Nodes) < 16 {
+				s.Nodes[b.Name] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
+			}
+			s.Seen = time.Now()
+		case b.Site == "" && len(a.beacons) < 64:
+			b.from, b.seen = from.IP.String(), time.Now()
+			a.beacons[b.ID] = b
+		case a.inSite() && b.Site == a.node.SiteID && hmac.Equal([]byte(b.MAC), []byte(a.beaconMAC(b))) && time.Since(time.Unix(b.TS, 0)).Abs() < 2*time.Minute:
+			if a.recGet("node", b.ID) != nil {
+				a.online[b.ID] = time.Now()
+				a.addrs[b.ID] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
+			} else if r := a.db.Recs[rkey("node", b.ID)]; r == nil {
+				// new member we have not synced with yet
+				select {
+				case a.syncNow <- struct{}{}:
+				default:
+				}
+				a.addrs[b.ID] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
+			}
+		}
+		a.mu.Unlock()
+	}
+}
+
+// ---------- NAS and service discovery ----------
+
+type Found struct {
+	IP       string   `json:"ip"`
+	Name     string   `json:"name"`
+	Services []string `json:"services"`
+	Ports    []int    `json:"ports"`
+	Server   string   `json:"server,omitempty"`
+}
+
+var probePorts = map[int]string{445: "smb", 21: "ftp", 22: "sftp", 2049: "nfs", 5005: "webdav", 5006: "webdavs", 80: "http", 443: "https", 8080: "http-alt", 548: "afp"}
+
+var mdnsTypes = map[string]string{"_smb._tcp.local.": "smb", "_ftp._tcp.local.": "ftp", "_sftp-ssh._tcp.local.": "sftp", "_ssh._tcp.local.": "sftp",
+	"_webdav._tcp.local.": "webdav", "_webdavs._tcp.local.": "webdavs", "_nfs._tcp.local.": "nfs", "_afpovertcp._tcp.local.": "afp",
+	"_device-info._tcp.local.": "", "_qbittorrent._tcp.local.": "qbittorrent"}
+
+func mdnsQuery(timeout time.Duration) map[string]*Found {
+	out := map[string]*Found{}
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		return out
+	}
+	defer c.Close()
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{})
+	b.StartQuestions()
+	for t := range mdnsTypes {
+		b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(t), Type: dnsmessage.TypePTR, Class: dnsmessage.ClassINET | 0x8000})
+	}
+	msg, _ := b.Finish()
+	c.WriteToUDP(msg, &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353})
+	c.SetReadDeadline(time.Now().Add(timeout))
+	buf := make([]byte, 9000)
+	for {
+		n, from, err := c.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		var p dnsmessage.Parser
+		if _, err := p.Start(buf[:n]); err != nil {
+			continue
+		}
+		p.SkipAllQuestions()
+		ip := from.IP.String()
+		f := out[ip]
+		if f == nil {
+			f = &Found{IP: ip}
+			out[ip] = f
+		}
+		for {
+			h, err := p.AnswerHeader()
+			if err != nil {
+				break
+			}
+			if h.Type == dnsmessage.TypePTR {
+				rr, err := p.PTRResource()
+				if err != nil {
+					break
+				}
+				svc := mdnsTypes[h.Name.String()]
+				inst := strings.TrimSuffix(rr.PTR.String(), "."+h.Name.String())
+				if inst != "" && f.Name == "" {
+					f.Name = inst
+				}
+				if svc != "" && !contains(f.Services, svc) {
+					f.Services = append(f.Services, svc)
+				}
+			} else {
+				p.SkipAnswer()
+			}
+		}
+	}
+	return out
+}
+
+func ssdpSearch(st string, timeout time.Duration) map[string]http.Header {
+	out := map[string]http.Header{}
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		return out
+	}
+	defer c.Close()
+	req := "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n"
+	dst := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
+	c.WriteToUDP([]byte(req), dst)
+	time.Sleep(100 * time.Millisecond)
+	c.WriteToUDP([]byte(req), dst)
+	c.SetReadDeadline(time.Now().Add(timeout))
+	buf := make([]byte, 4096)
+	for {
+		n, from, err := c.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		h := http.Header{}
+		for _, l := range strings.Split(string(buf[:n]), "\r\n")[1:] {
+			if k, v, ok := strings.Cut(l, ":"); ok {
+				h.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+			}
+		}
+		key := from.IP.String() + "|" + h.Get("Location")
+		out[key] = h
+	}
+	return out
+}
+
+func probeSubnets(ports map[int]string, timeout time.Duration) map[string][]int {
+	res := map[string][]int{}
+	var mu sync.Mutex
+	sem := make(chan struct{}, 256)
+	var wg sync.WaitGroup
+	for _, n := range localNets() {
+		ip := net.ParseIP(n.IP).To4()
+		mask := n.Mask
+		if mask < 22 {
+			mask = 24 // probe only the /24 around this device on large networks
+		}
+		size := 1 << (32 - mask)
+		base := (uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])) &^ uint32(size-1)
+		for i := 1; i < size-1; i++ {
+			v := base + uint32(i)
+			t := net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v)).String()
+			for p := range ports {
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(t string, p int) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					c, err := net.DialTimeout("tcp", net.JoinHostPort(t, strconv.Itoa(p)), timeout)
+					if err == nil {
+						c.Close()
+						mu.Lock()
+						res[t] = append(res[t], p)
+						mu.Unlock()
+					}
+				}(t, p)
+			}
+		}
+	}
+	wg.Wait()
+	return res
+}
+
+func (a *App) hDiscover(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	deep := r.URL.Query().Get("probe") != "0"
+	var md map[string]*Found
+	var ss map[string]http.Header
+	var pr map[string][]int
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); md = mdnsQuery(2500 * time.Millisecond) }()
+	go func() { defer wg.Done(); ss = ssdpSearch("ssdp:all", 2500*time.Millisecond) }()
+	if deep {
+		wg.Add(1)
+		go func() { defer wg.Done(); pr = probeSubnets(probePorts, 400*time.Millisecond) }()
+	}
+	wg.Wait()
+	all := map[string]*Found{}
+	for ip, f := range md {
+		if len(f.Services) > 0 {
+			all[ip] = f
+		}
+	}
+	for ip, ports := range pr {
+		f := all[ip]
+		if f == nil {
+			f = &Found{IP: ip}
+			all[ip] = f
+		}
+		sort.Ints(ports)
+		f.Ports = ports
+		for _, p := range ports {
+			if s := probePorts[p]; s != "" && !contains(f.Services, s) {
+				f.Services = append(f.Services, s)
+			}
+		}
+	}
+	for k, h := range ss {
+		ip, _, _ := strings.Cut(k, "|")
+		if f := all[ip]; f != nil && f.Server == "" {
+			f.Server = h.Get("Server")
+		}
+	}
+	out := []*Found{}
+	for ip, f := range all {
+		if f.Name == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+			if n, err := net.DefaultResolver.LookupAddr(ctx, ip); err == nil && len(n) > 0 {
+				f.Name = strings.TrimSuffix(n[0], ".")
+			}
+			cancel()
+		}
+		sort.Strings(f.Services)
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool { return ipLess(out[i].IP, out[j].IP) })
+	writeJSON(w, 200, map[string]any{"found": out})
+}
+
+func ipLess(a, b string) bool {
+	x, y := net.ParseIP(a).To4(), net.ParseIP(b).To4()
+	if x == nil || y == nil {
+		return a < b
+	}
+	return bytes.Compare(x, y) < 0
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- UPnP Internet Gateway Device ----------
+
+type igd struct {
+	control string
+	svc     string
+	local   string
+}
+
+var igdCache struct {
+	sync.Mutex
+	g   *igd
+	at  time.Time
+	err error
+}
+
+func findIGD() (*igd, error) {
+	igdCache.Lock()
+	defer igdCache.Unlock()
+	if igdCache.g != nil && time.Since(igdCache.at) < 30*time.Minute {
+		return igdCache.g, nil
+	}
+	res := ssdpSearch("urn:schemas-upnp-org:device:InternetGatewayDevice:1", 3*time.Second)
+	for k, h := range ssdpSearch("urn:schemas-upnp-org:service:WANIPConnection:1", 2*time.Second) {
+		res[k] = h
+	}
+	for _, h := range res {
+		loc := h.Get("Location")
+		if loc == "" {
+			continue
+		}
+		cl := &http.Client{Timeout: 4 * time.Second}
+		resp, err := cl.Get(loc)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		var d struct {
+			URLBase string `xml:"URLBase"`
+		}
+		xml.Unmarshal(body, &d)
+		// walk every <service>
+		dec := xml.NewDecoder(bytes.NewReader(body))
+		var st, cu string
+		var cur string
+		for {
+			t, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch e := t.(type) {
+			case xml.StartElement:
+				cur = e.Name.Local
+				if cur == "service" {
+					st, cu = "", ""
+				}
+			case xml.CharData:
+				if cur == "serviceType" {
+					st = strings.TrimSpace(string(e))
+				} else if cur == "controlURL" {
+					cu = strings.TrimSpace(string(e))
+				}
+			case xml.EndElement:
+				cur = ""
+				if e.Name.Local == "service" && (strings.Contains(st, "WANIPConnection") || strings.Contains(st, "WANPPPConnection")) && cu != "" {
+					base := d.URLBase
+					if base == "" {
+						base = loc
+					}
+					bu, _ := url.Parse(base)
+					cuu, _ := url.Parse(cu)
+					g := &igd{control: bu.ResolveReference(cuu).String(), svc: st}
+					if u, err := url.Parse(loc); err == nil {
+						if c, err := net.DialTimeout("udp", u.Host, time.Second); err == nil {
+							g.local = c.LocalAddr().(*net.UDPAddr).IP.String()
+							c.Close()
+						}
+					}
+					igdCache.g, igdCache.at = g, time.Now()
+					return g, nil
+				}
+			}
+		}
+	}
+	return nil, errors.New("no router with UPnP port mapping was found")
+}
+
+func (g *igd) soap(action string, args [][2]string) (map[string]string, error) {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
+	b.WriteString(`<u:` + action + ` xmlns:u="` + g.svc + `">`)
+	for _, kv := range args {
+		b.WriteString("<" + kv[0] + ">")
+		xml.EscapeText(&b, []byte(kv[1]))
+		b.WriteString("</" + kv[0] + ">")
+	}
+	b.WriteString(`</u:` + action + `></s:Body></s:Envelope>`)
+	req, _ := http.NewRequest("POST", g.control, strings.NewReader(b.String()))
+	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
+	req.Header.Set("SOAPAction", `"`+g.svc+`#`+action+`"`)
+	resp, err := (&http.Client{Timeout: 6 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	out := map[string]string{}
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	cur := ""
+	for {
+		t, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch e := t.(type) {
+		case xml.StartElement:
+			cur = e.Name.Local
+		case xml.CharData:
+			if cur != "" {
+				out[cur] += string(e)
+			}
+		case xml.EndElement:
+			cur = ""
+		}
+	}
+	if resp.StatusCode != 200 {
+		return out, fmt.Errorf("router refused %s: %s %s", action, out["errorCode"], out["errorDescription"])
+	}
+	return out, nil
+}
+
+// resetGateway forgets the router found earlier, so the next mapping looks again.
+func resetGateway() {
+	igdCache.Lock()
+	igdCache.g, igdCache.err, igdCache.at = nil, nil, time.Time{}
+	igdCache.Unlock()
+}
+
+func upnpMap(port int, proto, desc string) error {
+	g, err := findIGD()
+	if err != nil {
+		return err
+	}
+	_, err = g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
+		{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "3600"}})
+	if err != nil {
+		// some routers only accept permanent leases
+		_, err = g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
+			{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "0"}})
+	}
+	return err
+}
+
+func upnpUnmap(port int, proto string) error {
+	g, err := findIGD()
+	if err != nil {
+		return err
+	}
+	_, err = g.soap("DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto}})
+	return err
+}
+
+func upnpExternalIP() (string, error) {
+	g, err := findIGD()
+	if err != nil {
+		return "", err
+	}
+	out, err := g.soap("GetExternalIPAddress", nil)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out["NewExternalIPAddress"]), nil
+}
+
+func upnpList() []map[string]string {
+	g, err := findIGD()
+	if err != nil {
+		return nil
+	}
+	out := []map[string]string{}
+	for i := 0; i < 64; i++ {
+		m, err := g.soap("GetGenericPortMappingEntry", [][2]string{{"NewPortMappingIndex", strconv.Itoa(i)}})
+		if err != nil {
+			break
+		}
+		out = append(out, map[string]string{"external": m["NewExternalPort"], "protocol": m["NewProtocol"], "internal": m["NewInternalClient"] + ":" + m["NewInternalPort"], "desc": m["NewPortMappingDescription"]})
+	}
+	return out
+}
+
+// ---------- reachability loop: port mapping, public IP, dynamic DNS ----------
+
+var netState struct {
+	sync.Mutex
+	mapped    bool
+	port      int
+	mapErr    string
+	ddnsErr   string
+	lastIP    string
+	checkedAt time.Time
+	resetAt   time.Time
+}
+
+func (a *App) netLoop() {
+	timer := time.NewTimer(10 * time.Second)
+	reset := false
+	for {
+		select {
+		case <-timer.C:
+		case r := <-a.netKick:
+			reset = reset || r
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		}
+		a.netOnce(reset)
+		reset = false
+		timer.Reset(10 * time.Minute)
+	}
+}
+
+// netOnce maps the router port, finds the public address and updates dynamic DNS.
+// With reset, it starts over from the saved settings: the old mapping is removed and
+// earlier errors and the cached public address are forgotten, instead of repeating
+// the last attempt.
+func (a *App) netOnce(reset bool) {
+	a.mu.Lock()
+	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
+	holder := a.relayHolder() == a.node.NodeID
+	lookup := a.node.PublicIPURL
+	if reset {
+		a.pubIP = ""
+		a.addrs = map[string]string{}
+		a.unreach = map[string]time.Time{}
+	}
+	a.mu.Unlock()
+	if reset {
+		netState.Lock()
+		was, wasPort := netState.mapped, netState.port
+		netState.mapped, netState.mapErr, netState.ddnsErr, netState.lastIP = false, "", "", ""
+		netState.Unlock()
+		if was {
+			upnpUnmap(wasPort, "TCP")
+		}
+		resetGateway()
+		netState.Lock()
+		netState.resetAt = time.Now()
+		netState.Unlock()
+	}
+	if !inSite {
+		a.unmapIfMapped()
+		return
+	}
+	want := upnp && (mode == "direct" || (mode == "relay" && holder))
+	if want {
+		netState.Lock()
+		oldPort, had := netState.port, netState.mapped
+		netState.Unlock()
+		if had && oldPort != port {
+			upnpUnmap(oldPort, "TCP")
+		}
+		err := upnpMap(port, "TCP", "Action Tunnel")
+		netState.Lock()
+		netState.mapped = err == nil
+		netState.port = port
+		netState.mapErr = ""
+		if err != nil {
+			netState.mapErr = err.Error()
+		}
+		netState.Unlock()
+	} else {
+		a.unmapIfMapped()
+	}
+	ip := ""
+	if mode == "direct" || mode == "relay" {
+		ip, _ = upnpExternalIP()
+		if ip == "" && lookup != "" {
+			if resp, err := (&http.Client{Timeout: 6 * time.Second}).Get(lookup); err == nil {
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 100))
+				resp.Body.Close()
+				if net.ParseIP(strings.TrimSpace(string(b))) != nil {
+					ip = strings.TrimSpace(string(b))
+				}
+			}
+		}
+	}
+	a.mu.Lock()
+	old := a.pubIP
+	a.pubIP = ip
+	if ip != old {
+		a.publishSelfLocked()
+	}
+	a.mu.Unlock()
+	if ip != "" && (ip != old || reset) {
+		if old != "" && ip != old {
+			a.raise("ip_changed", "", "Public IP changed", fmt.Sprintf("%s now reaches the internet as %s (was %s).", a.node.Name, ip, old), "info")
+		}
+		a.updateDDNS(ip)
+	}
+	netState.Lock()
+	netState.checkedAt = time.Now()
+	netState.Unlock()
+}
+
+// unmapIfMapped removes this node's router port mapping, if it made one.
+func (a *App) unmapIfMapped() {
+	netState.Lock()
+	was, port := netState.mapped, netState.port
+	netState.mapped = false
+	netState.Unlock()
+	if was {
+		upnpUnmap(port, "TCP")
+	}
+}
+
+// hReachReset: Settings > Connection > "Check again with the current settings".
+func (a *App) hReachReset(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.netOnce(true)
+	go a.auditLog(c, "reach.reset", "", true)
+	a.hReach(w, r, c)
+}
+
+func (a *App) updateDDNS(ip string) {
+	a.mu.Lock()
+	prov, dom, tok, u := a.node.DDNSProv, a.node.DDNSDomain, a.node.DDNSToken, a.node.DDNSURL
+	a.mu.Unlock()
+	var target string
+	switch prov {
+	case "duckdns":
+		sub := strings.TrimSuffix(dom, ".duckdns.org")
+		target = "https://www.duckdns.org/update?domains=" + url.QueryEscape(sub) + "&token=" + url.QueryEscape(tok) + "&ip=" + url.QueryEscape(ip)
+	case "url":
+		target = strings.ReplaceAll(u, "{ip}", url.QueryEscape(ip))
+	default:
+		return
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(target)
+	netState.Lock()
+	defer netState.Unlock()
+	if err != nil {
+		netState.ddnsErr = err.Error()
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+	resp.Body.Close()
+	netState.ddnsErr = ""
+	if resp.StatusCode != 200 || strings.HasPrefix(strings.TrimSpace(string(b)), "KO") {
+		netState.ddnsErr = "the dynamic DNS service refused the update: " + strings.TrimSpace(string(b))
+	}
+}
+
+func (a *App) hReach(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	ext, extErr := upnpExternalIP()
+	netState.Lock()
+	mapped, mapErr, ddnsErr, checked, resetAt := netState.mapped, netState.mapErr, netState.ddnsErr, netState.checkedAt, netState.resetAt
+	netState.Unlock()
+	a.mu.Lock()
+	out := map[string]any{"mode": a.node.Mode, "upnp": a.node.UPnP, "port": a.node.Port, "publicIp": a.pubIP, "routerIp": ext, "mapped": mapped,
+		"mapError": mapErr, "ddns": a.node.DDNSDomain, "ddnsError": ddnsErr, "relayHolder": a.relayHolder(), "self": a.node.NodeID, "checked": unixOr0(checked), "reset": unixOr0(resetAt), "netWarning": netProfileWarning()}
+	a.mu.Unlock()
+	if extErr != nil {
+		out["routerError"] = extErr.Error()
+	}
+	out["mappings"] = upnpList()
+	writeJSON(w, 200, out)
+}

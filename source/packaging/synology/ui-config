@@ -1,0 +1,17 @@
+{
+  ".url": {
+    "SYNO.SDS._ThirdParty.App.ActionTunnel": {
+      "type": "legacy",
+      "title": "Action Tunnel",
+      "desc": "Control your PCs, NAS and transfers",
+      "icon": "images/icon_{0}.png",
+      "url": "/webman/3rdparty/ActionTunnel/index.cgi",
+      "width": 1180,
+      "height": 780,
+      "allowMultiInstance": false,
+      "allUsers": true,
+      "grantPrivilege": "local",
+      "advanceGrantPrivilege": true
+    }
+  }
+}

@@ -1,0 +1,159 @@
+"use strict";
+// Monitor: a grid of 100 px squares. Every tile has fixed sizes in whole squares; tiles
+// are picked up by their title bar and dropped anywhere, and the others move out of the
+// way. Each tile's line items can be shown or hidden. The layout is saved per device.
+
+const CELL=100,GAP=8;
+// Tile catalog: sizes are [w,h] in squares (first is the default); items lists the line
+// items the user can show or hide (a function when they depend on the device).
+const TILES={
+ cpu:{name:"CPU",sizes:[[3,2],[2,2],[4,2],[4,3]],items:[["spark","Usage graph"],["cores","Per-core bars"],["model","Processor name"],["temp","Temperature"]],
+  draw:(m,on)=>`<div class="row between"><span class="big">${pct(m.cpu)}</span>${on("temp")&&cpuTemp(m)!=null?`<span class="num">${temp(cpuTemp(m))}</span>`:""}</div>
+   ${on("spark")?sparkSVG(m.cpuHist,100):""}${on("model")?`<p class="xs muted ell">${esc(m.cpuName||"")} · ${m.threads} threads</p>`:""}
+   ${on("cores")&&(m.cores||[]).length?`<div class="cores">${m.cores.map((c,i)=>`<div title="Core ${i}: ${pct(c)}">${barHTML(c)}</div>`).join("")}</div>`:""}`},
+ mem:{name:"Memory",sizes:[[2,2],[3,2],[2,3]],items:[["bar","Usage bar"],["avail","Available"],["commit","Committed"],["page","Page file"],["swap","Swap"],["cache","Cache"]],
+  draw:(m,on)=>{const x=m.mem||{};return `<div class="row between"><span class="big">${pct(memPct(m))}</span><span class="xs muted">${bytes(m.memUsed)} / ${bytes(m.memTotal)}</span></div>${on("bar")?barHTML(memPct(m)):""}
+   <dl class="kv">${on("avail")?`<dt>Available</dt><dd>${bytes(x.available)}</dd>`:""}${on("commit")&&x.commitLimit?`<dt>Committed</dt><dd>${bytes(x.commitUsed)} / ${bytes(x.commitLimit)}</dd>`:""}${on("page")&&x.pageFile?`<dt>Page file</dt><dd>${bytes(x.pageFile)}</dd>`:""}${on("swap")&&x.swapTotal?`<dt>Swap</dt><dd>${bytes(x.swapUsed)} / ${bytes(x.swapTotal)}</dd>`:""}${on("cache")&&x.cached?`<dt>Cache</dt><dd>${bytes(x.cached)}</dd>`:""}</dl>`}},
+ temps:{name:"Temperatures",sizes:[[2,3],[2,2],[3,3],[3,4]],items:m=>sensorsOf(m,"temp").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
+  draw:(m,on)=>{if(needDriver(m))return noDriver();const l=sensorsOf(m,"temp").filter(s=>on(s.hw+"|"+s.name)&&s.value>0&&s.value<150);
+   if(!l.length)return '<p class="xs muted">No sensors shown.</p>';const g={};l.forEach(s=>{(g[tempGroup(s)]=g[tempGroup(s)]||[]).push(s)});
+   return ["CPU","GPU","Disks","Motherboard","Other"].filter(k=>g[k]).map(k=>{const mx=Math.max(...g[k].map(s=>s.value));
+    return `<details class="fold" data-fold="temps.${k}" ${(S.prefs.collapsed||{})["temps."+k]?"":"open"}><summary><span class="lbl">${k}</span><span class="num small ${mx>85?"crit":mx>70?"warn":""}">${temp(mx)}</span><span class="chev">${svg("chev",14)}</span></summary>
+    ${g[k].map(s=>`<div class="li"><span class="ell">${esc(s.name)}</span><span class="num ${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span></div>`).join("")}</details>`}).join("")}},
+ fans:{name:"Fans",sizes:[[2,2],[2,3],[3,2]],items:m=>sensorsOf(m,"fan").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
+  draw:(m,on)=>{if(needDriver(m))return noDriver();return sensorsOf(m,"fan").filter(s=>on(s.hw+"|"+s.name)).map(s=>`<div class="li"><span class="ell" title="${esc(s.name)}">${esc(fanName(S.node,s.name))}</span><span class="num ${s.value===0?"muted":""}">${Math.round(s.value)} rpm</span></div>`).join("")||'<p class="xs muted">No fans reported.</p>'}},
+ gpu:{name:"GPU",sizes:[[2,2],[3,2],[3,3]],items:m=>gpuOf(m).map(s=>[s.kind+"|"+s.name,s.name+" ("+s.kind+")"]),
+  draw:(m,on)=>{const g=gpuOf(m).filter(s=>on(s.kind+"|"+s.name));if(!gpuOf(m).length)return '<p class="xs muted">No GPU sensors.</p>';
+   return `<p class="xs muted ell">${esc(gpuOf(m)[0].hw)}</p>`+g.map(s=>s.kind==="load"?`<div><div class="li small"><span>${esc(s.name)}</span><span>${pct(s.value)}</span></div>${barHTML(s.value)}</div>`:`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.kind==="temp"?temp(s.value):s.value.toFixed(1)}</span></div>`).join("")}},
+ disks:{name:"Disks",sizes:[[3,2],[3,3],[4,3],[4,4]],items:m=>(m.disks||[]).map(d=>["d:"+d.name,"Volume "+d.name]).concat((m.physDisks||[]).map(p=>["p:"+p.name,"Drive "+p.name]),[["io","Read and write speed"]]),
+  draw:(m,on)=>(m.disks||[]).filter(d=>on("d:"+d.name)).map(d=>{const u=d.total?100*(d.total-d.free)/d.total:0;return `<div class="col" style="gap:2px"><div class="li small"><span class="ell"><b>${esc(d.name)}</b> <span class="muted">${esc(d.label||"")}</span></span><span class="muted xs">${bytes(d.free)} free</span></div>${barHTML(u)}${on("io")&&(d.read||d.write)?`<span class="xs muted">read ${rate(d.read)} · write ${rate(d.write)}</span>`:""}</div>`}).join("")+
+   (m.physDisks||[]).filter(p=>on("p:"+p.name)).map(p=>`<div class="li small"><span class="row nowrap" style="gap:6px;min-width:0"><span class="ell">${esc(p.name)}</span><span class="pill ${p.health==="healthy"?"good":p.health==="unknown"?"":"crit"}" title="SMART status">${esc(p.health==="healthy"?"SMART OK":p.health)}</span></span>${p.temp?`<span class="num ${p.temp>60?"warn":""}">${temp(p.temp)}</span>`:""}</div>`).join("")},
+ net:{name:"Network",sizes:[[3,2],[4,2],[3,3]],items:m=>[["total","Total"]].concat((m.adapters||[]).filter(a=>a.up).map(a=>["a:"+a.name,a.name]),[["mac","MAC addresses"]]),
+  draw:(m,on)=>`${on("total")?`<div class="li"><span class="big" style="font-size:20px">↓ ${fmtRate(m.rx)}</span><span class="num">↑ ${fmtRate(m.tx)}</span></div>`:""}
+   ${(m.adapters||[]).filter(a=>a.up&&on("a:"+a.name)).map(a=>{const ip=(m.nets||[]).find(x=>x.name===a.name);return `<div class="li small"><span class="ell"><b>${esc(a.name)}</b> <span class="muted">${ip?esc(ip.ip):""}</span></span><span>↓ ${fmtRate(a.rx)} ↑ ${fmtRate(a.tx)}</span></div>`}).join("")}
+   ${on("mac")?(m.nets||[]).map(x=>`<p class="xs muted">${esc(x.name)} · ${esc(x.mac)}</p>`).join(""):""}`},
+ sys:{name:"System",sizes:[[3,2],[3,3],[2,3]],items:[["device","Device"],["os","System"],["up","Up for"],["users","Signed in"],["reboot","Restart pending"],["battery","Battery"],["wol","Wake-on-LAN"]],
+  draw:(m,on)=>{const s=m.sys||{};return `<dl class="kv">${on("device")?`<dt>Device</dt><dd>${esc(m.name)}</dd>`:""}${on("os")?`<dt>System</dt><dd>${esc(m.os)} · ${esc(m.arch)}</dd>`:""}${on("up")?`<dt>Up for</dt><dd>${dur(m.uptime)}</dd>`:""}
+   ${on("users")&&s.users?`<dt>Signed in</dt><dd>${(s.users||[]).map(u=>esc(u.user||u)).join(", ")||"nobody"}</dd>`:""}${on("reboot")?`<dt>Restart pending</dt><dd>${s.rebootPending?'<span class="warn">Yes</span>':"No"}</dd>`:""}
+   ${on("battery")&&s.battery?`<dt>Battery</dt><dd>${esc(s.battery.percent)}%</dd>`:""}${on("wol")?`<dt>Wake-on-LAN</dt><dd title="${esc(m.wakeWhy||"")}">${wakeLabel((nodeById(S.node)||{}).wake||m.wake)}</dd>`:""}</dl>`}},
+ power:{name:"Power and voltages",sizes:[[2,3],[3,3]],items:m=>(m.sensors||[]).filter(s=>s.kind==="volt"||s.kind==="power").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
+  draw:(m,on)=>(m.sensors||[]).filter(s=>(s.kind==="volt"||s.kind==="power")&&on(s.hw+"|"+s.name)).map(s=>`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.value.toFixed(s.kind==="volt"?3:1)} ${s.kind==="volt"?"V":"W"}</span></div>`).join("")||'<p class="xs muted">No readings.</p>'},
+ // ---- widgets ----
+ cpuGauge:{name:"CPU gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(m.cpu,"CPU")},
+ memGauge:{name:"Memory gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(memPct(m),"Memory")},
+ hottest:{name:"Hottest sensor",widget:1,sizes:[[1,1],[2,1]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center"><span class="big ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="xs muted ell">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
+ sensor:{name:"Single sensor",widget:1,sizes:[[1,1],[2,1]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
+  draw:(m,on,t)=>{const s=(m.sensors||[]).find(s=>t.pick===s.hw+"|"+s.name+"|"+s.kind);if(!s)return '<p class="xs muted">Choose a sensor from the tile menu.</p>';
+   const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center"><span class="big">${v}</span><span class="xs muted ell">${esc(s.name)}</span></div>`}},
+ speed:{name:"Network speed",widget:1,sizes:[[2,1],[3,1]],draw:m=>`<div class="li" style="height:100%"><span class="num" style="font-size:18px">↓ ${fmtRate(m.rx)}</span><span class="num" style="font-size:18px">↑ ${fmtRate(m.tx)}</span></div>`},
+ uptime:{name:"Up for",widget:1,sizes:[[2,1]],draw:m=>`<div class="center"><span class="big" style="font-size:22px">${dur(m.uptime)}</span><span class="xs muted">since the last start</span></div>`},
+ clock:{name:"Clock",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const d=new Date();return `<div class="center"><span class="big" style="font-size:26px">${d.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))}</span><span class="xs muted">${d.toLocaleDateString([],{weekday:"long",day:"numeric",month:"long"})}</span></div>`}},
+ procs:{name:"Top processes",widget:1,sizes:[[3,3],[4,3],[3,4]],items:[["cpu","CPU"],["mem","Memory"]],perm:"procs.view",
+  draw:(m,on)=>{const l=(MG.procs||[]).slice().sort((a,b)=>(b.cpu||0)-(a.cpu||0)).slice(0,8);return l.map(p=>`<div class="li small"><span class="ell">${esc(p.name)}</span><span class="row" style="gap:8px">${on("cpu")?`<span class="num">${(p.cpu||0).toFixed(1)}%</span>`:""}${on("mem")?`<span class="muted">${bytes(p.mem)}</span>`:""}</span></div>`).join("")||'<p class="xs muted">Loading…</p>'}},
+ history:{name:"History chart",widget:1,sizes:[[4,2],[6,3],[3,2]],items:[["cpu","CPU"],["mem","Memory"],["temp","Hottest sensor"],["rx","Network in"]],single:true,perm:"metrics.history",
+  draw:(m,on,t)=>{const k=t.pick||"cpu",f={cpu:pct,mem:pct,temp,rx:fmtRate}[k];return MG.hist?`<p class="xs muted">${{cpu:"CPU",mem:"Memory",temp:"Hottest sensor",rx:"Network in"}[k]} · last 24 h</p>`+lineChart(MG.hist.points,k,f,k==="cpu"||k==="mem"?100:0):'<p class="xs muted">Loading…</p>'}},
+ actions:{name:"Quick actions",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const id=S.node;return `<div class="row" style="gap:6px;height:100%;align-items:center">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
+ note:{name:"Note",widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
+};
+const needDriver=m=>!m.sensorDriver&&(nodeById(S.node)||{}).os==="windows";
+const noDriver=()=>`<p class="xs muted">Needs the PawnIO sensor driver on this PC. <button class="ib" data-act="pawnInfo" data-arg="${S.node}" title="About PawnIO" aria-label="About PawnIO">i</button></p>`;
+// every Windows device without PawnIO gets a warning on Monitor, with details behind (i)
+function pawnBanner(){const miss=(S.site.nodes||[]).filter(n=>n.pawnio==="missing"&&can("metrics.view",n.id));if(!miss.length)return"";
+ return `<div class="banner warn" id="pawnb">${svg("warn",18)}<span class="grow">${miss.length===1?`<b>${esc(miss[0].name)}</b> has`:`${miss.map(n=>`<b>${esc(n.name)}</b>`).join(", ")} have`} no PawnIO driver: temperatures, fan speeds and some GPU and disk values are missing there.</span>
+  ${miss.map(n=>`<button class="ib" data-act="pawnInfo" data-arg="${n.id}" title="Details for ${esc(n.name)}" aria-label="Details for ${esc(n.name)}">i</button>`).join(miss.length>1?" ":"")}</div>`}
+ACT.pawnInfo=async a=>{const n=nodeById(a)||{name:"this PC"};const canInst=can("devices.config",a)&&n.online;
+ await dialog({title:"PawnIO on "+n.name,cancel:"Close",body:`<p class="small">Action Tunnel reads temperatures, fan speeds, GPU data and disk activity on Windows through <b>LibreHardwareMonitor</b>. Since 2025 it needs the <b>PawnIO</b> driver, a small signed kernel driver installed separately. Without it, CPU, memory, disks and network still work.</p>
+  <p class="small"><b>Install it</b></p><ol class="small"><li>${canInst?`Press <b>Install on ${esc(n.name)}</b> below. The official installer downloads on that PC and Windows asks someone there to confirm.`:`On ${esc(n.name)}, download the installer from <a href="https://pawnio.eu" target="_blank" rel="noopener">pawnio.eu</a> and run it.`}</li><li>Temperatures appear within a minute. If not, restart the Action Tunnel service on it.</li></ol>
+  <p class="xs muted">PawnIO is a separate project (pawnio.eu) and is not bundled with Action Tunnel.</p>`,
+  extra:`<a class="btn" href="https://pawnio.eu" target="_blank" rel="noopener">${svg("link",16)}pawnio.eu</a>${canInst?`<button class="btn pri" type="button" id="pawninst">Install on ${esc(n.name)}</button>`:""}`,
+  init:d=>{const b=d.querySelector("#pawninst");if(b)b.onclick=async()=>{b.disabled=true;try{const r=await api("/api/sensors/pawnio","POST",{},a);toast(r.message,9000);d.close()}catch(e){const x=d.querySelector("#derr");x.textContent=e.message;x.classList.remove("hide");b.disabled=false}}}})};
+const gpuOf=m=>(m.sensors||[]).filter(s=>/gpu|nvidia|radeon|amd.*graphics/i.test(s.hw));
+const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;return `<div class="center"><svg viewBox="0 0 100 80" style="width:100%;max-height:80%"><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="${p>90?"var(--crit)":p>75?"var(--warn)":"var(--accent)"}" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${p*0.75*1.333} 200"/><text x="50" y="58" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${Math.round(p)}%</text></svg><span class="xs muted">${l}</span></div>`};
+
+const MG={tiles:[],cols:6,m:null,drag:null};
+const DEFAULT_LAYOUT=[["cpu",0,0],["mem",3,0],["cpuGauge",5,0],["memGauge",5,1],["temps",0,2],["fans",2,2],["net",4,2],["disks",0,5],["sys",3,5],["gpu",6,0]];
+function monLayout(){const L=(S.prefs.mon||{})[S.node]||(S.prefs.mon||{})._default;
+ if(L&&L.length)return L.map(t=>Object.assign({},t));
+ return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text})=>({id,type,x,y,w,h,hide,pick,text}));S.prefs.mon[S.node]=l;S.prefs.mon._default=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+
+// Place tiles: the anchored tile keeps its square; every other tile keeps its column and
+// rises as high as it can without overlapping (tiles below are pushed down).
+function packTiles(tiles,cols,anchor){
+ const placed=[],hit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+ tiles.forEach(t=>{t.w=Math.min(t.w,cols);t.x=Math.max(0,Math.min(t.x,cols-t.w));t.y=Math.max(0,t.y)});
+ const order=tiles.filter(t=>t!==anchor).sort((a,b)=>a.y-b.y||a.x-b.x);
+ if(anchor)placed.push(anchor);
+ for(const t of order){let y=0;while(placed.some(p=>hit({x:t.x,y,w:t.w,h:t.h},p)))y++;
+  // a tile pushed down by the anchor stays below it; one above keeps rising
+  t.y=y;placed.push(t)}
+ return tiles}
+
+VIEWS.monitor=V=>{const n=nodeById(S.node);
+ V.innerHTML=head("Monitor",`Live · every ${S.prefs.refresh||2} s`,`<button class="btn icon" data-act="monLayout" title="Edit layout" aria-label="Edit layout">${svg("edit",18)}</button><button class="btn icon" data-act="monAdd" title="Add a tile" aria-label="Add a tile">${svg("plus",18)}</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>`)+pawnBanner()+nodeChips(x=>can("metrics.view",x.id))+`<div id="mgrid" class="mgrid"></div>`;
+ if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
+ MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.hist=null;MG.procs=null;
+ buildGrid();
+ every((S.prefs.refresh||2)*1000,async()=>{try{const m=await nodeApi("/api/metrics");MG.m=m;if(S.view==="monitor")fillTiles()}catch(e){toast(e.message)}});
+ if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{MG.procs=(await nodeApi("/api/processes")).procs}catch(e){}});
+ if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{MG.hist=await nodeApi("/api/history?hours=24");fillTiles()}catch(e){}})};
+
+function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
+function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
+ g.innerHTML=MG.tiles.map(t=>`<section class="tile card" data-tile="${t.id}"><header class="th" data-grip="${t.id}"><span class="grip" aria-hidden="true">⠿</span><h3>${esc(TILES[t.type].name)}</h3><button class="btn icon ghost sm" data-act="monTile" data-arg="${t.id}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div></section>`).join("");
+ placeAll();fillTiles()}
+function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
+function placeAll(skip){const g=$("#mgrid");let rows=0;
+ MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${t.id}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
+ g.style.height=(rows*(CELL+GAP))+"px"}
+function fillTiles(){const m=MG.m;if(!m)return;const g=$("#mgrid");
+ MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];try{el.innerHTML=TILES[t.type].draw(m,on,t)}catch(e){el.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`}})}
+addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
+
+// ---- drag and drop (mouse, pen and touch) ----
+document.addEventListener("pointerdown",e=>{const h=e.target.closest("[data-grip]");if(!h||e.target.closest("button")||e.button>0)return;
+ const t=MG.tiles.find(x=>x.id===h.dataset.grip),el=h.closest(".tile"),g=$("#mgrid"),r=g.getBoundingClientRect(),p=px(t);
+ e.preventDefault();MG.drag={t,el,dx:e.clientX-r.left-p.left,dy:e.clientY-r.top-p.top,orig:MG.tiles.map(x=>({x:x.x,y:x.y})),ph:document.createElement("div")};
+ MG.drag.ph.className="tile-ph";Object.assign(MG.drag.ph.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"});g.appendChild(MG.drag.ph);
+ el.classList.add("dragging");h.setPointerCapture(e.pointerId)});
+document.addEventListener("pointermove",e=>{const d=MG.drag;if(!d)return;const g=$("#mgrid"),r=g.getBoundingClientRect();
+ const left=e.clientX-r.left-d.dx,top=e.clientY-r.top-d.dy;d.el.style.transform=`translate(${left}px,${top}px)`;
+ const x=Math.max(0,Math.min(MG.cols-d.t.w,Math.round(left/(CELL+GAP)))),y=Math.max(0,Math.round(top/(CELL+GAP)));
+ if(x===d.t.x&&y===d.t.y&&d.moved)return;d.moved=true;
+ MG.tiles.forEach((x0,i)=>{x0.x=d.orig[i].x;x0.y=d.orig[i].y}); // others respond from where they started
+ d.t.x=x;d.t.y=y;packTiles(MG.tiles,MG.cols,d.t);placeAll(d.t);const p=px(d.t);d.ph.style.transform=`translate(${p.left}px,${p.top}px)`;
+ if(e.clientY>innerHeight-40)scrollBy(0,12);else if(e.clientY<60)scrollBy(0,-12)});
+const endDrag=()=>{const d=MG.drag;if(!d)return;MG.drag=null;d.ph.remove();d.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();if(d.moved)saveLayout()};
+document.addEventListener("pointerup",endDrag);document.addEventListener("pointercancel",endDrag);
+
+// ---- tile menu, adding tiles, options ----
+ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const items=typeof T.items==="function"?T.items(MG.m||{}):(T.items||[]);
+ const f=[{key:"size",label:"Size (squares)",type:"select",value:t.w+"x"+t.h,options:T.sizes.map(s=>[s[0]+"x"+s[1],s[0]+" × "+s[1]])}];
+ if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items});
+ else if(items.length)items.forEach((it,i)=>f.push({key:"i"+i,label:it[1],type:"check",value:!(t.hide||{})[it[0]]}));
+ if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
+ const fans=t.type==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
+ const r=await dialog({title:T.name,body:!T.single&&items.length?'<p class="small muted">Line items shown in this tile:</p>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${a}">Remove tile</button>`});
+ if(!r)return;const [w,h]=r.size.split("x").map(Number);t.w=w;t.h=h;
+ if(T.single)t.pick=r.pick;else{t.hide={};items.forEach((it,i)=>{if(!r["i"+i])t.hide[it[0]]=true})}
+ if(t.type==="note")t.text=r.text;
+ if(fans.length){S.prefs.fanNames=S.prefs.fanNames||{};const mine=S.prefs.fanNames[S.node]=S.prefs.fanNames[S.node]||{};fans.forEach((s,i)=>{const v=(r["fn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
+ buildGrid();saveLayout()};
+// every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom
+ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node)),have=new Set(MG.tiles.map(t=>t.type));
+ await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Drag tiles by their title to arrange them.</p><div class="chkgrid">${list.map(([k,T])=>`<label class="chk"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
+  onOk:async(v,d)=>{const want=new Set([...d.querySelectorAll("[data-mt]")].filter(x=>x.checked).map(x=>x.dataset.mt));
+   MG.tiles=MG.tiles.filter(t=>want.has(t.type));let bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);
+   want.forEach(k=>{if(!MG.tiles.some(t=>t.type===k)){const T=TILES[k];MG.tiles.push({id:"t"+Date.now().toString(36)+k,type:k,x:0,y:bottom,w:T.sizes[0][0],h:T.sizes[0][1],hide:{}});bottom+=T.sizes[0][1]}});
+   buildGrid();saveLayout()}})};
+// folded groups (temperatures) are remembered with the account, shared with the Android app
+document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.dataset.fold)return;S.prefs.collapsed=S.prefs.collapsed||{};const c=!d.open;if(!!S.prefs.collapsed[d.dataset.fold]===c)return;S.prefs.collapsed[d.dataset.fold]=c;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)},true);
+ACT.monRemove=a=>{$("#dlg").close();MG.tiles=MG.tiles.filter(x=>x.id!==a);buildGrid();saveLayout()};
+ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node));
+ const r=await dialog({title:"Add a tile",wide:true,body:`<div class="addgrid">${list.map(([k,T])=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}"><span><b>${esc(T.name)}</b><br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>`,ok:"Add"});
+ const k=r&&r.type;if(!k)return;const T=TILES[k];
+ const bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);MG.tiles.push({id:"t"+Date.now().toString(36),type:k,x:0,y:bottom,w:T.sizes[0][0],h:T.sizes[0][1],hide:{}});
+ route();saveLayout()};
+ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key:"refresh",label:"Refresh every (seconds)",type:"number",value:S.prefs.refresh||2,min:1,max:60},{key:"units_temp",label:"Temperature unit",type:"select",value:S.prefs.units_temp||"C",options:[["C","°C"],["F","°F"]]},
+  {key:"units",label:"Network speed",type:"select",value:S.prefs.units||"bits",options:[["bits","bits per second"],["bytes","bytes per second"]]},{key:"reset",label:"Reset this device's layout to the default",type:"check"}],ok:"Save"});
+ if(!r)return;S.prefs.refresh=Math.max(1,+r.refresh||2);S.prefs.units_temp=r.units_temp;S.prefs.units=r.units;if(r.reset&&S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}await savePrefs();route()};
