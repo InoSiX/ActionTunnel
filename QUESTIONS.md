@@ -15,4 +15,7 @@
 | 11 | Play Store: replace the generated release keystore with your own? | A generated keystore signs this build; use your own for the store |
 | 12 | Licensing model (free tier / paid remote access) | Not implemented |
 | 13 | rclone for cloud storage: bundle rclone.exe with the installer? | Not bundled; put rclone.exe next to ActionTunnel.exe |
+| 15 | VPN address range for phones and PCs | 100.88.0.0/16 inside the tunnel (unlikely to clash with home networks); UDP 47112 |
+| 16 | Windows firewall on Public networks | Allowed by default since 0.5.0 (encrypted, pinned); Settings › Connection limits it to Private |
+| 17 | VNC server to offer on Windows | TightVNC 2.8.85 (GPL, free). RealVNC or UltraVNC could replace it |
 | 14 | Relay: byte-level splicing (end-to-end TLS through the relay) vs. the current API-level relay where the relay holder, a trusted site member, forwards authenticated requests | API-level relay |

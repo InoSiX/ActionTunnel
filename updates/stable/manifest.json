@@ -1,64 +1,64 @@
 {
   "channel": "stable",
-  "expires": 1858078445,
+  "expires": 1858115910,
   "files": {
     "linux-amd64": {
-      "sha256": "d3f94470386529800d04930ca6fe5aaf8cf377014cc854e34330233d9ca95507",
-      "size": "11206840",
+      "sha256": "9bd0315cdb6193e9f068cda0ab8dfe15424aae24a7a8282a6ed9a6f2fd83939a",
+      "size": "14094520",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "f011f0a34b092efbfdca54f6b92e9da046226b546b776711b3f43c3f0f0d5e53",
-      "size": "10617016",
+      "sha256": "8f8124046e210c2cbc1efefcf55f7787ea278b071ffb6a829ded4b954fd314a0",
+      "size": "13369528",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "a4b2cf10233ca09819ba22811e1ab321fc08bb973ee9af0f3fd0ef02b9fe527d",
-      "size": "3894734",
-      "url": "android/ActionTunnel-0.4.0.apk"
+      "sha256": "1fd8c8bd806c7a69939a95acfe7141e15d26cb7ddc06ce8b758814d96616ecfb",
+      "size": "15255030",
+      "url": "android/ActionTunnel-0.5.0.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "89a6ff62e78a601ec6fe969f19ddd2c3c698d49867e706b4d174a8609aba39b1",
-      "size": "3770748",
-      "url": "linux-x64/actiontunnel_0.4.0_amd64.deb"
+      "sha256": "f56ecaf8edd28bc4a206d8f869c37bc3054ef93ca64d8a6a767b3e2d8eacd3c2",
+      "size": "4573920",
+      "url": "linux-x64/actiontunnel_0.5.0_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "0a923bcef234dc0a60ad386077ff626b21428a8626aa6fa92a81cabdaee6e4e3",
-      "size": "3391130",
-      "url": "raspberry-pi-arm64/actiontunnel_0.4.0_arm64.deb"
+      "sha256": "4b42814d9d7f40b1ada395d3d43ae4060b248472c6c7c4823ad0505ee47bb1d6",
+      "size": "4143356",
+      "url": "raspberry-pi-arm64/actiontunnel_0.5.0_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "25b6666e0c6f404a43fafab2c3cffd5da2d8db37190b19f2de6988825417ccbf",
-      "size": "4567040",
-      "url": "synology/ActionTunnel-0.4.0-x86_64.spk"
+      "sha256": "5f6c830aaa90649c343e31957fe5d3fa8b2d6c719c88707849e5711859e5202b",
+      "size": "5580800",
+      "url": "synology/ActionTunnel-0.5.0-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows package (folder on GitHub)",
       "link": "https://github.com/InoSiX/ActionTunnel/tree/main/windows"
     },
     "windows-amd64": {
-      "sha256": "23d4ca01b535da0015009ba453f84660030d79c687c100072552ed956e94e421",
-      "size": "11750912",
+      "sha256": "1506cb4165776546acaf2aed4398a394d1a3e40ff38e5265855f5052942ef2e0",
+      "size": "14678016",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "8d18dc491294dada172ba690983f0c4037e93f21c15c3942c7bc70d1de327fe9",
+      "sha256": "a8d84ae3603f5578433f023d65ae55a7df6c7c2366c70750e81846279e3a9a5d",
       "size": "69120",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "8b2695ffde9d29d4b87f8a142f18f49bac8d28b325c08b06f407cc4759434e13",
+      "sha256": "745748ca322a52a239125d266df858caaaf32c30615bb94be154ff53623dc2f3",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Join handshake and QR join, relay holder warnings, backups, profile import/export, units, PawnIO install, updates from GitHub.",
-  "sig": "74e1tfq8qcDWGBpL8ikTj28//GwTnTCIDXKPt2K1ABLjPVVcaIxecu8CJJ2JKqh02bVjWRQnOhVYufGQ/3vJAg==",
-  "version": "0.4.0"
+  "notes": "0.5.0: VPN to the relay holder, cloud sign-in and space, PC backups, Deployment, phones in Files, Transfers button, fixes for wake from sleep, Public networks and the power countdown.",
+  "sig": "i4/11uN0ncmLXGZ/aziA/V0v126m0YGErolojIVxEYrepXwxItB/ULFWzzhIA2SLdYpLTz7k5Z+h82p6Q/eDCA==",
+  "version": "0.5.0"
 }

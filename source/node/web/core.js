@@ -116,7 +116,7 @@ async function boot(){
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
-  S.bg=setInterval(refreshSite,15000);pollNotes();setInterval(pollNotes,30000);return}
+  S.bg=setInterval(refreshSite,15000);pollNotes();setInterval(pollNotes,30000);pollActivity();setInterval(pollActivity,8000);return}
  $("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");
  if(st.setup)return setupScreen(a,st);
  loginScreen(a,st)}
@@ -283,15 +283,18 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
  if(n&&n.self){setTimeout(()=>{if(port&&+port!==+location.port)location.href=`${location.protocol}//${location.hostname}:${port}/`;else boot()},7000)}else setTimeout(refreshSite,8000)}
 
 // ---------- shell ----------
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["transfers","Transfers"],["tools","Tools"],["connectors","Connectors"],["admin","Admin"],["settings","Settings"]];
-const MOBILE=["home","monitor","files","transfers"];
-function navVisible(k){switch(k){case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+// Transfers left the main list in 0.5: the button in the title bar shows them while
+// anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Cloud"],["remote","Remote connections"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Connectors"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const MOBILE=["home","monitor","files","cloud"];
+function navVisible(k){switch(k){case"transfers":return false;case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
- $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");
+ $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
  const items=NAV.filter(n=>navVisible(n[0]));
  $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
+  <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
   <div class="me"><b>${esc(S.me.user)}</b><span class="small muted">${S.me.master?"Master":cap(S.me.role||"")} · ${esc(S.me.site)}</span><button class="btn sm" data-act="logout">Sign out</button></div>`;
  updateReach();updateBadges();renderPending();renderRelay()}
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
@@ -332,7 +335,7 @@ function route(){
 addEventListener("hashchange",()=>{if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}
 
-VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBILE.includes(n[0])&&navVisible(n[0])).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
+VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBILE.includes(n[0])&&(navVisible(n[0])||n[0]==="transfers")).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
  <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
 
 // ---------- notifications ----------

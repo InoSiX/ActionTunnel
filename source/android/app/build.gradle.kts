@@ -22,8 +22,8 @@ android {
         applicationId = "app.actiontunnel"
         minSdk = 29
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.4.0"
+        versionCode = 50
+        versionName = "0.5.0"
     }
 
     signingConfigs {
@@ -69,4 +69,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // WireGuard tunnel library (Apache 2.0), the VPN to the relay holder
+    implementation("com.wireguard.android:tunnel:1.0.20230706")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }

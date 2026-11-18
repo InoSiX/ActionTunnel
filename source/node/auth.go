@@ -550,6 +550,8 @@ func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			a.recPut("node", id, nr, false, "", nil)
 		}
 		a.addrs[id] = addr
+		a.online[id] = time.Now()
+		a.removeStaleTwinsLocked(c, id) // the same PC set up again: its old entry goes
 		a.mu.Unlock()
 	}
 	a.auditLog(c, "node.add", fmt.Sprint(out["name"]), true)
@@ -1036,7 +1038,7 @@ func (a *App) hMyPrefs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func publicUser(u *UserRec) map[string]any {
 	return map[string]any{"name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.Perms, "folders": u.Folders,
-		"storage": u.Storage, "totp": u.TOTP != "", "created": u.Created, "requested": u.Requested, "note": u.Note}
+		"storage": u.Storage, "totp": u.TOTP != "", "created": u.Created, "requested": u.Requested, "note": u.Note, "vpn": !u.NoVPN}
 }
 
 func (a *App) hUsers(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -1072,6 +1074,7 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Folders  []string
 		Storage  map[string]string
 		New      bool
+		VPN      *bool // nil = unchanged; every account may use the VPN unless turned off
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -1136,6 +1139,9 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		if in.Status == "active" || in.Status == "disabled" {
 			u.Status = in.Status
+		}
+		if in.VPN != nil {
+			u.NoVPN = !*in.VPN
 		}
 	}
 	if err := a.recPut("user", id, u, false, c.Name, key); err != nil {

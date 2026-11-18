@@ -3,7 +3,7 @@
 # Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), JDK 17+ with the
 # Android SDK (ANDROID_HOME), python3 (packaging), tar, dpkg-deb.
 set -euo pipefail
-VERSION=0.4.0
+VERSION=0.5.0
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
 export GOTOOLCHAIN=local CGO_ENABLED=0

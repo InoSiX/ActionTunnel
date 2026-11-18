@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -36,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
@@ -144,8 +146,24 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    private var vpnPerm: CompletableDeferred<Boolean>? = null
+    private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vpnPerm?.complete(r.resultCode == RESULT_OK) }
+
+    /** Asks Android once for permission to set up a VPN (the system shows its own dialog). */
+    suspend fun vpnPermission(): Boolean {
+        val i = android.net.VpnService.prepare(this) ?: return true
+        val d = CompletableDeferred<Boolean>()
+        vpnPerm = d
+        vpnLauncher.launch(i)
+        return d.await()
+    }
+
+    override fun onStart() { super.onStart(); AppState.onForeground() }
+    override fun onStop() { AppState.onBackground(); super.onStop() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Act.vpn = { vpnPermission() }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -170,6 +188,7 @@ class MainActivity : FragmentActivity() {
 }
 
 object Act {
+    var vpn: (suspend () -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
 }
@@ -303,8 +322,9 @@ fun RequestScreen() {
 
 data class NavItem(val key: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
+// Transfers moved to the title bar (shown while something runs or is scheduled); Cloud sits next to Files.
 val NAV = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor", "Monitor", Icons.AutoMirrored.Outlined.ShowChart),
-    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows),
+    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("cloud", "Cloud", Icons.Outlined.Cloud),
     NavItem("more", "More", Icons.Outlined.MoreHoriz))
 
 @Composable
@@ -312,7 +332,11 @@ fun MainScaffold() {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(AppState.message) { if (AppState.message.isNotEmpty()) { snack.showSnackbar(AppState.message); AppState.message = "" } }
     Every(30_000) { Notes.poll() }
-    Every(20_000) { AppState.refresh() }
+    Every(20_000) { if (AppState.foreground) AppState.refresh() }
+    Every(8_000) { if (AppState.foreground) Activity.poll() }
+    Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
+    // the VPN follows the relay holder, and comes back on after the app was restarted
+    Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (Store.str("vpnOn", "") == "1" && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect(Store.str("vpnAll", "").isNotEmpty()) }
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }
@@ -333,6 +357,10 @@ fun MainScaffold() {
                     }
                 },
                 actions = {
+                    // Transfers: only while a device is copying or a transfer is scheduled
+                    if (Activity.count > 0) IconButton({ AppState.go("transfers") }) {
+                        BadgedBox(badge = { Badge { Text("${Activity.count}") } }) { Icon(Icons.AutoMirrored.Outlined.CompareArrows, "Transfers: ${Activity.running} running, ${Activity.scheduled} scheduled", tint = MaterialTheme.colorScheme.primary) }
+                    }
                     IconButton({ AppState.go("more", "notes") }) {
                         BadgedBox(badge = { if (AppState.notesUnseen > 0) Badge { Text("${AppState.notesUnseen}") } }) { Icon(Icons.Outlined.Notifications, "Notifications") }
                     }
@@ -351,7 +379,11 @@ fun MainScaffold() {
                 })
         },
         bottomBar = {
-            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.height(72.dp)) {
+            // The bar's own height (64 dp) plus the system navigation area below it. A fixed
+            // height of 72 dp used to include the gesture or button area, so on phones with
+            // three-button navigation the icons were squeezed and hard to press.
+            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+                modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
                 NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
             }
         }
@@ -368,6 +400,7 @@ fun MainScaffold() {
                     "monitor" -> MonitorScreen()
                     "files" -> FilesScreen()
                     "transfers" -> TransfersScreen()
+                    "cloud" -> CloudScreen()
                     else -> MoreScreen()
                 }
                 }

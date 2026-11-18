@@ -48,6 +48,7 @@ func (a *App) hNodeSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	n := a.node
 	n.SiteKey = nil
+	n.VPN = VPNConf{Pub: a.node.VPN.Pub} // the private key never leaves the device
 	n.DDNSToken = map[bool]string{true: "set", false: ""}[a.node.DDNSToken != ""]
 	out := map[string]any{"node": n, "interfaces": vpnAdapters(), "nets": localNets(), "version": version, "os": osName(), "dataDir": a.dir,
 		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP}
@@ -99,7 +100,7 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	staged := false
 	for k, v := range in {
 		switch k {
-		case "nodeId", "siteId", "siteKey", "siteRoot", "folders", "siteName", "keyGen", "prevKeys", "pending", "tokenOverride", "wakeMacs":
+		case "nodeId", "siteId", "siteKey", "siteRoot", "folders", "siteName", "keyGen", "prevKeys", "pending", "tokenOverride", "wakeMacs", "vpn":
 			continue
 		case "ddnsToken":
 			var s string
@@ -130,7 +131,8 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 		fail(w, 400, "bad settings")
 		return
 	}
-	nn.SiteKey, nn.Pending = a.node.SiteKey, a.node.Pending
+	nn.SiteKey, nn.Pending, nn.VPN = a.node.SiteKey, a.node.Pending, a.node.VPN
+	fwChanged := nn.FwPrivateOnly != a.node.FwPrivateOnly
 	nn.Name = strings.TrimSpace(nn.Name)
 	if nn.Name == "" || len(nn.Name) > 40 {
 		a.mu.Unlock()
@@ -166,6 +168,9 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	pend := a.pendingList()
 	a.mu.Unlock()
 	a.auditLog(c, "node.settings", "", true)
+	if fwChanged {
+		go firewallAtStart(a)
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "restartNeeded": staged || len(pend) > 0, "pending": pend})
 }
 

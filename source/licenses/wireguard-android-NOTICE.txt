@@ -1,0 +1,7 @@
+The Android app includes the WireGuard tunnel library for Android
+(com.wireguard.android:tunnel 1.0.20230706, https://git.zx2c4.com/wireguard-android),
+Copyright (C) WireGuard LLC, licensed under the Apache License, Version 2.0
+(the same licence as Action Tunnel, see LICENSE at the top of this repository).
+Its embedded wireguard-go is licensed under the MIT licence (wireguard-go-LICENSE.txt).
+
+"WireGuard" is a registered trademark of Jason A. Donenfeld.

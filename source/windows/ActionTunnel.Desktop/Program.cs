@@ -118,6 +118,11 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Close the tray app", null, (o, e) => Quit()));
             icon = new NotifyIcon { Icon = AppIcon, Text = "Action Tunnel", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += (o, e) => ShowWindow();
+            // The marshalling control must get its window handle here, on the UI thread.
+            // Created lazily from the helper thread, it belonged to a thread without a
+            // message loop: the power countdown opened there and showed "Not Responding".
+            marshal.CreateControl();
+            var _ = marshal.Handle;
             helper = new Helper(this);
             helper.Start();
             new Thread(() => { while (true) { showEvent.WaitOne(); Ui(ShowWindow); } }) { IsBackground = true }.Start();
@@ -127,7 +132,6 @@ namespace ActionTunnel.Desktop
         readonly Control marshal = new Control();
         public void Ui(Action a)
         {
-            if (!marshal.IsHandleCreated) marshal.CreateControl();
             if (marshal.InvokeRequired) marshal.BeginInvoke(a); else a();
         }
 
@@ -585,6 +589,9 @@ namespace ActionTunnel.Desktop
                         warn.Show();
                         warn.Activate();
                     });
+                    break;
+                case "warn-close": // the PC slept and woke: the countdown is over
+                    tray.Ui(() => { warn?.Close(); warn = null; });
                     break;
                 case "warn-cancel":
                     tray.Ui(() => { warn?.Close(); warn = null; });

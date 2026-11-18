@@ -46,7 +46,7 @@ const F={roots:null,panes:[{loc:"",ents:[],sel:new Set(),cached:false},{loc:"",e
 function locLabel(loc){if(!loc)return"";const p=loc.split("/");if(p[0]==="n")return [nodeName(p[1])].concat(p.slice(2)).join(" / ");const s=(S.site.storage||[]).find(x=>x.id===p[1]);return [s?s.name:p[1]].concat(p.slice(2)).join(" / ")}
 const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
 VIEWS.files=async V=>{
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="sendPhone" title="Send the selected files to your phone">${svg("android",16)}To phone</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of [0,1]){if(!F.panes[i].loc){const first=i===0?F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length):null;
@@ -54,7 +54,7 @@ VIEWS.files=async V=>{
   F.panes[i].loc=first?`n/${first.id}/${first.folders[0]}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||"")}
   loadPane(i)}
  drawQueue()};
-function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type.toUpperCase()})`]));
+function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
  const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
 async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();
  if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
@@ -131,8 +131,9 @@ function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
  ${j.error?`<p class="small crit">${esc(j.error)}</p>`:""}<div class="row" style="gap:6px">${acts}<button class="btn sm ghost" data-act="joblog" data-id="${j.id}">Details</button></div></div>`}
 S.jobs=[];
 VIEWS.transfers=V=>{const t=S.sub||"active";
- V.innerHTML=head("Transfers","Jobs run on the devices themselves; this page only shows them")+tabs([["active","Active"],["scheduled","Saved and scheduled"],["done","Done"]],t)+`<section class="card" id="jl"><p class="empty">Loading…</p></section>`;
+ V.innerHTML=head("Transfers","Jobs run on the devices themselves; this page only shows them")+tabs([["active","Active"],["scheduled","Saved and scheduled"],["backups","PC backups"],["done","Done"]],t)+`<section class="card" id="jl"><p class="empty">Loading…</p></section>`;
  if(t==="scheduled")return drawSaved();
+ if(t==="backups")return drawBackups();
  every(3000,async()=>{try{const r=await api("/api/jobs");S.jobs=r.jobs;if(S.view!=="transfers")return;const l=r.jobs.filter(j=>t==="done"?!!j.finished:!j.finished);
   const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":"Nothing running. Start a copy from Files."}</p>`)}catch(e){}})};
 ACT.jobact=async(a,b)=>{if(a==="cancel"&&!await confirmDo("Cancel this transfer? Files already copied stay where they are.","Cancel transfer",true))return;await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a});toast("Done");drawQueue()};

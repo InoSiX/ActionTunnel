@@ -67,6 +67,7 @@ type UserRec struct {
 	Created   int64               `json:"created"`
 	Requested string              `json:"requested,omitempty"`
 	Note      string              `json:"note,omitempty"`
+	NoVPN     bool                `json:"noVpn,omitempty"` // VPN access revoked (all accounts have it by default)
 }
 
 type NodeRec struct {
@@ -94,6 +95,9 @@ type NodeRec struct {
 	WebUI    string          `json:"webUi,omitempty"` // e.g. DSM's address; apps show a button for it
 	PawnIO   string          `json:"pawnio,omitempty"` // Windows: "ok" or "missing" (temperatures and fans need it)
 	NetWarn  string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
+	VPNPub   string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
+	NoWake   bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
+	AppVer   string          `json:"appVer,omitempty"`
 }
 
 type WakeDevRec struct {
@@ -145,6 +149,8 @@ type SiteSettings struct {
 	PairAnyone   bool                `json:"pairAnyone"`
 	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
+	VPNOff       bool                `json:"vpnOff,omitempty"`
+	Deploy       []DeployLink        `json:"deploy,omitempty"` // extra packages for Deployment > Deploy On
 }
 
 // ---------- permissions ----------
@@ -336,7 +342,7 @@ func (a *App) settings() *SiteSettings {
 // so a node holding the site key cannot inject scripts, storage, connectors or settings.
 var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
 	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
-	"wakedev": "devices.config", "label": "net.diag"}
+	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer"}
 
 func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
 
@@ -404,6 +410,18 @@ func (a *App) validKind(r, prev *Record) error {
 		return err
 	}
 	switch r.Kind {
+	case "vpnpeer":
+		return a.vpnPeerRule(r, prev, su)
+	case "inbox":
+		// the phone's owner may clear their own deliveries without transfer rights
+		for _, x := range []*Record{prev, r} {
+			if b := decode[InboxRec](x); x != nil && b != nil && (b.Owner == r.By || b.By == r.By) && (r.Del || canSome(su, perm)) {
+				return nil
+			}
+		}
+		if su.Master {
+			return nil
+		}
 	case "device":
 		owner := ""
 		if d := decode[DeviceRec](r); d != nil {
@@ -446,7 +464,7 @@ func (a *App) validKind(r, prev *Record) error {
 		if prev != nil && !su.Master && !su.can("users.manage", "*") {
 			o, n := decode[SiteSettings](prev), decode[SiteSettings](r)
 			if o != nil && n != nil && (o.WebInternet != n.WebInternet || o.SessionHours != n.SessionHours || o.LockoutN != n.LockoutN ||
-				o.AuditDays != n.AuditDays || o.PairAnyone != n.PairAnyone || o.UpdateURL != n.UpdateURL || o.UpdateToken != n.UpdateToken || o.PushKey != n.PushKey || !equalJSON(o.Roles, n.Roles)) {
+				o.AuditDays != n.AuditDays || o.PairAnyone != n.PairAnyone || o.UpdateURL != n.UpdateURL || o.UpdateToken != n.UpdateToken || o.VPNOff != n.VPNOff || o.PushKey != n.PushKey || !equalJSON(o.Roles, n.Roles)) {
 				return errors.New("only the master or a user manager can change security settings")
 			}
 		}
@@ -490,7 +508,7 @@ func (a *App) validRec(r, prev *Record) error {
 	if r.By == r.ID && prev != nil {
 		// A user may change their own password, two-factor, theme and layout.
 		old := decode[UserRec](prev)
-		if old != nil && old.Status == "active" && !old.Master && u.Master == old.Master && u.Status == old.Status && u.Role == old.Role &&
+		if old != nil && old.Status == "active" && !old.Master && u.Master == old.Master && u.Status == old.Status && u.Role == old.Role && u.NoVPN == old.NoVPN &&
 			equalJSON(u.Perms, old.Perms) && equalJSON(u.Folders, old.Folders) && equalJSON(u.Storage, old.Storage) {
 			if err := a.verifyWith(old.PubKey, r); err == nil {
 				return nil

@@ -68,7 +68,26 @@ object AppState {
         }
     }
 
-    fun toast(m: String) { message = m }
+    fun toast(m: String) { if (!quiet()) message = m }
+
+    // ---------- app switching ----------
+    // Android freezes the network of an app in the background and closes its sockets.
+    // Coming back, the first requests can fail for a few seconds while the phone
+    // reconnects: those are retried quietly instead of showing "Cannot reach".
+    var foreground by mutableStateOf(true)
+    @Volatile var resumedAt = 0L
+    private var backgroundAt = 0L
+    fun quiet() = System.currentTimeMillis() - resumedAt < 12_000
+
+    fun onBackground() { foreground = false; backgroundAt = System.currentTimeMillis() }
+    fun onForeground() {
+        val away = System.currentTimeMillis() - backgroundAt
+        foreground = true
+        if (backgroundAt == 0L) return
+        resumedAt = System.currentTimeMillis()
+        conn?.onResume(away)
+        if (screen == Screen.Main) scope.launch { kotlinx.coroutines.delay(400); refresh() }
+    }
 
     fun selectSite(s: SiteEntry) {
         Store.current = s.id

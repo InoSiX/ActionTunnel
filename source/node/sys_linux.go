@@ -819,3 +819,5 @@ func setClipboard(text string) bool              { return false }
 
 func pawnIOState() string       { return "" } // sensors come from the kernel; no driver to install
 func netProfileWarning() string { return "" }
+
+func firewallAtStart(a *App) {}

@@ -24,6 +24,10 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,8 +61,16 @@ fun MoreScreen() {
         "admin" -> Sub("Admin") { AdminScreen() }
         "settings" -> Sub("Settings") { SettingsScreen() }
         "notes" -> Sub("Notifications") { NotesScreen() }
+        "transfers" -> Sub("Transfers") { TransfersScreen() }
+        "remote" -> Sub("Remote connections") { RemoteScreen() }
+        "vpn" -> Sub("VPN") { VpnScreen() }
+        "deploy" -> Sub("Deployment") { DeployScreen() }
         else -> {
             val items = listOf(
+                Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
+                Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
+                Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
+                Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
                 Triple("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList) to (AppState.canAny("procs.view") || AppState.canAny("services.view")),
                 Triple("tools", "Tools", Icons.Outlined.Build) to (AppState.canAny("net.diag") || AppState.canAny("scripts.run") || AppState.canAny("logs.event")),
                 Triple("connectors", "Connectors", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),

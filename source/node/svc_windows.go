@@ -26,13 +26,19 @@ func (s *service) Execute(args []string, req <-chan svc.ChangeRequest, st chan<-
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { s.f(stop); close(done) }()
-	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent}
 	for {
 		select {
 		case c := <-req:
 			switch c.Cmd {
 			case svc.Interrogate:
 				st <- c.CurrentStatus
+			case svc.PowerEvent:
+				// PBT_APMRESUMESUSPEND (7) and PBT_APMRESUMEAUTOMATIC (18): back from
+				// sleep or hibernation, including a wake-on-LAN
+				if c.EventType == 7 || c.EventType == 18 {
+					signalResume()
+				}
 			case svc.Stop, svc.Shutdown:
 				st <- svc.Status{State: svc.StopPending}
 				close(stop)
@@ -90,14 +96,7 @@ func installService(exe, dataDir string, port int) error {
 	defer s.Close()
 	s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 5 * time.Second}, {Type: mgr.ServiceRestart, Delay: 10 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 30 * time.Second}}, 86400)
-	fw := func(args ...string) {
-		exec.Command("netsh", append([]string{"advfirewall", "firewall"}, args...)...).Run()
-	}
-	fw("delete", "rule", "name=Action Tunnel")
-	fw("delete", "rule", "name=ActionTunnel")
-	// home and work networks only; discovery only from the local subnet
-	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port), "program="+exe, "profile=private,domain")
-	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(discoveryPort), "program="+exe, "profile=private,domain", "remoteip=localsubnet")
+	ensureFirewall(exe, port, false)
 	// allow wake timers on the active power plan (schedules can wake the PC)
 	exec.Command("powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "BD3B718A-0680-4D9D-8AB2-E1D2B4AC806D", "1").Run()
 	exec.Command("powercfg", "/setactive", "SCHEME_CURRENT").Run()
@@ -153,4 +152,43 @@ func restartSelf() {
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	c.Start()
 	os.Exit(0)
+}
+
+// ensureFirewall (re)creates the inbound rules. Every connection is TLS with a
+// pinned certificate and signed calls, so by default the TCP port is open on
+// Public networks as well: a PC whose network Windows calls Public (common after a
+// router change or on some Wi-Fi) is then still reachable. privateOnly limits it to
+// Private and domain networks. Discovery stays limited to the local subnet.
+func ensureFirewall(exe string, port int, privateOnly bool) {
+	prof := "private,domain,public"
+	if privateOnly {
+		prof = "private,domain"
+	}
+	fw := func(args ...string) error {
+		c := exec.Command("netsh", append([]string{"advfirewall", "firewall"}, args...)...)
+		hideWindow(c)
+		return c.Run()
+	}
+	fw("delete", "rule", "name=Action Tunnel")
+	fw("delete", "rule", "name=ActionTunnel")
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port), "program="+exe, "profile="+prof)
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(discoveryPort), "program="+exe, "profile="+prof, "remoteip=localsubnet")
+	// replies to wake-on-LAN checks and the VPN port
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(vpnPort), "program="+exe, "profile="+prof)
+}
+
+// firewallAtStart keeps the rules in step with the settings and the program's
+// path after an update. Only the service (LocalSystem) can change them.
+func firewallAtStart(a *App) {
+	if !runningAsService {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	port, priv := a.node.Port, a.node.FwPrivateOnly
+	a.mu.Unlock()
+	ensureFirewall(exe, port, priv)
 }

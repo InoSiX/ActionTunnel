@@ -271,8 +271,16 @@ fun DeviceInfo(n: JSONObject) {
         KV("Status", if (n.b("online")) "Online" else "Asleep · seen ${ago(n.l("lastSeen"))}")
         n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
         if (m != null) KV("Up for", dur(m.l("uptime")))
-        KV("System", listOf(n.s("os"), n.s("version")).filter { it.isNotEmpty() }.joinToString(" · "))
-        KV("Wake-on-LAN", wakeLabel(n.s("wake")))
+        KV("System", n.s("os"))
+        var upd by remember { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Action Tunnel", Modifier.weight(1f), color = muted(), fontSize = 14.sp)
+            Text(n.s("version"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            TextButton({ upd = true }) { Text("Update…") }
+        }
+        if (upd) UpdateDeviceDialog(n) { upd = false }
+        KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
+        if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
         if (n.b("relay")) KV("Role", "Relay holder (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
         if (n.s("webUi").isNotEmpty()) TextButton({ openUrl(n.s("webUi")) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Open web interface") }
     }
@@ -289,7 +297,10 @@ fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
 fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Unit) {
     val id = n.s("id"); val m = Metrics.cache[id]; val online = n.b("online")
     when (def.kind) {
-        "wake" -> TileBox(onClick = if (!online && (AppState.can("power.wake", id) || AppState.me.length() == 0)) ({ wakeNow(id, n.s("name")) }) else null) {
+        "wake" -> if (!online && n.b("noWake")) TileBox {
+            TileLabel("Asleep · ${ago(n.l("lastSeen"))}")
+            Text("Wake-on-LAN off", fontWeight = FontWeight.SemiBold, color = muted(), fontSize = 14.sp)
+        } else TileBox(onClick = if (!online && (AppState.can("power.wake", id) || AppState.me.length() == 0)) ({ wakeNow(id, n.s("name")) }) else null) {
             TileLabel(if (online) "Awake" else "Asleep · ${ago(n.l("lastSeen"))}")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp), tint = if (online) good() else MaterialTheme.colorScheme.primary)

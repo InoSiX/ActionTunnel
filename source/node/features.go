@@ -1,0 +1,795 @@
+package main
+
+// 0.5.0: transfer activity, cloud sign-in and space, rclone install, backup sources,
+// deployment downloads and share links, VNC packages.
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ---------- activity: what the Transfers button in the title bar shows ----------
+
+// hActivity lists running and queued transfers on every device, and transfers
+// scheduled in the next seven days. Apps show the Transfers button only while
+// this is not empty.
+func (a *App) hActivity(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	all := a.jobView(c)
+	for _, id := range a.onlinePeers() {
+		resp, err := a.peerDo(id, "GET", "/api/peer/jobs", nil, "", 6*time.Second)
+		if err != nil {
+			continue
+		}
+		var out struct{ Jobs []*Job }
+		json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		for _, j := range out.Jobs {
+			if j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*") {
+				all = append(all, j)
+			}
+		}
+	}
+	active := []*Job{}
+	for _, j := range all {
+		if j.Finished == 0 {
+			active = append(active, j)
+		}
+	}
+	sort.Slice(active, func(i, k int) bool { return active[i].Order < active[k].Order })
+	a.mu.Lock()
+	sched := []map[string]any{}
+	horizon := time.Now().Add(7 * 24 * time.Hour)
+	for _, rr := range a.recList("schedule") {
+		s := decode[SchedRec](rr)
+		if s == nil || !s.Enabled {
+			continue
+		}
+		jobs := []string{}
+		for _, st := range s.Steps {
+			if st.Type == "job" {
+				if sj := decode[SavedJobRec](a.recGet("savedjob", st.SavedJob)); sj != nil {
+					jobs = append(jobs, sj.Name)
+				}
+			}
+		}
+		if len(jobs) == 0 {
+			continue
+		}
+		base := time.Now()
+		if last := schedLast(rr.ID); s.When.Type == "interval" && last > 0 {
+			base = time.Unix(last, 0)
+		}
+		nx := nextRun(s.When, base)
+		if nx.IsZero() || nx.After(horizon) {
+			continue
+		}
+		sched = append(sched, map[string]any{"id": rr.ID, "name": s.Name, "next": nx.Unix(), "jobs": jobs, "backup": strings.HasPrefix(s.Name, "Backup: ")})
+	}
+	a.mu.Unlock()
+	sort.Slice(sched, func(i, k int) bool { return sched[i]["next"].(int64) < sched[k]["next"].(int64) })
+	writeJSON(w, 200, map[string]any{"active": active, "scheduled": sched, "count": len(active) + len(sched)})
+}
+
+// ---------- cloud: rclone, sign-in, space ----------
+
+var rcloneInstall struct {
+	sync.Mutex
+	busy bool
+	err  string
+}
+
+// hRcloneInstall downloads rclone (MIT licence) from rclone.org for this device,
+// into the data folder, so cloud storage works without installing anything by hand.
+func (a *App) hRcloneInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !c.U.Master && !c.U.can("nas.edit", "*") {
+		fail(w, 403, "only the master or a user who may add storage can install rclone")
+		return
+	}
+	rcloneInstall.Lock()
+	if rcloneInstall.busy {
+		rcloneInstall.Unlock()
+		fail(w, 409, "rclone is already being installed")
+		return
+	}
+	rcloneInstall.busy = true
+	rcloneInstall.Unlock()
+	defer func() { rcloneInstall.Lock(); rcloneInstall.busy = false; rcloneInstall.Unlock() }()
+	osn := map[string]string{"windows": "windows", "linux": "linux"}[runtime.GOOS]
+	arch := map[string]string{"amd64": "amd64", "arm64": "arm64", "arm": "arm-v7", "386": "386"}[runtime.GOARCH]
+	if osn == "" || arch == "" {
+		fail(w, 400, "no rclone download for this system")
+		return
+	}
+	u := fmt.Sprintf("https://downloads.rclone.org/rclone-current-%s-%s.zip", osn, arch)
+	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Get(u)
+	if err != nil {
+		fail(w, 502, "cannot download rclone: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		fail(w, 502, fmt.Sprintf("rclone.org answered %d", resp.StatusCode))
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	if err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		fail(w, 502, "the rclone download is not a zip file")
+		return
+	}
+	name := "rclone"
+	if runtime.GOOS == "windows" {
+		name = "rclone.exe"
+	}
+	dir := filepath.Join(a.dir, "bin")
+	os.MkdirAll(dir, 0o755)
+	dst := filepath.Join(dir, name)
+	for _, f := range zr.File {
+		if path.Base(f.Name) != name {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			break
+		}
+		tmp := dst + ".new"
+		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err == nil {
+			_, err = io.Copy(out, io.LimitReader(rc, 200<<20))
+			out.Close()
+		}
+		rc.Close()
+		if err == nil {
+			os.Remove(dst)
+			err = os.Rename(tmp, dst)
+		}
+		if err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		a.mu.Lock()
+		a.node.RclonePath = dst
+		a.saveNode()
+		a.mu.Unlock()
+		ver, _ := exec.Command(dst, "version").Output()
+		line, _, _ := strings.Cut(string(ver), "\n")
+		a.auditLog(c, "rclone.install", line, true)
+		writeJSON(w, 200, map[string]any{"ok": true, "version": strings.TrimSpace(line), "path": dst})
+		return
+	}
+	fail(w, 502, "rclone was not found in the download")
+}
+
+func (a *App) rcloneReady() (string, bool) {
+	a.mu.Lock()
+	bin := a.rclonePath()
+	a.mu.Unlock()
+	if fileExists(bin) {
+		return bin, true
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p, true
+	}
+	return bin, false
+}
+
+// cloudLogin is one browser sign-in run by "rclone authorize" on this device.
+type cloudLogin struct {
+	mu       sync.Mutex
+	Provider string
+	Name     string
+	AuthURL  string // where the browser goes: the provider's sign-in page
+	local    string // rclone's own address for the answer, 127.0.0.1:53682
+	State    string // starting, waiting, saving, done, error
+	Err      string
+	Storage  string
+	cmd      *exec.Cmd
+	started  time.Time
+}
+
+var cloudLogins sync.Map
+var cloudLoginMu sync.Mutex // rclone listens on one fixed port: one sign-in at a time
+
+var authProviders = map[string]bool{"drive": true, "onedrive": true, "dropbox": true, "box": true, "pcloud": true, "yandex": true, "gcs": true, "zoho": true, "hidrive": true, "putio": true}
+
+var rcloneURLRe = regexp.MustCompile(`http://127\.0\.0\.1:53682/auth\?state=[A-Za-z0-9_-]+`)
+
+// hCloudLogin starts a sign-in. The answer holds the provider's sign-in address. The
+// person signs in there; the provider sends the browser back to 127.0.0.1:53682.
+// When the browser runs on this device (the Windows app), rclone gets the answer
+// itself. The phone app catches the answer and passes it on; in another browser,
+// the person pastes the address the sign-in ended on.
+func (a *App) hCloudLogin(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Provider, Name, Folder string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !authProviders[in.Provider] {
+		fail(w, 400, "that service signs in with a user name and password or keys instead")
+		return
+	}
+	if !c.U.can("nas.edit", a.node.NodeID) && !c.U.Master {
+		fail(w, 403, "your account may not add storage")
+		return
+	}
+	bin, ok := a.rcloneReady()
+	if !ok {
+		writeJSON(w, 409, map[string]any{"error": "cloud storage needs rclone on this device", "needRclone": true})
+		return
+	}
+	if !cloudLoginMu.TryLock() {
+		// a sign-in that was left open: end it, then start over
+		cloudLogins.Range(func(k, v any) bool {
+			l := v.(*cloudLogin)
+			l.mu.Lock()
+			if l.cmd != nil && l.cmd.Process != nil {
+				l.cmd.Process.Kill()
+			}
+			l.mu.Unlock()
+			return true
+		})
+		time.Sleep(time.Second)
+		if !cloudLoginMu.TryLock() {
+			fail(w, 409, "another sign-in is running on this device; try again in a minute")
+			return
+		}
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		for _, p := range cloudProviders {
+			if p["id"] == in.Provider {
+				name = p["name"]
+			}
+		}
+	}
+	l := &cloudLogin{Provider: in.Provider, Name: name, State: "starting", started: time.Now()}
+	id := randHex(8)
+	cloudLogins.Store(id, l)
+	cmd := exec.Command(bin, "authorize", in.Provider, "--auth-no-open-browser")
+	hideWindow(cmd)
+	stdout, _ := cmd.StdoutPipe()
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		cloudLoginMu.Unlock()
+		fail(w, 500, err.Error())
+		return
+	}
+	l.cmd = cmd
+	found := make(chan struct{})
+	go func() {
+		defer cloudLoginMu.Unlock()
+		defer time.AfterFunc(15*time.Minute, func() { cloudLogins.Delete(id) })
+		var out strings.Builder
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		once := sync.Once{}
+		for sc.Scan() {
+			ln := sc.Text()
+			out.WriteString(ln + "\n")
+			if m := rcloneURLRe.FindString(ln); m != "" {
+				once.Do(func() {
+					// rclone's /auth page sends the browser on to the provider: take that address
+					l.mu.Lock()
+					l.local = m
+					l.mu.Unlock()
+					cl := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+					if resp, err := cl.Get(m); err == nil {
+						loc := resp.Header.Get("Location")
+						resp.Body.Close()
+						l.mu.Lock()
+						l.AuthURL, l.State = loc, "waiting"
+						if loc == "" {
+							l.AuthURL = m
+						}
+						l.mu.Unlock()
+					}
+					close(found)
+				})
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Minute):
+			cmd.Process.Kill()
+		}
+		txt := out.String()
+		tok := ""
+		if i := strings.Index(txt, "--->"); i >= 0 {
+			rest := txt[i+4:]
+			if j := strings.Index(rest, "<---"); j >= 0 {
+				tok = strings.TrimSpace(rest[:j])
+			}
+		}
+		if tok == "" {
+			if k := strings.Index(txt, "{\"access_token\""); k >= 0 {
+				if e := strings.Index(txt[k:], "}"); e > 0 {
+					tok = txt[k : k+e+1]
+				}
+			}
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if tok == "" || !json.Valid([]byte(tok)) {
+			l.State, l.Err = "error", "the sign-in was not completed"
+			if strings.Contains(txt, "access_denied") {
+				l.Err = "the sign-in was cancelled or refused"
+			}
+			return
+		}
+		l.State = "saving"
+		sid := "st-" + randHex(6)
+		rec := StorageRec{Name: l.Name, Type: "cloud", Share: strings.Trim(in.Folder, "/"), Opts: map[string]string{"provider": l.Provider, "token": tok}}
+		a.mu.Lock()
+		err := a.sput(c, "storage", sid, rec, false)
+		a.mu.Unlock()
+		if err != nil {
+			l.State, l.Err = "error", err.Error()
+			return
+		}
+		storageAboutCache.Delete(sid)
+		l.State, l.Storage = "done", sid
+		a.auditLog(c, "storage.add", l.Name+" (signed in)", true)
+	}()
+	select {
+	case <-found:
+	case <-time.After(15 * time.Second):
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.AuthURL == "" {
+		writeJSON(w, 502, map[string]any{"error": "rclone did not start the sign-in; is it a recent version?", "id": id})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "url": l.AuthURL, "state": l.State, "callback": "http://127.0.0.1:53682/"})
+}
+
+func (a *App) hCloudLoginStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	v, ok := cloudLogins.Load(r.URL.Query().Get("id"))
+	if !ok {
+		fail(w, 404, "this sign-in has ended")
+		return
+	}
+	l := v.(*cloudLogin)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"state": l.State, "error": l.Err, "storage": l.Storage, "name": l.Name})
+}
+
+// hCloudLoginAnswer passes the provider's answer (the address the browser was sent
+// back to) to rclone on this device.
+func (a *App) hCloudLoginAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID, URL string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	v, ok := cloudLogins.Load(in.ID)
+	if !ok {
+		fail(w, 404, "this sign-in has ended; start again")
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(in.URL))
+	if err != nil || (u.Query().Get("code") == "" && u.Query().Get("error") == "") {
+		fail(w, 400, "paste the whole address from the browser's address bar after signing in (it starts with http://127.0.0.1:53682/)")
+		return
+	}
+	l := v.(*cloudLogin)
+	_ = l
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Get("http://127.0.0.1:53682" + u.EscapedPath() + "?" + u.RawQuery)
+	if err != nil {
+		fail(w, 502, "the sign-in on this device has ended; start again")
+		return
+	}
+	resp.Body.Close()
+	okJSON(w)
+}
+
+// storage space, from "rclone about", cached for five minutes
+type aboutEntry struct {
+	at                 time.Time
+	Total, Used, Free  int64
+	Err                string
+}
+
+var storageAboutCache sync.Map
+
+func (a *App) storageAbout(id string) *aboutEntry {
+	if v, ok := storageAboutCache.Load(id); ok {
+		e := v.(*aboutEntry)
+		if time.Since(e.at) < 5*time.Minute {
+			return e
+		}
+	}
+	e := &aboutEntry{at: time.Now()}
+	storageAboutCache.Store(id, e) // one lookup at a time
+	st, err := a.openStore(Loc{Kind: "s", ID: id}, nil)
+	if err != nil {
+		e.Err = err.Error()
+		return e
+	}
+	defer st.Close()
+	rs, ok := st.(*rcloneStore)
+	if !ok {
+		e.Err = "not reported"
+		return e
+	}
+	out, err := rs.run("about", "--json", rs.remote(""))
+	if err != nil {
+		e.Err = err.Error()
+		return e
+	}
+	var ab struct{ Total, Used, Free *int64 }
+	json.Unmarshal(out, &ab)
+	if ab.Total != nil {
+		e.Total = *ab.Total
+	}
+	if ab.Used != nil {
+		e.Used = *ab.Used
+	}
+	if ab.Free != nil {
+		e.Free = *ab.Free
+	} else if e.Total > 0 {
+		e.Free = e.Total - e.Used
+	}
+	return e
+}
+
+func (a *App) hStorageAbout(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
+	if !c.U.storageOK(id, false) && !c.U.Master {
+		fail(w, 403, "your account may not use this storage")
+		return
+	}
+	if r.URL.Query().Get("fresh") == "1" {
+		storageAboutCache.Delete(id)
+	}
+	e := a.storageAbout(id)
+	writeJSON(w, 200, map[string]any{"total": e.Total, "used": e.Used, "free": e.Free, "error": e.Err, "at": e.at.Unix()})
+}
+
+// ---------- backup sources ----------
+
+// hBackupPaths lists the usual folders to back up on this device: each user's
+// Documents, Desktop, Pictures and so on, plus the drives.
+func (a *App) hBackupPaths(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	out := []map[string]string{}
+	add := func(label, p string) {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			out = append(out, map[string]string{"label": label, "path": p})
+		}
+	}
+	if runtime.GOOS == "windows" {
+		base := filepath.Join(os.Getenv("SystemDrive")+`\`, "Users")
+		ents, _ := os.ReadDir(base)
+		for _, e := range ents {
+			n := e.Name()
+			if !e.IsDir() || strings.EqualFold(n, "Public") || strings.EqualFold(n, "Default") || strings.EqualFold(n, "Default User") || strings.EqualFold(n, "All Users") {
+				continue
+			}
+			for _, k := range []string{"Documents", "Desktop", "Pictures", "Videos", "Music", "Downloads"} {
+				add(n+" › "+k, filepath.Join(base, n, k))
+			}
+			add(n+" › whole profile", filepath.Join(base, n))
+		}
+		for d := 'C'; d <= 'Z'; d++ {
+			add(string(d)+": drive", string(d)+`:\`)
+		}
+	} else {
+		ents, _ := os.ReadDir("/home")
+		for _, e := range ents {
+			if e.IsDir() {
+				add(e.Name()+" › home folder", filepath.Join("/home", e.Name()))
+			}
+		}
+		add("/etc (settings)", "/etc")
+		for _, v := range []string{"/volume1", "/volume2", "/srv", "/mnt", "/media"} {
+			add(v, v)
+		}
+	}
+	a.mu.Lock()
+	pub := []map[string]string{}
+	for _, f := range a.node.Folders {
+		pub = append(pub, map[string]string{"name": f.Name, "path": f.Path})
+	}
+	a.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"paths": out, "published": pub, "name": a.node.Name})
+}
+
+// ---------- deployment: packages from the update repository ----------
+
+type ghEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Type string `json:"type"` // file, dir
+	Size int64  `json:"size"`
+}
+
+// ghList lists a folder of the update repository through the GitHub API.
+func (s updSource) ghList(p string) ([]ghEntry, error) {
+	if s.owner == "" {
+		return nil, errors.New("downloads need the update source to be a GitHub repository")
+	}
+	u := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s", s.owner, s.repo, escapePath(strings.Trim(p, "/")), url.QueryEscape(s.ref))
+	req, _ := http.NewRequest("GET", u, nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "ActionTunnel/"+version)
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		if resp.StatusCode == 404 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+			if s.token == "" {
+				return nil, fmt.Errorf("GitHub answered %d. If the repository is private, add a read-only token in Settings > Updates", resp.StatusCode)
+			}
+			return nil, fmt.Errorf("GitHub answered %d: the token may not read %s/%s, or %q does not exist", resp.StatusCode, s.owner, s.repo, p)
+		}
+		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	var l []ghEntry
+	if json.Unmarshal(b, &l) != nil {
+		var one ghEntry
+		if json.Unmarshal(b, &one) == nil && one.Type == "file" {
+			return []ghEntry{one}, nil
+		}
+		return nil, errors.New("unexpected answer from GitHub")
+	}
+	return l, nil
+}
+
+// ghWalk lists every file below a folder.
+func (s updSource) ghWalk(p string, depth int, out *[]ghEntry) error {
+	if depth > 6 || len(*out) > 2000 {
+		return errors.New("that folder is too large to download as a zip")
+	}
+	l, err := s.ghList(p)
+	if err != nil {
+		return err
+	}
+	for _, e := range l {
+		switch e.Type {
+		case "file":
+			*out = append(*out, e)
+		case "dir":
+			if err := s.ghWalk(e.Path, depth+1, out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var deploySkip = map[string]bool{"source": true, "mockups": true, "updates": true, ".github": true}
+
+var deployLabels = map[string][2]string{
+	"windows":            {"Windows (PC service and app)", "windows"},
+	"android":            {"Android app", "android"},
+	"linux-x64":          {"Linux x64 (Debian, Ubuntu)", "linux"},
+	"raspberry-pi-arm64": {"Raspberry Pi (64-bit)", "pi"},
+	"synology":           {"Synology NAS (DSM 7)", "nas"},
+}
+
+// hDeploy lists what can be downloaded: each top folder of the repository with its
+// files. A folder with one file downloads that file; a folder with several downloads
+// as a zip.
+func (a *App) hDeploy(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	src := a.updateSource()
+	sub := strings.Trim(r.URL.Query().Get("path"), "/")
+	l, err := src.ghList(sub)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"error": err.Error(), "items": []any{}})
+		return
+	}
+	items := []map[string]any{}
+	for _, e := range l {
+		if sub == "" && (deploySkip[e.Name] || strings.HasPrefix(e.Name, ".")) {
+			continue
+		}
+		if sub == "" && e.Type == "file" && !deployFile(e.Name) {
+			continue
+		}
+		it := map[string]any{"name": e.Name, "path": e.Path, "type": e.Type, "size": e.Size}
+		if lb, ok := deployLabels[e.Name]; ok {
+			it["label"], it["icon"] = lb[0], lb[1]
+		}
+		if e.Type == "dir" {
+			if kids, err := src.ghList(e.Path); err == nil {
+				files := []map[string]any{}
+				var total int64
+				for _, k := range kids {
+					files = append(files, map[string]any{"name": k.Name, "path": k.Path, "type": k.Type, "size": k.Size})
+					total += k.Size
+				}
+				it["files"] = files
+				it["single"] = len(kids) == 1 && kids[0].Type == "file"
+				if len(kids) == 1 && kids[0].Type == "file" {
+					it["file"] = kids[0].Path
+				}
+				// the installable package, when the folder also holds a bare binary
+				for _, k := range kids {
+					if k.Type == "file" && regexp.MustCompile(`\.(apk|deb|spk|msi|exe)$`).MatchString(k.Name) {
+						it["package"] = k.Path
+						break
+					}
+				}
+				it["size"] = total
+			}
+		}
+		items = append(items, it)
+	}
+	st := a.settingsSafe()
+	writeJSON(w, 200, map[string]any{"items": items, "source": src.base, "extra": st.Deploy, "ref": src.ref})
+}
+
+func deployFile(n string) bool {
+	return regexp.MustCompile(`(?i)\.(apk|deb|spk|msi|exe|zip|cmd|ps1|sh|tar\.gz|tgz)$`).MatchString(n)
+}
+
+func (a *App) settingsSafe() SiteSettings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return *a.settings()
+}
+
+// deploySig signs a download link that works without signing in, for 24 hours: the
+// link given to a new PC or phone that has no account yet.
+func (a *App) deploySig(p string, exp int64) string {
+	a.mu.Lock()
+	key := append([]byte("deploy-link|"), a.node.SiteKey...)
+	a.mu.Unlock()
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "%s|%d", p, exp)
+	return hex.EncodeToString(m.Sum(nil))[:32]
+}
+
+func (a *App) hDeployLink(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	p := strings.Trim(r.URL.Query().Get("path"), "/")
+	if p == "" || strings.Contains(p, "..") {
+		fail(w, 400, "choose a package")
+		return
+	}
+	exp := time.Now().Add(24 * time.Hour).Unix()
+	q := url.Values{"path": {p}, "exp": {strconv.FormatInt(exp, 10)}, "sig": {a.deploySig(p, exp)}}
+	a.mu.Lock()
+	port := a.node.Port
+	addrs := []string{}
+	for _, n := range localNets() {
+		addrs = append(addrs, "https://"+net.JoinHostPort(n.IP, strconv.Itoa(port)))
+	}
+	for _, x := range a.publicAddrs() {
+		addrs = append(addrs, "https://"+x)
+	}
+	a.mu.Unlock()
+	links := []string{}
+	for _, b := range addrs {
+		links = append(links, b+"/api/deploy/dl?"+q.Encode())
+	}
+	out := map[string]any{"links": links, "expires": exp, "query": "/api/deploy/dl?" + q.Encode()}
+	if len(links) > 0 {
+		out["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(links[0], 300))
+	}
+	writeJSON(w, 200, out)
+}
+
+// hDeployDownload: with a session, or with a signed link (no sign-in).
+func (a *App) hDeployDownload(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	p := strings.Trim(q.Get("path"), "/")
+	exp, _ := strconv.ParseInt(q.Get("exp"), 10, 64)
+	signed := exp > time.Now().Unix() && hmac.Equal([]byte(q.Get("sig")), []byte(a.deploySig(p, exp)))
+	if !signed {
+		if c, _, _ := a.authenticate(r); c == nil {
+			fail(w, 401, "this download link has expired; ask for a new one in Deployment")
+			return
+		}
+	}
+	if p == "" || strings.Contains(p, "..") {
+		fail(w, 400, "bad path")
+		return
+	}
+	src := a.updateSource()
+	l, err := src.ghList(p)
+	if err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	files := []ghEntry{}
+	if len(l) == 1 && l[0].Type == "file" && l[0].Path == p {
+		files = l // a file
+	} else if err := src.ghWalk(p, 0, &files); err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	if len(files) == 1 {
+		resp, err := src.open(files[0].Path, 30*time.Minute)
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName(path.Base(files[0].Path))))
+		if files[0].Size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(files[0].Size, 10))
+		}
+		io.Copy(w, io.LimitReader(resp.Body, 1<<30))
+		return
+	}
+	// several files: the folder as a zip, built while it downloads
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, safeName("ActionTunnel-"+version+"-"+path.Base(p))))
+	zw := zip.NewWriter(w)
+	for _, f := range files {
+		rel := strings.TrimPrefix(f.Path, path.Dir(p)+"/")
+		if path.Dir(p) == "." {
+			rel = f.Path
+		}
+		resp, err := src.open(f.Path, 30*time.Minute)
+		if err != nil {
+			continue
+		}
+		fw, err := zw.CreateHeader(&zip.FileHeader{Name: rel, Method: zip.Deflate, Modified: time.Now()})
+		if err == nil {
+			io.Copy(fw, io.LimitReader(resp.Body, 1<<30))
+		}
+		resp.Body.Close()
+	}
+	zw.Close()
+}
+
+// ---------- VNC: an installer for the device, downloaded at once ----------
+
+// vncPackages are free VNC servers and viewers. Windows gets TightVNC's installer
+// (GPL, free); Linux installs a server from its own package manager; Android opens
+// the store page of a free viewer.
+var vncPackages = map[string][]map[string]string{
+	"windows": {
+		{"label": "TightVNC for Windows (64-bit installer)", "url": "https://www.tightvnc.com/download/2.8.85/tightvnc-2.8.85-gpl-setup-64bit.msi", "kind": "download"},
+		{"label": "TightVNC download page", "url": "https://www.tightvnc.com/download.php", "kind": "page"},
+	},
+	"linux": {
+		{"label": "x11vnc (Debian, Ubuntu, Raspberry Pi OS)", "cmd": "sudo apt install -y x11vnc && x11vnc -storepasswd", "kind": "command"},
+		{"label": "RealVNC Server for Raspberry Pi", "cmd": "sudo apt install -y realvnc-vnc-server && sudo systemctl enable --now vncserver-x11-serviced", "kind": "command"},
+	},
+	"android": {
+		{"label": "AVNC (free VNC viewer, Google Play)", "url": "https://play.google.com/store/apps/details?id=com.gaurav.avnc", "kind": "store"},
+		{"label": "AVNC on F-Droid", "url": "https://f-droid.org/packages/com.gaurav.avnc/", "kind": "store"},
+	},
+}
+
+func (a *App) hVNCPackages(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	writeJSON(w, 200, map[string]any{"packages": vncPackages})
+}

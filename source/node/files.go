@@ -112,7 +112,7 @@ func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if ix := a.indexes[rr.ID]; ix != nil {
 			idx = ix.At
 		}
-		nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "indexAt": idx, "wake": n.Wake})
+		nodes = append(nodes, map[string]any{"os": n.OS, "id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "indexAt": idx, "wake": n.Wake})
 	}
 	stores := []map[string]any{}
 	if c.U.can("nas.use", a.node.NodeID) {
@@ -122,7 +122,18 @@ func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"nodes": nodes, "storage": stores, "self": a.node.NodeID})
+	for _, st := range stores {
+		if e, ok := storageAboutCache.Load(st["id"]); ok {
+			ab := e.(*aboutEntry)
+			st["free"], st["total"], st["used"] = ab.Free, ab.Total, ab.Used
+			if time.Since(ab.at) > 5*time.Minute && st["type"] == "cloud" {
+				go a.storageAbout(st["id"].(string))
+			}
+		} else if st["type"] == "cloud" {
+			go a.storageAbout(st["id"].(string)) // for the next look
+		}
+	}
+	writeJSON(w, 200, map[string]any{"nodes": nodes, "storage": stores, "self": a.node.NodeID, "phones": a.phonesFor(c)})
 }
 
 // ---------- list ----------

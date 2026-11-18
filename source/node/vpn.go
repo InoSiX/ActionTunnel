@@ -1,0 +1,666 @@
+package main
+
+// ---------- WireGuard VPN, served by the relay holder ----------
+//
+// The relay holder runs a WireGuard endpoint (wireguard-go, MIT) on UDP 47112. It
+// needs no kernel module, driver or administrator rights: packets from the phones
+// and PCs are handed to a user-space TCP/IP stack (gVisor's netstack, Apache 2.0),
+// and every TCP connection or UDP flow a client opens is dialled again from the
+// holder with an ordinary socket. To the rest of the network the traffic comes from
+// the holder, so no routes or NAT rules are needed on the router or the LAN.
+//
+// Who may connect: any active account of the site, unless a user manager turned the
+// VPN off for that account (Admin > Users). Each app registers its own WireGuard
+// key, signed by the account, and the record is synced to every device: when the
+// relay holder changes, the new holder accepts the same keys at once. Apps fetch the
+// current holder's key and address each time they connect.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/curve25519"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
+
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
+)
+
+const (
+	vpnPort   = 47112
+	vpnMTU    = 1280
+	vpnServer = "100.88.0.1" // the holder inside the tunnel; clients get 100.88.x.y
+	vpnNet    = "100.88.0.0/16"
+)
+
+// VPNConf is this device's own WireGuard key (each device has one; only the relay
+// holder uses it).
+type VPNConf struct {
+	Priv string `json:"priv,omitempty"`
+	Pub  string `json:"pub,omitempty"`
+}
+
+// VPNPeerRec is a phone's or PC's WireGuard key, registered by its account.
+type VPNPeerRec struct {
+	User    string `json:"user"`
+	Name    string `json:"name"`
+	Pub     string `json:"pub"`
+	IP      string `json:"ip"`
+	Created int64  `json:"created"`
+}
+
+func wgKeypair() (priv, pub string) {
+	var k [32]byte
+	rand.Read(k[:])
+	k[0] &= 248
+	k[31] = (k[31] & 127) | 64
+	p, _ := curve25519.X25519(k[:], curve25519.Basepoint)
+	return base64.StdEncoding.EncodeToString(k[:]), base64.StdEncoding.EncodeToString(p)
+}
+
+func wgHex(b64 string) (string, error) {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	if err != nil || len(b) != 32 {
+		return "", errors.New("not a WireGuard key")
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// ensureVPNKeyLocked gives the device its WireGuard key. Caller holds a.mu.
+func (a *App) ensureVPNKeyLocked() {
+	if a.node.VPN.Priv == "" {
+		a.node.VPN.Priv, a.node.VPN.Pub = wgKeypair()
+		a.saveNode()
+	}
+}
+
+// vpnAllowed: the account is active and the VPN was not turned off for it.
+func vpnAllowed(u *UserRec) bool { return u != nil && u.Status == "active" && !u.NoVPN }
+
+// vpnOff: the site's master turned the VPN off for everyone. Caller holds a.mu.
+func (a *App) vpnOff() bool { return a.settings().VPNOff }
+
+// ---------- server ----------
+
+type vpnState struct {
+	mu    sync.Mutex
+	dev   *device.Device
+	tun   *fwdTun
+	peers string // the peer set last applied, to skip identical updates
+	err   string
+	since time.Time
+	upnp  bool
+}
+
+var vpnSrv vpnState
+
+// vpnLoop starts the endpoint while this device holds the relay, keeps its peer list
+// in step with the site's records, and stops it when another device takes over.
+func (a *App) vpnLoop() {
+	time.Sleep(15 * time.Second)
+	for {
+		a.mu.Lock()
+		a.ensureVPNKeyLocked()
+		run := a.inSite() && !a.vpnOff() && a.relayHolder() == a.node.NodeID
+		priv, upnp := a.node.VPN.Priv, a.node.UPnP
+		peers := a.vpnPeersLocked(true)
+		a.mu.Unlock()
+		if run {
+			a.vpnUp(priv, peers, upnp)
+		} else {
+			vpnDown()
+		}
+		time.Sleep(10 * time.Second)
+	}
+}
+
+// vpnPeersLocked lists the registered keys; with onlyAllowed, only those whose
+// account may use the VPN right now. Caller holds a.mu.
+func (a *App) vpnPeersLocked(onlyAllowed bool) []VPNPeerRec {
+	out := []VPNPeerRec{}
+	for _, r := range a.recList("vpnpeer") {
+		p := decode[VPNPeerRec](r)
+		if p == nil || p.Pub == "" || p.IP == "" {
+			continue
+		}
+		if onlyAllowed && !vpnAllowed(a.userRec(p.User)) {
+			continue
+		}
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
+	return out
+}
+
+func peerConfig(peers []VPNPeerRec) string {
+	var b strings.Builder
+	b.WriteString("replace_peers=true\n")
+	for _, p := range peers {
+		h, err := wgHex(p.Pub)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "public_key=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\n", h, p.IP)
+	}
+	return b.String()
+}
+
+func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
+	s := &vpnSrv
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pc := peerConfig(peers)
+	if s.dev == nil {
+		t, err := newFwdTun(netip.MustParseAddr(vpnServer), vpnMTU, a)
+		if err != nil {
+			s.err = err.Error()
+			return
+		}
+		d := device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+		ph, _ := wgHex(priv)
+		if err := d.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", ph, vpnPort)); err != nil {
+			d.Close()
+			s.err = "cannot open UDP port " + strconv.Itoa(vpnPort) + ": " + err.Error()
+			return
+		}
+		if err := d.Up(); err != nil {
+			d.Close()
+			s.err = err.Error()
+			return
+		}
+		s.dev, s.tun, s.peers, s.err, s.since = d, t, "", "", time.Now()
+		logf("VPN: listening on UDP %d (this device holds the relay)", vpnPort)
+	}
+	if pc != s.peers {
+		if err := s.dev.IpcSet(pc); err != nil {
+			s.err = "peers: " + err.Error()
+		} else {
+			s.peers = pc
+		}
+	}
+	if upnp && !s.upnp {
+		if err := upnpMap(vpnPort, "UDP", "Action Tunnel VPN"); err == nil {
+			s.upnp = true
+		}
+	}
+}
+
+func vpnDown() {
+	s := &vpnSrv
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.upnp {
+		go upnpUnmap(vpnPort, "UDP")
+		s.upnp = false
+	}
+	if s.dev == nil {
+		return
+	}
+	s.dev.Close()
+	s.dev, s.tun, s.peers = nil, nil, ""
+	logf("VPN: stopped (another device holds the relay)")
+}
+
+// vpnHandshakes returns the time of each peer's last handshake, by public key.
+func vpnHandshakes() map[string]int64 {
+	s := &vpnSrv
+	s.mu.Lock()
+	d := s.dev
+	s.mu.Unlock()
+	out := map[string]int64{}
+	if d == nil {
+		return out
+	}
+	txt, err := d.IpcGet()
+	if err != nil {
+		return out
+	}
+	cur := ""
+	for _, ln := range strings.Split(txt, "\n") {
+		k, v, _ := strings.Cut(ln, "=")
+		switch k {
+		case "public_key":
+			if b, err := hex.DecodeString(v); err == nil {
+				cur = base64.StdEncoding.EncodeToString(b)
+			}
+		case "last_handshake_time_sec":
+			if n, _ := strconv.ParseInt(v, 10, 64); n > 0 && cur != "" {
+				out[cur] = n
+			}
+		}
+	}
+	return out
+}
+
+// ---------- user-space network: every flow is dialled again from the holder ----------
+
+type fwdTun struct {
+	ep     *channel.Endpoint
+	st     *stack.Stack
+	events chan tun.Event
+	notify *channel.NotificationHandle
+	in     chan *buffer.View
+	mtu    int
+	app    *App
+	once   sync.Once
+}
+
+func newFwdTun(local netip.Addr, mtu int, a *App) (*fwdTun, error) {
+	st := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol, icmp.NewProtocol4},
+		// off: with a promiscuous NIC every source address would count as our own and be dropped
+		HandleLocal: false,
+	})
+	t := &fwdTun{ep: channel.New(1024, uint32(mtu), ""), st: st, events: make(chan tun.Event, 4), in: make(chan *buffer.View, 64), mtu: mtu, app: a}
+	sack := tcpip.TCPSACKEnabled(true)
+	st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	t.notify = t.ep.AddNotify(t)
+	if e := st.CreateNIC(1, t.ep); e != nil {
+		return nil, fmt.Errorf("VPN network: %v", e)
+	}
+	// accept packets for any address: the client sends them to LAN or internet hosts
+	st.SetPromiscuousMode(1, true)
+	st.SetSpoofing(1, true)
+	st.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFromSlice(local.AsSlice()).WithPrefix()}, stack.AddressProperties{})
+	st.AddRoute(tcpip.Route{Destination: header.IPv4EmptySubnet, NIC: 1})
+	tf := tcp.NewForwarder(st, 0, 2048, t.onTCP)
+	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tf.HandlePacket)
+	uf := udp.NewForwarder(st, t.onUDP)
+	st.SetTransportProtocolHandler(udp.ProtocolNumber, uf.HandlePacket)
+	t.events <- tun.EventUp
+	return t, nil
+}
+
+// target is where a flow from a client goes: the holder's own address inside the
+// tunnel means the holder itself (its web interface, or any of its LAN services).
+func (t *fwdTun) target(ip tcpip.Address, port uint16) string {
+	host := ip.String()
+	if host == vpnServer {
+		t.app.mu.Lock()
+		own := t.app.node.Port
+		self := ""
+		if n := decode[NodeRec](t.app.recGet("node", t.app.node.NodeID)); n != nil {
+			self = firstLANIP(n)
+		}
+		t.app.mu.Unlock()
+		switch {
+		case int(port) == own || self == "":
+			host = "127.0.0.1"
+		default:
+			host = self
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(int(port)))
+}
+
+func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
+	id := r.ID()
+	dst := t.target(id.LocalAddress, id.LocalPort)
+	go func() {
+		out, err := net.DialTimeout("tcp", dst, 10*time.Second)
+		if err != nil {
+			r.Complete(true) // reset: the client sees "connection refused" at once
+			return
+		}
+		var wq waiter.Queue
+		ep, e := r.CreateEndpoint(&wq)
+		if e != nil {
+			out.Close()
+			r.Complete(true)
+			return
+		}
+		r.Complete(false)
+		in := gonet.NewTCPConn(&wq, ep)
+		splice(in, out)
+	}()
+}
+
+func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
+	id := r.ID()
+	dst := t.target(id.LocalAddress, id.LocalPort)
+	var wq waiter.Queue
+	ep, e := r.CreateEndpoint(&wq)
+	if e != nil {
+		return
+	}
+	in := gonet.NewUDPConn(&wq, ep)
+	go func() {
+		defer in.Close()
+		out, err := net.Dial("udp", dst)
+		if err != nil {
+			return
+		}
+		defer out.Close()
+		done := make(chan struct{}, 2)
+		cp := func(w net.Conn, rd net.Conn) {
+			buf := make([]byte, 65535)
+			for {
+				rd.SetReadDeadline(time.Now().Add(90 * time.Second))
+				n, err := rd.Read(buf)
+				if err != nil {
+					break
+				}
+				if _, err := w.Write(buf[:n]); err != nil {
+					break
+				}
+			}
+			done <- struct{}{}
+		}
+		go cp(out, in)
+		go cp(in, out)
+		<-done
+	}()
+}
+
+func splice(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		io.Copy(dst, src)
+		if c, ok := dst.(interface{ CloseWrite() error }); ok {
+			c.CloseWrite()
+		}
+		done <- struct{}{}
+	}
+	go cp(a, b)
+	go cp(b, a)
+	<-done
+	<-done
+	a.Close()
+	b.Close()
+}
+
+func (t *fwdTun) Name() (string, error)    { return "actiontunnel", nil }
+func (t *fwdTun) File() *os.File           { return nil }
+func (t *fwdTun) Events() <-chan tun.Event { return t.events }
+func (t *fwdTun) MTU() (int, error)        { return t.mtu, nil }
+func (t *fwdTun) BatchSize() int           { return 1 }
+
+func (t *fwdTun) Read(buf [][]byte, sizes []int, offset int) (int, error) {
+	v, ok := <-t.in
+	if !ok {
+		return 0, os.ErrClosed
+	}
+	n, err := v.Read(buf[0][offset:])
+	if err != nil {
+		return 0, err
+	}
+	sizes[0] = n
+	return 1, nil
+}
+
+func (t *fwdTun) Write(bufs [][]byte, offset int) (int, error) {
+	for _, b := range bufs {
+		p := b[offset:]
+		if len(p) == 0 || p[0]>>4 != 4 {
+			continue
+		}
+		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(p)})
+		t.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
+
+	}
+	return len(bufs), nil
+}
+
+// WriteNotify is called by the stack when it has a packet for the clients.
+func (t *fwdTun) WriteNotify() {
+	pkt := t.ep.Read()
+	if pkt == nil {
+		return
+	}
+	v := pkt.ToView()
+	pkt.DecRef()
+	defer func() { recover() }() // closed while stopping
+	t.in <- v
+}
+
+func (t *fwdTun) Close() error {
+	t.once.Do(func() {
+		t.st.RemoveNIC(1)
+		t.st.Close()
+		t.ep.RemoveNotify(t.notify)
+		t.ep.Close()
+		close(t.events)
+		close(t.in)
+	})
+	return nil
+}
+
+// ---------- API ----------
+
+// vpnIPLocked picks a free address for a key: derived from the key, so the same key
+// gets the same address on every device. Caller holds a.mu.
+func (a *App) vpnIPLocked(pub string) string {
+	used := map[string]bool{vpnServer: true}
+	for _, p := range a.vpnPeersLocked(false) {
+		if p.Pub == pub {
+			return p.IP
+		}
+		used[p.IP] = true
+	}
+	h := sha256.Sum256([]byte(pub))
+	n := int(h[0])<<8 | int(h[1])
+	for i := 0; i < 65000; i++ {
+		x := (n + i) % 65536
+		hi, lo := x>>8, x&255
+		if lo == 0 || lo == 255 || (hi == 0 && lo == 1) {
+			continue
+		}
+		ip := fmt.Sprintf("100.88.%d.%d", hi, lo)
+		if !used[ip] {
+			return ip
+		}
+	}
+	return ""
+}
+
+// vpnClientConfigLocked is the WireGuard configuration for a client key, pointing at
+// the current relay holder. Caller holds a.mu.
+func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[string]any, error) {
+	h := a.relayHolder()
+	n := decode[NodeRec](a.recGet("node", h))
+	if n == nil || n.VPNPub == "" {
+		return nil, errors.New("the relay holder has not started its VPN yet; try again in a minute")
+	}
+	eps := []string{}
+	if n.DDNS != "" {
+		eps = append(eps, net.JoinHostPort(n.DDNS, strconv.Itoa(vpnPort)))
+	}
+	if n.PublicIP != "" {
+		eps = append(eps, net.JoinHostPort(n.PublicIP, strconv.Itoa(vpnPort)))
+	}
+	lan := []string{}
+	nets := []string{vpnNet}
+	for _, x := range n.Nets {
+		ip := net.ParseIP(x.IP)
+		// the holder's own networks (normally 192.168.x or 10.x): every IPv4 network
+		// it is on, except loopback and link-local
+		if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || strings.HasPrefix(x.IP, "100.88.") {
+			continue
+		}
+		lan = append(lan, net.JoinHostPort(x.IP, strconv.Itoa(vpnPort)))
+		bits := x.Mask
+		if bits < 8 || bits > 30 {
+			bits = 24
+		}
+		m := net.CIDRMask(bits, 32)
+		nets = append(nets, (&net.IPNet{IP: ip.To4().Mask(m), Mask: m}).String())
+	}
+	allowed := nets
+	if all {
+		allowed = []string{"0.0.0.0/0"}
+	}
+	ep := ""
+	if len(eps) > 0 {
+		ep = eps[0]
+	} else if len(lan) > 0 {
+		ep = lan[0]
+	}
+	conf := ""
+	if priv != "" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "[Interface]\n# %s on %s (Action Tunnel)\nPrivateKey = %s\nAddress = %s/32\nMTU = %d\n\n", p.Name, a.node.SiteName, priv, p.IP, vpnMTU)
+		fmt.Fprintf(&b, "[Peer]\n# %s, the relay holder\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = %s\nPersistentKeepalive = 25\n", n.Name, n.VPNPub, strings.Join(allowed, ", "), ep)
+		conf = b.String()
+	}
+	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan,
+		"allowed": allowed, "lanNets": nets, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort}, nil
+}
+
+// hVPN: status for this account, and its registered devices.
+func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	hs := vpnHandshakes()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	h := a.relayHolder()
+	hn := decode[NodeRec](a.recGet("node", h))
+	mine := []map[string]any{}
+	all := c.U.can("users.manage", "*")
+	for _, rr := range a.recList("vpnpeer") {
+		p := decode[VPNPeerRec](rr)
+		if p == nil || (p.User != c.Name && !all) {
+			continue
+		}
+		mine = append(mine, map[string]any{"id": rr.ID, "user": p.User, "name": p.Name, "ip": p.IP, "created": p.Created, "handshake": hs[p.Pub], "allowed": vpnAllowed(a.userRec(p.User))})
+	}
+	out := map[string]any{"allowed": vpnAllowed(c.U) && !a.vpnOff(), "siteOff": a.vpnOff(), "holder": h, "peers": mine, "port": vpnPort}
+	if hn != nil {
+		out["holderName"] = hn.Name
+		out["reachable"] = hn.DDNS != "" || hn.PublicIP != ""
+	}
+	if h == a.node.NodeID {
+		vpnSrv.mu.Lock()
+		out["running"], out["error"] = vpnSrv.dev != nil, vpnSrv.err
+		vpnSrv.mu.Unlock()
+	}
+	writeJSON(w, 200, out)
+}
+
+// hVPNPeer registers a key for this account (the app sends its public key; for a PC
+// without the app, the device makes a key pair and returns a ready configuration).
+func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Pub, Name string
+		All       bool // send all traffic through home, not only the home network
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.vpnOff() {
+		fail(w, 403, "the VPN is turned off for this site")
+		return
+	}
+	if !vpnAllowed(c.U) {
+		fail(w, 403, "the VPN is turned off for your account; ask the master")
+		return
+	}
+	priv := ""
+	if in.Pub == "" {
+		priv, in.Pub = wgKeypair()
+	}
+	if _, err := wgHex(in.Pub); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 60 {
+		name = "Device"
+	}
+	sum := sha256.Sum256([]byte(in.Pub))
+	id := hex.EncodeToString(sum[:8])
+	p := VPNPeerRec{User: c.Name, Name: name, Pub: in.Pub, IP: a.vpnIPLocked(in.Pub), Created: time.Now().Unix()}
+	if old := decode[VPNPeerRec](a.recGet("vpnpeer", id)); old != nil && old.User == c.Name {
+		p.Created = old.Created
+		if old.Name == name {
+			p = *old
+		}
+	}
+	if p.IP == "" {
+		fail(w, 507, "no VPN addresses left")
+		return
+	}
+	if cur := decode[VPNPeerRec](a.recGet("vpnpeer", id)); cur == nil || *cur != p {
+		if err := a.sput(c, "vpnpeer", id, p, false); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		select {
+		case a.syncNow <- struct{}{}:
+		default:
+		}
+	}
+	cfg, err := a.vpnClientConfigLocked(p, priv, in.All)
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
+	cfg["id"] = id
+	if c, _ := cfg["conf"].(string); c != "" {
+		cfg["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(c, 380))
+	}
+	writeJSON(w, 200, cfg)
+}
+
+func (a *App) hVPNPeerDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
+	a.mu.Lock()
+	p := decode[VPNPeerRec](a.recGet("vpnpeer", id))
+	a.mu.Unlock()
+	if p == nil {
+		fail(w, 404, "not found")
+		return
+	}
+	if p.User != c.Name && !c.U.can("users.manage", "*") {
+		fail(w, 403, "not your device")
+		return
+	}
+	a.delSigned(w, c, "vpnpeer", id)
+}
+
+// vpnPeerRule: a key belongs to the account that signed it; user managers may remove any.
+func (a *App) vpnPeerRule(r, prev *Record, su *UserRec) error {
+	owner := ""
+	for _, x := range []*Record{prev, r} {
+		if x == nil {
+			continue
+		}
+		if p := decode[VPNPeerRec](x); p != nil && p.User != "" {
+			owner = p.User
+			break
+		}
+	}
+	if su.Master || su.can("users.manage", "*") || (owner == r.By && (r.Del || vpnAllowed(su))) {
+		return nil
+	}
+	return errors.New("signer may not change this VPN key")
+}
+
+var _ = context.Background

@@ -383,6 +383,16 @@ func (a *App) hWake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "device not found")
 		return
 	}
+	a.mu.Lock()
+	off := false
+	if n := decode[NodeRec](a.recGet("node", in.ID)); n != nil {
+		off = n.NoWake
+	}
+	a.mu.Unlock()
+	if off {
+		fail(w, 409, t.Name+" has wake-on-LAN turned off (Settings > Power and wake on that device)")
+		return
+	}
 	senders, err := a.wakeNode(in.ID)
 	a.auditLog(c, "power.wake", t.Name, err == nil)
 	if err != nil {
@@ -709,4 +719,22 @@ func joinNonEmpty(sep string, xs ...string) string {
 		}
 	}
 	return strings.Join(out, sep)
+}
+
+// cancelWarnings closes a power countdown left on the screen by a sleep: after the
+// wake it would otherwise stay open (or fire a second time).
+func (h *HelperQueue) cancelWarnings() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	h.mu.Lock()
+	keep := h.cmds[:0]
+	for _, c := range h.cmds {
+		if c.Type != "warn" {
+			keep = append(keep, c)
+		}
+	}
+	h.cmds = keep
+	h.mu.Unlock()
+	h.add(HelperCmd{Type: "warn-close"})
 }

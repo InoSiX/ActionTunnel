@@ -72,6 +72,12 @@ class SiteConn(val site: SiteEntry) {
     private fun isBad(a: String) = (bad[a] ?: 0L) > System.currentTimeMillis()
     fun markBad(a: String) { if (a.isNotEmpty()) bad[a] = System.currentTimeMillis() + 120_000 }
 
+    /** Back from the background: sockets opened before are dead, so drop them. */
+    fun onResume(awayMs: Long) {
+        client.connectionPool.evictAll()
+        if (awayMs > 60_000) bad.clear() // the network may have changed (Wi-Fi to mobile)
+    }
+
     /** Ends a session on the device that issued it; best effort, a few seconds at most. */
     fun endSession(token: String) {
         if (addr.isEmpty()) return
@@ -124,10 +130,25 @@ class SiteConn(val site: SiteEntry) {
             var req = build(method, p, rb, node)
             if (extraHeaders.isNotEmpty()) req = req.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
             val resp = try { client.newCall(req).execute() } catch (e: IOException) {
-                // the path went away (left home Wi-Fi, device slept or stopped answering): find another and retry once
+                // the path went away (left home Wi-Fi, device slept or stopped answering, or
+                // the app was in the background): find another and retry. Right after the app
+                // comes back, the phone's network may need a few seconds, so keep trying for
+                // up to ten seconds before giving up.
                 markBad(addr)
-                if (!connect()) throw ApiError(0, "Cannot reach ${site.name}: ${e.message}")
-                client.newCall(build(method, p, rb, node)).execute()
+                var r: Response? = null
+                var last: Exception = e
+                val until = System.currentTimeMillis() + if (AppState.quiet()) 10_000 else 2_500
+                var wait = 500L
+                while (r == null) {
+                    try {
+                        if (connect()) r = client.newCall(build(method, p, rb, node)).execute()
+                    } catch (x: IOException) { last = x }
+                    if (r == null) {
+                        if (System.currentTimeMillis() + wait > until) throw ApiError(0, "Cannot reach ${site.name}: ${last.message}")
+                        kotlinx.coroutines.delay(wait); wait = minOf(wait * 2, 3000)
+                    }
+                }
+                r!!
             }
             val first = resp.use { r ->
                 val txt = r.body?.string() ?: ""

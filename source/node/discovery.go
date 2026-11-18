@@ -130,14 +130,46 @@ func (a *App) beaconMAC(b beacon) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// discoveryRestart reopens the discovery socket, e.g. after a wake from sleep.
+var discoveryRestart = make(chan struct{}, 1)
+
+// discovery keeps the LAN beacon running for the life of the service. The socket is
+// reopened when it fails or after a wake: before 0.5 one read error (on Windows a
+// UDP read returns WSAECONNRESET after an ICMP "port unreachable", and sleep can
+// invalidate the socket) ended discovery until the service restarted, and the
+// device then looked asleep to the others.
 func (a *App) discovery() {
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{Port: discoveryPort})
-	if err != nil {
-		logf("discovery is off: %v", err)
-		return
+	for {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{Port: discoveryPort})
+		if err != nil {
+			logf("discovery: %v; trying again in 10 seconds", err)
+			time.Sleep(10 * time.Second)
+			continue
+		}
+		done := make(chan struct{})
+		go func() {
+			select {
+			case <-discoveryRestart:
+			case <-done:
+			}
+			c.Close()
+		}()
+		a.discoveryOn(c)
+		close(done)
+		time.Sleep(time.Second)
 	}
+}
+
+func (a *App) discoveryOn(c *net.UDPConn) {
+	stop := make(chan struct{})
+	defer close(stop)
 	go func() {
 		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			a.mu.Lock()
 			b := beacon{AT: 2, ID: a.node.NodeID, Name: a.node.Name, Port: a.node.Port, Site: a.node.SiteID, SN: a.node.SiteName, TS: time.Now().Unix(), Nets: localNets()}
 			if a.inSite() {
@@ -152,11 +184,21 @@ func (a *App) discovery() {
 		}
 	}()
 	buf := make([]byte, 8192)
+	errs := 0
 	for {
 		n, from, err := c.ReadFromUDP(buf)
 		if err != nil {
-			return
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// transient (connection reset by an ICMP reply): carry on; many in a row: reopen
+			if errs++; errs > 20 {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
 		}
+		errs = 0
 		var b beacon
 		if json.Unmarshal(buf[:n], &b) != nil || b.AT != 2 || b.ID == "" || len(b.ID) > 64 || len(b.Name) > 64 {
 			continue
@@ -777,7 +819,7 @@ func (a *App) hReach(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	netState.Unlock()
 	a.mu.Lock()
 	out := map[string]any{"mode": a.node.Mode, "upnp": a.node.UPnP, "port": a.node.Port, "publicIp": a.pubIP, "routerIp": ext, "mapped": mapped,
-		"mapError": mapErr, "ddns": a.node.DDNSDomain, "ddnsError": ddnsErr, "relayHolder": a.relayHolder(), "self": a.node.NodeID, "checked": unixOr0(checked), "reset": unixOr0(resetAt), "netWarning": netProfileWarning()}
+		"mapError": mapErr, "ddns": a.node.DDNSDomain, "ddnsError": ddnsErr, "relayHolder": a.relayHolder(), "self": a.node.NodeID, "checked": unixOr0(checked), "reset": unixOr0(resetAt), "netWarning": a.netWarning()}
 	a.mu.Unlock()
 	if extErr != nil {
 		out["routerError"] = extErr.Error()

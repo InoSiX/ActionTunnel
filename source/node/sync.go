@@ -62,8 +62,54 @@ func (a *App) markReach(id string, ok bool) {
 	a.mu.Unlock()
 }
 
-// relayHolder is the first online node in the site's relay order. Caller holds a.mu.
+// relayHolder is the first online node in the site's relay order. A device that
+// comes back (after a wake, a restart or a network drop) takes the relay back only
+// once it has been online for a minute, so connections do not move to a PC whose
+// network and port mapping are still starting. Caller holds a.mu.
 func (a *App) relayHolder() string {
+	if a.upSince == nil {
+		a.upSince = map[string]time.Time{}
+	}
+	order := a.relayOrderFull()
+	for _, id := range order {
+		if a.isOnline(id) {
+			if _, ok := a.upSince[id]; !ok {
+				a.upSince[id] = time.Now()
+			}
+		} else {
+			delete(a.upSince, id)
+		}
+	}
+	cur := a.lastHolder
+	for _, id := range order {
+		if a.recGet("node", id) == nil || !a.isOnline(id) {
+			continue
+		}
+		if id == cur || cur == "" || !a.isOnline(cur) || id == a.node.NodeID && cur == a.node.NodeID || time.Since(a.upSince[id]) >= time.Minute {
+			return id
+		}
+	}
+	for _, id := range order { // nobody has settled yet: the first one online
+		if a.recGet("node", id) != nil && a.isOnline(id) {
+			return id
+		}
+	}
+	return a.node.NodeID
+}
+
+// relayRank: the position in the relay order; lower holds the relay first. Caller holds a.mu.
+func (a *App) relayRank(id string) int {
+	for i, x := range a.relayOrderFull() {
+		if x == id {
+			return i
+		}
+	}
+	return 1 << 20
+}
+
+// relayOrderFull: the order the master chose, then always-on agents, then every
+// other device. Caller holds a.mu.
+func (a *App) relayOrderFull() []string {
 	st := a.settings()
 	order := append([]string{}, st.RelayOrder...)
 	for _, r := range a.recList("node") {
@@ -74,12 +120,7 @@ func (a *App) relayHolder() string {
 	for _, r := range a.recList("node") {
 		order = append(order, r.ID)
 	}
-	for _, id := range order {
-		if a.recGet("node", id) != nil && a.isOnline(id) {
-			return id
-		}
-	}
-	return a.node.NodeID
+	return order
 }
 
 func (a *App) publicAddrs() []string {
@@ -107,10 +148,11 @@ func (a *App) publishSelfLocked() {
 		folders = append(folders, f.Name)
 	}
 	a.updateWakeMACs()
+	a.ensureVPNKeyLocked()
 	prev := decode[NodeRec](a.recGet("node", a.node.NodeID))
 	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: localNets(), Port: a.node.Port,
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
-		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: netProfileWarning()}
+		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	if prev != nil {
 		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
 	}
@@ -216,12 +258,13 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	nodes := []map[string]any{}
+	twins := a.staleTwins()
 	for _, rr := range a.recList("node") {
 		n := decode[NodeRec](rr)
 		if n == nil {
 			continue
 		}
-		nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
+		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
 			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": n.DDNS, "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
 	}
@@ -290,6 +333,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if c.U.Master {
 			sm["pushKeyShown"] = st.PushKey
 		}
+		sm["updateTokenInfo"] = tokenInfo(st.UpdateToken)
 		out["settings"] = sm
 	}
 	writeJSON(w, 200, out)
@@ -316,9 +360,10 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if t == "set" {
 				continue // unchanged
 			}
+			v, _ = json.Marshal(cleanToken(t)) // only the token, whatever else was pasted
 		}
 		switch k {
-		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken":
+		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken", "vpnOff":
 			if !c.U.Master && !c.U.can("users.manage", "*") {
 				continue // security settings: master or user managers only
 			}

@@ -162,7 +162,17 @@ fun devices(): List<Dev> {
         val os = AppState.nodeObj(n.s("id"))?.s("os") ?: ""
         out += Dev("n/${n.s("id")}", n.s("name"), devIcon(os, n.s("kind")), n.b("online"), n.a("folders").strs())
     }
-    FilesState.roots.a("storage").objs().forEach { s -> out += Dev("s/${s.s("id")}", s.s("name"), devIcon("", "", s.s("type")), true, emptyList()) }
+    FilesState.roots.a("storage").objs().forEach { s ->
+        val free = s.l("free")
+        out += Dev("s/${s.s("id")}", s.s("name") + if (free > 0) " · ${bytes(free)} free" else "", devIcon("", "", s.s("type")), true, emptyList())
+    }
+    // this phone: folders picked on it (source) and Downloads › Action Tunnel (destination)
+    out += Dev(PHONE_KEY, "This phone", Icons.Outlined.PhoneAndroid, true, PhoneFolders.list().map { it.first })
+    // the account's other phones: files are delivered when their app is open
+    val me = AppState.me.s("device")
+    FilesState.roots.a("phones").objs().filter { it.s("id") != me }.forEach { p ->
+        out += Dev("i/${p.s("id")}", p.s("name"), Icons.Outlined.PhoneAndroid, true, emptyList())
+    }
     return out
 }
 
@@ -170,15 +180,18 @@ fun devOf(key: String) = devices().find { it.key == key }
 
 fun locLabel(loc: String): String {
     if (loc.isEmpty()) return ""
+    if (isPhoneLoc(loc)) { val p = loc.split("/"); return (listOf("This phone", PhoneFolders.list().getOrNull(p.getOrNull(2)?.toIntOrNull() ?: -1)?.first ?: "") + p.drop(3)).filter { it.isNotEmpty() }.joinToString(" / ") }
+    if (isInbox(loc)) return devOf(loc)?.name ?: "Phone"
     val p = loc.split("/")
     return if (p[0] == "n") (listOf(AppState.nodeName(p[1])) + p.drop(2)).joinToString(" / ")
     else (listOf(AppState.site.a("storage").objs().find { it.s("id") == p[1] }?.s("name") ?: p[1]) + p.drop(2)).joinToString(" / ")
 }
 
-fun rootOf(loc: String): String { val p = loc.split("/"); return p.take(if (p[0] == "n") 3 else 2).joinToString("/") }
+fun rootOf(loc: String): String { val p = loc.split("/"); return p.take(if (p[0] == "n" || p[0] == "p") 3 else 2).joinToString("/") }
 
 /** The path below the published folder (or storage root), for the path row. */
 fun subPath(loc: String): String {
+    if (isPhoneLoc(loc) || isInbox(loc)) return locLabel(loc)
     val p = loc.split("/")
     return p.drop(if (p[0] == "n") 2 else 1).let { l -> if (p[0] == "s") listOf(devOf(p.take(2).joinToString("/"))?.name ?: "") + l else l }.joinToString(" / ")
 }
@@ -188,6 +201,8 @@ fun loadPane(p: Pane) = AppState.scope.launchSafe {
     p.err = ""; p.loading = true
     if (p === FilesState.src) FilesState.sel.clear()
     try {
+        if (isPhoneLoc(p.loc)) { val l = listPhone(AppState.ctx, p.loc); p.entries.clear(); p.entries.addAll(l); p.cached = 0; return@launchSafe }
+        if (isInbox(p.loc)) { p.entries.clear(); p.cached = 0; return@launchSafe }
         val r = AppState.api("GET", "/api/fs/list?loc=" + enc(p.loc))
         p.entries.clear(); p.entries.addAll(r.a("entries").objs()); p.cached = if (r.b("cached")) r.l("indexAt") else 0
     } catch (e: Exception) { p.entries.clear(); p.err = e.message ?: "" } finally { p.loading = false }
@@ -196,7 +211,10 @@ fun loadPane(p: Pane) = AppState.scope.launchSafe {
 fun openDev(p: Pane, d: Dev) {
     p.dev = d.key; p.picking = false; p.entries.clear(); p.err = ""
     p.loc = when {
-        d.key.startsWith("s/") -> d.key
+        d.key.startsWith("s/") || d.key.startsWith("i/") -> d.key
+        d.key == PHONE_KEY && p === FilesState.dst -> d.key // destination: Downloads › Action Tunnel
+        d.key == PHONE_KEY && d.folders.size == 1 -> d.key + "/0"
+        d.key == PHONE_KEY -> ""
         d.folders.size == 1 -> d.key + "/" + d.folders[0]
         else -> ""
     }
@@ -208,11 +226,11 @@ fun paneCanUp(p: Pane) = p.picking.not() && p.dev.isNotEmpty()
 fun paneUp(p: Pane): Boolean {
     if (!paneCanUp(p)) return false
     val parts = p.loc.split("/")
-    val min = if (parts[0] == "n") 3 else 2
+    val min = if (parts[0] == "n" || parts[0] == "p") 3 else 2
     val d = devOf(p.dev)
     when {
         p.loc.isNotEmpty() && parts.size > min -> { p.loc = parts.dropLast(1).joinToString("/"); loadPane(p) }
-        p.loc.isNotEmpty() && parts[0] == "n" && (d?.folders?.size ?: 0) > 1 -> { p.loc = ""; p.entries.clear() }
+        p.loc.isNotEmpty() && (parts[0] == "n" || parts[0] == "p") && (d?.folders?.size ?: 0) > 1 -> { p.loc = ""; p.entries.clear() }
         else -> p.picking = true
     }
     return true
@@ -255,7 +273,7 @@ fun FilesScreen() {
             }
             PaneView("Destination", st.dst, false, Modifier.weight(1f - split.value), onUp = { st.focus = "dst" },
                 tools = {
-                    if (st.dst.loc.isNotEmpty()) {
+                    if (st.dst.loc.isNotEmpty() && !isPhoneLoc(st.dst.loc) && !isInbox(st.dst.loc)) {
                         SmallIcon(Icons.Outlined.CreateNewFolder, "New folder") { dialog = "mkdir" }
                         SmallIcon(Icons.Outlined.Upload, "Upload from this phone") { upload.launch(arrayOf("*/*")) }
                     }
@@ -315,16 +333,29 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                     }
                 }
             }
+            (p.dev == PHONE_KEY && p.loc == PHONE_KEY) || isInbox(p.loc) -> Column(Modifier.weight(1f).padding(8.dp)) {
+                Text(if (isInbox(p.loc)) "Files sent here are downloaded by ${d.name} the next time Action Tunnel is open on it, into Downloads › Action Tunnel."
+                    else "Files copied here are saved in Downloads › Action Tunnel on this phone.", fontSize = 13.sp, color = muted())
+            }
             p.loc.isEmpty() -> LazyColumn(Modifier.weight(1f)) {
-                items(d.folders, key = { it }) { f ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); p.loc = p.dev + "/" + f; loadPane(p) }.padding(horizontal = 6.dp, vertical = 9.dp),
+                if (p.dev == PHONE_KEY) item {
+                    val ctx = LocalContext.current
+                    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { PhoneFolders.add(ctx, u); p.loc = PHONE_KEY + "/" + (PhoneFolders.list().size - 1); loadPane(p) } }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { pick.launch(null) }.padding(horizontal = 6.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Choose a folder on this phone…", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                items(d.folders.withIndex().toList(), key = { it.index.toString() + it.value }) { (i, f) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); p.loc = p.dev + "/" + (if (p.dev == PHONE_KEY) i.toString() else f); loadPane(p) }.padding(horizontal = 6.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Text(f, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
                     }
                 }
-                if (d.folders.isEmpty()) item { Text("No published folders", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                if (d.folders.isEmpty() && p.dev != PHONE_KEY) item { Text("No published folders", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
             }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,7 +409,7 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         SmallIcon(Icons.Outlined.Close, "Clear selection") { st.sel.clear() }
         Text("${st.sel.size} · ${bytes(items.sumOf { it.d("size") })}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (st.src.cached == 0L) {
+        if (st.src.cached == 0L && !isPhoneLoc(st.src.loc)) {
             if (items.any { !it.b("dir") } && AppState.canAny("files.download")) SmallIcon(Icons.Outlined.Download, "Download to this phone") {
                 items.filter { !it.b("dir") }.forEach { Downloads.add(ctx, st.src.loc.trimEnd('/') + "/" + it.s("name"), it.s("name"), it.l("size")) }
                 AppState.toast("Downloading to this phone"); st.sel.clear()
@@ -399,11 +430,32 @@ fun DestBar(onDone: () -> Unit) {
         if (hasDir) IconToggle(Icons.Outlined.AccountTree, "Include subfolders", st.withSub) { st.withSub = it }
         if (asleep) IconToggle(Icons.Outlined.Bedtime, "Put devices I wake back to sleep", st.sleepAfter) { st.sleepAfter = it }
         Text("${st.sel.size} → ${subPath(st.dst.loc).substringAfterLast(" / ")}", Modifier.weight(1f).padding(horizontal = 6.dp), fontSize = 12.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (AppState.canAny("files.transfer")) Button({
+        val ctx = LocalContext.current
+        if (AppState.canAny("files.transfer") || isPhoneLoc(st.src.loc) || st.dst.loc == PHONE_KEY) Button({
             AppState.scope.launchSafe {
-                val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(st.sel.map { st.src.loc.trimEnd('/') + "/" + it }), "dst" to st.dst.loc,
-                    "verify" to true, "wake" to true, "sleepAfter" to st.sleepAfter, "topOnly" to !st.withSub))
-                AppState.toast("Copying on ${j.s("nodeName")}"); st.sel.clear(); onDone()
+                val names = st.sel.toList()
+                val srcs = names.map { st.src.loc.trimEnd('/') + "/" + it }
+                when {
+                    isPhoneLoc(st.src.loc) && (isPhoneLoc(st.dst.loc) || isInbox(st.dst.loc)) -> AppState.toast("Copy between phones from a PC or NAS folder instead")
+                    isPhoneLoc(st.src.loc) -> {
+                        AppState.toast("Uploading ${names.size} item${if (names.size == 1) "" else "s"} from this phone…")
+                        st.sel.clear(); onDone()
+                        uploadFromPhone(ctx, st.src.loc, names, st.dst.loc); loadPane(st.dst)
+                    }
+                    st.dst.loc == PHONE_KEY -> {
+                        var n = 0; for (x in srcs) n += Inbox.queue(ctx, x, 0)
+                        AppState.toast("Downloading $n file${if (n == 1) "" else "s"} to Downloads › Action Tunnel"); st.sel.clear(); onDone()
+                    }
+                    isInbox(st.dst.loc) -> {
+                        val r = AppState.api("POST", "/api/inbox", jobj("device" to st.dst.loc.removePrefix("i/"), "items" to AppState.jsonArr(srcs)))
+                        AppState.toast("Sent to ${r.s("phone")}: it downloads them when its app is open"); st.sel.clear(); onDone()
+                    }
+                    else -> {
+                        val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(srcs), "dst" to st.dst.loc,
+                            "verify" to true, "wake" to true, "sleepAfter" to st.sleepAfter, "topOnly" to !st.withSub))
+                        AppState.toast("Copying on ${j.s("nodeName")}"); st.sel.clear(); onDone()
+                    }
+                }
             }
         }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
             Icon(if (asleep) Icons.Outlined.Bolt else Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (asleep) "Wake & copy" else "Copy here", fontSize = 13.sp)
@@ -461,6 +513,8 @@ object Downloads {
         list.add(Dl(System.nanoTime(), Store.current, loc, name, size))
         ctx.startForegroundService(Intent(ctx, DownloadService::class.java))
     }
+    /** A download from an API address instead of a file location (Deployment packages). */
+    fun addRaw(ctx: Context, apiPath: String, name: String) = add(ctx, apiPath, name, 0)
 }
 
 class DownloadService : Service() {
@@ -490,7 +544,7 @@ class DownloadService : Service() {
                     d.status = "running"
                     if (conn.addr.isEmpty()) conn.connect()
                     val from = if (part.exists()) part.length() else 0L
-                    conn.rawGet("/api/fs/read?loc=${enc(d.loc)}", from).use { r ->
+                    conn.rawGet(if (d.loc.startsWith("/api/")) d.loc else "/api/fs/read?loc=${enc(d.loc)}", from).use { r ->
                         if (!r.isSuccessful && r.code != 206) throw ApiError(r.code, r.body?.string() ?: "HTTP ${r.code}")
                         val append = r.code == 206
                         FileOutputStream(part, append).use { out ->

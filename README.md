@@ -1,4 +1,4 @@
-# Action Tunnel 0.4.0
+# Action Tunnel 0.5.0
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -12,10 +12,10 @@ can host your own push gateway.
 | Folder | What | Install |
 |---|---|---|
 | `windows/` | Windows service, app and sensor helper | Right-click `windows\Install.cmd` › **Run as administrator**. Open Action Tunnel from the Start menu or the tray icon. `Uninstall.cmd` removes it. |
-| `android/ActionTunnel-0.4.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.4.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.4.0_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.4.0_amd64.deb` |
+| `android/ActionTunnel-0.5.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.5.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.5.0_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.5.0_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -29,10 +29,19 @@ SHA-256 in `updates/stable/manifest.json`, which is signed with the Action Tunne
 devices install nothing else, and refuse downgrades.
 
 **This repository is private.** Devices cannot read a private repository on their own. Either
-make the repository public, or create a fine-grained GitHub token with read-only access to this
-repository's **Contents** and enter it once in Settings › Updates › *GitHub token* (master only).
+make the repository public, or give the devices a read-only token:
+
+1. On GitHub: Settings › Developer settings › Personal access tokens › **Fine-grained tokens** ›
+   Generate new token. Repository access: **Only select repositories** › this repository.
+   Permissions › Repository permissions › **Contents: Read-only**. Generate, and copy the token.
+2. In Action Tunnel (master): Settings › Updates › *GitHub token*. Paste **only the token**. It
+   starts with `github_pat_` (or `ghp_` for a classic token). Not a password, session cookie or
+   SSH key. Since 0.5.0, extra text pasted around it is removed, and the page shows which kind of
+   token is saved (for example `github_pat_11A…ABCD`) or that the saved value is not a token.
+
 The token is kept on your devices and never sent to phones or browsers: downloads pass through
-the device.
+the device. "updates/stable/manifest.json was not found" with a token saved means GitHub does not
+let that token see the repository: check *Repository access* in the token's settings.
 
 To publish a release: run `source/build.sh` (it writes the packages and the signed manifest into
 this folder), then commit and push. Devices see it within a day, or at once with the button.
@@ -60,6 +69,91 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.5.0
+
+**VPN (WireGuard)**
+- The relay holder runs a WireGuard VPN on UDP 47112. It needs no driver or administrator rights:
+  it is wireguard-go with a user-space network stack, and every connection a phone or PC opens is
+  made again from the holder, so nothing changes on the router or the LAN.
+- **Android:** More › VPN, one switch. The app registers its own key with your account, takes the
+  current holder's settings and connects: at home to the holder's LAN address, away to its internet
+  name. *Send all traffic through home* is optional. When the relay moves to another device, the
+  app reconnects to it by itself.
+- **PCs and other devices:** VPN › Add a device gives a configuration file and QR code for the free
+  WireGuard app.
+- Every account may use the VPN; a user manager can turn it off per account (Admin › Users) or for
+  the whole site (Settings › Connection). The router port is opened by UPnP, or forward UDP 47112
+  to the relay holder by hand.
+
+**Cloud**
+- **Cloud** is next to Files (web, Windows app and Android). Add an account and **sign in** with
+  Google Drive, OneDrive, Dropbox, Box, pCloud or Yandex: no token to copy any more. In the Windows
+  app the sign-in completes by itself; the Android app catches the answer; another browser pastes
+  the address it ends on.
+- rclone (MIT licence) installs itself from rclone.org when it is missing.
+- Each cloud account shows its free and total space, and is a source and destination in Files.
+
+**Transfers**
+- **Transfers button:** shown only while a device copies, or a transfer is scheduled in the next seven
+  days. In the Windows app it sits above your name in the side bar; on a narrow screen and on
+  Android, in the title bar. It opens the running and scheduled jobs.
+- **Phones in Files.** Android: *This phone* is a device in both boxes. As a source, choose a folder
+  on the phone (Android asks once) and copy its files to any PC, NAS or cloud. As a destination,
+  files go to Downloads › Action Tunnel. Your other phones are destinations too: the files are
+  delivered when the app is open on them. Web and Windows: **To phone** in Files.
+- **PC backups:** Transfers › PC backups › *Back up a PC*. Choose the PC, the target (a NAS or PC
+  folder, or a cloud account), the folders (Documents, Desktop, Pictures… are suggested), how often.
+  It wakes the PC, copies new and changed files and can put it back to sleep.
+
+**Deployment**
+- **Deployment** in the header (web and Windows app) and in More (Android) lists the packages in
+  this repository. A package of one file downloads as is; a folder of several files downloads as a zip.
+- **Deploy On…** gives a link and QR code for the new device. It downloads without signing in, for
+  24 hours, through your own device (the GitHub token stays there).
+- **ⓐ** next to the site name shows About: versions of every device, the latest release, licences.
+
+**Remote connections**
+- **Remote connections** (web, Windows app; Android: More › Remote): a tile per PC for Remote
+  Desktop or VNC, waking it first when asleep, and tiles for devices' own web pages (DSM).
+- **Get VNC:** TightVNC for Windows downloads at once; commands for Linux and the Pi; a free viewer
+  (AVNC) for Android.
+
+**Devices**
+- **Home shows each device's Action Tunnel version.** Its ⓘ has **Update…**: the latest release,
+  *Update now*, and the command to update by hand on that device.
+- **Wake-on-LAN can be turned off per device** (Settings › Power and wake). On by default for PCs
+  and Linux devices.
+- **Android devices have their own icon** in Files and Admin › Devices.
+- **Old entries of a device that was set up again** are marked *old entry* on Home, with a remove
+  button in ⓘ. Adding the same PC again removes its old entry by itself. "Last seen" is kept across
+  restarts, so a device no longer shows "never" after the NAS restarts.
+- **Relay handback:** when the first device in the relay order comes back, it takes the relay back
+  after it has been online for a minute (so its network and port mapping are ready), and every
+  signed-in user is told why.
+- **Speed test with live progress:** latency, then download and upload with a progress bar and the
+  rate so far, and the reason when it stops.
+
+**Fixes**
+- **Devices did not come back properly after a wake from sleep (wake-on-LAN).** Go's monotonic
+  clock stops while a PC sleeps, so the service never noticed the sleep: other devices still looked
+  online from before, and nothing was refreshed. The service now uses the wall clock and Windows'
+  own resume notification, refreshes addresses, presence and port mapping at once, and reopens
+  network discovery. Discovery used to stop for good after one network error (common on Windows
+  after a wake); it now reopens itself.
+- **PCs showed as asleep or "not answering" while running.** Windows' firewall rule allowed Private
+  networks only, so a PC whose network Windows calls *Public* refused every connection. Every
+  connection is encrypted and pinned, so the rule now covers Public networks too, and is renewed
+  each time the service starts. Settings › Connection can limit it to Private networks again.
+- **Power countdown on Windows froze ("Not Responding")** and stayed on screen after the PC woke.
+  The tray app created its window helper on a background thread without a message loop. Fixed;
+  the countdown also closes itself after a wake.
+- **Android: the bottom bar was squeezed** under the system navigation buttons and hard to press.
+  It now sits above them at its full height.
+- **Android: "Cannot reach" after switching apps.** Android closes an app's connections in the
+  background. The app now drops them on return and retries quietly for up to ten seconds before
+  reporting a problem.
+- **Update token:** see *Updates* above.
 
 ## New in 0.4.0
 
@@ -267,6 +361,27 @@ Default ports: TCP 47110 (app and web), UDP 47111 (discovery on the local networ
 
 ## Tested here vs. not
 
+**Tested in this Linux build environment (0.5.0):**
+- 35 end-to-end checks with two real nodes: site, adoption, live speed test (latency, download,
+  upload), the VPN running on the relay holder, a WireGuard client using the configuration the API
+  hands out and reaching the holder's web API through the tunnel (handshake shown), refused bad keys,
+  update-token cleaning and the "not a token" message, wake-on-LAN off, a PC backup (published
+  folders, saved job, schedule, the Transfers activity list, the copy itself), phone delivery notes,
+  signed deployment links (a tampered or unsigned one is refused), and the VPN private key never
+  leaving the device.
+- 7 relay checks with two nodes: the preferred holder stops, the other takes over, the preferred one
+  comes back and gets the relay back after a minute, with the reason announced.
+- Unit test: TCP and UDP through the user-space VPN forwarder.
+- In a browser: every page of the web interface (Home, Monitor, Files, Cloud, Remote connections, VPN,
+  Transfers and PC backups, Tools, Deployment, Admin, Settings, More) without script errors, at
+  desktop and phone width.
+- The 0.4.0 Linux binary accepts this release's signed manifest and offers 0.5.0. The 0.5.0 APK is
+  signed with the same certificate as 0.4.0, so it installs over it.
+
+**Compiled but not run here (0.5.0):** the Android app (VPN switch, cloud sign-in, This phone in
+Files, the bottom bar), the Windows service (power events, firewall rule) and tray app (power
+countdown), Synology. Test those on your hardware.
+
 **Tested in this Linux build environment (0.4.0), race detector on:**
 - 37 end-to-end checks with four nodes:
   - the handshake: site found, not set up, refused port, not Action Tunnel, unknown name
@@ -291,4 +406,7 @@ package on DSM. Test those on your hardware.
 Signing keys are not in this repository. `build.sh` looks for them in `../ActionTunnel-keys/`, or where
 `AT_KEYSTORE_PROPS` (Android) and `AT_RELEASE_KEY` (update manifest) point.
 
-Third-party: the web interface includes jsQR 1.4.0 (Apache License 2.0, `source/licenses/`).
+Third-party (`source/licenses/`): the web interface includes jsQR 1.4.0 (Apache License 2.0). The
+service includes wireguard-go (MIT) and gVisor's netstack (Apache License 2.0). The Android app
+includes the WireGuard tunnel library for Android (Apache License 2.0). Cloud storage uses rclone
+(MIT), downloaded separately from rclone.org.

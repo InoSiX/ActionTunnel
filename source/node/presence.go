@@ -1,9 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,6 +71,8 @@ func (a *App) holderWatch() {
 		if h != a.candHolder {
 			a.candHolder, a.candSince = h, time.Now()
 		}
+		// (relayHolder already waits a minute before handing the relay back to a device
+		// that recovered.)
 		stable := time.Since(a.candSince) >= 20*time.Second
 		switch {
 		case prev == "" && !stable:
@@ -89,6 +95,8 @@ func (a *App) holderWatch() {
 			}
 			fromName, toName = nameOf(prev), nameOf(h)
 			switch {
+			case a.recGet("node", prev) != nil && a.isOnline(prev) && a.relayRank(h) < a.relayRank(prev):
+				why = toName + " is back online and comes first in the relay order, so " + fromName + " handed the relay back"
 			case a.recGet("node", prev) == nil:
 				why = fromName + " was removed from the site"
 			case a.isSeen(prev) && a.notAnswering(prev):
@@ -141,20 +149,60 @@ func (a *App) holderWatch() {
 // network adapters come back with new state, so cached peer addresses, port
 // mappings and the public address are refreshed at once.
 func (a *App) resumeWatch() {
-	last := time.Now()
+	// Wall-clock readings: Go's monotonic clock stops while the machine sleeps (on
+	// Windows and Linux), so a monotonic difference never showed the gap and the
+	// refresh after a wake never ran.
+	last := time.Now().Round(0)
 	for {
-		time.Sleep(5 * time.Second)
-		now := time.Now()
+		select {
+		case <-time.After(5 * time.Second):
+		case <-resumeSignal:
+		}
+		now := time.Now().Round(0)
 		gap := now.Sub(last)
 		last = now
-		if gap < 45*time.Second {
+		if gap < 45*time.Second && !resumed.Swap(false) {
 			continue
 		}
+		a.onResume(gap)
+	}
+}
+
+// resumeSignal is raised by the operating system's power notification (the Windows
+// service gets PBT_APMRESUMEAUTOMATIC); the clock check above catches the rest.
+var resumeSignal = make(chan struct{}, 1)
+var resumed atomic.Bool
+
+func signalResume() {
+	resumed.Store(true)
+	select {
+	case resumeSignal <- struct{}{}:
+	default:
+	}
+}
+
+// onResume refreshes everything that a sleep or hibernation leaves stale: peers'
+// addresses and presence (their timestamps were taken before the sleep and still
+// look fresh to a monotonic clock), the discovery socket, port mappings, the
+// public address and the tray's power countdown.
+func (a *App) onResume(gap time.Duration) {
+	{
 		logf("woke up after %s; refreshing addresses and connections", gap.Round(time.Second))
 		a.mu.Lock()
 		a.addrs = map[string]string{}
 		a.unreach = map[string]time.Time{}
+		for id := range a.online {
+			// keep when it was seen, but no longer count it as online until it answers again
+			a.online[id] = a.online[id].Add(-2 * time.Minute)
+		}
 		a.mu.Unlock()
+		select {
+		case discoveryRestart <- struct{}{}:
+		default:
+		}
+		if a.helper != nil {
+			a.helper.cancelWarnings()
+		}
 		go func() {
 			// adapters may need a few seconds for an address after resume
 			for i := 0; i < 6; i++ {
@@ -198,4 +246,115 @@ func firstLANIP(n *NodeRec) string {
 		}
 	}
 	return ""
+}
+
+// netWarning: a Public network matters only when the firewall rule is limited to
+// Private networks (Settings > Connection). Caller may hold a.mu.
+func (a *App) netWarning() string {
+	if !a.node.FwPrivateOnly {
+		return ""
+	}
+	return netProfileWarning()
+}
+
+// ---------- last seen, kept across restarts ----------
+
+// loadSeen restores when each device was last heard from, so a device the others
+// have not heard from since this one restarted shows "last seen 2 h ago", not
+// "never". Wall-clock times: they count as online only if recent.
+func (a *App) loadSeen() {
+	var m map[string]int64
+	if b, err := os.ReadFile(filepath.Join(a.dir, "seen.json")); err == nil && json.Unmarshal(b, &m) == nil {
+		a.mu.Lock()
+		for id, t := range m {
+			if _, ok := a.online[id]; !ok && t > 0 {
+				a.online[id] = time.Unix(t, 0).Add(-2 * time.Minute)
+			}
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) seenLoop() {
+	a.loadSeen()
+	for {
+		time.Sleep(time.Minute)
+		a.mu.Lock()
+		m := map[string]int64{}
+		for id, t := range a.online {
+			if a.recGet("node", id) != nil {
+				m[id] = t.Unix()
+			}
+		}
+		a.mu.Unlock()
+		b, _ := json.Marshal(m)
+		os.WriteFile(filepath.Join(a.dir, "seen.json"), b, 0o600)
+	}
+}
+
+// staleTwins finds old entries of a device that was set up again: another entry
+// with the same name, or a network adapter in common, that is not online and was
+// seen less recently. Caller holds a.mu.
+func (a *App) staleTwins() map[string]string {
+	type ent struct {
+		id   string
+		n    *NodeRec
+		seen time.Time
+	}
+	all := []ent{}
+	for _, r := range a.recList("node") {
+		if n := decode[NodeRec](r); n != nil {
+			all = append(all, ent{r.ID, n, a.online[r.ID]})
+		}
+	}
+	macs := func(n *NodeRec) map[string]bool {
+		m := map[string]bool{}
+		for _, w := range n.WakeMACs {
+			m[strings.ToLower(w.MAC)] = true
+		}
+		for _, x := range n.Nets {
+			if x.MAC != "" {
+				m[strings.ToLower(x.MAC)] = true
+			}
+		}
+		return m
+	}
+	out := map[string]string{} // stale ID -> the entry that replaced it
+	for _, x := range all {
+		if x.id == a.node.NodeID || a.isOnline(x.id) {
+			continue
+		}
+		mx := macs(x.n)
+		for _, y := range all {
+			if y.id == x.id || !(a.isOnline(y.id) || y.seen.After(x.seen) || y.id == a.node.NodeID) {
+				continue
+			}
+			same := strings.EqualFold(strings.TrimSpace(x.n.Name), strings.TrimSpace(y.n.Name))
+			for m := range macs(y.n) {
+				if mx[m] {
+					same = true
+				}
+			}
+			if same {
+				out[x.id] = y.id
+				break
+			}
+		}
+	}
+	return out
+}
+
+// removeStaleTwinsLocked removes old entries of a device that was just added again.
+// Caller holds a.mu.
+func (a *App) removeStaleTwinsLocked(c *Ctx, newID string) {
+	for old, by := range a.staleTwins() {
+		if by != newID {
+			continue
+		}
+		if err := a.sput(c, "node", old, struct{}{}, true); err == nil {
+			logf("removed the old entry %s of a device that was set up again", old)
+			a.pruneRelayOrderLocked(c, old)
+			a.rotateSiteKeyLocked()
+		}
+	}
 }

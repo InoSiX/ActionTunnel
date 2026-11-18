@@ -64,7 +64,7 @@ func (a *App) updateSource() updSource {
 	if u == "" {
 		u = defaultUpdateSource
 	}
-	s := updSource{base: strings.TrimRight(u, "/"), token: tok}
+	s := updSource{base: strings.TrimRight(u, "/"), token: cleanToken(tok)}
 	if m := ghRepoRe.FindStringSubmatch(u); m != nil {
 		s.owner, s.repo, s.ref = m[1], m[2], m[3]
 		if s.ref == "" {
@@ -105,8 +105,13 @@ func (s updSource) open(p string, timeout time.Duration) (*http.Response, error)
 		switch {
 		case s.owner != "" && (resp.StatusCode == 404 || resp.StatusCode == 401 || resp.StatusCode == 403) && s.token == "":
 			return nil, fmt.Errorf("GitHub answered %d for %s/%s. If the repository is private, add a read-only token in Settings > Updates", resp.StatusCode, s.owner, s.repo)
+		case s.owner != "" && !tokenShaped(s.token):
+			return nil, fmt.Errorf("the saved update token is not a GitHub personal access token (they start with github_pat_ or ghp_). Create a fine-grained token with read-only Contents access to %s/%s and paste only the token", s.owner, s.repo)
 		case s.owner != "" && (resp.StatusCode == 401 || resp.StatusCode == 403):
 			return nil, fmt.Errorf("GitHub refused the update token (%d). Check that it is valid and may read %s/%s", resp.StatusCode, s.owner, s.repo)
+		case s.owner != "" && resp.StatusCode == 404 && p == "updates/stable/manifest.json":
+			// GitHub answers 404, not 403, when a valid token may not see a private repository
+			return nil, fmt.Errorf("GitHub found no %s in %s/%s with this token. Usually the token cannot see the repository: in GitHub's token settings, under Repository access, choose %s/%s and give Contents read-only access", p, s.owner, s.repo, s.owner, s.repo)
 		case resp.StatusCode == 404:
 			return nil, fmt.Errorf("%s was not found at the update source", p)
 		}
@@ -388,4 +393,32 @@ func (a *App) updateLoop() {
 		}
 		time.Sleep(24 * time.Hour)
 	}
+}
+
+var ghTokenRe = regexp.MustCompile(`(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})`)
+
+// cleanToken takes the token out of whatever was pasted: a whole line from GitHub,
+// "Bearer ...", quotes or spaces around it.
+func cleanToken(t string) string {
+	t = strings.TrimSpace(t)
+	if m := ghTokenRe.FindString(t); m != "" {
+		return m
+	}
+	return strings.Trim(strings.TrimPrefix(strings.TrimPrefix(t, "Bearer "), "token "), "\"' ")
+}
+
+func tokenShaped(t string) bool { return t == "" || ghTokenRe.MatchString(t) }
+
+// tokenInfo describes the saved token for Settings > Updates without showing it.
+func tokenInfo(t string) map[string]any {
+	c := cleanToken(t)
+	out := map[string]any{"set": c != ""}
+	if c == "" {
+		return out
+	}
+	out["shape"] = map[bool]string{true: "ok", false: "not-a-token"}[tokenShaped(c)]
+	out["kind"] = map[bool]string{true: "fine-grained", false: "classic"}[strings.HasPrefix(c, "github_pat_")]
+	out["hint"] = c[:min(len(c), 11)] + "…" + c[max(0, len(c)-4):]
+	out["trimmed"] = c != strings.TrimSpace(t)
+	return out
 }

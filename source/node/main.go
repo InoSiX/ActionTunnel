@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	version       = "0.4.0"
+	version       = "0.5.0"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -87,6 +87,9 @@ type NodeConf struct {
 	NextFP        string                   `json:"nextFp,omitempty"`
 	NextPub       string                   `json:"nextPub,omitempty"`
 	WakeMACs      []WakeMAC                `json:"wakeMacs,omitempty"`
+	FwPrivateOnly bool                     `json:"fwPrivateOnly,omitempty"` // Windows: accept connections on Private networks only
+	NoWake        bool                     `json:"noWake,omitempty"`        // wake-on-LAN turned off for this device
+	VPN           VPNConf                  `json:"vpn,omitempty"`
 	PresetSites   []string                 `json:"-"`
 }
 
@@ -132,6 +135,7 @@ type App struct {
 	unreach    map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
 	netKick    chan bool            // runs the reachability loop now; true = reset first
 	lastHolder string               // relay holder last seen by holderWatch
+	upSince    map[string]time.Time // when each device last came online, for handing the relay back
 	candHolder string               // holder being confirmed by holderWatch
 	candSince  time.Time
 	relayChg   relayChange          // last relay holder change, shown to clients
@@ -399,6 +403,9 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.backupLoop()
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
+	go firewallAtStart(a)
+	go a.vpnLoop()
+	go a.seenLoop()
 
 	fmt.Printf("Action Tunnel %s on %s (%s)\n", version, a.node.Name, a.node.Kind)
 	fmt.Printf("Open in a browser:  https://localhost:%d\n", a.node.Port)
@@ -491,6 +498,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
 	m.HandleFunc("GET /api/peer/speed", a.peer(a.hPeerSpeed))
+	m.HandleFunc("POST /api/peer/speed", a.peer(a.hPeerSpeedUp))
 	m.HandleFunc("GET /api/peer/notes", a.peer(a.hPeerNotes))
 	m.HandleFunc("GET /api/peer/audit", a.peer(a.hPeerAudit))
 	m.HandleFunc("GET /api/peer/jobs", a.peer(a.hPeerJobs))
@@ -506,6 +514,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/me/totp", site("", a.hMyTOTP))
 	m.HandleFunc("POST /api/me/prefs", site("", a.hMyPrefs))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
+	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
+	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
+	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))
 	m.HandleFunc("GET /api/site/joinqr", site("devices.pair", a.hJoinQR))
 	m.HandleFunc("GET /api/users", site("", a.hUsers))
@@ -587,6 +598,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/tools/scan", node("net.diag", a.hPortScan))
 	m.HandleFunc("POST /api/tools/lanscan", node("net.diag", a.hLanScan))
 	m.HandleFunc("POST /api/tools/speed", node("net.diag", a.hSpeed))
+	m.HandleFunc("GET /api/tools/speed", node("net.diag", a.hSpeedStatus))
 	m.HandleFunc("GET /api/tools/connections", node("net.diag", a.hConnections))
 	m.HandleFunc("GET /api/tools/adapters", node("net.diag", a.hAdapters))
 	m.HandleFunc("POST /api/tools/adapter", node("net.change", a.hAdapterAction))
@@ -611,6 +623,21 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rdp/open", site("", a.hRDPOpen))
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
+	// 0.5.0
+	m.HandleFunc("GET /api/activity", site("", a.hActivity))
+	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
+	m.HandleFunc("POST /api/cloud/login", site("nas.edit", a.hCloudLogin))
+	m.HandleFunc("GET /api/cloud/login", site("", a.hCloudLoginStatus))
+	m.HandleFunc("POST /api/cloud/login/answer", site("", a.hCloudLoginAnswer))
+	m.HandleFunc("GET /api/storage/about", site("", a.hStorageAbout))
+	m.HandleFunc("GET /api/pcbackup/paths", node("devices.config", a.hBackupPaths))
+	m.HandleFunc("GET /api/deploy", site("", a.hDeploy))
+	m.HandleFunc("GET /api/deploy/link", site("", a.hDeployLink))
+	m.HandleFunc("GET /api/deploy/dl", a.hDeployDownload)
+	m.HandleFunc("GET /api/vnc/packages", site("", a.hVNCPackages))
+	m.HandleFunc("GET /api/inbox", site("", a.hInbox))
+	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))
+	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

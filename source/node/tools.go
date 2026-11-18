@@ -292,10 +292,61 @@ func macVendor(mac string) string {
 	return vendors[strings.ToLower(mac[:8])]
 }
 
+// speedTest is one run between two devices, shown live: latency first, then the
+// download from the other device and the upload to it, each with the rate so far.
+type speedTest struct {
+	mu        sync.Mutex
+	Phase     string    `json:"phase"` // latency, download, upload, done, error
+	Latency   float64   `json:"latencyMs"`
+	Bytes     int64     `json:"bytes"`
+	Total     int64     `json:"total"`
+	Mbps      float64   `json:"mbps"` // current phase, so far
+	Down      float64   `json:"down"`
+	Up        float64   `json:"up"`
+	Error     string    `json:"error,omitempty"`
+	Target    string    `json:"target"`
+	Started   time.Time `json:"-"`
+	phaseFrom time.Time
+}
+
+var speedTests sync.Map // id -> *speedTest
+
+type countWriter struct {
+	t *speedTest
+}
+
+func (c countWriter) Write(p []byte) (int, error) {
+	c.t.mu.Lock()
+	c.t.Bytes += int64(len(p))
+	if el := time.Since(c.t.phaseFrom).Seconds(); el > 0.2 {
+		c.t.Mbps = float64(c.t.Bytes) * 8 / el / 1e6
+	}
+	c.t.mu.Unlock()
+	return len(p), nil
+}
+
+type countReader struct {
+	n, max int64
+	t      *speedTest
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	if c.n >= c.max {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.max-c.n {
+		p = p[:c.max-c.n]
+	}
+	c.n += int64(len(p))
+	countWriter{c.t}.Write(p)
+	return len(p), nil
+}
+
 func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Target string
 		MB     int
+		Up     bool // measure the upload too
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -303,21 +354,77 @@ func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if in.MB <= 0 || in.MB > 2000 {
 		in.MB = 200
 	}
-	start := time.Now()
-	resp, err := a.peerDo(in.Target, "GET", fmt.Sprintf("/api/peer/speed?mb=%d", in.MB), nil, "", 5*time.Minute)
-	if err != nil {
-		fail(w, 502, err.Error())
+	t := &speedTest{Phase: "latency", Target: in.Target, Started: time.Now(), Total: int64(in.MB) << 20}
+	id := randHex(6)
+	speedTests.Store(id, t)
+	go func() {
+		defer time.AfterFunc(10*time.Minute, func() { speedTests.Delete(id) })
+		set := func(f func()) { t.mu.Lock(); f(); t.mu.Unlock() }
+		// latency: the best of five round trips
+		best := 0.0
+		for i := 0; i < 5; i++ {
+			t0 := time.Now()
+			resp, err := a.peerDo(in.Target, "GET", "/api/peer/speed?mb=0", nil, "", 10*time.Second)
+			if err != nil {
+				set(func() { t.Phase, t.Error = "error", "the other device does not answer: "+err.Error() })
+				return
+			}
+			resp.Body.Close()
+			if ms := float64(time.Since(t0).Microseconds()) / 1000; best == 0 || ms < best {
+				best = ms
+			}
+		}
+		set(func() { t.Latency, t.Phase, t.Bytes, t.phaseFrom = best, "download", 0, time.Now() })
+		resp, err := a.peerDo(in.Target, "GET", fmt.Sprintf("/api/peer/speed?mb=%d", in.MB), nil, "", 5*time.Minute)
+		if err != nil {
+			set(func() { t.Phase, t.Error = "error", err.Error() })
+			return
+		}
+		_, err = io.Copy(countWriter{t}, resp.Body)
+		resp.Body.Close()
+		set(func() { t.Down = float64(t.Bytes) * 8 / time.Since(t.phaseFrom).Seconds() / 1e6; t.Mbps = t.Down })
+		if err != nil {
+			set(func() { t.Phase, t.Error = "error", "the transfer broke off: "+err.Error() })
+			return
+		}
+		if in.Up {
+			set(func() { t.Phase, t.Bytes, t.phaseFrom = "upload", 0, time.Now() })
+			resp, err := a.peerDo(in.Target, "POST", "/api/peer/speed", &countReader{max: int64(in.MB) << 20, t: t}, "", 5*time.Minute)
+			if err == nil {
+				resp.Body.Close()
+			}
+			if err != nil || resp.StatusCode != 200 {
+				msg := "the other device runs an older version and cannot measure the upload"
+				if err != nil {
+					msg = err.Error()
+				}
+				set(func() { t.Error = msg })
+			} else {
+				set(func() { t.Up = float64(t.Bytes) * 8 / time.Since(t.phaseFrom).Seconds() / 1e6 })
+			}
+		}
+		set(func() { t.Phase = "done" })
+	}()
+	writeJSON(w, 200, map[string]any{"id": id})
+}
+
+func (a *App) hSpeedStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	v, ok := speedTests.Load(r.URL.Query().Get("id"))
+	if !ok {
+		fail(w, 404, "no such speed test")
 		return
 	}
-	n, _ := io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	el := time.Since(start).Seconds()
-	writeJSON(w, 200, map[string]any{"bytes": n, "seconds": el, "mbps": float64(n) * 8 / el / 1e6, "at": time.Now().Unix()})
+	t := v.(*speedTest)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]any{"phase": t.Phase, "latencyMs": t.Latency, "bytes": t.Bytes, "total": t.Total, "mbps": t.Mbps, "down": t.Down, "up": t.Up, "error": t.Error,
+		"seconds": time.Since(t.Started).Seconds()}
+	writeJSON(w, 200, out)
 }
 
 func (a *App) hPeerSpeed(w http.ResponseWriter, r *http.Request) {
 	mb, _ := strconv.Atoi(r.URL.Query().Get("mb"))
-	if mb <= 0 || mb > 2000 {
+	if mb < 0 || mb > 2000 {
 		mb = 200
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -328,6 +435,12 @@ func (a *App) hPeerSpeed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// hPeerSpeedUp takes the upload half of a speed test.
+func (a *App) hPeerSpeedUp(w http.ResponseWriter, r *http.Request) {
+	io.Copy(io.Discard, io.LimitReader(r.Body, 2100<<20))
+	okJSON(w)
 }
 
 func (a *App) hConnections(w http.ResponseWriter, r *http.Request, c *Ctx) {
