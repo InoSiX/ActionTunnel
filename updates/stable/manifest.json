@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858135154,
+  "expires": 1858141240,
   "files": {
     "linux-amd64": {
-      "sha256": "dd89b646b47f14e35a3253cc02f267e7ed5a2217eddb63786d1755091d4449fb",
-      "size": "14139576",
+      "sha256": "94c0b76eb444d48f48b09460363c257968759e6fba34c345b970ca557cc5b066",
+      "size": "14155960",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "42e5edaae69ca965ac4b5ef84feaf29e4b2785e293eb2306b5bf7fb018d0e1cd",
+      "sha256": "12a8e47c88afe0027457fc19b709590ecd4b8a5091d421db2a798f475759e189",
       "size": "13435064",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "e0cc4a89b2426bc612c4d4b9956efdc0391a077b7c483689e49a61ea1c41cf1c",
-      "size": "15451786",
-      "url": "android/ActionTunnel-0.6.0.apk"
+      "sha256": "efb2c55c3ee7507d7e646f1c6915ea211df6ff23b783c93e0a8603b85b0c5a48",
+      "size": "15468170",
+      "url": "android/ActionTunnel-0.6.1.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "d1a135eb691d24e5a83e4cb5a0e17b910c0e81646d7f9ba79b504dd3bd22b4d9",
-      "size": "4587708",
-      "url": "linux-x64/actiontunnel_0.6.0_amd64.deb"
+      "sha256": "b14276961d826f6632f4b74e1caff66f05dd23894478da78de041e1f31b2e5e6",
+      "size": "4594974",
+      "url": "linux-x64/actiontunnel_0.6.1_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "313caed09cb683eb06f99447f7d9ce54f8251c6626f177606b3f38f7860d1327",
-      "size": "4152142",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.0_arm64.deb"
+      "sha256": "46d73a24ad5e6dec4760349c40f15b1ddb7672e32fbf2e8aaa09c41bfb43380f",
+      "size": "4157814",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.1_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "8bc4e7ec199728ae1428a2e432a5c0300b0ba4d271234f74afe7764a3e0033ee",
+      "sha256": "7a1363f82646c29c8dc171b2468337b6b0924f69649d4544df86b3c7dc4ccc54",
       "size": "5601280",
-      "url": "synology/ActionTunnel-0.6.0-x86_64.spk"
+      "url": "synology/ActionTunnel-0.6.1-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "8920c62fafe69a271f531e4aceb763bdf6bb356b4d59f9e3a107b03e31c4d028",
-      "size": "5973875",
-      "url": "windows/ActionTunnel-0.6.0-Setup.exe"
+      "sha256": "e263998eb3f2d07690a727065b749c0c9e4407bd25dd334bc320a492c57c5155",
+      "size": "5976921",
+      "url": "windows/ActionTunnel-0.6.1-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "8920c62fafe69a271f531e4aceb763bdf6bb356b4d59f9e3a107b03e31c4d028",
-      "size": "5973875",
-      "url": "windows/ActionTunnel-0.6.0-Setup.exe"
+      "sha256": "e263998eb3f2d07690a727065b749c0c9e4407bd25dd334bc320a492c57c5155",
+      "size": "5976921",
+      "url": "windows/ActionTunnel-0.6.1-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "43be9b34d5b3a8044cad2da4f44de4105d75a712eda61b5f51729c9459a4bedc",
-      "size": "14727680",
+      "sha256": "b2687c6a934a958050b8513ef6ea14ecc47a2f4d4b2fec1f3de14dc02907c077",
+      "size": "14743040",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "276e576efc7edee8b8ab8576339543866aba5919ba0f60e1205988edd4250e4f",
+      "sha256": "7f93b331cb7ea5e9affd0255fcad62eec081d4834f6fc1353654de404ad76d47",
       "size": "71680",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "420b8fcb9d287e567702813d726859406a738d487b5c7b00d88db62c45fbc443",
+      "sha256": "1d1128d609b35ea4865d5a11d4c1c0fddc9217c916212d9ff46b8bad25c45a78",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "VPN fixes and options, qBittorrent screen, Windows installer, open files on PCs, device settings from the app, crash reports",
-  "sig": "AbSCdSg8Vsf3kKDqGtGXzjPeHLpl84SxbXNfiNx+R3qPRU9LnFuFbobEzzSAE4LjRsp8fk/RebNe8iFiU5UdDQ==",
-  "version": "0.6.0"
+  "notes": "Edit shared folders and choose which subfolders inherit the share; fixes an Android crash when returning to the app",
+  "sig": "AAEYOsdMPpwRrMLa18sl7c1CEt/7+Mf27sLF5fZZdERZPoqzikdGfbXJbXv7AGcppzNmIdu9a+uR6UumQXdDAg==",
+  "version": "0.6.1"
 }

@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.0
+# Action Tunnel 0.6.1
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.0-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by 0.5 devices that update themselves. |
-| `android/ActionTunnel-0.6.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.0_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.0_amd64.deb` |
+| `windows/ActionTunnel-0.6.1-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by 0.5 devices that update themselves. |
+| `android/ActionTunnel-0.6.1.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.6.1-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.1_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.1_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -69,6 +69,19 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.1
+
+**Shared folders**
+- Every published folder has an **Edit** button (Settings › Shared folders on the web; Admin ›
+  Devices › device › Shared folders in the app). Change the folder's path, turn subfolders on or
+  off, and choose which subfolders **inherit** the share: browse the folder and untick a subfolder
+  to leave it, and everything inside it, out. Excluded subfolders are refused by the device itself
+  (listings, search, reading, writing and moving), whatever their capitals. The name stays, since
+  access in Admin › Users refers to it.
+
+**Fixes**
+- Android: the app no longer closes with `NetworkOnMainThreadException` when you return to it.
 
 ## New in 0.6.0
 
