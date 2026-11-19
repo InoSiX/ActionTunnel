@@ -123,6 +123,9 @@ func (a *App) hDiagNode(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if wrong != "" {
 		adv = append(adv, wrong+". Several devices behind one router need different outside ports. With UPnP on, 0.6.2 picks a free one by itself after the next check (Settings › Connection › Check again on "+n.Name+"); without UPnP, forward another port (e.g. "+strconv.Itoa(n.Port+1)+") to it and enter it as the outside port.")
 	}
+	if n.DoubleNAT {
+		adv = append(adv, n.Name+" sits behind two routers (double NAT). UPnP only opens ports on the inner one, so from the internet nothing gets through. Forward the ports on the outer router to the inner router, or set the inner router to access-point mode.")
+	}
 	if n.UPnP != "" && n.UPnP != "ok" {
 		adv = append(adv, n.Name+"'s router refused the port mapping: "+n.UPnP+". Turn UPnP on in the router, or forward the port by hand.")
 	}

@@ -204,7 +204,9 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 			s.err = err.Error()
 			return
 		}
-		d := device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+		// WireGuard's own log (handshakes received, answered or refused) goes to the diagnostics (0.6.3)
+		lg := &device.Logger{Verbosef: wgLog, Errorf: wgLog}
+		d := device.NewDevice(t, conn.NewDefaultBind(), lg)
 		ph, _ := wgHex(priv)
 		if err := d.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", ph, vpnPort)); err != nil {
 			d.Close()

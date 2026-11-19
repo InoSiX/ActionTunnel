@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -180,7 +181,11 @@ func (a *App) publishSelfLocked() {
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
+	n.Laptop = a.node.Laptop
 	n.Updating, _ = updatingNow()
+	netState.Lock()
+	n.DoubleNAT = netState.doubleNAT
+	netState.Unlock()
 	if prev != nil {
 		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
 	}
@@ -294,7 +299,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {
@@ -305,7 +310,13 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	devs := []map[string]any{}
 	for _, rr := range a.recList("device") {
 		if d := decode[DeviceRec](rr); d != nil && !d.Revoked {
-			devs = append(devs, map[string]any{"id": rr.ID, "name": d.Name, "kind": d.Kind, "owner": d.Owner, "created": d.Created, "expires": d.Expires})
+			e := map[string]any{"id": rr.ID, "name": d.Name, "kind": d.Kind, "owner": d.Owner, "created": d.Created, "expires": d.Expires}
+			if v, ok := phoneSeen.Load(rr.ID); ok {
+				pi := v.(phoneInfo)
+				e["lastSeen"], e["appVersion"], e["ip"], e["via"] = pi.At, pi.App, pi.IP, pi.Via
+				e["online"] = time.Since(time.Unix(pi.At, 0)) < 2*time.Minute
+			}
+			devs = append(devs, e)
 		}
 	}
 	sess := []map[string]any{}
@@ -340,11 +351,12 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	st := a.settings()
-	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs,
+	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
 		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "permDefs": permDefs, "relayChange": a.relayChangeJSON()}
 	if c.U.can("devices.config", a.node.NodeID) {
 		safe := *st
 		safe.PushKey = ""
+		safe.DDNSToken = map[bool]string{true: "set", false: ""}[st.DDNSToken != ""]
 		safe.UpdateToken = map[bool]string{true: "set", false: ""}[st.UpdateToken != ""]
 		if safe.SMTP != nil {
 			sm := map[string]string{}
@@ -381,6 +393,13 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for k, v := range in {
 		if k == "pushKey" || (k == "roles" && !c.U.Master) {
 			continue
+		}
+		if k == "ddnsToken" {
+			var t string
+			json.Unmarshal(v, &t)
+			if t == "set" || t == "" {
+				continue // unchanged
+			}
 		}
 		if k == "updateToken" {
 			var t string
@@ -798,4 +817,13 @@ func unixOr0(t time.Time) int64 {
 		return 0
 	}
 	return t.Unix()
+}
+
+// phoneSeen: device ID -> when a phone last called this device (0.6.3, shown on Home).
+var phoneSeen sync.Map
+
+type phoneInfo struct {
+	At      int64
+	App, IP string
+	Via     string
 }

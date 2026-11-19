@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.2"
+	version       = "0.6.3"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -111,19 +111,21 @@ func cleanExcludes(in []string) ([]string, error) {
 }
 
 type NodeConf struct {
-	NodeID   string   `json:"nodeId"`
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Port     int      `json:"port"`
-	SiteID   string   `json:"siteId"`
-	SiteName string   `json:"siteName"`
-	SiteKey  []byte   `json:"siteKey"`
-	SiteRoot string   `json:"siteRoot"`
-	KeyGen   int      `json:"keyGen"`
-	PrevKeys [][]byte `json:"prevKeys,omitempty"`
-	Folders  []Folder `json:"folders"`
-	Desc     string   `json:"desc,omitempty"`  // shown behind the (i) of the device
-	WebUI    string   `json:"webUi,omitempty"` // the device's own web interface, overrides the detected one
+	NodeID      string   `json:"nodeId"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"`
+	Port        int      `json:"port"`
+	SiteID      string   `json:"siteId"`
+	SiteName    string   `json:"siteName"`
+	SiteKey     []byte   `json:"siteKey"`
+	SiteRoot    string   `json:"siteRoot"`
+	KeyGen      int      `json:"keyGen"`
+	PrevKeys    [][]byte `json:"prevKeys,omitempty"`
+	Folders     []Folder `json:"folders"`
+	Desc        string   `json:"desc,omitempty"`        // shown behind the (i) of the device
+	WebUI       string   `json:"webUi,omitempty"`       // the device's own web interface, overrides the detected one
+	WebUIScheme string   `json:"webUiScheme,omitempty"` // Synology: "http" or "https" for DSM; "" = as DSM is set up (0.6.3)
+	Laptop      bool     `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
 
 	Mode        string   `json:"mode"` // lan, direct, vpn, relay
 	ListenIPs   []string `json:"listenIps"`
@@ -472,6 +474,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.backupLoop()
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
+	go a.latestLoop()
+	go a.webUIRelayLoop()
 	go firewallAtStart(a)
 	go a.vpnLoop()
 	go a.relaunchTray()
@@ -568,6 +572,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/waketrack", a.peer(a.hPeerWakeTrack))
+	m.HandleFunc("POST /api/peer/indexkick", a.peer(a.hPeerIndexKick))
 	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
 	m.HandleFunc("GET /api/peer/speed", a.peer(a.hPeerSpeed))
 	m.HandleFunc("POST /api/peer/speed", a.peer(a.hPeerSpeedUp))
@@ -591,6 +596,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))
 	m.HandleFunc("GET /api/vpn/diag", site("", a.hVPNDiag))
 	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
+	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
+	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
+	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))
 	m.HandleFunc("GET /api/site/joinqr", site("devices.pair", a.hJoinQR))
 	m.HandleFunc("GET /api/users", site("", a.hUsers))

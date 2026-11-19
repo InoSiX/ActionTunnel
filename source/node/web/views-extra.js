@@ -93,7 +93,7 @@ ACT.vpnDel=async a=>{if(await confirmDo("Remove this device from the VPN? It can
 VIEWS.remote=async V=>{const ns=S.site.nodes.filter(n=>canRemote(n)&&can("remote.desktop",n.id));const webs=S.site.nodes.filter(n=>n.webUi);
  V.innerHTML=head("Remote connections","Open the desktop of a PC, or a device's own web page, through Action Tunnel.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+
  `<div class="hgrid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${ns.map(n=>`<button class="htile act" data-act="${n.online?"rdp":"wake"}" data-arg="${n.id}"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${n.online?svg("remote",16)+" Remote desktop":svg("bolt",16)+" Wake first"}</b><span class="xs muted">${n.online?"Windows Remote Desktop or VNC":"asleep · "+ago(n.lastSeen)}</span></button>`).join("")}
- ${webs.map(n=>`<a class="htile act" href="${esc(n.webUi)}" target="_blank" rel="noopener"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${svg("link",16)} ${isNas(n)?"DSM":"Web page"}</b><span class="xs muted">${esc(n.webUi)}</span></a>`).join("")}</div>
+ ${webs.map(n=>`<a class="htile act" href="#" data-act="openWebUi" data-arg="${n.id}"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${svg("link",16)} ${isNas(n)?"DSM":"Web page"}</b><span class="xs muted">${esc(n.webUi)}</span></a>`).join("")}</div>
  ${!ns.length&&!webs.length?'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>':""}`};
 ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;const mine=/Android/i.test(navigator.userAgent)?"android":/Linux/i.test(navigator.userAgent)?"linux":"windows";
  const row=x=>x.url?`<a class="btn" style="justify-content:flex-start" href="${esc(x.url)}" ${x.kind==="download"?"download":'target="_blank" rel="noopener"'}>${svg(x.kind==="download"?"download":"link",16)}${esc(x.label)}</a>`:`<div class="col" style="gap:4px"><b class="small">${esc(x.label)}</b>${copyField("Command",x.cmd,x.cmd)}</div>`;
@@ -133,7 +133,19 @@ ACT.sendPhone=async()=>{const P=F.panes[0].sel.size?F.panes[0]:F.panes[1];if(!P.
  if(!v)return;const r=await api("/api/inbox","POST",{device:v.device,items:[...P.sel].map(n=>joinLoc(P.loc,n))});toast("Sent to "+r.phone)};
 
 // ---------- device version and update ----------
-ACT.devUpdate=async a=>{const n=nodeById(a);let u;try{u=await api("/api/update/check","GET",undefined,a)}catch(e){toast(e.message);return}
+// asleep (0.6.3): wake it, install, and on Windows optionally put it back to sleep
+async function wakeInstall(a,sleepAfter){const n=nodeById(a);toast("Waking "+n.name+" to update it…",6000);await api("/api/wake","POST",{id:a});
+ const until=async(ms,f)=>{const t0=Date.now();while(Date.now()-t0<ms){await new Promise(r=>setTimeout(r,5000));await refreshSite();if(f(nodeById(a)))return true}return false};
+ if(!await until(180000,m=>m&&m.online)){toast(n.name+" didn't wake up within 3 minutes.",8000);return}
+ const u=await api("/api/update/check","GET",undefined,a);if(!u.available){toast(n.name+" is already up to date");return}
+ const r=await api("/api/update/apply","POST",{},a);toast(r.message||"Installing",8000);
+ if(sleepAfter){if(await until(300000,m=>m&&m.online&&m.version===(r.version||u.latest))){await new Promise(x=>setTimeout(x,5000));await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" runs "+(r.version||u.latest)+" and is going back to sleep",8000)}else toast(n.name+" didn't come back on the new version within 5 minutes, so it was left awake.",8000)}}
+ACT.devUpdate=async a=>{const n=nodeById(a);
+ if(n&&!n.online&&S.site.latest){const win=/windows/i.test(n.os||""),ok=can("power.wake",a)&&can("devices.config",a);
+  await dialog({title:"Update "+n.name,cancel:"Close",body:`<dl class="kv"><dt>Installed</dt><dd>${esc(n.version||"?")}</dd><dt>Latest</dt><dd>${esc(S.site.latest)}</dd></dl><div class="banner warn small"><span class="grow">${esc(n.name)} is asleep. Wake it to install the update${win?", and choose whether it goes back to sleep afterwards":""}.</span></div>`,
+   extra:ok&&verNewer(S.site.latest,n.version)?`<button class="btn pri" type="button" id="wi1">Wake › Install</button>${win?`<button class="btn" type="button" id="wi2">Wake › Install › Sleep</button>`:""}`:"",
+   init:d=>{const b1=d.querySelector("#wi1"),b2=d.querySelector("#wi2");if(b1)b1.onclick=e=>{e.preventDefault();d.close();wakeInstall(a,false).catch(x=>toast(x.message))};if(b2)b2.onclick=e=>{e.preventDefault();d.close();wakeInstall(a,true).catch(x=>toast(x.message))}}});return}
+ let u;try{u=await api("/api/update/check","GET",undefined,a)}catch(e){toast(e.message);return}
  const cmd=n.os==="windows"?`Run ActionTunnel-Setup.exe on the PC (download it from Deployment)`:/synology/.test(n.os)?"Package Center › Manual Install › choose the .spk":n.arch==="arm64"||n.os==="raspberrypi"?`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_arm64.deb`:`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_amd64.deb`;
  const inst=u.installing||n.updating||"";
  await dialog({title:"Update "+n.name,cancel:"Close",ok:!inst&&u.available&&u.canApply&&can("devices.config",a)?"Update now":"",onOk:async()=>{const r=await api("/api/update/apply","POST",{},a);toast(r.message||"Updating… the device restarts",8000)},

@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -231,8 +234,23 @@ fun UpdateCard() {
     var prog by remember { mutableStateOf(-1f) }
     var file by remember { mutableStateOf<File?>(null) }
     var err by remember { mutableStateOf("") }
+    var lastCheck by remember { mutableStateOf(0L) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    // a second check waits 10 seconds (0.6.3); the button counts down meanwhile
+    val wait = ((lastCheck + 10_000 - now) / 1000).coerceAtLeast(0)
+    LaunchedEffect(lastCheck) { while (System.currentTimeMillis() < lastCheck + 10_000) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }; now = System.currentTimeMillis() }
     Card(padding = 12) {
-        Text("App updates", fontWeight = FontWeight.SemiBold)
+        // the check button sits opposite the title, barely taller than the title text
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("App updates", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            OutlinedButton({
+                busy = true; err = ""; lastCheck = System.currentTimeMillis(); now = lastCheck
+                AppState.scope.launchSafe { try { res = AppUpdate.check() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
+            }, enabled = !busy && wait == 0L, modifier = Modifier.heightIn(min = 28.dp).height(28.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                Text(when { busy -> "Checking…"; wait > 0 -> "Check again in ${wait}s"; else -> "Check for updates" }, fontSize = 12.sp)
+            }
+        }
         Text("This app is $BuildConfigVersion. Releases come from the Action Tunnel project on GitHub and are signed.", color = muted(), fontSize = 12.sp)
         val r = res
         val pkg = r?.a("packages")?.objs()?.find { it.s("key") == "pkg-android" }
@@ -245,21 +263,15 @@ fun UpdateCard() {
             else -> Text("Up to date (newest: ${r.s("latest")}).", color = good(), fontSize = 13.sp)
         }
         if (prog >= 0f) LinearProgressIndicator({ prog }, Modifier.fillMaxWidth())
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton({
-                busy = true; err = ""
-                AppState.scope.launchSafe { try { res = AppUpdate.check() } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false } }
-            }, enabled = !busy) { Text("Check for updates", fontSize = 13.sp) }
-            if (newer && pkg != null) Button({
-                val f = file
-                if (f != null && f.exists()) { AppUpdate.install(ctx, f); return@Button }
-                busy = true; err = ""; prog = 0f
-                AppState.scope.launchSafe {
-                    try { file = AppUpdate.download(ctx, pkg) { prog = it }; file?.let { AppUpdate.install(ctx, it) } }
-                    catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false; prog = -1f }
-                }
-            }, enabled = !busy) { Text("Download and install", fontSize = 13.sp) }
-        }
+        if (newer && pkg != null) Button({
+            val f = file
+            if (f != null && f.exists()) { AppUpdate.install(ctx, f); return@Button }
+            busy = true; err = ""; prog = 0f
+            AppState.scope.launchSafe {
+                try { file = AppUpdate.download(ctx, pkg) { prog = it }; file?.let { AppUpdate.install(ctx, it) } }
+                catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false; prog = -1f }
+            }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Download and install ${r?.s("latest") ?: ""}") }
     }
 }
 

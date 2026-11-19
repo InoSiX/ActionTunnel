@@ -403,7 +403,20 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                 if (p.filtering) OutlinedTextField(p.filter, { p.filter = it }, Modifier.fillMaxWidth().padding(horizontal = 4.dp), singleLine = true,
                     placeholder = { Text("Filter files, e.g. .mkv or *2024*.jpg", fontSize = 13.sp) }, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
                     trailingIcon = { if (p.filter.isNotEmpty()) SmallIcon(Icons.Outlined.Close, "Clear the filter") { p.filter = "" } })
-                if (p.cached > 0) Text("Asleep · saved index from ${ago(p.cached)}", fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(start = 6.dp))
+                // the saved index of a sleeping device, and "Update index" (0.6.3; asleep: wake it first, then stay on or go back to sleep)
+                val nodeId = if (p.dev.startsWith("n/")) p.dev.removePrefix("n/") else ""
+                var ixAsk by remember { mutableStateOf(false) }
+                if (nodeId.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+                    Text(if (p.cached > 0) "Asleep · saved index from ${ago(p.cached)}" else "", fontSize = 11.sp, color = warnC(), modifier = Modifier.weight(1f))
+                    TextButton({ if (d.online) refreshIndex(nodeId, false, false) { loadPane(p) } else ixAsk = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)) { Text("Update index", fontSize = 11.sp) }
+                }
+                if (ixAsk) AppDialog(onDismissRequest = { ixAsk = false }, title = { Text("Update the index of ${d.name}") }, text = {
+                    Text("${d.name} is asleep. Wake it to read its folders again.", fontSize = 14.sp)
+                }, confirmButton = { Column(horizontalAlignment = Alignment.End) {
+                    Button({ ixAsk = false; refreshIndex(nodeId, true, false) { loadPane(p) } }) { Text("Wake › Index › Stay on") }
+                    OutlinedButton({ ixAsk = false; refreshIndex(nodeId, true, true) { loadPane(p) } }) { Text("Wake › Index › Sleep") }
+                } }, dismissButton = { TextButton({ ixAsk = false }) { Text("Cancel") } })
                 if (p.err.isNotEmpty()) Text(p.err, fontSize = 12.sp, color = crit(), modifier = Modifier.padding(6.dp))
                 LazyColumn(Modifier.weight(1f)) {
                     // names are not unique everywhere (Google Drive allows two files of the same name in
@@ -482,10 +495,10 @@ fun DestBar(onDone: () -> Unit) {
     val asleep = st.src.cached > 0 || devOf(st.dst.dev)?.online == false
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (hasDir) IconToggle(Icons.Outlined.AccountTree, "Include subfolders", st.withSub) { st.withSub = it }
-        if (asleep) IconToggle(Icons.Outlined.Bedtime, "Put devices I wake back to sleep", st.sleepAfter) { st.sleepAfter = it }
         Text("${st.sel.size} → ${subPath(st.dst.loc).substringAfterLast(" / ")}", Modifier.weight(1f).padding(horizontal = 6.dp), fontSize = 12.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         val ctx = LocalContext.current
-        if (AppState.canAny("files.transfer") || isPhoneLoc(st.src.loc) || st.dst.loc == PHONE_KEY) Button({
+        val allowed = AppState.canAny("files.transfer") || isPhoneLoc(st.src.loc) || st.dst.loc == PHONE_KEY
+        fun go(sleepAfter: Boolean) {
             AppState.scope.launchSafe {
                 val names = st.sel.toList()
                 val srcs = names.map { st.src.loc.trimEnd('/') + "/" + it }
@@ -510,13 +523,24 @@ fun DestBar(onDone: () -> Unit) {
                     }
                     else -> {
                         val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(srcs), "dst" to st.dst.loc,
-                            "verify" to true, "wake" to true, "sleepAfter" to st.sleepAfter, "topOnly" to !st.withSub))
-                        AppState.toast("Copying on ${j.s("nodeName")}"); st.sel.clear(); onDone()
+                            "verify" to true, "wake" to true, "sleepAfter" to sleepAfter, "topOnly" to !st.withSub))
+                        AppState.toast(if (asleep) "Waking, then copying on ${j.s("nodeName")}${if (sleepAfter) "; it goes back to sleep when done" else ""}" else "Copying on ${j.s("nodeName")}")
+                        st.sel.clear(); onDone()
                     }
                 }
             }
-        }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
-            Icon(if (asleep) Icons.Outlined.Bolt else Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (asleep) "Wake & copy" else "Copy here", fontSize = 13.sp)
+        }
+        // a sleeping device is involved (0.6.3): wake it and copy, or wake, copy and put it back to sleep
+        if (allowed && asleep) {
+            OutlinedButton({ go(false) }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Icon(Icons.Outlined.Bolt, null, Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Wake › Copy", fontSize = 12.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            Button({ go(true) }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Text("Wake › Copy › Sleep", fontSize = 12.sp)
+            }
+        } else if (allowed) Button({ go(false) }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
+            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Copy here", fontSize = 13.sp)
         }
     }
 }
@@ -770,4 +794,19 @@ fun RemoteOpenDialog(r: JSONObject, onDone: () -> Unit) {
         }, enabled = !closing, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = crit())) { Text("Close $app") }
         else TextButton(onDone) { Text("OK") }
     }, dismissButton = { if (pid > 0 && !r.b("exited")) TextButton(onDone) { Text("Leave it open") } })
+}
+
+
+/** Rebuilds a device's folder index now (0.6.3). Asleep: wakes it first, and with [sleepAfter] puts it back to sleep. */
+fun refreshIndex(id: String, wake: Boolean, sleepAfter: Boolean, done: () -> Unit) = AppState.scope.launchSafe {
+    val name = AppState.nodeName(id)
+    if (wake) {
+        AppState.wake(id); AppState.toast("Waking $name to index it…")
+        if (!AppState.waitFor(180_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }) { AppState.toast("$name didn't wake up within 3 minutes."); return@launchSafe }
+    }
+    AppState.toast("Indexing $name…")
+    val r = AppState.api("POST", "/api/index/refresh", JSONObject(), id)
+    AppState.toast("$name indexed: ${r.i("entries", 0)} items" + if (sleepAfter) "; going back to sleep" else "")
+    done()
+    if (sleepAfter) { kotlinx.coroutines.delay(3000); AppState.api("POST", "/api/power", jobj("action" to "sleep"), id) }
 }

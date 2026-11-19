@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -74,44 +75,53 @@ type UserRec struct {
 }
 
 type NodeRec struct {
-	Name     string          `json:"name"`
-	Kind     string          `json:"kind"` // node, agent
-	OS       string          `json:"os"`
-	Arch     string          `json:"arch"`
-	Version  string          `json:"version"`
-	Nets     []ifInfo        `json:"nets"`
-	Port     int             `json:"port"`
-	CertFP   string          `json:"certFp"`
-	PubKey   string          `json:"pubKey,omitempty"`  // the device's certificate key, signs its calls
-	NextPub  string          `json:"nextPub,omitempty"` // staged certificate's key
-	NextFP   string          `json:"nextFp,omitempty"`  // staged certificate, valid after the next restart
-	PublicIP string          `json:"publicIp,omitempty"`
-	DDNS     string          `json:"ddns,omitempty"`
-	Folders  []string        `json:"folders"`
-	Caps     []string        `json:"caps"`
-	Wake     string          `json:"wake"` // ready, sleep-only, not-ready, unknown
-	WakeWhy  string          `json:"wakeWhy,omitempty"`
-	Mode     string          `json:"mode"`
-	WakeMACs []WakeMAC       `json:"wakeMacs,omitempty"`
-	Pending  []PendingChange `json:"pending,omitempty"`
-	Desc     string          `json:"desc,omitempty"`
-	WebUI    string          `json:"webUi,omitempty"`   // e.g. DSM's address; apps show a button for it
-	PawnIO   string          `json:"pawnio,omitempty"`  // Windows: "ok" or "missing" (temperatures and fans need it)
-	NetWarn  string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
-	VPNPub   string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
-	NoWake   bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
-	AppVer   string          `json:"appVer,omitempty"`
-	PubPort  int             `json:"pubPort,omitempty"`  // outside port on the router, when not Port (0.6.2)
-	UPnP     string          `json:"upnp,omitempty"`     // "", "ok" or the router's error, for diagnostics (0.6.2)
-	Updating string          `json:"updating,omitempty"` // the version being installed right now (0.6.2)
+	Name      string          `json:"name"`
+	Kind      string          `json:"kind"` // node, agent
+	OS        string          `json:"os"`
+	Arch      string          `json:"arch"`
+	Version   string          `json:"version"`
+	Nets      []ifInfo        `json:"nets"`
+	Port      int             `json:"port"`
+	CertFP    string          `json:"certFp"`
+	PubKey    string          `json:"pubKey,omitempty"`  // the device's certificate key, signs its calls
+	NextPub   string          `json:"nextPub,omitempty"` // staged certificate's key
+	NextFP    string          `json:"nextFp,omitempty"`  // staged certificate, valid after the next restart
+	PublicIP  string          `json:"publicIp,omitempty"`
+	DDNS      string          `json:"ddns,omitempty"`
+	Folders   []string        `json:"folders"`
+	Caps      []string        `json:"caps"`
+	Wake      string          `json:"wake"` // ready, sleep-only, not-ready, unknown
+	WakeWhy   string          `json:"wakeWhy,omitempty"`
+	Mode      string          `json:"mode"`
+	WakeMACs  []WakeMAC       `json:"wakeMacs,omitempty"`
+	Pending   []PendingChange `json:"pending,omitempty"`
+	Desc      string          `json:"desc,omitempty"`
+	WebUI     string          `json:"webUi,omitempty"`   // e.g. DSM's address; apps show a button for it
+	PawnIO    string          `json:"pawnio,omitempty"`  // Windows: "ok" or "missing" (temperatures and fans need it)
+	NetWarn   string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
+	VPNPub    string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
+	NoWake    bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
+	AppVer    string          `json:"appVer,omitempty"`
+	PubPort   int             `json:"pubPort,omitempty"`   // outside port on the router, when not Port (0.6.2)
+	UPnP      string          `json:"upnp,omitempty"`      // "", "ok" or the router's error, for diagnostics (0.6.2)
+	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
+	DoubleNAT bool            `json:"doubleNat,omitempty"` // behind two routers: UPnP opens only the inner one (0.6.3)
+	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
 }
 
 // siteNameForLocked: the dynamic DNS name to reach a device from outside. A device
 // without its own name, behind the same router (same public IP) as one that has a
 // name, is reached by that name on its own outside port (0.6.2). Caller holds a.mu.
 func (a *App) ddnsForLocked(n *NodeRec) string {
-	if n.DDNS != "" || n.PublicIP == "" {
+	if n.DDNS != "" {
 		return n.DDNS
+	}
+	// the site's name, for a device at home (0.6.3)
+	if st := a.settings(); st.DDNS != "" && a.atHomeLocked(n) {
+		return st.DDNS
+	}
+	if n.PublicIP == "" {
+		return ""
 	}
 	for _, r := range a.recList("node") {
 		if o := decode[NodeRec](r); o != nil && o.DDNS != "" && o.PublicIP == n.PublicIP {
@@ -119,6 +129,41 @@ func (a *App) ddnsForLocked(n *NodeRec) string {
 		}
 	}
 	return ""
+}
+
+// atHomeLocked: the device is on the home network (0.6.3). A desktop or NAS is taken to
+// be at home; a laptop is at home when it reaches the internet through the same address
+// as the relay holder, or shares a network with it. Caller holds a.mu.
+func (a *App) atHomeLocked(n *NodeRec) bool {
+	h := decode[NodeRec](a.recGet("node", a.relayHolder()))
+	if h == nil || h == n {
+		return true
+	}
+	if n.PublicIP != "" && h.PublicIP != "" {
+		if n.PublicIP == h.PublicIP {
+			return true
+		}
+		if n.Laptop {
+			return false
+		}
+	}
+	for _, x := range n.Nets {
+		for _, y := range h.Nets {
+			if sameSubnet(x, y) {
+				return true
+			}
+		}
+	}
+	return !n.Laptop
+}
+
+func sameSubnet(x, y ifInfo) bool {
+	ix, iy := net.ParseIP(x.IP).To4(), net.ParseIP(y.IP).To4()
+	if ix == nil || iy == nil || x.Mask != y.Mask || x.Mask < 8 {
+		return false
+	}
+	m := net.CIDRMask(x.Mask, 32)
+	return ix.Mask(m).Equal(iy.Mask(m))
 }
 
 // outsidePort: the port to use with the device's public address or dynamic DNS name.
@@ -180,6 +225,11 @@ type SiteSettings struct {
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
 	VPNOff       bool                `json:"vpnOff,omitempty"`
 	Deploy       []DeployLink        `json:"deploy,omitempty"` // extra packages for Deployment > Deploy On
+	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
+	DDNS      string `json:"ddns,omitempty"`
+	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", duckdns, url
+	DDNSToken string `json:"ddnsToken,omitempty"`
+	DDNSURL   string `json:"ddnsUrl,omitempty"`
 }
 
 // ---------- permissions ----------

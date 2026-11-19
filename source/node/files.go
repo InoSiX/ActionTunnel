@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -607,15 +608,24 @@ func (a *App) indexLoop() {
 			a.mu.Lock()
 			own := a.indexes[a.node.NodeID]
 			a.mu.Unlock()
-			if own == nil || indexDirty.Swap(false) || time.Since(time.Unix(own.At, 0)) > 30*time.Minute {
+			// rebuilt while the processor is more or less idle (0.6.3): a due rebuild waits for
+			// a quiet moment, up to two hours; a first index or a manual one does not wait
+			due := own == nil || indexDirty.Load() || time.Since(time.Unix(own.At, 0)) > 30*time.Minute
+			if due && (own == nil || indexNow.Swap(false) || a.cpuIdle() || time.Since(time.Unix(own.At, 0)) > 2*time.Hour) {
+				indexDirty.Store(false)
 				ix := a.buildIndex()
 				a.mu.Lock()
 				a.indexes[ix.Node] = ix
 				a.mu.Unlock()
 			}
-			for _, p := range a.onlinePeers() {
+			peers := a.onlinePeers()
+			for _, p := range peers {
 				a.fetchIndex(p)
 			}
+			// a sleeping device's index that this device never received, or an older copy:
+			// taken from another device that kept one (0.6.3), so whichever device holds the
+			// relay next can still show the folders of devices that are asleep
+			a.fetchStoredIndexes(peers)
 		}
 		time.Sleep(2 * time.Minute)
 	}
@@ -653,7 +663,113 @@ func (a *App) fetchIndex(id string) {
 	a.vault.Save("index-"+id+".dat", &ix)
 }
 
+// indexNow: "Update index" was pressed; rebuild without waiting for an idle moment.
+var indexNow atomic.Bool
+
+// cpuIdle: the processor has been under 25% for the last sample.
+func (a *App) cpuIdle() bool {
+	if a.met == nil {
+		return true
+	}
+	a.met.mu.Lock()
+	defer a.met.mu.Unlock()
+	return a.met.cpu < 25
+}
+
+// fetchStoredIndexes asks online devices for their stored copies of the indexes of
+// devices that are not online, when this device has none or an older one.
+func (a *App) fetchStoredIndexes(peers []string) {
+	online := map[string]bool{}
+	for _, p := range peers {
+		online[p] = true
+	}
+	a.mu.Lock()
+	want := map[string]int64{}
+	for _, r := range a.recList("node") {
+		if r.ID == a.node.NodeID || online[r.ID] {
+			continue
+		}
+		at := int64(0)
+		if ix := a.indexes[r.ID]; ix != nil {
+			at = ix.At
+		}
+		want[r.ID] = at
+	}
+	a.mu.Unlock()
+	for id, at := range want {
+		for _, p := range peers {
+			resp, err := a.peerDo(p, "GET", "/api/peer/index?node="+id+"&since="+strconv.FormatInt(at, 10), nil, "", time.Minute)
+			if err != nil {
+				continue
+			}
+			ok := false
+			if resp.StatusCode == 200 {
+				if gz, err := gzip.NewReader(resp.Body); err == nil {
+					var ix FolderIndex
+					if json.NewDecoder(gz).Decode(&ix) == nil && ix.Node == id && ix.At > at {
+						a.mu.Lock()
+						a.indexes[id] = &ix
+						a.mu.Unlock()
+						a.vault.Save("index-"+id+".dat", &ix)
+						ok = true
+					}
+				}
+			}
+			resp.Body.Close()
+			if ok {
+				break
+			}
+		}
+	}
+}
+
+// hIndexRefresh: "Update index" on a device (0.6.3).
+func (a *App) hIndexRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	ix := a.buildIndex()
+	a.mu.Lock()
+	a.indexes[ix.Node] = ix
+	a.mu.Unlock()
+	indexDirty.Store(false)
+	// every other device fetches it now, before this one may go back to sleep
+	var wg sync.WaitGroup
+	for _, p := range a.onlinePeers() {
+		wg.Add(1)
+		go func(p string) {
+			defer wg.Done()
+			if resp, err := a.peerDo(p, "POST", "/api/peer/indexkick", strings.NewReader(`{"from":"`+ix.Node+`"}`), "", 2*time.Minute); err == nil {
+				resp.Body.Close()
+			}
+		}(p)
+	}
+	wg.Wait()
+	writeJSON(w, 200, map[string]any{"ok": true, "at": ix.At, "entries": len(ix.Entries)})
+}
+
+func (a *App) hPeerIndexKick(w http.ResponseWriter, r *http.Request) {
+	var in struct{ From string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.fetchIndex(in.From)
+	okJSON(w)
+}
+
 func (a *App) hPeerIndex(w http.ResponseWriter, r *http.Request) {
+	// another device's index this device keeps a copy of (0.6.3)
+	if other := r.URL.Query().Get("node"); other != "" && other != a.node.NodeID {
+		a.mu.Lock()
+		ix := a.indexes[other]
+		a.mu.Unlock()
+		if since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); ix == nil || since >= ix.At {
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("Content-Type", "application/gzip")
+		gz := gzip.NewWriter(w)
+		json.NewEncoder(gz).Encode(ix)
+		gz.Close()
+		return
+	}
 	a.mu.Lock()
 	ix := a.indexes[a.node.NodeID]
 	a.mu.Unlock()

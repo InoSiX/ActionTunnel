@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Cloud
@@ -357,6 +359,7 @@ fun MainScaffold() {
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }
+    var showUpdates by remember { mutableStateOf(false) }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -374,6 +377,12 @@ fun MainScaffold() {
                     }
                 },
                 actions = {
+                    // Update: only while this app or a device is behind the newest release (0.6.3)
+                    if (Updates.pending().isNotEmpty()) IconButton({ showUpdates = true }) {
+                        BadgedBox(badge = { Badge { Text("${Updates.pending().size}") } }) { Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC()) }
+                    }
+                    // the site's network map (0.6.3)
+                    IconButton({ AppState.go("more", "map") }) { Icon(Icons.Outlined.AccountTree, "Network map") }
                     // Transfers: only while a device is copying or a transfer is scheduled
                     if (Activity.count > 0) IconButton({ AppState.go("transfers") }) {
                         BadgedBox(badge = { Badge { Text("${Activity.count}") } }) { Icon(Icons.AutoMirrored.Outlined.CompareArrows, "Transfers: ${Activity.running} running, ${Activity.scheduled} scheduled", tint = MaterialTheme.colorScheme.primary) }
@@ -386,7 +395,7 @@ fun MainScaffold() {
                             .clickable { menu = true }, contentAlignment = Alignment.Center) {
                             Text(AppState.me.s("user", "?").take(1).uppercase(), fontWeight = FontWeight.Bold)
                         }
-                        DropdownMenu(menu, { menu = false }) {
+                        DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
                             DropdownMenuItem(text = { Text("Signed in as ${AppState.me.s("user")}") }, onClick = {}, enabled = false)
                             Store.sites.filter { it.id != Store.current }.forEach { s -> DropdownMenuItem(text = { Text("Switch to ${s.name}") }, onClick = { menu = false; AppState.selectSite(s) }) }
                             DropdownMenuItem(text = { Text("Pair with another site") }, onClick = { menu = false; AppState.screen = Screen.Pair })
@@ -396,6 +405,7 @@ fun MainScaffold() {
                 })
         },
         bottomBar = {
+            if (showUpdates) UpdatesDialog { showUpdates = false }
             // The bar's own height (64 dp) plus the system navigation area below it. A fixed
             // height of 72 dp used to include the gesture or button area, so on phones with
             // three-button navigation the icons were squeezed and hard to press.

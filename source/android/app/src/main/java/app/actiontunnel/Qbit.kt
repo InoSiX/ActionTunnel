@@ -181,7 +181,7 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
                     IconButton({ searching = !searching; if (!searching) q = "" }) { Icon(Icons.Outlined.Search, "Search") }
                     Box {
                         IconButton({ sortMenu = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
-                        DropdownMenu(sortMenu, { sortMenu = false }) {
+                        DropdownMenu(sortMenu, { sortMenu = false }, Modifier.menuBorder()) {
                             SORTS.forEach { (k, l) -> DropdownMenuItem(text = { Text(if (k == sort) "$l ${if (desc) "↓" else "↑"}" else l) }, onClick = {
                                 if (k == sort) desc = !desc else { sort = k; desc = k in listOf("added", "size", "dl", "ul", "ratio") }
                                 Store.putStr("qbit.sort", sort); Store.putBool("qbit.desc", desc); sortMenu = false
@@ -299,7 +299,7 @@ private fun TorrentDialog(t: JSONObject, cats: List<String>, can: Boolean, onDis
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.weight(1f)) {
                         QActBox(Icons.Outlined.Category, "Category") { catOpen = true }
-                        DropdownMenu(catOpen, { catOpen = false }) {
+                        DropdownMenu(catOpen, { catOpen = false }, Modifier.menuBorder()) {
                             (listOf("") + cats).forEach { k -> DropdownMenuItem(text = { Text(k.ifEmpty { "None" }) }, onClick = { catOpen = false; act("category", jobj("category" to k)) }) }
                         }
                     }

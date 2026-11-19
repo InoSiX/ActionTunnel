@@ -1,0 +1,182 @@
+package main
+
+// ---------- a device's own web interface (DSM) from outside, through the relay (0.6.3) ----------
+//
+// Away from home the apps open a device's web interface (a Synology's DSM) at the
+// site's dynamic DNS name. When that does not answer (the router does not forward the
+// DSM port), the device the app talks to relays it: it listens on its own port + 3
+// (47113 by default, mapped on the router by UPnP like its main port), and passes
+// everything to the device's web interface on the home network. A browser gets there
+// with a one-time link from the app; that sets a cookie for this relay only, valid for
+// eight hours and bound to that one device. The relay's certificate is the Action
+// Tunnel device's own, so the browser warns about it once.
+
+import (
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type wuiTicket struct {
+	target  string // the device's web interface, e.g. https://192.168.24.101:5001
+	expires time.Time
+}
+
+var wui = struct {
+	sync.Mutex
+	tickets  map[string]wuiTicket // one-time links
+	sessions map[string]wuiTicket // cookie -> target
+	port     int                  // outside port of the relay, once listening
+	mapped   bool
+	err      string
+}{tickets: map[string]wuiTicket{}, sessions: map[string]wuiTicket{}}
+
+const wuiCookie = "at_webui"
+
+func (a *App) webUIPort() int { return a.node.Port + 3 }
+
+// webUIRelayLoop listens for relayed web interfaces and keeps the router mapping.
+func (a *App) webUIRelayLoop() {
+	a.mu.Lock()
+	port, upnp := a.webUIPort(), a.node.UPnP
+	cert := a.cert
+	a.mu.Unlock()
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: http.HandlerFunc(a.serveWebUIRelay),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 15 * time.Second}
+	go func() {
+		if err := srv.ListenAndServeTLS("", ""); err != nil {
+			wui.Lock()
+			wui.err = err.Error()
+			wui.Unlock()
+		}
+	}()
+	wui.Lock()
+	wui.port = port
+	wui.Unlock()
+	for {
+		if upnp {
+			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0)
+			wui.Lock()
+			if err == nil {
+				wui.port, wui.mapped, wui.err = ext, true, ""
+			} else {
+				wui.mapped, wui.err = false, err.Error()
+			}
+			wui.Unlock()
+		}
+		// forget expired links and sessions
+		wui.Lock()
+		for k, t := range wui.tickets {
+			if time.Now().After(t.expires) {
+				delete(wui.tickets, k)
+			}
+		}
+		for k, t := range wui.sessions {
+			if time.Now().After(t.expires) {
+				delete(wui.sessions, k)
+			}
+		}
+		wui.Unlock()
+		time.Sleep(30 * time.Minute)
+	}
+}
+
+// hWebUITicket: a one-time link to a device's web interface through this device.
+func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ Node string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	n := decode[NodeRec](a.recGet("node", in.Node))
+	ok := c.U.can("devices.config", in.Node) || c.U.can("nas.use", in.Node)
+	a.mu.Unlock()
+	if n == nil || n.WebUI == "" {
+		fail(w, 404, "that device has no web interface")
+		return
+	}
+	if !ok {
+		fail(w, 403, "your account may not open that device's web interface")
+		return
+	}
+	t := randHex(16)
+	wui.Lock()
+	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute)}
+	port, mapped, err := wui.port, wui.mapped, wui.err
+	wui.Unlock()
+	host := r.Host
+	if h, _, e := net.SplitHostPort(host); e == nil {
+		host = h
+	}
+	writeJSON(w, 200, map[string]any{"url": "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/__at/open?t=" + t,
+		"mapped": mapped, "error": err, "port": port,
+		"warning": "Opened through " + a.node.Name + ", because " + n.Name + "'s web interface is not reachable from the internet. Your browser warns about the certificate once: it is the Action Tunnel device's own."})
+}
+
+func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/__at/open" {
+		t := r.URL.Query().Get("t")
+		wui.Lock()
+		tk, ok := wui.tickets[t]
+		delete(wui.tickets, t)
+		var sid string
+		if ok && time.Now().Before(tk.expires) {
+			sid = randHex(24)
+			wui.sessions[sid] = wuiTicket{target: tk.target, expires: time.Now().Add(8 * time.Hour)}
+		}
+		wui.Unlock()
+		if sid == "" {
+			http.Error(w, "This link was already used or has expired. Open the web interface again from Action Tunnel.", 403)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: wuiCookie, Value: sid, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 8 * 3600})
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	ck, err := r.Cookie(wuiCookie)
+	if err != nil {
+		http.Error(w, "Open the web interface from Action Tunnel.", 403)
+		return
+	}
+	wui.Lock()
+	s, ok := wui.sessions[ck.Value]
+	wui.Unlock()
+	if !ok || time.Now().After(s.expires) {
+		http.Error(w, "This session has ended. Open the web interface again from Action Tunnel.", 403)
+		return
+	}
+	u, err := url.Parse(s.target)
+	if err != nil {
+		http.Error(w, "bad target", 500)
+		return
+	}
+	p := httputil.NewSingleHostReverseProxy(u)
+	p.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil} // DSM's own certificate, on the home network
+	base := p.Director
+	p.Director = func(q *http.Request) {
+		base(q)
+		q.Host = u.Host
+		// our cookie stays here
+		cs := q.Cookies()
+		q.Header.Del("Cookie")
+		for _, c := range cs {
+			if c.Name != wuiCookie {
+				q.AddCookie(c)
+			}
+		}
+	}
+	p.ModifyResponse = func(resp *http.Response) error {
+		if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, s.target) {
+			resp.Header.Set("Location", strings.TrimPrefix(loc, s.target))
+		}
+		return nil
+	}
+	p.ServeHTTP(w, r)
+}

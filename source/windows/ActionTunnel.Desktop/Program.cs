@@ -452,11 +452,15 @@ namespace ActionTunnel.Desktop
 
     internal sealed class WarnForm : Form
     {
-        readonly Label text = new Label { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 11f) };
+        readonly Label text = new Label { AutoSize = false, Dock = DockStyle.Top, Height = 64, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 11f) };
+        readonly TextBox note = new TextBox { Dock = DockStyle.Top, Font = new Font("Segoe UI", 10f), MaxLength = 300 };
+        readonly Label hint = new Label { Dock = DockStyle.Top, Height = 22, Text = "Message to whoever asked (optional):", Font = new Font("Segoe UI", 9f), ForeColor = SystemColors.GrayText };
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         int left;
         readonly string action, by;
         public bool Cancelled;
+        /// <summary>What the person typed when cancelling; sent back to the device that asked (0.6.3).</summary>
+        public string Message = "";
 
         public WarnForm(string action, int seconds, string by)
         {
@@ -467,12 +471,22 @@ namespace ActionTunnel.Desktop
             MaximizeBox = MinimizeBox = false;
             TopMost = true;
             StartPosition = FormStartPosition.CenterScreen;
-            Width = 480; Height = 200;
+            Width = 520; Height = 250;
             Padding = new Padding(18);
-            var cancel = new Button { Text = "Cancel", Dock = DockStyle.Bottom, Height = 40, Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
+            var withMsg = new Button { Text = "Cancel with message", AutoSize = true, Height = 36, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Enabled = false };
+            var cancel = new Button { Text = "Cancel", AutoSize = true, Height = 36, Font = new Font("Segoe UI", 10f) };
             cancel.Click += (o, e) => { Cancelled = true; Close(); };
+            withMsg.Click += (o, e) => { Cancelled = true; Message = note.Text.Trim(); Close(); };
+            // typing stops the countdown, so the PC does not act while someone answers
+            note.TextChanged += (o, e) => { withMsg.Enabled = note.Text.Trim().Length > 0; if (!Paused) { Paused = true; timer.Stop(); OnPause?.Invoke(); Draw(); } };
+            row.Controls.Add(withMsg);
+            row.Controls.Add(cancel);
+            Controls.Add(note);
+            Controls.Add(hint);
             Controls.Add(text);
-            Controls.Add(cancel);
+            Controls.Add(row);
+            AcceptButton = withMsg;
             timer.Tick += (o, e) => { if (--left <= 0) { timer.Stop(); Close(); } Draw(); };
             Draw();
             timer.Start();
@@ -480,9 +494,15 @@ namespace ActionTunnel.Desktop
 
         void Draw()
         {
-            var verb = action == "hibernate" ? "hibernate" : action == "signout" ? "sign you out" : "go to sleep";
-            text.Text = $"{by}.\nThis PC will {verb} in {left} second{(left == 1 ? "" : "s")}.";
+            var verb = action == "hibernate" ? "hibernate" : action == "signout" ? "sign you out" : action == "restart" ? "restart" : action == "shutdown" ? "shut down" : "go to sleep";
+            text.Text = Paused
+                ? $"{by}.\nPaused while you write. Cancel to keep the PC on; close this window to let it {verb} now."
+                : $"{by}.\nThis PC will {verb} in {left} second{(left == 1 ? "" : "s")}.";
         }
+
+        /// <summary>Set once typing started: the countdown waits (the service is told, up to 5 minutes).</summary>
+        public bool Paused;
+        public event Action OnPause;
     }
 
     // Helper polls the local service for things only the signed-in session can do.
@@ -585,7 +605,13 @@ namespace ActionTunnel.Desktop
                     {
                         warn?.Close();
                         warn = new WarnForm(Str(c, "action"), secs, Str(c, "text"));
-                        warn.FormClosed += (o, e) => { if (((WarnForm)o).Cancelled) Task.Run(() => Result(id, "cancelled")); };
+                        warn.OnPause += () => Task.Run(() => Result(id, "paused"));
+                        warn.FormClosed += (o, e) =>
+                        {
+                            var f = (WarnForm)o;
+                            if (f.Cancelled) { var m = f.Message; Task.Run(() => Result(id, m == "" ? "cancelled" : "cancelled:" + m)); }
+                            else if (f.Paused) Task.Run(() => Result(id, "go")); // closed after pausing: go ahead now
+                        };
                         warn.Show();
                         warn.Activate();
                     });

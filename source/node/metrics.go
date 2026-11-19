@@ -526,8 +526,13 @@ func (a *App) webUI() string {
 			break
 		}
 	}
-	if p := conf["secure_admin_port"]; p != "" && conf["enable_https"] != "no" {
-		return "https://" + net.JoinHostPort(ip, p)
+	// which of DSM's two interfaces the apps open (0.6.3): chosen in Settings, else HTTPS when DSM has it on
+	sp := conf["secure_admin_port"]
+	if sp == "" {
+		sp = "5001"
+	}
+	if a.node.WebUIScheme == "https" || (a.node.WebUIScheme == "" && conf["secure_admin_port"] != "" && conf["enable_https"] != "no") {
+		return "https://" + net.JoinHostPort(ip, sp)
 	}
 	p := conf["admin_port"]
 	if p == "" {

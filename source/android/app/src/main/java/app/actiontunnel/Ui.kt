@@ -243,13 +243,17 @@ fun Every(ms: Long, key: Any? = Unit, block: suspend () -> Unit) {
 
 data class Field(val key: String, val label: String, val type: String = "text", val value: String = "", val options: List<Pair<String, String>> = emptyList())
 
+/** Drop-down menus get a frame in the theme's outline colour, so they stand apart from what is behind (0.6.3). */
+@Composable
+fun Modifier.menuBorder(): Modifier = this.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+
 @Composable
 fun SelectField(label: String, value: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(open, { open = it }) {
         OutlinedTextField(options.find { it.first == value }?.second ?: value, {}, readOnly = true, label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth())
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+        androidx.compose.material3.DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
             options.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onChange(k); open = false }) }
         }
     }

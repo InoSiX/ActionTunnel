@@ -110,7 +110,7 @@ object Vpn {
             up(ep)
             if (my != gen) { down(); return@withLock }
             VpnPrefs.wanted = true
-            state = "on"; detail = "Connected through ${r.s("holderName")} ($ep)"
+            state = "on"; detail = "Trying ${r.s("holderName")} at $ep…"
         } catch (e: Exception) {
             if (my == gen) { down(); state = "error"; detail = e.message ?: e.javaClass.simpleName; handshake = 0; endpoint = "" }
         }
@@ -164,6 +164,7 @@ object Vpn {
             val pk = info.s("serverPub")
             if (pk.isNotEmpty()) s.peer(com.wireguard.crypto.Key.fromBase64(pk))?.let { handshake = it.latestHandshakeEpochMillis() }
         } catch (_: Exception) {}
+        val holderName = info.s("holderName").ifEmpty { "the relay holder" }
         if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
         if (handshake == 0L && waited > 15_000) {
@@ -172,10 +173,19 @@ object Vpn {
             val port = info.i("port", 47112)
             if (next != null) lock.withLock {
                 detail = "No answer at $endpoint. Trying $next…"
-                try { up(next); detail = "Connected through $holder ($next)" } catch (e: Exception) { detail = e.message ?: "" }
-            } else warning = "$holder isn't answering on UDP $port. Away from home, the router has to pass UDP $port to $holder " +
-                "(port forwarding, or UPnP on the router). On a Synology, also allow it in Control Panel › Security › Firewall."
-        } else if (handshake > 0) warning = ""
+                try { up(next) } catch (e: Exception) { detail = e.message ?: "" }
+            } else {
+                warning = "$holder isn't answering on UDP $port at any address. Away from home, the router has to pass UDP $port to $holder " +
+                    "(port forwarding, or UPnP on the router; behind two routers, on both). On a Synology, also allow it in Control Panel › Security › Firewall. " +
+                    "Diagnostics below shows whether anything arrives at $holder."
+                // back to the best address (the internet name away from home) and start over in a minute
+                val first = candidates(info).firstOrNull()
+                if (first != null && System.currentTimeMillis() - upAt > 60_000) lock.withLock {
+                    tried.clear()
+                    try { up(first); detail = "Trying $holder at $first again…" } catch (e: Exception) { detail = e.message ?: "" }
+                }
+            }
+        } else if (handshake > 0) { warning = ""; detail = "Connected through $holderName ($endpoint)" }
         try {
             val v = AppState.api("GET", "/api/vpn")
             if (v.s("holder").isNotEmpty() && info.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) {

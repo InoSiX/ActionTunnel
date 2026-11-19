@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -157,7 +158,24 @@ func (a *App) fetchManifest() (*manifest, updSource, error) {
 	if m.Expires < time.Now().Unix() {
 		return nil, src, errors.New("the update manifest has expired; no newer release has been published")
 	}
+	latestKnown.Store(m.Version)
 	return &m, src, nil
+}
+
+// latestKnown: the newest release seen in the signed manifest, for the apps' update
+// button in the title bar (0.6.3). Checked every six hours.
+var latestKnown atomic.Value
+
+func latestVersion() string { v, _ := latestKnown.Load().(string); return v }
+
+func (a *App) latestLoop() {
+	time.Sleep(time.Minute)
+	for {
+		if a.inSite() {
+			a.fetchManifest()
+		}
+		time.Sleep(6 * time.Hour)
+	}
 }
 
 // platformKey names this device's files in the manifest.

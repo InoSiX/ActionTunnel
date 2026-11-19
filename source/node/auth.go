@@ -300,6 +300,10 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 			fail(w, code, msg)
 			return
 		}
+		// phones on the overview (0.6.3): when each was last heard from, and its app version
+		if c.Dev != "" && !c.Proxied {
+			phoneSeen.Store(c.Dev, phoneInfo{At: time.Now().Unix(), App: r.Header.Get("X-AT-App"), IP: c.IP, Via: a.node.NodeID})
+		}
 		if nodeScoped {
 			t := r.Header.Get("X-AT-Node")
 			if t == "" {

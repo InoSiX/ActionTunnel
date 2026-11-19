@@ -64,7 +64,7 @@ async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)re
 function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");
  return `<div class="row between"><select data-change="paneRoot" data-pane="${i}" aria-label="Location" style="flex:1;min-width:180px">${rootOptions(P.loc)}</select>
  <div class="row" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
- <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button></div></div>
+ <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button>${p[0]==="n"?`<button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index">${svg("restart",16)}</button>`:""}</div></div>
  <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
@@ -121,7 +121,10 @@ const jobFields=(v)=>[{key:"mode",label:"Mode",type:"select",value:v.mode||"copy
  {key:"sleepAfter",label:"Put devices I woke back to sleep when done",type:"check",value:!!v.sleepAfter},{key:"bwKb",label:"Bandwidth limit (KB/s, 0 = none)",type:"number",value:v.bwKb||0,adv:true}];
 ACT.copyto=async()=>{const sp=copySpec();if(!sp.src.length)return;const asleep=[F.panes[0].cached,F.panes[1].cached].some(Boolean);
  await dialog({title:"Copy "+sp.src.length+" item(s)",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b><br>to <b>${esc(sp.dstLabel)}</b></p>${asleep?'<div class="banner warn small">A device here is asleep. It is woken first, then the job checks the paths still exist.</div>':""}<p class="small muted">The devices move the data directly; this browser can be closed while it runs.</p>`,
- fields:jobFields({sleepAfter:asleep}),ok:asleep?"Wake and transfer":"Start",onOk:async v=>{const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Transfer started on "+(j.nodeName||""));F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}})};
+ fields:jobFields({sleepAfter:asleep}).filter(f=>!asleep||(f.key!=="wake"&&f.key!=="sleepAfter")),ok:asleep?"Wake › Transfer › Sleep":"Start",
+ extra:asleep?`<button class="btn" type="button" id="wakexfer">Wake › Transfer</button>`:"",
+ init:d=>{const b=d.querySelector("#wakexfer");if(b)b.onclick=async e=>{e.preventDefault();const v=formValues(d.querySelector("#dform"));v.wake=true;v.sleepAfter=false;try{const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Waking, then transferring on "+(j.nodeName||""));d.close();F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}}},
+ onOk:async v=>{if(asleep){v.wake=true;v.sleepAfter=true}const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast((asleep?"Waking, then transferring on ":"Transfer started on ")+(j.nodeName||"")+(asleep?"; back to sleep when done":""));F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}})};
 ACT.savejob=async()=>{const sp=copySpec();if(!sp.src.length){toast("Select files or folders first");return}
  await dialog({title:"Save as job",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b> to <b>${esc(sp.dstLabel)}</b>. Saved jobs run on demand or from a schedule (Admin › Schedules).</p>`,
  fields:[{key:"name",label:"Job name",required:true,value:"Copy to "+sp.dstLabel}].concat(jobFields({mode:"sync"})),ok:"Save",onOk:async v=>{await api("/api/savedjobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Saved")}})};
@@ -164,3 +167,16 @@ ACT.paneOpenPC=async a=>{const P=F.panes[+a],nm=[...P.sel][0],pc=openablePC(P.lo
  const close=r.pid&&!r.exited;
  if(await dialog({title:"Opened on "+pc.name,body:`<p><b>${esc(r.file||nm)}</b></p>${info}`,cancel:close?"Leave it open":"OK",ok:close?"Close "+r.name:null,okDanger:true}))
   {await api("/api/processes/action","POST",{pid:r.pid,action:"kill"},pc.id);toast("Closed "+r.name+" on "+pc.name)}};
+
+// Update index (0.6.3): now on an awake device; a sleeping one is woken first, then stays on or goes back to sleep
+async function indexNode(id,wake,sleepAfter,i){const n=nodeById(id)||{name:id};
+ if(wake){await api("/api/wake","POST",{id});toast("Waking "+n.name+" to index it…",6000);const t0=Date.now();let up=false;
+  while(Date.now()-t0<180000){await new Promise(r=>setTimeout(r,5000));await refreshSite();const m=nodeById(id);if(m&&m.online){up=true;break}}
+  if(!up){toast(n.name+" didn't wake up within 3 minutes.",8000);return}}
+ toast("Indexing "+n.name+"…");const r=await api("/api/index/refresh","POST",{},id);toast(n.name+" indexed: "+r.entries+" items"+(sleepAfter?"; going back to sleep":""),6000);loadPane(i);
+ if(sleepAfter){await new Promise(x=>setTimeout(x,3000));await api("/api/power","POST",{action:"sleep"},id)}}
+ACT.paneIndex=async a=>{const i=+a,id=F.panes[i].loc.split("/")[1],n=nodeById(id)||{name:id};
+ if(n.online){indexNode(id,false,false,i).catch(e=>toast(e.message));return}
+ dialog({title:"Update the index of "+n.name,cancel:"Cancel",body:`<p class="small">${esc(n.name)} is asleep. Wake it to read its folders again.</p>`,
+  extra:`<button class="btn pri" type="button" id="ix1">Wake › Index › Stay on</button><button class="btn" type="button" id="ix2">Wake › Index › Sleep</button>`,
+  init:d=>{d.querySelector("#ix1").onclick=e=>{e.preventDefault();d.close();indexNode(id,true,false,i).catch(x=>toast(x.message))};d.querySelector("#ix2").onclick=e=>{e.preventDefault();d.close();indexNode(id,true,true,i).catch(x=>toast(x.message))}}})};

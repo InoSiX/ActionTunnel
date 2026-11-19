@@ -30,6 +30,8 @@ type PowerState struct {
 	pending *PendingPower
 	cancel  chan struct{}
 	holds   int
+	// the person at the PC started writing a message (pause) or closed the window after it (go)
+	pause, goNow chan struct{}
 }
 
 func powerPerm(action string) string {
@@ -123,12 +125,28 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 		warn = 0
 	}
 	// a signed-in user sees a countdown they can cancel
-	if warn > 0 && (pp.Action == "sleep" || pp.Action == "hibernate" || pp.Action == "signout") && a.helper.connected() {
+	// every power action (0.6.3: restart and shut down too); the person at the PC can cancel, with a message back
+	if warn > 0 && (pp.Action == "sleep" || pp.Action == "hibernate" || pp.Action == "signout" || pp.Action == "restart" || pp.Action == "shutdown") && a.helper.connected() {
+		a.power.mu.Lock()
+		pause, goNow := make(chan struct{}, 1), make(chan struct{}, 1)
+		a.power.pause, a.power.goNow = pause, goNow
+		a.power.mu.Unlock()
 		a.helper.add(HelperCmd{Type: "warn", Action: pp.Action, Seconds: warn, Text: pp.By + " asked this PC to " + pp.Action})
-		select {
-		case <-cancel:
-			return
-		case <-time.After(time.Duration(warn) * time.Second):
+		deadline := time.NewTimer(time.Duration(warn) * time.Second)
+	wait:
+		for {
+			select {
+			case <-cancel:
+				deadline.Stop()
+				return
+			case <-pause:
+				// someone is writing a message at the PC: wait for it, up to five minutes
+				deadline.Reset(5 * time.Minute)
+			case <-goNow:
+				break wait
+			case <-deadline.C:
+				break wait
+			}
 		}
 	}
 	a.power.mu.Lock()
@@ -692,22 +710,57 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 	// a result counts only from the session the command was delivered to
 	a.helper.mu.Lock()
 	want, known := a.helper.issued[in.ID]
-	delete(a.helper.issued, in.ID)
+	if in.Result != "paused" { // a pause is followed by the final answer
+		delete(a.helper.issued, in.ID)
+	}
 	a.helper.mu.Unlock()
 	sess, serr := helperSession(r)
 	if !known || (runtime.GOOS == "windows" && (serr != nil || sess != want)) {
 		fail(w, 403, "unknown command")
 		return
 	}
-	if in.Result == "cancelled" {
+	if in.Result == "paused" || in.Result == "go" {
 		a.power.mu.Lock()
+		ch := a.power.pause
+		if in.Result == "go" {
+			ch = a.power.goNow
+		}
+		a.power.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+		okJSON(w)
+		return
+	}
+	if in.Result == "cancelled" || strings.HasPrefix(in.Result, "cancelled:") {
+		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(in.Result, "cancelled"), ":"))
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		a.power.mu.Lock()
+		var pp *PendingPower
 		if a.power.cancel != nil {
 			close(a.power.cancel)
 			a.power.cancel = nil
+			pp = a.power.pending
 			logf("the signed-in user cancelled the pending %v", a.power.pending.Action)
 			a.power.pending = nil
 		}
 		a.power.mu.Unlock()
+		// the person who asked hears it, with what was typed at the PC (0.6.3)
+		if pp != nil {
+			a.mu.Lock()
+			name := a.node.Name
+			a.mu.Unlock()
+			body := "Someone at " + name + " cancelled it."
+			if msg != "" {
+				body = "Someone at " + name + " cancelled it and wrote: \"" + msg + "\""
+			}
+			go a.raiseFor([]string{pp.By}, "power_cancelled", name, name+": "+pp.Action+" cancelled", body, "warning")
+		}
 	}
 	a.helper.mu.Lock()
 	if ch, ok := a.helper.results[in.ID]; ok {

@@ -221,7 +221,9 @@ object AppState {
                     if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$outside"
                     else if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$outside" // the IP only without a name
                     val macs = n.a("wakeMacs").objs().map { it.s("mac") to it.s("broadcast") }
-                    NodeEntry(n.s("id"), n.s("name"), n.s("kind"), nets.map { "${it.s("ip")}:$port" }, pub, n.s("fp"),
+                    // a laptop away from home is not on the home network: only its own address works (0.6.3)
+                    val lanAddrs = if (n.optBoolean("atHome", true)) nets.map { "${it.s("ip")}:$port" } else emptyList()
+                    NodeEntry(n.s("id"), n.s("name"), n.s("kind"), lanAddrs, pub, n.s("fp"),
                         macs.firstOrNull()?.first ?: nets.firstOrNull()?.s("mac") ?: "", macs.firstOrNull()?.second ?: nets.firstOrNull()?.s("broadcast") ?: "",
                         n.b("relay"), macs)
                 }

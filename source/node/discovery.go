@@ -32,11 +32,24 @@ type ifInfo struct {
 	Mask  int    `json:"mask"`
 }
 
+// virtualIf: adapters of containers and virtual machines (Docker on a Synology, Hyper-V,
+// VirtualBox, VMware). Their addresses lead nowhere from other devices, so they are not
+// published (0.6.3: phones tried the VPN at Docker's 172.17.0.1).
+func virtualIf(name string) bool {
+	n := strings.ToLower(name)
+	for _, p := range []string{"docker", "br-", "veth", "virbr", "lxcbr", "lxdbr", "vmnet", "vboxnet", "vethernet", "virtualbox", "vmware", "hyper-v", "tailscale", "zt", "wg", "tun", "tap", "utun"} {
+		if strings.HasPrefix(n, p) || (len(p) > 4 && strings.Contains(n, p)) {
+			return true
+		}
+	}
+	return false
+}
+
 func localNets() []ifInfo {
 	var out []ifInfo
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || len(i.HardwareAddr) != 6 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || len(i.HardwareAddr) != 6 || virtualIf(i.Name) {
 			continue
 		}
 		addrs, _ := i.Addrs()
@@ -666,6 +679,19 @@ func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
 	return 0, last
 }
 
+// upnpEntry: the router's mapping of an outside port, for diagnostics (0.6.3).
+func upnpEntry(port int, proto string) map[string]string {
+	g, err := findIGD()
+	if err != nil {
+		return nil
+	}
+	m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto}})
+	if err != nil {
+		return map[string]string{"error": err.Error()}
+	}
+	return map[string]string{"to": m["NewInternalClient"] + ":" + m["NewInternalPort"], "enabled": m["NewEnabled"], "desc": m["NewPortMappingDescription"], "thisDevice": g.local}
+}
+
 func upnpUnmap(port int, proto string) error {
 	g, err := findIGD()
 	if err != nil {
@@ -714,6 +740,7 @@ var netState struct {
 	lastIP    string
 	checkedAt time.Time
 	resetAt   time.Time
+	doubleNAT bool // the router's internet side has a private address (0.6.3)
 }
 
 func (a *App) netLoop() {
@@ -810,6 +837,16 @@ func (a *App) netOnce(reset bool) {
 	ip := ""
 	if mode == "direct" || mode == "relay" {
 		ip, _ = upnpExternalIP()
+		dn := false
+		if x := net.ParseIP(ip); x != nil && x.IsPrivate() {
+			dn, ip = true, "" // not the public address: look it up below
+		}
+		netState.Lock()
+		netState.doubleNAT = dn
+		netState.Unlock()
+		if ip == "" && lookup == "" && dn {
+			lookup = "https://api.ipify.org" // behind two routers the inner one does not know the public address
+		}
 		if ip == "" && lookup != "" {
 			if resp, err := (&http.Client{Timeout: 6 * time.Second}).Get(lookup); err == nil {
 				b, _ := io.ReadAll(io.LimitReader(resp.Body, 100))
@@ -859,6 +896,10 @@ func (a *App) hReachReset(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) updateDDNS(ip string) {
 	a.mu.Lock()
 	prov, dom, tok, u := a.node.DDNSProv, a.node.DDNSDomain, a.node.DDNSToken, a.node.DDNSURL
+	// the site's name is kept up to date by whichever device holds the relay (0.6.3)
+	if st := a.settings(); dom == "" && st.DDNS != "" && a.relayHolder() == a.node.NodeID {
+		prov, dom, tok, u = st.DDNSProv, st.DDNS, st.DDNSToken, st.DDNSURL
+	}
 	a.mu.Unlock()
 	var target string
 	switch prov {
@@ -896,6 +937,16 @@ func (a *App) hReach(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Unlock()
 	if extErr != nil {
 		out["routerError"] = extErr.Error()
+	}
+	// a private address on the router's internet side: another router is in front (0.6.3)
+	if ip := net.ParseIP(ext); ip != nil && ip.IsPrivate() {
+		out["doubleNat"] = true
+		w, _ := out["netWarning"].(string)
+		if w != "" {
+			w += " "
+		}
+		out["netWarning"] = w + "Double NAT: this device's router reaches the internet through another router (its internet-side address is " + ext +
+			"). Port mappings made by UPnP only open the inner router; forward the ports on the outer router to " + ext + " as well, or set the inner router to access-point mode."
 	}
 	out["mappings"] = upnpList()
 	writeJSON(w, 200, out)

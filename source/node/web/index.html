@@ -219,6 +219,8 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
   <div class="col" style="gap:0"><div class="row nowrap" style="gap:4px"><h1 id="sitename">Action Tunnel</h1><button class="ib" data-act="about" aria-label="About Action Tunnel" title="About">a</button></div><span class="xs muted" id="reach"></span></div>
   <span style="flex:1"></span>
   <button class="btn sm ghost hdeploy" data-act="go" data-arg="deploy" title="Deployment: install on another device" aria-label="Deployment" id="deploybtn"></button>
+  <button class="btn sm warn hide" data-act="updAll" id="updbtn" aria-label="Updates available" title="Updates available"></button>
+  <button class="btn icon ghost" data-act="go" data-arg="map" id="mapbtn" aria-label="Network map" title="Network map"></button>
   <button class="btn sm actb hide" data-act="activity" id="actbtn" aria-label="Transfers"></button>
   <button class="btn icon ghost" data-act="notes" aria-label="Notifications" id="bell"></button>
   <button class="av" data-act="go" data-arg="settings/account" id="avatar" aria-label="Account"></button>
@@ -268,6 +270,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-settings.js"></script>
 <script src="/assets/views-monitor.js"></script>
 <script src="/assets/views-extra.js"></script>
+<script src="/assets/views-map.js"></script>
 <script>boot()</script>
 </body>
 </html>

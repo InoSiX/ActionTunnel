@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.2
+# Action Tunnel 0.6.3
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.6.2.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.2_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.2_amd64.deb` |
+| `windows/ActionTunnel-0.6.3-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.6.3.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.6.3-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.3_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.3_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,78 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.3
+
+**VPN: "no handshake"**
+- **Diagnostics now show whether anything reaches the relay holder.** They include WireGuard's own log
+  from the holder: handshakes received, answered or refused, with counts. *Nothing received* means the
+  router or a firewall stops the packets. *Received but not answered* means a key problem. *Answered but
+  nothing on the phone* means the answers are lost on the way back. Plain advice comes with it.
+- **Double NAT is detected.** When the router the holder maps its ports on has a private address on its
+  internet side, there is a second router in front of it. UPnP then opens UDP 47112 (and TCP 47110) only
+  on the inner router, and nothing arrives from the internet. Diagnostics, Reachability, Check connection
+  and the network map all say so, and name the address to forward to on the outer router.
+- Adapters of containers and virtual machines (Docker's `172.17.0.1` on a Synology, Hyper-V,
+  VirtualBox and others) are no longer published as home addresses. The phone used to try them.
+- The app says "Trying…" until there is a handshake, not "Connected". When no address answers, it goes
+  back to the internet name and tries again every minute.
+
+**Network map** (new button in the title bar, on every device and the web)
+- Devices **at home** behind the **home router**, devices **away** (laptops elsewhere, phones), and the
+  internet. Lines show how traffic goes, including the router's port forwarding to each device.
+- A line or device with a problem is coloured with a **!**. Tap it to see what is wrong and how to fix
+  it. Every problem is also listed below the map.
+- Choose **Request from** and **To** to see the route a request takes, step by step: on the home
+  network, through the router's port, through the relay holder, or waking a sleeping device first.
+  Each step comes with fixes where needed. **Clear** returns to the plain map.
+
+**One internet name for the site**
+- Settings › Connection › **The site's internet address** holds one name for the home (for example your
+  `asuscomm.com` name). Whichever device holds the relay keeps it up to date when Action Tunnel does
+  that (Duck DNS or an update address). Each device's own name is now an advanced option, for a
+  device that lives elsewhere.
+- **Laptops:** mark a device as a laptop. A laptop is "at home" when it reaches the internet through
+  the same address as the relay holder, or shares its network; otherwise apps reach it at its own
+  address, not on the home network. Phones are always treated as away unless seen on the home network.
+- **Fallback relay holder:** next to the preferred one, choose which device takes over when it is off.
+
+**A device's own web interface (DSM)**
+- Choose whether DSM opens with **HTTP or HTTPS** (Settings › Connection on the Synology).
+- At home the apps open its home address. Away, they open the site's internet name on the same port.
+  If that does not answer (the router does not forward the DSM port), the device the app talks to
+  relays it on its own port + 3 (47113, opened by UPnP) and says so. A one-time link logs that browser
+  in for 8 hours, for that device only. The browser warns once about the certificate, because it is
+  the Action Tunnel device's own.
+
+**Sleeping devices**
+- **Connectors:** when the device running a connector (qBittorrent) is asleep, the connector says so
+  and offers **Wake**.
+- **Updates:** a sleeping device offers **Wake › Install**; a Windows PC also offers **Wake › Install ›
+  Sleep**. The app waits for the new version, then puts the PC back to sleep.
+- **Transfers:** with a sleeping device involved, **Wake › Transfer** and **Wake › Transfer › Sleep**
+  (Android: **Wake › Copy** and **Wake › Copy › Sleep**).
+- **Folder index:**
+  - Rebuilt when the processor is more or less idle (it waits up to two hours for a quiet moment).
+  - **Update index** in Files rebuilds it now. For a sleeping device: **Wake › Index › Stay on** or
+    **Wake › Index › Sleep**.
+  - Every device keeps a copy of every other device's index. A device that missed one gets it from
+    another device's copy, so whichever device holds the relay next, the fallback included, can show
+    the folders of sleeping devices.
+
+**Power actions on Windows**
+- Every power action (sleep, hibernate, sign out, restart, shut down) shows the countdown window,
+  30 seconds by default. It has **Cancel** and **Cancel with message**. Typing pauses the countdown, for
+  up to 5 minutes. The person who asked gets a notification that it was cancelled, with the message.
+
+**Apps**
+- **Updates in the title bar:** an Update button appears only while this app or a device is behind the
+  newest release. It lists what to update.
+- **Phones on Home:** each paired phone, when it was last active, its owner and its app version.
+- **App updates (Android):** **Check for updates** sits opposite the title, compact. A second check waits
+  10 seconds. **Download and install** is the full width of the box.
+- The device dialog updates while it is open (for example the new version after an update).
+- Drop-down menus have a border.
 
 ## New in 0.6.2
 

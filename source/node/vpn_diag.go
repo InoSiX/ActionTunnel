@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -47,6 +48,31 @@ var vpnDiag struct {
 	mu    sync.Mutex
 	per   map[string]*vpnCounters
 	flows []vpnFlow
+	wg    []string // WireGuard's log: handshakes received, answered, refused (0.6.3)
+	inits int64    // handshake initiations received since start
+	resp  int64    // handshake responses sent
+}
+
+// wgLog keeps the last lines of WireGuard's log, without the keep-alive chatter.
+func wgLog(f string, v ...any) {
+	msg := fmt.Sprintf(f, v...)
+	l := strings.ToLower(msg)
+	if strings.Contains(l, "keepalive") || strings.Contains(l, "sending keepalive") {
+		return
+	}
+	d := &vpnDiag
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if strings.Contains(l, "received handshake initiation") {
+		d.inits++
+	}
+	if strings.Contains(l, "sending handshake response") {
+		d.resp++
+	}
+	d.wg = append(d.wg, time.Now().Format("15:04:05")+" "+msg)
+	if len(d.wg) > 60 {
+		d.wg = d.wg[len(d.wg)-60:]
+	}
 }
 
 func vpnNote(ip, proto, dst, result string) {
@@ -280,6 +306,40 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		flows = flows[len(flows)-80:]
 	}
 	out["counters"], out["flows"] = per, flows
+	d.mu.Lock()
+	out["wireguardLog"] = append([]string{}, d.wg...)
+	inits, resp := d.inits, d.resp
+	d.mu.Unlock()
+	out["handshakesReceived"], out["handshakesAnswered"] = inits, resp
+	// the router the holder maps its ports on: when its own internet address is a private
+	// one, there is a second router in front of it (double NAT) that UPnP cannot reach
+	rext, rerr := upnpExternalIP()
+	out["routerExternalIP"] = rext
+	if rerr != nil {
+		out["routerError"] = rerr.Error()
+	}
+	if m := upnpEntry(vpnPort, "UDP"); m != nil {
+		out["routerMapping"] = m
+	}
+	adv := []string{}
+	doubleNAT := false
+	if ip := net.ParseIP(rext); ip != nil && (ip.IsPrivate() || strings.HasPrefix(rext, "100.")) {
+		doubleNAT = true
+		adv = append(adv, fmt.Sprintf("Double NAT: the router %s maps ports on has the address %s on its internet side, so another router is in front of it. "+
+			"UPnP opened UDP %d only on the inner one. On the outer router (the one with the internet connection, e.g. your ASUS), forward UDP %d to %s "+
+			"(the inner router), or put the inner router in access-point/bridge mode.", out["holderName"], rext, vpnPort, vpnPort, rext))
+	}
+	if inits == 0 {
+		if !doubleNAT {
+			adv = append(adv, fmt.Sprintf("No handshake has reached %s since it started (%s). The phone's packets stop before it: the router does not pass UDP %d to it, "+
+				"or a firewall drops it (on a Synology: Control Panel › Security › Firewall, allow UDP %d).", out["holderName"], time.Unix(asInt64(out["since"]), 0).Format("15:04"), vpnPort, vpnPort))
+		}
+	} else if resp == 0 {
+		adv = append(adv, "Handshakes arrive but are not answered: the phone's key is not accepted. Switch the VPN off and on in the app to register it again.")
+	} else {
+		adv = append(adv, fmt.Sprintf("%d handshakes arrived and %d were answered: if the phone still shows none, the answers are lost on the way back (a router or firewall that passes UDP in but not out).", inits, resp))
+	}
+	out["advice"] = adv
 	// can the holder itself reach the internet and resolve names?
 	test := map[string]string{}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
@@ -300,4 +360,11 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	out["holderTest"] = test
 	writeJSON(w, 200, out)
+}
+
+func asInt64(v any) int64 {
+	if n, ok := v.(int64); ok {
+		return n
+	}
+	return 0
 }

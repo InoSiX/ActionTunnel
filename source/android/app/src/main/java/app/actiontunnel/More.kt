@@ -64,6 +64,7 @@ fun MoreScreen() {
         "connectors" -> Sub("Connectors") { ConnectorsScreen() }
         "admin" -> Sub("Admin") { AdminScreen() }
         "settings" -> Sub("Settings") { SettingsScreen() }
+        "map" -> Sub("Network map") { NetMapScreen() }
         "notes" -> Sub("Notifications") { NotesScreen() }
         "transfers" -> Sub("Transfers") { TransfersScreen() }
         "remote" -> Sub("Remote connections") { RemoteScreen() }

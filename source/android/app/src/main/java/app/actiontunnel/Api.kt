@@ -141,6 +141,7 @@ class SiteConn(val site: SiteEntry) {
         if (auth && site.token.isNotEmpty()) b.header("Authorization", "Bearer ${site.token}")
         if (node != null && node.isNotEmpty() && node != nodeId) b.header("X-AT-Node", node)
         b.header("X-AT", "1")
+        b.header("X-AT-App", BuildConfigVersion) // shown with the phone on the overview (0.6.3)
         return b.build()
     }
 

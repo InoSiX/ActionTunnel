@@ -449,7 +449,7 @@ fun RemoteScreen() {
         }
         items(webs.chunked(2)) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", Icons.AutoMirrored.Outlined.OpenInNew, Modifier.weight(1f)) { openUrl(n.s("webUi")) } }
+                row.forEach { n -> ShortcutTile(n.s("name"), if (isNas(n)) "DSM" else "Web page", Icons.AutoMirrored.Outlined.OpenInNew, Modifier.weight(1f)) { openWebUI(n) } }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -486,7 +486,12 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
     var u by remember { mutableStateOf<JSONObject?>(null) }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(n.s("id")) { try { u = AppState.api("GET", "/api/update/check", node = n.s("id")) } catch (e: Exception) { err = e.message ?: "" } }
+    LaunchedEffect(n.s("id")) {
+        val lat = AppState.site.s("latest")
+        // asleep: it cannot answer; the site knows the newest release
+        if (AppState.nodeObj(n.s("id"))?.b("online") == false && lat.isNotEmpty()) u = jobj("latest" to lat, "available" to newerThan(lat, n.s("version")), "canApply" to true)
+        else try { u = AppState.api("GET", "/api/update/check", node = n.s("id")) } catch (e: Exception) { err = e.message ?: "" }
+    }
     val latest = u?.s("latest") ?: ""
     val avail = u?.b("available") == true
     // installing right now (0.6.2): show it, and offer nothing to press until it is done
@@ -499,6 +504,35 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
         }
     }
     val canRemote = avail && installing.isEmpty() && u?.b("canApply") == true && AppState.can("devices.config", n.s("id"))
+    // asleep (0.6.3): it cannot check or install; offer to wake it first (and, on Windows, to put it back to sleep after)
+    val asleep = !(AppState.nodeObj(n.s("id"))?.b("online") ?: n.b("online"))
+    val canWake = asleep && AppState.can("power.wake", n.s("id")) && AppState.can("devices.config", n.s("id"))
+    val win = n.s("os").contains("windows", true)
+    fun wakeInstall(sleepAfter: Boolean) {
+        busy = true; err = ""
+        AppState.scope.launchSafe {
+            try {
+                val id = n.s("id"); val name = n.s("name")
+                installing = "the update"
+                AppState.wake(id)
+                AppState.toast("Waking $name to update it…")
+                if (!AppState.waitFor(180_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }) { err = "$name didn't wake up within 3 minutes."; installing = ""; return@launchSafe }
+                val chk = AppState.api("GET", "/api/update/check", node = id)
+                if (!chk.b("available")) { installing = ""; AppState.toast("$name is already up to date"); return@launchSafe }
+                val r = AppState.api("POST", "/api/update/apply", JSONObject(), id); installing = r.s("version", chk.s("latest"))
+                AppState.toast(r.s("message", "Installing on $name"))
+                if (sleepAfter) {
+                    // back to sleep once it runs the new version
+                    val target = installing
+                    if (AppState.waitFor(300_000) { AppState.refresh(); AppState.nodeObj(id)?.let { it.b("online") && it.s("version") == target } == true }) {
+                        kotlinx.coroutines.delay(5000)
+                        AppState.api("POST", "/api/power", jobj("action" to "sleep"), id)
+                        AppState.toast("$name runs $target and is going back to sleep")
+                    } else AppState.toast("$name didn't come back on $target within 5 minutes, so it was left awake.")
+                }
+            } catch (e: Exception) { err = e.message ?: "Failed"; installing = "" } finally { busy = false }
+        }
+    }
     val cmd = when {
         n.s("os") == "windows" -> "Run ActionTunnel-Setup.exe on the PC (download it from More › Deployment)"
         n.s("os") == "synology" -> "Package Center › Manual Install, then choose the .spk from More › Deployment"
@@ -524,7 +558,9 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
                     Text("Installing ${installing} on ${n.s("name")}. It restarts by itself; this closes when it is back.", fontSize = 13.sp)
                 }
             } else if (e.isNotEmpty()) Text(e, color = crit(), fontSize = 12.sp)
-            if (installing.isNotEmpty()) Unit else if (avail && !canRemote) {
+            if (asleep && installing.isEmpty()) Text("${n.s("name")} is asleep. Wake it to check for and install the update" +
+                if (win) ", and choose whether it goes back to sleep afterwards." else ".", fontSize = 13.sp, color = warnC())
+            if (installing.isNotEmpty() || asleep) Unit else if (avail && !canRemote) {
                 Text("To update it by hand on the device:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant).clickable {
@@ -534,13 +570,16 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
             } else if (canRemote) Text("${n.s("name")} downloads the update, checks its signature, installs it and restarts. You stay signed in.", fontSize = 13.sp, color = muted())
         }
     }, confirmButton = {
-        if (canRemote)
+        if (canWake && installing.isEmpty()) Column(horizontalAlignment = Alignment.End) {
+            Button({ wakeInstall(false) }, enabled = !busy) { Text("Wake › Install") }
+            if (win) OutlinedButton({ wakeInstall(true) }, enabled = !busy) { Text("Wake › Install › Sleep") }
+        } else if (canRemote)
             Button({
                 busy = true
                 AppState.scope.launchSafe { try { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… ${n.s("name")} restarts in a moment")); installing = r.s("version", latest) } finally { busy = false } }
             }, enabled = !busy) { Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp)); Gap(); Text("Update now") }
         else TextButton(onDismiss) { Text("Close") }
-    }, dismissButton = { if (canRemote) TextButton(onDismiss) { Text("Not now") } })
+    }, dismissButton = { if (canRemote || (canWake && installing.isEmpty())) TextButton(onDismiss) { Text("Not now") } })
 }
 
 /** Makes (or finds) the folder [sub] ("a/b") inside a phone location, for downloads into it. */
@@ -548,4 +587,40 @@ fun phoneDir(ctx: Context, loc: String, sub: String): DocumentFile? {
     var d = PhoneFolders.resolve(ctx, loc) ?: return null
     for (part in sub.split("/").filter { it.isNotEmpty() }) d = d.findFile(part)?.takeIf { it.isDirectory } ?: d.createDirectory(part) ?: return null
     return d
+}
+
+// ---------- the update button in the title bar (0.6.3) ----------
+
+object Updates {
+    /** This app and every device behind the newest release; empty when all are current. */
+    fun pending(): List<JSONObject> {
+        val latest = AppState.site.s("latest")
+        if (latest.isEmpty()) return emptyList()
+        val out = mutableListOf<JSONObject>()
+        if (newerThan(latest, BuildConfigVersion)) out += jobj("id" to "", "name" to "This app", "version" to BuildConfigVersion)
+        AppState.nodes().filter { it.s("version").isNotEmpty() && newerThan(latest, it.s("version")) && AppState.can("devices.config", it.s("id")) }.forEach { out += it }
+        return out
+    }
+}
+
+@Composable
+fun UpdatesDialog(onDismiss: () -> Unit) {
+    var dev by remember { mutableStateOf<JSONObject?>(null) }
+    val latest = AppState.site.s("latest")
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Action Tunnel $latest is available") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Updates.pending().forEach { n ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(n.s("name"), fontWeight = FontWeight.Medium)
+                        Text("${n.s("version")} → $latest" + if (n.s("id").isNotEmpty() && !n.b("online")) " · asleep" else "", color = muted(), fontSize = 12.sp)
+                    }
+                    if (n.s("id").isEmpty()) TextButton({ onDismiss(); AppState.go("more", "settings") }) { Text("Update…") }
+                    else TextButton({ dev = n }) { Text("Update…") }
+                }
+            }
+            if (Updates.pending().isEmpty()) Text("Everything is up to date.", color = good())
+        }
+    }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
+    dev?.let { n -> UpdateDeviceDialog(n) { dev = null } }
 }

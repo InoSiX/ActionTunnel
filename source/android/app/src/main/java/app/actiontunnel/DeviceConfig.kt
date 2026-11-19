@@ -113,6 +113,7 @@ fun DeviceSettingsScreen() {
             item { GeneralCard(node) { k, v -> AppState.scope.launchSafe { save(k to v) } } }
             item { FoldersCard(id, node) { ver++ } }
             item { ConnectionCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
+            item { SiteCard() }
             item { ReachCard(id, n) }
             item { AdvancedCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
             item {
@@ -327,18 +328,24 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
     var domain by remember(key) { mutableStateOf(node.s("ddnsDomain")) }
     var token by remember(key) { mutableStateOf("") }
     var url by remember(key) { mutableStateOf(node.s("ddnsUrl")) }
+    var laptop by remember(key) { mutableStateOf(node.b("laptop")) }
+    var scheme by remember(key) { mutableStateOf(node.s("webUiScheme")) }
     Card(padding = 12) {
         Text("Connection", fontWeight = FontWeight.SemiBold)
         SelectField("How phones reach it from outside", mode, listOf("direct" to "Direct, with port mapping", "relay" to "Through the always-on agent",
             "vpn" to "VPN only", "lan" to "Home network only")) { mode = it }
         Toggle("Open the port on the router automatically (UPnP)", upnp) { upnp = it }
-        SelectField("Internet name (dynamic DNS)", prov, listOf("" to "Kept up to date by my router (e.g. ASUS)", "duckdns" to "DuckDNS", "url" to "Another service (update address)")) { prov = it }
-        OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Toggle("This is a laptop: often away from home, reached at its own address", laptop) { laptop = it }
+        if (AppState.nodeObj(key)?.s("os") == "synology" || node.s("webUiScheme").isNotEmpty() || isNasNode(key))
+            SelectField("DSM opens with", scheme, listOf("" to "As DSM is set up", "https" to "HTTPS (5001)", "http" to "HTTP (5000)")) { scheme = it }
+        Text("This device's own internet name: only for a device away from home. Leave it empty to use the site's (Site card above).", color = muted(), fontSize = 12.sp)
+        SelectField("Its own name kept up to date by", prov, listOf("" to "Kept up to date by my router (e.g. ASUS)", "duckdns" to "DuckDNS", "url" to "Another service (update address)")) { prov = it }
+        OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Its own name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (node.s("ddnsToken") == "set") "DuckDNS token (saved; type to replace)" else "DuckDNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Changing how phones connect takes effect after a restart; you'll be asked.", color = muted(), fontSize = 12.sp)
         Button({
-            save(listOfNotNull("mode" to mode, "upnp" to upnp, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
+            save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
         }, Modifier.fillMaxWidth()) { Text("Save connection settings") }
     }
 }
@@ -453,4 +460,44 @@ fun NodeDiagDialog(id: String, onDone: () -> Unit) {
             }
         }
     })
+}
+
+
+fun isNasNode(id: String) = AppState.nodeObj(id)?.let { it.s("os") == "synology" || it.s("webUi").contains(":500") } == true
+
+/** The whole site's settings (0.6.3): its internet name, and which devices hold the relay first. */
+@Composable
+private fun SiteCard() {
+    val st = AppState.site.optJSONObject("settings") ?: return
+    val nodes = AppState.nodes()
+    val holderOwn = nodes.find { it.b("relay") }?.s("ownDdns") ?: ""
+    var ddns by remember { mutableStateOf(st.s("ddns").ifEmpty { holderOwn }) }
+    var prov by remember { mutableStateOf(st.s("ddnsProvider")) }
+    var token by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf(st.s("ddnsUrl")) }
+    val order = st.a("relayOrder").strs()
+    var pref by remember { mutableStateOf(order.getOrNull(0) ?: "") }
+    var fb by remember { mutableStateOf(order.getOrNull(1) ?: "") }
+    var busy by remember { mutableStateOf(false) }
+    val opts = nodes.map { it.s("id") to it.s("name") }
+    Card(padding = 12) {
+        Text("Site", fontWeight = FontWeight.SemiBold)
+        Text("One internet name for the home, used by every device and phone away from home. Whichever device holds the relay keeps it up to date.", color = muted(), fontSize = 12.sp)
+        OutlinedTextField(ddns, { ddns = it.trim() }, label = { Text("Site's internet name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service", "duckdns" to "Action Tunnel, Duck DNS", "url" to "Action Tunnel, update address")) { prov = it }
+        if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (st.s("ddnsToken") == "set") "Duck DNS token (saved; type to replace)" else "Duck DNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        SelectField("Preferred relay holder", pref, listOf("" to "Automatic (agent first)") + opts) { pref = it }
+        SelectField("Fallback relay holder", fb, listOf("" to "Automatic") + opts) { fb = it }
+        Button({
+            busy = true
+            AppState.scope.launchSafe {
+                try {
+                    val body = jobj("ddns" to ddns, "ddnsProvider" to prov, "ddnsUrl" to url, "relayOrder" to org.json.JSONArray(listOf(pref, fb).filter { it.isNotEmpty() }.distinct()))
+                    if (token.isNotEmpty()) body.put("ddnsToken", token)
+                    AppState.api("POST", "/api/site/settings", body); AppState.toast("Site settings saved"); AppState.refresh()
+                } finally { busy = false }
+            }
+        }, Modifier.fillMaxWidth(), enabled = !busy && AppState.can("devices.config")) { Text("Save site settings") }
+    }
 }

@@ -66,7 +66,7 @@ fun ConnectorsScreen() {
         AppState.api("DELETE", "/api/connectors?id=" + enc(d.s("id"))); AppState.toast("${d.s("name")} removed"); delConn = null; cur = ""; reload++
     } }
     val c = list.find { it.s("id") == cur }
-    Every(3000, cur) { if (c != null) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
+    Every(3000, cur) { if (c != null && AppState.nodeObj(c.s("host"))?.b("online") != false) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
     // qBittorrent gets a screen of its own, like its Web UI
     if (c != null && c.s("type") == "qbittorrent" && view.s("status") == "connected" && view.has("raw")) {
         Column(Modifier.fillMaxSize()) {
@@ -78,6 +78,13 @@ fun ConnectorsScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (list.size > 1) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
         if (c == null) { item { Empty("No connectors yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
+        // the device that runs it is asleep (0.6.3): say so, and offer to wake it
+        val host = AppState.nodeObj(c.s("host"))
+        if (host != null && !host.b("online")) item {
+            Banner("${host.s("name")} runs ${c.s("name")} and is asleep, so ${c.s("name")} can't be reached.", warnC()) {
+                if (AppState.can("power.wake", host.s("id"))) TextButton({ wakeNow(host.s("id"), host.s("name")) }) { Text("Wake ${host.s("name")}") }
+            }
+        }
         item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -298,7 +305,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.2"
+const val BuildConfigVersion = "0.6.3"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {

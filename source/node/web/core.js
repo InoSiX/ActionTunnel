@@ -306,7 +306,7 @@ const MOBILE=["home","monitor","files","cloud"];
 function navVisible(k){switch(k){case"transfers":return false;case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
- $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
+ $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
  const items=NAV.filter(n=>navVisible(n[0]));
  $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
@@ -316,7 +316,13 @@ function shell(){
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
-async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay()}catch(e){}}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd()}catch(e){}}
+// the update button in the title bar (0.6.3): only while a device is behind the newest release
+function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
+function updPending(){const l=S.site&&S.site.latest;if(!l)return[];return S.site.nodes.filter(n=>n.version&&verNewer(l,n.version)&&can("devices.config",n.id))}
+function renderUpd(){const b=$("#updbtn");if(!b||!S.site)return;const p=updPending();b.classList.toggle("hide",!p.length);b.innerHTML=svg("down",16)+`<span>Update${p.length>1?" ("+p.length+")":""}</span>`}
+ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+S.site.latest+" is available",cancel:"Close",
+ body:p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(S.site.latest)}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></div>`).join("")||'<p class="good">Everything is up to date.</p>'})};
 // The relay holder changed: phones and PCs outside the home reconnect through the new one.
 function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
  if(!c||c.time<=seen){b.classList.add("hide");return}
@@ -417,3 +423,14 @@ ACT.rdp=async id=>{const n=nodeById(id);
  await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
   ${r.port==="3389"?`<a class="btn pri" download="${esc(n.name)}.rdp" href="${url}" style="align-self:flex-start">Download the connection file</a>`:""}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`})};
 ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast(r.message,8000)};
+
+// a device's own web interface (DSM), 0.6.3: at home its home address; away, the site's internet
+// name on the same port; when that does not answer, through the relay, with a warning
+ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");
+ const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
+ const go=u=>{if(w)w.location=u;else location.href=u};
+ if(local){go(n.webUi);return}
+ const u=new URL(n.webUi),dd=n.ddns||(S.site.settings||{}).ddns||"";
+ if(dd){const t=`${u.protocol}//${dd}:${u.port||(u.protocol==="https:"?443:80)}${u.pathname}`;
+  try{const c=new AbortController();setTimeout(()=>c.abort(),4000);await fetch(t,{mode:"no-cors",signal:c.signal});go(t);return}catch(e){}}
+ try{const r=await api("/api/webui/ticket","POST",{node:id});toast((dd?dd+" does not answer on that port (the router does not forward it). ":"")+r.warning,9000);go(r.url)}catch(e){if(w)w.close();toast(e.message)}};

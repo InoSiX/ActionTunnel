@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Bedtime
@@ -209,6 +210,25 @@ fun HomeScreen() {
                 }
             }
         }
+        // phones of the site (0.6.3): last heard from, app version, this phone marked
+        val phones = AppState.site.a("devices").objs().filter { it.s("kind") == "android" }
+        if (phones.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SmallTitle("Phones") }
+            phones.forEach { d ->
+                item(key = "p" + d.s("id")) {
+                    val me = d.s("id") == AppState.me.s("device")
+                    TileBox {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(16.dp), tint = if (me || d.b("online")) MaterialTheme.colorScheme.primary else muted())
+                            Spacer(Modifier.width(4.dp)); TileLabel(d.s("name").substringBefore(" ("))
+                        }
+                        Text(if (me) "This phone" else if (d.b("online")) "Active now" else if (d.l("lastSeen") > 0) "Seen ${ago(d.l("lastSeen"))}" else "Not seen lately",
+                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("${d.s("owner")}${if (d.s("appVersion").isNotEmpty()) " · app ${d.s("appVersion")}" else ""}", color = muted(), fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
         val wake = AppState.site.a("wakeDevices").objs().filter { "wake:${it.s("id")}" in enabled }
         if (wake.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { SmallTitle("Other devices") }
@@ -223,7 +243,10 @@ fun HomeScreen() {
         }
     }
     power?.let { n -> PowerDialog(n) { power = null } }
-    info?.let { n -> AppDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
+    // the dialog follows the live record: a new version, waking or sleeping shows while it is open (0.6.3)
+    info?.let { first -> val n = AppState.nodeObj(first.s("id")) ?: first
+        Every(5000, first.s("id")) { AppState.refresh() }
+        AppDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
     detail?.let { (id, k) -> TileDetail(id, k) { detail = null } }
     if (layout) HomeLayoutDialog(nodes) { layout = false }
 }
@@ -266,7 +289,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         }
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
-        if (online && n.s("webUi").isNotEmpty()) IconButton({ openUrl(n.s("webUi")) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
+        if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
         if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Relay holder settings", Modifier.size(18.dp), tint = muted()) }
     }
 }
@@ -293,7 +316,7 @@ fun DeviceInfo(n: JSONObject) {
         if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
         if (n.b("relay")) KV("Role", "Relay holder (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
         Row {
-            if (n.s("webUi").isNotEmpty()) TextButton({ openUrl(n.s("webUi")) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
+            if (n.s("webUi").isNotEmpty()) TextButton({ openWebUI(n) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
             if (AppState.can("devices.config", n.s("id"))) TextButton({ openDeviceSettings(n.s("id")) }) { Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Settings") }
         }
     }
@@ -337,7 +360,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
                 Text("VNC", Modifier.clickable { remote(n, 5900) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
         }
-        "web" -> TileBox(onClick = { openUrl(n.s("webUi")) }) {
+        "web" -> TileBox(onClick = { openWebUI(n) }) {
             TileLabel(if (isNas(n)) "DSM" else "Web interface")
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Open", fontWeight = FontWeight.SemiBold) }
         }
@@ -658,4 +681,31 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
             AppState.prefs = JSONObject(AppState.prefs.put("hidden", h).put("fanNames", fn).put("units_temp", ut).put("units", un).toString()); AppState.savePrefs(); onDismiss()
         }) { Text("Save") }
     }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+
+/**
+ * Opens a device's own web interface (DSM) the right way (0.6.3): at home its address on the
+ * home network; away, the site's internet name on the same port. When that does not answer
+ * (the router does not forward the port), the device the app talks to relays it, and says so.
+ */
+fun openWebUI(n: JSONObject) = AppState.scope.launchSafe {
+    val lan = n.s("webUi"); if (lan.isEmpty()) return@launchSafe
+    val local = AppState.onWifi() && AppState.path == "LAN"
+    if (local) { openUrl(lan); return@launchSafe }
+    val u = android.net.Uri.parse(lan)
+    val ddns = n.s("ddns").ifEmpty { AppState.site.optJSONObject("settings")?.s("ddns") ?: "" }
+    val port = if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80
+    if (ddns.isNotEmpty()) {
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try { java.net.Socket().use { it.connect(java.net.InetSocketAddress(ddns, port), 3000) }; true } catch (_: Exception) { false }
+        }
+        if (ok) { openUrl("${u.scheme}://$ddns:$port${u.path ?: ""}"); return@launchSafe }
+    }
+    // not reachable from outside: through the relay
+    val r = AppState.api("POST", "/api/webui/ticket", jobj("node" to n.s("id")))
+    AppState.toast(if (ddns.isEmpty()) "No internet name for the site yet: opening ${n.s("name")} through ${AppState.nodeName(AppState.conn?.nodeId ?: "")}. " + r.s("warning")
+        else "$ddns doesn't answer on port $port (the router doesn't forward it). " + r.s("warning"))
+    if (!r.b("mapped") && r.s("error").isNotEmpty()) AppState.toast("The relay port isn't open on the router (${r.s("error")}); this only works where the router passes port ${r.i("port", 0)}.")
+    openUrl(r.s("url"))
 }
