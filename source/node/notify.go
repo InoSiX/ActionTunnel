@@ -234,13 +234,59 @@ func (a *App) hNotes(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		all = append(all, out.Notes...)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].T > all[j].T })
+	// leave out what this account dismissed (0.6.2)
+	a.mu.Lock()
+	before, hidden := int64(0), map[string]bool{}
+	if u := a.userRec(c.Name); u != nil {
+		before = u.NotesBefore
+		for _, id := range u.NotesHidden {
+			hidden[id] = true
+		}
+	}
+	a.mu.Unlock()
+	kept, seen := all[:0], map[string]bool{}
+	for _, n := range all {
+		if n.T <= before || hidden[n.ID] || seen[n.ID] {
+			continue
+		}
+		seen[n.ID] = true
+		kept = append(kept, n)
+	}
+	all = kept
 	if len(all) > 200 {
 		all = all[:200]
 	}
 	writeJSON(w, 200, map[string]any{"notes": all})
 }
 
-func (a *App) hNotesRead(w http.ResponseWriter, r *http.Request, c *Ctx) { okJSON(w) }
+// hNotesRead dismisses notifications for this account, on every device and app:
+// {"ids": [...]} one or more, {"all": true} everything up to now.
+func (a *App) hNotesRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		IDs []string
+		All bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	err := a.selfUpdate(c, func(u *UserRec) {
+		if in.All {
+			u.NotesBefore, u.NotesHidden = time.Now().Unix(), nil
+			return
+		}
+		u.NotesHidden = append(u.NotesHidden, in.IDs...)
+		if len(u.NotesHidden) > 300 {
+			u.NotesHidden = u.NotesHidden[len(u.NotesHidden)-300:]
+		}
+	})
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	okJSON(w)
+}
 
 // ---------- alert rules ----------
 
@@ -756,7 +802,9 @@ func (a *App) runSchedule(id string, s *SchedRec) {
 		var err error
 		switch st.Type {
 		case "wake":
-			_, err = a.wakeNode(st.Node)
+			if _, err = a.wakeNode(st.Node); err == nil {
+				a.trackWake(st.Node, "a schedule")
+			}
 		case "wait":
 			if !a.waitOnline(st.Node, timeout) {
 				err = errors.New("the device did not come online")

@@ -39,6 +39,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import org.json.JSONObject
 
 // Device settings, from any device of the site. Every request carries the chosen
@@ -110,6 +113,8 @@ fun DeviceSettingsScreen() {
             item { GeneralCard(node) { k, v -> AppState.scope.launchSafe { save(k to v) } } }
             item { FoldersCard(id, node) { ver++ } }
             item { ConnectionCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
+            item { ReachCard(id, n) }
+            item { AdvancedCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
             item {
                 Card(padding = 12) {
                     Toggle("Install updates automatically", node.b("autoUpdate")) { AppState.scope.launchSafe { save("autoUpdate" to it) } }
@@ -185,7 +190,7 @@ private fun AddFolderDialog(id: String, onDismiss: () -> Unit, onDone: () -> Uni
         try {
             val r = AppState.api("GET", "/api/browse?path=" + enc(p), null, id)
             path = r.s("path"); parent = r.s("parent"); dirs = r.a("dirs").objs(); err = ""
-            if (path.isNotEmpty()) name = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').take(40)
+            if (path.isNotEmpty()) name = shareName(path)
         } catch (e: Exception) { err = e.message ?: "" }
     }
     LaunchedEffect(Unit) { browse("") }
@@ -204,7 +209,7 @@ private fun AddFolderDialog(id: String, onDismiss: () -> Unit, onDone: () -> Uni
                 }
                 if (dirs.isEmpty() && path.isNotEmpty()) item { Text("No folders inside.", color = muted(), fontSize = 12.sp) }
             }
-            OutlinedTextField(name, { name = it.filter { c -> c !in "/\\:" }.take(40) }, label = { Text("Name shown in Files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(name, { name = it.filter { c -> c !in "/\\:*?\"<>|" }.take(40) }, label = { Text("Name shown in Files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { sub = !sub }) { Checkbox(sub, { sub = it }); Text("Include subfolders", fontSize = 14.sp) }
             if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
         }
@@ -217,6 +222,14 @@ private fun AddFolderDialog(id: String, onDismiss: () -> Unit, onDone: () -> Uni
             }
         }, enabled = !busy && path.isNotEmpty() && name.isNotBlank()) { Text("Share this folder") }
     }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+/** A default name for a shared folder: its last part, "C drive" for a drive root (0.6.2: "C:" was refused). */
+fun shareName(path: String): String {
+    val t = path.trimEnd('/', '\\')
+    if (t.length == 2 && t[1] == ':') return "${t[0].uppercaseChar()} drive"
+    if (t.isEmpty()) return "Root"
+    return t.substringAfterLast('/').substringAfterLast('\\').filter { it !in "/\\:*?\"<>|" }.take(40).ifEmpty { "Folder" }
 }
 
 /** Path relative to a shared folder, slash-separated ("" for the folder itself). */
@@ -328,4 +341,116 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
             save(listOfNotNull("mode" to mode, "upnp" to upnp, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
         }, Modifier.fillMaxWidth()) { Text("Save connection settings") }
     }
+}
+
+
+/** Router port mapping, public address and dynamic DNS of the device, as its own Settings › Connection shows them (0.6.2). */
+@Composable
+private fun ReachCard(id: String, n: JSONObject) {
+    var r by remember(id) { mutableStateOf<JSONObject?>(null) }
+    var err by remember(id) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var diag by remember { mutableStateOf(false) }
+    LaunchedEffect(id) { try { r = AppState.api("GET", "/api/tools/reach", node = id); err = "" } catch (e: Exception) { err = e.message ?: "" } }
+    if (diag) NodeDiagDialog(id) { diag = false }
+    Card(padding = 12) {
+        Text("Reachability", fontWeight = FontWeight.SemiBold)
+        r?.let { x ->
+            if (x.s("netWarning").isNotEmpty()) Banner(x.s("netWarning"), warnC())
+            KV("Public address", x.s("publicIp").ifEmpty { x.s("routerIp").ifEmpty { "unknown" } })
+            KV("Router port mapping", when { x.b("mapped") -> "Open on port ${x.i("port", 0)}"; x.b("upnp") -> "Not mapped: ${x.s("mapError").ifEmpty { x.s("routerError") }}"; else -> "Off" },
+                if (x.b("mapped")) good() else if (x.b("upnp")) warnC() else Color.Unspecified)
+            if (x.s("ddns").isNotEmpty()) KV("Dynamic DNS", x.s("ddns") + if (x.s("ddnsError").isNotEmpty()) " · ${x.s("ddnsError")}" else "", if (x.s("ddnsError").isNotEmpty()) crit() else Color.Unspecified)
+            KV("Relay holder", AppState.nodeName(x.s("relayHolder")))
+        }
+        if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ diag = true }) { Text("Check connection") }
+            if (AppState.can("devices.config", id)) TextButton({ busy = true; AppState.scope.launchSafe {
+                try { r = AppState.api("POST", "/api/tools/reach/reset", JSONObject(), id); err = "" } catch (e: Exception) { err = e.message ?: "" } finally { busy = false } } }, enabled = !busy) {
+                Text(if (busy) "Checking…" else "Check again")
+            }
+        }
+    }
+}
+
+/** Every other setting of the device (the same as its own web interface), for the master and device admins (0.6.2). */
+@Composable
+private fun AdvancedCard(node: JSONObject, save: (List<Pair<String, Any?>>) -> Unit) {
+    val key = node.s("nodeId")
+    var open by remember { mutableStateOf(false) }
+    // key, label, kind: i = number, s = text, b = switch
+    val fields = listOf(
+        Triple("port", "Port (restart)", "i"), Triple("publicPort", "Outside port on the router (0 = same)", "i"),
+        Triple("publicIpUrl", "Public IP lookup address", "s"), Triple("homeNet", "Home network (e.g. 192.168.1.0/24)", "s"),
+        Triple("webUi", "Its own web interface address", "s"), Triple("rclonePath", "rclone path", "s"),
+        Triple("sampleSec", "Metrics sample interval (s)", "i"), Triple("historyDays", "Metrics history (days)", "i"),
+        Triple("warnSec", "Warning before power actions (s)", "i"), Triple("wakePort", "Wake-on-LAN port", "i"),
+        Triple("wakeRepeat", "Wake-on-LAN packets sent", "i"), Triple("chunkKb", "Transfer chunk size (KB)", "i"),
+        Triple("bwLimitKb", "Transfer speed limit (KB/s, 0 = none)", "i"),
+        Triple("keepAwake", "Keep awake during transfers", "b"), Triple("notifyConnect", "Notify when someone connects", "b"),
+        Triple("pushGateway", "Host the push gateway", "b"), Triple("fwPrivateOnly", "Windows: accept connections on Private networks only", "b"),
+        Triple("noWake", "Wake-on-LAN turned off", "b"))
+    val vals = remember(key) { androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+        fields.forEach { (k, _, t) -> put(k, if (t == "b") node.optBoolean(k).toString() else node.opt(k)?.takeIf { it != JSONObject.NULL }?.toString() ?: "") }
+        put("updateChannel", node.s("updateChannel", "stable")); put("logLevel", node.s("logLevel", "normal"))
+    } }
+    Card(padding = 12) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Text("All other settings", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Text(if (open) "Hide" else "Show", color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) {
+            fields.forEach { (k, label, t) ->
+                if (t == "b") Toggle(label, vals[k] == "true") { vals[k] = it.toString() }
+                else OutlinedTextField(vals[k] ?: "", { v -> vals[k] = if (t == "i") v.filter { it.isDigit() } else v }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+            SelectField("Update channel", vals["updateChannel"] ?: "stable", listOf("stable" to "Stable", "beta" to "Beta")) { vals["updateChannel"] = it }
+            SelectField("Logging", vals["logLevel"] ?: "normal", listOf("normal" to "Normal", "debug" to "Detailed")) { vals["logLevel"] = it }
+            Button({
+                save(fields.map { (k, _, t) -> k to when (t) { "b" -> vals[k] == "true"; "i" -> vals[k]?.toIntOrNull() ?: 0; else -> vals[k]?.trim() ?: "" } } +
+                    listOf("updateChannel" to vals["updateChannel"], "logLevel" to vals["logLevel"]))
+            }, Modifier.fillMaxWidth()) { Text("Save these settings") }
+        }
+    }
+}
+
+/** Check connection (0.6.2): the relay holder tries every address of the device and says what fails. */
+@Composable
+fun NodeDiagDialog(id: String, onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var r by remember { mutableStateOf<JSONObject?>(null) }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(id) {
+        val holder = relayHolderId()
+        r = try { AppState.api("GET", "/api/diag/node?id=$id", node = holder.takeIf { it.isNotEmpty() && it != id }) }
+            catch (_: Exception) { try { AppState.api("GET", "/api/diag/node?id=$id") } catch (e: Exception) { err = e.message ?: ""; null } }
+    }
+    AppDialog(onDone, confirmButton = { TextButton(onDone) { Text("Close") } }, dismissButton = {
+        TextButton({
+            val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("Connection check", r?.toString(2) ?: err)); AppState.toast("Copied")
+        }, enabled = r != null) { Text("Copy details") }
+    }, title = { Text("Connection to ${AppState.nodeName(id)}") }, text = {
+        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val x = r
+            when {
+                err.isNotEmpty() -> Text(err, color = crit())
+                x == null -> Text("Trying every address…", color = muted())
+                else -> {
+                    x.a("advice").strs().forEach { Text(it, fontSize = 13.sp, color = if (it.startsWith("Everything") || it.contains("reachable")) good() else warnC()) }
+                    Text("Tried by ${x.s("checkedBy")}", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    x.a("probes").objs().forEach { p ->
+                        Column {
+                            Text(p.s("addr"), fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                            Text(p.s("result"), fontSize = 12.sp, color = if (p.b("ok")) good() else warnC())
+                        }
+                    }
+                    KV("Connection", "${x.s("mode")}, port ${x.i("port", 0)}" + if (x.i("outsidePort", 0) != x.i("port", 0)) " (outside ${x.i("outsidePort", 0)})" else "")
+                    KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") })
+                    KV("Internet name", x.s("ddns").ifEmpty { "none" })
+                    KV("Signs of life", if (x.b("seen")) "Seen just now" else "Not seen")
+                }
+            }
+        }
+    })
 }

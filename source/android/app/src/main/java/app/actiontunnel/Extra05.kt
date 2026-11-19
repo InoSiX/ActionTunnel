@@ -206,6 +206,8 @@ suspend fun uploadFromPhone(ctx: Context, srcLoc: String, names: List<String>, d
 // ---------- Cloud ----------
 
 val CLOUD_SIGNIN = listOf("drive" to "Google Drive", "onedrive" to "Microsoft OneDrive", "dropbox" to "Dropbox", "box" to "Box", "pcloud" to "pCloud", "yandex" to "Yandex Disk")
+/** services that sign in with an email and password instead of a browser page (0.6.2: MEGA) */
+val CLOUD_PASSWORD = listOf("mega" to "MEGA (end-to-end encrypted)")
 
 @Composable
 fun CloudScreen() {
@@ -231,7 +233,7 @@ fun CloudScreen() {
                     Icon(Icons.Outlined.Cloud, null, tint = MaterialTheme.colorScheme.primary); Gap(10)
                     Column(Modifier.weight(1f)) {
                         Text(c.s("name"), fontWeight = FontWeight.SemiBold)
-                        Text(CLOUD_SIGNIN.find { it.first == c.o("opts").s("provider") }?.second ?: c.o("opts").s("provider"), color = muted(), fontSize = 12.sp)
+                        Text((CLOUD_SIGNIN + CLOUD_PASSWORD).find { it.first == c.o("opts").s("provider") }?.second ?: c.o("opts").s("provider"), color = muted(), fontSize = 12.sp)
                     }
                     Icon(Icons.Outlined.Folder, "Browse", tint = muted())
                 }
@@ -254,12 +256,24 @@ fun CloudScreen() {
         var own by remember { mutableStateOf(false) }
         var cid by remember { mutableStateOf("") }
         var csec by remember { mutableStateOf("") }
+        var user by remember { mutableStateOf("") }
+        var pass by remember { mutableStateOf("") }
+        var perr by remember { mutableStateOf("") }
+        var pbusy by remember { mutableStateOf(false) }
+        val pw = CLOUD_PASSWORD.any { it.first == prov }
         AppDialog(onDismissRequest = { add = false }, title = { Text("Add a cloud account") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sign in with your account on the provider's own page. ${AppState.nodeName(AppState.conn?.nodeId ?: "")} then talks to the service directly. Your password isn't stored anywhere.", fontSize = 13.sp)
-                SelectField("Service", prov, CLOUD_SIGNIN) { prov = it }
+                SelectField("Service", prov, CLOUD_SIGNIN + CLOUD_PASSWORD) { prov = it; perr = "" }
+                if (pw) Text("MEGA encrypts every file on ${AppState.nodeName(AppState.conn?.nodeId ?: "")} before it is uploaded, with a key made from your password; MEGA itself cannot read them. " +
+                    "The password is saved with the site's storage settings on your devices, like other storage passwords. Accounts with two-factor sign-in: turn it off for this account, or use a second MEGA account.", fontSize = 13.sp)
+                else Text("Sign in with your account on the provider's own page. ${AppState.nodeName(AppState.conn?.nodeId ?: "")} then talks to the service directly. Your password isn't stored anywhere.", fontSize = 13.sp)
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name shown in Files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text(if (own) "Hide app registration" else "Sign-in page says \"rclone\"?", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                if (pw) {
+                    androidx.compose.material3.OutlinedTextField(user, { user = it.trim() }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    if (perr.isNotEmpty()) Text(perr, color = crit(), fontSize = 12.sp)
+                } else Text(if (own) "Hide app registration" else "Sign-in page says \"rclone\"?", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
                     modifier = Modifier.clickable { own = !own }.padding(vertical = 4.dp))
                 if (own) {
                     Text("The provider's page names the app asking for access. Action Tunnel signs in through rclone, a free open-source tool, so it says rclone. " +
@@ -268,7 +282,23 @@ fun CloudScreen() {
                     androidx.compose.material3.OutlinedTextField(csec, { csec = it.trim() }, label = { Text("App secret") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             }
-        }, confirmButton = { Button({ add = false; val nm = name.ifEmpty { CLOUD_SIGNIN.find { it.first == prov }?.second ?: "" }
+        }, confirmButton = { if (pw) Button({
+                pbusy = true; perr = ""
+                AppState.scope.launch {
+                    try {
+                        val nm = name.ifEmpty { "MEGA" }
+                        val r = AppState.api("POST", "/api/storage", jobj("id" to "", "name" to nm, "type" to "cloud", "user" to user, "pass" to pass, "opts" to jobj("provider" to prov)))
+                        val id = r.s("id")
+                        if (id.isNotEmpty()) {
+                            val t = try { AppState.api("POST", "/api/storage/test", jobj("id" to id)) } catch (e: Exception) { jobj("ok" to false, "error" to e.message) }
+                            if (!t.b("ok")) { perr = "Saved, but signing in to MEGA failed: ${t.s("error")}. Check the email and password, then edit or remove it in Admin › Storage." }
+                        }
+                        AppState.refresh()
+                        if (perr.isEmpty()) { add = false; AppState.toast("$nm was added. You'll find it in Files.") }
+                    } catch (e: Exception) { perr = e.message ?: "" } finally { pbusy = false }
+                }
+            }, enabled = !pbusy && user.contains('@') && pass.isNotEmpty()) { Text(if (pbusy) "Checking…" else "Add") }
+            else Button({ add = false; val nm = name.ifEmpty { CLOUD_SIGNIN.find { it.first == prov }?.second ?: "" }
             AppState.scope.launch { signing = CloudLogin.run(prov, nm, if (own) cid else "", if (own) csec else "") { signing = it } } }) { Text("Sign in") } },
             dismissButton = { TextButton({ add = false }) { Text("Cancel") } })
     }
@@ -330,7 +360,7 @@ object CloudLogin {
                 if (e.data.b("ended")) { catcher?.close(); AppState.refresh()
                     // finished while the app was away? then it is in the list now
                     return if (AppState.site.a("storage").objs().any { it.s("name") == name && name.isNotEmpty() }) "$name was added. You'll find it in Files." else "The sign-in ended before it finished. Try again." }
-                if (failingSince == 0L) failingSince = System.currentTimeMillis()
+                if (failingSince == 0L || AppState.settling()) failingSince = System.currentTimeMillis() // background time does not count
                 if (System.currentTimeMillis() - failingSince > 180_000) { catcher?.close(); return "Lost contact with ${AppState.nodeName(node)} during the sign-in. Check Cloud in a minute: it may have finished anyway." }
                 status("Waiting for the sign-in to finish…")
                 null
@@ -459,7 +489,16 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
     LaunchedEffect(n.s("id")) { try { u = AppState.api("GET", "/api/update/check", node = n.s("id")) } catch (e: Exception) { err = e.message ?: "" } }
     val latest = u?.s("latest") ?: ""
     val avail = u?.b("available") == true
-    val canRemote = avail && u?.b("canApply") == true && AppState.can("devices.config", n.s("id"))
+    // installing right now (0.6.2): show it, and offer nothing to press until it is done
+    var installing by remember { mutableStateOf(n.s("updating")) }
+    LaunchedEffect(u) { u?.s("installing")?.takeIf { it.isNotEmpty() }?.let { installing = it } }
+    LaunchedEffect(installing) {
+        if (installing.isNotEmpty()) while (true) {
+            kotlinx.coroutines.delay(5000)
+            try { AppState.refresh(); val x = AppState.nodeObj(n.s("id")); if (x != null && x.s("updating").isEmpty() && x.b("online") && x.s("version") != n.s("version")) { installing = ""; AppState.toast("${n.s("name")} now runs ${x.s("version")}"); onDismiss(); break } } catch (_: Exception) {}
+        }
+    }
+    val canRemote = avail && installing.isEmpty() && u?.b("canApply") == true && AppState.can("devices.config", n.s("id"))
     val cmd = when {
         n.s("os") == "windows" -> "Run ActionTunnel-Setup.exe on the PC (download it from More › Deployment)"
         n.s("os") == "synology" -> "Package Center › Manual Install, then choose the .spk from More › Deployment"
@@ -479,8 +518,13 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
                     latest.isNotEmpty() -> Pill("Up to date", good())
                 }
             }
-            if (e.isNotEmpty()) Text(e, color = crit(), fontSize = 12.sp)
-            if (avail && !canRemote) {
+            if (installing.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Gap()
+                    Text("Installing ${installing} on ${n.s("name")}. It restarts by itself; this closes when it is back.", fontSize = 13.sp)
+                }
+            } else if (e.isNotEmpty()) Text(e, color = crit(), fontSize = 12.sp)
+            if (installing.isNotEmpty()) Unit else if (avail && !canRemote) {
                 Text("To update it by hand on the device:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant).clickable {
@@ -493,8 +537,7 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
         if (canRemote)
             Button({
                 busy = true
-                AppState.scope.launchSafe { try { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… ${n.s("name")} restarts in a moment")) } finally { busy = false } }
-                onDismiss()
+                AppState.scope.launchSafe { try { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… ${n.s("name")} restarts in a moment")); installing = r.s("version", latest) } finally { busy = false } }
             }, enabled = !busy) { Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp)); Gap(); Text("Update now") }
         else TextButton(onDismiss) { Text("Close") }
     }, dismissButton = { if (canRemote) TextButton(onDismiss) { Text("Not now") } })

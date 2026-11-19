@@ -291,21 +291,51 @@ fun ToolsScreen() {
 object Notes {
     var list by mutableStateOf<List<JSONObject>>(emptyList())
     suspend fun poll() {
-        list = AppState.api("GET", "/api/notifications").a("notes").objs()
+        val hidden = Store.str("notes.hidden", "").split(',').filter { it.isNotEmpty() }.toSet()
+        val before = Store.long("notes.before")
+        list = AppState.api("GET", "/api/notifications").a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before }
         val seen = Store.long("notes.seen")
         AppState.notesUnseen = list.count { it.l("t") > seen }
     }
+    /** Dismisses one notification (or all) for this account, on every device; also kept on the phone. */
+    suspend fun dismiss(id: String?) {
+        if (id == null) { Store.putLong("notes.before", System.currentTimeMillis() / 1000); Store.putStr("notes.hidden", ""); list = emptyList() }
+        else {
+            Store.putStr("notes.hidden", (Store.str("notes.hidden", "").split(',').filter { it.isNotEmpty() } + id).takeLast(300).joinToString(","))
+            list = list.filter { it.s("id") != id }
+        }
+        AppState.notesUnseen = 0
+        try { AppState.api("POST", "/api/notifications/read", if (id == null) jobj("all" to true) else jobj("ids" to org.json.JSONArray(listOf(id)))) } catch (_: Exception) {}
+    }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun NotesScreen() {
     Every(15000) { Notes.poll(); Store.putLong("notes.seen", System.currentTimeMillis() / 1000); AppState.notesUnseen = 0 }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (Notes.list.isNotEmpty()) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Swipe a notification away, or tap ✕", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton({ AppState.scope.launchSafe { Notes.dismiss(null) } }) { Text("Clear all") }
+            }
+        }
         items(Notes.list, key = { it.s("id") }) { n ->
-            Card(padding = 12) {
-                Text(n.s("title"), fontWeight = FontWeight.SemiBold, color = if (n.s("level") == "info") androidx.compose.ui.graphics.Color.Unspecified else warnC())
-                Text(n.s("body"), fontSize = 14.sp)
-                Text("${n.s("node")} · ${ago(n.l("t"))}", color = muted(), fontSize = 12.sp)
+            val st = androidx.compose.material3.rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                if (v != androidx.compose.material3.SwipeToDismissBoxValue.Settled) { AppState.scope.launchSafe { Notes.dismiss(n.s("id")) }; true } else false })
+            androidx.compose.material3.SwipeToDismissBox(st, backgroundContent = {}, modifier = Modifier.animateItem()) {
+                Card(padding = 12) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n.s("title"), fontWeight = FontWeight.SemiBold, color = if (n.s("level") == "info") androidx.compose.ui.graphics.Color.Unspecified else warnC())
+                            Text(n.s("body"), fontSize = 14.sp)
+                            Text("${AppState.nodeName(n.s("node"))} · ${ago(n.l("t"))}", color = muted(), fontSize = 12.sp)
+                        }
+                        androidx.compose.material3.IconButton({ AppState.scope.launchSafe { Notes.dismiss(n.s("id")) } }, Modifier.size(32.dp)) {
+                            Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Dismiss", Modifier.size(18.dp), tint = muted())
+                        }
+                    }
+                }
             }
         }
         if (Notes.list.isEmpty()) item { Empty("Nothing new.") }

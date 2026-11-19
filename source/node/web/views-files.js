@@ -68,11 +68,19 @@ function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==
  <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
+ `<div class="row" style="margin:6px 0"><input type="search" class="grow" data-pfilter="${i}" value="${esc(P.filter||"")}" placeholder="Filter files, e.g. .mkv or *2024*.jpg (folders stay)" aria-label="Filter files"></div>`+
  `<div class="filelist"><table><thead><tr><th style="width:28px"><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name</th><th class="r">Size</th><th class="r">Modified</th></tr></thead><tbody>`+
- (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}"><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
+ (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" ${e.dir?"":`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
  <td><div class="fname">${svg(e.dir?"folder":"file",18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}</div></td>
  <td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="4" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
  `<div class="row small" id="pact${i}"></div>`;paneActions(i)}
+// the file filter (0.6.2): only files are filtered; folders always show, so you can go into them
+function fileMatch(f,name){f=(f||"").trim().toLowerCase();if(!f)return true;name=name.toLowerCase();
+ if(!/[*?]/.test(f))return name.includes(f);
+ const rx=new RegExp("^"+f.split("*").map(x=>x.split("?").map(y=>y.replace(/[.+^${}()|[\]\\]/g,"\\$&")).join(".")).join(".*")+"$");return rx.test(name)}
+document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||t.dataset.pfilter===undefined)return;const i=+t.dataset.pfilter,P=F.panes[i];P.filter=t.value;
+ const el=$("#pane"+i);el.querySelectorAll("tr[data-fn]").forEach(r=>{const show=fileMatch(P.filter,r.dataset.fn);r.style.display=show?"":"none";
+  if(!show&&P.sel.has(r.dataset.fn)){P.sel.delete(r.dataset.fn);r.classList.remove("sel");const c=r.querySelector("input");if(c)c.checked=false}});paneActions(i)});
 function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===NOWHERE)return;
  const files=P.ents.filter(e=>P.sel.has(e.name)&&!e.dir);
  el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+(e.size||0),0))}</span>
@@ -88,7 +96,7 @@ ACT.paneUp=a=>{const P=F.panes[+a],p=P.loc.split("/"),min=p[0]==="n"?3:2;if(p.le
 ACT.paneRefresh=a=>loadPane(+a);
 ACT.paneSel=(v,t)=>{const P=F.panes[+t.dataset.pane];t.checked?P.sel.add(t.dataset.name):P.sel.delete(t.dataset.name);t.closest("tr").classList.toggle("sel",t.checked);
  const o=F.panes[1-(+t.dataset.pane)];if(t.checked&&o.sel.size){o.sel.clear();drawPane(1-(+t.dataset.pane))}paneActions(+t.dataset.pane)};
-ACT.paneAll=(v,t)=>{const P=F.panes[+t.dataset.pane];P.sel=t.checked?new Set(P.ents.map(e=>e.name)):new Set();drawPane(+t.dataset.pane)};
+ACT.paneAll=(v,t)=>{const P=F.panes[+t.dataset.pane];P.sel=t.checked?new Set(P.ents.filter(e=>(P.filter||"").trim()?!e.dir&&fileMatch(P.filter,e.name):true).map(e=>e.name)):new Set();drawPane(+t.dataset.pane)};
 ACT.paneMkdir=async a=>{const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;await api("/api/fs/op","POST",{op:"mkdir",loc:F.panes[+a].loc,name:r.name});loadPane(+a)};
 ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const r=await dialog({title:"Rename",fields:[{key:"name",label:"New name",value:nm,required:true}],ok:"Rename"});if(!r||r.name===nm)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:r.name});loadPane(+a)};
 ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel.size} item(s) from ${esc(locLabel(P.loc))}? This cannot be undone.`,"Delete",true))return;

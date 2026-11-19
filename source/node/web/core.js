@@ -27,8 +27,8 @@ async function api(path,method,body,node){
  if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
  const r=await fetch(path,o);let j={};const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
- if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){boot();throw new Error(j.error||"Signed out")}
- if(!r.ok){const e=new Error(j.error||("Request failed ("+r.status+")"));e.data=j;throw e}
+ if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
+ if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
  return j}
 const nodeApi=(path,method,body)=>api(path,method,body,S.node);
 let toastT;function toast(m,ms){const t=$("#toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add("hide"),ms||3500)}
@@ -117,7 +117,10 @@ function lineChart(points,key,fmt,max){
 const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100)));const w=warnAt||90;return `<div class="bar ${w<=100&&p>w?"crit":w<=100&&p>w-10?"hot":""}"><i style="width:${p}%"></i></div>`};
 
 // ---------- auth screens ----------
-async function boot(){
+function stopBg(){(Array.isArray(S.bg)?S.bg:S.bg?[S.bg]:[]).forEach(clearInterval);S.bg=null}
+let booting=null;
+async function boot(){if(booting)return booting;booting=boot1().finally(()=>booting=null);return booting}
+async function boot1(){
  S.timers.forEach(clearInterval);S.timers=[];
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
@@ -126,7 +129,10 @@ async function boot(){
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
-  S.bg=setInterval(refreshSite,15000);pollNotes();setInterval(pollNotes,30000);pollActivity();setInterval(pollActivity,8000);return}
+  stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000)];pollNotes();pollActivity();return}
+ // signed out: the background polls stop, so their 401 answers no longer redraw the sign-in
+ // screen every few seconds (which cleared what was being typed, 0.6.2)
+ stopBg();
  $("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");
  if(st.setup)return setupScreen(a,st);
  loginScreen(a,st)}
@@ -352,7 +358,11 @@ VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBI
 async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;const n=r.notes.filter(x=>x.t>S.notesSeen).length;
  $("#bell").innerHTML=svg("bell")+(n?`<span class="pill acc" style="position:absolute;margin:-18px 0 0 18px;padding:0 6px">${n}</span>`:"")}catch(e){}}
 async function showNotes(){const l=S.notes||[];S.notesSeen=Math.floor(Date.now()/1000);try{localStorage.setItem("at_seen",S.notesSeen)}catch(e){}pollNotes();
- dialog({title:"Notifications",body:l.length?l.map(n=>`<div class="check"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(n.node)} · ${ago(n.t)}</p></div></div>`).join(""):'<p class="empty">Nothing new.</p>',cancel:"Close"})}
+ const item=n=>`<div class="check" data-note="${esc(n.id)}"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(nodeName(n.node)||n.node)} · ${ago(n.t)}</p></div><button class="btn icon ghost sm" type="button" data-dismiss="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div>`;
+ dialog({title:"Notifications",body:`<div id="notel">${l.length?l.map(item).join(""):'<p class="empty">Nothing new.</p>'}</div>`,cancel:"Close",extra:l.length?`<button class="btn" type="button" id="noteclr">Clear all</button>`:"",
+  init:d=>{const empty=()=>{if(!d.querySelector("[data-note]")){d.querySelector("#notel").innerHTML='<p class="empty">Nothing new.</p>';const c=d.querySelector("#noteclr");if(c)c.remove()}};
+   d.querySelectorAll("[data-dismiss]").forEach(b=>b.onclick=async e=>{e.preventDefault();const id=b.dataset.dismiss;b.closest("[data-note]").remove();S.notes=(S.notes||[]).filter(x=>x.id!==id);empty();try{await api("/api/notifications/read","POST",{ids:[id]})}catch(err){toast(err.message)}});
+   const c=d.querySelector("#noteclr");if(c)c.onclick=async e=>{e.preventDefault();d.querySelectorAll("[data-note]").forEach(x=>x.remove());S.notes=[];empty();try{await api("/api/notifications/read","POST",{all:true})}catch(err){toast(err.message)}}}})}
 
 // ---------- global events ----------
 document.addEventListener("click",async e=>{

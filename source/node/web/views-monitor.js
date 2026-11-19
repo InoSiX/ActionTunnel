@@ -66,7 +66,12 @@ ACT.pawnInfo=async a=>{const n=nodeById(a)||{name:"this PC"};const canInst=can("
   <p class="small"><b>Install it</b></p><ol class="small"><li>${canInst?`Press <b>Install on ${esc(n.name)}</b> below. The official installer downloads on that PC and Windows asks someone there to confirm.`:`On ${esc(n.name)}, download the installer from <a href="https://pawnio.eu" target="_blank" rel="noopener">pawnio.eu</a> and run it.`}</li><li>Temperatures appear within a minute. If not, restart the Action Tunnel service on it.</li></ol>
   <p class="xs muted">PawnIO is a separate project (pawnio.eu) and is not bundled with Action Tunnel.</p>`,
   extra:`<a class="btn" href="https://pawnio.eu" target="_blank" rel="noopener">${svg("link",16)}pawnio.eu</a>${canInst?`<button class="btn pri" type="button" id="pawninst">Install on ${esc(n.name)}</button>`:""}`,
-  init:d=>{const b=d.querySelector("#pawninst");if(b)b.onclick=async()=>{b.disabled=true;try{const r=await api("/api/sensors/pawnio","POST",{},a);toast(r.message,9000);d.close()}catch(e){const x=d.querySelector("#derr");x.textContent=e.message;x.classList.remove("hide");b.disabled=false}}}})};
+  init:d=>{const b=d.querySelector("#pawninst");if(b)b.onclick=async()=>{b.disabled=true;try{const r=await api("/api/sensors/pawnio","POST",{},a);toast(r.message,9000);
+   // stay open and follow the device until it reports the driver (0.6.2)
+   b.textContent="Waiting for "+n.name+"…";const x=d.querySelector("#derr");x.classList.remove("hide");x.classList.remove("crit");x.textContent=r.message;
+   const t0=Date.now(),tm=setInterval(async()=>{if(!d.open||Date.now()-t0>600000){clearInterval(tm);return}await refreshSite();const m=nodeById(a);
+    if(m&&m.pawnio==="ok"){clearInterval(tm);x.innerHTML=`<span class="good">PawnIO is installed on ${esc(n.name)}. Temperatures and fans appear within a minute.</span>`;b.remove()}},5000)}
+  catch(e){const x=d.querySelector("#derr");x.textContent=e.message;x.classList.remove("hide");b.disabled=false}}}})};
 const gpuOf=m=>(m.sensors||[]).filter(s=>/gpu|nvidia|radeon|amd.*graphics/i.test(s.hw));
 const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;return `<div class="center"><svg viewBox="0 0 100 80" style="width:100%;max-height:80%"><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="${p>90?"var(--crit)":p>75?"var(--warn)":"var(--accent)"}" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${p*0.75*1.333} 200"/><text x="50" y="58" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${Math.round(p)}%</text></svg><span class="xs muted">${l}</span></div>`};
 

@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.1"
+	version       = "0.6.2"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -567,6 +567,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
+	m.HandleFunc("POST /api/peer/waketrack", a.peer(a.hPeerWakeTrack))
 	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
 	m.HandleFunc("GET /api/peer/speed", a.peer(a.hPeerSpeed))
 	m.HandleFunc("POST /api/peer/speed", a.peer(a.hPeerSpeedUp))
@@ -588,6 +589,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
 	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
 	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))
+	m.HandleFunc("GET /api/vpn/diag", site("", a.hVPNDiag))
+	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))
 	m.HandleFunc("GET /api/site/joinqr", site("devices.pair", a.hJoinQR))
 	m.HandleFunc("GET /api/users", site("", a.hUsers))

@@ -246,15 +246,24 @@ fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, conten
 fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
     val online = n.b("online")
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = if (online) MaterialTheme.colorScheme.primary else muted())
-        Spacer(Modifier.width(8.dp))
-        Text(n.s("name"), Modifier.weight(1f, fill = false).basicMarquee(), maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        // the (i) sits right after the name, so it reads as "about this device"
-        IconButton(onInfo, Modifier.size(30.dp)) { Icon(Icons.Outlined.Info, "About this device", Modifier.size(17.dp), tint = muted()) }
+        // the device's icon and name are one button: tap for "about this device" (0.6.2, replaces the (i))
+        Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "About this device", onClick = onInfo)
+            .padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = if (online) MaterialTheme.colorScheme.primary else muted())
+            Spacer(Modifier.width(8.dp))
+            Text(n.s("name"), Modifier.weight(1f, fill = false).basicMarquee(), maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = muted())
+        }
+        Spacer(Modifier.width(4.dp))
         if (n.b("relay")) Icon(Icons.Outlined.Hub, "Relay holder", Modifier.size(15.dp), tint = muted())
         Spacer(Modifier.width(6.dp))
         var why by remember { mutableStateOf(false) }
         if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
+        // a wake-up the relay holder is following (0.6.2), whoever sent it
+        when (n.optJSONObject("waking")?.s("state")) {
+            "waking" -> { Spacer(Modifier.width(6.dp)); Pill("Waking…", warnC()) }
+            "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
+        }
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openUrl(n.s("webUi")) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
@@ -293,8 +302,10 @@ fun DeviceInfo(n: JSONObject) {
 fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
     val by = AppState.wake(id)
     AppState.toast("Waking $name (sent by $by). This takes up to a minute…")
-    repeat(18) { kotlinx.coroutines.delay(5000); AppState.refresh(); if (AppState.nodeObj(id)?.b("online") == true) { AppState.toast("$name is online"); return@launchSafe } }
-    if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within 90 seconds. Check that Wake-on-LAN is on for it.")
+    // background time does not count, and coming back the app looks again before saying it failed
+    val up = AppState.waitFor(90_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }
+    if (up) AppState.toast("$name is online")
+    else if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within 90 seconds. Check that Wake-on-LAN is on for it.")
 }
 
 @Composable

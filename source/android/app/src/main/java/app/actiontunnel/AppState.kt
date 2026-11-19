@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -102,6 +103,32 @@ object AppState {
     private var backgroundAt = 0L
     fun quiet() = System.currentTimeMillis() - resumedAt < 12_000
 
+    /** True in the background and for 5 seconds after coming back: a check that would end in an
+     *  error ("didn't wake up after 90 seconds") waits, because the phone's network was paused (0.6.2). */
+    fun settling(): Boolean = !foreground || System.currentTimeMillis() - resumedAt < 5_000
+
+    /**
+     * Waits until [ok] is true, for up to [totalMs] of time in the foreground. Time in the
+     * background does not count, and after coming back the status is checked for 5 seconds
+     * before anything is reported as failed.
+     */
+    suspend fun waitFor(totalMs: Long, step: Long = 5000, ok: suspend () -> Boolean): Boolean {
+        var left = totalMs
+        while (true) {
+            val t0 = System.currentTimeMillis()
+            kotlinx.coroutines.delay(step)
+            val away = !foreground || resumedAt > t0
+            if (!foreground) androidx.compose.runtime.snapshotFlow { foreground }.first { it }
+            if (try { ok() } catch (_: Exception) { false }) return true
+            if (away || settling()) {
+                // just came back: give the network 5 seconds and look again before giving up
+                val until = resumedAt + 5_000
+                while (System.currentTimeMillis() < until) { kotlinx.coroutines.delay(1000); if (try { ok() } catch (_: Exception) { false }) return true }
+            } else left -= System.currentTimeMillis() - t0
+            if (left <= 0) return false
+        }
+    }
+
     fun onBackground() { foreground = false; backgroundAt = System.currentTimeMillis() }
     fun onForeground() {
         val away = System.currentTimeMillis() - backgroundAt
@@ -189,8 +216,10 @@ object AppState {
                     val nets = n.a("nets").objs()
                     val port = n.i("port", 47110)
                     val pub = mutableListOf<String>()
-                    if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$port"
-                    if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$port"
+                    // the router's outside port can differ (UPnP picks a free one when another device has it, 0.6.2)
+                    val outside = n.i("pubPort", port).takeIf { it > 0 } ?: port
+                    if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$outside"
+                    else if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$outside" // the IP only without a name
                     val macs = n.a("wakeMacs").objs().map { it.s("mac") to it.s("broadcast") }
                     NodeEntry(n.s("id"), n.s("name"), n.s("kind"), nets.map { "${it.s("ip")}:$port" }, pub, n.s("fp"),
                         macs.firstOrNull()?.first ?: nets.firstOrNull()?.s("mac") ?: "", macs.firstOrNull()?.second ?: nets.firstOrNull()?.s("broadcast") ?: "",

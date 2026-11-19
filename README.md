@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.1
+# Action Tunnel 0.6.2
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,14 +11,28 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.1-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by 0.5 devices that update themselves. |
-| `android/ActionTunnel-0.6.1.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.1-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.1_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.1_amd64.deb` |
-| `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
+| `windows/ActionTunnel-0.6.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. |
+| `synology/ActionTunnel-0.6.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/actiontunnel_0.6.2_arm64.deb` | Raspberry Pi OS 64-bit | `sudo apt install ./actiontunnel_0.6.2_arm64.deb` |
+| `linux-x64/actiontunnel_0.6.2_amd64.deb` | Debian/Ubuntu x64 | `sudo apt install ./actiontunnel_0.6.2_amd64.deb` |
+| `android/ActionTunnel-0.6.1.apk` | Android app (Android 10+), **still 0.6.1**: see *0.6.2 release status* | Open the APK on the phone. It installs over earlier versions. |
+| `windows/app/`, `*/actiontunnel`, the 0.6.1 packages | The files the signed 0.6.1 manifest lists, kept unchanged so **Check for updates** stays valid | — |
+| `updates/stable/manifest.json` | Signed list of the 0.6.1 release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
+
+### 0.6.2 release status
+
+0.6.2 was built in a session without the release keys (`ActionTunnel-keys/`, kept outside the repository).
+So two steps are left for a machine that has them:
+
+1. **Android:** without `keystore.properties` the build makes a debug-signed APK, which Android refuses to
+   install over the release-signed app. Build it with the keys to get `android/ActionTunnel-0.6.2.apk`.
+2. **Remote updates:** the signed manifest still describes 0.6.1, so **Update now** does not offer 0.6.2 yet.
+   The 0.6.2 Windows, Synology and Debian packages above install by hand today.
+
+Both steps are one command on that machine: `source/build.sh`. It rebuilds everything, signs the APK and the
+manifest, and replaces the 0.6.1 files. Then commit and push.
 
 ## Updates
 
@@ -69,6 +83,85 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.2
+
+**VPN: connected but nothing worked**
+- The cause: the tunnel gave the phone no DNS server. With **Internet through the holder** on, the phone kept
+  its mobile network's DNS server. That server is often IPv6, which the tunnel does not carry, or a
+  carrier-only address that cannot be reached from home. So every name failed. Now the holder answers
+  lookups itself at `100.88.0.1`, through its own resolver, so names on the home network work too. AAAA
+  questions get an empty answer, so apps use IPv4 at once.
+- The app keeps itself out of its own tunnel, so it can always reach the site to reconnect or switch off.
+  A failed reconnect no longer leaves Android's VPN up, which used to capture all traffic while the screen
+  said "Not connected" with the switch off. The switch is on whenever Android's VPN is up, and switching
+  it off always takes the VPN down, at once.
+- **Diagnostics** (VPN screen): one button collects the phone's side and the relay holder's side, then
+  **Copy** or **Share** it. The phone's side: networks and their DNS servers, Private DNS, the tunnel
+  config, handshake and traffic. The holder's side: whether it listens, the UPnP mapping, its DNS servers,
+  its own internet test, and per-device counters with the last flows (DNS, TCP, UDP; failures with the
+  reason).
+
+**Devices that don't show up, or "Cannot reach the device"**
+- **Several PCs behind one router:** each asked the router for the same outside port, 47110. Once one
+  device held that mapping, the next device's UPnP mapping failed, and its dynamic DNS name led to the
+  first device. Now a device takes the next free outside port (47110 to 47120) and publishes it, and
+  every app and device uses that port.
+- **Check connection** (Admin › Devices on the web; device settings › Reachability in the app): the relay
+  holder tries every address of the device and says what happened at each one: no answer, refused,
+  *a different device answered*, or a certificate mismatch. It adds what the device reported (connection
+  mode, router mapping and the router's error) and turns it into advice. **Copy details** for support.
+- Away from home, devices are reached by their **dynamic DNS name**, never their raw public IP (that is used
+  only for a device with no name). A PC with no name of its own, behind the same router as one that has
+  a name, uses that name with its own port.
+
+**Android app**
+- **Notifications:** swipe one away, tap ✕, or **Clear all**. Dismissals are saved with your account, so
+  they also go from the web and other phones (web: ✕ per notification and **Clear all**).
+- Returning to the app no longer reports failures that happened while it was away. Time in the background
+  doesn't count, and the app checks for 5 seconds before showing an error. This covers "didn't wake up
+  after 90 seconds", cloud sign-in and VPN address switching.
+- **Home:** the ⓘ is gone. Tap the device's icon and name instead.
+- **qBittorrent:** the torrent dialog's actions are a compact grid of icons with small labels, with no
+  sideways scrolling. Remove is in the grid.
+- **Connectors:** a connector that cannot connect (wrong address or password) can be removed from the
+  phone.
+- **Files:** a filter per pane (`.mkv`, `*2024*.jpg`). It filters files only; folders always stay, so you
+  can still go into them. On the web too.
+- **Transfers:** devices are asked at the same time. Before, one slow device made the list miss the
+  phone's timeout and come back empty while the activity indicator showed a transfer. A copy that
+  finished in the last five minutes also stays under **Active**.
+- **Shared folders:** sharing a drive root (`C:\`) works and is named "C drive". Before, the name "C:"
+  was refused.
+- **Device settings:** the master (or anyone with Configure devices) gets **every** setting the device's
+  own web interface has. That covers port, outside port, home network, public IP lookup, metrics,
+  wake-on-LAN, transfer chunk size and speed limit, keep awake, firewall profile, update channel and
+  logging. Plus its **Reachability**: router mapping, public address, dynamic DNS, **Check again**.
+- **MEGA** can be added from the phone (Cloud › Add): email and password. Files are encrypted on the
+  device before upload, the way MEGA's own apps do it.
+
+**All devices**
+- **Wake tracking:** whoever sends a wake-up (an app, a schedule, a transfer that needs a sleeping
+  destination), the relay holder follows it for two minutes. Then everyone who may wake that device gets
+  a notification: *"is awake"* or *"did not wake up"*. Apps show **Waking…** or **Didn't wake** next to
+  it.
+- **Updates in progress:** while a device installs an update, its dialog says so and offers no
+  **Update now**; a second request is refused. The phone closes the dialog once the device is back on
+  the new version.
+- **PawnIO:** installing it is noticed within 10 seconds. The sensor helper restarts to load the driver
+  and the status updates everywhere. Before, it stayed "missing" until the service restarted. The web
+  dialog stays open and confirms the install.
+- **Windows app sign-in:** the boxes were cleared every few seconds after a sign-out. The background
+  polls kept running and each 401 answer redrew the sign-in screen. They stop now.
+- **Clearer errors:** a request that an older device doesn't know (the "405" when editing a folder on a
+  device still on 0.6.0) now says which device needs an update. A folder that DSM doesn't let Action
+  Tunnel into now gives the exact steps: Control Panel › Shared Folder › Edit › Permissions › System
+  internal user › ActionTunnel.
+
+**Can the Synology package update itself?** Yes. **Update now** and automatic updates work on DSM:
+the package's program folder belongs to the package's own user, so the agent swaps its binary after
+checking it against the signed manifest, and restarts in place. Package Center keeps showing the version
+of the last `.spk` installed by hand, because DSM's package record can only be changed by Package Center.
 
 ## New in 0.6.1
 

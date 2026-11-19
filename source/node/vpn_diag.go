@@ -1,0 +1,303 @@
+package main
+
+// ---------- VPN name lookups and diagnostics (0.6.2) ----------
+//
+// Name lookups: clients are told to use the holder's tunnel address (100.88.0.1) as
+// their DNS server. Before 0.6.2 they kept the phone network's own DNS server, which
+// with "Internet through the holder" on was sent into the tunnel and dialled from
+// home: a mobile carrier's resolver (often IPv6, which the tunnel does not carry, or
+// a carrier-private 10.x address) does not answer from there, so every name failed
+// and the VPN looked connected but reached nothing. The holder now answers those
+// lookups itself, through its own resolver (so names on the home network work too).
+// The tunnel carries IPv4 only, so AAAA questions get an empty answer: apps then use
+// IPv4 at once instead of trying IPv6 addresses they cannot reach.
+//
+// Diagnostics: the holder keeps counters and the last flows per client address, so
+// "connected but nothing works" can be told apart from "nothing arrives".
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+type vpnFlow struct {
+	At     int64  `json:"at"`
+	IP     string `json:"ip"`
+	Proto  string `json:"proto"`
+	Dst    string `json:"dst"`
+	Result string `json:"result"`
+}
+
+type vpnCounters struct {
+	TCPOK, TCPFail, TCPBlocked int64
+	UDP, UDPBlocked            int64
+	DNS, DNSFail               int64
+	First, Last                int64
+}
+
+var vpnDiag struct {
+	mu    sync.Mutex
+	per   map[string]*vpnCounters
+	flows []vpnFlow
+}
+
+func vpnNote(ip, proto, dst, result string) {
+	d := &vpnDiag
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.per == nil {
+		d.per = map[string]*vpnCounters{}
+	}
+	c := d.per[ip]
+	if c == nil {
+		c = &vpnCounters{First: time.Now().Unix()}
+		d.per[ip] = c
+	}
+	c.Last = time.Now().Unix()
+	switch proto + ":" + result {
+	case "tcp:ok":
+		c.TCPOK++
+	case "tcp:blocked":
+		c.TCPBlocked++
+	case "udp:ok":
+		c.UDP++
+	case "udp:blocked":
+		c.UDPBlocked++
+	case "dns:ok":
+		c.DNS++
+	default:
+		if proto == "tcp" {
+			c.TCPFail++
+		} else if proto == "dns" {
+			c.DNSFail++
+		}
+	}
+	// keep every failure, but only a sample of the successes, so the list shows problems
+	if result == "ok" && proto != "dns" && len(d.flows) > 0 && d.flows[len(d.flows)-1].Result == "ok" && d.flows[len(d.flows)-1].IP == ip {
+		return
+	}
+	d.flows = append(d.flows, vpnFlow{time.Now().Unix(), ip, proto, dst, result})
+	if len(d.flows) > 200 {
+		d.flows = d.flows[len(d.flows)-200:]
+	}
+}
+
+// dnsUpstreams: the holder's own name servers, when it has a resolv.conf (Linux,
+// Synology, Pi). Elsewhere (Windows) lookups go through the system resolver.
+func dnsUpstreams() []string {
+	b, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return nil
+	}
+	out := []string{}
+	for _, ln := range strings.Split(string(b), "\n") {
+		f := strings.Fields(ln)
+		if len(f) >= 2 && f[0] == "nameserver" {
+			if ip, err := netip.ParseAddr(f[1]); err == nil && !strings.HasPrefix(f[1], "100.88.") {
+				out = append(out, net.JoinHostPort(ip.String(), "53"))
+			}
+		}
+	}
+	return out
+}
+
+// vpnDNSAnswer answers one DNS query from a client. ok is false when the name could
+// not be resolved at all (counted for the diagnostics; the client still gets a reply).
+func vpnDNSAnswer(q []byte) (reply []byte, name string, ok bool) {
+	var p dnsmessage.Parser
+	h, err := p.Start(q)
+	if err != nil {
+		return nil, "", false
+	}
+	qs, err := p.AllQuestions()
+	if err != nil || len(qs) == 0 {
+		return nil, "", false
+	}
+	qq := qs[0]
+	name = strings.TrimSuffix(qq.Name.String(), ".")
+	if qq.Type != dnsmessage.TypeAAAA {
+		// forward as is to the holder's resolver: every record type, CNAMEs and TTLs kept
+		for _, up := range dnsUpstreams() {
+			c, err := net.DialTimeout("udp", up, 2*time.Second)
+			if err != nil {
+				continue
+			}
+			c.SetDeadline(time.Now().Add(3 * time.Second))
+			buf := make([]byte, 4096)
+			if _, err = c.Write(q); err == nil {
+				var n int
+				if n, err = c.Read(buf); err == nil && n > 12 {
+					c.Close()
+					rc := dnsmessage.RCode(buf[3] & 0x0f)
+					return buf[:n], name, rc == dnsmessage.RCodeSuccess || rc == dnsmessage.RCodeNameError
+				}
+			}
+			c.Close()
+		}
+	}
+	// answer ourselves: A through the system resolver, nothing for other types
+	rh := dnsmessage.Header{ID: h.ID, Response: true, RecursionDesired: h.RecursionDesired, RecursionAvailable: true, RCode: dnsmessage.RCodeSuccess}
+	b := dnsmessage.NewBuilder(nil, rh)
+	b.EnableCompression()
+	b.StartQuestions()
+	b.Question(qq)
+	b.StartAnswers()
+	ok = true
+	if qq.Type == dnsmessage.TypeA && qq.Class == dnsmessage.ClassINET {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", name)
+		cancel()
+		if err != nil {
+			ok = false
+			var de *net.DNSError
+			if asDNSErr(err, &de) && de.IsNotFound {
+				ok = true
+				rh.RCode = dnsmessage.RCodeNameError
+				b = dnsmessage.NewBuilder(nil, rh)
+				b.StartQuestions()
+				b.Question(qq)
+				b.StartAnswers()
+			}
+		}
+		for _, ip := range ips {
+			if ip.Is4() || ip.Is4In6() {
+				b.AResource(dnsmessage.ResourceHeader{Name: qq.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: ip.Unmap().As4()})
+			}
+		}
+	}
+	out, err := b.Finish()
+	if err != nil {
+		return nil, name, false
+	}
+	return out, name, ok
+}
+
+func asDNSErr(err error, de **net.DNSError) bool {
+	if e, ok := err.(*net.DNSError); ok {
+		*de = e
+		return true
+	}
+	return false
+}
+
+// serveVPNDNS answers lookups sent to the holder's tunnel address on one UDP flow.
+func serveVPNDNS(in net.Conn, client string) {
+	defer in.Close()
+	buf := make([]byte, 4096)
+	for {
+		in.SetReadDeadline(time.Now().Add(60 * time.Second))
+		n, err := in.Read(buf)
+		if err != nil {
+			return
+		}
+		q := append([]byte(nil), buf[:n]...)
+		go func() {
+			r, name, ok := vpnDNSAnswer(q)
+			res := "ok"
+			if !ok {
+				res = "no answer"
+			}
+			vpnNote(client, "dns", name, res)
+			if r != nil {
+				in.Write(r)
+			}
+		}()
+	}
+}
+
+// hVPNDiag: what the holder sees, for the VPN screen's Diagnostics (and for support).
+func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	hs := vpnHandshakes()
+	a.mu.Lock()
+	h := a.relayHolder()
+	me := a.node.NodeID
+	all := c.U.can("users.manage", "*")
+	type pi struct {
+		Name, IP, User string
+		Handshake      int64
+		Allowed        bool
+	}
+	peers := []pi{}
+	ips := map[string]bool{}
+	for _, p := range a.vpnPeersLocked(false) {
+		if p.User != c.Name && !all {
+			continue
+		}
+		peers = append(peers, pi{p.Name, p.IP, p.User, hs[p.Pub], vpnAllowed(a.userRec(p.User))})
+		ips[p.IP] = true
+	}
+	var hn *NodeRec
+	if n := decode[NodeRec](a.recGet("node", h)); n != nil {
+		hn = n
+	}
+	upnp := a.node.UPnP
+	a.mu.Unlock()
+	out := map[string]any{"device": a.node.Name, "isHolder": h == me, "holder": h, "peers": peers, "time": time.Now().Unix(), "version": version}
+	if hn != nil {
+		out["holderName"], out["ddns"], out["publicIP"] = hn.Name, hn.DDNS, hn.PublicIP
+		nets := []string{}
+		for _, x := range hn.Nets {
+			nets = append(nets, x.IP)
+		}
+		out["holderAddrs"] = nets
+	}
+	if h != me {
+		out["note"] = "This device does not hold the relay; ask " + out["holderName"].(string) + " for its view."
+		writeJSON(w, 200, out)
+		return
+	}
+	vpnSrv.mu.Lock()
+	out["running"], out["error"], out["upnpWanted"], out["upnpMapped"] = vpnSrv.dev != nil, vpnSrv.err, upnp, vpnSrv.upnp
+	if !vpnSrv.since.IsZero() {
+		out["since"] = vpnSrv.since.Unix()
+	}
+	vpnSrv.mu.Unlock()
+	out["dnsUpstreams"] = dnsUpstreams()
+	d := &vpnDiag
+	d.mu.Lock()
+	per := map[string]vpnCounters{}
+	flows := []vpnFlow{}
+	for ip, cc := range d.per {
+		if ips[ip] {
+			per[ip] = *cc
+		}
+	}
+	for _, f := range d.flows {
+		if ips[f.IP] {
+			flows = append(flows, f)
+		}
+	}
+	d.mu.Unlock()
+	if len(flows) > 80 {
+		flows = flows[len(flows)-80:]
+	}
+	out["counters"], out["flows"] = per, flows
+	// can the holder itself reach the internet and resolve names?
+	test := map[string]string{}
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	if ips, err := net.DefaultResolver.LookupHost(ctx, "example.com"); err != nil {
+		test["dns example.com"] = "failed: " + err.Error()
+	} else {
+		test["dns example.com"] = strings.Join(ips, ", ")
+	}
+	cancel()
+	for _, dst := range []string{"1.1.1.1:443", "8.8.8.8:53"} {
+		t0 := time.Now()
+		if cn, err := net.DialTimeout("tcp", dst, 3*time.Second); err != nil {
+			test["tcp "+dst] = "failed: " + err.Error()
+		} else {
+			cn.Close()
+			test["tcp "+dst] = "ok in " + time.Since(t0).Round(time.Millisecond).String()
+		}
+	}
+	out["holderTest"] = test
+	writeJSON(w, 200, out)
+}

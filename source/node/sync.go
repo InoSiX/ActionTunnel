@@ -123,16 +123,42 @@ func (a *App) relayOrderFull() []string {
 	return order
 }
 
+// outsidePortLocked: the router's outside port for this device, when it is not the
+// device's own port: set by hand (Settings > Connection), or picked by UPnP because
+// another device already had the same one. 0 means the same port. Caller holds a.mu.
+func (a *App) outsidePortLocked() int {
+	if a.node.PublicPort > 0 && a.node.PublicPort < 65536 {
+		return a.node.PublicPort
+	}
+	netState.Lock()
+	defer netState.Unlock()
+	if netState.mapped && netState.port != a.node.Port {
+		return netState.port
+	}
+	return 0
+}
+
+// upnpStatus: "ok" when this device mapped its port, the router's error when that
+// failed, "" when it did not try.
+func upnpStatus() string {
+	netState.Lock()
+	defer netState.Unlock()
+	if netState.mapped {
+		return "ok"
+	}
+	return netState.mapErr
+}
+
 func (a *App) publicAddrs() []string {
 	out := []string{}
 	port := a.node.Port
-	if a.node.PublicPort > 0 && a.node.PublicPort < 65536 {
-		port = a.node.PublicPort
+	if p := a.outsidePortLocked(); p > 0 {
+		port = p
 	}
 	if a.node.DDNSDomain != "" {
 		out = append(out, net.JoinHostPort(a.node.DDNSDomain, strconv.Itoa(port)))
 	}
-	if a.pubIP != "" {
+	if a.pubIP != "" && a.node.DDNSDomain == "" { // the name, when there is one (0.6.2)
 		out = append(out, net.JoinHostPort(a.pubIP, strconv.Itoa(port)))
 	}
 	return out
@@ -153,6 +179,8 @@ func (a *App) publishSelfLocked() {
 	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: localNets(), Port: a.node.Port,
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
+	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
+	n.Updating, _ = updatingNow()
 	if prev != nil {
 		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
 	}
@@ -266,7 +294,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": n.DDNS, "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {

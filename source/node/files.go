@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -695,7 +696,7 @@ func (a *App) hBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	ents, err := os.ReadDir(p)
 	if err != nil {
-		fail(w, 400, "cannot open that folder")
+		fail(w, 400, browseErr(p, err))
 		return
 	}
 	for _, e := range ents {
@@ -726,9 +727,29 @@ func (a *App) hFolderAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	in.Name, in.Path = strings.TrimSpace(in.Name), strings.TrimSpace(in.Path)
+	// a drive root picked in an app: "C:" is "C:\", and its default name "C:" becomes "C drive" (0.6.2)
+	if len(in.Path) == 2 && in.Path[1] == ':' {
+		in.Path += `\`
+	}
+	if len(in.Name) == 2 && in.Name[1] == ':' {
+		in.Name = in.Name[:1] + " drive"
+	}
+	in.Name = strings.Trim(strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`/\:*?"<>|`, r) {
+			return -1
+		}
+		return r
+	}, in.Name), " .")
 	fi, err := os.Stat(in.Path)
-	if in.Name == "" || len(in.Name) > 40 || strings.ContainsAny(in.Name, "/\\:") || err != nil || !fi.IsDir() || !filepath.IsAbs(in.Path) {
-		fail(w, 400, "enter a name (no slashes) and the full path of a folder that exists on this device")
+	switch {
+	case in.Name == "" || len(in.Name) > 40:
+		fail(w, 400, "enter a name for the folder, up to 40 characters")
+		return
+	case err != nil || !filepath.IsAbs(in.Path):
+		fail(w, 400, "the folder "+in.Path+" was not found on this device")
+		return
+	case !fi.IsDir():
+		fail(w, 400, in.Path+" is a file, not a folder")
 		return
 	}
 	a.mu.Lock()
@@ -971,4 +992,35 @@ func (a *App) hStorageTest(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		names = append(names, e.Name)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "ms": time.Since(start).Milliseconds(), "count": len(ents), "sample": names, "hostkey": s.Opts["seenHostkey"], "providers": cloudProviders})
+}
+
+// browseErr explains why a folder cannot be opened (0.6.2). On a Synology the
+// package runs as its own DSM user, which sees only the shared folders it was given.
+func browseErr(p string, err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return p + " does not exist (any more) on this device"
+	case errors.Is(err, os.ErrPermission):
+		if isDSM() {
+			share := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 3)
+			name := p
+			if len(share) >= 2 {
+				name = share[1]
+			}
+			return "DSM does not let Action Tunnel into " + p + ". In DSM: Control Panel › Shared Folder › " + name +
+				" › Edit › Permissions › choose \"System internal user\" in the list › tick Read/Write for ActionTunnel › Save. Then try again."
+		}
+		if runtime.GOOS == "windows" {
+			return "Windows does not let the Action Tunnel service into " + p + " (access denied). Folders of other accounts or protected system folders cannot be shared."
+		}
+		return "no permission to open " + p + " (the Action Tunnel service runs as user " + currentUser() + ")"
+	}
+	return "cannot open " + p + ": " + err.Error()
+}
+
+func currentUser() string {
+	if u := os.Getenv("USER"); u != "" {
+		return u
+	}
+	return "actiontunnel"
 }

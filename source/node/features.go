@@ -37,21 +37,7 @@ import (
 // scheduled in the next seven days. Apps show the Transfers button only while
 // this is not empty.
 func (a *App) hActivity(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	all := a.jobView(c)
-	for _, id := range a.onlinePeers() {
-		resp, err := a.peerDo(id, "GET", "/api/peer/jobs", nil, "", 6*time.Second)
-		if err != nil {
-			continue
-		}
-		var out struct{ Jobs []*Job }
-		json.NewDecoder(resp.Body).Decode(&out)
-		resp.Body.Close()
-		for _, j := range out.Jobs {
-			if j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*") {
-				all = append(all, j)
-			}
-		}
-	}
+	all := a.allJobs(c, 5*time.Second)
 	active := []*Job{}
 	for _, j := range all {
 		if j.Finished == 0 {

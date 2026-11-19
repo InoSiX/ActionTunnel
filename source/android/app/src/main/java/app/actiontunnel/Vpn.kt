@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
@@ -88,12 +92,14 @@ object Vpn {
         return (if (home) lan + pub else pub + lan).distinct()
     }
 
-    /** Registers this phone's key with the account, takes the current holder's settings and starts the tunnel. */
+    /** Registers this phone's key with the account, takes the current holder's settings and starts the tunnel.
+     *  Any failure takes the tunnel down again: before 0.6.2 a failed reconnect left Android's VPN up
+     *  (all traffic captured, nothing passing) while the screen said "Not connected" with the switch off. */
     suspend fun connect() = lock.withLock {
         val my = ++gen
         state = "connecting"; detail = "Getting the settings…"; warning = ""; tried.clear()
         try {
-            if (Act.vpn?.invoke() != true) { state = "off"; detail = "Android didn't allow the VPN"; return@withLock }
+            if (Act.vpn?.invoke() != true) { down(); state = "off"; detail = "Android didn't allow the VPN"; return@withLock }
             val (p, pub) = keys(); priv = p
             val r = AppState.api("POST", "/api/vpn/peer", jobj("pub" to pub, "name" to phoneName(), "all" to VpnPrefs.all,
                 "tcp" to VpnPrefs.tcp, "udp" to VpnPrefs.udp))
@@ -106,13 +112,20 @@ object Vpn {
             VpnPrefs.wanted = true
             state = "on"; detail = "Connected through ${r.s("holderName")} ($ep)"
         } catch (e: Exception) {
-            if (my == gen) { state = "error"; detail = e.message ?: e.javaClass.simpleName }
+            if (my == gen) { down(); state = "error"; detail = e.message ?: e.javaClass.simpleName; handshake = 0; endpoint = "" }
         }
     }
 
+    /** True while Android's VPN is up for this app, whatever the screen thinks. */
+    fun isUp(): Boolean = try { backend.getState(tunnel) == Tunnel.State.UP } catch (_: Exception) { false }
+
     private suspend fun up(ep: String) {
         val r = info
-        val conf = "[Interface]\nPrivateKey = $priv\nAddress = ${r.s("address")}\nMTU = ${r.i("mtu", 1280)}\n\n[Peer]\nPublicKey = ${r.s("serverPub")}\n" +
+        // DNS: the holder answers name lookups inside the tunnel (0.6.2). The app itself stays out of
+        // the tunnel, so it can always reach the site to reconnect or switch off.
+        val dns = r.s("dns").ifEmpty { "100.88.0.1" }
+        val conf = "[Interface]\nPrivateKey = $priv\nAddress = ${r.s("address")}\nDNS = $dns\nMTU = ${r.i("mtu", 1280)}\n" +
+            "ExcludedApplications = ${AppState.ctx.packageName}\n\n[Peer]\nPublicKey = ${r.s("serverPub")}\n" +
             "AllowedIPs = ${r.a("allowed").strs().joinToString(", ")}\nEndpoint = $ep\nPersistentKeepalive = 25\n"
         val cfg = com.wireguard.config.Config.parse(conf.byteInputStream())
         withContext(Dispatchers.IO) { backend.setState(tunnel, Tunnel.State.UP, cfg) }
@@ -129,6 +142,7 @@ object Vpn {
     suspend fun disconnect() {
         gen++
         VpnPrefs.wanted = false
+        down() // at once, even while a connect is still waiting for the site
         lock.withLock {
             down()
             state = "off"; detail = ""; warning = ""; handshake = 0; endpoint = ""
@@ -150,6 +164,7 @@ object Vpn {
             val pk = info.s("serverPub")
             if (pk.isNotEmpty()) s.peer(com.wireguard.crypto.Key.fromBase64(pk))?.let { handshake = it.latestHandshakeEpochMillis() }
         } catch (_: Exception) {}
+        if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
         if (handshake == 0L && waited > 15_000) {
             val next = candidates(info).firstOrNull { it !in tried }
@@ -170,13 +185,80 @@ object Vpn {
     }
 }
 
+/** Everything needed to tell why the VPN connects but reaches nothing: the phone's side and the holder's. */
+suspend fun vpnDiagnostics(): String {
+    val sb = StringBuilder()
+    sb.append("Action Tunnel VPN diagnostics  ").append(java.text.DateFormat.getDateTimeInstance().format(java.util.Date())).append('\n')
+    sb.append("app ").append(BuildConfigVersion).append(", Android ").append(android.os.Build.VERSION.RELEASE)
+        .append(", ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n')
+    sb.append("\n[phone]\nstate=").append(Vpn.state).append(" androidVpnUp=").append(Vpn.isUp()).append(" wanted=").append(VpnPrefs.wanted).append('\n')
+    sb.append("detail=").append(Vpn.detail).append('\n')
+    if (Vpn.warning.isNotEmpty()) sb.append("warning=").append(Vpn.warning).append('\n')
+    sb.append("endpoint=").append(Vpn.endpoint).append(" handshake=").append(if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "none")
+        .append(" rx=").append(Vpn.rx).append(" tx=").append(Vpn.tx).append('\n')
+    sb.append("allTraffic=").append(VpnPrefs.all).append(" tcp=").append(VpnPrefs.tcp).append(" udp=").append(VpnPrefs.udp).append('\n')
+    sb.append("onWifi=").append(AppState.onWifi()).append(" path=").append(AppState.path).append(" siteAddr=").append(AppState.conn?.addr ?: "").append('\n')
+    try {
+        val cm = AppState.ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.allNetworks.forEach { n ->
+            val lp = cm.getLinkProperties(n); val nc = cm.getNetworkCapabilities(n)
+            val kind = when {
+                nc == null -> "?"; nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"; else -> "other" }
+            sb.append("net ").append(kind).append(' ').append(lp?.interfaceName ?: "").append(" addrs=")
+                .append(lp?.linkAddresses?.joinToString(",") ?: "").append(" dns=").append(lp?.dnsServers?.joinToString(",") { it.hostAddress ?: "" } ?: "")
+                .append(" privateDns=").append(if (lp?.isPrivateDnsActive == true) (lp.privateDnsServerName ?: "auto") else "off").append('\n')
+        }
+    } catch (e: Exception) { sb.append("networks: ").append(e.message).append('\n') }
+    val i = Vpn.info
+    if (i.length() > 0) sb.append("config address=").append(i.s("address")).append(" dns=").append(i.s("dns")).append(" allowed=").append(i.a("allowed").strs())
+        .append(" endpoints=").append(i.a("endpoints").strs()).append(" lan=").append(i.a("lanEndpoints").strs()).append(" mtu=").append(i.i("mtu", 0)).append('\n')
+    val holder = i.s("holder").ifEmpty { try { AppState.api("GET", "/api/vpn").s("holder") } catch (_: Exception) { "" } }
+    sb.append("\n[relay holder]\n")
+    try {
+        val d = AppState.api("GET", "/api/vpn/diag", node = holder.ifEmpty { null })
+        sb.append(d.toString(2)).append('\n')
+    } catch (e: Exception) { sb.append("could not ask the holder: ").append(e.message).append('\n') }
+    return sb.toString()
+}
+
+@Composable
+fun VpnDiagDialog(onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var text by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(Unit) { text = try { vpnDiagnostics() } catch (e: Exception) { "Failed: ${e.message}" } }
+    AppDialog(onDone, confirmButton = {
+        androidx.compose.material3.TextButton({
+            val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Action Tunnel VPN diagnostics").putExtra(Intent.EXTRA_TEXT, text)
+            ctx.startActivity(Intent.createChooser(i, "Share the diagnostics").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, enabled = text.isNotEmpty()) { Text("Share") }
+    }, dismissButton = {
+        Row {
+            androidx.compose.material3.TextButton({
+                val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cb.setPrimaryClip(android.content.ClipData.newPlainText("VPN diagnostics", text))
+            }, enabled = text.isNotEmpty()) { Text("Copy") }
+            androidx.compose.material3.TextButton(onDone) { Text("Close") }
+        }
+    }, title = { Text("VPN diagnostics") }, text = {
+        if (text.isEmpty()) Text("Asking the phone and the relay holder…", color = muted())
+        else Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            SelectionContainer { Text(text, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+        }
+    })
+}
+
 @Composable
 fun VpnScreen() {
     var all by remember { mutableStateOf(VpnPrefs.all) }
     var tcp by remember { mutableStateOf(VpnPrefs.tcp) }
     var udp by remember { mutableStateOf(VpnPrefs.udp) }
     var status by remember { mutableStateOf(JSONObject()) }
-    Every(5000) { Vpn.watch(); try { status = AppState.api("GET", "/api/vpn") } catch (_: Exception) {} }
+    var diag by remember { mutableStateOf(false) }
+    var up by remember { mutableStateOf(false) }
+    Every(5000) { Vpn.watch(); up = Vpn.isUp(); try { status = AppState.api("GET", "/api/vpn") } catch (_: Exception) {} }
+    if (diag) VpnDiagDialog { diag = false }
     val holder = status.s("holderName").ifEmpty { Vpn.info.s("holderName").ifEmpty { "the relay holder" } }
     fun apply() = AppState.scope.launchSafe { Vpn.reapply() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -192,8 +274,10 @@ fun VpnScreen() {
                         }, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                         Text(Vpn.detail.ifEmpty { "Reach your home network from anywhere, through $holder." }, color = if (Vpn.state == "error") crit() else muted(), fontSize = 13.sp)
                     }
-                    Switch(Vpn.state == "on" || Vpn.state == "connecting", { on -> AppState.scope.launchSafe { if (on) Vpn.connect() else Vpn.disconnect() } },
-                        enabled = status.b("allowed") || Vpn.state != "off")
+                    // on while Android's VPN is up in any state, so switching off always takes it down
+                    val isOn = Vpn.state == "on" || Vpn.state == "connecting" || up
+                    Switch(isOn, { on -> AppState.scope.launchSafe { if (on) Vpn.connect() else { Vpn.disconnect(); up = Vpn.isUp() } } },
+                        enabled = status.b("allowed") || isOn || Vpn.state != "off")
                 }
                 if (Vpn.state == "on") {
                     Spacer(Modifier.size(8.dp))
@@ -233,6 +317,9 @@ fun VpnScreen() {
         if (status.b("siteOff")) item { Banner("The VPN is off for this site (Settings › Connection).", warnC()) }
         else if (status.has("allowed") && !status.b("allowed")) item { Banner("The VPN is off for your account. Ask the master to turn it on.", warnC()) }
         if (status.has("reachable") && !status.b("reachable")) item { Banner("$holder doesn't have an internet name yet, so the VPN only works at home. Set it up in Settings › Connection on $holder.", warnC()) }
+        item {
+            IconLabelButton(Icons.Outlined.Shield, "Diagnostics: copy or share what the phone and $holder see") { diag = true }
+        }
         item {
             Text("The VPN uses WireGuard to $holder on UDP ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +
                 "If your router doesn't open the port by itself (UPnP), forward UDP ${status.i("port", 47112)} to $holder.", color = muted(), fontSize = 12.sp)

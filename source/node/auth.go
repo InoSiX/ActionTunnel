@@ -886,11 +886,10 @@ func (a *App) nodeDirectory() []map[string]any {
 			addrs = append(addrs, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 		}
 		pub := []string{}
-		if n.DDNS != "" {
-			pub = append(pub, net.JoinHostPort(n.DDNS, strconv.Itoa(n.Port)))
-		}
-		if n.PublicIP != "" {
-			pub = append(pub, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.Port)))
+		if dn := a.ddnsForLocked(n); dn != "" {
+			pub = append(pub, net.JoinHostPort(dn, strconv.Itoa(n.outsidePort())))
+		} else if n.PublicIP != "" { // the public IP only for a device without a name (0.6.2)
+			pub = append(pub, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.outsidePort())))
 		}
 		mac, bc := "", ""
 		if len(n.WakeMACs) > 0 {
@@ -1347,11 +1346,13 @@ func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
 	for _, x := range n.Nets {
 		cands = append(cands, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 	}
-	if n.DDNS != "" {
-		cands = append(cands, net.JoinHostPort(n.DDNS, strconv.Itoa(n.Port)))
-	}
-	if n.PublicIP != "" {
-		cands = append(cands, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.Port)))
+	a.mu.Lock()
+	dn := a.ddnsForLocked(n)
+	a.mu.Unlock()
+	if dn != "" {
+		cands = append(cands, net.JoinHostPort(dn, strconv.Itoa(n.outsidePort())))
+	} else if n.PublicIP != "" { // the public IP only for a device without a name (0.6.2)
+		cands = append(cands, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.outsidePort())))
 	}
 	short := &http.Client{Timeout: 3 * time.Second, Transport: cl.Transport}
 	for _, c := range cands {

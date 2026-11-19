@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -115,6 +116,7 @@ func (m *Metrics) saveHistory() {
 
 func (m *Metrics) run() {
 	go m.sensorHelper()
+	go m.pawnWatch()
 	go m.slowLoop()
 	lastSave := time.Now()
 	for {
@@ -318,6 +320,7 @@ func (m *Metrics) sensorHelper() {
 		}
 		cmd := exec.Command(p, "--interval", "2")
 		hideWindow(cmd)
+		sensorCmd.Store(cmd)
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
 			time.Sleep(60 * time.Second)
@@ -340,8 +343,49 @@ func (m *Metrics) sensorHelper() {
 			}
 		}
 		cmd.Wait()
+		if pawnRestart.Swap(false) {
+			logf("sensor helper restarted: PawnIO was installed")
+			time.Sleep(2 * time.Second)
+			continue
+		}
 		logf("sensor helper stopped; restarting in 30 s")
 		time.Sleep(30 * time.Second)
+	}
+}
+
+var (
+	sensorCmd   atomic.Value // *exec.Cmd of the running sensor helper
+	pawnRestart atomic.Bool
+)
+
+// pawnWatch notices PawnIO being installed (or removed) on Windows: the sensor helper
+// opens the driver only when it starts, so it is restarted, and the device record is
+// published at once so every app sees the new state (0.6.2; before, the status stayed
+// "missing" until the service restarted).
+func (m *Metrics) pawnWatch() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	last := pawnIOState()
+	for {
+		time.Sleep(10 * time.Second)
+		cur := pawnIOState()
+		if cur == last {
+			continue
+		}
+		logf("PawnIO: %s -> %s", last, cur)
+		last = cur
+		if c, _ := sensorCmd.Load().(*exec.Cmd); c != nil && c.Process != nil {
+			pawnRestart.Store(true)
+			c.Process.Kill()
+		}
+		m.a.mu.Lock()
+		m.a.publishSelfLocked()
+		m.a.mu.Unlock()
+		select {
+		case m.a.syncNow <- struct{}{}:
+		default:
+		}
 	}
 }
 

@@ -611,6 +611,61 @@ func upnpMap(port int, proto, desc string) error {
 	return err
 }
 
+// upnpMapFree maps an outside port to this device's port. The outside port is the
+// same number when the router has it free; when another device of the site already
+// holds it (several PCs behind one router all listen on 47110), the next free one of
+// the ten after it is used (0.6.2). Before, the second device's mapping simply failed,
+// and its dynamic DNS name led to the first device. prefer is the port used last time.
+func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
+	g, err := findIGD()
+	if err != nil {
+		return 0, err
+	}
+	cands := []int{}
+	if prefer > 0 {
+		cands = append(cands, prefer)
+	}
+	for i := 0; i < 11; i++ {
+		if p := internal + i; p < 65536 && p != prefer {
+			cands = append(cands, p)
+		}
+	}
+	var last error
+	taken := []string{}
+	for _, ext := range cands {
+		if m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}}); err == nil && m["NewInternalClient"] != "" {
+			if m["NewInternalClient"] != g.local || m["NewInternalPort"] != strconv.Itoa(internal) {
+				taken = append(taken, fmt.Sprintf("%d (%s)", ext, m["NewInternalClient"]))
+				continue
+			}
+		}
+		add := func(lease string) error {
+			_, err := g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
+				{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
+			return err
+		}
+		err := add("3600")
+		if err != nil {
+			err = add("0") // some routers only accept permanent leases
+		}
+		if err == nil {
+			return ext, nil
+		}
+		last = err
+		if !strings.Contains(err.Error(), "718") && !strings.Contains(strings.ToLower(err.Error()), "conflict") {
+			break // not a port clash: another port will not help
+		}
+		taken = append(taken, strconv.Itoa(ext))
+	}
+	if last == nil {
+		last = errors.New("the router has no free port")
+	}
+	if len(taken) > 0 {
+		return 0, fmt.Errorf("%v (outside ports already used by other devices: %s)", last, strings.Join(taken, ", "))
+	}
+	return 0, last
+}
+
 func upnpUnmap(port int, proto string) error {
 	g, err := findIGD()
 	if err != nil {
@@ -719,18 +774,36 @@ func (a *App) netOnce(reset bool) {
 		netState.Lock()
 		oldPort, had := netState.port, netState.mapped
 		netState.Unlock()
-		if had && oldPort != port {
+		a.mu.Lock()
+		prefer := a.node.PublicPort
+		a.mu.Unlock()
+		if prefer == 0 && had {
+			prefer = oldPort
+		}
+		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer)
+		if had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
 		}
-		err := upnpMap(port, "TCP", "Action Tunnel")
 		netState.Lock()
+		changed := netState.mapped != (err == nil) || netState.port != ext
 		netState.mapped = err == nil
-		netState.port = port
+		netState.port = ext
+		if err != nil {
+			netState.port = port
+		}
 		netState.mapErr = ""
 		if err != nil {
 			netState.mapErr = err.Error()
 		}
 		netState.Unlock()
+		if changed {
+			if err == nil && ext != port {
+				logf("UPnP: outside port %d was taken; mapped %d to this device's port %d", port, ext, port)
+			}
+			a.mu.Lock()
+			a.publishSelfLocked()
+			a.mu.Unlock()
+		}
 	} else {
 		a.unmapIfMapped()
 	}

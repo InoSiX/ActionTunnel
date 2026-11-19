@@ -344,7 +344,9 @@ func (t *fwdTun) target(ip tcpip.Address, port uint16) string {
 
 func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	if vpnBlocked(id.RemoteAddress.String(), false, id.LocalPort) {
+	client := id.RemoteAddress.String()
+	if vpnBlocked(client, false, id.LocalPort) {
+		vpnNote(client, "tcp", net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), "blocked")
 		r.Complete(true) // TCP is turned off for this device
 		return
 	}
@@ -352,9 +354,11 @@ func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 	go func() {
 		out, err := net.DialTimeout("tcp", dst, 10*time.Second)
 		if err != nil {
+			vpnNote(client, "tcp", dst, err.Error())
 			r.Complete(true) // reset: the client sees "connection refused" at once
 			return
 		}
+		vpnNote(client, "tcp", dst, "ok")
 		var wq waiter.Queue
 		ep, e := r.CreateEndpoint(&wq)
 		if e != nil {
@@ -370,16 +374,23 @@ func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 
 func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 	id := r.ID()
-	if vpnBlocked(id.RemoteAddress.String(), true, id.LocalPort) {
+	client := id.RemoteAddress.String()
+	if vpnBlocked(client, true, id.LocalPort) {
+		vpnNote(client, "udp", net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), "blocked")
 		return // UDP is turned off for this device (name lookups still pass)
 	}
-	dst := t.target(id.LocalAddress, id.LocalPort)
 	var wq waiter.Queue
 	ep, e := r.CreateEndpoint(&wq)
 	if e != nil {
 		return
 	}
 	in := gonet.NewUDPConn(&wq, ep)
+	if id.LocalAddress.String() == vpnServer && id.LocalPort == 53 {
+		go serveVPNDNS(in, client) // the holder answers name lookups itself (0.6.2)
+		return
+	}
+	dst := t.target(id.LocalAddress, id.LocalPort)
+	vpnNote(client, "udp", dst, "ok")
 	go func() {
 		defer in.Close()
 		out, err := net.Dial("udp", dst)
@@ -521,7 +532,7 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 	if n.DDNS != "" {
 		eps = append(eps, net.JoinHostPort(n.DDNS, strconv.Itoa(vpnPort)))
 	}
-	if n.PublicIP != "" {
+	if n.PublicIP != "" && n.DDNS == "" { // away from home the name is used, not the address (0.6.2)
 		eps = append(eps, net.JoinHostPort(n.PublicIP, strconv.Itoa(vpnPort)))
 	}
 	lan := []string{}
@@ -554,12 +565,12 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 	conf := ""
 	if priv != "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[Interface]\n# %s on %s (Action Tunnel)\nPrivateKey = %s\nAddress = %s/32\nMTU = %d\n\n", p.Name, a.node.SiteName, priv, p.IP, vpnMTU)
+		fmt.Fprintf(&b, "[Interface]\n# %s on %s (Action Tunnel)\nPrivateKey = %s\nAddress = %s/32\nDNS = %s\nMTU = %d\n\n", p.Name, a.node.SiteName, priv, p.IP, vpnServer, vpnMTU)
 		fmt.Fprintf(&b, "[Peer]\n# %s, the relay holder\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = %s\nPersistentKeepalive = 25\n", n.Name, n.VPNPub, strings.Join(allowed, ", "), ep)
 		conf = b.String()
 	}
 	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan,
-		"allowed": allowed, "lanNets": nets, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort}, nil
+		"allowed": allowed, "lanNets": nets, "dns": vpnServer, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort}, nil
 }
 
 // hVPN: status for this account, and its registered devices.

@@ -68,6 +68,9 @@ type UserRec struct {
 	Requested string              `json:"requested,omitempty"`
 	Note      string              `json:"note,omitempty"`
 	NoVPN     bool                `json:"noVpn,omitempty"` // VPN access revoked (all accounts have it by default)
+	// notifications this account dismissed (0.6.2): everything up to NotesBefore, and single ones
+	NotesBefore int64    `json:"notesBefore,omitempty"`
+	NotesHidden []string `json:"notesHidden,omitempty"`
 }
 
 type NodeRec struct {
@@ -98,6 +101,32 @@ type NodeRec struct {
 	VPNPub   string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
 	NoWake   bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
 	AppVer   string          `json:"appVer,omitempty"`
+	PubPort  int             `json:"pubPort,omitempty"`  // outside port on the router, when not Port (0.6.2)
+	UPnP     string          `json:"upnp,omitempty"`     // "", "ok" or the router's error, for diagnostics (0.6.2)
+	Updating string          `json:"updating,omitempty"` // the version being installed right now (0.6.2)
+}
+
+// siteNameForLocked: the dynamic DNS name to reach a device from outside. A device
+// without its own name, behind the same router (same public IP) as one that has a
+// name, is reached by that name on its own outside port (0.6.2). Caller holds a.mu.
+func (a *App) ddnsForLocked(n *NodeRec) string {
+	if n.DDNS != "" || n.PublicIP == "" {
+		return n.DDNS
+	}
+	for _, r := range a.recList("node") {
+		if o := decode[NodeRec](r); o != nil && o.DDNS != "" && o.PublicIP == n.PublicIP {
+			return o.DDNS
+		}
+	}
+	return ""
+}
+
+// outsidePort: the port to use with the device's public address or dynamic DNS name.
+func (n *NodeRec) outsidePort() int {
+	if n.PubPort > 0 && n.PubPort < 65536 {
+		return n.PubPort
+	}
+	return n.Port
 }
 
 type WakeDevRec struct {

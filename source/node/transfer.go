@@ -304,7 +304,9 @@ func (q *JobQueue) exec(j *Job) {
 			return
 		}
 		q.set(j, func() { j.Current = "Waking " + name; j.logf("waking %s", name) })
-		a.wakeNode(id)
+		if _, err := a.wakeNode(id); err == nil {
+			a.trackWake(id, "a transfer ("+j.Name+")")
+		}
 		if !a.waitOnline(id, 3*time.Minute) {
 			finish("failed", name+" did not wake up within 3 minutes")
 			return
@@ -938,23 +940,51 @@ func (a *App) hPeerJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"jobs": a.jobView(nil)})
 }
 
-func (a *App) hJobs(w http.ResponseWriter, r *http.Request, c *Ctx) {
+// allJobs: this device's transfers and every online peer's, asked at the same time
+// (0.6.2: one after the other, a slow device made the Transfers list miss the
+// phone's timeout and stay empty while the activity indicator showed a transfer).
+func (a *App) allJobs(c *Ctx, timeout time.Duration) []*Job {
 	all := a.jobView(c)
-	if r.URL.Query().Get("local") != "1" {
-		for _, id := range a.onlinePeers() {
-			resp, err := a.peerDo(id, "GET", "/api/peer/jobs", nil, "", 8*time.Second)
+	peers := a.onlinePeers()
+	res := make([][]*Job, len(peers))
+	var wg sync.WaitGroup
+	for i, id := range peers {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			resp, err := a.peerDo(id, "GET", "/api/peer/jobs", nil, "", timeout)
 			if err != nil {
-				continue
+				return
 			}
 			var out struct{ Jobs []*Job }
 			json.NewDecoder(resp.Body).Decode(&out)
 			resp.Body.Close()
-			for _, j := range out.Jobs {
-				if j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*") {
-					all = append(all, j)
-				}
+			res[i] = out.Jobs
+		}(i, id)
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, j := range all {
+		seen[j.ID] = true
+	}
+	for _, l := range res {
+		for _, j := range l {
+			if seen[j.ID] {
+				continue
+			}
+			if j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*") {
+				seen[j.ID] = true
+				all = append(all, j)
 			}
 		}
+	}
+	return all
+}
+
+func (a *App) hJobs(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	all := a.jobView(c)
+	if r.URL.Query().Get("local") != "1" {
+		all = a.allJobs(c, 5*time.Second)
 	}
 	sort.Slice(all, func(i, k int) bool {
 		ai, ak := all[i].Finished == 0, all[k].Finished == 0

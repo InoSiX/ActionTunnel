@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -80,6 +81,17 @@ func TestVPNForwarding(t *testing.T) {
 	if err != nil || string(ub[:n]) != "echo ping" {
 		t.Fatalf("udp: %q %v", ub[:n], err)
 	}
+	// name lookups sent to the holder's tunnel address are answered by the holder (0.6.2)
+	rs := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return cn.DialContext(ctx, "udp", vpnServer+":53")
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ips, err := rs.LookupHost(ctx, "localhost")
+	cancel()
+	if err != nil || len(ips) == 0 {
+		t.Fatalf("dns through the tunnel: %v %v", ips, err)
+	}
+	t.Logf("dns: localhost = %v", ips)
 	// a closed port is refused at once, not after a timeout
 	t0 := time.Now()
 	if _, err := cn.Dial("tcp", host+":1"); err == nil || time.Since(t0) > 5*time.Second {

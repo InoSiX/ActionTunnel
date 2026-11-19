@@ -395,6 +395,12 @@ func (a *App) hWake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	senders, err := a.wakeNode(in.ID)
 	a.auditLog(c, "power.wake", t.Name, err == nil)
+	if err == nil {
+		a.mu.Lock()
+		me := a.node.Name
+		a.mu.Unlock()
+		a.trackWake(in.ID, c.Name+" through "+me)
+	}
 	if err != nil {
 		fail(w, 500, err.Error())
 		return

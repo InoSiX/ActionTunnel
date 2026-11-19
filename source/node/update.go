@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -193,6 +194,9 @@ func (m *manifest) updateFiles() []string {
 func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	m, src, err := a.fetchManifest()
 	out := map[string]any{"current": version, "platform": platformKey(), "source": src.base}
+	if v, t := updatingNow(); v != "" {
+		out["installing"], out["installingSince"] = v, t
+	}
 	if src.owner != "" {
 		out["github"] = src.owner + "/" + src.repo
 	}
@@ -293,7 +297,54 @@ func (a *App) hUpdateApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // applyUpdate downloads every file for this platform, checks each against the
 // signed manifest, and only then swaps them in. The old files stay as .old.
-func (a *App) applyUpdate() (*manifest, error) {
+// updating: the update this device is installing right now (0.6.2). Apps show it and
+// refuse a second "Update now" while it runs.
+var updating struct {
+	sync.Mutex
+	ver   string
+	since time.Time
+}
+
+func updatingNow() (string, int64) {
+	updating.Lock()
+	defer updating.Unlock()
+	if updating.ver != "" && time.Since(updating.since) > 15*time.Minute {
+		updating.ver = "" // the service would have restarted long ago
+	}
+	if updating.ver == "" {
+		return "", 0
+	}
+	return updating.ver, updating.since.Unix()
+}
+
+func (a *App) applyUpdate() (m *manifest, err error) {
+	updating.Lock()
+	if updating.ver != "" && time.Since(updating.since) < 15*time.Minute {
+		v := updating.ver
+		updating.Unlock()
+		return nil, errors.New("already installing " + v + "; wait for it to finish")
+	}
+	updating.ver, updating.since = "a new version", time.Now()
+	updating.Unlock()
+	defer func() {
+		updating.Lock()
+		if err != nil {
+			updating.ver = ""
+		} else if m != nil {
+			updating.ver = m.Version // stays set until the service restarts
+		}
+		updating.Unlock()
+		a.mu.Lock()
+		a.publishSelfLocked()
+		a.mu.Unlock()
+	}()
+	a.mu.Lock()
+	a.publishSelfLocked()
+	a.mu.Unlock()
+	return a.applyUpdate1()
+}
+
+func (a *App) applyUpdate1() (*manifest, error) {
 	m, src, err := a.fetchManifest()
 	if err != nil {
 		return nil, err

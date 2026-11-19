@@ -111,6 +111,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material3.OutlinedTextField
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -128,6 +130,16 @@ class Pane {
     var cached by mutableStateOf(0L)
     var err by mutableStateOf("")
     var loading by mutableStateOf(false)
+    /** filter on file names (0.6.2); folders always stay, so you can still go into them */
+    var filter by mutableStateOf("")
+    var filtering by mutableStateOf(false)
+    fun shown(): List<IndexedValue<JSONObject>> {
+        val f = filter.trim()
+        if (f.isEmpty()) return entries.withIndex().toList()
+        val rx = if (f.any { it == '*' || it == '?' })
+            Regex(f.split('*').joinToString(".*") { it.split('?').joinToString(".") { q -> Regex.escape(q) } }, RegexOption.IGNORE_CASE) else null
+        return entries.withIndex().filter { (_, e) -> e.b("dir") || (rx?.matches(e.s("name")) ?: e.s("name").contains(f, ignoreCase = true)) }
+    }
 }
 
 object FilesState {
@@ -385,15 +397,22 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                     SmallIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Up") { onUp(); paneUp(p) }
                     Text(subPath(p.loc), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis, fontSize = 12.sp, color = muted())
                     tools()
+                    SmallIcon(Icons.Outlined.FilterList, "Filter files", if (p.filter.isNotBlank()) MaterialTheme.colorScheme.primary else Color.Unspecified) { p.filtering = !p.filtering; if (!p.filtering) p.filter = "" }
                     SmallIcon(Icons.Outlined.Refresh, "Refresh") { loadPane(p) }
                 }
+                if (p.filtering) OutlinedTextField(p.filter, { p.filter = it }, Modifier.fillMaxWidth().padding(horizontal = 4.dp), singleLine = true,
+                    placeholder = { Text("Filter files, e.g. .mkv or *2024*.jpg", fontSize = 13.sp) }, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    trailingIcon = { if (p.filter.isNotEmpty()) SmallIcon(Icons.Outlined.Close, "Clear the filter") { p.filter = "" } })
                 if (p.cached > 0) Text("Asleep · saved index from ${ago(p.cached)}", fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(start = 6.dp))
                 if (p.err.isNotEmpty()) Text(p.err, fontSize = 12.sp, color = crit(), modifier = Modifier.padding(6.dp))
                 LazyColumn(Modifier.weight(1f)) {
                     // names are not unique everywhere (Google Drive allows two files of the same name in
                     // one folder), so the position is part of the key
-                    itemsIndexed(p.entries, key = { i, e -> "$i/" + e.s("name") }) { _, e -> EntryRow(p, e, source, onUp) }
+                    val shown = p.shown()
+                    items(shown, key = { (i, e) -> "$i/" + e.s("name") }) { (_, e) -> EntryRow(p, e, source, onUp) }
                     if (p.entries.isEmpty() && p.err.isEmpty() && !p.loading) item { Text("Empty", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                    else if (shown.none { !it.value.b("dir") } && p.entries.any { !it.b("dir") } && p.filter.isNotBlank()) item {
+                        Text("No files match \"${p.filter.trim()}\" here (${p.entries.count { !it.b("dir") }} hidden)", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 }
             }
         }
@@ -655,11 +674,13 @@ fun TransfersScreen() {
     var jobs by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var choose by remember { mutableStateOf<JSONObject?>(null) }
     Every(3000) { jobs = AppState.api("GET", "/api/jobs").a("jobs").objs() }
-    val list = jobs.filter { if (tab == "done") it.l("finished") > 0 else it.l("finished") == 0L }
+    // a copy that finished in the last five minutes stays under Active too, so a quick one is not missed (0.6.2)
+    val now = System.currentTimeMillis() / 1000
+    val list = jobs.filter { if (tab == "done") it.l("finished") > 0 else it.l("finished") == 0L || now - it.l("finished") < 300 }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             val att = jobs.count { it.s("status") == "attention" }
-            Tabs(listOf("active" to "Active · ${jobs.count { it.l("finished") == 0L }}${if (att > 0) " · $att !" else ""}", "done" to "Done", "phone" to "Phone"), tab) { tab = it }
+            Tabs(listOf("active" to "Active · ${jobs.count { it.l("finished") == 0L }}${if (att > 0) " · $att !" else ""}", "done" to "Done · ${jobs.count { it.l("finished") > 0 }}", "phone" to "Phone"), tab) { tab = it }
         }
         if (tab == "phone") {
             items(Downloads.list.reversed(), key = { it.id }) { d ->

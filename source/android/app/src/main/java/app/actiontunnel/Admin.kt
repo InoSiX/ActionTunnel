@@ -46,6 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
 import org.json.JSONObject
 
 // ---------- Connectors (drawn generically from what the connector declares) ----------
@@ -56,7 +59,12 @@ fun ConnectorsScreen() {
     var cur by remember { mutableStateOf("") }
     var view by remember { mutableStateOf(JSONObject()) }
     var action by remember { mutableStateOf<Pair<JSONObject, String?>?>(null) }
-    Every(30000) { list = AppState.api("GET", "/api/connectors").a("connectors").objs(); if (cur.isEmpty()) cur = list.firstOrNull()?.s("id") ?: "" }
+    var delConn by remember { mutableStateOf<JSONObject?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    Every(30000, reload) { list = AppState.api("GET", "/api/connectors").a("connectors").objs(); if (cur.isEmpty() || list.none { it.s("id") == cur }) cur = list.firstOrNull()?.s("id") ?: "" }
+    delConn?.let { d -> ConfirmDialog("Remove ${d.s("name")}?", "The connector and its rules are removed from the site. Nothing changes on the service itself.", "Remove", danger = true, onDismiss = { delConn = null }) {
+        AppState.api("DELETE", "/api/connectors?id=" + enc(d.s("id"))); AppState.toast("${d.s("name")} removed"); delConn = null; cur = ""; reload++
+    } }
     val c = list.find { it.s("id") == cur }
     Every(3000, cur) { if (c != null) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
     // qBittorrent gets a screen of its own, like its Web UI
@@ -78,8 +86,14 @@ fun ConnectorsScreen() {
                 }
                 if (view.s("error").isNotEmpty()) Text(view.s("error"), color = crit(), fontSize = 13.sp)
                 view.a("tiles").objs().chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { Tile(it.s("label"), it.s("value"), Modifier.weight(1f)) } } }
-                if (AppState.can("connectors.control", c.s("host"))) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (AppState.can("connectors.control", c.s("host")) && view.s("status") == "connected") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     view.a("actions").objs().forEach { a -> OutlinedButton({ action = a to null }) { Text(a.s("label")) } }
+                }
+                // a connector that cannot connect (wrong address or password) can always be removed (0.6.2)
+                if (AppState.can("connectors.config")) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (view.s("status") != "connected") Text("Fix its address or password in the web interface (Connectors), or remove it.", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    else Spacer(Modifier.weight(1f))
+                    TextButton({ delConn = c }) { Icon(Icons.Outlined.Delete, null, Modifier.size(16.dp), tint = crit()); Gap(); Text("Remove", color = crit()) }
                 }
             }
         }
@@ -284,7 +298,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.1"
+const val BuildConfigVersion = "0.6.2"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {

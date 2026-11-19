@@ -66,6 +66,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.VerticalAlignTop
+import androidx.compose.foundation.clickable
 import org.json.JSONObject
 
 // The qBittorrent connector, laid out like qBittorrent's own Web UI: speeds and free
@@ -282,27 +288,28 @@ private fun TorrentDialog(t: JSONObject, cats: List<String>, can: Boolean, onDis
             KV("Saved in", r.s("savePath"))
             if (r.l("dlLimit") > 0 || r.l("ulLimit") > 0) KV("Limits", "↓ ${if (r.l("dlLimit") > 0) bytes(r.l("dlLimit")) + "/s" else "none"}  ↑ ${if (r.l("ulLimit") > 0) bytes(r.l("ulLimit")) + "/s" else "none"}")
             if (can) {
+                // actions as a compact grid of icons with small labels (0.6.2): no sideways scrolling
                 Spacer(Modifier.size(4.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton({ act(if (st == "Paused") "resume" else "pause", JSONObject()) }) { Text(if (st == "Paused") "Resume" else "Pause") }
-                    OutlinedButton({ act("forceStart", JSONObject()) }) { Text("Force start") }
-                    OutlinedButton({ act("recheck", JSONObject()) }) { Text("Recheck") }
-                    OutlinedButton({ act("reannounce", JSONObject()) }) { Text("Reannounce") }
+                Row(Modifier.fillMaxWidth()) {
+                    QAct(if (st == "Paused") Icons.Outlined.PlayArrow else Icons.Outlined.Pause, if (st == "Paused") "Resume" else "Pause") { act(if (st == "Paused") "resume" else "pause", JSONObject()) }
+                    QAct(Icons.Outlined.KeyboardDoubleArrowRight, "Force start") { act("forceStart", JSONObject()) }
+                    QAct(Icons.Outlined.Sync, "Recheck") { act("recheck", JSONObject()) }
+                    QAct(Icons.Outlined.Campaign, "Reannounce") { act("reannounce", JSONObject()) }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box {
-                        OutlinedButton({ catOpen = true }) { Text("Category") }
+                Row(Modifier.fillMaxWidth()) {
+                    Box(Modifier.weight(1f)) {
+                        QActBox(Icons.Outlined.Category, "Category") { catOpen = true }
                         DropdownMenu(catOpen, { catOpen = false }) {
                             (listOf("") + cats).forEach { k -> DropdownMenuItem(text = { Text(k.ifEmpty { "None" }) }, onClick = { catOpen = false; act("category", jobj("category" to k)) }) }
                         }
                     }
-                    OutlinedButton({ limOpen = true }) { Text("Speed limit") }
-                    OutlinedButton({ act("topPrio", JSONObject()) }) { Text("Move to top") }
+                    QAct(Icons.Outlined.Speed, "Speed limit") { limOpen = true }
+                    QAct(Icons.Outlined.VerticalAlignTop, "Move to top") { act("topPrio", JSONObject()) }
+                    QAct(Icons.Outlined.Delete, "Remove", crit()) { onRemove() }
                 }
             }
         }
-    }, confirmButton = { TextButton(onDismiss) { Text("Close") } },
-        dismissButton = { if (can) TextButton(onRemove) { Text("Remove…", color = crit()) } })
+    }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
     if (limOpen) FormDialog("Speed limit", listOf(Field("down", "Download (KB/s, 0 = none)", "number", (r.l("dlLimit").coerceAtLeast(0) / 1024).toString()),
         Field("up", "Upload (KB/s, 0 = none)", "number", (r.l("ulLimit").coerceAtLeast(0) / 1024).toString())), "Save", onDismiss = { limOpen = false }) { v ->
         act("limit", jobj("down" to v["down"], "up" to v["up"]))
@@ -365,3 +372,19 @@ private fun LimitsDialog(raw: JSONObject, onDismiss: () -> Unit, save: (JSONObje
     FormDialog("Global speed limits", listOf(Field("down", "Download (KB/s, 0 = none)", "number", (raw.l("dlLimit") / 1024).toString()),
         Field("up", "Upload (KB/s, 0 = none)", "number", (raw.l("ulLimit") / 1024).toString())), "Save",
         "These apply to all torrents. The turtle button switches to qBittorrent's alternative limits.", onDismiss = onDismiss) { v -> save(jobj("down" to v["down"], "up" to v["up"])) }
+
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.QAct(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) =
+    Box(Modifier.weight(1f)) { QActBox(icon, label, tint, onClick) }
+
+@Composable
+private fun QActBox(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(22.dp), tint = tint)
+        Text(label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (tint == crit()) tint else MaterialTheme.colorScheme.onSurface)
+    }
+}

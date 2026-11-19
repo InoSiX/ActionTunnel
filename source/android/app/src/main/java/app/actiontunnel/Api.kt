@@ -51,6 +51,12 @@ fun pinnedClient(pins: () -> Set<String>, timeoutSec: Long = 20, tofu: ((String)
         .build()
 }
 
+/** "1.2.3.4:47110" or "[::1]:47110": an address, not a name. */
+fun isIpLiteral(hostPort: String): Boolean {
+    val h = hostPort.substringBeforeLast(':').trim('[', ']')
+    return h.isNotEmpty() && (h.all { it.isDigit() || it == '.' } || h.contains(':'))
+}
+
 fun isPrivate(host: String): Boolean = try {
     val a = InetAddress.getByName(host.substringBeforeLast(":").trim('[', ']'))
     a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || (a.address.size == 4 && (a.address[0].toInt() and 0xff) == 100 && (a.address[1].toInt() and 0xc0) == 64)
@@ -92,15 +98,20 @@ class SiteConn(val site: SiteEntry) {
         // At home (Wi-Fi or Ethernet) the devices' LAN addresses come first. On mobile data
         // they cannot answer, so they are skipped (unless the VPN is on, which reaches the
         // home network), and the dynamic DNS name is used, then the public address.
+        // The app keeps out of its own VPN (0.6.2), so the VPN no longer makes LAN addresses reachable to it.
         val local = AppState.onWifi()
-        val lanOk = local || Vpn.state == "on"
+        val lanOk = local
         val byRelay = site.nodes.sortedBy { if (it.relay) 0 else 1 }
         val lan = byRelay.flatMap { n -> n.addrs.map { it to n.id } }.filter { lanOk }
-        val pub = byRelay.flatMap { n -> n.pub.map { it to n.id } }
+        // Away from home a device is reached by its dynamic DNS name; its public IP is used only
+        // when it has no name (the address changes, and the name is what the router keeps current).
+        fun named(n: NodeEntry) = n.pub.filter { !isIpLiteral(it) }.ifEmpty { n.pub }
+        val pub = byRelay.flatMap { n -> named(n).map { it to n.id } }
         val cands = mutableListOf<Pair<String, String>>() // address, expected node
         if (preferRelay) site.nodes.filter { it.relay || it.kind == "agent" }.forEach { n ->
-            (if (lanOk) n.addrs else emptyList()).forEach { cands += it to n.id }; n.pub.forEach { cands += it to n.id } }
-        val last = site.lastAddr.takeIf { it.isNotEmpty() && (isPrivate(it) == local || (lanOk && isPrivate(it))) }
+            (if (lanOk) n.addrs else emptyList()).forEach { cands += it to n.id }; named(n).forEach { cands += it to n.id } }
+        val last = site.lastAddr.takeIf { it.isNotEmpty() && (isPrivate(it) == local || (lanOk && isPrivate(it))) &&
+            (isPrivate(it) || pub.any { p -> p.first == it }) } // a public IP saved earlier is not used once the device has a name
         if (local) { if (last != null && isPrivate(last)) cands += last to site.lastNode; cands += lan; cands += pub }
         else { if (last != null) cands += last to site.lastNode; cands += pub; cands += lan }
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
@@ -171,7 +182,12 @@ class SiteConn(val site: SiteEntry) {
                 .execute().use { r ->
                     val txt = r.body?.string() ?: ""
                     val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
-                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o)
+                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", when (r.code) {
+                        // the device does not know this request: an older version (0.6.2 explains it instead of "Request failed (405)")
+                        404, 405 -> (node?.let { n -> site.nodes.find { it.id == n }?.name } ?: "The device") +
+                            " runs an older version of Action Tunnel that can't do this yet. Update it (tap its name on Home › Action Tunnel › Update…) and try again."
+                        else -> "Request failed (${r.code})"
+                    }), o)
                     o
                 }
         }
