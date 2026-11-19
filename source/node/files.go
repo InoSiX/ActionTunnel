@@ -569,6 +569,12 @@ func (a *App) buildIndex() *FolderIndex {
 				return filepath.SkipDir
 			}
 			rel, _ := filepath.Rel(base, p)
+			if excludedPath(f.Exclude, filepath.ToSlash(rel)) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			fi, err := d.Info()
 			if err != nil {
 				return nil
@@ -745,6 +751,83 @@ func (a *App) hFolderAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.mu.Unlock()
 	}()
 	okJSON(w)
+}
+
+// hFolderEdit changes a published folder's settings: its path on this device, whether
+// subfolders are included, and which subfolders do not inherit the publishing. The name
+// stays: user access in Admin › Users refers to it.
+func (a *App) hFolderEdit(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Name, Path string
+		Subfolders *bool    // nil = unchanged
+		Exclude    []string // nil = unchanged
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Path = strings.TrimSpace(in.Path)
+	if in.Path != "" {
+		fi, err := os.Stat(in.Path)
+		if err != nil || !fi.IsDir() || !filepath.IsAbs(in.Path) {
+			fail(w, 400, "enter the full path of a folder that exists on this device")
+			return
+		}
+		in.Path = filepath.Clean(in.Path)
+	}
+	var excl []string
+	if in.Exclude != nil {
+		var err error
+		if excl, err = cleanExcludes(in.Exclude); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	}
+	a.mu.Lock()
+	i := -1
+	for j, f := range a.node.Folders {
+		if f.Name == in.Name {
+			i = j
+		}
+	}
+	if i < 0 {
+		a.mu.Unlock()
+		fail(w, 404, "that folder is not published on this device")
+		return
+	}
+	f := a.node.Folders[i]
+	if in.Path != "" && in.Path != f.Path {
+		f.Path = in.Path
+		if in.Exclude == nil {
+			excl, in.Exclude = nil, []string{} // exclusions belonged to the old folder
+		}
+	}
+	if in.Subfolders != nil {
+		f.NoSub = !*in.Subfolders
+	}
+	if in.Exclude != nil {
+		f.Exclude = excl
+	}
+	if len(f.Exclude) == 0 {
+		f.Exclude = nil
+	}
+	a.node.Folders[i] = f
+	a.saveNode()
+	a.publishSelfLocked()
+	a.mu.Unlock()
+	detail := f.Name + " = " + f.Path
+	if f.NoSub {
+		detail += ", top level only"
+	} else if len(f.Exclude) > 0 {
+		detail += ", excluding " + strings.Join(f.Exclude, ", ")
+	}
+	a.auditLog(c, "folder.edit", detail, true)
+	go func() {
+		ix := a.buildIndex()
+		a.mu.Lock()
+		a.indexes[ix.Node] = ix
+		a.mu.Unlock()
+	}()
+	writeJSON(w, 200, f)
 }
 
 func (a *App) hFolderDel(w http.ResponseWriter, r *http.Request, c *Ctx) {

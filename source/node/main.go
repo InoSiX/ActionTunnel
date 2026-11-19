@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,73 @@ type Folder struct {
 	Path string `json:"path"`
 	// NoSub publishes only the files directly in the folder; subfolders are included by default
 	NoSub bool `json:"noSub,omitempty"`
+	// Exclude lists subfolders (slash-separated, relative to Path) that do not inherit the
+	// folder's publishing: they and everything below them are hidden and refused.
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+// excludedPath reports whether rel (slash-separated, relative to the folder) is an excluded
+// subfolder or lies inside one. Names compare without case, so an exclusion cannot be
+// sidestepped on case-insensitive disks (Windows, most NAS shares).
+func excludedPath(exclude []string, rel string) bool {
+	lr := foldRel(rel)
+	if lr == "" {
+		return false
+	}
+	for _, e := range exclude {
+		le := foldRel(e)
+		if le != "" && (lr == le || strings.HasPrefix(lr, le+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldRel normalises a relative path for comparison: lower case, and trailing dots and
+// spaces dropped from each name (Windows opens "Private." and "Private " as "Private").
+func foldRel(p string) string {
+	parts := strings.Split(cleanRel(p), "/")
+	for i, s := range parts {
+		parts[i] = strings.ToLower(strings.TrimRight(s, ". "))
+	}
+	return strings.Join(parts, "/")
+}
+
+// cleanExcludes tidies a list of excluded subfolders: relative, slash-separated, no
+// duplicates, and none inside another excluded one.
+func cleanExcludes(in []string) ([]string, error) {
+	out := []string{}
+	for _, e := range in {
+		e = strings.TrimSpace(strings.ReplaceAll(e, "\\", "/"))
+		if e == "" {
+			continue
+		}
+		if strings.HasPrefix(e, "/") || strings.Contains(e, ":") {
+			return nil, errors.New("excluded subfolders are given relative to the folder, for example Private or Photos/2019")
+		}
+		for _, part := range strings.Split(e, "/") {
+			if part == ".." {
+				return nil, errors.New("excluded subfolders must be inside the folder")
+			}
+		}
+		if e = cleanRel(e); e != "" {
+			out = append(out, e)
+		}
+	}
+	if len(out) > 500 {
+		return nil, errors.New("too many excluded subfolders (500 at most)")
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return len(out[i]) < len(out[j]) || (len(out[i]) == len(out[j]) && out[i] < out[j])
+	})
+	kept := []string{}
+	for _, e := range out {
+		if !excludedPath(kept, e) {
+			kept = append(kept, e)
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool { return strings.ToLower(kept[i]) < strings.ToLower(kept[j]) })
+	return kept, nil
 }
 
 type NodeConf struct {
@@ -593,6 +661,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/browse", node("devices.config", a.hBrowse))
 	m.HandleFunc("POST /api/folders", node("devices.config", a.hFolderAdd))
 	m.HandleFunc("DELETE /api/folders", node("devices.config", a.hFolderDel))
+	m.HandleFunc("PUT /api/folders", node("devices.config", a.hFolderEdit))
 	m.HandleFunc("GET /api/fs/shares", node("files.read", a.hShares))
 	m.HandleFunc("POST /api/tools/ping", node("net.diag", a.hPing))
 	m.HandleFunc("POST /api/tools/trace", node("net.diag", a.hTrace))

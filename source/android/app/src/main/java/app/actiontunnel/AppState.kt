@@ -108,8 +108,13 @@ object AppState {
         foreground = true
         if (backgroundAt == 0L) return
         resumedAt = System.currentTimeMillis()
-        conn?.onResume(away)
-        if (screen == Screen.Main) scope.launch { kotlinx.coroutines.delay(400); refresh() }
+        val c = conn
+        scope.launch {
+            // Closing pooled TLS sockets writes close_notify to the network, which Android
+            // forbids on the main thread (NetworkOnMainThreadException), so it runs on IO.
+            if (c != null) kotlinx.coroutines.withContext(Dispatchers.IO) { c.onResume(away) }
+            if (screen == Screen.Main) { kotlinx.coroutines.delay(400); refresh() }
+        }
     }
 
     fun selectSite(s: SiteEntry) {

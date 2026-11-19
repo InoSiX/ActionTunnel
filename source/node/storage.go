@@ -112,11 +112,16 @@ type localStore struct {
 	base   string
 	strict bool // published folders: never follow links outside
 	noSub  bool // published without subfolders: only the files directly inside
+	// subfolders that do not inherit the publishing (relative, slash-separated)
+	exclude []string
 }
 
 func (s *localStore) abs(p string) (string, error) {
 	if s.noSub && strings.Contains(cleanRel(p), "/") {
 		return "", errors.New("subfolders of this folder are not published")
+	}
+	if excludedPath(s.exclude, p) {
+		return "", errors.New("this subfolder is not published")
 	}
 	full := filepath.Join(s.base, filepath.FromSlash(cleanRel(p)))
 	if !s.strict {
@@ -205,6 +210,9 @@ func (s *localStore) List(p string) ([]Entry, error) {
 			}
 		}
 		if s.noSub && fi.IsDir() {
+			continue
+		}
+		if len(s.exclude) > 0 && excludedPath(s.exclude, path.Join(cleanRel(p), e.Name())) {
 			continue
 		}
 		if fi.IsDir() && (e.Name() == "@eaDir" || e.Name() == "#recycle" || e.Name() == "#snapshot") {
@@ -425,7 +433,7 @@ func (a *App) openStore(l Loc, auth func(target, method, p string) string) (Stor
 			for _, f := range a.node.Folders {
 				if f.Name == l.Folder {
 					a.mu.Unlock()
-					return &localStore{base: f.Path, strict: true, noSub: f.NoSub}, nil
+					return &localStore{base: f.Path, strict: true, noSub: f.NoSub, exclude: f.Exclude}, nil
 				}
 			}
 			a.mu.Unlock()

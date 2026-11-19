@@ -63,9 +63,38 @@ ACT.reachReset=async(a,b)=>{b.disabled=true;b.innerHTML='<span class="spin"></sp
 
 async function setFolders(el){const c=await nodeCfg(),fs=c.node.folders||[];
  el.innerHTML=`<section class="card"><h3>Published folders on ${esc(c.node.name)}</h3><p class="small muted">Only these folders can be browsed or written through Action Tunnel, even though the service runs with system rights. Choose who sees each folder in Admin › Users.</p>
- ${fs.map(f=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><div><b>${esc(f.name)}</b><p class="small muted">${esc(f.path)}${f.noSub?" · top level only":""}</p></div><button class="btn sm ghost danger" data-act="unpublish" data-arg="${esc(f.name)}">Stop publishing</button></div>`).join("")||'<p class="small muted">Nothing published yet.</p>'}
+ ${fs.map(f=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><div><b>${esc(f.name)}</b><p class="small muted">${esc(f.path)}${f.noSub?" · top level only":(f.exclude||[]).length?` · ${f.exclude.length} subfolder${f.exclude.length>1?"s":""} excluded`:""}</p></div><div class="row nowrap"><button class="btn sm" data-act="folderEdit" data-arg="${esc(f.name)}">Edit</button><button class="btn sm ghost danger" data-act="unpublish" data-arg="${esc(f.name)}">Stop publishing</button></div></div>`).join("")||'<p class="small muted">Nothing published yet.</p>'}
  <form class="row end" id="ffold"><label class="f">Name<input name="name" maxlength="40" required></label><label class="f">Folder on this device<input name="path" required placeholder="${c.os==="windows"?"D:\\Media":"/volume1/media"}"></label><button type="button" class="btn" data-act="browse">Browse…</button><label class="chk" title="Subfolders can be opened and copied"><input type="checkbox" name="subfolders" checked><span>Include subfolders</span></label><button class="btn pri" data-act="publish">Publish</button></form></section>`}
 ACT.publish=async(a,b,e)=>{e.preventDefault();await nodeApi("/api/folders","POST",formValues($("#ffold")));toast("Published");refreshSite();route()};
+// Edit a published folder: its path, whether subfolders are included, and which subfolders
+// inherit the publishing (ticked) or are left out with everything inside them (unticked).
+ACT.folderEdit=async a=>{const c=await nodeCfg(),f=(c.node.folders||[]).find(x=>x.name===a);if(!f)return;
+ let base=f.path,cur=f.path,ex=[...(f.exclude||[])];
+ const rel=p=>p.length>base.length?p.slice(base.length).replace(/^[\\/]+/,"").replace(/\\/g,"/"):"";
+ const isEx=r=>{const l=r.toLowerCase();return ex.some(e=>{e=e.toLowerCase();return l===e||l.startsWith(e+"/")})};
+ const draw=d=>{const sub=d.querySelector("[name=subfolders]").checked;d.querySelector("#fsub").classList.toggle("hide",!sub);
+  d.querySelector("#fexl").innerHTML=ex.length?ex.map((e,i)=>`<span class="chip">${svg("folder",14)}${esc(e)}<button class="btn icon ghost sm" type="button" data-fxdel="${i}" aria-label="Publish ${esc(e)} again" title="Publish again">${svg("x",14)}</button></span>`).join(" "):'<span class="small muted">None: every subfolder inherits the folder\'s publishing.</span>'};
+ const load=async(p,d)=>{const L=d.querySelector("#fsl");L.innerHTML='<p class="small muted"><span class="spin"></span> Loading…</p>';let r;
+  try{r=await nodeApi("/api/browse?path="+encodeURIComponent(p))}catch(e){L.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+  cur=r.path;const rp=rel(cur);d.querySelector("#fsp").textContent=f.name+(rp?" / "+rp.split("/").join(" / "):"");
+  L.innerHTML=(rp?`<button class="btn sm ghost" style="align-self:flex-start" type="button" data-fsp="${esc(r.parent)}">↑ Up</button>`:"")+(r.dirs.map(x=>{const xr=rel(x.path),on=!isEx(xr);
+   return `<div class="row between nowrap" style="padding:2px 0"><label class="chk grow" title="${on?"Published with the folder":"Not published"}"><input type="checkbox" data-fsx="${esc(xr)}" ${on?"checked":""}><span>${esc(x.name)}</span></label>${on?`<button class="btn sm ghost" type="button" data-fsp="${esc(x.path)}" aria-label="Open ${esc(x.name)}">Open ›</button>`:'<span class="xs muted">Not published</span>'}</div>`}).join("")||'<p class="small muted">No subfolders here.</p>')};
+ const r=await dialog({title:"Edit "+f.name,wide:true,ok:"Save",body:`<p class="small muted">The name stays: access in Admin › Users refers to it.</p>
+  <div class="row end"><label class="f grow">Folder on ${esc(c.node.name)}<input name="path" required value="${esc(f.path)}"></label></div>
+  <label class="chk" title="Subfolders can be opened and copied"><input type="checkbox" name="subfolders" ${f.noSub?"":"checked"}><span>Include subfolders</span></label>
+  <div id="fsub"><h4 style="margin:14px 0 4px">Inherited subfolders</h4><p class="small muted">Ticked subfolders inherit this folder's publishing. Untick one to leave it, and everything inside it, out.</p>
+  <p class="small"><b>Excluded:</b> <span id="fexl"></span></p>
+  <p class="small mono" id="fsp"></p><div id="fsl" class="col" style="gap:0;max-height:40vh;overflow:auto"></div></div>`,
+  init:d=>{draw(d);load(base,d);
+   d.querySelector("[name=subfolders]").addEventListener("change",()=>draw(d));
+   d.querySelector("[name=path]").addEventListener("change",e=>{const v=e.target.value.trim();if(v&&v!==base){base=v;ex=[];draw(d);load(base,d)}});
+   d.addEventListener("click",e=>{const o=e.target.closest("[data-fsp]");if(o){e.preventDefault();load(o.dataset.fsp,d);return}
+    const x=e.target.closest("[data-fxdel]");if(x){e.preventDefault();ex.splice(+x.dataset.fxdel,1);draw(d);load(cur,d)}});
+   d.addEventListener("change",e=>{const x=e.target.closest("[data-fsx]");if(!x)return;const r=x.dataset.fsx,l=r.toLowerCase();
+    if(x.checked)ex=ex.filter(v=>v.toLowerCase()!==l);else{ex=ex.filter(v=>!v.toLowerCase().startsWith(l+"/"));ex.push(r);ex.sort((a,b)=>a.localeCompare(b))}
+    draw(d);load(cur,d)})},
+  onOk:async v=>nodeApi("/api/folders","PUT",{name:f.name,path:v.path.trim(),subfolders:v.subfolders,exclude:ex})});
+ if(r){toast("Saved");refreshSite();route()}};
 ACT.unpublish=async a=>{if(await confirmDo(`Stop publishing <b>${esc(a)}</b>? The files are not deleted.`,"Stop")){await nodeApi("/api/folders?name="+encodeURIComponent(a),"DELETE");route()}};
 ACT.browse=async()=>{let cur=($("#ffold [name=path]").value||"").trim();const load=async(p,d)=>{let r;try{r=await nodeApi("/api/browse?path="+encodeURIComponent(p||""))}catch(e){r=await nodeApi("/api/browse?path=")}cur=r.path;
   d.querySelector("#bpath").textContent=r.path||"This device";d.querySelector("#blist").innerHTML=(r.parent||r.path?`<button class="btn sm ghost" type="button" data-bp="${esc(r.parent)}">↑ Up</button>`:"")+r.dirs.map(x=>`<button class="btn sm ghost" style="justify-content:flex-start" type="button" data-bp="${esc(x.path)}">${svg("folder",16)}${esc(x.name)}</button>`).join("")};

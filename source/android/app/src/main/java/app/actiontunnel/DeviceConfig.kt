@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material3.Button
@@ -140,6 +141,7 @@ private fun GeneralCard(node: JSONObject, save: (String, Any) -> Unit) {
 private fun FoldersCard(id: String, node: JSONObject, changed: () -> Unit) {
     var add by remember { mutableStateOf(false) }
     var del by remember { mutableStateOf("") }
+    var edit by remember { mutableStateOf<JSONObject?>(null) }
     val folders = node.a("folders").objs()
     val name = AppState.nodeName(id)
     Card(padding = 12) {
@@ -154,13 +156,16 @@ private fun FoldersCard(id: String, node: JSONObject, changed: () -> Unit) {
                 Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Gap(10)
                 Column(Modifier.weight(1f)) {
                     Text(f.s("name"), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(f.s("path") + if (f.b("noSub")) " · without subfolders" else "", color = muted(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val nEx = f.a("exclude").length()
+                    Text(f.s("path") + when { f.b("noSub") -> " · without subfolders"; nEx > 0 -> " · $nEx subfolder${if (nEx > 1) "s" else ""} excluded"; else -> "" }, color = muted(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                IconButton({ edit = f }) { Icon(Icons.Outlined.Edit, "Edit ${f.s("name")}") }
                 IconButton({ del = f.s("name") }) { Icon(Icons.Outlined.Delete, "Stop sharing ${f.s("name")}", tint = crit()) }
             }
         }
     }
     if (add) AddFolderDialog(id, { add = false }) { changed() }
+    edit?.let { f -> EditFolderDialog(id, f, { edit = null }) { changed() } }
     if (del.isNotEmpty()) ConfirmDialog("Stop sharing $del?", "The folder and its files stay on $name. They just won't show in Files any more.", "Stop sharing", true, { del = "" }) {
         AppState.api("DELETE", "/api/folders?name=" + enc(del), null, id); AppState.refresh(); changed()
     }
@@ -211,6 +216,92 @@ private fun AddFolderDialog(id: String, onDismiss: () -> Unit, onDone: () -> Uni
                 catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
             }
         }, enabled = !busy && path.isNotEmpty() && name.isNotBlank()) { Text("Share this folder") }
+    }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
+/** Path relative to a shared folder, slash-separated ("" for the folder itself). */
+private fun relTo(base: String, p: String): String =
+    if (p.length > base.length) p.substring(base.length).trimStart('/', '\\').replace('\\', '/') else ""
+
+private fun isExcluded(ex: List<String>, rel: String): Boolean {
+    val l = rel.lowercase()
+    return rel.isNotEmpty() && ex.any { val e = it.lowercase(); l == e || l.startsWith("$e/") }
+}
+
+/**
+ * Edits a shared folder: its path, whether subfolders are included, and which subfolders
+ * inherit the sharing (ticked) or are left out with everything inside them (unticked).
+ * The name stays, because account access refers to it.
+ */
+@Composable
+private fun EditFolderDialog(id: String, f: JSONObject, onDismiss: () -> Unit, onDone: () -> Unit) {
+    var path by remember { mutableStateOf(f.s("path")) }
+    var base by remember { mutableStateOf(f.s("path")) }
+    var sub by remember { mutableStateOf(!f.b("noSub")) }
+    var ex by remember { mutableStateOf(f.a("exclude").let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } }) }
+    var cur by remember { mutableStateOf(f.s("path")) }
+    var parent by remember { mutableStateOf("") }
+    var dirs by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    suspend fun browse(p: String) {
+        try {
+            val r = AppState.api("GET", "/api/browse?path=" + enc(p), null, id)
+            cur = r.s("path"); parent = r.s("parent"); dirs = r.a("dirs").objs(); err = ""
+        } catch (e: Exception) { dirs = emptyList(); err = e.message ?: "" }
+    }
+    LaunchedEffect(base) { browse(base) }
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Edit ${f.s("name")}") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(path, { path = it }, label = { Text("Folder on ${AppState.nodeName(id)}") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                trailingIcon = { if (path.trim() != base && path.isNotBlank()) TextButton({ base = path.trim(); ex = emptyList() }) { Text("Go") } })
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { sub = !sub }) { Checkbox(sub, { sub = it }); Text("Include subfolders", fontSize = 14.sp) }
+            if (sub) {
+                Text("Inherited subfolders", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("Ticked subfolders inherit this folder's sharing. Untick one to leave it, and everything inside it, out.", color = muted(), fontSize = 12.sp)
+                if (ex.isNotEmpty()) Column {
+                    Text("Excluded", fontSize = 12.sp, color = muted())
+                    ex.forEach { e ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(e, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton({ ex = ex - e }) { Text("Share again") }
+                        }
+                    }
+                }
+                val rel = relTo(base, cur)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rel.isNotEmpty()) IconButton({ AppState.scope.launchSafe { browse(parent) } }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Up") }
+                    Text(f.s("name") + if (rel.isNotEmpty()) " / " + rel.replace("/", " / ") else "", Modifier.weight(1f), fontSize = 13.sp, color = muted(), maxLines = 2)
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                    items(dirs) { d ->
+                        val r = relTo(base, d.s("path"))
+                        val on = !isExcluded(ex, r)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(on, { tick ->
+                                ex = if (tick) ex.filter { !it.equals(r, true) }
+                                else (ex.filter { !it.lowercase().startsWith(r.lowercase() + "/") } + r).sortedBy { it.lowercase() }
+                            })
+                            Text(d.s("name"), Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) MaterialTheme.colorScheme.onSurface else muted())
+                            if (on) TextButton({ AppState.scope.launchSafe { browse(d.s("path")) } }) { Text("Open") }
+                            else Text("Not shared", fontSize = 12.sp, color = muted())
+                        }
+                    }
+                    if (dirs.isEmpty() && err.isEmpty()) item { Text("No subfolders here.", color = muted(), fontSize = 12.sp) }
+                }
+            }
+            if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
+        }
+    }, confirmButton = {
+        Button({
+            busy = true
+            AppState.scope.launchSafe {
+                try {
+                    AppState.api("PUT", "/api/folders", jobj("name" to f.s("name"), "path" to path.trim(), "subfolders" to sub, "exclude" to org.json.JSONArray(if (path.trim() == base) ex else emptyList<String>())), id)
+                    AppState.refresh(); onDone(); onDismiss()
+                } catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
+            }
+        }, enabled = !busy && path.isNotBlank()) { Text("Save") }
     }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
 }
 

@@ -72,9 +72,10 @@ class SiteConn(val site: SiteEntry) {
     private fun isBad(a: String) = (bad[a] ?: 0L) > System.currentTimeMillis()
     fun markBad(a: String) { if (a.isNotEmpty()) bad[a] = System.currentTimeMillis() + 120_000 }
 
-    /** Back from the background: sockets opened before are dead, so drop them. */
+    /** Back from the background: sockets opened before are dead, so drop them.
+     *  Closes sockets (network I/O): never call on the main thread. */
     fun onResume(awayMs: Long) {
-        client.connectionPool.evictAll()
+        try { client.connectionPool.evictAll() } catch (_: Exception) {}
         if (awayMs > 60_000) bad.clear() // the network may have changed (Wi-Fi to mobile)
     }
 
