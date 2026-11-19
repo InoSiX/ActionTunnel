@@ -80,8 +80,18 @@ function dialog(o){
   const okb=d.querySelector("#dok");
   const go=async e=>{e&&e.preventDefault();const vals=formValues(d.querySelector("#dform"));if(!o.onOk){close(vals);return}
    okb.disabled=true;try{const r=await o.onOk(vals,d);if(r!==false)close(r===undefined?vals:r)}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}finally{okb.disabled=false}};
-  if(okb)okb.onclick=go;
-  d.querySelector("#dform").onsubmit=go;
+  if(okb&&o.hold){
+   // power commands: the button acts only after it is held for three seconds
+   let t=null,t0=0,raf=0;const base=okb.textContent;
+   const stop=()=>{clearTimeout(t);cancelAnimationFrame(raf);t=null;okb.style.background="";};
+   const tick=()=>{const f=Math.min(1,(Date.now()-t0)/3000);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
+   okb.onpointerdown=e=>{e.preventDefault();t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()};
+   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}}));
+   okb.onclick=e=>e.preventDefault();
+   okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();if(!t){t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()}}};
+   okb.onkeyup=()=>{if(t){stop()}};
+  }else if(okb)okb.onclick=go;
+  d.querySelector("#dform").onsubmit=o.hold?(e=>e.preventDefault()):go;
   d.onclose=()=>res(null);
   if(o.init)o.init(d);
   d.showModal()})}
@@ -369,11 +379,12 @@ document.addEventListener("input",e=>{const t=e.target.closest("[data-input]");i
 async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","Sleep","power.sleep"],["hibernate","Hibernate","power.sleep"],["restart","Restart","power.restart"],["shutdown","Shut down","power.restart"],["lock","Lock","power.lock"],["signout","Sign out the desktop user","power.lock"],["displayoff","Turn the display off","power.lock"]].filter(a=>can(a[2],nodeId));
  if(!acts.length){toast("Your account has no power permissions on this device");return}
  const r=await dialog({title:"Power · "+n.name,fields:[{key:"action",label:"Action",type:"select",options:acts.map(a=>[a[0],a[1]])},{key:"delay",label:"Delay (minutes)",type:"number",value:0,min:0},
-  {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When the transfer queue finishes"]]},{key:"force",label:"Force (skip the countdown the signed-in user sees)",type:"check"}],ok:"Send"});
+  {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
+  body:`<p class="small muted">Hold the button for 3 seconds to send.</p>`});
  if(!r)return;
  await api("/api/power","POST",{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force},nodeId);toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-ACT.sleep=async a=>{const n=nodeById(a);if(await confirmDo(`Put <b>${esc(n.name)}</b> to sleep?`,"Sleep")){await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" is going to sleep")}};
+ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 3 seconds.</p>`,ok:"Hold to sleep",hold:true})){await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" is going to sleep")}};
 ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
  const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled")};

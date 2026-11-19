@@ -88,11 +88,20 @@ class SiteConn(val site: SiteEntry) {
     }
 
     suspend fun connect(preferRelay: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        // At home (Wi-Fi or Ethernet) the devices' LAN addresses come first. On mobile data
+        // they cannot answer, so they are skipped (unless the VPN is on, which reaches the
+        // home network), and the dynamic DNS name is used, then the public address.
+        val local = AppState.onWifi()
+        val lanOk = local || Vpn.state == "on"
+        val byRelay = site.nodes.sortedBy { if (it.relay) 0 else 1 }
+        val lan = byRelay.flatMap { n -> n.addrs.map { it to n.id } }.filter { lanOk }
+        val pub = byRelay.flatMap { n -> n.pub.map { it to n.id } }
         val cands = mutableListOf<Pair<String, String>>() // address, expected node
-        if (preferRelay) site.nodes.filter { it.relay || it.kind == "agent" }.forEach { n -> (n.addrs + n.pub).forEach { cands += it to n.id } }
-        if (site.lastAddr.isNotEmpty()) cands += site.lastAddr to site.lastNode
-        site.nodes.sortedBy { if (it.relay) 0 else 1 }.forEach { n -> n.addrs.forEach { cands += it to n.id } }
-        site.nodes.sortedBy { if (it.relay) 0 else 1 }.forEach { n -> n.pub.forEach { cands += it to n.id } }
+        if (preferRelay) site.nodes.filter { it.relay || it.kind == "agent" }.forEach { n ->
+            (if (lanOk) n.addrs else emptyList()).forEach { cands += it to n.id }; n.pub.forEach { cands += it to n.id } }
+        val last = site.lastAddr.takeIf { it.isNotEmpty() && (isPrivate(it) == local || (lanOk && isPrivate(it))) }
+        if (local) { if (last != null && isPrivate(last)) cands += last to site.lastNode; cands += lan; cands += pub }
+        else { if (last != null) cands += last to site.lastNode; cands += pub; cands += lan }
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
         val distinct = cands.distinctBy { it.first }.sortedBy { if (isBad(it.first)) 1 else 0 }
         val found = coroutineScope {
@@ -125,7 +134,7 @@ class SiteConn(val site: SiteEntry) {
 
     suspend fun call(method: String, p: String, body: JSONObject? = null, node: String? = null, extraHeaders: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
-            if (addr.isEmpty() && !connect()) throw ApiError(0, "Cannot reach ${site.name}. Check the network, or wake a device.")
+            if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
             val rb = body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(JSON) else null
             var req = build(method, p, rb, node)
             if (extraHeaders.isNotEmpty()) req = req.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
@@ -223,7 +232,7 @@ object Pairing {
                 val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android").toString().toRequestBody(JSON)
                 cl.newCall(Request.Builder().url("https://$a/api/pair").post(body).header("X-AT", "1").build()).execute().use { r ->
                     val o = JSONObject(r.body?.string() ?: "{}")
-                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Pairing failed"))
+                    if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Pairing didn't work"))
                     var nodes = o.a("nodes").objs().map { NodeEntry.from(it) }
                     if (p.fp.isEmpty() && seen.isNotEmpty()) nodes = nodes.map { if (it.fp.isEmpty()) it.copy(fp = seen) else it }
                     val s = SiteEntry(o.s("site"), o.s("siteName"), nodes, o.s("device"), o.s("secret"), lastAddr = a, lastNode = p.node)

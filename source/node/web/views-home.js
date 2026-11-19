@@ -27,7 +27,7 @@ const wakeLabel=w=>({ready:"Wakes from sleep and off","sleep-only":"Wakes from s
 S.hist=S.hist||{};
 function pushHist(id,m){const h=S.hist[id]||(S.hist[id]=[]);h.push({cpu:m.cpu,mem:memPct(m),net:(m.rx||0)+(m.tx||0),temp:cpuTemp(m)||0});if(h.length>60)h.shift()}
 const POWER_ACTS=[["sleep","Sleep","power.sleep","moon"],["hibernate","Hibernate","power.sleep","snow"],["restart","Restart","power.restart","restart",1],["shutdown","Shut down","power.restart","power",1],["lock","Lock","power.lock","lock"],["displayoff","Display off","power.lock","screenoff"]];
-function powerActs(n){return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0])))}
+function powerActs(n,all){const h=(S.prefs.powerHidden||{}),hid=(h[n.id]||[]).concat(h["*"]||[]);return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0]))&&(all||!hid.includes(a[0])))}
 
 function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);if(!def)return"";const span=def[2]===2?" span2":"";
  const lbl=`<span class="lbl">${esc(def[1].replace(/ graph$/,""))}</span>`;
@@ -64,7 +64,8 @@ VIEWS.home=V=>{
  S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
 
 ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
- if(act[4]&&!await confirmDo(`${act[1]} <b>${esc(n.name)}</b>?`,act[1],true))return;
+ const why=act[0]==="shutdown"?` It turns off completely${n.wake==="ready"?"; you can wake it again from here":"; someone may need to press its power button to turn it back on"}.${n.relay?" It holds the relay right now: phones away from home lose their connection until another device takes over.":""}`:"";
+ if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 3 seconds to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
  await api("/api/power","POST",{action:act[0]},a);toast(act[1]+": sent to "+n.name)};
 ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
  await dialog({title:n.name,cancel:"Close",body:`${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':"Asleep · seen "+ago(n.lastSeen)}</dd>
@@ -102,6 +103,7 @@ ACT.wolfix=async(a,b)=>{const nd=b.dataset.node;if(!await confirmDo(a==="faststa
 ACT.adopt=async(a,b)=>{await dialog({title:"Add "+b.dataset.name+" to the site",body:`<p class="small">Enter the 8-digit setup code shown in the Action Tunnel window on ${esc(b.dataset.name)}. The site's accounts and settings are copied to it, sealed with that code.</p>`,
  fields:[{key:"code",label:"Setup code",required:true}],ok:"Add",onOk:async v=>{const r=await api("/api/nodes/adopt","POST",{address:a,code:v.code});toast(r.name+" joined the site");setTimeout(async()=>{await refreshSite();route()},2500)}})};
 ACT.homeLayout=async()=>{const en=homeTiles();
- const body=S.site.nodes.map(n=>`<h4 class="lbl">${esc(n.name)}</h4><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk"><input type="checkbox" data-tile="${n.id}:${t[0]}" ${en.includes(n.id+":"+t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div>`).join("")+
+ const body=S.site.nodes.map(n=>`<h4 class="lbl">${esc(n.name)}</h4><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk"><input type="checkbox" data-tile="${n.id}:${t[0]}" ${en.includes(n.id+":"+t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div>${powerActs(n,true).length?`<p class="xs muted">Power buttons on the tile</p><div class="chkgrid">${powerActs(n,true).map(a=>`<label class="chk"><input type="checkbox" data-pwrshow="${n.id}:${a[0]}" ${powerActs(n).includes(a)?"checked":""}><span>${a[1]}</span></label>`).join("")}</div>`:""}`).join("")+
   ((S.site.wakeDevices||[]).length?`<h4 class="lbl">Other devices</h4><div class="chkgrid">${S.site.wakeDevices.map(d=>`<label class="chk"><input type="checkbox" data-tile="wake:${d.id}" ${en.includes("wake:"+d.id)?"checked":""}><span>Wake ${esc(d.name)}</span></label>`).join("")}</div>`:"");
- await dialog({title:"Home layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device.</p>${body}`,ok:"Save",onOk:async(v,d)=>{S.prefs.homeTiles=[...d.querySelectorAll("[data-tile]")].filter(x=>x.checked).map(x=>x.dataset.tile);await savePrefs();route()}})};
+ await dialog({title:"Home layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device.</p>${body}`,ok:"Save",onOk:async(v,d)=>{S.prefs.homeTiles=[...d.querySelectorAll("[data-tile]")].filter(x=>x.checked).map(x=>x.dataset.tile);
+  const ph={};if((S.prefs.powerHidden||{})["*"])ph["*"]=S.prefs.powerHidden["*"];d.querySelectorAll("[data-pwrshow]").forEach(x=>{const[id,act]=x.dataset.pwrshow.split(":");ph[id]=ph[id]||[];if(!x.checked)ph[id].push(act)});S.prefs.powerHidden=ph;await savePrefs();route()}})};

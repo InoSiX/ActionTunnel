@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -624,7 +625,16 @@ func uninstallService() error {
 	return os.Remove("/etc/systemd/system/actiontunnel.service")
 }
 
-func runMaybeService(f func(stop chan struct{})) { f(nil) }
+// runMaybeService: systemd and DSM stop the service with SIGTERM. The stop channel lets
+// the node save its jobs, history and open sessions first (a package upgrade then
+// keeps everyone signed in).
+func runMaybeService(f func(stop chan struct{})) {
+	stop := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	go func() { <-sig; close(stop) }()
+	f(stop)
+}
 
 func restartSelf() {
 	exe, _ := os.Executable()

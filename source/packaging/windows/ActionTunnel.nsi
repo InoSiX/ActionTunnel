@@ -1,0 +1,134 @@
+; Action Tunnel installer for Windows (NSIS 3, built on Linux by build.sh:
+;   makensis -DVERSION=0.6.0 -DAPPDIR=<windows/app> -DOUTFILE=<...Setup.exe> ActionTunnel.nsi)
+;
+; Interactive: the usual wizard. Windows asks once for administrator rights.
+; Silent (/S): what the Action Tunnel service runs for a remote update. It stops the
+; service (which keeps everyone's sessions for the restart), replaces the files,
+; installs and starts the service again, and the service brings the tray app back.
+
+Unicode true
+SetCompressor /SOLID lzma
+RequestExecutionLevel admin
+ManifestDPIAware true
+
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!define NAME "Action Tunnel"
+!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ActionTunnel"
+
+Name "${NAME}"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\Action Tunnel"
+InstallDirRegKey HKLM "${REGKEY}" "InstallLocation"
+BrandingText "Action Tunnel ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${NAME}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "Action Tunnel setup"
+VIAddVersionKey "CompanyName" "Action Tunnel"
+VIAddVersionKey "LegalCopyright" "Apache License 2.0"
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Set up Action Tunnel ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "Action Tunnel lets you wake, watch and control this PC, and move files between your devices, from your phone or any browser.$\r$\n$\r$\nIt runs as a Windows service and shows a tray icon. If an older version is installed, it's updated in place and your settings are kept."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open Action Tunnel now"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "Action Tunnel needs 64-bit Windows 10 or 11." /SD IDOK
+    Abort
+  ${EndIf}
+  SetRegView 64
+FunctionEnd
+
+; the tray app runs as the signed-in user, not as the administrator who installed:
+; Explorer starts it in the user's own session
+Function OpenApp
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\ActionTunnel.Desktop.exe"'
+FunctionEnd
+
+!macro StopAll
+  DetailPrint "Stopping Action Tunnel…"
+  ; "net stop" waits until the service has saved its state and stopped
+  nsExec::Exec '"$SYSDIR\net.exe" stop ActionTunnel'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Desktop.exe /f'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Sensors.exe /f'
+  Pop $0
+  Sleep 1500
+  ; still running (an older version that did not stop in time): end it
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.exe /f'
+  Pop $0
+  Sleep 500
+!macroend
+
+Section "Action Tunnel" SecMain
+  SectionIn RO
+  SetShellVarContext all
+  !insertmacro StopAll
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File /r "${APPDIR}\*.*"
+  ; files left by the in-place updates of 0.5 and earlier
+  Delete "$INSTDIR\*.old"
+  Delete "$INSTDIR\*.new"
+
+  DetailPrint "Installing the Action Tunnel service…"
+  nsExec::ExecToLog '"$INSTDIR\ActionTunnel.exe" -install'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "The Action Tunnel service could not be installed (code $0). Run the setup again, or see the details above." /SD IDOK
+  ${EndIf}
+
+  CreateShortcut "$SMPROGRAMS\Action Tunnel.lnk" "$INSTDIR\ActionTunnel.Desktop.exe" "" "$INSTDIR\ActionTunnel.Desktop.exe"
+  WriteUninstaller "$INSTDIR\Uninstall Action Tunnel.exe"
+
+  WriteRegStr HKLM "${REGKEY}" "DisplayName" "Action Tunnel"
+  WriteRegStr HKLM "${REGKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${REGKEY}" "Publisher" "Action Tunnel"
+  WriteRegStr HKLM "${REGKEY}" "DisplayIcon" "$INSTDIR\ActionTunnel.Desktop.exe"
+  WriteRegStr HKLM "${REGKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall Action Tunnel.exe"'
+  WriteRegStr HKLM "${REGKEY}" "QuietUninstallString" '"$INSTDIR\Uninstall Action Tunnel.exe" /S'
+  WriteRegDWORD HKLM "${REGKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${REGKEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKLM "${REGKEY}" "EstimatedSize" $0
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext all
+  SetRegView 64
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Desktop.exe /f'
+  Pop $0
+  nsExec::ExecToLog '"$INSTDIR\ActionTunnel.exe" -uninstall'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Sensors.exe /f'
+  Pop $0
+  Sleep 1000
+  Delete "$SMPROGRAMS\Action Tunnel.lnk"
+  RMDir /r "$INSTDIR"
+  DeleteRegKey HKLM "${REGKEY}"
+  ; settings stay in C:\ProgramData\ActionTunnel, so a reinstall keeps the site
+  MessageBox MB_ICONINFORMATION "Action Tunnel was removed. Your settings stay in $APPDATA\ActionTunnel (ProgramData); delete that folder too for a clean removal." /SD IDOK
+SectionEnd

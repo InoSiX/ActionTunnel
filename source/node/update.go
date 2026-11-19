@@ -203,7 +203,7 @@ func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	out["latest"], out["notes"] = m.Version, m.Notes
 	out["available"] = newerVersion(m.Version, version)
-	out["canApply"] = len(m.updateFiles()) > 0
+	out["canApply"] = len(m.updateFiles()) > 0 || m.setupFile() != ""
 	pkgs := []map[string]string{}
 	want := r.URL.Query().Get("for") // "android" from the phone app
 	for k, f := range m.Files {
@@ -219,7 +219,9 @@ func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		pkgs = append(pkgs, e)
 	}
-	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i]["mine"] > pkgs[j]["mine"] || (pkgs[i]["mine"] == pkgs[j]["mine"] && pkgs[i]["label"] < pkgs[j]["label"]) })
+	sort.Slice(pkgs, func(i, j int) bool {
+		return pkgs[i]["mine"] > pkgs[j]["mine"] || (pkgs[i]["mine"] == pkgs[j]["mine"] && pkgs[i]["label"] < pkgs[j]["label"])
+	})
 	out["packages"] = pkgs
 	writeJSON(w, 200, out)
 }
@@ -278,12 +280,14 @@ func (a *App) hUpdateApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	a.auditLog(c, "update.apply", m.Version, true)
+	if m.setupFile() != "" { // the installer stops and restarts the service itself
+		writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installing " + m.Version + ". " + a.node.Name + " is back in about a minute; you stay signed in."})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installed " + m.Version + ". The service restarts in a few seconds."})
 	go func() {
 		time.Sleep(2 * time.Second)
-		a.jobs.saveNow()
-		a.met.saveHistory()
-		restartSelf()
+		a.restartKeep()
 	}()
 }
 
@@ -296,6 +300,9 @@ func (a *App) applyUpdate() (*manifest, error) {
 	}
 	if !newerVersion(m.Version, version) {
 		return nil, errors.New("the offered version is not newer than this one; downgrades are refused")
+	}
+	if k := m.setupFile(); k != "" {
+		return m, a.applySetup(m, src, k)
 	}
 	keys := m.updateFiles()
 	if len(keys) == 0 {
@@ -376,12 +383,12 @@ func (a *App) updateLoop() {
 		a.mu.Unlock()
 		if in {
 			if m, _, err := a.fetchManifest(); err == nil && newerVersion(m.Version, version) {
-				if auto && len(m.updateFiles()) > 0 {
-					if _, err := a.applyUpdate(); err == nil {
+				if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
+					if _, err := a.applyUpdate(); err == nil && m.setupFile() != "" {
+						logf("installing %s; the installer restarts the service", m.Version)
+					} else if err == nil {
 						logf("updated to %s; restarting", m.Version)
-						a.jobs.saveNow()
-						a.met.saveHistory()
-						restartSelf()
+						a.restartKeep()
 					} else {
 						logf("automatic update failed: %v", err)
 					}
@@ -421,4 +428,42 @@ func tokenInfo(t string) map[string]any {
 	out["hint"] = c[:min(len(c), 11)] + "…" + c[max(0, len(c)-4):]
 	out["trimmed"] = c != strings.TrimSpace(t)
 	return out
+}
+
+// setupFile names the Windows installer in the release ("setup-windows-amd64"), or "".
+// From 0.6.0 a Windows device updates by running it silently.
+func (m *manifest) setupFile() string {
+	k := "setup-" + platformKey()
+	if runtime.GOOS == "windows" && m.Files[k] != nil && m.Files[k]["url"] != "" {
+		return k
+	}
+	return ""
+}
+
+// applySetup downloads the installer, checks it against the signed manifest and
+// starts it. It stops this service, replaces the files and starts the new version.
+func (a *App) applySetup(m *manifest, src updSource, k string) error {
+	f := m.Files[k]
+	dir := filepath.Join(a.dir, "update")
+	os.MkdirAll(dir, 0o700)
+	dst := filepath.Join(dir, "ActionTunnel-Setup.exe")
+	resp, err := src.open(f["url"], 15*time.Minute)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		resp.Body.Close()
+		return err
+	}
+	h := sha256.New()
+	_, cerr := io.Copy(io.MultiWriter(out, h), io.LimitReader(resp.Body, 300<<20))
+	resp.Body.Close()
+	out.Close()
+	if cerr != nil || hex.EncodeToString(h.Sum(nil)) != strings.ToLower(f["sha256"]) {
+		os.Remove(dst)
+		return errors.New("the downloaded installer does not match the signed manifest")
+	}
+	logf("starting the installer for %s", m.Version)
+	return a.runInstaller(dst)
 }

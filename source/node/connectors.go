@@ -58,6 +58,7 @@ type ConnView struct {
 	Actions     []map[string]any `json:"actions"`
 	ItemActions []map[string]any `json:"itemActions"`
 	Events      []string         `json:"events,omitempty"`
+	Raw         map[string]any   `json:"raw,omitempty"` // the numbers behind the tiles, for screens made for this connector
 }
 
 type Connector interface {
@@ -257,6 +258,19 @@ type torrent struct {
 	Content  string  `json:"content_path"`
 	Ratio    float64 `json:"ratio"`
 	ETA      int64   `json:"eta"`
+	// for the app's qBittorrent screen (0.6.0)
+	Seeds      int     `json:"num_seeds"`
+	Leechs     int     `json:"num_leechs"`
+	SeedsAll   int     `json:"num_complete"`
+	LeechsAll  int     `json:"num_incomplete"`
+	Added      int64   `json:"added_on"`
+	Done       int64   `json:"completion_on"`
+	Downloaded int64   `json:"downloaded"`
+	Uploaded   int64   `json:"uploaded"`
+	Tags       string  `json:"tags"`
+	Avail      float64 `json:"availability"`
+	DLLimit    int64   `json:"dl_limit"`
+	ULLimit    int64   `json:"up_limit"`
 }
 
 // newAPI: Web API 2.11 (qBittorrent 5) renamed pause/resume to stop/start.
@@ -276,6 +290,8 @@ func (q *qbit) View() (*ConnView, error) {
 		Server struct {
 			Free     int64 `json:"free_space_on_disk"`
 			AltSpeed bool  `json:"use_alt_speed_limits"`
+			DLLimit  int64 `json:"dl_rate_limit"`
+			ULLimit  int64 `json:"up_rate_limit"`
 		} `json:"server_state"`
 	}
 	q.getJSON("/api/v2/sync/maindata?rid=0", &main)
@@ -301,7 +317,11 @@ func (q *qbit) View() (*ConnView, error) {
 		if st == "Paused" {
 			acts[0] = "resume"
 		}
-		items = append(items, map[string]any{"id": t.Hash, "state": st, "actions": acts,
+		raw := map[string]any{"size": t.Size, "progress": t.Progress, "dl": t.DL, "ul": t.UL, "eta": t.ETA, "ratio": t.Ratio, "state": t.State,
+			"seeds": t.Seeds, "leechs": t.Leechs, "seedsAll": t.SeedsAll, "leechsAll": t.LeechsAll, "added": t.Added, "done": t.Done,
+			"downloaded": t.Downloaded, "uploaded": t.Uploaded, "tags": t.Tags, "avail": t.Avail, "dlLimit": t.DLLimit, "ulLimit": t.ULLimit,
+			"savePath": t.SavePath, "contentPath": t.Content, "category": t.Category}
+		items = append(items, map[string]any{"id": t.Hash, "state": st, "actions": acts, "raw": raw,
 			"cells": map[string]any{"name": t.Name, "size": humanBytes(t.Size), "progress": fmt.Sprintf("%.0f%%", t.Progress*100), "progressValue": t.Progress,
 				"state": st, "down": humanBytes(t.DL) + "/s", "up": humanBytes(t.UL) + "/s", "category": t.Category, "ratio": fmt.Sprintf("%.2f", t.Ratio), "path": t.SavePath}})
 	}
@@ -313,6 +333,8 @@ func (q *qbit) View() (*ConnView, error) {
 		Tiles: []map[string]any{{"label": "Downloading", "value": down}, {"label": "Seeding", "value": seed},
 			{"label": "Down", "value": humanBytes(info.DL) + "/s"}, {"label": "Up", "value": humanBytes(info.UL) + "/s"},
 			{"label": "Free space", "value": humanBytes(main.Server.Free)}, {"label": "Alternative speed", "value": alt}},
+		Raw: map[string]any{"dl": info.DL, "ul": info.UL, "free": main.Server.Free, "altSpeed": main.Server.AltSpeed, "categories": catList,
+			"dlLimit": main.Server.DLLimit, "ulLimit": main.Server.ULLimit, "kind": "qbittorrent"},
 		Columns: []map[string]any{{"key": "name", "label": "Name"}, {"key": "size", "label": "Size"}, {"key": "progress", "label": "Progress", "bar": "progressValue"},
 			{"key": "state", "label": "State"}, {"key": "down", "label": "Down"}, {"key": "up", "label": "Up"}, {"key": "category", "label": "Category"}},
 		Items: items,
@@ -378,6 +400,10 @@ func (q *qbit) Action(action string, items []string, args map[string]string) err
 		if args["savepath"] != "" {
 			f.Set("savepath", args["savepath"])
 		}
+		if args["paused"] == "true" {
+			f.Set("paused", "true")
+			f.Set("stopped", "true") // Web API 2.11
+		}
 		return q.post("/api/v2/torrents/add", f)
 	case "addFile":
 		data, err := base64.StdEncoding.DecodeString(args["file"])
@@ -417,6 +443,12 @@ func (q *qbit) Action(action string, items []string, args map[string]string) err
 		return q.post(resume, url.Values{"hashes": {"all"}})
 	case "recheck":
 		return q.post("/api/v2/torrents/recheck", url.Values{"hashes": {h}})
+	case "reannounce":
+		return q.post("/api/v2/torrents/reannounce", url.Values{"hashes": {h}})
+	case "forceStart":
+		return q.post("/api/v2/torrents/setForceStart", url.Values{"hashes": {h}, "value": {"true"}})
+	case "topPrio":
+		return q.post("/api/v2/torrents/topPrio", url.Values{"hashes": {h}})
 	case "delete", "deleteData":
 		return q.post("/api/v2/torrents/delete", url.Values{"hashes": {h}, "deleteFiles": {strconv.FormatBool(action == "deleteData")}})
 	case "category":

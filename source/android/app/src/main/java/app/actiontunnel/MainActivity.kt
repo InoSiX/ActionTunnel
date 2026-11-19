@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("alerts", "Alerts from your devices", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW))
@@ -146,6 +147,17 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    private var storagePerm: CompletableDeferred<Boolean>? = null
+    private val storageLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> storagePerm?.complete(r.values.all { it }) }
+
+    /** Android 10: the storage permission for all-files access (Android 11 and later use a settings page). */
+    suspend fun storagePermission(): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        storagePerm = d
+        storageLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        return d.await()
+    }
+
     private var vpnPerm: CompletableDeferred<Boolean>? = null
     private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vpnPerm?.complete(r.resultCode == RESULT_OK) }
 
@@ -164,6 +176,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Act.vpn = { vpnPermission() }
+        Act.storage = { storagePermission() }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -189,6 +202,7 @@ class MainActivity : FragmentActivity() {
 
 object Act {
     var vpn: (suspend () -> Boolean)? = null
+    var storage: (suspend () -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
 }
@@ -203,6 +217,7 @@ fun Root() {
             Screen.Request -> RequestScreen()
             Screen.Main -> MainScaffold()
         }
+        CrashLog.pending?.let { f -> CrashDialog(f) { CrashLog.seen(f) } }
     }
 }
 
@@ -222,7 +237,7 @@ fun Logo() = Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background
 fun SitesScreen() = Centered {
     Logo()
     Text("Action Tunnel", style = MaterialTheme.typography.headlineSmall)
-    Text("Pair with the code from Admin › Devices › Pair a phone.", color = muted(), fontSize = 14.sp)
+    Text("To get started, open Action Tunnel on a PC and go to Admin › Devices › Pair a phone. It shows a code to scan.", color = muted(), fontSize = 14.sp)
     Store.sites.forEach { s ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -245,25 +260,27 @@ fun PairScreen() {
     fun doPair(p: Pairing.Payload) {
         busy = true; err = ""
         scope.launch {
-            try { val s = Pairing.pair(p) { fp = it }; AppState.selectSite(s) } catch (e: Exception) { err = e.message ?: "Pairing failed" } finally { busy = false }
+            try { val s = Pairing.pair(p) { fp = it }; AppState.selectSite(s) } catch (e: Exception) { err = e.message ?: "Pairing didn't work" } finally { busy = false }
         }
     }
     Centered {
         Logo()
         Text("Pair with a site", style = MaterialTheme.typography.headlineSmall)
-        Text("Admin › Devices › Pair a phone on a PC, then scan.", color = muted(), fontSize = 14.sp)
-        Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "That is not an Action Tunnel code" } },
+        Text("On a PC, open Admin › Devices › Pair a phone. Then scan the code it shows.", color = muted(), fontSize = 14.sp)
+        Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "That isn't an Action Tunnel code." } },
             Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Scan the code") }
-        OutlinedButton({ scope.launch { val t = Act.photo?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "No Action Tunnel code found in that picture" } },
+        OutlinedButton({ scope.launch { val t = Act.photo?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "Couldn't find an Action Tunnel code in that picture." } },
             Modifier.fillMaxWidth(), enabled = !busy) { Text("From a photo or screenshot") }
         Text("Or type it", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(addr, { addr = it }, label = { Text("PC address, e.g. 192.168.1.20") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(code, { code = it.filter { c -> c.isDigit() } }, label = { Text("8-digit code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        OutlinedButton({
-            val a = addr.trim().let { if (it.contains(":")) it else "$it:47110" }
-            doPair(Pairing.Payload("", "", "", "", listOf(a), emptyList(), "", code))
-        }, Modifier.fillMaxWidth(), enabled = !busy && addr.isNotBlank() && code.length == 8) { Text(if (busy) "Pairing…" else "Pair") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(code, { code = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("8-digit code") }, singleLine = true, modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            FieldButton(if (busy) "Pairing…" else "Pair", !busy && addr.isNotBlank() && code.length == 8) {
+                val a = addr.trim().let { if (it.contains(":")) it else "$it:47110" }
+                doPair(Pairing.Payload("", "", "", "", listOf(a), emptyList(), "", code))
+            }
+        }
         if (fp.isNotEmpty()) Text("Certificate fingerprint: ${fp.take(32)}… Check it matches Settings › General on the PC.", fontSize = 12.sp, color = muted(), fontFamily = FontFamily.Monospace)
         if (err.isNotEmpty()) Text(err, color = crit())
         TextButton({ AppState.screen = Screen.Sites }) { Text("Back") }
@@ -336,7 +353,7 @@ fun MainScaffold() {
     Every(8_000) { if (AppState.foreground) Activity.poll() }
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
     // the VPN follows the relay holder, and comes back on after the app was restarted
-    Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (Store.str("vpnOn", "") == "1" && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect(Store.str("vpnAll", "").isNotEmpty()) }
+    Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (VpnPrefs.wanted && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect() }
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }

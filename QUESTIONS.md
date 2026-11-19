@@ -19,3 +19,7 @@
 | 16 | Windows firewall on Public networks | Allowed by default since 0.5.0 (encrypted, pinned); Settings › Connection limits it to Private |
 | 17 | VNC server to offer on Windows | TightVNC 2.8.85 (GPL, free). RealVNC or UltraVNC could replace it |
 | 14 | Relay: byte-level splicing (end-to-end TLS through the relay) vs. the current API-level relay where the relay holder, a trusted site member, forwards authenticated requests | API-level relay |
+| 18 | Cloud sign-in pages name "rclone": register Action Tunnel apps with Google, Microsoft and Dropbox? | Not registered. The Add dialog accepts your own app ID and secret; without them the consent page says rclone |
+| 19 | The Windows installer is unsigned: SmartScreen warns on first run, and Windows shows "Unknown publisher" | Unsigned (see 10). Sign `ActionTunnel-x.y.z-Setup.exe` with your certificate before publishing |
+| 20 | "All files access" (MANAGE_EXTERNAL_STORAGE) is restricted on Google Play | Fine for the APK from GitHub; for the Play Store, keep only picked folders |
+| 21 | Opening files on a PC from another device needs which permission? | "Control processes" on that PC (starting a program is the same power) |

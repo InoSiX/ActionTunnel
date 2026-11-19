@@ -73,6 +73,25 @@ type VPNPeerRec struct {
 	Pub     string `json:"pub"`
 	IP      string `json:"ip"`
 	Created int64  `json:"created"`
+	// traffic kinds the owner turned off for this device (0.6.0); DNS always passes
+	NoTCP bool `json:"noTcp,omitempty"`
+	NoUDP bool `json:"noUdp,omitempty"`
+}
+
+// vpnBlock: per client address, the traffic kinds it turned off. Read by the
+// forwarder for every new flow, rebuilt whenever the peer list is applied.
+var vpnBlock sync.Map // ip string -> [2]bool{noTCP, noUDP}
+
+func vpnBlocked(ip string, udp bool, port uint16) bool {
+	v, ok := vpnBlock.Load(ip)
+	if !ok {
+		return false
+	}
+	b := v.([2]bool)
+	if udp {
+		return b[1] && port != 53
+	}
+	return b[0]
 }
 
 func wgKeypair() (priv, pub string) {
@@ -176,6 +195,9 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pc := peerConfig(peers)
+	for _, p := range peers {
+		vpnBlock.Store(p.IP, [2]bool{p.NoTCP, p.NoUDP})
+	}
 	if s.dev == nil {
 		t, err := newFwdTun(netip.MustParseAddr(vpnServer), vpnMTU, a)
 		if err != nil {
@@ -322,6 +344,10 @@ func (t *fwdTun) target(ip tcpip.Address, port uint16) string {
 
 func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
+	if vpnBlocked(id.RemoteAddress.String(), false, id.LocalPort) {
+		r.Complete(true) // TCP is turned off for this device
+		return
+	}
 	dst := t.target(id.LocalAddress, id.LocalPort)
 	go func() {
 		out, err := net.DialTimeout("tcp", dst, 10*time.Second)
@@ -344,6 +370,9 @@ func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 
 func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 	id := r.ID()
+	if vpnBlocked(id.RemoteAddress.String(), true, id.LocalPort) {
+		return // UDP is turned off for this device (name lookups still pass)
+	}
 	dst := t.target(id.LocalAddress, id.LocalPort)
 	var wq waiter.Queue
 	ep, e := r.CreateEndpoint(&wq)
@@ -567,7 +596,8 @@ func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Pub, Name string
-		All       bool // send all traffic through home, not only the home network
+		All       bool  // send all traffic through home, not only the home network
+		TCP, UDP  *bool // traffic kinds to pass (0.6.0); nil keeps the current choice
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -598,10 +628,20 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id := hex.EncodeToString(sum[:8])
 	p := VPNPeerRec{User: c.Name, Name: name, Pub: in.Pub, IP: a.vpnIPLocked(in.Pub), Created: time.Now().Unix()}
 	if old := decode[VPNPeerRec](a.recGet("vpnpeer", id)); old != nil && old.User == c.Name {
-		p.Created = old.Created
+		p.Created, p.NoTCP, p.NoUDP = old.Created, old.NoTCP, old.NoUDP
 		if old.Name == name {
 			p = *old
 		}
+	}
+	if in.TCP != nil {
+		p.NoTCP = !*in.TCP
+	}
+	if in.UDP != nil {
+		p.NoUDP = !*in.UDP
+	}
+	if p.NoTCP && p.NoUDP {
+		fail(w, 400, "keep TCP or UDP on: with both off nothing can pass")
+		return
 	}
 	if p.IP == "" {
 		fail(w, 507, "no VPN addresses left")
@@ -623,6 +663,7 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	cfg["id"] = id
+	cfg["tcp"], cfg["udp"] = !p.NoTCP, !p.NoUDP
 	if c, _ := cfg["conf"].(string); c != "" {
 		cfg["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(c, 380))
 	}

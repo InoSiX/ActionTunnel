@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	version       = "0.5.0"
+	version       = "0.6.0"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -138,7 +138,7 @@ type App struct {
 	upSince    map[string]time.Time // when each device last came online, for handing the relay back
 	candHolder string               // holder being confirmed by holderWatch
 	candSince  time.Time
-	relayChg   relayChange          // last relay holder change, shown to clients
+	relayChg   relayChange // last relay holder change, shown to clients
 }
 
 var app *App
@@ -381,6 +381,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	a.power = &PowerState{}
 	a.push = newPushHub()
 	a.loadNotes()
+	a.loadSessions()
 
 	if runtime.GOOS == "linux" {
 		a.writeDSMKey()
@@ -405,6 +406,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.keepAwakeLoop()
 	go firewallAtStart(a)
 	go a.vpnLoop()
+	go a.relaunchTray()
 	go a.seenLoop()
 
 	fmt.Printf("Action Tunnel %s on %s (%s)\n", version, a.node.Name, a.node.Kind)
@@ -423,6 +425,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		}
 		a.jobs.saveNow()
 		a.met.saveHistory()
+		a.saveSessions()
 		return
 	}
 	select {}
@@ -627,8 +630,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/cloud/login", site("nas.edit", a.hCloudLogin))
-	m.HandleFunc("GET /api/cloud/login", site("", a.hCloudLoginStatus))
-	m.HandleFunc("POST /api/cloud/login/answer", site("", a.hCloudLoginAnswer))
+	m.HandleFunc("GET /api/cloud/login", node("", a.hCloudLoginStatus))
+	m.HandleFunc("POST /api/cloud/login/answer", node("", a.hCloudLoginAnswer))
 	m.HandleFunc("GET /api/storage/about", site("", a.hStorageAbout))
 	m.HandleFunc("GET /api/pcbackup/paths", node("devices.config", a.hBackupPaths))
 	m.HandleFunc("GET /api/deploy", site("", a.hDeploy))
@@ -638,6 +641,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/inbox", site("", a.hInbox))
 	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))
+	a.routes06(m, site, node)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

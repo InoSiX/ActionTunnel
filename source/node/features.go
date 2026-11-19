@@ -7,9 +7,9 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
-	"encoding/base64"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -227,8 +227,18 @@ var rcloneURLRe = regexp.MustCompile(`http://127\.0\.0\.1:53682/auth\?state=[A-Z
 // itself. The phone app catches the answer and passes it on; in another browser,
 // the person pastes the address the sign-in ended on.
 func (a *App) hCloudLogin(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	var in struct{ Provider, Name, Folder string }
+	var in struct {
+		Provider, Name, Folder string
+		// the owner's own app registration with the provider (optional): its name, e.g.
+		// "Action Tunnel", is then what the provider's consent page shows instead of rclone
+		ClientID, ClientSecret string
+	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	in.ClientID, in.ClientSecret = strings.TrimSpace(in.ClientID), strings.TrimSpace(in.ClientSecret)
+	if strings.ContainsAny(in.ClientID+in.ClientSecret, "\r\n \t") || len(in.ClientID) > 300 || len(in.ClientSecret) > 300 {
+		fail(w, 400, "the app ID or secret has spaces or line breaks in it")
 		return
 	}
 	if !authProviders[in.Provider] {
@@ -272,7 +282,15 @@ func (a *App) hCloudLogin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	l := &cloudLogin{Provider: in.Provider, Name: name, State: "starting", started: time.Now()}
 	id := randHex(8)
 	cloudLogins.Store(id, l)
-	cmd := exec.Command(bin, "authorize", in.Provider, "--auth-no-open-browser")
+	args := []string{"authorize", in.Provider}
+	if in.ClientID != "" {
+		args = append(args, in.ClientID, in.ClientSecret)
+	}
+	args = append(args, "--auth-no-open-browser")
+	if t := rcloneAuthTemplate(bin); t != "" {
+		args = append(args, "--template", t) // the page after signing in says Action Tunnel, not rclone
+	}
+	cmd := exec.Command(bin, args...)
 	hideWindow(cmd)
 	stdout, _ := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
@@ -348,6 +366,9 @@ func (a *App) hCloudLogin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		l.State = "saving"
 		sid := "st-" + randHex(6)
 		rec := StorageRec{Name: l.Name, Type: "cloud", Share: strings.Trim(in.Folder, "/"), Opts: map[string]string{"provider": l.Provider, "token": tok}}
+		if in.ClientID != "" { // the token can only be renewed with the app that issued it
+			rec.Opts["client_id"], rec.Opts["client_secret"] = in.ClientID, in.ClientSecret
+		}
 		a.mu.Lock()
 		err := a.sput(c, "storage", sid, rec, false)
 		a.mu.Unlock()
@@ -369,13 +390,14 @@ func (a *App) hCloudLogin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 502, map[string]any{"error": "rclone did not start the sign-in; is it a recent version?", "id": id})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"id": id, "url": l.AuthURL, "state": l.State, "callback": "http://127.0.0.1:53682/"})
+	// "node": the sign-in runs on this device; the app asks this device for its progress
+	writeJSON(w, 200, map[string]any{"id": id, "url": l.AuthURL, "state": l.State, "callback": "http://127.0.0.1:53682/", "node": a.node.NodeID})
 }
 
 func (a *App) hCloudLoginStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	v, ok := cloudLogins.Load(r.URL.Query().Get("id"))
 	if !ok {
-		fail(w, 404, "this sign-in has ended")
+		writeJSON(w, 404, map[string]any{"error": "this sign-in has ended", "ended": true})
 		return
 	}
 	l := v.(*cloudLogin)
@@ -414,9 +436,9 @@ func (a *App) hCloudLoginAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) 
 
 // storage space, from "rclone about", cached for five minutes
 type aboutEntry struct {
-	at                 time.Time
-	Total, Used, Free  int64
-	Err                string
+	at                time.Time
+	Total, Used, Free int64
+	Err               string
 }
 
 var storageAboutCache sync.Map

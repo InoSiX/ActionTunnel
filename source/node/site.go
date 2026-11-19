@@ -92,8 +92,8 @@ type NodeRec struct {
 	WakeMACs []WakeMAC       `json:"wakeMacs,omitempty"`
 	Pending  []PendingChange `json:"pending,omitempty"`
 	Desc     string          `json:"desc,omitempty"`
-	WebUI    string          `json:"webUi,omitempty"` // e.g. DSM's address; apps show a button for it
-	PawnIO   string          `json:"pawnio,omitempty"` // Windows: "ok" or "missing" (temperatures and fans need it)
+	WebUI    string          `json:"webUi,omitempty"`   // e.g. DSM's address; apps show a button for it
+	PawnIO   string          `json:"pawnio,omitempty"`  // Windows: "ok" or "missing" (temperatures and fans need it)
 	NetWarn  string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
 	VPNPub   string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
 	NoWake   bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device

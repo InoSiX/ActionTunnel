@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package app.actiontunnel
 
@@ -7,6 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,11 +152,18 @@ fun SectionTitle(text: String, right: (@Composable RowScope.() -> Unit)? = null)
     }
 }
 
+/**
+ * A label and its value on one line. The label keeps its width; the value takes the rest,
+ * with at least 16 dp between them, and scrolls sideways when it is too long to fit.
+ */
 @Composable
-fun KV(k: String, v: String, vColor: Color = Color.Unspecified) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(k, color = muted(), modifier = Modifier.weight(1f), fontSize = 14.sp)
-        Text(v, color = vColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+fun KV(k: String, v: String, vColor: Color = Color.Unspecified, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(k, color = muted(), fontSize = 14.sp, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp).basicMarquee())
+        Spacer(Modifier.width(16.dp))
+        Text(v, color = vColor, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f).basicMarquee())
+        trailing?.invoke(this)
     }
 }
 
@@ -250,7 +260,7 @@ fun FormDialog(title: String, fields: List<Field>, ok: String, text: String = ""
     val vals = remember { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.value) } } }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (text.isNotEmpty()) Text(text, fontSize = 14.sp)
             fields.forEach { f ->
@@ -279,3 +289,34 @@ fun ConfirmDialog(title: String, text: String, ok: String, danger: Boolean = fal
 
 @Composable
 fun FlowChips(content: @Composable () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+
+// ---------- dialogs ----------
+
+/**
+ * Every dialog of the app: a frame in the theme colour sets it apart from the screen
+ * behind it, toned down so it does not compete with the buttons.
+ */
+@Composable
+fun AppDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val frame = MaterialTheme.colorScheme.primary.copy(alpha = if (Theme.dark) 0.55f else 0.45f)
+    AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+        modifier = modifier.border(1.5.dp, frame, shape), dismissButton = dismissButton, icon = icon, title = title, text = text,
+        shape = shape, containerColor = MaterialTheme.colorScheme.surface)
+}
+
+/** A button that sits on the same line as a text field, at the field's height. */
+@Composable
+fun FieldButton(text: String, enabled: Boolean = true, outlined: Boolean = false, onClick: () -> Unit) {
+    val m = Modifier.padding(top = 8.dp).height(56.dp)
+    if (outlined) OutlinedButton(onClick, m, enabled = enabled, shape = RoundedCornerShape(12.dp)) { Text(text) }
+    else Button(onClick, m, enabled = enabled, shape = RoundedCornerShape(12.dp)) { Text(text) }
+}

@@ -109,7 +109,7 @@ func probeSite(addr string) probeResult {
 	defer resp.Body.Close()
 	res.Ms = time.Since(start).Milliseconds()
 	var st struct {
-		Setup                         bool
+		Setup                                     bool
 		Name, Node, Site, SiteID, Version, OS, FP string
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || st.Node == "" {

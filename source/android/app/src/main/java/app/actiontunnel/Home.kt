@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Bolt
@@ -222,7 +223,7 @@ fun HomeScreen() {
         }
     }
     power?.let { n -> PowerDialog(n) { power = null } }
-    info?.let { n -> AlertDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
+    info?.let { n -> AppDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
     detail?.let { (id, k) -> TileDetail(id, k) { detail = null } }
     if (layout) HomeLayoutDialog(nodes) { layout = false }
 }
@@ -248,14 +249,16 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = if (online) MaterialTheme.colorScheme.primary else muted())
         Spacer(Modifier.width(8.dp))
         Text(n.s("name"), Modifier.weight(1f, fill = false).basicMarquee(), maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        if (n.b("relay")) Icon(Icons.Outlined.Hub, "Relay holder", Modifier.padding(start = 6.dp).size(15.dp), tint = muted())
+        // the (i) sits right after the name, so it reads as "about this device"
+        IconButton(onInfo, Modifier.size(30.dp)) { Icon(Icons.Outlined.Info, "About this device", Modifier.size(17.dp), tint = muted()) }
+        if (n.b("relay")) Icon(Icons.Outlined.Hub, "Relay holder", Modifier.size(15.dp), tint = muted())
         Spacer(Modifier.width(6.dp))
         var why by remember { mutableStateOf(false) }
         if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openUrl(n.s("webUi")) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
-        IconButton(onInfo, Modifier.size(32.dp)) { Icon(Icons.Outlined.Info, "About this device", Modifier.size(18.dp), tint = muted()) }
+        if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Relay holder settings", Modifier.size(18.dp), tint = muted()) }
     }
 }
 
@@ -273,24 +276,25 @@ fun DeviceInfo(n: JSONObject) {
         if (m != null) KV("Up for", dur(m.l("uptime")))
         KV("System", n.s("os"))
         var upd by remember { mutableStateOf(false) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Action Tunnel", Modifier.weight(1f), color = muted(), fontSize = 14.sp)
-            Text(n.s("version"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            TextButton({ upd = true }) { Text("Update…") }
+        KV("Action Tunnel", n.s("version")) {
+            TextButton({ upd = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 0.dp)) { Text("Update…") }
         }
         if (upd) UpdateDeviceDialog(n) { upd = false }
         KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
         if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
         if (n.b("relay")) KV("Role", "Relay holder (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
-        if (n.s("webUi").isNotEmpty()) TextButton({ openUrl(n.s("webUi")) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Open web interface") }
+        Row {
+            if (n.s("webUi").isNotEmpty()) TextButton({ openUrl(n.s("webUi")) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
+            if (AppState.can("devices.config", n.s("id"))) TextButton({ openDeviceSettings(n.s("id")) }) { Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Settings") }
+        }
     }
 }
 
 fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
     val by = AppState.wake(id)
-    AppState.toast("Wake sent by $by. Waiting for $name…")
+    AppState.toast("Waking $name (sent by $by). This takes up to a minute…")
     repeat(18) { kotlinx.coroutines.delay(5000); AppState.refresh(); if (AppState.nodeObj(id)?.b("online") == true) { AppState.toast("$name is online"); return@launchSafe } }
-    if (AppState.nodeObj(id) != null) AppState.toast("No response after 90 seconds. Check the Wake-on-LAN setting of $name.")
+    if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within 90 seconds. Check that Wake-on-LAN is on for it.")
 }
 
 @Composable
@@ -310,7 +314,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         }
         "power" -> TileBox {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TileLabel("Power"); Spacer(Modifier.weight(1f))
+                TileLabel("Power · hold 3 s"); Spacer(Modifier.weight(1f))
                 IconButton(onPower, Modifier.size(28.dp)) { Icon(Icons.Outlined.MoreHoriz, "More power options", Modifier.size(18.dp), tint = muted()) }
             }
             PowerButtons(n)
@@ -357,45 +361,16 @@ val POWER_ACTS = listOf(
     PowerAct("displayoff", "Display off", "power.lock", Icons.Outlined.DesktopAccessDisabled, false),
 )
 
-fun powerActs(n: JSONObject) = POWER_ACTS.filter { AppState.can(it.perm, n.s("id")) && (n.s("os") == "windows" || it.id !in listOf("hibernate", "signout", "displayoff", "lock")) }
-
-@Composable
-fun PowerButtons(n: JSONObject) {
-    val id = n.s("id")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        powerActs(n).forEach { a ->
-            IconButton({
-                AppState.scope.launchSafe {
-                    if (a.confirm && !AppState.confirmBiometric("${a.label} ${n.s("name")}")) return@launchSafe
-                    AppState.api("POST", "/api/power", jobj("action" to a.id), id); AppState.toast("${a.label}: sent to ${n.s("name")}")
-                }
-            }, Modifier.size(40.dp)) { Icon(a.icon, a.label, Modifier.size(21.dp), tint = if (a.confirm) warnC() else MaterialTheme.colorScheme.onSurface) }
-        }
-    }
-}
-
-@Composable
-fun PowerDialog(n: JSONObject, onDismiss: () -> Unit) {
-    val id = n.s("id")
-    val acts = powerActs(n)
-    FormDialog("Power · ${n.s("name")}", listOf(
-        Field("action", "Action", "select", acts.firstOrNull()?.id ?: "", acts.map { it.id to it.label }),
-        Field("delay", "Delay (minutes)", "number", "0"),
-        Field("when", "When", "select", "", listOf("" to "Now (or after the delay)", "transfers" to "When the transfer queue finishes")),
-        Field("force", "Skip the countdown for the signed-in user", "check", "false")), "Send", onDismiss = onDismiss) { v ->
-        val a = v["action"] ?: return@FormDialog
-        if (a in listOf("restart", "shutdown", "signout") && !AppState.confirmBiometric("${cap(a)} ${n.s("name")}")) return@FormDialog
-        AppState.api("POST", "/api/power", jobj("action" to a, "delay" to ((v["delay"]?.toIntOrNull() ?: 0) * 60), "when" to v["when"], "force" to (v["force"] == "true")), id)
-        AppState.toast("Sent to ${n.s("name")}")
-    }
-}
+/** Power commands this account may send to the device, minus the ones hidden from its tile. */
+fun powerActs(n: JSONObject, all: Boolean = false) = POWER_ACTS.filter { AppState.can(it.perm, n.s("id")) && (n.s("os") == "windows" || it.id !in listOf("hibernate", "signout", "displayoff", "lock")) }
+    .filter { all || !powerHidden(n.s("id"), it.id) }
 
 /** Expanded view of a tile. */
 @Composable
 fun TileDetail(id: String, kind: String, onDismiss: () -> Unit) {
     val m = Metrics.cache[id]
     val title = (TILE_KINDS.find { it.kind == kind }?.label ?: kind).removeSuffix(" graph") + " · " + AppState.nodeName(id)
-    AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text("Close") } }, title = { Text(title, fontSize = 18.sp) }, text = {
+    AppDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text("Close") } }, title = { Text(title, fontSize = 18.sp) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (m == null) { Text("No data yet", color = muted()); return@Column }
             val h = Metrics.hist[id] ?: emptyList()
@@ -440,7 +415,7 @@ fun tempColor(v: Double) = if (v > 85) crit() else if (v > 70) warnC() else Colo
 fun HomeLayoutDialog(nodes: List<JSONObject>, onDismiss: () -> Unit) {
     val on = remember { mutableStateListOf<String>().apply { addAll(homeTiles()) } }
     fun toggle(k: String) { if (k in on) on.remove(k) else on.add(k) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Home layout") }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Home layout") }, text = {
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
             nodes.forEach { n ->
                 item { SmallTitle(n.s("name")) }
@@ -638,7 +613,7 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
     var refresh by remember { mutableStateOf(Store.long("refresh", 2).toString()) }
     var ut by remember { mutableStateOf(unit("units_temp", "C")) }
     var un by remember { mutableStateOf(unit("units", "bits")) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Monitor layout") }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Monitor layout") }, text = {
         LazyColumn(Modifier.heightIn(max = 500.dp)) {
             item { SmallTitle("Sections") }
             MON_SECTIONS.forEach { (k, l) -> item { CheckRow(l, hidden["mon.$k"] != true) { hidden["mon.$k"] = hidden["mon.$k"] != true } } }

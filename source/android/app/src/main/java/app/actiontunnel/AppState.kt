@@ -22,7 +22,11 @@ enum class Screen { Sites, Pair, Login, Request, Main }
 
 object AppState {
     lateinit var ctx: Context
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // an error nobody caught in background work is logged and shown, instead of closing the app
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.e("ActionTunnel", "background task failed", e)
+        message = e.message ?: e.javaClass.simpleName
+    })
 
     var screen by mutableStateOf(Screen.Sites)
     var conn: SiteConn? by mutableStateOf(null)
@@ -66,6 +70,25 @@ object AppState {
             conn = SiteConn(s)
             if (s.token.isNotEmpty()) scope.launch { refresh() }
         }
+        watchNetwork()
+    }
+
+    /** Wi-Fi to mobile data or back: find the best address again (LAN at home, the DNS name away). */
+    private fun watchNetwork() {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        var lastLocal: Boolean? = null
+        try {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(n: android.net.Network, caps: NetworkCapabilities) {
+                    val local = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    if (lastLocal != null && lastLocal != local) scope.launch {
+                        conn?.let { c -> c.addr = ""; c.onResume(Long.MAX_VALUE) }
+                        if (screen == Screen.Main) { kotlinx.coroutines.delay(1500); refresh() }
+                    }
+                    lastLocal = local
+                }
+            })
+        } catch (_: Exception) {}
     }
 
     fun toast(m: String) { if (!quiet()) message = m }

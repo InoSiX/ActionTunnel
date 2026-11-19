@@ -606,6 +606,10 @@ namespace ActionTunnel.Desktop
                 case "launch":
                     Launch(Str(c, "exe"), Str(c, "cmd"));
                     break;
+                case "open":
+                    var oid = id;
+                    Task.Run(() => Result(oid, OpenFile(Str(c, "exe"))));
+                    break;
                 case "install-pawnio":
                     Task.Run(() => InstallPawnIO(Str(c, "exe")));
                     break;
@@ -651,6 +655,64 @@ namespace ActionTunnel.Desktop
             }
             catch { }
         }
+
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+        static extern int AssocQueryString(int flags, int str, string assoc, string extra, StringBuilder outBuf, ref uint outLen);
+
+        /// <summary>The program Windows opens a file type with (".pdf" → C:\...\Acrobat.exe), or "".</summary>
+        static string Handler(string ext)
+        {
+            uint n = 1024; var sb = new StringBuilder((int)n);
+            return AssocQueryString(0x40 /* ASSOCF_NOTRUNCATE */, 2 /* ASSOCSTR_EXECUTABLE */, ext, null, sb, ref n) == 0 ? sb.ToString() : "";
+        }
+
+        /// <summary>
+        /// Opens a file on this desktop as a double-click would: a document in its app,
+        /// a program by starting it (Windows shows its own prompt if it asks for
+        /// administrator rights). Answers which process opened, as JSON, so whoever asked
+        /// can close it again.
+        /// </summary>
+        string OpenFile(string path)
+        {
+            var ser = new JavaScriptSerializer();
+            try
+            {
+                if (!File.Exists(path)) return ser.Serialize(new Dictionary<string, object> { { "error", "the file is not there" } });
+                var started = DateTime.Now.AddSeconds(-1);
+                var p = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) ?? "" });
+                tray.Toast("Action Tunnel", "Opened " + Path.GetFileName(path) + " (asked from another device)");
+                Process found = null;
+                if (p != null) { try { p.WaitForInputIdle(4000); } catch { } found = p; }
+                else
+                {
+                    // the file went to an app that was already running, or a launcher that
+                    // handed it on: the newest process of the file type's program
+                    var exe = Handler(Path.GetExtension(path));
+                    var name = Path.GetFileNameWithoutExtension(exe);
+                    Thread.Sleep(2500);
+                    if (name != "")
+                        found = Process.GetProcessesByName(name).OrderByDescending(x => { try { return x.StartTime; } catch { return DateTime.MinValue; } }).FirstOrDefault();
+                }
+                var o = new Dictionary<string, object> { { "file", Path.GetFileName(path) } };
+                if (found != null)
+                {
+                    try { found.Refresh(); } catch { }
+                    bool isNew = false; try { isNew = found.StartTime >= started; } catch { }
+                    o["pid"] = SafeId(found); o["name"] = SafeName(found); o["new"] = isNew;
+                    try { o["title"] = found.MainWindowTitle; } catch { }
+                    try { o["exited"] = found.HasExited; } catch { }
+                }
+                return ser.Serialize(o);
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                return ser.Serialize(new Dictionary<string, object> { { "error", "the person at the PC said no to the Windows prompt" } });
+            }
+            catch (Exception e) { return ser.Serialize(new Dictionary<string, object> { { "error", "could not open it: " + e.Message } }); }
+        }
+
+        static int SafeId(Process p) { try { return p.Id; } catch { return 0; } }
+        static string SafeName(Process p) { try { return p.ProcessName + ".exe"; } catch { return ""; } }
 
         static string RunScript(string shell, string body, Dictionary<string, object> env)
         {

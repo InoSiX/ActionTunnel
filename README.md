@@ -1,4 +1,4 @@
-# Action Tunnel 0.5.0
+# Action Tunnel 0.6.0
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/` | Windows service, app and sensor helper | Right-click `windows\Install.cmd` › **Run as administrator**. Open Action Tunnel from the Start menu or the tray icon. `Uninstall.cmd` removes it. |
-| `android/ActionTunnel-0.5.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.5.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.5.0_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.5.0_amd64.deb` |
+| `windows/ActionTunnel-0.6.0-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by 0.5 devices that update themselves. |
+| `android/ActionTunnel-0.6.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.6.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.0_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.0_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -69,6 +69,72 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.0
+
+**Staying signed in**
+- Updating a device no longer signs anyone out. Before the service restarts (an update, a settings
+  restart, the Windows installer or a Linux/Synology package upgrade stopping it), it seals the open
+  sessions with its vault key; the new version loads them once and deletes the file. The web page,
+  the Windows app and the phones carry on.
+
+**Windows installer and remote updates**
+- `ActionTunnel-0.6.0-Setup.exe` replaces `Install.cmd`: a normal setup wizard, an entry in Settings ›
+  Apps with an uninstaller, and the Start menu shortcut. The tray app is started as the signed-in user,
+  not as the administrator.
+- **Update now** (phone, web or Windows app) and automatic updates run the installer silently on the PC:
+  the service downloads it, checks it against the signed manifest, starts it and is stopped by it; the
+  new service starts and brings the tray app back on the desktop of whoever is signed in.
+
+**VPN**
+- Switching the VPN off in the app now always disconnects (a reconnect still running could switch it
+  back on, and Android's VPN service is now stopped as well).
+- **No handshake:** the Synology package did not open UDP 47112 in DSM's firewall. It does now (as a
+  port rule, also offered to the router). The app tries the holder's other addresses when one doesn't
+  answer within 15 seconds, and then says exactly what to check (port forwarding, UPnP, DSM firewall).
+- **Internet through the relay holder** (was "Send all traffic through home") and **TCP / UDP**: choose
+  which kinds of traffic may pass. The holder enforces it for that device; name lookups (DNS) always pass.
+
+**Android app**
+- **Crash reports:** a force close is recorded with what happened; on the next start the app shows it
+  and offers **Send to site** (saved in `crash-reports.log` in the device's data folder and its log),
+  **Share** or **Not now**. Settings › Crash reports keeps the last 20.
+- Fixed the crash in Files with cloud storage: Google Drive allows two files of the same name in one
+  folder, which the list could not show. The Task Manager list had the same weakness.
+- **This phone in Files:** **Allow access to all files** browses the whole phone storage. Picked folders
+  are now writable, so a phone folder can be a copy destination too (not only Downloads › Action Tunnel).
+- **Address choice:** on Wi-Fi the app goes to the devices' home addresses first; on mobile data it skips
+  them (unless the VPN is on) and uses the dynamic DNS name. Changing network finds the best address again.
+- **Cloud sign-in:** "The sign-in ended. Try again." appeared while the browser was in front (Android
+  pauses the app's network), even though the account was then added. The app now waits, asks the
+  device that runs the sign-in, and reports the real result. The page shown after signing in says
+  Action Tunnel. The provider's own consent page names rclone (the open-source tool Action Tunnel uses
+  for cloud storage) unless you register your own app with the provider: **Sign-in page says "rclone"?**
+  in the Add dialog takes its ID and secret.
+- **Open on the PC:** select a file in a Windows PC's folder and open it there, as a double-click would:
+  documents open in their app, programs (.exe, .msi, .bat…) start. The app shows which program opened
+  (name, window, process ID) and offers **Close it**. Needs "Control processes" on that PC. Also in the
+  web interface.
+- **Power commands:** every power button acts only after being held for 3 seconds (a ring fills); shutting
+  down also asks once more and says whether the PC can be woken again. Buttons can be hidden per device
+  (Settings › Power buttons in the app, Home layout in the web interface; saved with your account).
+- **Devices** (More): an administrator changes any device's settings from the phone: name, description,
+  connection and dynamic DNS, automatic updates, and its **shared folders** (browse the device's drives,
+  add, stop sharing). **Relay holder** jumps straight to the holder's settings; the relay holder's Home
+  header and every device's ⓘ have a settings button. The web interface (and so the Windows app) has a
+  **Relay holder** button in Settings.
+- **qBittorrent** gets a screen like its own Web UI: speeds, limits and free space, filters (downloading,
+  seeding, completed, paused, active, errored) and categories, search, sorting, add a magnet link or a
+  .torrent file from the phone, details per torrent (seeds, peers, ratio, paths), pause/resume, force
+  start, recheck, reannounce, category, speed limits, move to top, remove (with or without the files),
+  and long-press to select several.
+- Layout: dialogs have a frame in the theme colour; label/value rows keep a gap and scroll long values
+  instead of overlapping (the device ⓘ dialog); the update dialog lines up both versions and colours the
+  state; ⓘ sits right after the device name; text fields and their buttons share a line (Tools, pairing,
+  device settings); clearer wording throughout.
+
+**Is Gradle a better fit for the Android app?** It already is a Gradle project (Kotlin DSL, Android Gradle
+Plugin 8.10, Gradle 8.14, Jetpack Compose), the standard setup Android Studio opens directly. Nothing to change.
 
 ## New in 0.5.0
 
@@ -357,9 +423,24 @@ waiting change as *before → now*, across all pages, until you restart or disca
 - **Security.** See REVIEW.md: device-signed node calls, site key rotation on removal, phone
   sign-in on any device, and push tied to device removal.
 
-Default ports: TCP 47110 (app and web), UDP 47111 (discovery on the local network).
+Default ports: TCP 47110 (app and web), UDP 47111 (discovery on the local network), UDP 47112 (VPN, on the relay holder).
 
 ## Tested here vs. not
+
+**Tested in this Linux build environment (0.6.0):**
+- The Linux build: a site set up, signed in, the service stopped with SIGTERM (as systemd and DSM do)
+  and started again: the same session still works afterwards, and the saved file is gone.
+- Unit tests: sessions saved and restored (expired ones dropped), the VPN's TCP/UDP choice (DNS always
+  passes), and this release's manifest verifies with the release key and lists the Windows installer.
+- In a browser: Home, Settings, Files and More without script errors; a power button needs the 3-second
+  hold (a click only says "Keep holding").
+- The APK is signed with the same certificate as 0.5.0, so it installs over it (version code 60).
+- The installer builds with NSIS 3.09; the Windows service, tray app and sensor helper compile.
+
+**Compiled but not run here (0.6.0):** the Android app on a phone (VPN switch and options, crash
+reports, phone storage, qBittorrent screen, Devices, power hold), the Windows installer and silent
+remote update (stopping and restarting the service, the tray coming back), opening files on a PC, and
+the Synology firewall rule for UDP 47112. Test those on your hardware.
 
 **Tested in this Linux build environment (0.5.0):**
 - 35 end-to-end checks with two real nodes: site, adoption, live speed test (latency, download,
@@ -402,7 +483,8 @@ package on DSM. Test those on your hardware.
 
 ## Rebuilding
 
-`source/build.sh` needs Go 1.24+, .NET SDK 8, JDK 17+ with the Android SDK, python3 and dpkg-deb.
+`source/build.sh` needs Go 1.24+, .NET SDK 8, NSIS 3 (`makensis`, for the Windows installer; `apt install nsis`
+works on Linux), JDK 17+ with the Android SDK, python3 and dpkg-deb.
 Signing keys are not in this repository. `build.sh` looks for them in `../ActionTunnel-keys/`, or where
 `AT_KEYSTORE_PROPS` (Android) and `AT_RELEASE_KEY` (update manifest) point.
 

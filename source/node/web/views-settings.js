@@ -3,7 +3,7 @@
 
 VIEWS.settings=async V=>{const t=S.sub||"general";const cfg=canAny("devices.config");
  const tl=[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["notifications","Notifications",true],["account","My account",true],["theme","Theme and units",true],["updates","Updates",cfg],["backup","Backup and reset",S.me.master||canAny("users.manage")]].filter(x=>x[2]).map(x=>[x[0],x[1]]);
- V.innerHTML=head("Settings",["general","connection","folders","power","updates"].includes(t)?"This device: "+esc(nodeName(S.node)):"",`<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
+ V.innerHTML=head("Settings",["general","connection","folders","power","updates"].includes(t)?"This device: "+esc(nodeName(S.node)):"",`${(()=>{const h=(S.site.nodes||[]).find(n=>n.relay);return h&&can("devices.config",h.id)&&(h.id!==S.node||!["general","connection","folders","power","updates"].includes(t))?`<button class="btn sm" data-act="relayCfg" data-arg="${h.id}" title="Settings of the device that holds the relay">${svg("hub",16)}Relay holder: ${esc(h.name)}</button>`:""})()}<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
  (["general","connection","folders","power","updates"].includes(t)?nodeChips(x=>x.online&&can("devices.config",x.id)):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
  const el=$("#sv");try{await ({general:setGeneral,connection:setConnection,folders:setFolders,power:setPower,notifications:setNotify,account:setAccount,theme:setTheme,updates:setUpdates,backup:setBackup}[t]||setGeneral)(el)}catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
 async function nodeCfg(){return await nodeApi("/api/node/settings")}
@@ -211,3 +211,6 @@ VIEWS.welcome=async V=>{const i=Math.max(0,WSTEPS.findIndex(s=>s[0]===S.sub));co
 function tokenHelp(t){t=t||{};const how="Paste only the token itself: it starts with github_pat_ (fine-grained, recommended) or ghp_. On GitHub: Settings › Developer settings › Personal access tokens › Fine-grained tokens › Generate new token; Repository access: only this repository; Permissions › Contents: Read-only. Not a password, session cookie or SSH key.";
  if(!t.set)return how;if(t.shape!=="ok")return "The saved value is not a GitHub token. "+how;
  return `Saved: ${t.kind} token ${t.hint}${t.trimmed?" (extra text around it was removed)":""}. ${t.kind==="classic"?"A classic token can read every repository of the account; a fine-grained one limited to this repository is safer. ":""}It stays on your devices; downloads pass through them.`}
+
+// the relay holder's settings, from any device: the request is passed on to it
+ACT.relayCfg=a=>{setNode(a);location.hash="#/settings/connection"};

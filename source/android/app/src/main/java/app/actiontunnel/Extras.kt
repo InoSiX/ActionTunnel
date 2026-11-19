@@ -56,7 +56,7 @@ fun notAnswering(n: JSONObject?) = n != null && !n.b("online") && n.b("seen") &&
 
 @Composable
 fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("${n.s("name")} is not answering") }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = { Text("${n.s("name")} is not answering") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("It sends signs of life (last ${ago(n.l("lastSeen"))}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.", fontSize = 14.sp)
             if (n.s("netWarn").isNotEmpty()) Text(n.s("netWarn"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -98,7 +98,7 @@ fun PawnDialog(n: JSONObject, onDismiss: () -> Unit) {
     val canInstall = AppState.can("devices.config", n.s("id")) && n.b("online")
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("PawnIO on ${n.s("name")}") }, text = {
+    AppDialog(onDismissRequest = onDismiss, title = { Text("PawnIO on ${n.s("name")}") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Temperatures, fan speeds, GPU data and disk activity on Windows come from LibreHardwareMonitor, which needs the PawnIO driver: a small signed driver installed separately. Without it, CPU, memory, disks and network still work.", fontSize = 14.sp)
             Text(if (canInstall) "Install starts the official installer on ${n.s("name")}; Windows asks someone at that PC to confirm." else "On ${n.s("name")}, download the installer from pawnio.eu and run it.", fontSize = 13.sp)
@@ -163,7 +163,7 @@ fun ProfileCard() {
         if (uri != null) AppState.scope.launchSafe {
             val txt = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: ""
             val j = try { JSONObject(txt) } catch (_: Exception) { null }
-            if (j == null || j.s("type") != "actiontunnel-profile") { AppState.toast("That file is not an Action Tunnel profile"); return@launchSafe }
+            if (j == null || j.s("type") != "actiontunnel-profile") { AppState.toast("That file isn't an Action Tunnel profile."); return@launchSafe }
             j.optJSONObject("layout")?.let { AppState.prefs = it }
             j.optJSONObject("theme")?.let { Theme.fromServer(it) }
             AppState.api("POST", "/api/me/prefs", jobj("layout" to AppState.prefs, "theme" to j.optJSONObject("theme")))
@@ -213,7 +213,7 @@ object AppUpdate {
 
     fun install(ctx: Context, f: File) {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
-            AppState.toast("Allow Action Tunnel to install apps, then press Install again")
+            AppState.toast("Android needs your OK first: allow Action Tunnel to install apps, then tap Install again.")
             ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }

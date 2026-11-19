@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds every Action Tunnel deliverable from source into the release folder next to "source/".
-# Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), JDK 17+ with the
-# Android SDK (ANDROID_HOME), python3 (packaging), tar, dpkg-deb.
+# Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), NSIS 3 (makensis,
+# the Windows installer), JDK 17+ with the Android SDK (ANDROID_HOME), python3, tar, dpkg-deb.
 set -euo pipefail
-VERSION=0.5.0
+VERSION=0.6.0
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
 export GOTOOLCHAIN=local CGO_ENABLED=0
@@ -21,7 +21,10 @@ dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -o "$OUT/windows/app
 rm -f "$OUT/windows/app/"*.pdb "$OUT/windows/app/"*.config.bak
 # WebView2 loader next to the exe as well as in runtimes/
 cp "$OUT/windows/app/runtimes/win-x64/native/WebView2Loader.dll" "$OUT/windows/app/" 2>/dev/null || true
-cp "$SRC/packaging/windows/Install.cmd" "$SRC/packaging/windows/Uninstall.cmd" "$OUT/windows/"
+rm -f "$OUT/windows/Install.cmd" "$OUT/windows/Uninstall.cmd" "$OUT/windows/"ActionTunnel-*-Setup.exe
+# the installer (NSIS): a wizard when run by hand, silent (/S) for remote updates
+makensis -V2 -DVERSION="$VERSION" -DAPPDIR="$OUT/windows/app" -DICON="$SRC/assets/icon.ico" \
+  -DOUTFILE="$OUT/windows/ActionTunnel-$VERSION-Setup.exe" "$SRC/packaging/windows/ActionTunnel.nsi"
 
 echo "== Synology package (DSM 7, x86-64)"
 T="$(mktemp -d)"
@@ -70,10 +73,12 @@ echo "== Android"
 cd "$SRC/android"
 # signing keys are kept outside the source tree (default: ../../ActionTunnel-keys)
 export AT_KEYSTORE_PROPS="${AT_KEYSTORE_PROPS:-$(dirname "$OUT")/ActionTunnel-keys/keystore.properties}"
-if [ -f "$AT_KEYSTORE_PROPS" ]; then gradle_task=assembleRelease; else gradle_task=assembleDebug; fi
+if [ -f "$AT_KEYSTORE_PROPS" ]; then variant=release; else variant=debug; fi
+gradle_task="assemble${variant^}"
 (./gradlew ":app:$gradle_task" -q 2>/dev/null || gradle ":app:$gradle_task" -q)
 mkdir -p "$OUT/android"
-cp app/build/outputs/apk/*/app-*.apk "$OUT/android/ActionTunnel-$VERSION.apk"
+rm -f "$OUT/android/"ActionTunnel-*.apk
+cp "app/build/outputs/apk/$variant/app-$variant.apk" "$OUT/android/ActionTunnel-$VERSION.apk"
 
 echo "== Signed update manifest (updates/stable/manifest.json)"
 KEY="${AT_RELEASE_KEY:-$(dirname "$OUT")/ActionTunnel-keys/release-private.key}"
@@ -88,7 +93,8 @@ if [ -f "$KEY" ]; then
     -f "pkg-synology-amd64=synology/ActionTunnel-$VERSION-x86_64.spk:Synology package (DSM 7, x86-64)" \
     -f "pkg-deb-amd64=linux-x64/actiontunnel_${VERSION}_amd64.deb:Debian/Ubuntu package (x64)" \
     -f "pkg-deb-arm64=raspberry-pi-arm64/actiontunnel_${VERSION}_arm64.deb:Raspberry Pi package (arm64)" \
-    -link "pkg-windows=https://github.com/InoSiX/ActionTunnel/tree/main/windows:Windows package (folder on GitHub)")
+    -f "setup-windows-amd64=windows/ActionTunnel-$VERSION-Setup.exe" \
+    -f "pkg-windows=windows/ActionTunnel-$VERSION-Setup.exe:Windows installer")
 else
   echo "   release key not found ($KEY): no manifest written, devices will not offer this build"
 fi

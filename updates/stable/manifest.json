@@ -1,64 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858115910,
+  "expires": 1858135154,
   "files": {
     "linux-amd64": {
-      "sha256": "9bd0315cdb6193e9f068cda0ab8dfe15424aae24a7a8282a6ed9a6f2fd83939a",
-      "size": "14094520",
+      "sha256": "dd89b646b47f14e35a3253cc02f267e7ed5a2217eddb63786d1755091d4449fb",
+      "size": "14139576",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "8f8124046e210c2cbc1efefcf55f7787ea278b071ffb6a829ded4b954fd314a0",
-      "size": "13369528",
+      "sha256": "42e5edaae69ca965ac4b5ef84feaf29e4b2785e293eb2306b5bf7fb018d0e1cd",
+      "size": "13435064",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "1fd8c8bd806c7a69939a95acfe7141e15d26cb7ddc06ce8b758814d96616ecfb",
-      "size": "15255030",
-      "url": "android/ActionTunnel-0.5.0.apk"
+      "sha256": "e0cc4a89b2426bc612c4d4b9956efdc0391a077b7c483689e49a61ea1c41cf1c",
+      "size": "15451786",
+      "url": "android/ActionTunnel-0.6.0.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "f56ecaf8edd28bc4a206d8f869c37bc3054ef93ca64d8a6a767b3e2d8eacd3c2",
-      "size": "4573920",
-      "url": "linux-x64/actiontunnel_0.5.0_amd64.deb"
+      "sha256": "d1a135eb691d24e5a83e4cb5a0e17b910c0e81646d7f9ba79b504dd3bd22b4d9",
+      "size": "4587708",
+      "url": "linux-x64/actiontunnel_0.6.0_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "4b42814d9d7f40b1ada395d3d43ae4060b248472c6c7c4823ad0505ee47bb1d6",
-      "size": "4143356",
-      "url": "raspberry-pi-arm64/actiontunnel_0.5.0_arm64.deb"
+      "sha256": "313caed09cb683eb06f99447f7d9ce54f8251c6626f177606b3f38f7860d1327",
+      "size": "4152142",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.0_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "5f6c830aaa90649c343e31957fe5d3fa8b2d6c719c88707849e5711859e5202b",
-      "size": "5580800",
-      "url": "synology/ActionTunnel-0.5.0-x86_64.spk"
+      "sha256": "8bc4e7ec199728ae1428a2e432a5c0300b0ba4d271234f74afe7764a3e0033ee",
+      "size": "5601280",
+      "url": "synology/ActionTunnel-0.6.0-x86_64.spk"
     },
     "pkg-windows": {
-      "label": "Windows package (folder on GitHub)",
-      "link": "https://github.com/InoSiX/ActionTunnel/tree/main/windows"
+      "label": "Windows installer",
+      "sha256": "8920c62fafe69a271f531e4aceb763bdf6bb356b4d59f9e3a107b03e31c4d028",
+      "size": "5973875",
+      "url": "windows/ActionTunnel-0.6.0-Setup.exe"
+    },
+    "setup-windows-amd64": {
+      "sha256": "8920c62fafe69a271f531e4aceb763bdf6bb356b4d59f9e3a107b03e31c4d028",
+      "size": "5973875",
+      "url": "windows/ActionTunnel-0.6.0-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "1506cb4165776546acaf2aed4398a394d1a3e40ff38e5265855f5052942ef2e0",
-      "size": "14678016",
+      "sha256": "43be9b34d5b3a8044cad2da4f44de4105d75a712eda61b5f51729c9459a4bedc",
+      "size": "14727680",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "a8d84ae3603f5578433f023d65ae55a7df6c7c2366c70750e81846279e3a9a5d",
-      "size": "69120",
+      "sha256": "276e576efc7edee8b8ab8576339543866aba5919ba0f60e1205988edd4250e4f",
+      "size": "71680",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "745748ca322a52a239125d266df858caaaf32c30615bb94be154ff53623dc2f3",
+      "sha256": "420b8fcb9d287e567702813d726859406a738d487b5c7b00d88db62c45fbc443",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "0.5.0: VPN to the relay holder, cloud sign-in and space, PC backups, Deployment, phones in Files, Transfers button, fixes for wake from sleep, Public networks and the power countdown.",
-  "sig": "i4/11uN0ncmLXGZ/aziA/V0v126m0YGErolojIVxEYrepXwxItB/ULFWzzhIA2SLdYpLTz7k5Z+h82p6Q/eDCA==",
-  "version": "0.5.0"
+  "notes": "VPN fixes and options, qBittorrent screen, Windows installer, open files on PCs, device settings from the app, crash reports",
+  "sig": "AbSCdSg8Vsf3kKDqGtGXzjPeHLpl84SxbXNfiNx+R3qPRU9LnFuFbobEzzSAE4LjRsp8fk/RebNe8iFiU5UdDQ==",
+  "version": "0.6.0"
 }

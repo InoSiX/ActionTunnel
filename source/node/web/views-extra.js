@@ -134,7 +134,7 @@ ACT.sendPhone=async()=>{const P=F.panes[0].sel.size?F.panes[0]:F.panes[1];if(!P.
 
 // ---------- device version and update ----------
 ACT.devUpdate=async a=>{const n=nodeById(a);let u;try{u=await api("/api/update/check","GET",undefined,a)}catch(e){toast(e.message);return}
- const cmd=n.os==="windows"?`Download the Windows package (Deployment), then right-click Install.cmd › Run as administrator`:/synology/.test(n.os)?"Package Center › Manual Install › choose the .spk":n.arch==="arm64"||n.os==="raspberrypi"?`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_arm64.deb`:`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_amd64.deb`;
+ const cmd=n.os==="windows"?`Run ActionTunnel-Setup.exe on the PC (download it from Deployment)`:/synology/.test(n.os)?"Package Center › Manual Install › choose the .spk":n.arch==="arm64"||n.os==="raspberrypi"?`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_arm64.deb`:`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_amd64.deb`;
  await dialog({title:"Update "+n.name,cancel:"Close",ok:u.available&&u.canApply&&can("devices.config",a)?"Update now":"",onOk:async()=>{const r=await api("/api/update/apply","POST",{},a);toast(r.message||"Updating… the device restarts",8000)},
   body:`<dl class="kv"><dt>Installed</dt><dd>${esc(u.current)}</dd><dt>Latest</dt><dd>${esc(u.latest||"–")}${u.available?' <span class="pill acc">update available</span>':u.latest?' <span class="pill good">up to date</span>':""}</dd></dl>${u.error?`<p class="small crit">${esc(u.error)}</p>`:""}
   <p class="small"><b>Update command</b> (by hand on the device):</p>${copyField("Command",cmd,cmd)}<p class="xs muted">Or press Update now: the device downloads the signed release and restarts.</p>`})};

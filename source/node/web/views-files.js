@@ -77,6 +77,7 @@ function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===
  const files=P.ents.filter(e=>P.sel.has(e.name)&&!e.dir);
  el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+(e.size||0),0))}</span>
  ${files.length&&!P.cached&&canAny("files.download")?`<button class="btn sm" data-act="paneDownload" data-arg="${i}">${svg("down",16)}Download</button>`:""}
+ ${files.length===1&&n===1&&!P.cached&&openablePC(P.loc)?`<button class="btn sm" data-act="paneOpenPC" data-arg="${i}" title="Open it on that PC, as a double-click there would">${svg("play",16)}Open on ${esc(openablePC(P.loc).name)}</button>`:""}
  ${files.length===1&&/\.(png|jpe?g|gif|webp|txt|log|md|json|csv|pdf|mp4|mp3)$/i.test(files[0].name)?`<button class="btn sm" data-act="panePreview" data-arg="${i}">${svg("eye",16)}Preview</button>`:""}
  ${n===1&&!P.cached?`<button class="btn sm" data-act="paneRename" data-arg="${i}">Rename</button>`:""}${!P.cached?`<button class="btn sm danger" data-act="paneDelete" data-arg="${i}">Delete</button>`:""}`:"";
  const s0=F.panes[0].sel.size,s1=F.panes[1].sel.size,b=$("#copybtn");if(b){b.disabled=!(s0||s1)||!canAny("files.transfer");b.textContent=s0?"Copy to right →":s1?"← Copy to left":"Copy"}
@@ -146,3 +147,12 @@ async function drawSaved(){try{const [s,sc]=await Promise.all([api("/api/savedjo
 ACT.runsaved=async a=>{const j=await api("/api/savedjobs/run","POST",{id:a});toast("Started on "+(j.nodeName||""));go("transfers")};
 ACT.delsaved=async a=>{if(await confirmDo("Delete this saved job?","Delete",true)){await api("/api/savedjobs?id="+a,"DELETE");drawSaved()}};
 function schedText(w){if(!w)return"";const D=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];switch(w.type){case"daily":return"Every day at "+w.time;case"weekly":return(w.days||[]).map(d=>D[d]).join(", ")+" at "+w.time;case"interval":return"Every "+w.every+" min";case"once":return"Once, "+when(w.at);case"idle":return"When idle for "+w.idle+" min"}return w.type}
+
+// open a file on the Windows PC it lives on, then offer to close what opened
+function openablePC(loc){const p=(loc||"").split("/");if(p[0]!=="n")return null;const n=nodeById(p[1]);return n&&n.os==="windows"&&n.online&&can("procs.control",n.id)?n:null}
+ACT.paneOpenPC=async a=>{const P=F.panes[+a],nm=[...P.sel][0],pc=openablePC(P.loc);toast("Opening "+nm+" on "+pc.name+"…");
+ const r=await api("/api/fs/open","POST",{loc:joinLoc(P.loc,nm)});
+ const info=r.pid?`<dl class="kv"><dt>App</dt><dd>${esc(r.name)}</dd>${r.title?`<dt>Window</dt><dd>${esc(r.title)}</dd>`:""}<dt>Process ID</dt><dd>${r.pid}</dd></dl>${r.new?"":`<p class="small warn">${esc(r.name)} was already running, so the file opened in it. Closing it closes everything open in ${esc(r.name)}.</p>`}`:`<p class="small muted">Windows didn't say which app opened it. Close it from Tasks if you need to.</p>`;
+ const close=r.pid&&!r.exited;
+ if(await dialog({title:"Opened on "+pc.name,body:`<p><b>${esc(r.file||nm)}</b></p>${info}`,cancel:close?"Leave it open":"OK",ok:close?"Close "+r.name:null,okDanger:true}))
+  {await api("/api/processes/action","POST",{pid:r.pid,action:"kill"},pc.id);toast("Closed "+r.name+" on "+pc.name)}};

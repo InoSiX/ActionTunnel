@@ -58,7 +58,15 @@ fun ConnectorsScreen() {
     var action by remember { mutableStateOf<Pair<JSONObject, String?>?>(null) }
     Every(30000) { list = AppState.api("GET", "/api/connectors").a("connectors").objs(); if (cur.isEmpty()) cur = list.firstOrNull()?.s("id") ?: "" }
     val c = list.find { it.s("id") == cur }
-    Every(5000, cur) { if (c != null) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
+    Every(3000, cur) { if (c != null) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
+    // qBittorrent gets a screen of its own, like its Web UI
+    if (c != null && c.s("type") == "qbittorrent" && view.s("status") == "connected" && view.has("raw")) {
+        Column(Modifier.fillMaxSize()) {
+            if (list.size > 1) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+            QbitScreen(c, view) { AppState.scope.launchSafe { kotlinx.coroutines.delay(400); view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } }
+        }
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (list.size > 1) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
         if (c == null) { item { Empty("No connectors yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
@@ -218,6 +226,7 @@ fun SettingsScreen() {
             }
         }
         item { UnitsCard() }
+        item { PowerButtonsCard() }
         item { UpdateCard() }
         item { ProfileCard() }
         item {
@@ -242,6 +251,23 @@ fun SettingsScreen() {
                 }
             }
         }
+        item {
+            var ver by remember { mutableStateOf(0) }
+            val crashes = remember(ver) { CrashLog.list() }
+            var show by remember { mutableStateOf<java.io.File?>(null) }
+            Card(padding = 12) {
+                Text("Crash reports", fontWeight = FontWeight.SemiBold)
+                if (crashes.isEmpty()) Text("No crashes recorded. If the app ever closes by itself, the report is kept here.", color = muted(), fontSize = 13.sp)
+                crashes.take(5).forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { show = f }) {
+                        Text(whenStr(f.lastModified() / 1000), Modifier.weight(1f), fontSize = 13.sp)
+                        Text(f.useLines { l -> l.drop(6).firstOrNull { it.isNotBlank() } ?: "" }.substringBefore(":").substringAfterLast("."), color = muted(), fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+                if (crashes.isNotEmpty()) TextButton({ CrashLog.clear(); ver++ }) { Text("Clear reports", fontSize = 13.sp) }
+            }
+            show?.let { f -> CrashDialog(f) { show = null; CrashLog.seen(f); ver++ } }
+        }
     }
     if (pw) FormDialog("Change password", listOf(Field("old", "Current password", "password"), Field("new", "New password (10 or more characters)", "password")), "Change", onDismiss = { pw = false }) { v ->
         AppState.api("POST", "/api/me/password", jobj("old" to v["old"], "new" to v["new"])); AppState.toast("Password changed")
@@ -258,7 +284,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.5.0"
+const val BuildConfigVersion = "0.6.0"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {

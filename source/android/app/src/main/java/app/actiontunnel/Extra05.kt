@@ -111,17 +111,18 @@ object Inbox {
         } catch (_: Exception) {} finally { busy.set(false) }
     }
 
-    /** Queues a file, or every file of a folder, for download. */
-    suspend fun queue(ctx: Context, loc: String, depth: Int): Int {
+    /** Queues a file, or every file of a folder, for download (into [dest], a phone folder, or Downloads › Action Tunnel). */
+    suspend fun queue(ctx: Context, loc: String, depth: Int, dest: String = ""): Int {
         val parent = loc.substringBeforeLast('/')
         val name = loc.substringAfterLast('/')
         val list = try { AppState.api("GET", "/api/fs/list?loc=" + enc(parent)).a("entries").objs() } catch (_: Exception) { emptyList() }
         val e = list.find { it.s("name") == name }
-        if (e == null || !e.b("dir")) { Downloads.add(ctx, loc, name, e?.l("size") ?: 0); return 1 }
+        if (e == null || !e.b("dir")) { Downloads.add(ctx, loc, name, e?.l("size") ?: 0, dest); return 1 }
         if (depth > 6) return 0
         var n = 0
         val kids = try { AppState.api("GET", "/api/fs/list?loc=" + enc(loc)).a("entries").objs() } catch (_: Exception) { emptyList() }
-        for (k in kids) n += if (k.b("dir")) queue(ctx, "$loc/${k.s("name")}", depth + 1) else { Downloads.add(ctx, "$loc/${k.s("name")}", k.s("name"), k.l("size")); 1 }
+        val sub = if (dest.isEmpty()) "" else "$dest/$name"
+        for (k in kids) n += if (k.b("dir")) queue(ctx, "$loc/${k.s("name")}", depth + 1, sub) else { Downloads.add(ctx, "$loc/${k.s("name")}", k.s("name"), k.l("size"), sub); 1 }
         return n
     }
 }
@@ -134,11 +135,30 @@ object Inbox {
 // there leaves a delivery note that the phone collects when its app is open.
 
 object PhoneFolders {
+    /** Index of the whole phone storage in locations ("p/local/all/..."), when all-files access is on. */
+    const val ALL = "all"
+
+    /** Android 11+: "Allow access to manage all files". Android 10: the storage permission. */
+    fun allAccess(ctx: Context): Boolean = if (android.os.Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        else androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Opens Android's page where the user allows it (the app cannot switch it on by itself). */
+    fun askAllAccess(ctx: Context) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val i = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))
+            try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } else Act.storage?.let { AppState.scope.launchSafe { it() } }
+    }
+
     fun list(): List<Pair<String, Uri>> = Store.str("phoneFolders", "[]").let { JSONArray(it) }.let { a ->
         (0 until a.length()).map { a.getJSONObject(it) }.map { it.s("name") to Uri.parse(it.s("uri")) }
     }
     fun add(ctx: Context, uri: Uri) {
-        ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // read and write: a picked folder can be copied from and copied into
+        try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        catch (_: SecurityException) { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val name = DocumentFile.fromTreeUri(ctx, uri)?.name ?: "Folder"
         val a = JSONArray(Store.str("phoneFolders", "[]"))
         if ((0 until a.length()).none { a.getJSONObject(it).s("uri") == uri.toString() }) a.put(jobj("name" to name, "uri" to uri.toString()))
@@ -152,8 +172,8 @@ object PhoneFolders {
     /** The document for "p/local/<index>/<sub/path>". */
     fun resolve(ctx: Context, loc: String): DocumentFile? {
         val p = loc.split("/")
-        val idx = p.getOrNull(2)?.toIntOrNull() ?: return null
-        var d = list().getOrNull(idx)?.second?.let { DocumentFile.fromTreeUri(ctx, it) } ?: return null
+        var d = if (p.getOrNull(2) == ALL) { if (!allAccess(ctx)) return null; DocumentFile.fromFile(android.os.Environment.getExternalStorageDirectory()) }
+        else { val idx = p.getOrNull(2)?.toIntOrNull() ?: return null; list().getOrNull(idx)?.second?.let { DocumentFile.fromTreeUri(ctx, it) } ?: return null }
         for (part in p.drop(3)) d = d.findFile(part) ?: return null
         return d
     }
@@ -165,7 +185,7 @@ fun isInbox(loc: String) = loc.startsWith("i/")
 
 suspend fun listPhone(ctx: Context, loc: String): List<JSONObject> = withContext(Dispatchers.IO) {
     val d = PhoneFolders.resolve(ctx, loc) ?: throw ApiError(404, "That folder is no longer available. Pick it again.")
-    d.listFiles().sortedWith(compareBy({ !it.isDirectory }, { it.name?.lowercase() })).map { f ->
+    d.listFiles().filter { !(it.name ?: "").startsWith(".") }.sortedWith(compareBy({ !it.isDirectory }, { it.name?.lowercase() })).map { f ->
         jobj("name" to (f.name ?: "?"), "dir" to f.isDirectory, "size" to f.length(), "mod" to f.lastModified() / 1000)
     }
 }
@@ -231,13 +251,25 @@ fun CloudScreen() {
     if (add) {
         var prov by remember { mutableStateOf("drive") }
         var name by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { add = false }, title = { Text("Add a cloud account") }, text = {
+        var own by remember { mutableStateOf(false) }
+        var cid by remember { mutableStateOf("") }
+        var csec by remember { mutableStateOf("") }
+        AppDialog(onDismissRequest = { add = false }, title = { Text("Add a cloud account") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sign in with your account. ${AppState.nodeName(AppState.conn?.nodeId ?: "")} then reaches the service directly; your password is not stored.", fontSize = 13.sp)
+                Text("Sign in with your account on the provider's own page. ${AppState.nodeName(AppState.conn?.nodeId ?: "")} then talks to the service directly. Your password isn't stored anywhere.", fontSize = 13.sp)
                 SelectField("Service", prov, CLOUD_SIGNIN) { prov = it }
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name shown in Files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(if (own) "Hide app registration" else "Sign-in page says \"rclone\"?", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                    modifier = Modifier.clickable { own = !own }.padding(vertical = 4.dp))
+                if (own) {
+                    Text("The provider's page names the app asking for access. Action Tunnel signs in through rclone, a free open-source tool, so it says rclone. " +
+                        "To see your own name (for example \"Action Tunnel\"), register an app with the provider and enter its ID and secret here.", color = muted(), fontSize = 12.sp)
+                    androidx.compose.material3.OutlinedTextField(cid, { cid = it.trim() }, label = { Text("App (client) ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(csec, { csec = it.trim() }, label = { Text("App secret") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
             }
-        }, confirmButton = { Button({ add = false; AppState.scope.launch { signing = CloudLogin.run(prov, name) { signing = it } } }) { Text("Sign in") } },
+        }, confirmButton = { Button({ add = false; val nm = name.ifEmpty { CLOUD_SIGNIN.find { it.first == prov }?.second ?: "" }
+            AppState.scope.launch { signing = CloudLogin.run(prov, nm, if (own) cid else "", if (own) csec else "") { signing = it } } }) { Text("Sign in") } },
             dismissButton = { TextButton({ add = false }) { Text("Cancel") } })
     }
 }
@@ -253,18 +285,20 @@ fun openInFiles(loc: String) {
  * 127.0.0.1:53682 (on the phone) to pass it to the device.
  */
 object CloudLogin {
-    suspend fun run(provider: String, name: String, status: (String) -> Unit): String {
-        val st = try { AppState.api("POST", "/api/cloud/login", jobj("provider" to provider, "name" to name)) } catch (e: ApiError) {
+    suspend fun run(provider: String, name: String, clientId: String = "", clientSecret: String = "", status: (String) -> Unit): String {
+        val st = try { AppState.api("POST", "/api/cloud/login", jobj("provider" to provider, "name" to name, "clientId" to clientId, "clientSecret" to clientSecret)) } catch (e: ApiError) {
             if (e.data.b("needRclone")) {
-                status("Installing rclone (free, from rclone.org) on the device…")
-                try { AppState.api("POST", "/api/rclone/install", JSONObject()) } catch (x: Exception) { return "rclone could not be installed: ${x.message}" }
-                return run(provider, name, status)
+                status("Getting the cloud tool ready on ${AppState.nodeName(AppState.conn?.nodeId ?: "")}…")
+                try { AppState.api("POST", "/api/rclone/install", JSONObject()) } catch (x: Exception) { return "Couldn't set up cloud storage on that device: ${x.message}" }
+                return run(provider, name, clientId, clientSecret, status)
             }
-            return e.message ?: "Sign-in failed"
+            return e.message ?: "The sign-in didn't start"
         }
         val id = st.s("id")
+        // the sign-in runs on the device that started it: always ask that one
+        val node = st.s("node").ifEmpty { AppState.conn?.nodeId ?: "" }
         val catcher = withContext(Dispatchers.IO) { try { java.net.ServerSocket(53682, 4, java.net.InetAddress.getByName("127.0.0.1")) } catch (_: Exception) { null } }
-        status("Sign in in the browser, then come back here.")
+        status("Sign in on the page that opened, then come back here.")
         openUrl(st.s("url"))
         if (catcher != null) AppState.scope.launch(Dispatchers.IO) {
             catcher.soTimeout = 600_000
@@ -272,22 +306,43 @@ object CloudLogin {
                 catcher.accept().use { s ->
                     val line = s.getInputStream().bufferedReader().readLine() ?: ""
                     val path = line.split(" ").getOrNull(1) ?: "/"
+                    val ok = !path.contains("error=")
                     s.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" +
-                        "<html><body style=\"font-family:sans-serif;padding:32px\"><h2>Signed in</h2><p>Return to Action Tunnel.</p></body></html>").toByteArray())
-                    try { AppState.api("POST", "/api/cloud/login/answer", jobj("id" to id, "url" to "http://127.0.0.1:53682$path")) } catch (_: Exception) {}
+                        "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"font-family:sans-serif;padding:32px;text-align:center\">" +
+                        (if (ok) "<h2>You're signed in</h2><p>Go back to Action Tunnel to finish.</p>" else "<h2>The sign-in didn't finish</h2><p>Go back to Action Tunnel and try again.</p>") +
+                        "</body></html>").toByteArray())
+                    // the phone may still be waking its network: try for a while
+                    repeat(10) { n ->
+                        try { AppState.api("POST", "/api/cloud/login/answer", jobj("id" to id, "url" to "http://127.0.0.1:53682$path"), node); return@use } catch (e: ApiError) {
+                            if (e.code == 404 || e.code == 400) return@use
+                        }
+                        delay(1500L * (n + 1))
+                    }
                 }
             } catch (_: Exception) {} finally { catcher.close() }
         }
-        repeat(400) {
+        // Android pauses the app's network while the browser is in front, so failed checks
+        // are normal for a while: only the device saying the sign-in is gone ends it.
+        var failingSince = 0L
+        repeat(500) {
             delay(1500)
-            val s = try { AppState.api("GET", "/api/cloud/login?id=$id") } catch (_: Exception) { return "The sign-in ended. Try again." }
+            val s = try { AppState.api("GET", "/api/cloud/login?id=$id", node = node).also { failingSince = 0 } } catch (e: ApiError) {
+                if (e.data.b("ended")) { catcher?.close(); AppState.refresh()
+                    // finished while the app was away? then it is in the list now
+                    return if (AppState.site.a("storage").objs().any { it.s("name") == name && name.isNotEmpty() }) "$name was added. You'll find it in Files." else "The sign-in ended before it finished. Try again." }
+                if (failingSince == 0L) failingSince = System.currentTimeMillis()
+                if (System.currentTimeMillis() - failingSince > 180_000) { catcher?.close(); return "Lost contact with ${AppState.nodeName(node)} during the sign-in. Check Cloud in a minute: it may have finished anyway." }
+                status("Waiting for the sign-in to finish…")
+                null
+            } ?: return@repeat
             when (s.s("state")) {
-                "done" -> { catcher?.close(); AppState.refresh(); return "${s.s("name")} added. It is in Files." }
-                "error" -> { catcher?.close(); return s.s("error") }
+                "done" -> { catcher?.close(); AppState.refresh(); return "${s.s("name")} was added. You'll find it in Files." }
+                "error" -> { catcher?.close(); return cap(s.s("error")) }
+                "saving" -> status("Signed in. Saving…")
             }
         }
         catcher?.close()
-        return "The sign-in timed out."
+        return "The sign-in took too long. Try again."
     }
 }
 
@@ -300,7 +355,7 @@ fun DeployScreen() {
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { try { data = AppState.api("GET", "/api/deploy") } catch (e: Exception) { err = e.message ?: "" } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Install Action Tunnel on another device: download a package here, or share a link that works on the new device for 24 hours.", color = muted(), fontSize = 13.sp) }
+        item { Text("Setting up another device? Download its package here, or share a link and open it on the new device. Links work for 24 hours.", color = muted(), fontSize = 13.sp) }
         val e = err.ifEmpty { data?.s("error") ?: "" }
         if (e.isNotEmpty()) item { Banner(e, warnC()) }
         if (data == null && e.isEmpty()) item { Empty("Loading the packages…") }
@@ -342,117 +397,6 @@ fun deployShare(ctx: Context, path: String, label: String) = AppState.scope.laun
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-// ---------- VPN ----------
-
-object Vpn {
-    var state by mutableStateOf("off") // off, connecting, on, error
-    var detail by mutableStateOf("")
-    var info by mutableStateOf(JSONObject())
-    var rx by mutableStateOf(0L)
-    var tx by mutableStateOf(0L)
-    var handshake by mutableStateOf(0L)
-    private val backend by lazy { com.wireguard.android.backend.GoBackend(AppState.ctx) }
-    private val tunnel = object : com.wireguard.android.backend.Tunnel {
-        override fun getName() = "actiontunnel"
-        override fun onStateChange(newState: com.wireguard.android.backend.Tunnel.State) {
-            state = if (newState == com.wireguard.android.backend.Tunnel.State.UP) "on" else "off"
-        }
-    }
-
-    private fun keys(): Pair<String, String> {
-        // the private key never leaves the phone; kept sealed by the Android Keystore
-        var priv = Store.str("vpnPriv", "").let { if (it.isEmpty()) "" else Vault.open(it) ?: "" }
-        if (priv.isEmpty()) {
-            val kp = com.wireguard.crypto.KeyPair()
-            priv = kp.privateKey.toBase64(); Store.putStr("vpnPriv", Vault.seal(priv))
-        }
-        val pub = com.wireguard.crypto.KeyPair(com.wireguard.crypto.Key.fromBase64(priv)).publicKey.toBase64()
-        return priv to pub
-    }
-
-    /** Registers this phone's key with the account, takes the current holder's settings and starts the tunnel. */
-    suspend fun connect(all: Boolean) {
-        state = "connecting"; detail = "Getting the settings…"
-        try {
-            if (Act.vpn?.invoke() != true) { state = "off"; detail = "Android did not allow the VPN"; return }
-            val (priv, pub) = keys()
-            val r = AppState.api("POST", "/api/vpn/peer", jobj("pub" to pub, "name" to phoneName(), "all" to all))
-            info = r
-            // at home the holder's LAN address is used; away, its internet name
-            val home = AppState.path == "LAN" && AppState.onWifi()
-            val ep = (if (home) r.a("lanEndpoints").strs().firstOrNull() else null) ?: r.s("endpoint").ifEmpty { r.a("lanEndpoints").strs().firstOrNull() ?: "" }
-            if (ep.isEmpty()) throw ApiError(0, "The relay holder has no internet name or address. Set it up in Settings › Connection on ${r.s("holderName")}.")
-            val conf = "[Interface]\nPrivateKey = $priv\nAddress = ${r.s("address")}\nMTU = ${r.i("mtu", 1280)}\n\n[Peer]\nPublicKey = ${r.s("serverPub")}\n" +
-                "AllowedIPs = ${r.a("allowed").strs().joinToString(", ")}\nEndpoint = $ep\nPersistentKeepalive = 25\n"
-            val cfg = com.wireguard.config.Config.parse(conf.byteInputStream())
-            withContext(Dispatchers.IO) { backend.setState(tunnel, com.wireguard.android.backend.Tunnel.State.UP, cfg) }
-            Store.putStr("vpnOn", "1"); Store.putStr("vpnAll", if (all) "1" else "")
-            state = "on"; detail = "Connected through ${r.s("holderName")} ($ep)"
-        } catch (e: Exception) {
-            state = "error"; detail = e.message ?: e.javaClass.simpleName
-        }
-    }
-
-    suspend fun disconnect() {
-        try { withContext(Dispatchers.IO) { backend.setState(tunnel, com.wireguard.android.backend.Tunnel.State.DOWN, null) } } catch (_: Exception) {}
-        Store.putStr("vpnOn", ""); state = "off"; detail = ""
-    }
-
-    /** While on: traffic counters, and a reconnect when the relay moved to another device. */
-    suspend fun watch() {
-        if (state != "on") return
-        try {
-            val s = withContext(Dispatchers.IO) { backend.getStatistics(tunnel) }
-            rx = s.totalRx(); tx = s.totalTx()
-            val pk = info.s("serverPub")
-            if (pk.isNotEmpty()) s.peer(com.wireguard.crypto.Key.fromBase64(pk))?.let { handshake = it.latestHandshakeEpochMillis() }
-        } catch (_: Exception) {}
-        try {
-            val v = AppState.api("GET", "/api/vpn")
-            if (v.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) { detail = "The relay moved to ${v.s("holderName")}: reconnecting…"; connect(Store.str("vpnAll", "").isNotEmpty()) }
-        } catch (_: Exception) {}
-    }
-}
-
-@Composable
-fun VpnScreen() {
-    var all by remember { mutableStateOf(Store.str("vpnAll", "").isNotEmpty()) }
-    var status by remember { mutableStateOf(JSONObject()) }
-    val scope = rememberCoroutineScope()
-    Every(5000) { Vpn.watch(); try { status = AppState.api("GET", "/api/vpn") } catch (_: Exception) {} }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Card(padding = 16) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Shield, null, Modifier.size(32.dp), tint = if (Vpn.state == "on") good() else muted()); Gap(12)
-                    Column(Modifier.weight(1f)) {
-                        Text(when (Vpn.state) { "on" -> "Connected"; "connecting" -> "Connecting…"; "error" -> "Not connected"; else -> "Off" }, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                        Text(Vpn.detail.ifEmpty { "Your home network, from anywhere, through ${status.s("holderName").ifEmpty { "the relay holder" }}" }, color = if (Vpn.state == "error") crit() else muted(), fontSize = 13.sp)
-                    }
-                    Switch(Vpn.state == "on" || Vpn.state == "connecting", { on -> scope.launch { if (on) Vpn.connect(all) else Vpn.disconnect() } },
-                        enabled = status.b("allowed") || Vpn.state == "on")
-                }
-                if (Vpn.state == "on") {
-                    Spacer(Modifier.size(8.dp))
-                    KV("Address", Vpn.info.s("address"))
-                    KV("Traffic", "↓ ${bytes(Vpn.rx)}  ↑ ${bytes(Vpn.tx)}")
-                    KV("Last handshake", if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "waiting…")
-                }
-            }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Send all traffic through home", fontWeight = FontWeight.Medium); Text("Off: only your home network goes through the VPN.", color = muted(), fontSize = 12.sp) }
-                Switch(all, { all = it; if (Vpn.state == "on") scope.launch { Vpn.connect(it) } })
-            }
-        }
-        if (status.b("siteOff")) item { Banner("The VPN is turned off for this site (Settings › Connection).", warnC()) }
-        else if (status.has("allowed") && !status.b("allowed")) item { Banner("The VPN is turned off for your account. Ask the master.", warnC()) }
-        if (status.has("reachable") && !status.b("reachable")) item { Banner("${status.s("holderName")} has no internet name yet, so the VPN works at home only. Set up Settings › Connection on it.", warnC()) }
-        item { Text("Uses WireGuard to ${status.s("holderName").ifEmpty { "the relay holder" }} on UDP ${status.i("port", 47112)}. Your Action Tunnel account is all it needs. If the router does not open the port by itself (UPnP), forward UDP ${status.i("port", 47112)} to that device.", color = muted(), fontSize = 12.sp) }
-    }
-}
-
 // ---------- Remote connections ----------
 
 @Composable
@@ -461,7 +405,7 @@ fun RemoteScreen() {
     val webs = AppState.nodes().filter { it.s("webUi").isNotEmpty() }
     var pick by remember { mutableStateOf<JSONObject?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("The desktop of a PC, or a device's own web page, through Action Tunnel's encrypted connection.", color = muted(), fontSize = 13.sp) }
+        item { Text("Open a PC's desktop or a device's own web page. Everything goes through Action Tunnel's encrypted connection.", color = muted(), fontSize = 13.sp) }
         items(nodes.chunked(2)) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { n ->
@@ -487,7 +431,7 @@ fun RemoteScreen() {
         }
     }
     pick?.let { n ->
-        AlertDialog(onDismissRequest = { pick = null }, title = { Text(n.s("name")) }, text = { Text("Connect with Windows Remote Desktop (Microsoft's app), or VNC if a VNC server runs on the PC.") },
+        AppDialog(onDismissRequest = { pick = null }, title = { Text(n.s("name")) }, text = { Text("Use Microsoft's Remote Desktop app, or VNC if the PC runs a VNC server.") },
             confirmButton = { Button({ pick = null; remote(n, 3389) }) { Text("Remote Desktop") } },
             dismissButton = { TextButton({ pick = null; remote(n, 5900) }) { Text("VNC") } })
     }
@@ -511,30 +455,54 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var u by remember { mutableStateOf<JSONObject?>(null) }
     var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     LaunchedEffect(n.s("id")) { try { u = AppState.api("GET", "/api/update/check", node = n.s("id")) } catch (e: Exception) { err = e.message ?: "" } }
     val latest = u?.s("latest") ?: ""
+    val avail = u?.b("available") == true
+    val canRemote = avail && u?.b("canApply") == true && AppState.can("devices.config", n.s("id"))
     val cmd = when {
-        n.s("os") == "windows" -> "Download the Windows package (More › Deployment), then right-click Install.cmd › Run as administrator"
-        n.s("os") == "synology" -> "Package Center › Manual Install › choose the .spk from More › Deployment"
+        n.s("os") == "windows" -> "Run ActionTunnel-Setup.exe on the PC (download it from More › Deployment)"
+        n.s("os") == "synology" -> "Package Center › Manual Install, then choose the .spk from More › Deployment"
         n.s("os") == "raspberrypi" || n.s("arch") == "arm64" -> "sudo apt install ./actiontunnel_${latest.ifEmpty { "x.y.z" }}_arm64.deb"
         else -> "sudo apt install ./actiontunnel_${latest.ifEmpty { "x.y.z" }}_amd64.deb"
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Update ${n.s("name")}") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            KV("Installed", n.s("version"))
-            KV("Latest", if (u == null && err.isEmpty()) "checking…" else latest.ifEmpty { "–" } + if (u?.b("available") == true) " · update available" else if (latest.isNotEmpty()) " · up to date" else "")
-            val e = err.ifEmpty { u?.s("error") ?: "" }
+    val e = err.ifEmpty { u?.s("error") ?: "" }
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Update ${n.s("name")}") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // both versions in one column, so they line up
+            KV("Installed", n.s("version"), if (avail) warnC() else if (latest.isNotEmpty()) good() else androidx.compose.ui.graphics.Color.Unspecified)
+            KV("Latest", if (u == null && err.isEmpty()) "checking…" else latest.ifEmpty { "–" }, if (avail) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                when {
+                    e.isNotEmpty() -> Pill("Couldn't check", crit())
+                    avail -> Pill("Update available", warnC())
+                    latest.isNotEmpty() -> Pill("Up to date", good())
+                }
+            }
             if (e.isNotEmpty()) Text(e, color = crit(), fontSize = 12.sp)
-            Text("Update command (by hand on the device):", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.clickable {
-                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("command", cmd)); AppState.toast("Copied")
-            })
-            Text("Tap the command to copy it.", color = muted(), fontSize = 11.sp)
+            if (avail && !canRemote) {
+                Text("To update it by hand on the device:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).clickable {
+                        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("command", cmd)); AppState.toast("Copied")
+                    }.padding(10.dp))
+                Text("Tap it to copy.", color = muted(), fontSize = 11.sp)
+            } else if (canRemote) Text("${n.s("name")} downloads the update, checks its signature, installs it and restarts. You stay signed in.", fontSize = 13.sp, color = muted())
         }
     }, confirmButton = {
-        if (u?.b("available") == true && u?.b("canApply") == true && AppState.can("devices.config", n.s("id")))
-            Button({ AppState.scope.launchSafe { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… the device restarts")) }; onDismiss() }) {
-                Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp)); Gap(); Text("Update now")
-            }
-    }, dismissButton = { TextButton(onDismiss) { Text("Close") } })
+        if (canRemote)
+            Button({
+                busy = true
+                AppState.scope.launchSafe { try { val r = AppState.api("POST", "/api/update/apply", JSONObject(), n.s("id")); AppState.toast(r.s("message", "Updating… ${n.s("name")} restarts in a moment")) } finally { busy = false } }
+                onDismiss()
+            }, enabled = !busy) { Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp)); Gap(); Text("Update now") }
+        else TextButton(onDismiss) { Text("Close") }
+    }, dismissButton = { if (canRemote) TextButton(onDismiss) { Text("Not now") } })
+}
+
+/** Makes (or finds) the folder [sub] ("a/b") inside a phone location, for downloads into it. */
+fun phoneDir(ctx: Context, loc: String, sub: String): DocumentFile? {
+    var d = PhoneFolders.resolve(ctx, loc) ?: return null
+    for (part in sub.split("/").filter { it.isNotEmpty() }) d = d.findFile(part)?.takeIf { it.isDirectory } ?: d.createDirectory(part) ?: return null
+    return d
 }

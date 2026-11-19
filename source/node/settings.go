@@ -234,7 +234,7 @@ func (a *App) hPendingApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	go func() {
 		time.Sleep(1500 * time.Millisecond)
 		logf("restarting to apply staged settings")
-		restartSelf()
+		a.restartKeep()
 	}()
 }
 

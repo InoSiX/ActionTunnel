@@ -67,9 +67,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
@@ -180,7 +182,7 @@ fun devOf(key: String) = devices().find { it.key == key }
 
 fun locLabel(loc: String): String {
     if (loc.isEmpty()) return ""
-    if (isPhoneLoc(loc)) { val p = loc.split("/"); return (listOf("This phone", PhoneFolders.list().getOrNull(p.getOrNull(2)?.toIntOrNull() ?: -1)?.first ?: "") + p.drop(3)).filter { it.isNotEmpty() }.joinToString(" / ") }
+    if (isPhoneLoc(loc)) { val p = loc.split("/"); return (listOf("This phone", if (p.getOrNull(2) == PhoneFolders.ALL) "Phone storage" else PhoneFolders.list().getOrNull(p.getOrNull(2)?.toIntOrNull() ?: -1)?.first ?: "") + p.drop(3)).filter { it.isNotEmpty() }.joinToString(" / ") }
     if (isInbox(loc)) return devOf(loc)?.name ?: "Phone"
     val p = loc.split("/")
     return if (p[0] == "n") (listOf(AppState.nodeName(p[1])) + p.drop(2)).joinToString(" / ")
@@ -212,7 +214,7 @@ fun openDev(p: Pane, d: Dev) {
     p.dev = d.key; p.picking = false; p.entries.clear(); p.err = ""
     p.loc = when {
         d.key.startsWith("s/") || d.key.startsWith("i/") -> d.key
-        d.key == PHONE_KEY && p === FilesState.dst -> d.key // destination: Downloads › Action Tunnel
+        d.key == PHONE_KEY && p === FilesState.dst && d.folders.isEmpty() && !PhoneFolders.allAccess(AppState.ctx) -> d.key // destination: Downloads › Action Tunnel
         d.key == PHONE_KEY && d.folders.size == 1 -> d.key + "/0"
         d.key == PHONE_KEY -> ""
         d.folders.size == 1 -> d.key + "/" + d.folders[0]
@@ -230,7 +232,7 @@ fun paneUp(p: Pane): Boolean {
     val d = devOf(p.dev)
     when {
         p.loc.isNotEmpty() && parts.size > min -> { p.loc = parts.dropLast(1).joinToString("/"); loadPane(p) }
-        p.loc.isNotEmpty() && (parts[0] == "n" || parts[0] == "p") && (d?.folders?.size ?: 0) > 1 -> { p.loc = ""; p.entries.clear() }
+        p.loc.isNotEmpty() && (parts[0] == "n" || parts[0] == "p") && ((d?.folders?.size ?: 0) > 1 || (parts[0] == "p" && (p === FilesState.dst || PhoneFolders.allAccess(AppState.ctx)) && p.loc != "")) -> { p.loc = ""; p.entries.clear() }
         else -> p.picking = true
     }
     return true
@@ -282,6 +284,7 @@ fun FilesScreen() {
             }
         }
     }
+    RemoteOpen.last?.let { r -> RemoteOpenDialog(r) { RemoteOpen.last = null } }
     when (dialog) {
         "mkdir" -> FormDialog("New folder", listOf(Field("name", "Folder name")), "Create", onDismiss = { dialog = "" }) { v ->
             AppState.api("POST", "/api/fs/op", jobj("op" to "mkdir", "loc" to st.dst.loc, "name" to v["name"])); loadPane(st.dst)
@@ -340,6 +343,26 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
             p.loc.isEmpty() -> LazyColumn(Modifier.weight(1f)) {
                 if (p.dev == PHONE_KEY) item {
                     val ctx = LocalContext.current
+                    var all by remember { mutableStateOf(PhoneFolders.allAccess(ctx)) }
+                    // back from Android's settings page: check again
+                    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { all = PhoneFolders.allAccess(ctx); onPauseOrDispose { } }
+                    Column {
+                        if (!source) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); p.loc = PHONE_KEY; loadPane(p) }.padding(horizontal = 6.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Download, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp))
+                            Text("Downloads › Action Tunnel", fontSize = 14.sp)
+                        }
+                        if (all) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onUp(); p.loc = PHONE_KEY + "/" + PhoneFolders.ALL; loadPane(p) }.padding(horizontal = 6.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp))
+                            Text("Phone storage (all files)", fontSize = 14.sp)
+                        } else Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { PhoneFolders.askAllAccess(ctx) }.padding(horizontal = 6.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Storage, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp))
+                            Column { Text("Allow access to all files…", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                                Text("Browse the whole phone, not one folder at a time", fontSize = 11.sp, color = muted()) }
+                        }
+                    }
+                }
+                if (p.dev == PHONE_KEY) item {
+                    val ctx = LocalContext.current
                     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { PhoneFolders.add(ctx, u); p.loc = PHONE_KEY + "/" + (PhoneFolders.list().size - 1); loadPane(p) } }
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { pick.launch(null) }.padding(horizontal = 6.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -355,7 +378,7 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                         Text(f, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
                     }
                 }
-                if (d.folders.isEmpty() && p.dev != PHONE_KEY) item { Text("No published folders", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
+                if (d.folders.isEmpty() && p.dev != PHONE_KEY) item { Text("No shared folders on this device yet", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
             }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -367,7 +390,9 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                 if (p.cached > 0) Text("Asleep · saved index from ${ago(p.cached)}", fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(start = 6.dp))
                 if (p.err.isNotEmpty()) Text(p.err, fontSize = 12.sp, color = crit(), modifier = Modifier.padding(6.dp))
                 LazyColumn(Modifier.weight(1f)) {
-                    items(p.entries, key = { it.s("name") }) { e -> EntryRow(p, e, source, onUp) }
+                    // names are not unique everywhere (Google Drive allows two files of the same name in
+                    // one folder), so the position is part of the key
+                    itemsIndexed(p.entries, key = { i, e -> "$i/" + e.s("name") }) { _, e -> EntryRow(p, e, source, onUp) }
                     if (p.entries.isEmpty() && p.err.isEmpty() && !p.loading) item { Text("Empty", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
                 }
             }
@@ -414,6 +439,16 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                 items.filter { !it.b("dir") }.forEach { Downloads.add(ctx, st.src.loc.trimEnd('/') + "/" + it.s("name"), it.s("name"), it.l("size")) }
                 AppState.toast("Downloading to this phone"); st.sel.clear()
             }
+            val one = items.singleOrNull()
+            val pc = st.src.loc.split("/").let { if (it[0] == "n") AppState.nodeObj(it[1]) else null }
+            if (one != null && !one.b("dir") && pc != null && pc.s("os") == "windows" && pc.b("online") && AppState.can("procs.control", pc.s("id")))
+                SmallIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Open on ${pc.s("name")}") {
+                    AppState.scope.launchSafe {
+                        AppState.toast("Opening ${one.s("name")} on ${pc.s("name")}…")
+                        val r = AppState.api("POST", "/api/fs/open", jobj("loc" to st.src.loc.trimEnd('/') + "/" + one.s("name")))
+                        RemoteOpen.last = r.put("pc", pc.s("id")).put("pcName", pc.s("name"))
+                    }
+                }
             if (st.sel.size == 1) SmallIcon(Icons.Outlined.Edit, "Rename", onClick = onRename)
             SmallIcon(Icons.Outlined.Delete, "Delete", crit(), onDelete)
         }
@@ -436,7 +471,7 @@ fun DestBar(onDone: () -> Unit) {
                 val names = st.sel.toList()
                 val srcs = names.map { st.src.loc.trimEnd('/') + "/" + it }
                 when {
-                    isPhoneLoc(st.src.loc) && (isPhoneLoc(st.dst.loc) || isInbox(st.dst.loc)) -> AppState.toast("Copy between phones from a PC or NAS folder instead")
+                    isPhoneLoc(st.src.loc) && (isPhoneLoc(st.dst.loc) || isInbox(st.dst.loc)) -> AppState.toast("Phones can't copy straight to each other. Put the files in a PC or NAS folder first.")
                     isPhoneLoc(st.src.loc) -> {
                         AppState.toast("Uploading ${names.size} item${if (names.size == 1) "" else "s"} from this phone…")
                         st.sel.clear(); onDone()
@@ -445,6 +480,10 @@ fun DestBar(onDone: () -> Unit) {
                     st.dst.loc == PHONE_KEY -> {
                         var n = 0; for (x in srcs) n += Inbox.queue(ctx, x, 0)
                         AppState.toast("Downloading $n file${if (n == 1) "" else "s"} to Downloads › Action Tunnel"); st.sel.clear(); onDone()
+                    }
+                    isPhoneLoc(st.dst.loc) -> {
+                        var n = 0; for (x in srcs) n += Inbox.queue(ctx, x, 0, st.dst.loc)
+                        AppState.toast("Downloading $n file${if (n == 1) "" else "s"} to ${locLabel(st.dst.loc)}"); st.sel.clear(); onDone()
                     }
                     isInbox(st.dst.loc) -> {
                         val r = AppState.api("POST", "/api/inbox", jobj("device" to st.dst.loc.removePrefix("i/"), "items" to AppState.jsonArr(srcs)))
@@ -501,7 +540,8 @@ fun java.io.InputStream.readNBytesCompat(buf: ByteArray): Int {
 
 // ---------- downloads to the phone (foreground service, resumable) ----------
 
-class Dl(val id: Long, val siteId: String, val loc: String, val name: String, val size: Long) {
+/** [dest]: a phone folder ("p/local/<n>/<path>") to save into; empty means Downloads › Action Tunnel. */
+class Dl(val id: Long, val siteId: String, val loc: String, val name: String, val size: Long, val dest: String = "") {
     var done by mutableStateOf(0L)
     var status by mutableStateOf("queued") // queued, running, waiting, done, failed
     var error by mutableStateOf("")
@@ -509,8 +549,8 @@ class Dl(val id: Long, val siteId: String, val loc: String, val name: String, va
 
 object Downloads {
     val list = mutableStateListOf<Dl>()
-    fun add(ctx: Context, loc: String, name: String, size: Long) {
-        list.add(Dl(System.nanoTime(), Store.current, loc, name, size))
+    fun add(ctx: Context, loc: String, name: String, size: Long, dest: String = "") {
+        list.add(Dl(System.nanoTime(), Store.current, loc, name, size, dest))
         ctx.startForegroundService(Intent(ctx, DownloadService::class.java))
     }
     /** A download from an API address instead of a file location (Deployment packages). */
@@ -561,7 +601,7 @@ class DownloadService : Service() {
                             }
                         }
                     }
-                    publish(part, d.name)
+                    if (d.dest.isNotEmpty()) saveTo(part, d) else publish(part, d.name)
                     part.delete()
                     d.status = "done"
                 } catch (e: ApiError) {
@@ -580,6 +620,16 @@ class DownloadService : Service() {
         if (attempts > 30) { d.status = "failed"; d.error = e.message ?: "network"; return }
         d.status = "waiting"; d.error = "Waiting for the network… (${e.message})"
         delay(minOf(60_000L, 2000L * attempts))
+    }
+
+    /** Into a phone folder the user picked (or anywhere, with all-files access). An existing file of that name is replaced. */
+    private fun saveTo(f: File, d: Dl) {
+        val root = d.dest.split("/").take(3).joinToString("/"); val sub = d.dest.split("/").drop(3).joinToString("/")
+        val dir = phoneDir(this, root, sub) ?: throw ApiError(404, "The phone folder is no longer available")
+        dir.findFile(d.name)?.delete()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+        val out = dir.createFile(mime, d.name) ?: throw IOException("cannot create ${d.name} in that folder")
+        contentResolver.openOutputStream(out.uri)?.use { o -> f.inputStream().use { it.copyTo(o, 1 shl 20) } }
     }
 
     private fun publish(f: File, name: String) {
@@ -623,7 +673,7 @@ fun TransfersScreen() {
             if (Downloads.list.isEmpty()) item { Empty("Downloads to this phone appear here. They resume from the partial file after a dropped connection and are saved in Downloads › Action Tunnel.") }
         } else {
             items(list, key = { it.s("id") }) { j -> JobCard(j) { choose = j } }
-            if (list.isEmpty()) item { Empty(if (tab == "done") "No finished transfers yet." else "Nothing running. Start a copy from Files.") }
+            if (list.isEmpty()) item { Empty(if (tab == "done") "Finished copies will show up here." else "Nothing is copying right now. Start a copy from Files.") }
         }
     }
     choose?.let { j ->
@@ -668,4 +718,35 @@ fun JobCard(j: JSONObject, onChoose: () -> Unit) {
             else { if (st == "paused") TextButton({ act("resume") }) { Text("Resume") } else TextButton({ act("pause") }) { Text("Pause") }; TextButton({ act("cancel") }) { Text("Cancel", color = crit()) } }
         }
     }
+}
+
+// ---------- a file opened on a PC ----------
+
+object RemoteOpen { var last by mutableStateOf<JSONObject?>(null) }
+
+/** What opened on the PC, with a way to close it again. */
+@Composable
+fun RemoteOpenDialog(r: JSONObject, onDone: () -> Unit) {
+    val pc = r.s("pcName"); val pid = r.i("pid"); val app = r.s("name")
+    var closing by remember { mutableStateOf(false) }
+    AppDialog(onDismissRequest = onDone, title = { Text("Opened on $pc") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            KV("File", r.s("file"))
+            if (pid > 0) {
+                KV("App", app)
+                if (r.s("title").isNotEmpty()) KV("Window", r.s("title"))
+                KV("Process ID", pid.toString())
+                if (!r.b("new")) Text("$app was already running, so the file opened in it. Closing it closes everything open in $app.", color = warnC(), fontSize = 12.sp)
+                if (r.b("exited")) Text("It has already finished.", color = muted(), fontSize = 12.sp)
+            } else Text("Windows didn't say which app opened it. Close it from More › Tasks if you need to.", color = muted(), fontSize = 13.sp)
+        }
+    }, confirmButton = {
+        if (pid > 0 && !r.b("exited")) Button({
+            closing = true
+            AppState.scope.launchSafe {
+                try { AppState.api("POST", "/api/processes/action", jobj("pid" to pid, "action" to "kill"), r.s("pc")); AppState.toast("Closed $app on $pc") } finally { closing = false; onDone() }
+            }
+        }, enabled = !closing, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = crit())) { Text("Close $app") }
+        else TextButton(onDone) { Text("OK") }
+    }, dismissButton = { if (pid > 0 && !r.b("exited")) TextButton(onDone) { Text("Leave it open") } })
 }

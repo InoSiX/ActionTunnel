@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Build
@@ -33,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -65,12 +69,14 @@ fun MoreScreen() {
         "remote" -> Sub("Remote connections") { RemoteScreen() }
         "vpn" -> Sub("VPN") { VpnScreen() }
         "deploy" -> Sub("Deployment") { DeployScreen() }
+        "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
+                Triple("devices", "Devices", Icons.Outlined.Tune) to AppState.canAny("devices.config"),
                 Triple("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList) to (AppState.canAny("procs.view") || AppState.canAny("services.view")),
                 Triple("tools", "Tools", Icons.Outlined.Build) to (AppState.canAny("net.diag") || AppState.canAny("scripts.run") || AppState.canAny("logs.event")),
                 Triple("connectors", "Connectors", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),
@@ -138,10 +144,11 @@ fun TasksScreen() {
         item { NodeChips { (AppState.can("procs.view", it.s("id")) || AppState.can("services.view", it.s("id"))) && "processes" in it.a("caps").strs() } }
         val caps = AppState.nodeObj()?.a("caps")?.strs() ?: emptyList()
         item { Tabs(listOf("processes" to "Processes", "services" to "Services", "startup" to "Startup").filter { it.first in caps }, tab) { tab = it; data = emptyList() } }
-        item { OutlinedTextField(q, { q = it }, label = { Text("Filter") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(q, { q = it }, label = { Text("Filter by name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, "Clear") } }) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         if (tab == "processes") item { Text("${data.size} processes · by CPU", color = muted(), fontSize = 13.sp) }
-        items(list.take(300), key = { tab + it.s("pid") + it.s("name") + it.s("id") }) { p ->
+        itemsIndexed(list.take(300), key = { i, it -> "$tab/$i/" + it.s("pid") + it.s("name") + it.s("id") }) { _, p ->
             when (tab) {
                 "processes" -> Card(Modifier.clickable { if (!p.b("protected") && AppState.can("procs.control")) target = "proc" to p }, padding = 12) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -208,19 +215,25 @@ fun ToolsScreen() {
         item { Tabs(listOf("diag" to "Diagnostics", "lan" to "LAN scan", "scripts" to "Scripts", "logs" to "Logs").filter { it.first != "logs" || "eventlog" in caps || "updates" in caps }, tab) { tab = it; out = "" } }
         when (tab) {
             "diag" -> {
-                item { OutlinedTextField(host, { host = it }, label = { Text("Host or address") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(host, { host = it }, label = { Text("Host or address") }, singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri))
+                        FieldButton("Ping", host.isNotBlank()) { go { AppState.nodeApi("POST", "/api/tools/ping", jobj("host" to host, "count" to 4)).s("output") } }
+                    }
+                }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({ go { AppState.nodeApi("POST", "/api/tools/ping", jobj("host" to host, "count" to 4)).s("output") } }) { Text("Ping") }
-                        Button({ go { AppState.nodeApi("POST", "/api/tools/trace", jobj("host" to host)).s("output") } }) { Text("Trace") }
-                        Button({ go { val r = AppState.nodeApi("POST", "/api/tools/dns", jobj("name" to host)); if (r.b("ok")) r.a("results").strs().joinToString("\n") else r.s("detail") } }) { Text("DNS") }
+                        OutlinedButton({ go { AppState.nodeApi("POST", "/api/tools/trace", jobj("host" to host)).s("output") } }, Modifier.weight(1f), enabled = host.isNotBlank()) { Text("Trace route") }
+                        OutlinedButton({ go { val r = AppState.nodeApi("POST", "/api/tools/dns", jobj("name" to host)); if (r.b("ok")) r.a("results").strs().joinToString("\n") else r.s("detail") } }, Modifier.weight(1f), enabled = host.isNotBlank()) { Text("Look up name") }
                     }
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.weight(1f))
-                        Button({ go { val r = AppState.nodeApi("POST", "/api/tools/port", jobj("host" to host, "port" to (port.toIntOrNull() ?: 0))); if (r.b("open")) "Open · ${r.l("ms")} ms ${r.s("service")}" else "Closed or unreachable · ${r.s("detail")}" } }) { Text("Check") }
-                        Button({ go { val r = AppState.nodeApi("POST", "/api/tools/scan", jobj("host" to host)); r.a("open").objs().joinToString("\n") { "${it.i("port")}  ${it.s("service")}" }.ifEmpty { "No common port answered" } } }) { Text("Scan") }
+                        OutlinedTextField(port, { port = it.filter { c -> c.isDigit() } }, label = { Text("Port") }, singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                        FieldButton("Check", host.isNotBlank() && port.isNotBlank()) { go { val r = AppState.nodeApi("POST", "/api/tools/port", jobj("host" to host, "port" to (port.toIntOrNull() ?: 0))); if (r.b("open")) "Open · ${r.l("ms")} ms ${r.s("service")}" else "Closed or unreachable · ${r.s("detail")}" } }
+                        FieldButton("Scan all", host.isNotBlank(), outlined = true) { go { val r = AppState.nodeApi("POST", "/api/tools/scan", jobj("host" to host)); r.a("open").objs().joinToString("\n") { "${it.i("port")}  ${it.s("service")}" }.ifEmpty { "No common port answered" } } }
                     }
                 }
             }
@@ -249,7 +262,7 @@ fun ToolsScreen() {
                 }
                 if (upd.length() > 0) item {
                     Card(padding = 12) {
-                        if (upd.b("checking")) Text("Checking for updates… try again in a minute.") else {
+                        if (upd.b("checking")) Text("Still checking for updates. Give it a minute.") else {
                             KV("Pending updates", upd.i("pending").toString()); KV("Restart required", if (upd.b("rebootRequired")) "Yes" else "No")
                             if (upd.s("lastInstall").isNotEmpty()) KV("Last installed", upd.s("lastInstall"))
                             upd.a("titles").strs().take(8).forEach { Text("• $it", fontSize = 12.sp) }
