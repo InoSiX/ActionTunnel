@@ -15,7 +15,7 @@ can host your own push gateway.
 | `synology/ActionTunnel-0.6.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
 | `raspberry-pi-arm64/actiontunnel_0.6.2_arm64.deb` | Raspberry Pi OS 64-bit | `sudo apt install ./actiontunnel_0.6.2_arm64.deb` |
 | `linux-x64/actiontunnel_0.6.2_amd64.deb` | Debian/Ubuntu x64 | `sudo apt install ./actiontunnel_0.6.2_amd64.deb` |
-| `android/ActionTunnel-0.6.1.apk` | Android app (Android 10+), **still 0.6.1**: see *0.6.2 release status* | Open the APK on the phone. It installs over earlier versions. |
+| `android/ActionTunnel-0.6.2.apk` | Android app (Android 10+), signed with the release key | Open the APK on the phone. It installs over earlier versions. |
 | `windows/app/`, `*/actiontunnel`, the 0.6.1 packages | The files the signed 0.6.1 manifest lists, kept unchanged so **Check for updates** stays valid | — |
 | `updates/stable/manifest.json` | Signed list of the 0.6.1 release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
@@ -23,16 +23,12 @@ can host your own push gateway.
 
 ### 0.6.2 release status
 
-0.6.2 was built in a session without the release keys (`ActionTunnel-keys/`, kept outside the repository).
-So two steps are left for a machine that has them:
+The 0.6.2 Android app is signed with the release key and installs over earlier versions.
 
-1. **Android:** without `keystore.properties` the build makes a debug-signed APK, which Android refuses to
-   install over the release-signed app. Build it with the keys to get `android/ActionTunnel-0.6.2.apk`.
-2. **Remote updates:** the signed manifest still describes 0.6.1, so **Update now** does not offer 0.6.2 yet.
-   The 0.6.2 Windows, Synology and Debian packages above install by hand today.
-
-Both steps are one command on that machine: `source/build.sh`. It rebuilds everything, signs the APK and the
-manifest, and replaces the 0.6.1 files. Then commit and push.
+**Remote updates** still describe 0.6.1: the signed manifest was not regenerated, so **Update now** does not
+offer 0.6.2 yet, and `android/ActionTunnel-0.6.1.apk` stays because the manifest lists it. The 0.6.2 Windows,
+Synology and Debian packages above install by hand today. To publish 0.6.2 to every device, run
+`source/build.sh` on a machine with `ActionTunnel-keys/`, then commit and push.
 
 ## Updates
 
