@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858141240,
+  "expires": 1858197035,
   "files": {
     "linux-amd64": {
-      "sha256": "94c0b76eb444d48f48b09460363c257968759e6fba34c345b970ca557cc5b066",
-      "size": "14155960",
+      "sha256": "d7dcd7b2d9d50d1cb039824e847dc2cfd999ed1507d8cb45805f3de1c8a201f7",
+      "size": "14258360",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "12a8e47c88afe0027457fc19b709590ecd4b8a5091d421db2a798f475759e189",
-      "size": "13435064",
+      "sha256": "e67527cf9ce05e8118d29252c68505e26892d5feafd30663f9d592787ac1e1ae",
+      "size": "13566136",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "efb2c55c3ee7507d7e646f1c6915ea211df6ff23b783c93e0a8603b85b0c5a48",
-      "size": "15468170",
-      "url": "android/ActionTunnel-0.6.1.apk"
+      "sha256": "30e757d5d9d3a66bcfd9cb4c2c6c7d0bd2a4d093ee250b46fa19245e2a7a70a8",
+      "size": "15550090",
+      "url": "android/ActionTunnel-0.6.2.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "b14276961d826f6632f4b74e1caff66f05dd23894478da78de041e1f31b2e5e6",
-      "size": "4594974",
-      "url": "linux-x64/actiontunnel_0.6.1_amd64.deb"
+      "sha256": "ab1a683fe667ce9ae1d638dcc74fd71f67419fa6dd9b4ea0afbea50647094260",
+      "size": "4626484",
+      "url": "linux-x64/actiontunnel_0.6.2_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "46d73a24ad5e6dec4760349c40f15b1ddb7672e32fbf2e8aaa09c41bfb43380f",
-      "size": "4157814",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.1_arm64.deb"
+      "sha256": "b4eda0d27bac79030f7de1c21acd535a7eb4f00a25d9c77d0ace8ae0680e81c7",
+      "size": "4191386",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.2_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "7a1363f82646c29c8dc171b2468337b6b0924f69649d4544df86b3c7dc4ccc54",
-      "size": "5601280",
-      "url": "synology/ActionTunnel-0.6.1-x86_64.spk"
+      "sha256": "0f873e2d908309204ecee0b8537a0fa8737297ab5e9947c41ae07c234824c0f3",
+      "size": "5642240",
+      "url": "synology/ActionTunnel-0.6.2-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "e263998eb3f2d07690a727065b749c0c9e4407bd25dd334bc320a492c57c5155",
-      "size": "5976921",
-      "url": "windows/ActionTunnel-0.6.1-Setup.exe"
+      "sha256": "cd4575aba45caebb5dce2c4407e4669fc407a958346f1883aed7430d653fe86a",
+      "size": "6012997",
+      "url": "windows/ActionTunnel-0.6.2-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "e263998eb3f2d07690a727065b749c0c9e4407bd25dd334bc320a492c57c5155",
-      "size": "5976921",
-      "url": "windows/ActionTunnel-0.6.1-Setup.exe"
+      "sha256": "cd4575aba45caebb5dce2c4407e4669fc407a958346f1883aed7430d653fe86a",
+      "size": "6012997",
+      "url": "windows/ActionTunnel-0.6.2-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "b2687c6a934a958050b8513ef6ea14ecc47a2f4d4b2fec1f3de14dc02907c077",
-      "size": "14743040",
+      "sha256": "562c67d80014aff873869504824ece309521d97068d8960b2b639b742abe0107",
+      "size": "14850560",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "7f93b331cb7ea5e9affd0255fcad62eec081d4834f6fc1353654de404ad76d47",
+      "sha256": "b40969a6d1152e5442c52a1dc230eca7200a3e794b4c604d54745800a7bf9708",
       "size": "71680",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "1d1128d609b35ea4865d5a11d4c1c0fddc9217c916212d9ff46b8bad25c45a78",
+      "sha256": "fc3eb85b5f0f0727b40df139453f747993ee3d374d1ad90a82fc07ec763eca65",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Edit shared folders and choose which subfolders inherit the share; fixes an Android crash when returning to the app",
-  "sig": "AAEYOsdMPpwRrMLa18sl7c1CEt/7+Mf27sLF5fZZdERZPoqzikdGfbXJbXv7AGcppzNmIdu9a+uR6UumQXdDAg==",
-  "version": "0.6.1"
+  "notes": "VPN name lookups and diagnostics, connection checks, wake tracking, notification dismiss, file filter and many app fixes",
+  "sig": "9faA2HC2p1fkLceVLEF7acWYOhXOxCRW/ViNk+XW+v24K8gwVjMHoQOvZ5pxuC4FQCnE6UYpKGgKeyXFsIO1CQ==",
+  "version": "0.6.2"
 }

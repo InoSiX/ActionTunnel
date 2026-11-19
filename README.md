@@ -11,24 +11,18 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. |
+| `windows/ActionTunnel-0.6.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.6.2.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
 | `synology/ActionTunnel-0.6.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/actiontunnel_0.6.2_arm64.deb` | Raspberry Pi OS 64-bit | `sudo apt install ./actiontunnel_0.6.2_arm64.deb` |
-| `linux-x64/actiontunnel_0.6.2_amd64.deb` | Debian/Ubuntu x64 | `sudo apt install ./actiontunnel_0.6.2_amd64.deb` |
-| `android/ActionTunnel-0.6.2.apk` | Android app (Android 10+), signed with the release key | Open the APK on the phone. It installs over earlier versions. |
-| `windows/app/`, `*/actiontunnel`, the 0.6.1 packages | The files the signed 0.6.1 manifest lists, kept unchanged so **Check for updates** stays valid | — |
-| `updates/stable/manifest.json` | Signed list of the 0.6.1 release's files | Read by the **Check for updates** button on every device |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.2_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.2_amd64.deb` |
+| `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
 
-### 0.6.2 release status
-
-The 0.6.2 Android app is signed with the release key and installs over earlier versions.
-
-**Remote updates** still describe 0.6.1: the signed manifest was not regenerated, so **Update now** does not
-offer 0.6.2 yet, and `android/ActionTunnel-0.6.1.apk` stays because the manifest lists it. The 0.6.2 Windows,
-Synology and Debian packages above install by hand today. To publish 0.6.2 to every device, run
-`source/build.sh` on a machine with `ActionTunnel-keys/`, then commit and push.
+**Release keys in a cloud session:** `source/build.sh` looks for `ActionTunnel-keys/` next to the repository
+folder. When it is missing and the environment variable `AT_KEYS_B64` is set (a base64 `tar.gz` of that
+folder), it restores the keys there first, so a fresh cloud container can sign releases.
 
 ## Updates
 

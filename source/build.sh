@@ -7,6 +7,17 @@ VERSION=0.6.2
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
 export GOTOOLCHAIN=local CGO_ENABLED=0
+
+# Release keys: kept outside the repository, in ../../ActionTunnel-keys. In a cloud session
+# they come from the environment variable AT_KEYS_B64 (a base64 tar.gz of that folder,
+# set in the environment's settings), so a fresh container can still sign.
+KEYS="$(dirname "$OUT")/ActionTunnel-keys"
+if [ ! -f "$KEYS/release-private.key" ] && [ -n "${AT_KEYS_B64:-}" ]; then
+  echo "== Restoring the release keys from AT_KEYS_B64 into $KEYS"
+  mkdir -p "$KEYS" && chmod 700 "$KEYS"
+  printf '%s' "$AT_KEYS_B64" | base64 -d | tar xzf - -C "$(dirname "$KEYS")"
+  sed -i "s|^storeFile=.*|storeFile=$KEYS/actiontunnel-release.jks|" "$KEYS/keystore.properties"
+fi
 LDF="-s -w"
 
 echo "== Go node / agent / push gateway"
