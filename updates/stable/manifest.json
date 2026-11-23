@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858202776,
+  "expires": 1858497470,
   "files": {
     "linux-amd64": {
-      "sha256": "85862b9e8a426f1a2ec2f2d732b71e2b30c45f0b863fc0f67f627263d9f1ec2e",
-      "size": "14491832",
+      "sha256": "fc7eefbc25b6ed093d9f566601bb2d4a07a49d2be1f4121a4e253fa073be6627",
+      "size": "14536888",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "136e6f6257c2a51509f0e113d86039516c8a23fde9fba55c308fc6c03e8a7e45",
-      "size": "13697208",
+      "sha256": "5b28328375f0d305796428dc8dca5be88e4b5431175e9a839367de8694e6f3fb",
+      "size": "13828280",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "47667d439c767268abf3e50633776cc479176f4cc377731c3aba9865b2c192fb",
-      "size": "15608110",
-      "url": "android/ActionTunnel-0.6.3.apk"
+      "sha256": "f4b9cf486b4320e5b093a98e578521ef752ecc289b6bf91229ac824e979f7e1e",
+      "size": "15624494",
+      "url": "android/ActionTunnel-0.6.4.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "5169706122588ff4406e5540219097092baa772439fa8d1b6ff0d47d848f4c14",
-      "size": "4695588",
-      "url": "linux-x64/actiontunnel_0.6.3_amd64.deb"
+      "sha256": "a498317957a68cbb61f40558d125a758b539f840d9b3f5d2368bbb30e0896276",
+      "size": "4711222",
+      "url": "linux-x64/actiontunnel_0.6.4_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "6fa9dff7d0641380812ff6d582a6ef9a35c5a3eda627e483da545e4fce568675",
-      "size": "4245420",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.3_arm64.deb"
+      "sha256": "fc548679bf1754c1f50176d93f834c5c524ff1166c40532c250afb233ae545e4",
+      "size": "4259182",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.4_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "36d885826fc0b07fcce4d95557fee53e302e0e4d487dc583f3c74cd21fc490ab",
-      "size": "5734400",
-      "url": "synology/ActionTunnel-0.6.3-x86_64.spk"
+      "sha256": "ef4acdf4ac7e9fdc0541c9dc611035a40aee509e3958ab940b5015aba12c19d4",
+      "size": "5754880",
+      "url": "synology/ActionTunnel-0.6.4-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "8256ec50416ad0f53148eddc918d3f3abeeca72d0682e1f23d09cf011bed4c0d",
-      "size": "6071425",
-      "url": "windows/ActionTunnel-0.6.3-Setup.exe"
+      "sha256": "b8e0eb7633224fe87c329f53226824ca37969e82610f44a0ae19e06a9e3989ee",
+      "size": "6090354",
+      "url": "windows/ActionTunnel-0.6.4-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "8256ec50416ad0f53148eddc918d3f3abeeca72d0682e1f23d09cf011bed4c0d",
-      "size": "6071425",
-      "url": "windows/ActionTunnel-0.6.3-Setup.exe"
+      "sha256": "b8e0eb7633224fe87c329f53226824ca37969e82610f44a0ae19e06a9e3989ee",
+      "size": "6090354",
+      "url": "windows/ActionTunnel-0.6.4-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "166b5c788852d53f66421282eb1011d97651de39baea4bcaf2e498b089b73532",
-      "size": "15083008",
+      "sha256": "62ec58c3b7f8d1850c18cf9bdde1333ae7f70698994224178d414223c4a52813",
+      "size": "15130624",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "bed762e6e31aa1df1dd48094651d35877d9fc7530abea7f560a2a3008f6cbc78",
+      "sha256": "ee8f34d32c0005433121bb17730831a9008629a829b8cd5fdd5e58dac928f421",
       "size": "73728",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "e3f0ac58b1289714812186647daf8666f83bd9bfbac230243ac6c784d21a85d1",
+      "sha256": "aa5405b4c1375d579d3dd7a3339fb343f6ddb2220739014c3810777f5e5b4b3a",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "VPN diagnostics with double-NAT detection, network map, site-wide DDNS, DSM through the relay, wake-and-act options for sleeping devices, power-action messages",
-  "sig": "MxTTUoFXOnAoomSIACD8mrQhZFEyashr2bXT9eLQjB3eYbHtWnTYvahgoxKCc0e9u9ReETQZSRjqtjIfXzSMDw==",
-  "version": "0.6.3"
+  "notes": "Site-wide connectivity diagnostics (multi-vantage check) and a redacted, audit-logged support bundle.",
+  "sig": "mp5EzI/3rMbXlYqgaBHst8+qR6NSxQ+5KygHujwWgib84cL1sNEu/vivssKwkVjDE6QTZ/CmD1M8R0CWpz0FCw==",
+  "version": "0.6.4"
 }
