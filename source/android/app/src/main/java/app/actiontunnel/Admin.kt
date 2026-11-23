@@ -305,7 +305,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.3"
+const val BuildConfigVersion = "0.6.4"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
