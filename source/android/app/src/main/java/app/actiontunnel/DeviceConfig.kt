@@ -358,8 +358,10 @@ private fun ReachCard(id: String, n: JSONObject) {
     var err by remember(id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var diag by remember { mutableStateOf(false) }
+    var sdiag by remember { mutableStateOf(false) }
     LaunchedEffect(id) { try { r = AppState.api("GET", "/api/tools/reach", node = id); err = "" } catch (e: Exception) { err = e.message ?: "" } }
     if (diag) NodeDiagDialog(id) { diag = false }
+    if (sdiag) SiteDiagDialog(id) { sdiag = false }
     Card(padding = 12) {
         Text("Reachability", fontWeight = FontWeight.SemiBold)
         r?.let { x ->
@@ -373,6 +375,7 @@ private fun ReachCard(id: String, n: JSONObject) {
         if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ diag = true }) { Text("Check connection") }
+            if (AppState.can("net.diag", id)) OutlinedButton({ sdiag = true }) { Text("Full diagnosis") }
             if (AppState.can("devices.config", id)) TextButton({ busy = true; AppState.scope.launchSafe {
                 try { r = AppState.api("POST", "/api/tools/reach/reset", JSONObject(), id); err = "" } catch (e: Exception) { err = e.message ?: "" } finally { busy = false } } }, enabled = !busy) {
                 Text(if (busy) "Checking…" else "Check again")
@@ -462,6 +465,57 @@ fun NodeDiagDialog(id: String, onDone: () -> Unit) {
     })
 }
 
+
+/** Full diagnosis (0.6.4): every online device tries the target from where it sits, so a
+ *  relay holder on the same home network as the target cannot hide a broken way in from
+ *  the internet. Reached from the phone, which — on mobile data — is the off-network vantage. */
+@Composable
+fun SiteDiagDialog(id: String, onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var r by remember { mutableStateOf<JSONObject?>(null) }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(id) {
+        r = try { AppState.api("GET", "/api/diag/site?id=$id") } catch (e: Exception) { err = e.message ?: ""; null }
+    }
+    fun kindLabel(k: String) = when (k) { "lan" -> "home"; "ddns" -> "DNS"; "public" -> "public"; else -> k }
+    fun isPositive(a: String) = a.contains("reachable from the internet") || a.contains("answers as it should") || a.contains("working") || a.contains("by design")
+    AppDialog(onDone, confirmButton = { TextButton(onDone) { Text("Close") } }, dismissButton = {
+        TextButton({
+            val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("Full diagnosis", r?.toString(2) ?: err)); AppState.toast("Copied")
+        }, enabled = r != null) { Text("Copy details") }
+    }, title = { Text("Full diagnosis · ${AppState.nodeName(id)}") }, text = {
+        Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val x = r
+            when {
+                err.isNotEmpty() -> Text(err, color = crit())
+                x == null -> Text("Asking every online device to try ${AppState.nodeName(id)}… up to 15 seconds.", color = muted())
+                else -> {
+                    x.a("advice").strs().forEach { Text(it, fontSize = 13.sp, color = if (isPositive(it)) good() else warnC()) }
+                    Text("Seen from each online device", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    val vs = x.a("vantages").objs()
+                    if (vs.isEmpty()) Text("No other device is online to test from.", color = muted(), fontSize = 12.sp)
+                    vs.forEach { v ->
+                        Column {
+                            Text(v.s("node") + if (v.b("isHolder")) " · Relay" else "", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            when {
+                                v.b("self") -> Text("the device itself (cannot test itself)", fontSize = 12.sp, color = muted())
+                                v.b("sameLan") -> Text("same home network", fontSize = 12.sp, color = warnC())
+                                else -> Text("off the home network", fontSize = 12.sp, color = good())
+                            }
+                            v.a("probes").objs().forEach { p ->
+                                Text("${kindLabel(p.s("kind"))}: ${p.s("result")}", fontSize = 12.sp, color = if (p.b("ok")) good() else warnC())
+                            }
+                        }
+                    }
+                    KV("Public IP", x.s("publicIp").ifEmpty { "unknown" } + if (x.i("outsidePort", 0) != 0) " · outside ${x.i("outsidePort", 0)}" else "")
+                    KV("Internet name", x.s("ddns").ifEmpty { "none" } + if (x.s("ddnsResolved").isNotEmpty()) " → ${x.s("ddnsResolved")}" + (if (x.b("ddnsStale")) " (stale)" else " (matches)") else "")
+                    KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") } + if (x.b("doubleNat")) " · double NAT" else "")
+                }
+            }
+        }
+    })
+}
 
 fun isNasNode(id: String) = AppState.nodeObj(id)?.let { it.s("os") == "synology" || it.s("webUi").contains(":500") } == true
 
