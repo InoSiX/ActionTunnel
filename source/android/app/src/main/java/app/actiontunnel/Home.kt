@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -62,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -160,7 +162,9 @@ val DEFAULT_TILES = listOf("cpu", "temp", "cpuGraph", "mem", "power", "wake", "w
 /** The enabled tile keys ("<device>:<kind>" or "wake:<id>"), saved with the account so every device shows the same. */
 fun homeTiles(): List<String> {
     val saved = AppState.prefs.optJSONArray("homeTiles")?.strs()
-    if (saved != null) return saved
+    // a device the saved list does not know yet (added, or set up again with a new ID) gets the default tiles (0.6.6)
+    if (saved != null) return saved + AppState.nodes().filter { n -> saved.none { it.startsWith(n.s("id") + ":") } }
+        .flatMap { n -> tileKinds(n).filter { it.kind in DEFAULT_TILES }.map { "${n.s("id")}:${it.kind}" } }
     return AppState.nodes().flatMap { n -> tileKinds(n).filter { it.kind in DEFAULT_TILES }.map { "${n.s("id")}:${it.kind}" } } +
         AppState.site.a("wakeDevices").objs().map { "wake:${it.s("id")}" }
 }
@@ -505,6 +509,7 @@ fun MonitorScreen() {
     var hist by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var hours by remember { mutableStateOf(24) }
     var layout by remember { mutableStateOf(false) }
+    var check by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     val refresh = Store.long("refresh", 2).coerceAtLeast(1)
     Every(refresh * 1000, AppState.node) { try { m = AppState.nodeApi("GET", "/api/metrics"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
@@ -517,12 +522,13 @@ fun MonitorScreen() {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { NodeChips { AppState.can("metrics.view", it.s("id")) && it.b("online") } }
+                IconButton({ check = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.HealthAndSafety, "Check metrics", Modifier.size(20.dp), tint = if (err.isNotEmpty()) warnC() else muted()) }
                 IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
             }
         }
         item { PawnBanner { pawn = it } }
         if (sec("phone")) item { PhoneCard() }
-        if (err.isNotEmpty()) item { Banner(err, crit()) }
+        if (err.isNotEmpty()) item { Banner("No metrics from ${AppState.nodeName(node)}: $err", crit()) { androidx.compose.material3.TextButton({ check = true }) { Text("Check") } } }
         val x = m ?: return@LazyColumn
         if (sec("cpu")) item {
             Card(padding = 12) {
@@ -634,6 +640,7 @@ fun MonitorScreen() {
         }
     }
     if (layout) MonitorLayoutDialog(node, m) { layout = false }
+    if (check) MetricsCheckDialog(node) { check = false }
 }
 
 /** Every Monitor item with a checkbox, plus names for fans. Saved with the account and shared by all its devices. */
@@ -738,4 +745,33 @@ fun PhoneCard() {
             KV("Up for", dur(p.l("uptime")))
         }
     }
+}
+
+
+/** Why are there no metrics? Each source checked on the device itself (0.6.6). */
+@Composable
+fun MetricsCheckDialog(node: String, onDismiss: () -> Unit) {
+    var r by remember { mutableStateOf<JSONObject?>(null) }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(node) { try { r = AppState.api("GET", "/api/diag/metrics", null, node) } catch (e: Exception) { err = e.message ?: "" } }
+    AppDialog(onDismissRequest = onDismiss, title = { Text("Metrics check · ${AppState.nodeName(node)}") }, text = {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                err.isNotEmpty() -> Text("${AppState.nodeName(node)} did not answer the check: $err. Devices before 0.6.6 cannot run it; update them.", color = crit(), fontSize = 13.sp)
+                r == null -> Text("Checking every source of metrics…", color = muted())
+                else -> {
+                    val st = r!!.s("state")
+                    Text(if (st == "bad") "Something is wrong: see the red lines." else "Metrics work" + if (st == "warn") " (some values are not available)." else ".", color = if (st == "bad") crit() else if (st == "warn") warnC() else good(), fontWeight = FontWeight.SemiBold)
+                    r!!.a("checks").objs().forEach { c ->
+                        Column {
+                            Text((when (c.s("state")) { "ok" -> "✓ "; "warn" -> "! "; else -> "✗ " }) + c.s("name"), fontWeight = FontWeight.SemiBold, color = when (c.s("state")) { "ok" -> good(); "warn" -> warnC(); else -> crit() })
+                            Text(c.s("detail"), fontSize = 13.sp)
+                            if (c.s("fix").isNotEmpty()) Text("Fix: ${c.s("fix")}", fontSize = 12.sp, color = muted())
+                        }
+                    }
+                    Text("${r!!.s("device")} · Action Tunnel ${r!!.s("version")} · ${r!!.s("os")}", fontSize = 11.sp, color = muted())
+                }
+            }
+        }
+    }, confirmButton = { androidx.compose.material3.TextButton(onDismiss) { Text("Close") } })
 }

@@ -73,6 +73,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
@@ -144,6 +146,8 @@ class Pane {
 
 object FilesState {
     var roots by mutableStateOf(JSONObject())
+    /** the archive being looked into (0.6.6) */
+    var archive by mutableStateOf("")
     val src = Pane()
     val dst = Pane()
     val sel = mutableStateListOf<String>()
@@ -277,7 +281,11 @@ fun FilesScreen() {
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
         val h = constraints.maxHeight.toFloat()
         Column(Modifier.fillMaxSize()) {
-            PaneView("Source", st.src, true, Modifier.weight(split.value), onUp = { st.focus = "src" }) {
+            PaneView("Source", st.src, true, Modifier.weight(split.value), onUp = { st.focus = "src" },
+                tools = {
+                    // what fills this folder (0.6.6)
+                    if (st.src.loc.startsWith("n/") && st.src.loc.split("/").size >= 3) SmallIcon(Icons.Outlined.PieChart, "Disk usage") { dialog = "usage" }
+                }) {
                 if (st.sel.isNotEmpty()) SourceBar(ctx, onOk = { st.confirmed = true; st.focus = "dst"; setSplit(0.34f, true) }, onRename = { dialog = "rename" }, onDelete = { dialog = "delete" })
             }
             // drag handle: always adjustable
@@ -297,7 +305,9 @@ fun FilesScreen() {
         }
     }
     RemoteOpen.last?.let { r -> RemoteOpenDialog(r) { RemoteOpen.last = null } }
+    if (st.archive.isNotEmpty()) ArchiveDialog(st.archive, st.dst.loc.ifEmpty { st.src.loc }) { st.archive = "" }
     when (dialog) {
+        "usage" -> UsageDialog(st.src.loc, locLabel(st.src.loc)) { dialog = "" }
         "mkdir" -> FormDialog("New folder", listOf(Field("name", "Folder name")), "Create", onDismiss = { dialog = "" }) { v ->
             AppState.api("POST", "/api/fs/op", jobj("op" to "mkdir", "loc" to st.dst.loc, "name" to v["name"])); loadPane(st.dst)
         }
@@ -481,6 +491,7 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                         RemoteOpen.last = r.put("pc", pc.s("id")).put("pcName", pc.s("name"))
                     }
                 }
+            if (one != null && !one.b("dir") && isArchive(one.s("name"))) SmallIcon(Icons.Outlined.Inventory2, "Open archive") { FilesState.archive = st.src.loc.trimEnd('/') + "/" + one.s("name") }
             if (st.sel.size == 1) SmallIcon(Icons.Outlined.Edit, "Rename", onClick = onRename)
             SmallIcon(Icons.Outlined.Delete, "Delete", crit(), onDelete)
         }

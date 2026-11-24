@@ -3,6 +3,9 @@ package app.actiontunnel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,6 +54,9 @@ fun NetMapScreen() {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var sel by remember { mutableStateOf<Pair<String, String>?>(null) } // ("node", id) or ("link", index)
     var err by remember { mutableStateOf("") }
+    // pinch to zoom, drag to move, double-tap to reset (0.6.6)
+    var zScale by remember { mutableStateOf(1f) }
+    var zOff by remember { mutableStateOf(Offset.Zero) }
     Every(15000, Unit) { try { data = AppState.api("GET", "/api/netmap"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
     val d = data
     val nodes = d?.a("nodes")?.objs() ?: emptyList()
@@ -66,14 +72,17 @@ fun NetMapScreen() {
     val hot = mutableSetOf<String>()
     selNode?.a("paths")?.objs()?.forEach { p -> p.a("hops").strs().zipWithNext().forEach { (a, b) -> hot += "$a>$b"; hot += "$b>$a" } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("How commands travel through your site's encrypted network. Tap a device or a line.", color = mut, fontSize = 13.sp) }
+        item { Text("How commands travel through your site's encrypted network. Tap a device or a line; pinch to zoom, double-tap to reset. 🔒 marks lines inside the VPN tunnel.", color = mut, fontSize = 13.sp) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         if (d != null) item {
-            val homeDev = nodes.filter { it.s("group") == "home" && it.s("id") != holder && it.s("id") != "apph" }
+            val homeDev = nodes.filter { it.s("group") == "home" && it.s("id") != holder }
             val rows = maxOf(1, (homeDev.size + 2) / 3)
             val hDp = 330 + rows * 110
-            Canvas(Modifier.fillMaxWidth().height(hDp.dp).pointerInput(nodes, links) {
-                detectTapGestures { p ->
+            Canvas(Modifier.fillMaxWidth().height(hDp.dp).clipToBounds()
+                .pointerInput(Unit) { detectTransformGestures { c, pan, zoom, _ -> val ns = (zScale * zoom).coerceIn(0.6f, 4f); zOff = (zOff - c) * (ns / zScale) + c + pan; zScale = ns } }
+                .pointerInput(nodes, links) {
+                detectTapGestures(onDoubleTap = { zScale = 1f; zOff = Offset.Zero }) { p0 ->
+                    val p = (p0 - zOff) / zScale
                     val pos = mapPositions(nodes, holder, size.width.toFloat(), density)
                     nodes.forEach { n -> pos[n.s("id")]?.let { if ((it - p).getDistance() < 30 * density) { sel = if (sel == "node" to n.s("id")) null else "node" to n.s("id"); return@detectTapGestures } } }
                     var best = -1; var bd = 18 * density
@@ -83,6 +92,7 @@ fun NetMapScreen() {
             }) {
                 val pos = mapPositions(nodes, holder, size.width, density)
                 val px = density
+                withTransform({ translate(zOff.x, zOff.y); scale(zScale, zScale, Offset.Zero) }) {
                 drawRoundRect(line, topLeft = Offset(4 * px, 4 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, 96 * px),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(12 * px), style = Stroke(1 * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))))
                 drawText(tm, "AWAY FROM HOME", Offset(12 * px, 8 * px), TextStyle(fontSize = 9.sp, color = mut))
@@ -98,6 +108,11 @@ fun NetMapScreen() {
                     val w = when (l.s("kind")) { "entry" -> 4f; "relay", "direct" -> 3f; "vpn" -> 2.5f; else -> 1.5f } * px * (if (h) 1.8f else 1f)
                     val eff = when { l.s("kind") == "direct" -> PathEffect.dashPathEffect(floatArrayOf(20f, 10f)); l.s("kind") == "vpn" -> PathEffect.dashPathEffect(floatArrayOf(4f, 10f)); st == "off" -> PathEffect.dashPathEffect(floatArrayOf(10f, 10f)); else -> null }
                     arrow(a, b, c, w, eff, 26 * px)
+                    if (l.b("tunnel")) { // inside the VPN tunnel (0.6.6)
+                        val m = Offset((a.x + b.x) / 2 - 14 * px, (a.y + b.y) / 2)
+                        drawCircle(surface, 10 * px, m); drawCircle(accent, 10 * px, m, style = Stroke(1.5f * px))
+                        val lk = tm.measure("🔒", TextStyle(fontSize = 10.sp)); drawText(lk, topLeft = Offset(m.x - lk.size.width / 2, m.y - lk.size.height / 2))
+                    }
                     if (l.s("issue").isNotEmpty()) drawCircle(if (st == "bad") bad else warn, 7 * px, Offset((a.x + b.x) / 2, (a.y + b.y) / 2))
                 }
                 // path legs that are not links (an app on the home Wi-Fi straight to a device)
@@ -118,6 +133,7 @@ fun NetMapScreen() {
                     val g = tm.measure(glyph, TextStyle(fontSize = 15.sp, color = if (n.b("online") || n.b("seen")) text else mut))
                     drawText(g, topLeft = Offset(p.x - g.size.width / 2, p.y - g.size.height / 2))
                     val lb = tm.measure(n.s("name").substringBefore(" (").take(20), TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
+                    drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - lb.size.width / 2 - 3 * px, p.y + r + 2 * px), androidx.compose.ui.geometry.Size(lb.size.width + 6 * px, lb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px))
                     drawText(lb, topLeft = Offset(p.x - lb.size.width / 2, p.y + r + 2 * px))
                     val sub = when {
                         isH -> "RELAY HOLDER"
@@ -125,8 +141,10 @@ fun NetMapScreen() {
                         n.s("vpnIp").isNotEmpty() -> "VPN ${n.s("vpnIp")}"
                         else -> mapOf("relay" to "via relay holder", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
                     }
-                    if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else mut, fontWeight = if (isH) FontWeight.Bold else FontWeight.Normal)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, p.y + r + 16 * px)) }
+                    if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else mut, fontWeight = if (isH) FontWeight.Bold else FontWeight.Normal))
+                        drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - sb.size.width / 2 - 3 * px, p.y + r + 16 * px), androidx.compose.ui.geometry.Size(sb.size.width + 6 * px, sb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, p.y + r + 16 * px)) }
                     if (iss) drawCircle(warn, 6 * px, Offset(p.x + r - 4 * px, p.y - r + 4 * px))
+                }
                 }
             }
         }
@@ -220,8 +238,7 @@ private fun mapPositions(nodes: List<JSONObject>, holder: String, w: Float, px: 
     row(nodes.filter { it.s("group") == "away" }, 52 * px)
     out["entry"] = Offset(w / 2, 150 * px)
     out[holder] = Offset(w / 2, 262 * px)
-    out["apph"] = Offset(w * 0.15f, 262 * px)
-    nodes.filter { it.s("group") == "home" && it.s("id") != holder && it.s("id") != "apph" }.chunked(3).forEachIndexed { r, l -> row(l, (380 + r * 110) * px) }
+    nodes.filter { it.s("group") == "home" && it.s("id") != holder }.chunked(3).forEachIndexed { r, l -> row(l, (380 + r * 110) * px) }
     return out
 }
 

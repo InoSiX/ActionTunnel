@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -222,6 +223,10 @@ func (m *Metrics) sample() {
 		}
 	}
 	m.disks = disks
+	for i := range sens { // Linux sensors too
+		sens[i].Value = finite(sens[i].Value)
+	}
+	m.cpu = finite(m.cpu)
 	m.sensors = sens
 	m.prevAt = now
 	// minute history
@@ -333,6 +338,9 @@ func (m *Metrics) sensorHelper() {
 			if json.Unmarshal(sc.Bytes(), &msg) == nil {
 				live := msg.Sensors[:0]
 				for _, s := range msg.Sensors {
+					if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) {
+						continue // a reading JSON cannot carry (0.6.6)
+					}
 					if !notLive(s) {
 						live = append(live, s)
 					}

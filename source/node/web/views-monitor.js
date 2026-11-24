@@ -26,7 +26,7 @@ const TILES={
   draw:(m,on)=>{const g=gpuOf(m).filter(s=>on(s.kind+"|"+s.name));if(!gpuOf(m).length)return '<p class="xs muted">No GPU sensors.</p>';
    return `<p class="xs muted ell">${esc(gpuOf(m)[0].hw)}</p>`+g.map(s=>s.kind==="load"?`<div><div class="li small"><span>${esc(s.name)}</span><span>${pct(s.value)}</span></div>${barHTML(s.value)}</div>`:`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.kind==="temp"?temp(s.value):s.value.toFixed(1)}</span></div>`).join("")}},
  disks:{name:"Disks",sizes:[[3,2],[3,3],[4,3],[4,4]],items:m=>(m.disks||[]).map(d=>["d:"+d.name,"Volume "+d.name]).concat((m.physDisks||[]).map(p=>["p:"+p.name,"Drive "+p.name]),[["io","Read and write speed"]]),
-  draw:(m,on)=>(m.disks||[]).filter(d=>on("d:"+d.name)).map(d=>{const u=d.total?100*(d.total-d.free)/d.total:0;return `<div class="col" style="gap:2px"><div class="li small"><span class="ell"><b>${esc(d.name)}</b> <span class="muted">${esc(d.label||"")}</span></span><span class="muted xs">${bytes(d.free)} free</span></div>${barHTML(u)}${on("io")&&(d.read||d.write)?`<span class="xs muted">read ${rate(d.read)} · write ${rate(d.write)}</span>`:""}</div>`}).join("")+
+  draw:(m,on)=>(m.disks||[]).filter(d=>on("d:"+d.name)).map(d=>{const u=d.total?100*(d.total-d.free)/d.total:0;return `<div class="col" style="gap:2px"><div class="li small"><span class="ell"><b>${esc(d.name)}</b> <span class="muted">${esc(d.label||"")}</span></span><span class="row nowrap" style="gap:4px"><span class="muted xs" title="${mb(d.total-d.free)} used of ${mb(d.total)}">${mb(d.free)} free</span>${can("users.manage","*")?`<button class="btn icon ghost sm" data-act="usageDisk" data-arg="${esc(m.os==="windows"?d.name+"\\":d.name)}" data-node="${esc(S.node)}" title="What fills ${esc(d.name)}" aria-label="Disk usage of ${esc(d.name)}">${svg("pie",14)}</button>`:""}</span></div>${barHTML(u)}${on("io")&&(d.read||d.write)?`<span class="xs muted">read ${rate(d.read)} · write ${rate(d.write)}</span>`:""}</div>`}).join("")+
    (m.physDisks||[]).filter(p=>on("p:"+p.name)).map(p=>`<div class="li small"><span class="row nowrap" style="gap:6px;min-width:0"><span class="ell">${esc(p.name)}</span><span class="pill ${p.health==="healthy"?"good":p.health==="unknown"?"":"crit"}" title="SMART status">${esc(p.health==="healthy"?"SMART OK":p.health)}</span></span>${p.temp?`<span class="num ${p.temp>60?"warn":""}">${temp(p.temp)}</span>`:""}</div>`).join("")},
  net:{name:"Network",sizes:[[3,2],[4,2],[3,3]],items:m=>[["total","Total"]].concat((m.adapters||[]).filter(a=>a.up).map(a=>["a:"+a.name,a.name]),[["mac","MAC addresses"]]),
   draw:(m,on)=>`${on("total")?`<div class="li"><span class="big" style="font-size:20px">↓ ${fmtRate(m.rx)}</span><span class="num">↑ ${fmtRate(m.tx)}</span></div>`:""}
@@ -78,7 +78,10 @@ const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;retur
 const MG={tiles:[],cols:6,m:null,drag:null,edit:false};
 const DEFAULT_LAYOUT=[["cpu",0,0],["mem",3,0],["cpuGauge",5,0],["memGauge",5,1],["temps",0,2],["fans",2,2],["net",4,2],["disks",0,5],["sys",3,5],["gpu",6,0]];
 function monLayout(){const L=(S.prefs.mon||{})[S.node]||(S.prefs.mon||{})._default;
- if(L&&L.length)return L.map(t=>Object.assign({},t));
+ // a saved tile with a missing or impossible size or place (older versions) gets its default (0.6.6)
+ const ok=t=>t&&TILES[t.type]&&Number.isFinite(+t.x)&&Number.isFinite(+t.y)&&+t.w>0&&+t.h>0;
+ if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
+  if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
 let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text})=>({id,type,x,y,w,h,hide,pick,text}));S.prefs.mon[S.node]=l;S.prefs.mon._default=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
@@ -96,12 +99,12 @@ function packTiles(tiles,cols,anchor){
 
 VIEWS.monitor=V=>{const n=nodeById(S.node);
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
-  :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>`;
+  :`<button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${S.prefs.refresh||2} s`,tools)+pawnBanner()+nodeChips(x=>can("metrics.view",x.id))+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
- MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.hist=null;MG.procs=null;
+ MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
  buildGrid();
- every((S.prefs.refresh||2)*1000,async()=>{try{const m=await nodeApi("/api/metrics");MG.m=m;if(S.view==="monitor")fillTiles()}catch(e){toast(e.message)}});
+ every(Math.max(1,+S.prefs.refresh||2)*1000,async()=>{try{const m=await nodeApi("/api/metrics");if(!m||m.cpu===undefined)throw new Error("The device sent no readings.");MG.m=m;MG.err=""}catch(e){MG.err="No metrics from "+nodeName(S.node)+": "+e.message;MG.m=null}if(S.view==="monitor")fillTiles()});
  if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{MG.procs=(await nodeApi("/api/processes")).procs}catch(e){}});
  if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{MG.hist=await nodeApi("/api/history?hours=24");fillTiles()}catch(e){}})};
 
@@ -116,7 +119,8 @@ function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.
 function placeAll(skip){const g=$("#mgrid");let rows=0;
  MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${t.id}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
  g.style.height=(rows*(CELL+GAP))+"px"}
-function fillTiles(){const m=MG.m;if(!m)return;const g=$("#mgrid");
+function fillTiles(){const m=MG.m,g=$("#mgrid");
+ if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p><button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
  MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];try{el.innerHTML=TILES[t.type].draw(m,on,t)}catch(e){el.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`}})}
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 

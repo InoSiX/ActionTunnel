@@ -30,6 +30,7 @@ type JobSpec struct {
 	SleepAfter bool     `json:"sleepAfter"`
 	Exec       string   `json:"exec,omitempty"`
 	TopOnly    bool     `json:"topOnly,omitempty"` // copy a folder's own files, not its subfolders
+	Entries    []string `json:"entries,omitempty"` // mode extract: what to take out of the archive (none = all) (0.6.6)
 }
 
 type Attn struct {
@@ -336,6 +337,10 @@ func (q *JobQueue) exec(j *Job) {
 	dstStore, err := open(dst)
 	if err != nil {
 		finish("failed", "destination: "+err.Error())
+		return
+	}
+	if j.Mode == "extract" {
+		q.execExtract(j, open, srcs[0], dst, dstStore, finish)
 		return
 	}
 	// check sources and build the file list
@@ -773,6 +778,18 @@ func validSpec(s *JobSpec) error {
 	if s.Mode == "" {
 		s.Mode = "copy"
 	}
+	if s.Mode == "extract" {
+		if len(s.Src) != 1 {
+			return errors.New("extract one archive at a time")
+		}
+		if l, _ := parseLoc(s.Src[0]); arcKind(l.Path) == "" {
+			return errors.New("not an archive Action Tunnel can open")
+		}
+		if s.Name == "" {
+			l, _ := parseLoc(s.Src[0])
+			s.Name = "Extract " + l.Base()
+		}
+	}
 	if s.Conflict == "" {
 		s.Conflict = "skip"
 	}
@@ -791,6 +808,12 @@ func (a *App) chooseExec(s JobSpec) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	self := a.node.NodeID
+	// extracting: the device that holds the archive reads it and sends the files (0.6.6)
+	if s.Mode == "extract" {
+		if l, err := parseLoc(s.Src[0]); err == nil && l.Kind == "n" && (l.ID == self || a.isOnline(l.ID)) {
+			return l.ID
+		}
+	}
 	ids := []string{}
 	for _, x := range append(append([]string{}, s.Src...), s.Dst) {
 		if l, err := parseLoc(x); err == nil && l.Kind == "n" {

@@ -188,6 +188,15 @@ func diskFree(p string) (uint64, bool) {
 	return st.Bavail * uint64(st.Bsize), true
 }
 
+// diskSpace: the size of the volume that holds p, and what is free on it (0.6.6).
+func diskSpace(p string) (total, free uint64, ok bool) {
+	var st syscall.Statfs_t
+	if syscall.Statfs(p, &st) != nil {
+		return 0, 0, false
+	}
+	return st.Blocks * uint64(st.Bsize), st.Bavail * uint64(st.Bsize), true
+}
+
 func uptimeSec() uint64 {
 	b, _ := os.ReadFile("/proc/uptime")
 	f := strings.Fields(string(b))

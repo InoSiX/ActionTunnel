@@ -64,7 +64,7 @@ async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)re
 function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");
  return `<div class="row between"><select data-change="paneRoot" data-pane="${i}" aria-label="Location" style="flex:1;min-width:180px">${rootOptions(P.loc)}</select>
  <div class="row" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
- <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button>${p[0]==="n"?`<button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index">${svg("restart",16)}</button>`:""}</div></div>
+ <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button>${p[0]==="n"?`<button class="btn icon sm" data-act="usageFs" data-arg="${esc(P.loc)}" title="Disk usage: what fills this folder" aria-label="Disk usage">${svg("pie",16)}</button>`:""}${p[0]==="n"?`<button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index">${svg("restart",16)}</button>`:""}</div></div>
  <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
@@ -86,6 +86,7 @@ function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===
  el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+(e.size||0),0))}</span>
  ${files.length&&!P.cached&&canAny("files.download")?`<button class="btn sm" data-act="paneDownload" data-arg="${i}">${svg("down",16)}Download</button>`:""}
  ${files.length===1&&n===1&&!P.cached&&openablePC(P.loc)?`<button class="btn sm" data-act="paneOpenPC" data-arg="${i}" title="Open it on that PC, as a double-click there would">${svg("play",16)}Open on ${esc(openablePC(P.loc).name)}</button>`:""}
+ ${files.length===1&&n===1&&isArchive(files[0].name)?`<button class="btn sm" data-act="paneArchive" data-arg="${i}">${svg("archive",16)}Open archive</button>`:""}
  ${files.length===1&&/\.(png|jpe?g|gif|webp|txt|log|md|json|csv|pdf|mp4|mp3)$/i.test(files[0].name)?`<button class="btn sm" data-act="panePreview" data-arg="${i}">${svg("eye",16)}Preview</button>`:""}
  ${n===1&&!P.cached?`<button class="btn sm" data-act="paneRename" data-arg="${i}">Rename</button>`:""}${!P.cached?`<button class="btn sm danger" data-act="paneDelete" data-arg="${i}">Delete</button>`:""}`:"";
  const s0=F.panes[0].sel.size,s1=F.panes[1].sel.size,b=$("#copybtn");if(b){b.disabled=!(s0||s1)||!canAny("files.transfer");b.textContent=s0?"Copy to right →":s1?"← Copy to left":"Copy"}
@@ -180,3 +181,29 @@ ACT.paneIndex=async a=>{const i=+a,id=F.panes[i].loc.split("/")[1],n=nodeById(id
  dialog({title:"Update the index of "+n.name,cancel:"Cancel",body:`<p class="small">${esc(n.name)} is asleep. Wake it to read its folders again.</p>`,
   extra:`<button class="btn pri" type="button" id="ix1">Wake › Index › Stay on</button><button class="btn" type="button" id="ix2">Wake › Index › Sleep</button>`,
   init:d=>{d.querySelector("#ix1").onclick=e=>{e.preventDefault();d.close();indexNode(id,true,false,i).catch(x=>toast(x.message))};d.querySelector("#ix2").onclick=e=>{e.preventDefault();d.close();indexNode(id,true,true,i).catch(x=>toast(x.message))}}})};
+
+// ---------- archives (0.6.6) ----------
+// See inside a .zip, .tar(.gz/.bz2), .gz (and .7z/.rar where 7-Zip is installed), tick what to
+// take out, and pick where it goes: any device or storage. The device that holds the archive
+// extracts it and sends the files there, as a transfer.
+const isArchive=n=>/\.(zip|tar|tgz|tbz2?|gz|7z|rar)$/i.test(n)||/\.tar\.(gz|bz2)$/i.test(n);
+ACT.paneArchive=a=>{const P=F.panes[+a],f=P.ents.find(e=>P.sel.has(e.name)&&!e.dir);if(f)archiveOpen(joinLoc(P.loc,f.name),F.panes[1-(+a)].loc||P.loc)};
+async function archiveOpen(loc,dstDefault){const name=loc.split("/").pop(),stem=name.replace(/\.(tar\.(gz|bz2)|tgz|tbz2?|zip|tar|gz|7z|rar)$/i,"");
+ const sel=new Set();let ents=[];
+ dialog({title:name,wide:true,ok:"Extract",body:`<div id="arcl"><p class="small"><span class="spin"></span> Reading the archive on ${esc(locLabel(loc.split("/").slice(0,3).join("/")))}…</p></div>
+  <h4 style="margin-top:10px">Extract to</h4><div class="row end"><label class="f grow">Device or storage<select id="arcroot">${rootOptions(dstDefault)}</select></label><label class="f grow">Folder in it (empty = its top)<input id="arcsub" value="${esc(dstDefault.split("/").slice(dstDefault.startsWith("n/")?3:2).join("/"))}" placeholder="e.g. Downloads"></label></div>
+  <label class="chk"><input type="checkbox" id="arcnew" checked><span>Into a new folder named <b>${esc(stem)}</b></span></label>
+  <div class="row end">${fieldHTML({key:"conflict",label:"When a file already exists",type:"select",value:"skip",options:[["skip","Skip it"],["overwrite","Replace it"],["keepboth","Keep both"],["newer","Replace if the archive's is newer"]]})}</div>
+  <p class="xs muted">${esc(locLabel(loc.split("/").slice(0,3).join("/")))} does the work: it reads the archive and sends the files to the destination, even on another device.</p>`,
+  init:async d=>{const L=d.querySelector("#arcl");let r;try{r=await api("/api/fs/archive?loc="+encodeURIComponent(loc))}catch(e){L.innerHTML=`<div class="banner crit"><span class="grow small">${esc(e.message)}</span></div>`;return}
+   ents=r.entries;const files=ents.filter(e=>!e.dir).length;
+   const draw=()=>{const covered=n=>[...sel].some(s=>n===s||n.startsWith(s+"/"));const cnt=ents.filter(e=>!e.dir&&(sel.size===0||covered(e.name)));
+    L.innerHTML=`<div class="row between small"><span>${files.toLocaleString()} files · ${mb(r.total)} unpacked${r.more?" · showing the first 20,000":""}</span><span class="muted">${sel.size?`${cnt.length} chosen · ${mb(cnt.reduce((a,e)=>a+Math.max(0,e.size),0))}`:"Nothing ticked: everything is extracted"}</span></div>
+    <div class="filelist" style="max-height:44vh"><table class="small"><tbody>${ents.map((e,k)=>{const depth=e.name.split("/").length-1,base=e.name.split("/").pop(),on=covered(e.name);
+     return `<tr><td style="width:28px"><input type="checkbox" data-ae="${k}" ${on?"checked":""} ${on&&!sel.has(e.name)?"disabled":""} aria-label="Choose ${esc(e.name)}"></td><td style="padding-left:${8+depth*16}px"><div class="fname">${svg(e.dir?"folder":"file",16)}<span>${esc(base)}</span></div></td><td class="r muted">${e.dir?"":e.size<0?"?":mb(e.size)}</td><td class="r muted">${e.mod?day(e.mod):""}</td></tr>`}).join("")}</tbody></table></div>`};
+   draw();L.addEventListener("change",e=>{const x=e.target.closest("[data-ae]");if(!x)return;const n=ents[+x.dataset.ae].name;x.checked?sel.add(n):sel.delete(n);
+    if(x.checked)[...sel].forEach(s=>{if(s!==n&&s.startsWith(n+"/"))sel.delete(s)});draw()})},
+  onOk:async(v,d)=>{const root=d.querySelector("#arcroot").value,sub=d.querySelector("#arcsub").value.trim().replace(/^\/+|\/+$/g,"");
+   const dst=[root,sub,d.querySelector("#arcnew").checked?stem:""].filter(Boolean).join("/");
+   await api("/api/jobs","POST",{mode:"extract",src:[loc],dst,entries:[...sel],conflict:v.conflict,wake:true});
+   toast("Extracting on "+locLabel(loc.split("/").slice(0,3).join("/"))+". Follow it in Transfers.",6000);pollActivity&&pollActivity()}})}

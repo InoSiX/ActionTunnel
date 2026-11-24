@@ -2,7 +2,10 @@
 // Home and Monitor
 
 S.metrics={};
-async function fetchMetrics(ids){await Promise.all(ids.map(async id=>{try{S.metrics[id]=await api("/api/metrics",undefined,undefined,id)}catch(e){}}))}
+S.metricsErr={};
+async function fetchMetrics(ids){await Promise.all(ids.map(async id=>{try{const m=await api("/api/metrics",undefined,undefined,id);
+ // an empty answer (0.6.5 and older on a sensor reading JSON cannot carry) counts as a failure
+ if(!m||m.cpu===undefined)throw new Error("the device sent no readings");S.metrics[id]=m;delete S.metricsErr[id]}catch(e){S.metricsErr[id]=e.message}}))}
 function sensorsOf(m,kind){return (m&&m.sensors||[]).filter(s=>s.kind===kind)}
 function cpuTemp(m){const t=sensorsOf(m,"temp");const p=t.find(s=>/package|tctl|tdie|cpu/i.test(s.name)&&/cpu|intel|amd|ryzen|core|soc/i.test(s.hw+" "+s.name))||t.find(s=>/cpu|core|soc|k10temp|coretemp/i.test(s.hw+" "+s.name));return p?p.value:null}
 function fanMain(m){const f=sensorsOf(m,"fan").filter(s=>s.value>0);return f.length?f[0].value:(sensorsOf(m,"fan")[0]||{}).value}
@@ -49,9 +52,12 @@ VIEWS.home=V=>{
  const draw=()=>{
   const ns=S.site.nodes,on=ns.filter(n=>n.online).length,en=homeTiles();
   const unp=(S.site.unpaired||[]);
-  const groups=ns.map(n=>{const ks=en.filter(x=>x.startsWith(n.id+":")).map(x=>x.slice(n.id.length+1)).filter(k=>tileKinds(n).some(t=>t[0]===k)).filter(k=>n.online||k==="wake");
+  const groups=ns.map(n=>{const mine=en.filter(x=>x.startsWith(n.id+":"));
+   // a device the saved tile list does not know yet (added, or set up again with a new ID) gets the default tiles (0.6.6)
+   const ks=(mine.length?mine.map(x=>x.slice(n.id.length+1)):tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>t[0])).filter(k=>tileKinds(n).some(t=>t[0]===k)).filter(k=>n.online||k==="wake");
    return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.version?`<span class="xs muted" title="Action Tunnel version">v${esc(n.version)}</span>`:""}${n.staleOf?`<span class="pill warn xs" title="An old entry of a device that was set up again">old entry</span>`:""}${n.relay?`<span class="muted" title="Relay holder: reaches the other devices for you">${svg("hub",14)}</span>`:""}<span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}" title="${esc(nodeState(n))}"></span>${n.waking&&n.waking.state==="waking"?`<span class="pill warn xs" title="Wake-up ${esc(n.waking.by||"")}, ${ago(n.waking.at)}">Waking…</span>`:n.waking&&n.waking.state==="failed"?`<span class="pill crit xs" title="Did not come online within 2 minutes">Didn't wake</span>`:""}${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${n.id}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${n.id}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
     <span class="grow"></span>${n.online&&n.webUi?`<a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open ${isNas(n)?"DSM":"its web interface"}">${svg("link",16)}</a>`:""}<button class="btn sm ghost icon" data-act="devInfo" data-arg="${n.id}" title="About this device">${svg("info",16)}</button></div>
+    ${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics from ${esc(n.name)}: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${n.id}">Check metrics</button></div>`:""}
     ${ks.length?`<div class="hgrid">${ks.map(k=>homeTile(n,k)).join("")}</div>`:""}</section>`}).join("");
   const wake=(S.site.wakeDevices||[]).filter(d=>en.includes("wake:"+d.id));
   // phones of the site (0.6.3)
@@ -126,3 +132,13 @@ ACT.phoneInfo=a=>{const d=(S.site.devices||[]).find(x=>x.id===a);if(!d)return;co
   ${n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}<dt>Action Tunnel used</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>
   <dt>Reaches the site</dt><dd>${esc(pathTxt)}${si.via?" · via "+esc(si.via):""}</dd><dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>
   <dt>Power</dt><dd>${m.powerSave?"Battery saver on · ":""}heat ${esc(m.thermal||"?")}${m.screenOn===false?" · screen off":""}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd><dt>Address</dt><dd>${esc(d.ip||"")}</dd></dl>`})};
+
+// Why are there no metrics? Each source checked on the device itself (0.6.6).
+ACT.metricsCheck=async a=>{const id=a||S.node,n=nodeById(id)||{name:"this device"};
+ dialog({title:"Metrics check · "+n.name,cancel:"Close",wide:true,body:`<div id="mck"><p class="small"><span class="spin"></span> Checking every source of metrics on ${esc(n.name)}…</p></div>`,init:async d=>{const el=d.querySelector("#mck");let r;
+  try{r=await api("/api/diag/metrics",undefined,undefined,id)}catch(e){el.innerHTML=`<div class="banner crit"><span class="grow small"><b>${esc(n.name)} did not answer the check:</b> ${esc(e.message)}</span></div>
+   <p class="small">${n.online?"It is online but the request failed: check its connection (Admin › Devices › Check connection)":"It is asleep or offline: wake it first"}. Devices before 0.6.6 cannot run this check; update them (Settings › Updates).</p>`;return}
+  const ic={ok:`<span class="good">${svg("check",16)}</span>`,warn:`<span class="warn">${svg("warn",16)}</span>`,bad:`<span class="crit">${svg("x",16)}</span>`};
+  el.innerHTML=`<div class="banner ${r.state==="ok"?"good":r.state==="warn"?"warn":"crit"}"><span class="grow small">${r.state==="bad"?"Something is wrong on "+esc(r.device)+": see the red lines below.":"Metrics work on "+esc(r.device)+(r.state==="warn"?" (some values are not available, see below)":"")+". If tiles still show nothing, reload the page; Monitor › Edit › Reset brings back the default layout."}</span></div>
+   <table class="small"><tbody>${r.checks.map(x=>`<tr><td style="width:24px">${ic[x.state]}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.detail)}${x.fix?`<br><span class="muted">Fix: ${esc(x.fix)}</span>`:""}</td><td class="xs muted" style="white-space:nowrap">${x.ms} ms</td></tr>`).join("")}</tbody></table>
+   <p class="xs muted">${esc(r.device)} · Action Tunnel ${esc(r.version)} · ${esc(r.os)}</p>`}})};

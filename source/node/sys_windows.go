@@ -252,6 +252,16 @@ func diskFree(p string) (uint64, bool) {
 	return avail, true
 }
 
+// diskSpace: the size of the volume that holds p, and what is free on it (0.6.6).
+func diskSpace(p string) (total, free uint64, ok bool) {
+	rp, _ := windows.UTF16PtrFromString(p)
+	var avail, tot, fr uint64
+	if r, _, _ := pGetDiskFreeSpaceExW.Call(uintptr(unsafe.Pointer(rp)), uintptr(unsafe.Pointer(&avail)), uintptr(unsafe.Pointer(&tot)), uintptr(unsafe.Pointer(&fr))); r == 0 {
+		return 0, 0, false
+	}
+	return tot, avail, true
+}
+
 func uptimeSec() uint64 {
 	r, _, _ := pGetTickCount64.Call()
 	return uint64(r) / 1000

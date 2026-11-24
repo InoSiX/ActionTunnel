@@ -282,7 +282,7 @@ fun VpnScreen() {
                             Vpn.state == "on" && Vpn.handshake == 0L -> "Waiting for $holder"
                             Vpn.state == "on" -> "Connected"; Vpn.state == "connecting" -> "Connecting…"; Vpn.state == "error" -> "Not connected"; else -> "Off"
                         }, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                        Text(Vpn.detail.ifEmpty { "Reach your home network from anywhere, through $holder." }, color = if (Vpn.state == "error") crit() else muted(), fontSize = 13.sp)
+                        Text(Vpn.detail.ifEmpty { "Use Action Tunnel and reach your home devices from anywhere, through $holder." }, color = if (Vpn.state == "error") crit() else muted(), fontSize = 13.sp)
                     }
                     // on while Android's VPN is up in any state, so switching off always takes it down
                     val isOn = Vpn.state == "on" || Vpn.state == "connecting" || up
@@ -303,30 +303,33 @@ fun VpnScreen() {
             Card(padding = 14) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Internet through $holder", fontWeight = FontWeight.Medium)
-                        Text(if (all) "All your traffic goes out from home, as if you were there." else "Only your home network goes through the VPN. Everything else uses this phone's own connection.",
+                        // what the switch does, in plain words (0.6.6)
+                        Text("Send all internet traffic through $holder", fontWeight = FontWeight.Medium)
+                        Text(if (all) "On: everything this phone sends (browsing, other apps) goes through the tunnel and out to the internet from home, as if you were there. Useful on public Wi-Fi; slower, and it uses your home upload."
+                            else "Off: only Action Tunnel and your home devices (their home addresses) go through the tunnel. Browsing and other apps use this phone's own connection, as usual.",
                             color = muted(), fontSize = 12.sp)
                     }
                     Gap(12)
                     Switch(all, { all = it; VpnPrefs.all = it; apply() })
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Traffic allowed through the VPN", fontWeight = FontWeight.Medium)
+                    Text("Kinds of traffic the tunnel carries", fontWeight = FontWeight.Medium)
+                    Text("Applies whenever the VPN is connected, with the switch above on or off. Action Tunnel itself always needs TCP.", color = muted(), fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(tcp, { if (udp || !tcp) { tcp = !tcp; VpnPrefs.tcp = tcp; apply() } }, { Text("TCP") })
                         FilterChip(udp, { if (tcp || !udp) { udp = !udp; VpnPrefs.udp = udp; apply() } }, { Text("UDP") })
                     }
                     Text(when {
-                        tcp && udp -> "Both: web pages, file shares, games and calls all work."
-                        tcp -> "TCP only: web pages, file shares and remote desktop work; calls, games and streaming that need UDP don't. Name lookups still pass."
-                        else -> "UDP only: calls, games and streaming work; web pages and file shares don't."
+                        tcp && udp -> "Both: Action Tunnel, web pages, file shares, games and calls all work."
+                        tcp -> "TCP only: Action Tunnel, web pages, file shares and remote desktop work; calls, games and streaming that need UDP don't. Name lookups still pass."
+                        else -> "UDP only: calls, games and streaming work; Action Tunnel's commands and transfers, web pages and file shares don't go through the tunnel."
                     }, color = muted(), fontSize = 12.sp)
                 }
             }
         }
         if (status.b("siteOff")) item { Banner("The VPN is off for this site (Settings › Connection).", warnC()) }
         else if (status.has("allowed") && !status.b("allowed")) item { Banner("The VPN is off for your account. Ask the master to turn it on.", warnC()) }
-        if (status.has("reachable") && !status.b("reachable")) item { Banner("$holder doesn't have an internet name yet, so the VPN only works at home. Set it up in Settings › Connection on $holder.", warnC()) }
+        if (status.has("reachable") && !status.b("reachable")) item { Banner("$holder doesn't have an internet name yet, so the VPN only connects at home. Set it up in Settings › Connection on $holder.", warnC()) }
         item {
             IconLabelButton(Icons.Outlined.Shield, "Diagnostics: copy or share what the phone and $holder see") { diag = true }
         }

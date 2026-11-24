@@ -110,6 +110,28 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog .dh{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px}
 dialog .db{padding:12px 16px;display:flex;flex-direction:column;gap:10px;overflow:auto;max-height:calc(88vh - 130px)}
 dialog .df{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.awin{position:fixed;z-index:40;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.35);display:flex;flex-direction:column;resize:both;overflow:hidden;min-width:360px;min-height:220px;max-width:98vw;max-height:94vh}
+.awin.moving{opacity:.92;user-select:none}
+.awin .awh,.adock .awh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);background:var(--raised);cursor:move;touch-action:none;user-select:none}
+.adock .awh{cursor:default}
+.awt{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap}.awt b{font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.awin .awb{flex:1;overflow:auto;padding:12px}
+#adocks{position:fixed;right:16px;bottom:16px;z-index:39;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+body.has-sc #adocks{right:92px}
+.adock{width:320px;max-width:calc(100vw - 32px);background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.3);overflow:hidden}
+.adock .awb{padding:8px 12px;max-height:40vh;overflow:auto}
+@media (max-width:820px){#adocks{bottom:80px}.awin{left:4px!important;width:calc(100vw - 8px)!important;top:64px!important}}
+.utm{position:relative;border-radius:10px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
+.ut{position:absolute;border:1px solid var(--surface);border-radius:4px;background:color-mix(in srgb,var(--uc) 48%,var(--surface));color:var(--text);padding:4px 6px;text-align:left;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;cursor:pointer;font:inherit}
+.ut.d{background:color-mix(in srgb,var(--uc) 58%,var(--surface))}
+.ut:hover,.ut:focus-visible{outline:2px solid var(--text);outline-offset:-2px;z-index:1}
+.utn{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:4px;align-items:center}
+.uts{font-size:11px;opacity:.85}
+.umenu{position:absolute;z-index:5;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:4px;display:flex;flex-direction:column;min-width:170px}
+.umenu button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:8px;display:flex;gap:8px;align-items:center;color:var(--text)}.umenu button:hover{background:var(--raised)}.umenu button.crit{color:var(--crit)}
+.upop{position:absolute;inset:0;z-index:6;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:16px}
+.upop-c{max-width:460px;width:100%;padding:16px}
+.mapzoom{position:absolute;top:8px;right:8px;z-index:2;display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px}
 #critpop{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;overflow:auto}
 #critpop .critc{width:min(560px,100%);background:var(--surface);border:2px solid var(--crit);border-radius:16px;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.4);transition:opacity .5s ease,transform .5s ease}
 #critpop .critc.gone{opacity:0;transform:translateY(-12px) scale(.98)}
@@ -297,6 +319,8 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-monitor.js"></script>
 <script src="/assets/views-extra.js"></script>
 <script src="/assets/views-map.js"></script>
+<script src="/assets/views-qbit.js"></script>
+<script src="/assets/views-usage.js"></script>
 <script>boot()</script>
 </body>
 </html>

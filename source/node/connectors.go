@@ -325,6 +325,14 @@ func (q *qbit) View() (*ConnView, error) {
 			"cells": map[string]any{"name": t.Name, "size": humanBytes(t.Size), "progress": fmt.Sprintf("%.0f%%", t.Progress*100), "progressValue": t.Progress,
 				"state": st, "down": humanBytes(t.DL) + "/s", "up": humanBytes(t.UL) + "/s", "category": t.Category, "ratio": fmt.Sprintf("%.2f", t.Ratio), "path": t.SavePath}})
 	}
+	// the size of the disk qBittorrent saves to, for the free-space pie (0.6.6): known when
+	// qBittorrent runs on the device that hosts this addon and its save path is local
+	var diskTotal uint64
+	if sp, err := q.getText("/api/v2/app/defaultSavePath"); err == nil && sp != "" {
+		if t, _, ok := diskSpace(strings.TrimSpace(sp)); ok {
+			diskTotal = t
+		}
+	}
 	alt := "Off"
 	if main.Server.AltSpeed {
 		alt = "On"
@@ -334,7 +342,7 @@ func (q *qbit) View() (*ConnView, error) {
 			{"label": "Down", "value": humanBytes(info.DL) + "/s"}, {"label": "Up", "value": humanBytes(info.UL) + "/s"},
 			{"label": "Free space", "value": humanBytes(main.Server.Free)}, {"label": "Alternative speed", "value": alt}},
 		Raw: map[string]any{"dl": info.DL, "ul": info.UL, "free": main.Server.Free, "altSpeed": main.Server.AltSpeed, "categories": catList,
-			"dlLimit": main.Server.DLLimit, "ulLimit": main.Server.ULLimit, "kind": "qbittorrent"},
+			"dlLimit": main.Server.DLLimit, "ulLimit": main.Server.ULLimit, "kind": "qbittorrent", "diskTotal": diskTotal},
 		Columns: []map[string]any{{"key": "name", "label": "Name"}, {"key": "size", "label": "Size"}, {"key": "progress", "label": "Progress", "bar": "progressValue"},
 			{"key": "state", "label": "State"}, {"key": "down", "label": "Down"}, {"key": "up", "label": "Up"}, {"key": "category", "label": "Category"}},
 		Items: items,
@@ -443,6 +451,12 @@ func (q *qbit) Action(action string, items []string, args map[string]string) err
 		return q.post(resume, url.Values{"hashes": {"all"}})
 	case "recheck":
 		return q.post("/api/v2/torrents/recheck", url.Values{"hashes": {h}})
+	case "filePrio": // args: ids "0|3|4", priority 0 (skip), 1, 6, 7 (0.6.6)
+		return q.post("/api/v2/torrents/filePrio", url.Values{"hash": {h}, "id": {args["ids"]}, "priority": {args["priority"]}})
+	case "addTrackers":
+		return q.post("/api/v2/torrents/addTrackers", url.Values{"hash": {h}, "urls": {args["urls"]}})
+	case "removeTracker":
+		return q.post("/api/v2/torrents/removeTrackers", url.Values{"hash": {h}, "urls": {args["url"]}})
 	case "reannounce":
 		return q.post("/api/v2/torrents/reannounce", url.Values{"hashes": {h}})
 	case "forceStart":
@@ -891,4 +905,65 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	okJSON(w)
+}
+
+// ---------- one item in detail (0.6.6) ----------
+
+// Detailer: an addon that can tell more about one item, tab by tab.
+type Detailer interface {
+	Detail(item, tab string) (any, error)
+}
+
+// Detail: the tabs of qBittorrent's own Web UI for one torrent.
+func (q *qbit) Detail(hash, tab string) (any, error) {
+	h := url.QueryEscape(hash)
+	var v any
+	var err error
+	switch tab {
+	case "general":
+		err = q.getJSON("/api/v2/torrents/properties?hash="+h, &v)
+	case "trackers":
+		err = q.getJSON("/api/v2/torrents/trackers?hash="+h, &v)
+	case "peers":
+		var p struct {
+			Peers map[string]map[string]any `json:"peers"`
+		}
+		err = q.getJSON("/api/v2/sync/torrentPeers?rid=0&hash="+h, &p)
+		l := []map[string]any{}
+		for k, x := range p.Peers {
+			x["addr"] = k
+			l = append(l, x)
+		}
+		sort.Slice(l, func(i, j int) bool { return fmt.Sprint(l[i]["addr"]) < fmt.Sprint(l[j]["addr"]) })
+		v = l
+	case "content":
+		err = q.getJSON("/api/v2/torrents/files?hash="+h, &v)
+	case "http":
+		err = q.getJSON("/api/v2/torrents/webseeds?hash="+h, &v)
+	default:
+		return nil, fmt.Errorf("unknown tab %q", tab)
+	}
+	return v, err
+}
+
+func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	q := r.URL.Query()
+	a.mu.Lock()
+	rt := a.conns[q.Get("id")]
+	a.mu.Unlock()
+	if rt == nil || rt.c == nil {
+		fail(w, 404, "this addon is not running on this device (it may still be starting)")
+		return
+	}
+	d, ok := rt.c.(Detailer)
+	if !ok {
+		fail(w, 400, "this addon has no details")
+		return
+	}
+	v, err := d.Detail(q.Get("item"), q.Get("tab"))
+	if err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"tab": q.Get("tab"), "data": v})
 }

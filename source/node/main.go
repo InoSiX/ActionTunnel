@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.5"
+	version       = "0.6.6"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -605,6 +605,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/diag/site", site("net.diag", a.hDiagSite))
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))
 	m.HandleFunc("GET /api/diag/logs", node("users.manage", a.hDiagLogs))
+	m.HandleFunc("GET /api/diag/metrics", node("metrics.view", a.hDiagMetrics))
 	m.HandleFunc("POST /api/phone/metrics", site("", a.hPhoneMetrics))
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
@@ -660,6 +661,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
+	m.HandleFunc("GET /api/fs/usage", site("", a.hFsUsage))
+	m.HandleFunc("GET /api/fs/archive", site("", a.hFsArchive))
+	m.HandleFunc("GET /api/disk/usage", node("users.manage", a.hDiskUsage))
+	m.HandleFunc("POST /api/disk/delete", node("users.manage", a.hDiskDelete))
 	m.HandleFunc("GET /api/jobs", site("", a.hJobs))
 	m.HandleFunc("POST /api/jobs", site("files.transfer", a.hJobCreate))
 	m.HandleFunc("POST /api/jobs/action", site("", a.hJobAction))
@@ -705,6 +710,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/applog", node("logs.event", a.hAppLog))
 	m.HandleFunc("GET /api/connector", node("connectors.view", a.hConnector))
 	m.HandleFunc("POST /api/connector/action", node("connectors.control", a.hConnectorAction))
+	m.HandleFunc("GET /api/connector/detail", node("connectors.view", a.hConnectorDetail))
 	m.HandleFunc("GET /api/update/check", node("", a.hUpdateCheck)) // version info only; installing needs devices.config
 	m.HandleFunc("POST /api/update/apply", node("devices.config", a.hUpdateApply))
 	m.HandleFunc("GET /api/update/download", node("", a.hUpdateDownload))

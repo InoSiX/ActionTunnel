@@ -43,8 +43,18 @@ func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	b, err := json.Marshal(v)
+	if err != nil {
+		// a value JSON cannot carry (NaN from a sensor, say) used to give an empty answer
+		// with status 200, so apps silently showed nothing (0.6.6)
+		logf("cannot encode the answer: %v", err)
+		w.WriteHeader(500)
+		b, _ = json.Marshal(map[string]string{"error": "this device could not encode its answer: " + err.Error()})
+		w.Write(b)
+		return
+	}
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	w.Write(append(b, '\n'))
 }
 
 func fail(w http.ResponseWriter, code int, msg string) {

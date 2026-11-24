@@ -23,3 +23,5 @@
 | 19 | The Windows installer is unsigned: SmartScreen warns on first run, and Windows shows "Unknown publisher" | Unsigned (see 10). Sign `ActionTunnel-x.y.z-Setup.exe` with your certificate before publishing |
 | 20 | "All files access" (MANAGE_EXTERNAL_STORAGE) is restricted on Google Play | Fine for the APK from GitHub; for the Play Store, keep only picked folders |
 | 21 | Opening files on a PC from another device needs which permission? | "Control processes" on that PC (starting a program is the same power) |
+| 22 | Remote desktop: replace VNC with WebRTC (browser-native, lower latency, no VNC server to install)? | Not yet. Keep RDP/VNC through the tunnel. WebRTC needs a capture and encode pipeline on Windows (Desktop Duplication + H.264 via Media Foundation), input injection, and a WebRTC stack in the service (pion/webrtc), with the relay holder as TURN. Worth doing as its own release |
+| 23 | Deleting from a whole disk (Disk usage on Monitor) | Master only; volume roots, system and program folders and Action Tunnel's own folders are refused. Published folders follow the normal "Write, rename, delete" permission |

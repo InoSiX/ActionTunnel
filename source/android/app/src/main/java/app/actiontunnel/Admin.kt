@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import org.json.JSONObject
 
 // ---------- Connectors (drawn generically from what the connector declares) ----------
@@ -73,13 +74,13 @@ fun ConnectorsScreen() {
     // qBittorrent gets a screen of its own, like its Web UI
     if (c != null && c.s("type") == "qbittorrent" && view.s("status") == "connected" && view.has("raw")) {
         Column(Modifier.fillMaxSize()) {
-            if (list.size > 1) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+            if (list.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
             QbitScreen(c, view) { AppState.scope.launchSafe { kotlinx.coroutines.delay(400); view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } }
         }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (list.size > 1) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+        if (list.isNotEmpty()) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
         if (c == null) { item { Empty("No addons yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
         // the device that runs it is asleep (0.6.3): say so, and offer to wake it
         val host = AppState.nodeObj(c.s("host"))
@@ -185,7 +186,16 @@ fun AdminScreen() {
                 items(AppState.site.a("devices").objs()) { d ->
                     Card(padding = 12) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) { Text(d.s("name"), fontWeight = FontWeight.SemiBold); Text("Phone · paired by ${d.s("owner")} ${ago(d.l("created"))}${if (d.s("id") == AppState.me.s("device")) " · this phone" else ""}", color = muted(), fontSize = 12.sp) }
+                            // an icon and the app version for phones too (0.6.6)
+                            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.PhoneAndroid, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                            val m = d.optJSONObject("metrics"); val bat = m?.optJSONObject("battery")
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(d.s("name"), fontWeight = FontWeight.SemiBold)
+                                Text(listOfNotNull("Android phone", d.s("appVersion").takeIf { it.isNotEmpty() }?.let { "app $it" }, m?.s("model")?.takeIf { it.isNotEmpty() },
+                                    bat?.takeIf { it.i("percent", -1) >= 0 }?.let { "battery ${it.i("percent")}%" + if (it.b("charging")) " ⚡" else "" }).joinToString(" · "), color = muted(), fontSize = 12.sp)
+                                Text("Paired by ${d.s("owner")} ${ago(d.l("created"))}" + (if (d.l("lastSeen") > 0) " · seen ${ago(d.l("lastSeen"))}" else "") + if (d.s("id") == AppState.me.s("device")) " · this phone" else "", color = muted(), fontSize = 11.sp)
+                            }
+                            Dot(d.b("online"))
                             if (AppState.canAny("devices.pair") && d.s("id") != AppState.me.s("device")) TextButton({ AppState.scope.launchSafe { if (AppState.confirmBiometric("Revoke ${d.s("name")}")) { AppState.api("POST", "/api/devices/revoke", jobj("id" to d.s("id"))); AppState.refresh() } } }) { Text("Revoke", color = crit()) }
                         }
                     }
@@ -308,7 +318,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.5"
+const val BuildConfigVersion = "0.6.6"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {

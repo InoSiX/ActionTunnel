@@ -152,8 +152,12 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
                             Icon(Icons.Outlined.Speed, "Alternative speed limits", tint = if (raw.b("altSpeed")) warnC() else muted())
                         }
                     }
-                    Row {
-                        Text("Free space ${bytes(raw.l("free"))} · ${all.size} torrent${if (all.size == 1) "" else "s"}", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val tot = raw.l("diskTotal"); val free = raw.l("free")
+                        // free space as a donut (0.6.6); the disk size is known when qBittorrent runs on the device that hosts the addon
+                        Donut(if (tot > free) listOf((tot - free).toDouble() to MaterialTheme.colorScheme.primary, free.toDouble() to Color.Transparent) else listOf(1.0 to MaterialTheme.colorScheme.primary), 52.dp, if (tot > free) "${100 * free / tot}%" else "")
+                        Gap(8)
+                        Text("Free ${bytes(free)}" + (if (tot > free) " of ${bytes(tot)}" else "") + " · ${all.size} torrent${if (all.size == 1) "" else "s"}", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
                         if (can) Text("Limits", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).combinedClickable(onClick = { limits = true }).padding(horizontal = 4.dp))
                     }
                 }
@@ -242,7 +246,7 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
         }
     }
 
-    detail?.let { id -> all.find { it.s("id") == id }?.let { t -> TorrentDialog(t, raw.a("categories").strs(), can, { detail = null }, { a, args -> act(a, listOf(id), args) }, { remove = listOf(id); detail = null }) } ?: run { detail = null } }
+    detail?.let { id -> all.find { it.s("id") == id }?.let { t -> TorrentDialog(t, c.s("id"), host, raw.a("categories").strs(), can, { detail = null }, { a, args -> act(a, listOf(id), args) }, { remove = listOf(id); detail = null }) } ?: run { detail = null } }
     if (add) AddTorrentDialog(raw.a("categories").strs(), { add = false }) { a, args -> act(a, emptyList(), args, "Added") }
     if (limits) LimitsDialog(raw, { limits = false }) { args -> act("limits", emptyList(), args, "Speed limits saved") }
     remove?.let { ids ->
@@ -264,12 +268,26 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
 }
 
 @Composable
-private fun TorrentDialog(t: JSONObject, cats: List<String>, can: Boolean, onDismiss: () -> Unit, act: (String, JSONObject) -> Unit, onRemove: () -> Unit) {
+private fun TorrentDialog(t: JSONObject, cid: String, host: String, cats: List<String>, can: Boolean, onDismiss: () -> Unit, act: (String, JSONObject) -> Unit, onRemove: () -> Unit) {
     val r = t.o("raw"); val st = t.s("state")
     var catOpen by remember { mutableStateOf(false) }
     var limOpen by remember { mutableStateOf(false) }
+    // the tabs of qBittorrent's own Web UI (0.6.6)
+    var tab by remember { mutableStateOf("summary") }
+    var data by remember { mutableStateOf<Any?>(null) }
+    var err by remember { mutableStateOf("") }
+    Every(5000, tab) {
+        if (tab == "summary") return@Every
+        try { data = AppState.api("GET", "/api/connector/detail?id=${enc(cid)}&item=${enc(t.s("id"))}&tab=$tab", null, host).opt("data"); err = "" } catch (e: Exception) { err = e.message ?: "" }
+    }
     AppDialog(onDismissRequest = onDismiss, title = { Text(t.o("cells").s("name"), fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("summary" to "Summary", "general" to "General", "trackers" to "Trackers", "peers" to "Peers", "content" to "Content", "http" to "HTTP sources").forEach { (k, l) ->
+                    FilterChip(tab == k, { if (tab != k) { tab = k; data = null } }, { Text(l, fontSize = 12.sp) })
+                }
+            }
+            if (tab != "summary") { TorrentTab(tab, data, err, can) { ids, prio -> act("filePrio", jobj("ids" to ids, "priority" to prio)) }; return@Column }
             Bar(r.d("progress"), 2.0)
             KV("State", st)
             KV("Progress", "%.1f%% of %s".format(r.d("progress") * 100, bytes(r.l("size"))))
@@ -386,5 +404,62 @@ private fun QActBox(icon: androidx.compose.ui.graphics.vector.ImageVector, label
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, Modifier.size(22.dp), tint = tint)
         Text(label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (tint == crit()) tint else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/** One tab of a torrent's details, as qBittorrent's Web API gives it (0.6.6). */
+@Composable
+private fun TorrentTab(tab: String, data: Any?, err: String, can: Boolean, prio: (String, String) -> Unit) {
+    if (err.isNotEmpty()) { Text(err, color = warnC(), fontSize = 13.sp); return }
+    if (data == null) { Text("Loading…", color = muted(), fontSize = 13.sp); return }
+    val arr = data as? org.json.JSONArray
+    val obj = data as? JSONObject
+    fun ts(v: Long) = if (v > 0) whenStr(v) else "–"
+    when (tab) {
+        "general" -> obj?.let { g ->
+            KV("Time active", dur(g.l("time_elapsed"))); KV("ETA", eta(g.l("eta"))); KV("Connections", "${g.i("nb_connections")} (${g.i("nb_connections_limit")} max)")
+            KV("Downloaded", "${bytes(g.l("total_downloaded"))} (${bytes(g.l("total_downloaded_session"))} this session)")
+            KV("Uploaded", "${bytes(g.l("total_uploaded"))} (${bytes(g.l("total_uploaded_session"))} this session)")
+            KV("Seeds", "${g.i("seeds")} (${g.i("seeds_total")} total)"); KV("Peers", "${g.i("peers")} (${g.i("peers_total")} total)")
+            KV("Wasted", bytes(g.l("total_wasted"))); KV("Share ratio", "%.2f".format(g.d("share_ratio"))); KV("Reannounce in", dur(g.l("reannounce")))
+            KV("Last seen complete", ts(g.l("last_seen"))); KV("Download speed", "${rate(g.d("dl_speed"))} (${rate(g.d("dl_speed_avg"))} average)")
+            KV("Upload speed", "${rate(g.d("up_speed"))} (${rate(g.d("up_speed_avg"))} average)"); KV("Total size", bytes(g.l("total_size")))
+            KV("Pieces", "${g.i("pieces_num")} × ${bytes(g.l("piece_size"))} (have ${g.i("pieces_have")})"); KV("Added on", ts(g.l("addition_date")))
+            KV("Completed on", ts(g.l("completion_date"))); KV("Created by", g.s("created_by")); KV("Created on", ts(g.l("creation_date")))
+            KV("Save path", g.s("save_path")); if (g.s("comment").isNotEmpty()) KV("Comment", g.s("comment"))
+        }
+        "trackers" -> arr?.objs()?.forEach { x ->
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(x.s("url"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(listOf(listOf("Disabled", "Not contacted", "Working", "Updating", "Not working").getOrElse(x.i("status")) { "?" },
+                    if (x.i("num_peers") >= 0) "peers ${x.i("num_peers")} · seeds ${x.i("num_seeds")} · leeches ${x.i("num_leeches")}" else "", x.s("msg")).filter { it.isNotEmpty() }.joinToString(" · "),
+                    fontSize = 12.sp, color = if (x.i("status") == 2) good() else if (x.i("status") == 4) crit() else muted())
+            }
+        }
+        "peers" -> if (arr == null || arr.length() == 0) Text("No peers connected right now.", color = muted(), fontSize = 13.sp) else arr.objs().forEach { p ->
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text("${p.s("addr")} · ${p.s("country")}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("${p.s("client")} · ${p.s("connection")} · ${"%.0f".format(p.d("progress") * 100)}% · ↓ ${rate(p.d("dl_speed"))} ↑ ${rate(p.d("up_speed"))}", fontSize = 12.sp, color = muted())
+            }
+        }
+        "content" -> arr?.objs()?.forEachIndexed { i, f ->
+            var open by remember { mutableStateOf(false) }
+            val names = mapOf(0 to "Do not download", 1 to "Normal", 6 to "High", 7 to "Maximum")
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(f.s("name"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Bar(f.d("progress"))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${bytes(f.l("size"))} · ${"%.1f".format(f.d("progress") * 100)}%", fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f))
+                    Box {
+                        Text(names[f.i("priority")] ?: "${f.i("priority")}", fontSize = 12.sp, color = if (can) MaterialTheme.colorScheme.primary else muted(),
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = can) { open = true }.padding(4.dp))
+                        DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
+                            names.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; prio(if (f.has("index")) f.i("index").toString() else i.toString(), k.toString()) }) }
+                        }
+                    }
+                }
+            }
+        }
+        "http" -> if (arr == null || arr.length() == 0) Text("No HTTP sources (web seeds).", color = muted(), fontSize = 13.sp) else arr.objs().forEach { Text(it.s("url"), fontSize = 12.sp) }
     }
 }
