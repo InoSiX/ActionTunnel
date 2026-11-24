@@ -158,7 +158,7 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := httputil.NewSingleHostReverseProxy(u)
-	p.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil} // DSM's own certificate, on the home network
+	p.Transport = wuiTransport // DSM's own certificate, on the home network; one transport for all requests (0.6.6)
 	base := p.Director
 	p.Director = func(q *http.Request) {
 		base(q)
@@ -180,3 +180,5 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ServeHTTP(w, r)
 }
+
+var wuiTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}

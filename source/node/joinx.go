@@ -43,7 +43,7 @@ func pinnedClient(fp string, t time.Duration) *http.Client {
 		}
 		return nil
 	}}
-	return &http.Client{Timeout: t, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext}}
+	return &http.Client{Timeout: t, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext}}
 }
 
 type probeResult struct {
@@ -99,7 +99,7 @@ func probeSite(addr string) probeResult {
 		}
 		return nil
 	}}
-	cl := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}
+	cl := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DisableKeepAlives: true}}
 	resp, err := cl.Get("https://" + addr + "/api/status")
 	if err != nil {
 		res.Stage = "tls"

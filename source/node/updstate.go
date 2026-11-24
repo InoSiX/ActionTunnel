@@ -114,3 +114,42 @@ func dsmNote() string {
 	}
 	return ""
 }
+
+// installedExe: the program's own path, as installed. After an update has renamed the
+// running file to "….old", os.Executable on Linux names that old file; restarting
+// it ran the old version again, and the next update stacked another ".old"
+// (actiontunnel.old.old.old…, until the name was too long). Fixed in 0.6.6.
+func installedExe() string {
+	exe, _ := os.Executable()
+	for {
+		s, ok := cutSuffixAny(exe)
+		if !ok {
+			return exe
+		}
+		exe = s
+	}
+}
+
+func cutSuffixAny(p string) (string, bool) {
+	for _, x := range []string{".old", ".new"} {
+		if s, ok := strings.CutSuffix(p, x); ok {
+			return s, true
+		}
+	}
+	return p, false
+}
+
+// cleanOldExes removes the stacked copies older versions left behind, keeping one
+// "….old" as the way back.
+func cleanOldExes() {
+	exe := installedExe()
+	m, _ := filepath.Glob(exe + ".old.old*")
+	for _, f := range m {
+		if os.Remove(f) == nil {
+			logf("update: removed a stale copy %s", filepath.Base(f)[:min(len(filepath.Base(f)), 40)]+"…")
+		}
+	}
+	if n, _ := filepath.Glob(exe + ".new"); len(n) > 0 {
+		os.Remove(exe + ".new")
+	}
+}

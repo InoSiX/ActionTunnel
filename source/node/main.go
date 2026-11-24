@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.6"
+	version       = "0.6.7"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -398,7 +398,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		}
 		log.SetOutput(io.MultiWriter(os.Stdout, f))
 	}
-	exe, _ := os.Executable()
+	exe := installedExe()
+	go cleanOldExes()
 	a := &App{dir: dataDir, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
 		syncNow: make(chan struct{}, 1), online: map[string]time.Time{}, unreach: map[string]time.Time{}, netKick: make(chan bool, 1), addrs: map[string]string{}, beacons: map[string]beacon{},
 		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, indexes: map[string]*FolderIndex{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
@@ -518,7 +519,7 @@ func (a *App) listen() []*http.Server {
 	var out []*http.Server
 	h := a.routes()
 	for _, ad := range addrs {
-		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 		out = append(out, s)
 		go func(s *http.Server) {
 			if err := s.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

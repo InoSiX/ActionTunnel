@@ -177,7 +177,7 @@ func probeNode(addr, kind, want, fp, next string, names map[string]string) diagP
 		}
 		return nil
 	}}
-	cl := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext}}
+	cl := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext}}
 	resp, err := cl.Get("https://" + addr + "/api/status")
 	p.Ms = time.Since(t0).Milliseconds()
 	if err != nil {

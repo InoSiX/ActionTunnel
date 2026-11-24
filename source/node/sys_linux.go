@@ -646,7 +646,7 @@ func runMaybeService(f func(stop chan struct{})) {
 }
 
 func restartSelf() {
-	exe, _ := os.Executable()
+	exe := installedExe() // the new program, not the old one renamed by the update
 	syscall.Exec(exe, os.Args, os.Environ())
 	os.Exit(1)
 }

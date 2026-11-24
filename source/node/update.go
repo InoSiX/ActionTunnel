@@ -384,7 +384,7 @@ func (a *App) applyUpdate1() (*manifest, error) {
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("this release has no update for %s; download the package instead", platformKey())
 	}
-	exe, _ := os.Executable()
+	exe := installedExe() // not the renamed old file a previous update left running
 	dir := filepath.Dir(exe)
 	type staged struct{ tmp, dst string }
 	done := []staged{}

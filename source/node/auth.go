@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -1344,7 +1345,7 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 		}
 		return nil
 	}}
-	cl := &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext}}
+	cl := &http.Client{Timeout: timeout, Transport: peerTransport(id, fp, next, tc)}
 	if addr == "" {
 		addr = a.findAddr(id, n, cl)
 		if addr == "" {
@@ -1507,5 +1508,32 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 }
 
 func insecureClient(t time.Duration) *http.Client {
-	return &http.Client{Timeout: t, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil}}
+	return &http.Client{Timeout: t, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil, DisableKeepAlives: true}}
+}
+
+// peerTransports: one transport per peer and certificate, reused by every call (0.6.6).
+// Until 0.6.5 each call made a new transport whose kept-alive connection was never
+// closed: a busy relay holder ran out of open files in about an hour.
+var peerTransports = struct {
+	sync.Mutex
+	m map[string]*http.Transport
+}{m: map[string]*http.Transport{}}
+
+func peerTransport(id, fp, next string, tc *tls.Config) *http.Transport {
+	key := id + "|" + fp + "|" + next
+	peerTransports.Lock()
+	defer peerTransports.Unlock()
+	if t := peerTransports.m[key]; t != nil {
+		return t
+	}
+	for k, t := range peerTransports.m { // the peer's certificate changed: drop the old one
+		if strings.HasPrefix(k, id+"|") {
+			t.CloseIdleConnections()
+			delete(peerTransports.m, k)
+		}
+	}
+	t := &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, TLSHandshakeTimeout: 10 * time.Second}
+	peerTransports.m[key] = t
+	return t
 }
