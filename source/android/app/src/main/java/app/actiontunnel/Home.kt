@@ -476,7 +476,7 @@ fun CheckRow(label: String, checked: Boolean, onToggle: () -> Unit) {
 
 // ---------- Monitor ----------
 
-val MON_SECTIONS = listOf("cpu" to "CPU", "mem" to "Memory", "temps" to "Temperatures", "fans" to "Fans", "gpu" to "GPU", "disks" to "Disks", "net" to "Network", "sys" to "System", "history" to "History")
+val MON_SECTIONS = listOf("phone" to "This phone", "cpu" to "CPU", "mem" to "Memory", "temps" to "Temperatures", "fans" to "Fans", "gpu" to "GPU", "disks" to "Disks", "net" to "Network", "sys" to "System", "history" to "History")
 
 fun collapsed(k: String) = AppState.prefs.o("collapsed").b(k)
 fun setCollapsed(k: String, v: Boolean) {
@@ -521,6 +521,7 @@ fun MonitorScreen() {
             }
         }
         item { PawnBanner { pawn = it } }
+        if (sec("phone")) item { PhoneCard() }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         val x = m ?: return@LazyColumn
         if (sec("cpu")) item {
@@ -708,4 +709,33 @@ fun openWebUI(n: JSONObject) = AppState.scope.launchSafe {
         else "$ddns doesn't answer on port $port (the router doesn't forward it). " + r.s("warning"))
     if (!r.b("mapped") && r.s("error").isNotEmpty()) AppState.toast("The relay port isn't open on the router (${r.s("error")}); this only works where the router passes port ${r.i("port", 0)}.")
     openUrl(r.s("url"))
+}
+
+
+/** This phone's own numbers (0.6.5), at the top of Monitor. */
+@Composable
+fun PhoneCard() {
+    Every(10_000, Unit) { PhoneStats.last = try { PhoneStats.sample(AppState.ctx) } catch (_: Exception) { PhoneStats.last } }
+    val p = PhoneStats.last ?: return
+    val b = p.o("battery"); val st = p.o("storage"); val mem = p.o("memory"); val net = p.o("network"); val site = p.o("site")
+    Card(padding = 12) {
+        Fold("phone", "This phone", if (b.i("percent", -1) >= 0) "${b.i("percent")}%${if (b.b("charging")) " ⚡" else ""}" else "") {
+            Text("${p.s("model")} · Android ${p.s("android")} · app ${p.s("app")}", color = muted(), fontSize = 12.sp)
+            if (b.i("percent", -1) >= 0) {
+                Bar(b.i("percent") / 100.0)
+                KV("Battery", "${b.i("percent")}%" + (if (b.b("charging")) ", charging" + (if (b.s("plug").isNotEmpty()) " (${b.s("plug")})" else "") else "") + " · " + temp(b.d("temp")),
+                    if (b.i("percent") < 15 && !b.b("charging")) crit() else Color.Unspecified)
+                KV("Battery health", cap(b.s("health")), if (b.s("health") != "good") warnC() else Color.Unspecified)
+            }
+            if (st.d("total") > 0) { KV("Storage", "${bytes(st.d("total") - st.d("free"))} of ${bytes(st.d("total"))}"); Bar((st.d("total") - st.d("free")) / st.d("total")) }
+            if (mem.d("total") > 0) KV("Memory", "${bytes(mem.d("total") - mem.d("available"))} of ${bytes(mem.d("total"))}" + if (mem.b("low")) " (low)" else "", if (mem.b("low")) warnC() else Color.Unspecified)
+            KV("Network", net.s("type") + (if (net.has("rssi")) " · ${net.i("rssi")} dBm · ${net.i("linkMbps")} Mb/s" + (if (net.s("ghz").isNotEmpty()) " · ${net.s("ghz")} GHz" else "") else "") + if (net.b("metered")) " · metered" else "")
+            if (net.has("rx")) KV("Traffic now", "↓ ${rate(net.d("rx"))}  ↑ ${rate(net.d("tx"))}")
+            KV("Action Tunnel used", "↓ ${bytes(net.d("appRx"))}  ↑ ${bytes(net.d("appTx"))}")
+            KV("Reaches the site", (when (site.s("path")) { "LAN" -> "home network"; "relay" -> "through the relay holder"; "" -> "—"; else -> site.s("path") }) + if (site.s("via").isNotEmpty()) " · ${site.s("via")}" else "")
+            KV("VPN", cap(site.s("vpn")))
+            KV("Power", listOfNotNull(if (p.b("powerSave")) "battery saver on" else null, "heat ${p.s("thermal")}").joinToString(" · "), if (p.s("thermal") in listOf("severe", "critical", "shutdown")) crit() else Color.Unspecified)
+            KV("Up for", dur(p.l("uptime")))
+        }
+    }
 }

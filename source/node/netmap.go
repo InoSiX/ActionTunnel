@@ -1,156 +1,383 @@
 package main
 
-// ---------- the site's network map (0.6.3) ----------
+// ---------- the site's network map (0.6.5) ----------
 //
-// GET /api/netmap describes the site as the apps draw it: devices at home (behind the
-// router, the "gateway") and away (laptops on another network, phones), the links
-// between them and the internet, each link's state and, where something is wrong, what
-// is wrong and how to fix it. With ?from=&to= it also gives the route a request from
-// one to the other takes, step by step.
+// GET /api/netmap describes the site's encrypted network, not the plain internet
+// connection of each device: where an app away from home enters the site (the site
+// address, forwarded by the router to the relay holder), which devices the relay
+// holder passes commands on to, which devices take commands straight on their own
+// port, the VPN the relay holder serves (and the 100.88.x.x addresses it hands out),
+// and where every phone is attached right now. Each link says whether it works and,
+// when not, why and how to fix it. Each device has its command path from away and
+// from home, hop by hop.
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type mapNode struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Kind   string   `json:"kind"`  // gateway, internet, node, agent, laptop, phone
-	Group  string   `json:"group"` // home, away, internet
-	OS     string   `json:"os,omitempty"`
-	Online bool     `json:"online"`
-	Seen   bool     `json:"seen,omitempty"` // heard from lately but does not answer: on, not asleep
-	Relay  bool     `json:"relay,omitempty"`
-	Addr   string   `json:"addr,omitempty"`
-	Issues []string `json:"issues,omitempty"`
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	Kind   string    `json:"kind"`  // entry, node, agent, laptop, phone, vpn
+	Group  string    `json:"group"` // away, entry, home
+	OS     string    `json:"os,omitempty"`
+	Online bool      `json:"online"`
+	Seen   bool      `json:"seen,omitempty"` // heard from lately but does not answer: on, not asleep
+	Relay  bool      `json:"relay,omitempty"`
+	Addr   string    `json:"addr,omitempty"`
+	VPNIP  string    `json:"vpnIp,omitempty"`
+	Reach  string    `json:"reach,omitempty"` // holder, relay, direct, own, home, none
+	Roles  []string  `json:"roles,omitempty"`
+	Issues []string  `json:"issues,omitempty"`
+	Paths  []mapPath `json:"paths,omitempty"`
 }
 
 type mapLink struct {
 	From  string `json:"from"`
 	To    string `json:"to"`
-	Kind  string `json:"kind"`  // lan, wan, port, relay
+	Kind  string `json:"kind"`  // entry, relay, direct, vpn, app, lan
 	State string `json:"state"` // ok, warn, bad, off
 	Label string `json:"label,omitempty"`
+	Text  string `json:"text,omitempty"` // what travels over it
 	Issue string `json:"issue,omitempty"`
 	Fix   string `json:"fix,omitempty"`
 }
 
-type mapStep struct {
-	From, To, Via string
-	Text          string `json:"text"`
-	State         string `json:"state"`
-	Fix           string `json:"fix,omitempty"`
+// mapPath: how a command reaches a device, as the hops a picture can draw.
+type mapPath struct {
+	From  string   `json:"from"` // "away" or "home"
+	Hops  []string `json:"hops"` // node ids, "app" first
+	Text  string   `json:"text"`
+	State string   `json:"state"`
+	Fix   string   `json:"fix,omitempty"`
+}
+
+// vpnView: the relay holder's WireGuard endpoint, as seen by the holder.
+type vpnView struct {
+	Running    bool             `json:"running"`
+	Err        string           `json:"err,omitempty"`
+	Handshakes map[string]int64 `json:"handshakes"`
+}
+
+func localVPNView() vpnView {
+	v := vpnView{Handshakes: vpnHandshakes()}
+	vpnSrv.mu.Lock()
+	v.Running, v.Err = vpnSrv.dev != nil, vpnSrv.err
+	vpnSrv.mu.Unlock()
+	return v
+}
+
+// hPeerVPNState: the holder's VPN state for a map drawn on another device.
+func (a *App) hPeerVPNState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, localVPNView())
+}
+
+func (a *App) holderVPNView(holder string) (vpnView, bool) {
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if holder == self {
+		return localVPNView(), true
+	}
+	resp, err := a.peerDo(holder, "GET", "/api/peer/vpnstate", nil, "", 4*time.Second)
+	if err != nil {
+		return vpnView{}, false
+	}
+	defer resp.Body.Close()
+	var v vpnView
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&v) != nil {
+		return vpnView{}, false
+	}
+	return v, true
 }
 
 func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
+	holder := a.relayHolder()
+	a.mu.Unlock()
+	vv, vok := a.holderVPNView(holder)
+	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := a.settings()
-	holder := a.relayHolder()
 	hrec := decode[NodeRec](a.recGet("node", holder))
+	hname := nameOrID(nil, holder, a)
 	site := st.DDNS
 	if site == "" && hrec != nil {
 		site = hrec.DDNS
 	}
 	pub := ""
+	hport := 0
 	if hrec != nil {
-		pub = hrec.PublicIP
+		pub, hport = hrec.PublicIP, hrec.outsidePort()
 	}
-	gwAddr := site
-	if gwAddr == "" {
-		gwAddr = pub
+	entryAddr := site
+	if entryAddr == "" {
+		entryAddr = pub
 	}
-	nodes := []mapNode{{ID: "internet", Name: "Internet", Kind: "internet", Group: "internet", Online: true},
-		{ID: "gateway", Name: "Home router", Kind: "gateway", Group: "home", Online: true, Addr: gwAddr}}
-	links := []mapLink{}
-	gwIssues := []string{}
-	if site == "" {
-		gwIssues = append(gwIssues, "The site has no internet name: away from home, devices are found by the public IP, which can change. Set one in Settings › Connection.")
+
+	// ---- where apps away from home come in: the site address, forwarded to the holder
+	entry := mapNode{ID: "entry", Name: "Site address", Kind: "entry", Group: "entry", Online: entryAddr != "", Addr: entryAddr}
+	el := mapLink{From: "entry", To: holder, Kind: "entry", State: "ok", Label: "TCP " + strconv.Itoa(hport) + " · UDP " + strconv.Itoa(vpnPort),
+		Text: "The router passes the site's ports to " + hname + ": TCP " + strconv.Itoa(hport) + " for commands (TLS, pinned certificate) and UDP " + strconv.Itoa(vpnPort) + " for the VPN (WireGuard)."}
+	switch {
+	case entryAddr == "":
+		el.State, el.Issue, el.Fix = "bad", "The site has no internet address yet, so apps away from home cannot find it.", "Set the site's internet name in Settings › Connection › The whole site, or let "+hname+" find its public address (UPnP on the router)."
+	case hrec != nil && hrec.DoubleNAT:
+		el.State, el.Issue, el.Fix = "bad", hname+" is behind two routers (double NAT): the outer router does not pass the ports on.", "Forward TCP "+strconv.Itoa(hport)+" and UDP "+strconv.Itoa(vpnPort)+" on the outer router to the inner router, or put the inner router in access-point mode."
+	case hrec != nil && hrec.UPnP != "" && hrec.UPnP != "ok":
+		el.State, el.Issue, el.Fix = "bad", "The router refused to open the port for "+hname+": "+hrec.UPnP, "Turn UPnP on in the router, or forward TCP "+strconv.Itoa(hport)+" and UDP "+strconv.Itoa(vpnPort)+" to "+firstLANIP(hrec)+" by hand."
+	case hrec != nil && hrec.UPnP == "":
+		el.State, el.Issue, el.Fix = "warn", "Port mapping is off on "+hname+", so the router must forward the ports by hand. Action Tunnel cannot confirm that it does.", "Forward TCP "+strconv.Itoa(hport)+" and UDP "+strconv.Itoa(vpnPort)+" to "+firstLANIP(hrec)+", or turn on Open the port automatically on "+hname+"."
 	}
+	if site == "" && pub != "" {
+		entry.Issues = append(entry.Issues, "No internet name: apps use the public address "+pub+", which can change. Set one in Settings › Connection › The whole site.")
+	}
+	if el.Issue != "" {
+		entry.Issues = append(entry.Issues, el.Issue)
+	}
+	// "app" and "apph": where a command starts, for drawing paths (an app away from home, or on the home Wi-Fi)
+	nodes := []mapNode{{ID: "app", Name: "Apps away from home", Kind: "apps", Group: "away", Online: true}, entry,
+		{ID: "apph", Name: "Apps on the home Wi-Fi", Kind: "apps", Group: "home", Online: true}}
+	links := []mapLink{{From: "app", To: "entry", Kind: "app", State: map[bool]string{true: "ok", false: "bad"}[entryAddr != ""], Label: orDefault(entryAddr, "no address"),
+		Text: "Away from home, the apps connect to the site address over the internet. Everything is encrypted end to end with each device's pinned certificate."}, el}
+
+	// ---- the VPN the holder serves
+	vpnOff := st.VPNOff
+	peers := a.vpnPeersLocked(false)
+	vpnRole := ""
+	switch {
+	case vpnOff:
+		vpnRole = "VPN turned off for the site"
+	case !vok:
+		vpnRole = "VPN server (state unknown: " + hname + " did not answer)"
+	case vv.Running:
+		vpnRole = "VPN server: hands out 100.88.x.x addresses (" + strconv.Itoa(len(peers)) + " registered)"
+	default:
+		vpnRole = "VPN server not running" + map[bool]string{true: ": " + vv.Err, false: ""}[vv.Err != ""]
+	}
+
+	// ---- devices
 	recs := map[string]*NodeRec{}
+	ids := []string{}
 	for _, rr := range a.recList("node") {
-		n := decode[NodeRec](rr)
-		if n == nil {
-			continue
+		if n := decode[NodeRec](rr); n != nil {
+			recs[rr.ID] = n
+			ids = append(ids, rr.ID)
 		}
-		recs[rr.ID] = n
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return ids[i] == holder && ids[j] != holder })
+	holderOK := a.isOnline(holder)
+	for _, id := range ids {
+		n := recs[id]
 		home := a.atHomeLocked(n)
-		on := a.isOnline(rr.ID)
-		// isOnline is already false for a device that is heard from but does not answer,
-		// so tell the two apart here: one is asleep, the other is on behind a wall.
-		deaf := !on && a.notAnswering(rr.ID) && a.heardLately(rr.ID)
+		on := a.isOnline(id)
+		deaf := !on && a.notAnswering(id) && a.heardLately(id)
 		kind := n.Kind
 		if n.Laptop {
 			kind = "laptop"
 		}
-		m := mapNode{ID: rr.ID, Name: n.Name, Kind: kind, Group: map[bool]string{true: "home", false: "away"}[home], OS: n.OS, Online: on, Seen: deaf, Relay: rr.ID == holder, Addr: a.mapAddrLocked(n, recs[holder])}
-		if n.DoubleNAT {
-			m.Issues = append(m.Issues, "Behind two routers (double NAT): UPnP opens only the inner one. Forward the ports on the outer router too, or put the inner router in access-point mode.")
-			gwIssues = append(gwIssues, n.Name+" reports two routers in front of the internet (double NAT).")
+		m := mapNode{ID: id, Name: n.Name, Kind: kind, Group: map[bool]string{true: "home", false: "away"}[home], OS: n.OS, Online: on, Seen: deaf, Relay: id == holder,
+			Addr: a.mapAddrLocked(n, hrec)}
+		if m.Addr != "" {
+			m.Addr += ":" + strconv.Itoa(n.Port)
 		}
 		switch {
 		case deaf:
-			m.Issues = append(m.Issues, "On and sending signs of life, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (firewall, Windows calls the network Public, or a VPN on it blocks the home network).")
+			m.Issues = append(m.Issues, "On, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (a firewall, Windows calls the network Public, or a VPN on it blocks the home network).")
 		case !on:
-			m.Issues = append(m.Issues, "Asleep or off. Apps wake it through "+nameOrID(recs, holder, a)+" when needed.")
+			m.Issues = append(m.Issues, "Asleep or off. Commands wait while "+hname+" wakes it (Wake-on-LAN).")
+		}
+		if n.Mode == "vpn" && len(n.ListenIPs) > 0 && !anyIn(n.ListenIPs, lanIPs(n)) {
+			m.Issues = append(m.Issues, "Listens only on "+strings.Join(n.ListenIPs, ", ")+": no home-network adapter, so "+hname+" cannot pass commands to it. Tick its home-network adapter in Settings › Connection.")
+		}
+		direct := n.Mode == "direct" && n.UPnP == "ok" && !n.DoubleNAT
+		lanIP := orNone(lanIPs(n))
+		if len(lanIPs(n)) > 0 {
+			lanIP = a.mapAddrLocked(n, hrec)
+		}
+		devState := "ok"
+		if deaf {
+			devState = "bad"
+		} else if !on {
+			devState = "warn"
+		}
+
+		if id == holder {
+			m.Reach = "holder"
+			m.Roles = append(m.Roles, "Relay holder: every app away from home comes in here")
+			if vpnRole != "" {
+				m.Roles = append(m.Roles, vpnRole)
+			}
+			if st.DDNSProv != "" {
+				m.Roles = append(m.Roles, "Keeps the site's internet name up to date ("+st.DDNSProv+")")
+			}
+			m.Paths = append(m.Paths,
+				mapPath{From: "away", Hops: []string{"app", "entry", id}, Text: "App → site address " + orDefault(entryAddr, "(none)") + " → router → " + n.Name + ". Commands to " + n.Name + " stop here.", State: worst(el.State, devState), Fix: el.Fix},
+				mapPath{From: "home", Hops: []string{"apph", id}, Text: "App on the home Wi-Fi → " + n.Name + " at " + lanIP + " directly.", State: devState})
+			nodes = append(nodes, m)
+			continue
+		}
+
+		// holder → device: how commands from away reach it
+		rl := mapLink{From: holder, To: id, Kind: "relay", State: devState, Label: "relays",
+			Text: hname + " passes commands on to " + n.Name + " over the home network (TLS, pinned certificate, signed by the site)."}
+		switch {
+		case !home:
+			rl.State, rl.Issue = "bad", n.Name+" is away from home: "+hname+" cannot reach it over the home network."
+			rl.Fix = "Give " + n.Name + " its own internet name and Direct mode (Settings › Connection), or use the VPN from it."
+		case deaf:
+			rl.Issue = n.Name + " is on but refuses connections from " + hname + "."
+			rl.Fix = "Admin › Devices › Check connection. On Windows set the network to Private, and let a VPN on it reach the local network."
+		case !on:
+			rl.Issue = n.Name + " is asleep: " + hname + " wakes it first, then passes the command on."
+			rl.Fix = "Nothing to do if Wake-on-LAN works (Settings › Power and wake on " + n.Name + ")."
+		case !holderOK:
+			rl.State, rl.Issue = "bad", hname+", the relay holder, does not answer."
+		}
+		if n.Mode == "vpn" && len(n.ListenIPs) > 0 && !anyIn(n.ListenIPs, lanIPs(n)) {
+			rl.State, rl.Issue, rl.Fix = "bad", n.Name+" does not listen on the home network.", "Tick its home-network adapter under Listen on (Settings › Connection on "+n.Name+")."
+		}
+		links = append(links, rl)
+
+		switch {
+		case !home && n.Mode == "direct" && (n.DDNS != "" || n.PublicIP != "") && n.UPnP == "ok":
+			m.Reach = "own"
+			addr := orDefault(n.DDNS, n.PublicIP) + ":" + strconv.Itoa(n.outsidePort())
+			links = append(links, mapLink{From: "app", To: id, Kind: "direct", State: devState, Label: addr, Text: "Apps reach " + n.Name + " at its own address " + addr + "."})
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"app", id}, Text: "App → " + n.Name + "'s own address " + addr + " (it is away from home).", State: devState})
+		case !home:
+			m.Reach = "none"
+			m.Issues = append(m.Issues, "Away from home without an open address of its own: commands cannot reach it until it is home. It still connects out to the site to sync.")
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"app", "entry", holder}, Text: "Commands stop at " + hname + ": " + n.Name + " is away and has no open address of its own.", State: "bad",
+				Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
+		case direct:
+			m.Reach = "direct"
+			addr := orDefault(site, pub) + ":" + strconv.Itoa(n.outsidePort())
+			links = append(links, mapLink{From: "entry", To: id, Kind: "direct", State: devState, Label: "TCP " + strconv.Itoa(n.outsidePort()),
+				Text: "The router passes TCP " + strconv.Itoa(n.outsidePort()) + " straight to " + n.Name + ": an app away from home can connect to it without " + hname + "."})
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"app", "entry", id}, Text: "App → " + addr + " → router → " + n.Name + " directly (its own open port). If that fails, the app falls back to " + hname + ".", State: devState})
+		default:
+			m.Reach = "relay"
+			ps := worst(el.State, rl.State)
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"app", "entry", holder, id}, Text: "App → site address " + orDefault(entryAddr, "(none)") + " → router → " + hname + " → " + n.Name + " on the home network. " + n.Name + " opens nothing to the internet.", State: ps,
+				Fix: orDefault(rl.Fix, el.Fix)})
+			if n.Mode == "direct" {
+				reason := "the router has not opened its port"
+				if n.DoubleNAT {
+					reason = "it is behind two routers"
+				} else if n.UPnP != "" && n.UPnP != "ok" {
+					reason = "the router refused the port mapping (" + n.UPnP + ")"
+				}
+				m.Issues = append(m.Issues, "Set to Direct, but "+reason+", so commands go through "+hname+" instead.")
+			}
+		}
+		if home {
+			m.Paths = append(m.Paths, mapPath{From: "home", Hops: []string{"apph", id}, Text: "App on the home Wi-Fi → " + n.Name + " at " + lanIP + " directly; nothing leaves the home.", State: devState})
 		}
 		nodes = append(nodes, m)
-		// its link: home devices to the router on the home network, away devices to the internet
-		l := mapLink{From: rr.ID, To: "gateway", Kind: "lan", State: "ok", Label: "home network"}
-		if !home {
-			l = mapLink{From: rr.ID, To: "internet", Kind: "wan", State: "ok", Label: "its own connection"}
-		}
-		switch {
-		case deaf:
-			l.State, l.Issue = "bad", n.Name+" is on but does not accept connections."
-			l.Fix = "Open Check connection for it (Admin › Devices); on Windows set the network to Private, and let a VPN on it reach the local network."
-		case !on:
-			l.State, l.Issue = "off", n.Name+" is asleep or off."
-			l.Fix = "Wake it (Home › its tile › Wake)."
-		}
-		links = append(links, l)
-		// how it is reached from outside
-		if home && (n.Mode == "direct" || rr.ID == holder) {
-			pl := mapLink{From: "gateway", To: rr.ID, Kind: "port", State: "ok", Label: "port " + strconv.Itoa(n.outsidePort())}
-			switch {
-			case n.DoubleNAT:
-				pl.State, pl.Issue, pl.Fix = "bad", "Double NAT: the outer router does not pass port "+strconv.Itoa(n.outsidePort())+" on.", "Forward TCP "+strconv.Itoa(n.outsidePort())+" (and UDP 47112 for the VPN) on the outer router to the inner router."
-			case n.UPnP != "" && n.UPnP != "ok":
-				pl.State, pl.Issue, pl.Fix = "warn", "The router refused the port mapping: "+n.UPnP, "Turn UPnP on in the router, or forward TCP "+strconv.Itoa(n.outsidePort())+" to "+firstLANIP(n)+" by hand."
-			}
-			links = append(links, pl)
-		}
 	}
-	nodes[1].Issues = gwIssues
-	links = append(links, mapLink{From: "gateway", To: "internet", Kind: "wan", State: "ok", Label: gwAddr})
-	// phones: away unless seen on the home network lately
+
+	// ---- phones: attached to whichever device answered them first
+	vpnByOwner := map[string]VPNPeerRec{}
+	for _, p := range peers {
+		vpnByOwner[strings.ToLower(p.User+"|"+p.Name)] = p
+	}
+	usedVPN := map[string]bool{}
 	for _, rr := range a.recList("device") {
 		d := decode[DeviceRec](rr)
 		if d == nil || d.Revoked || d.Kind != "android" {
 			continue
 		}
 		m := mapNode{ID: "p:" + rr.ID, Name: d.Name, Kind: "phone", Group: "away"}
-		l := mapLink{From: m.ID, To: "internet", Kind: "wan", State: "off", Label: "mobile or other Wi-Fi"}
+		if p, ok := vpnByOwner[strings.ToLower(d.Owner+"|"+d.Name)]; ok {
+			m.VPNIP = p.IP
+			usedVPN[p.Pub] = true
+			links = append(links, vpnLink(m.ID, holder, p, vv, vok, vpnOff))
+		}
 		if v, ok := phoneSeen.Load(rr.ID); ok {
 			pi := v.(phoneInfo)
 			m.Online = time.Since(time.Unix(pi.At, 0)) < 2*time.Minute
 			m.Addr = pi.IP
-			if ip := net.ParseIP(pi.IP); ip != nil && (ip.IsPrivate() || ip.IsLoopback()) {
-				m.Group, l = "home", mapLink{From: m.ID, To: "gateway", Kind: "lan", Label: "home Wi-Fi"}
+			via := pi.Via
+			vn := nameOrID(recs, via, a)
+			ip := net.ParseIP(pi.IP)
+			atHome := ip != nil && (ip.IsPrivate() || ip.IsLoopback()) && !strings.HasPrefix(pi.IP, "100.88.")
+			state := map[bool]string{true: "ok", false: "off"}[m.Online]
+			switch {
+			case strings.HasPrefix(pi.IP, "100.88."):
+				m.Group = "away"
+				links = append(links, mapLink{From: m.ID, To: via, Kind: "app", State: state, Label: "inside the VPN", Text: d.Name + " sends its commands to " + vn + " through the VPN tunnel."})
+			case atHome:
+				m.Group = "home"
+				links = append(links, mapLink{From: m.ID, To: via, Kind: "lan", State: state, Label: "home Wi-Fi", Text: d.Name + " is on the home network and sends its commands to " + vn + " directly. " + vn + " passes commands for other devices on."})
+			default:
+				links = append(links, mapLink{From: m.ID, To: "entry", Kind: "app", State: state, Label: "attached to " + vn, Text: d.Name + " is away from home and sends its commands to " + vn + " through the site address. " + vn + " passes commands for other devices on."})
 			}
-			l.State = map[bool]string{true: "ok", false: "off"}[m.Online]
+			if !m.Online {
+				m.Issues = append(m.Issues, "Not heard from for "+agoText(time.Unix(pi.At, 0))+".")
+			}
+		} else {
+			m.Issues = append(m.Issues, "Not heard from since "+nameOrID(nil, a.node.NodeID, a)+" started.")
 		}
 		nodes = append(nodes, m)
-		links = append(links, l)
 	}
-	out := map[string]any{"nodes": nodes, "links": links, "holder": holder, "site": site}
-	if from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to"); from != "" && to != "" {
-		out["route"] = a.routeLocked(from, to, nodes, recs, holder, gwAddr)
+	// VPN keys that belong to no phone: a PC or tablet with a WireGuard configuration
+	for _, p := range peers {
+		if usedVPN[p.Pub] {
+			continue
+		}
+		m := mapNode{ID: "v:" + p.IP, Name: p.Name, Kind: "vpn", Group: "away", VPNIP: p.IP, Online: vv.Handshakes[p.Pub] > 0 && time.Since(time.Unix(vv.Handshakes[p.Pub], 0)) < 3*time.Minute}
+		nodes = append(nodes, m)
+		links = append(links, vpnLink(m.ID, holder, p, vv, vok, vpnOff))
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, map[string]any{"nodes": nodes, "links": links, "holder": holder, "holderName": hname, "site": site, "entry": entryAddr,
+		"conflicts": a.conflictsLocked(), "vpn": map[string]any{"off": vpnOff, "running": vv.Running, "known": vok, "err": vv.Err, "net": vpnNet, "server": vpnServer, "port": vpnPort, "clients": len(peers)}})
+}
+
+// vpnLink: a client's WireGuard tunnel to the relay holder.
+func vpnLink(from, holder string, p VPNPeerRec, vv vpnView, vok, off bool) mapLink {
+	l := mapLink{From: from, To: holder, Kind: "vpn", Label: p.IP, Text: "WireGuard tunnel to the relay holder. It gave this device the address " + p.IP + "; everything inside goes on from the holder."}
+	hs := vv.Handshakes[p.Pub]
+	switch {
+	case off:
+		l.State, l.Issue = "off", "The VPN is turned off for the site."
+	case !vok:
+		l.State = "off"
+	case !vv.Running:
+		l.State, l.Issue, l.Fix = "bad", "The relay holder's VPN is not running"+map[bool]string{true: ": " + vv.Err, false: "."}[vv.Err != ""], "Check that UDP "+strconv.Itoa(vpnPort)+" is free on the relay holder."
+	case hs == 0:
+		l.State, l.Issue = "off", "No handshake since the relay holder started: not connected."
+	case time.Since(time.Unix(hs, 0)) < 3*time.Minute:
+		l.State = "ok"
+	default:
+		l.State, l.Issue = "off", "Last handshake "+agoText(time.Unix(hs, 0))+": not connected now."
+	}
+	return l
+}
+
+func worst(a, b string) string {
+	rank := map[string]int{"ok": 0, "off": 1, "warn": 2, "bad": 3}
+	if rank[b] > rank[a] {
+		return b
+	}
+	return a
+}
+
+func anyIn(l, want []string) bool {
+	for _, x := range l {
+		for _, y := range want {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func nameOrID(recs map[string]*NodeRec, id string, a *App) string {
@@ -161,70 +388,6 @@ func nameOrID(recs map[string]*NodeRec, id string, a *App) string {
 		return n.Name
 	}
 	return "the relay holder"
-}
-
-// routeLocked: the way a request from one device to another goes, and what may stop it.
-func (a *App) routeLocked(from, to string, nodes []mapNode, recs map[string]*NodeRec, holder, gw string) map[string]any {
-	find := func(id string) *mapNode {
-		for i := range nodes {
-			if nodes[i].ID == id {
-				return &nodes[i]
-			}
-		}
-		return nil
-	}
-	f, t := find(from), find(to)
-	if f == nil || t == nil {
-		return map[string]any{"error": "unknown device"}
-	}
-	path := []string{f.ID}
-	steps := []mapStep{}
-	add := func(a, b, text, state, fix string) {
-		path = append(path, b)
-		steps = append(steps, mapStep{From: a, To: b, Text: text, State: state, Fix: fix})
-	}
-	hn := nameOrID(recs, holder, a)
-	tn := recs[t.ID]
-	if t.Seen {
-		steps = append(steps, mapStep{Text: t.Name + " is on but does not accept connections: the request will fail until that is fixed.", State: "bad",
-			Fix: "Open Check connection for it (Admin › Devices)."})
-	} else if !t.Online && t.Kind != "phone" {
-		steps = append(steps, mapStep{Text: t.Name + " is asleep: " + hn + " wakes it first (Wake-on-LAN on the home network), then the request goes ahead.", State: "warn"})
-	}
-	switch {
-	case f.Group == "home" && t.Group == "home":
-		add(f.ID, "gateway", "On the home network", "ok", "")
-		add("gateway", t.ID, "Straight to "+t.Name+" at "+t.Addr+" (no internet involved)", stateOf(t), "")
-	case f.Group == "away" && t.Group == "home":
-		add(f.ID, "internet", "Over "+f.Name+"'s own internet connection", "ok", "")
-		direct := tn != nil && tn.Mode == "direct" && tn.UPnP == "ok" && !tn.DoubleNAT
-		if direct || t.ID == holder {
-			st, fix := "ok", ""
-			if tn != nil && tn.DoubleNAT {
-				st, fix = "bad", "Forward the port on the outer router too (double NAT)."
-			}
-			add("internet", "gateway", "To the home router at "+gw, st, fix)
-			add("gateway", t.ID, "The router passes the port to "+t.Name, stateOf(t), "")
-		} else {
-			add("internet", "gateway", "To the home router at "+gw, "ok", "")
-			add("gateway", holder, "The router passes the port to "+hn+" (relay holder)", "ok", "")
-			add(holder, t.ID, hn+" relays it to "+t.Name+" on the home network (its own port is not open to the internet)", stateOf(t),
-				"For a faster, direct way in: Settings › Connection on "+t.Name+" › Direct, with port mapping.")
-		}
-	case t.Group == "away" && t.Kind == "phone":
-		add(f.ID, "internet", "Phones are not reached directly: they ask the site, and the site answers", "warn", "")
-	case t.Group == "away":
-		add(f.ID, "internet", "Out to the internet", "ok", "")
-		if tn != nil && (tn.DDNS != "" || tn.PublicIP != "") && tn.Mode == "direct" {
-			add("internet", t.ID, "To "+t.Name+" at its own address", stateOf(t), "")
-		} else {
-			add("internet", t.ID, t.Name+" is away and has no address of its own that is open", "bad",
-				"Give it its own internet name and direct mode (Settings › Connection on "+t.Name+"), or reach it through the VPN when it is back home.")
-		}
-	default:
-		add(f.ID, t.ID, "Direct", stateOf(t), "")
-	}
-	return map[string]any{"path": path, "steps": steps}
 }
 
 // heardLately: a sign of life within the online window, whether or not it answered. Caller holds a.mu.
@@ -263,22 +426,5 @@ func orNone(l []string) string {
 	if len(l) == 0 {
 		return "no home-network address"
 	}
-	s := l[0]
-	for _, x := range l[1:] {
-		s += ", " + x
-	}
-	return s
-}
-
-func stateOf(n *mapNode) string {
-	if n.Seen {
-		return "bad"
-	}
-	if !n.Online {
-		return "warn"
-	}
-	if len(n.Issues) > 0 {
-		return "warn"
-	}
-	return "ok"
+	return strings.Join(l, ", ")
 }

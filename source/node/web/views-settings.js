@@ -22,7 +22,14 @@ async function setGeneral(el){const c=await nodeCfg(),n=c.node;
   {key:"kind",label:"Role",type:"select",value:n.kind,options:[["node","Node (PC with power and process control)"],["agent","Always-on agent"]],adv:true},{key:"sampleSec",label:"Sampling every (seconds) while watched",type:"number",value:n.sampleSec,adv:true},{key:"historyDays",label:"Keep metric history (days)",type:"number",value:n.historyDays,adv:true},
   {key:"logLevel",label:"Logging",type:"select",value:n.logLevel||"normal",options:[["normal","Normal"],["debug","Detailed"]],adv:true}]),`Version ${esc(c.version)} · ${esc(c.os)} · data in ${esc(c.dataDir)}`)+(c.os!=="windows"?"":
  card("Start with Windows",`<p class="small">The service starts with the computer, before anyone signs in. The tray app starts at sign-in; change that from the tray icon menu.</p>`))+
- card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other devices pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);if(c.os!=="synology")rdpCard(el)}
+ card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other devices pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);diagCard(el,c);if(c.os!=="synology")rdpCard(el)}
+// logs to send for support (0.6.5): one zip per device, from wherever you are
+function diagCard(el,c){if(!can("users.manage","*")&&!S.me.master)return;
+ el.insertAdjacentHTML("beforeend",card("Diagnostics",`<p class="small">Something wrong on <b>${esc(c.node.name)}</b>? Download its logs and send the file to whoever helps you. It holds the service log, the last crash, the last update's result and a summary of the settings. No passwords, keys or tokens.</p>
+ <div class="row"><button class="btn" data-act="diagLogs" data-arg="${esc(S.node)}">${svg("download",16)}Download logs of ${esc(c.node.name)}</button><button class="btn ghost" data-act="diagBundle">${svg("download",16)}Site summary</button><button class="btn ghost" data-act="applogShow">Show recent log</button></div><pre id="oapp2" class="mono small hide" style="max-height:40vh;overflow:auto;white-space:pre-wrap"></pre>
+ ${c.os==="synology"?'<p class="xs muted">If Action Tunnel does not start on the NAS at all, use DSM: Package Center › Action Tunnel › View log. The Action Tunnel window in DSM also offers the logs while the agent is down.</p>':""}`))}
+ACT.diagLogs=a=>{const u="/api/diag/logs"+(a&&S.me&&a!==S.me.node?"?node="+encodeURIComponent(a):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.download="ActionTunnel-logs.zip";document.body.appendChild(l);l.click();l.remove();toast("Downloading the logs of "+nodeName(a)+". This is recorded in the audit log.",5000)};
+ACT.applogShow=async()=>{const r=await nodeApi("/api/applog");const p=$("#oapp2");p.textContent=(r.lines||[]).slice(-200).join("\n")||"(empty)";p.classList.remove("hide")};
 async function rdpCard(el){if(!can("remote.desktop",S.node))return;try{const r=await nodeApi("/api/rdp/status");const p=r.ports;
  el.insertAdjacentHTML("beforeend",card("Remote desktop",`<dl class="kv"><dt>Windows Remote Desktop</dt><dd>${p["3389"].open?'<span class="good">Accepting connections</span>':"Off"}</dd><dt>VNC</dt><dd>${p["5900"].open?'<span class="good">Accepting connections</span>':"Not installed or off"}</dd></dl>
  ${r.os==="windows"&&!p["3389"].open&&can("devices.config",S.node)?`<button class="btn" data-act="rdpEnable" data-arg="${S.node}" style="align-self:flex-start">Turn on Remote Desktop</button>`:""}`,"Other PCs and the phone app connect through Action Tunnel; the port is never opened to the internet."))}catch(e){}}
@@ -30,40 +37,66 @@ ACT.certImport=async()=>{await dialog({title:"Use my own certificate",body:'<p c
  fields:[{key:"cert",label:"Certificate (BEGIN CERTIFICATE…, with the chain)",type:"textarea",wide:true},{key:"key",label:"Private key (BEGIN PRIVATE KEY…)",type:"textarea",wide:true}],ok:"Stage",
  onOk:async v=>{const r=await nodeApi("/api/node/cert","POST",{cert:v.cert,key:v.key});await refreshSite();toast("Staged. Restart from the Settings changed banner to use it.",6000)}})};
 
-async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{};
- const modes=[["lan","Home network only","Phones and PCs connect only while on the same network."],["relay","Through the always-on agent","The agent holds the one open port for the whole site and passes connections on. This PC opens nothing to the internet."],
-  ["direct","Direct, with automatic port mapping","The router opens a port to this device (UPnP). Fastest path; this device is reachable from the internet."],["vpn","VPN only","Listen only on the adapters you pick, such as WireGuard, OpenVPN or Tailscale."]];
- FORMS.fconn=async(v,f)=>{const ips=[...f.querySelectorAll("[data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const mode=f.querySelector("[name=mode]:checked").value;
+// Connection (0.6.5): two separate cards, each with its own Save.
+//  1. This device: how it is reached, its port and adapters. Saved on the chosen device only.
+//  2. The whole site: its internet name (dynamic DNS), the relay holder order and the VPN.
+//     These are the same on every device, so they are not repeated per device.
+// A port or mode change waits for a restart; the form shows the saved (waiting) value,
+// not the running one, so a saved change never looks undone.
+async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{},me=nodeById(S.node)||{},pend=n.pending||{};
+ const pv=(k,d)=>pend[k]&&pend[k].value!==undefined?pend[k].value:d;
+ const mode0=pv("mode",n.mode),port0=pv("port",n.port),listen0=pv("listenIps",n.listenIps)||[];
+ const holder=(S.site.nodes||[]).find(x=>x.relay)||{};
+ const modes=[["lan","Home network only","Phones and PCs connect only while on the same network. Away from home they go through the relay holder, if one is set up."],["relay","Through the relay holder","Away from home, connections arrive at the relay holder ("+esc(holder.name||"the always-on agent")+"), which passes them on to this device over the home network. This device opens nothing to the internet."],
+  ["direct","Direct, with automatic port mapping","The router opens this device's own port (UPnP). Away from home, connections come straight here; the fastest path."],["vpn","Only on the adapters I pick","Listen only on the adapters ticked below, for example a Tailscale or OpenVPN adapter. The site's own VPN does not need this."]];
+ const chosenMode=()=>{const r=$("#fconn [name=mode]:checked");return r?r.value:mode0};
+ const listenWarn=()=>{const m=chosenMode(),ips=[...document.querySelectorAll("#fconn [data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const w=$("#lwarn");
+  const lan=(c.nets||[]).map(x=>x.ip),missLan=m==="vpn"&&ips.length&&!ips.some(ip=>lan.includes(ip));
+  w.innerHTML=m!=="vpn"?"":!ips.length?`<div class="banner warn">${svg("warn",18)}<span class="grow small">Tick at least one adapter. With none ticked this device would listen everywhere, the same as the other modes.</span></div>`
+   :missLan?`<div class="banner warn">${svg("warn",18)}<span class="grow small">No home-network adapter is ticked, so the relay holder and the site's VPN cannot reach this device over the home network: commands from phones away from home will fail. Tick ${esc((c.nets[0]||{}).name||"the home network adapter")} too.</span></div>`:"";
+  $("#lbox").classList.toggle("hide",m!=="vpn"&&!S.adv)};
+ FORMS.fconn=async(v,f)=>{const ips=[...f.querySelectorAll("[data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const mode=chosenMode();
   if(mode==="vpn"&&!ips.length){toast("Pick at least one adapter to listen on");return}
-  const body={mode,upnp:v.upnp,listenIps:mode==="vpn"||S.adv?ips:[],port:+v.port||n.port,publicPort:+v.publicPort||0};if(S.adv){body.publicIpUrl=v.publicIpUrl;Object.assign(body,{ddnsProvider:v.ddnsProvider,ddnsDomain:(v.ddnsDomain||"").trim(),ddnsToken:v.ddnsToken,ddnsUrl:v.ddnsUrl})}
-  if(nodeById(S.node)&&nodeById(S.node).os==="windows")body.fwPrivateOnly=!v.fwPublic;
-  body.laptop=!!v.laptop;if(v.webUiScheme!==undefined)body.webUiScheme=v.webUiScheme;
-  await saveNode(body);if(can("users.manage","*")&&v.vpnOn!==undefined&&v.vpnOn===!!st.vpnOff)await api("/api/site/settings","POST",{vpnOff:!v.vpnOn});
-  // the site's internet name and relay order are the whole site's (0.6.3)
-  if(can("devices.config")){const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};
-   if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(S.adv)ss.webInternet=v.webInternet;await api("/api/site/settings","POST",ss)}};
- el.innerHTML=`<section class="card"><h3>How this device is reached</h3><form class="col" id="fconn">
- ${modes.map(m=>`<label class="row nowrap card" style="flex-direction:row;align-items:flex-start;padding:12px;cursor:pointer;gap:12px;${n.mode===m[0]?"border-color:var(--accent)":""}"><input type="radio" name="mode" value="${m[0]}" ${n.mode===m[0]?"checked":""} style="accent-color:var(--accent)"><div><b>${m[1]}</b><p class="small muted">${m[2]}</p></div></label>`).join("")}
+  const port=+v.port||port0;if(port<1024||port>65535){toast("Choose a port from 1024 to 65535");return}
+  const clash=(S.site.nodes||[]).find(x=>x.id!==S.node&&x.port===port&&x.publicIp&&x.publicIp===me.publicIp&&!(+v.publicPort));
+  if(clash&&!await confirmDo(`<b>${esc(clash.name)}</b> already uses port ${port} behind the same router. That works on the home network, but only one of them can have that port opened on the router. Use it anyway?`,"Use it"))return;
+  const body={mode,upnp:v.upnp,listenIps:mode==="vpn"||S.adv?ips:[],port,publicPort:+v.publicPort||0,laptop:!!v.laptop};
+  if(v.laptop||S.adv)Object.assign(body,{ddnsProvider:v.ddnsProvider||"",ddnsDomain:(v.ddnsDomain||"").trim(),ddnsToken:v.ddnsToken||"",ddnsUrl:v.ddnsUrl||""});
+  if(S.adv&&v.publicIpUrl!==undefined)body.publicIpUrl=v.publicIpUrl;
+  if(me.os==="windows")body.fwPrivateOnly=!v.fwPublic;
+  if(v.webUiScheme!==undefined)body.webUiScheme=v.webUiScheme;
+  await saveNode(body);route()};
+ FORMS.fsite=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;
+  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;
+  await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole site");route()};
+ const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
+ el.innerHTML=`<section class="card"><h3>How ${esc(n.name)} is reached</h3><p class="small muted">These settings belong to <b>${esc(n.name)}</b> only. Pick another device above to change its own.</p><form class="col" id="fconn">
+ ${modes.map(m=>`<label class="row nowrap card" style="flex-direction:row;align-items:flex-start;padding:12px;cursor:pointer;gap:12px;${mode0===m[0]?"border-color:var(--accent)":""}"><input type="radio" name="mode" value="${m[0]}" ${mode0===m[0]?"checked":""} style="accent-color:var(--accent)"><div><b>${m[1]}</b><p class="small muted">${m[2]}</p></div></label>`).join("")}
+ ${pendNote("mode")}
+ <div id="lbox" class="col ${mode0==="vpn"||S.adv?"":"hide"}" style="gap:4px"><span class="small muted">Listen on (only for “Only on the adapters I pick”)</span>${c.interfaces.map(i=>`<label class="chk"><input type="checkbox" data-listen="${esc(i.ip)}" ${listen0.includes(i.ip)?"checked":""}><span>${esc(i.name)} · ${esc(i.ip)}${i.vpn?' <span class="pill acc">VPN</span>':""}</span></label>`).join("")}${pendNote("listenIps")}<div id="lwarn"></div></div>
  ${fieldHTML({key:"upnp",label:"Open the port on the router automatically (UPnP, NAT-PMP)",type:"check",value:n.upnp})}
- ${nodeById(S.node)&&nodeById(S.node).os==="windows"?fieldHTML({key:"fwPublic",label:"Accept connections on networks Windows calls Public too (every connection is encrypted and pinned)",type:"check",value:!n.fwPrivateOnly}):""}
- ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the site's accounts, served by the relay holder (UDP 47112)",type:"check",value:!st.vpnOff}):""}
- <div class="col" style="gap:4px"><span class="small muted">Listen on (VPN only mode)</span>${c.interfaces.map(i=>`<label class="chk"><input type="checkbox" data-listen="${esc(i.ip)}" ${(n.listenIps||[]).includes(i.ip)?"checked":""}><span>${esc(i.name)} · ${esc(i.ip)}${i.vpn?' <span class="pill acc">VPN</span>':""}</span></label>`).join("")}</div>
+ ${me.os==="windows"?fieldHTML({key:"fwPublic",label:"Accept connections on networks Windows calls Public too (every connection is encrypted and pinned)",type:"check",value:!n.fwPrivateOnly}):""}
  ${fieldHTML({key:"laptop",label:"This device is a laptop: often away from home, so it is reached at its own address, not through the home network",type:"check",value:!!n.laptop})}
- ${nodeById(S.node)&&nodeById(S.node).os==="synology"?fieldHTML({key:"webUiScheme",label:"DSM opens with",type:"select",value:n.webUiScheme||"",options:[["","As DSM is set up (HTTPS when it is on)"],["https","HTTPS (port 5001)"],["http","HTTP (port 5000)"]]}):""}
- <h3 style="margin-top:8px">The site's internet address</h3><p class="small muted">One name for your home, used by every device and phone away from home (for example an ASUS <span class="mono">asuscomm.com</span> name, or Duck DNS). Whichever device holds the relay keeps it up to date. Pairing codes include it.</p>
- <div class="row end">${[{key:"siteDdns",label:"Internet name of the site",value:st.ddns||((S.site.nodes.find(x=>x.relay)||{}).ownDdns)||"",placeholder:"myhome.asuscomm.com"},{key:"siteDdnsProv",label:"Kept up to date by",type:"select",value:st.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
+ ${me.os==="synology"?fieldHTML({key:"webUiScheme",label:"DSM opens with",type:"select",value:n.webUiScheme||"",options:[["","As DSM is set up (HTTPS when it is on)"],["https","HTTPS (port 5001)"],["http","HTTP (port 5000)"]]}):""}
+ <div class="row end">${[{key:"port",label:"Port on "+n.name+" (restart needed)",type:"number",value:port0,min:1024,max:65535},{key:"publicPort",label:"Outside port on the router, if different",type:"number",value:n.publicPort||""}].map(fieldHTML).join("")}</div>${pendNote("port")}
+ <div id="ownname" class="adv col ${n.laptop||S.adv?"":"hide"}"><p class="small muted">${esc(n.name)}'s own internet name: only for a device away from home (a laptop, or a second home). Leave it empty to use the site's name below.</p><div class="row end">${[{key:"ddnsDomain",label:"Own internet name",value:n.ddnsDomain,placeholder:"laptop.duckdns.org"},{key:"ddnsProvider",label:"Kept up to date by",type:"select",value:n.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
+  {key:"ddnsToken",label:"Duck DNS token"+(n.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"ddnsUrl",label:"Custom update address ({ip} is replaced)",value:n.ddnsUrl,wide:true}].map(fieldHTML).join("")}
+  ${S.adv?fieldHTML({key:"publicIpUrl",label:"Public IP lookup address (when the router gives none)",value:n.publicIpUrl,placeholder:"https://api.ipify.org",wide:true}):""}</div></div>
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconn">Save for ${esc(n.name)}</button></form></section>
+ ${can("devices.config","*")?`<section class="card"><h3>The whole site</h3><p class="small muted">The same on every device: change it here once. Whichever device holds the relay keeps the internet name up to date; pairing codes include it.</p><form class="col" id="fsite">
+ <div class="row end">${[{key:"siteDdns",label:"Internet name of the site",value:st.ddns||holder.ownDdns||"",placeholder:"myhome.asuscomm.com"},{key:"siteDdnsProv",label:"Kept up to date by",type:"select",value:st.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
   {key:"siteDdnsToken",label:"Duck DNS token"+(st.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"siteDdnsUrl",label:"Custom update address ({ip} is replaced)",value:st.ddnsUrl||"",wide:true},
-  {key:"relayOrder",label:"Preferred relay holder",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
-  {key:"relayFallback",label:"Fallback relay holder (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
-  {key:"port",label:"Port on this device (restart needed)",type:"number",value:n.port},{key:"publicPort",label:"Outside port on the router, if different",type:"number",value:n.publicPort||""}].map(fieldHTML).join("")}</div>
- ${S.adv?`<div class="adv col"><p class="small muted">This device's own internet name: only for a device away from the home network (a laptop, or a second home). Leave it empty to use the site's.</p><div class="row end">${[{key:"ddnsDomain",label:"This device's own internet name",value:n.ddnsDomain,placeholder:"laptop.duckdns.org"},{key:"ddnsProvider",label:"Kept up to date by",type:"select",value:n.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
-  {key:"ddnsToken",label:"Duck DNS token",type:"password",value:n.ddnsToken},{key:"ddnsUrl",label:"Custom update address ({ip} is replaced)",value:n.ddnsUrl,wide:true},
-  {key:"publicIpUrl",label:"Public IP lookup address (when the router gives none)",value:n.publicIpUrl,placeholder:"https://api.ipify.org",wide:true},
- {key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet}].map(fieldHTML).join("")}</div></div>`:'<p class="small muted">This device\'s own internet name, listening adapters and more are in advanced settings.</p>'}
- <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconn">Save</button></form></section><section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>
- <section class="card"><h3>Your home network</h3>${c.nets.map(x=>`<p class="small">${esc(x.name)} · ${esc(x.ip)}/${x.mask} · MAC ${esc(x.mac)}</p>`).join("")}<p class="small muted">Found automatically. A device discovery missed can be added in Admin › Devices or Admin › Storage.</p></section>`;
- const showReach=r=>{$("#reachc").innerHTML=`<div class="row between"><h3>Reachability test</h3>${can("devices.config",S.node)?`<button class="btn sm" data-act="reachReset" title="Forget the last attempt and start again from the settings saved above">${svg("refresh",16)}Check again with these settings</button>`:""}</div>
-  ${r.netWarning?`<div class="banner warn">${svg("warn",18)}<span class="grow">${esc(r.netWarning)}</span></div>`:""}<dl class="kv"><dt>Public address</dt><dd>${esc(r.publicIp||r.routerIp||"unknown")}</dd><dt>Router port mapping</dt><dd>${r.mapped?`<span class="good">Open on port ${r.port}</span>`:r.upnp?`<span class="warn">Not mapped</span> <span class="small muted">${esc(r.mapError||r.routerError||"")}</span>`:"Off"}</dd><dt>Relay holder</dt><dd>${esc(nodeName(r.relayHolder))}</dd></dl>
+  {key:"relayOrder",label:"Preferred relay holder",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
+  {key:"relayFallback",label:"Fallback relay holder (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name]))}].map(fieldHTML).join("")}</div>
+ ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the site's accounts, served by the relay holder (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff}):""}
+ ${fieldHTML({key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet,adv:true})}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fsite">Save for the whole site</button></form></section>`:""}
+ <section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>
+ <section class="card"><h3>Home network of ${esc(n.name)}</h3>${c.nets.map(x=>`<p class="small">${esc(x.name)} · ${esc(x.ip)}/${x.mask} · MAC ${esc(x.mac)}</p>`).join("")}<p class="small muted">Found automatically. A device discovery missed can be added in Admin › Devices or Admin › Storage.</p></section>`;
+ const f=$("#fconn");f.addEventListener("change",e=>{if(e.target.name==="mode"){f.querySelectorAll("[name=mode]").forEach(r=>r.closest("label").style.borderColor=r.checked?"var(--accent)":"")}
+  if(e.target.name==="laptop")$("#ownname").classList.toggle("hide",!e.target.checked&&!S.adv);listenWarn()});listenWarn();
+ const showReach=r=>{$("#reachc").innerHTML=`<div class="row between"><h3>Reachability test · ${esc(n.name)}</h3>${can("devices.config",S.node)?`<button class="btn sm" data-act="reachReset" title="Forget the last attempt and start again from the settings saved above">${svg("refresh",16)}Check again with these settings</button>`:""}</div>
+  ${r.netWarning?`<div class="banner warn">${svg("warn",18)}<span class="grow">${esc(r.netWarning)}</span></div>`:""}<dl class="kv"><dt>Public address</dt><dd>${esc(r.publicIp||r.routerIp||"unknown")}</dd><dt>Router port mapping</dt><dd>${r.mapped?`<span class="good">Open on port ${r.port}</span>`:r.upnp?`<span class="warn">Not mapped</span> <span class="small muted">${esc(r.mapError||r.routerError||"")}</span>`:"Off"}</dd><dt>Port on ${esc(n.name)}</dt><dd>${n.port}${pend.port?` <span class="warn small">(${esc(pend.port.now)} after a restart)</span>`:""}</dd><dt>Relay holder</dt><dd>${esc(nodeName(r.relayHolder))}${r.relayHolder===S.node?" (this device)":""}</dd></dl>
   ${!r.mapped&&n.mode!=="lan"?`<details><summary class="small">Show manual router steps</summary><ol class="small"><li>Open your router's settings page (often http://${esc(((c.nets[0]||{}).ip||"").replace(/\.\d+$/,".1"))}).</li><li>Find Port forwarding (sometimes under NAT, Virtual servers or Firewall).</li><li>Forward TCP port ${n.port} to ${esc((c.nets[0]||{}).ip||"this device")} port ${n.port}.</li><li>Save, then check here again. Behind carrier-grade NAT (common on mobile broadband) nothing at home can accept connections; use VPN mode or a relay outside the home.</li></ol></details>`:""}
   <p class="xs muted">${r.checked?"Last checked "+ago(r.checked):""}${r.reset?" · started over "+ago(r.reset):""}</p>`};
  S.showReach=showReach;nodeApi("/api/tools/reach").then(showReach).catch(()=>{})}
@@ -172,14 +205,17 @@ ACT.tmode=a=>{theme.mode=a;applyTheme(true);route()};ACT.tpal=a=>{theme.pal=a;ap
 async function setUpdates(el){const c=await nodeCfg(),st=S.site.settings||{};const nd=nodeById(S.node)||{};
  FORMS.fupd=async v=>{await saveNode({autoUpdate:v.autoUpdate,updateChannel:v.updateChannel});if(S.me.master){const b={updateUrl:(v.updateUrl||"").trim()};if(v.updateToken)b.updateToken=v.updateToken.trim();await api("/api/site/settings","POST",b);await refreshSite()}};
  el.innerHTML=card("Version",`<p>Action Tunnel <b>${esc(c.version)}</b> on ${esc(c.node.name)} <span class="xs muted">(${esc(c.os)})</span></p>
-  <div class="row"><button class="btn pri" data-act="updCheck">${svg("refresh",16)}Check for updates</button></div><div id="updr" class="col" style="gap:8px"></div>`,
+  ${c.os==="synology"?`<p class="xs muted">Package Center lists the version of the package installed by hand; updates from here replace the program inside it, so the two can differ. This page always shows what actually runs.</p>`:""}
+  <div id="updlast"></div><div class="row"><button class="btn pri" data-act="updCheck">${svg("refresh",16)}Check for updates</button></div><div id="updr" class="col" style="gap:8px"></div>`,
   "Looks for a newer release of this device's own package on GitHub. Each release is signed with the Action Tunnel release key, so nothing else is installed.")+
  card("Update source",form("fupd",[{key:"updateUrl",label:"GitHub project or update address",value:st.updateUrl||"",placeholder:"https://github.com/InoSiX/ActionTunnel",wide:true,help:"Leave empty for the Action Tunnel project on GitHub."},
   {key:"updateToken",label:"GitHub token (only for a private repository)",type:"password",value:"",placeholder:st.updateToken==="set"?"Saved. Type a new one to replace it.":"github_pat_…",wide:true,help:tokenHelp(st.updateTokenInfo)},
   {key:"updateChannel",label:"Channel",type:"select",value:c.node.updateChannel,options:[["stable","Stable"],["beta","Beta"]]},
-  {key:"autoUpdate",label:"Install updates on this device automatically (checked once a day)",type:"check",value:c.node.autoUpdate}]))}
+  {key:"autoUpdate",label:"Install updates on this device automatically (checked once a day)",type:"check",value:c.node.autoUpdate}]));ACT.updCheck().catch(()=>{})}
 ACT.updCheck=async(a,b)=>{const out=$("#updr");out.innerHTML='<p class="small"><span class="spin"></span> Checking…</p>';b&&(b.disabled=true);let r;
  try{r=await nodeApi("/api/update/check")}finally{b&&(b.disabled=false)}
+ const L=r.last;$("#updlast").innerHTML=(L&&L.result?`<div class="banner ${L.result==="ok"?"good":"crit"}"><span class="grow small"><b>Last update ${L.result==="ok"?"worked":"failed"}</b> (${ago(L.done||L.started)}): ${esc(L.message)}</span></div>`:L?`<div class="banner"><span class="grow small">Installing ${esc(L.to)} since ${ago(L.started)}…</span></div>`:"")+
+  (r.dsmPackage&&r.dsmPackage!==r.current?`<p class="small">Package Center lists <b>${esc(r.dsmPackage)}</b>; Action Tunnel runs <b>${esc(r.current)}</b>.</p>`:"");
  const src=r.github?`GitHub ${esc(r.github)}`:esc(r.source||"");
  if(r.error){out.innerHTML=`<div class="banner warn"><span>${esc(r.error)}</span></div><p class="xs muted">Source: ${src}</p>`;return}
  const mine=(r.packages||[]).filter(p=>p.mine),other=(r.packages||[]).filter(p=>!p.mine);
@@ -189,7 +225,22 @@ ACT.updCheck=async(a,b)=>{const out=$("#updr");out.innerHTML='<p class="small"><
   (mine.length?`<div><p class="small"><b>Package for this device</b></p>${mine.map(pk).join("")}</div>`:"")+
   (other.length?`<details><summary class="small">Packages for other devices</summary>${other.map(pk).join("")}</details>`:"")+`<p class="xs muted">Source: ${src}</p>`};
 ACT.updDownload=a=>{const u="/api/update/download?key="+encodeURIComponent(a)+(S.node&&S.me&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.target="_blank";l.rel="noopener";document.body.appendChild(l);l.click();l.remove();toast("Downloading. Check the SHA-256 shown on GitHub if you copy the file elsewhere.",5000)};
-ACT.updApply=async()=>{if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.`,"Install"))return;const r=await nodeApi("/api/update/apply","POST",{});toast(r.message,6000);setTimeout(boot,12000)};
+ACT.updApply=async()=>{if(!await confirmDo(`Install the update on <b>${esc(nodeName(S.node))}</b> now? The service restarts; running transfers resume afterwards.`,"Install"))return;await followUpdate(S.node)};
+// Install, then follow the device through its restart until it reports the new version, or
+// say plainly that it did not take (0.6.5).
+async function followUpdate(id){const name=nodeName(id),self=S.me&&id===S.me.node;let target="",from=(nodeById(id)||{}).version||"",done=false;
+ const steps=[["send","Downloading and checking the signed release"],["restart","Restarting "+name],["back","Waiting for "+name+" to answer"],["check","Checking the version it runs"]];
+ const st={};const draw=d=>{const L=d.querySelector("#upl");if(!L)return;L.innerHTML=steps.map(([k,l])=>`<div class="row nowrap" style="gap:10px;padding:4px 0">${st[k]==="run"?'<span class="spin"></span>':st[k]==="ok"?`<span class="good">${svg("check",16)}</span>`:st[k]==="fail"?`<span class="crit">${svg("x",16)}</span>`:'<span style="width:16px;display:inline-block"></span>'}<span class="small ${st[k]?"":"muted"}">${esc(l)}</span></div>`).join("")};
+ dialog({title:"Updating "+name,cancel:"Close",body:`<div id="upl" class="col" style="gap:0"></div><div id="upm"></div>`,init:async d=>{draw(d);const msg=h=>{const m=d.querySelector("#upm");if(m)m.innerHTML=h};
+  st.send="run";draw(d);let r;try{r=await api("/api/update/apply","POST",{},id);target=r.version||""}catch(e){st.send="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(e.message)}</span></div>`);return}
+  st.send="ok";st.restart="run";draw(d);await new Promise(x=>setTimeout(x,6000));st.restart="ok";st.back="run";draw(d);
+  const t0=Date.now();let u=null;while(Date.now()-t0<300000&&d.open){await new Promise(x=>setTimeout(x,5000));try{u=await api("/api/update/check","GET",undefined,id);if(u&&u.current&&u.current!==from)break;if(u&&u.last&&u.last.result)break}catch(e){u=null}}
+  if(!u){st.back="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(name)} has not answered for 5 minutes. It may still be installing; if it stays away, open Admin › Devices › Diagnostics, or check the device itself.</span></div>`);return}
+  st.back="ok";st.check="run";draw(d);const ok=u.current===target||(target&&verNewer(u.current,target))||(u.last&&u.last.result==="ok"&&u.last.to===u.current);
+  st.check=ok?"ok":"fail";draw(d);await refreshSite();
+  msg(ok?`<div class="banner good"><span class="grow small"><b>${esc(name)} now runs ${esc(u.current)}.</b>${u.dsmPackage&&u.dsmPackage!==u.current?` DSM's Package Center still lists ${esc(u.dsmPackage)}: that is the package installed by hand. Action Tunnel itself runs ${esc(u.current)}; install the new .spk from Package Center to change what it lists.`:""}</span></div>`
+   :`<div class="banner crit"><span class="grow small"><b>The update did not take.</b> ${esc((u.last&&u.last.message)||name+" still runs "+u.current+".")}</span></div>`);
+  if(self&&ok)setTimeout(boot,4000)}})}
 
 async function setBackup(el){let bk=null;try{if(can("users.manage"))bk=await nodeApi("/api/backup")}catch(e){}
  const hrs=[[0,"Off"],[6,"Every 6 hours"],[24,"Every day"],[168,"Every week"]];
@@ -206,6 +257,7 @@ async function setBackup(el){let bk=null;try{if(can("users.manage"))bk=await nod
    ${can("devices.config",S.node)?`<div class="row between"><div><b>Settings of ${esc(nodeName(S.node))}</b><p class="xs muted">Connection, internet name, power, transfer and update settings, to copy to another device or keep. No keys, tokens or folders.</p></div><div class="row"><button class="btn sm" data-act="cfgExport">${svg("download",16)}Export</button><button class="btn sm" data-act="cfgImport">${svg("upload",16)}Import</button></div></div>`:""}</div>`,"Plain JSON files with nothing secret in them.")+
  card("Export configuration",`<p class="small">An encrypted file with this device's settings and the site database (users, permissions, devices, storage, schedules). A rebuilt PC can rejoin from it without pairing everything again.</p><div class="row end"><label class="f">Passphrase (10 or more characters)<input type="password" id="expw"></label><button class="btn" data-act="export">Download backup</button></div>`)+
  card("Import configuration",`<div class="row end"><label class="f">Backup file<input type="file" id="imfile" accept=".atbackup"></label><label class="f">Passphrase<input type="password" id="impw"></label><button class="btn" data-act="import">Import</button></div>`)+
+ (S.me.master?card("Destroy the site",`<p class="small">Deletes ${esc(S.me.site)} everywhere: first on every other device, then on the relay holder (${esc((S.site.nodes.find(n=>n.relay)||{}).name||"")}). Each device shows a new setup code afterwards. Accounts, permissions, storage, schedules and addons are gone. Files on the devices are not touched.</p><p class="xs muted">Runs from the relay holder. Sleeping devices can be woken from the dialog.</p><div class="row"><button class="btn danger" data-act="siteDestroy">Destroy site…</button></div>`):"")+
  card("Leave the site",`<p class="small">Removes this device from ${esc(S.me.site)}. It shows a new setup code and can be added to a site again. Other devices keep working.</p><div class="row"><button class="btn danger" data-act="leave" data-arg="0">Leave site</button><button class="btn danger" data-act="leave" data-arg="1">Factory reset this device</button></div>`)}
 ACT.bkNow=async(a,b)=>{b.disabled=true;b.textContent="Backing up…";try{const f=$("#fbk"),v=formValues(f);const r=await nodeApi("/api/backup","POST",{dir:v.dir,hours:+v.hours,keep:+v.keep,pass:v.pass,now:true});toast("Backup written: "+r.file,6000);route()}finally{b.disabled=false;b.textContent="Back up now"}};
 ACT.bkGet=a=>{const u="/api/backup/file?name="+encodeURIComponent(a)+(S.node&&S.node!==S.me.node?"&node="+encodeURIComponent(S.node):"");const l=document.createElement("a");l.href=window.AT_FIX?AT_FIX(u):u;l.download=a;document.body.appendChild(l);l.click();l.remove()};
@@ -253,3 +305,46 @@ function tokenHelp(t){t=t||{};const how="Paste only the token itself: it starts 
 
 // the relay holder's settings, from any device: the request is passed on to it
 ACT.relayCfg=a=>{setNode(a);location.hash="#/settings/connection"};
+
+// ---------- destroy the site (0.6.5) ----------
+// The relay holder wipes every other device, then itself. The dialog shows each step;
+// a sleeping device can be woken, retried or skipped.
+ACT.siteDestroy=async()=>{const h=(S.site.nodes||[]).find(n=>n.relay);if(!h){toast("No relay holder is online");return}
+ const call=b=>api("/api/site/destroy","POST",b,h.id);let plan;try{plan=await call({step:"plan"})}catch(e){toast(e.message,8000);return}
+ const ok=await dialog({title:"Destroy "+plan.site+"?",okDanger:true,ok:"Continue",body:`<div class="banner crit">${svg("warn",18)}<span class="grow small">This cannot be undone. Make a backup first (Export configuration) if you may want the site back.</span></div>
+  <p class="small">In this order:</p><ol class="small">${plan.devices.map(d=>`<li>${esc(d.name)}${d.online?"":' <span class="warn">(asleep or offline)</span>'}</li>`).join("")}<li><b>${esc(plan.holderName)}</b>, the relay holder, last</li></ol>
+  <p class="small">Phones forget the site the next time they connect. Type <b>${esc(plan.site)}</b> to confirm.</p>`,fields:[{key:"confirm",label:"Site name",required:true}],
+  onOk:v=>{if(v.confirm.trim().toLowerCase()!==plan.site.trim().toLowerCase())throw new Error("The name does not match");return v}});
+ if(!ok)return;
+ const st={};plan.devices.forEach(d=>st[d.id]={s:"wait",msg:""});let selfSt={s:"wait",msg:""},running=true,dlgEl;
+ const pill=s=>({wait:'<span class="pill">Waiting</span>',run:'<span class="pill warn"><span class="spin"></span> Deleting…</span>',done:'<span class="pill good">Deleted</span>',fail:'<span class="pill crit">Failed</span>',skip:'<span class="pill">Skipped</span>',wake:'<span class="pill warn"><span class="spin"></span> Waking…</span>'}[s]);
+ const draw=()=>{if(!dlgEl)return;const L=dlgEl.querySelector("#dstl");if(!L)return;
+  L.innerHTML=plan.devices.map(d=>{const x=st[d.id];return `<div class="row between nowrap" style="padding:6px 0;border-top:1px solid var(--line)"><div class="grow" style="min-width:0"><b>${esc(d.name)}</b>${x.msg?`<p class="xs ${x.s==="fail"?"crit":"muted"}">${esc(x.msg)}</p>`:""}</div>
+   <div class="row nowrap" style="gap:6px">${pill(x.s)}${x.s==="fail"?`${d.canWake?`<button class="btn sm" type="button" data-dw="${d.id}">${svg("bolt",14)}Wake</button>`:""}<button class="btn sm" type="button" data-dr="${d.id}">Retry</button><button class="btn sm ghost" type="button" data-ds="${d.id}">Skip</button>`:""}</div></div>`}).join("")+
+   `<div class="row between nowrap" style="padding:6px 0;border-top:1px solid var(--line)"><div class="grow"><b>${esc(plan.holderName)}</b> <span class="xs muted">relay holder, last</span>${selfSt.msg?`<p class="xs muted">${esc(selfSt.msg)}</p>`:""}</div>${pill(selfSt.s)}</div>`;
+  const asleep=plan.devices.filter(d=>!d.online&&d.canWake&&st[d.id].s!=="done");
+  const wb=dlgEl.querySelector("#dstwake");if(wb)wb.classList.toggle("hide",!asleep.length||!running)};
+ const one=async d=>{st[d.id]={s:"run",msg:""};draw();try{await call({step:"device",id:d.id});st[d.id]={s:"done",msg:""}}catch(e){st[d.id]={s:"fail",msg:e.message}}draw()};
+ const waitOnline=async(id,ms)=>{const t0=Date.now();while(Date.now()-t0<ms){await new Promise(r=>setTimeout(r,5000));await refreshSite();const n=nodeById(id);if(n&&n.online)return true}return false};
+ const wake=async id=>{const d=plan.devices.find(x=>x.id===id);st[id]={s:"wake",msg:"Wake sent; waiting up to 3 minutes for it to come online"};draw();
+  try{await api("/api/wake","POST",{id})}catch(e){st[id]={s:"fail",msg:"Wake failed: "+e.message};draw();return}
+  if(await waitOnline(id,180000)){d.online=true;await one(d)}else{st[id]={s:"fail",msg:"It did not come online. Wake it by hand, then Retry, or Skip it."};draw()}};
+ const finish=async()=>{const left=plan.devices.filter(d=>st[d.id].s!=="done"&&st[d.id].s!=="skip");const fb=dlgEl&&dlgEl.querySelector("#dstfin");
+  if(left.length||selfSt.s!=="wait"){if(fb)fb.classList.add("hide");return}
+  // skipped devices: the user confirms with Finish; otherwise the holder goes straight away
+  if(plan.devices.some(d=>st[d.id].s==="skip")&&fb){fb.classList.remove("hide");return}
+  await last()};
+ const last=async()=>{const fb=dlgEl&&dlgEl.querySelector("#dstfin");if(fb)fb.classList.add("hide");selfSt={s:"run",msg:""};draw();try{const r=await call({step:"self",confirm:ok.confirm});selfSt={s:"done",msg:r.message};running=false;draw();
+  const x=dlgEl.querySelector("#dstmsg");x.innerHTML=`<div class="banner good"><span class="grow small"><b>${esc(plan.site)} is destroyed.</b> This window returns to the setup screen in a few seconds.</span></div>`;setTimeout(()=>{$("#dlg").close();boot()},6000)}
+  catch(e){selfSt={s:"fail",msg:e.message};draw()}};
+ dialog({title:"Destroying "+plan.site,wide:true,cancel:"Close",body:`<p class="small muted">Other devices first, then the relay holder. Keep this window open.</p><div id="dstmsg"></div><div id="dstl" class="col" style="gap:0"></div>`,
+  extra:`<button class="btn hide" type="button" id="dstwake">${svg("bolt",16)}Wake sleeping devices</button><button class="btn danger hide" type="button" id="dstfin">Finish: delete on ${esc(plan.holderName)}</button>`,
+  init:async d=>{dlgEl=d.closest("dialog")||$("#dlg");draw();
+   dlgEl.addEventListener("click",async e=>{const w=e.target.closest("[data-dw]"),r=e.target.closest("[data-dr]"),s=e.target.closest("[data-ds]");
+    if(w){e.preventDefault();await wake(w.dataset.dw);finish()}
+    if(r){e.preventDefault();await one(plan.devices.find(x=>x.id===r.dataset.dr));finish()}
+    if(s){e.preventDefault();st[s.dataset.ds]={s:"skip",msg:"Keeps the old configuration. Use Leave site on it later."};draw();finish()}
+    if(e.target.closest("#dstwake")){e.preventDefault();await Promise.all(plan.devices.filter(x=>!x.online&&x.canWake&&st[x.id].s!=="done").map(x=>wake(x.id)));finish()}
+    if(e.target.closest("#dstfin")){e.preventDefault();e.target.closest("#dstfin").classList.add("hide");await last()}});
+   for(const x of plan.devices){if(!x.online&&x.canWake){st[x.id]={s:"fail",msg:"Asleep or offline. Wake it, or Skip it."};draw();continue}await one(x)}
+   await finish()}})};

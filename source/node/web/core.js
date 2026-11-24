@@ -283,7 +283,8 @@ function setupScreen(a,st,step,pre){
  $("#use2fa").onchange=async e=>{const t=$("#tfa");if(!e.target.checked){t.classList.add("hide");secret="";return}
   const k=new Uint8Array(20);crypto.getRandomValues(k);const A="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let bitsS="";k.forEach(b=>bitsS+=b.toString(2).padStart(8,"0"));secret="";for(let i=0;i+5<=bitsS.length;i+=5)secret+=A[parseInt(bitsS.slice(i,i+5),2)];
   t.innerHTML=`<p class="small">Add this key to your authenticator app, then enter the code it shows.</p>${copyField("Key",secret.match(/.{1,4}/g).join(" "),secret)}<label class="f">Code from the app<input name="totp" inputmode="numeric" maxlength="6"></label>`;t.classList.remove("hide")};
- a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.totpSecret=secret;try{await api("/api/setup","POST",d);location.hash="#/welcome";boot()}catch(err){$("#aerr").textContent=err.message}}}
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.totpSecret=secret;
+  try{const r=await fetch("/api/setup/sites").then(x=>x.json());if(r.sites&&r.sites.length&&!await confirmDo(`${r.sites.map(x=>`<b>${esc(x.name)}</b> (${esc(Object.keys(x.nodes).join(", "))})`).join(", ")} already ${r.sites.length>1?"run":"runs"} on this network. Two sites behind one router compete for its ports (the VPN's UDP 47112, and TCP 47110 when they share it). Join the existing site instead, or destroy it on its devices first.`,"Create anyway",true))return}catch(_){}try{await api("/api/setup","POST",d);location.hash="#/welcome";boot()}catch(err){$("#aerr").textContent=err.message}}}
 
 // ---------- staged settings ("settings changed" banner) ----------
 function renderPending(){const b=$("#pendbar");if(!b||!S.site)return;
@@ -301,7 +302,7 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Cloud"],["remote","Remote connections"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Connectors"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Cloud"],["remote","Remote connections"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const MOBILE=["home","monitor","files","cloud"];
 function navVisible(k){switch(k){case"transfers":return false;case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
@@ -312,11 +313,11 @@ function shell(){
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
   <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
   <div class="me"><b>${esc(S.me.user)}</b><span class="small muted">${S.me.master?"Master":cap(S.me.role||"")} · ${esc(S.me.site)}</span><button class="btn sm" data-act="logout">Sign out</button></div>`;
- updateReach();updateBadges();renderPending();renderRelay()}
+ updateReach();updateBadges();renderPending();renderRelay();renderConflicts();renderShortcuts()}
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
-async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd()}catch(e){}}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts()}catch(e){}}
 // the update button in the title bar (0.6.3): only while a device is behind the newest release
 function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
 function updPending(){const l=S.site&&S.site.latest;if(!l)return[];return S.site.nodes.filter(n=>n.version&&verNewer(l,n.version)&&can("devices.config",n.id))}
@@ -327,6 +328,12 @@ ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+S.site.lates
 function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
  if(!c||c.time<=seen){b.classList.add("hide");return}
  b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Relay holder changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
+// configurations that clash (0.6.5): another site on the network, devices that disagree on the
+// relay holder, two devices wanting the same router port or internet name
+function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts)||[];let hide="";try{hide=sessionStorage.getItem("at_cf")||""}catch(e){}
+ const key=l.map(c=>c.text).join("|");if(!l.length||key===hide){b.classList.add("hide");return}
+ b.className="banner "+(l.some(c=>c.level==="bad")?"crit":"warn");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${l.length===1?"A configuration clashes":l.length+" configurations clash"}:</b> ${esc(l[0].text)}${l.length>1?` <span class="muted">(+${l.length-1} more)</span>`:""}</span><button class="btn sm" data-act="go" data-arg="map">Details</button><button class="btn sm ghost" data-act="cfHide">Hide</button>`}
+ACT.cfHide=()=>{try{sessionStorage.setItem("at_cf",((S.site&&S.site.conflicts)||[]).map(c=>c.text).join("|"))}catch(e){}renderConflicts()};
 ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);return n?n.name:id}
@@ -361,7 +368,19 @@ VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBI
  <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
 
 // ---------- notifications ----------
-async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;const n=r.notes.filter(x=>x.t>S.notesSeen).length;
+// Critical events (0.6.5): an administrator sees each one as a popup on whichever device they
+// use. It stays until it is dismissed, then fades away. Dismissed ones are remembered.
+function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("users.manage","*")))return;
+ let seen=[];try{seen=JSON.parse(localStorage.getItem("at_crit")||"[]")}catch(e){}
+ const fresh=(notes||[]).filter(n=>n.level==="critical"&&!seen.includes(n.id)&&Date.now()/1000-n.t<7*86400);if(!fresh.length)return;
+ let box=document.getElementById("critpop");if(!box){box=document.createElement("div");box.id="critpop";box.setAttribute("role","alertdialog");box.setAttribute("aria-live","assertive");document.body.appendChild(box)}
+ fresh.forEach(n=>{if(box.querySelector(`[data-crit="${CSS.escape(n.id)}"]`))return;const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node);
+  box.insertAdjacentHTML("beforeend",`<div class="critc" data-crit="${esc(n.id)}"><div class="row nowrap" style="gap:10px;align-items:flex-start"><span class="crit">${svg("warn",22)}</span><div class="grow"><p class="xs" style="letter-spacing:.06em;color:var(--crit);font-weight:700">CRITICAL · ${esc(n.node||"")} · ${ago(n.t)}</p><b>${esc(n.title)}</b><p class="small" style="margin-top:4px">${esc(n.body)}</p></div></div>
+   <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px">${nd?`<button class="btn sm" data-act="diagLogs" data-arg="${esc(nd.id)}">${svg("download",14)}Download logs</button>`:""}<button class="btn sm pri" data-critok="${esc(n.id)}">Dismiss</button></div></div>`)});
+ box.onclick=e=>{const b=e.target.closest("[data-critok]");if(!b)return;const id=b.dataset.critok,c=b.closest(".critc");
+  try{const l=JSON.parse(localStorage.getItem("at_crit")||"[]");l.push(id);localStorage.setItem("at_crit",JSON.stringify(l.slice(-200)))}catch(err){}
+  c.classList.add("gone");setTimeout(()=>{c.remove();if(!box.children.length)box.remove()},600)}}
+async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;critPopups(r.notes);const n=r.notes.filter(x=>x.t>S.notesSeen).length;
  $("#bell").innerHTML=svg("bell")+(n?`<span class="pill acc" style="position:absolute;margin:-18px 0 0 18px;padding:0 6px">${n}</span>`:"")}catch(e){}}
 async function showNotes(){const l=S.notes||[];S.notesSeen=Math.floor(Date.now()/1000);try{localStorage.setItem("at_seen",S.notesSeen)}catch(e){}pollNotes();
  const item=n=>`<div class="check" data-note="${esc(n.id)}"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(nodeName(n.node)||n.node)} · ${ago(n.t)}</p></div><button class="btn icon ghost sm" type="button" data-dismiss="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div>`;

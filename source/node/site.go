@@ -107,6 +107,8 @@ type NodeRec struct {
 	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
 	DoubleNAT bool            `json:"doubleNat,omitempty"` // behind two routers: UPnP opens only the inner one (0.6.3)
 	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
+	ListenIPs []string        `json:"listenIps,omitempty"` // only these adapters, when set (0.6.5)
+	Holder    string          `json:"holder,omitempty"`    // the relay holder as this device sees it (0.6.5)
 }
 
 // siteNameForLocked: the dynamic DNS name to reach a device from outside. A device
@@ -536,7 +538,7 @@ func (a *App) validKind(r, prev *Record) error {
 	case "connector":
 		for _, x := range []*Record{prev, r} {
 			if s := decode[ConnRec](x); x != nil && s != nil && s.Type == "exec" && !su.Master {
-				return errors.New("only the master can manage external connector programs")
+				return errors.New("only the master can manage external addon programs")
 			}
 		}
 	case "settings":

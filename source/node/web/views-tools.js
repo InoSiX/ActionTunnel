@@ -86,16 +86,17 @@ ACT.evload=async()=>{const el=$("#oev");if(el===NOWHERE)return;el.innerHTML='<p 
 ACT.applog=async()=>{const r=await nodeApi("/api/applog");const p=$("#oapp");p.textContent=r.lines.slice(-200).join("\n");p.classList.remove("hide")};
 
 // ---------- Connectors ----------
-VIEWS.connectors=async V=>{V.innerHTML=head("Connectors","Outside services linked to your site",can("connectors.config")?`<button class="btn" data-act="connEdit">${svg("plus",16)}Add connector</button>`:"")+`<div id="cl" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
- const r=await api("/api/connectors");S.conns2=r;
- if(!r.connectors.length){$("#cl").innerHTML=`<section class="card"><p class="muted">No connectors yet. A connector links the site to a service such as qBittorrent: status tiles, a list of items, actions, and rules that start transfers or send alerts.</p></section>`;return}
+VIEWS.addons=V=>VIEWS.connectors(V);
+VIEWS.connectors=async V=>{V.innerHTML=head("Addons","Outside services linked to your site. Pin one to the shortcut bar on the right for one-click access.",can("connectors.config")?`<button class="btn" data-act="connEdit">${svg("plus",16)}Add addon</button>`:"")+`<div id="cl" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
+ const r=await api("/api/connectors");S.conns2=r;r.t=Date.now();renderShortcuts();
+ if(!r.connectors.length){$("#cl").innerHTML=`<section class="card"><p class="muted">No addons yet. An addon links the site to a service such as qBittorrent: status tiles, a list of items, actions, and rules that start transfers or send alerts.</p></section>`;return}
  const cur=r.connectors.find(c=>c.id===S.sub)||r.connectors[0];
  $("#cl").innerHTML=(r.connectors.length>1?`<div class="chips">${r.connectors.map(c=>`<button class="chip" data-act="go" data-arg="connectors/${c.id}" aria-pressed="${c.id===cur.id}">${esc(c.name)}</button>`).join("")}</div>`:"")+`<div id="cv"></div>`;
  const draw=async()=>{const h=nodeById(cur.host);if(h&&!h.online){$("#cv").innerHTML=`<section class="card"><h3>${esc(cur.name)}</h3><div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(cur.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>${connButtons(cur)}</section>`;return}try{const v=await api("/api/connector?id="+cur.id,undefined,undefined,cur.host);if(S.view==="connectors")drawConn(cur,v)}catch(e){$("#cv").innerHTML=`<section class="card"><h3>${esc(cur.name)}</h3><p class="warn">${esc(e.message)}</p><p class="small muted">Hosted by ${esc(cur.hostName)}${cur.hostOnline?"":" (asleep)"}</p>${!cur.hostOnline&&can("power.wake",cur.host)?`<button class="btn pri sm" data-act="wake" data-arg="${cur.host}">${svg("bolt",16)}Wake ${esc(cur.hostName)}</button>`:""}${connButtons(cur)}</section>`}};
  every(5000,draw)};
 function connButtons(c){return can("connectors.config")?`<div class="row" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><button class="btn sm icon" data-act="connEdit" data-arg="${c.id}" title="Settings" aria-label="Settings">${svg("settings",16)}</button><button class="btn sm" data-act="connRules" data-arg="${c.id}" title="Automation rules">${svg("bolt",16)}Rules</button><span class="grow"></span><button class="btn sm ghost danger icon" data-act="connDel" data-arg="${c.id}" title="Remove" aria-label="Remove">${svg("trash",16)}</button></div>`:""}
-function drawConn(c,v){S.cview={c,v};const ctl=can("connectors.control",c.host);
- $("#cv").innerHTML=`<section class="card"><div class="row between"><div><h3 style="font-size:17px">${esc(c.name)}</h3><p class="small muted">${esc(c.settings.url||c.settings.command||"")} · hosted by ${esc(c.hostName)}${v.version?" · "+esc(v.version):""}</p></div><span class="row" style="gap:6px">${c.settings.insecure==="1"?'<span class="pill warn" title="The certificate is not verified">Certificate not verified</span>':""}<span class="pill ${v.status==="connected"?"good":v.status==="connecting"?"warn":"crit"}">${esc(cap(v.status))}</span></span></div>
+function drawConn(c,v,into){S.cview={c,v};const ctl=can("connectors.control",c.host);
+ (into||$("#cv")).innerHTML=`<section class="card"><div class="row between"><div><h3 style="font-size:17px">${esc(c.name)}</h3><p class="small muted">${esc(c.settings.url||c.settings.command||"")} · hosted by ${esc(c.hostName)}${v.version?" · "+esc(v.version):""}</p></div><span class="row" style="gap:6px">${c.settings.insecure==="1"?'<span class="pill warn" title="The certificate is not verified">Certificate not verified</span>':""}<span class="pill ${v.status==="connected"?"good":v.status==="connecting"?"warn":"crit"}">${esc(cap(v.status))}</span></span></div>
  ${v.error?`<div class="banner crit">${esc(v.error)}</div>`:""}<div class="grid">${(v.tiles||[]).map(t=>`<div class="tile"><span class="lbl">${esc(t.label)}</span><b>${esc(t.value)}</b></div>`).join("")}</div>
  ${ctl&&v.status==="connected"?`<div class="row">${(v.actions||[]).map(a=>`<button class="btn sm ${a.id==="add"?"pri":""}" data-act="connAct" data-arg="${esc(a.id)}">${esc(a.label)}</button>`).join("")}</div>`:""}
  ${v.status!=="connected"?"":`<div class="scroll"><table><thead><tr>${(v.columns||[]).map(c=>`<th>${esc(c.label)}</th>`).join("")}<th></th></tr></thead><tbody>${(v.items||[]).map(it=>`<tr>${(v.columns||[]).map(col=>`<td>${col.bar?`<div class="col" style="gap:2px;min-width:90px"><span class="small">${esc(it.cells[col.key])}</span>${barHTML(100*(it.cells[col.bar]||0),100,101)}</div>`:esc(it.cells[col.key])}</td>`).join("")}
@@ -107,13 +108,13 @@ ACT.connItem=async(a,b)=>{const {c,v}=S.cview;const act=(v.itemActions||[]).find
  await api("/api/connector/action","POST",{id:c.id,action:a,items:[b.dataset.item],args},c.host);toast("Done")};
 ACT.connItemMore=async(a,b)=>{const {v}=S.cview;const it=v.items.find(x=>x.id===b.dataset.item);const r=await dialog({title:it.cells.name||it.id,fields:[{key:"a",label:"Action",type:"select",options:(it.actions||[]).map(x=>[x,((v.itemActions||[]).find(y=>y.id===x)||{label:x}).label])}],ok:"Continue"});if(r)ACT.connItem(r.a,b)};
 ACT.connEdit=async a=>{const c=a?S.conns2.connectors.find(x=>x.id===a):{type:"qbittorrent",settings:{},rules:[]};
- await dialog({title:a?"Connector settings":"Add connector",fields:[{key:"type",label:"Service",type:"select",value:c.type,options:S.conns2.types.filter(t=>t.id!=="exec"||S.me.master).map(t=>[t.id,t.name])},{key:"name",label:"Name",value:c.name||"qBittorrent",required:true},
+ await dialog({title:a?"Addon settings":"Add addon",fields:[{key:"type",label:"Service",type:"select",value:c.type,options:S.conns2.types.filter(t=>t.id!=="exec"||S.me.master).map(t=>[t.id,t.name])},{key:"name",label:"Name",value:c.name||"qBittorrent",required:true},
  {key:"host",label:"Runs on",type:"select",value:c.host||"",options:[["","The relay holder (usually the always-on agent)"]].concat(S.site.nodes.map(n=>[n.id,n.name]))},
  {key:"url",label:"Address (qBittorrent Web UI, or DSM such as https://192.168.1.10:5001)",value:c.settings.url||"http://localhost:8080",placeholder:"http://192.168.1.40:8080"},{key:"user",label:"User name",value:c.settings.user||"admin"},{key:"pass",label:"Password (leave both empty if qBittorrent bypasses sign-in for this address)",type:"password",placeholder:a?"(unchanged)":""},{key:"otp",label:"DSM 2-step code (Synology, only if the account uses one)",value:""},
  {key:"insecure",label:"Accept an invalid certificate (expired or self-signed)",type:"check",value:c.settings.insecure==="1",help:"Warning: the connection stays encrypted, but Action Tunnel can no longer tell whether it is really talking to your server. Use only for a server you control."},
- {key:"command",label:"Program path (external connectors only)",value:c.settings.command||"",adv:true}],ok:"Save",
+ {key:"command",label:"Program path (external addons only)",value:c.settings.command||"",adv:true}],ok:"Save",
  onOk:async v=>{const s={url:v.url,user:v.user,pass:v.pass,otp:v.otp||"",insecure:v.insecure?"1":""};if(v.type==="exec")s.command=v.command;await api("/api/connectors","POST",{id:a||"",name:v.name,type:v.type,host:v.host,settings:s,rules:c.rules||[]});route()}})};
-ACT.connDel=async a=>{if(await confirmDo("Remove this connector? Nothing changes on the service itself.","Remove",true)){await api("/api/connectors?id="+a,"DELETE");go("connectors")}};
+ACT.connDel=async a=>{if(await confirmDo("Remove this addon? Nothing changes on the service itself.","Remove",true)){await api("/api/connectors?id="+a,"DELETE");go("connectors")}};
 ACT.connRules=async a=>{const c=S.conns2.connectors.find(x=>x.id===a);const rules=JSON.parse(JSON.stringify(c.rules||[]));const roots=await api("/api/fs/roots");
  const locs=[["","(choose)"]];roots.nodes.forEach(n=>n.folders.forEach(f=>locs.push([`n/${n.id}/${f}`,`${n.name} / ${f}`])));roots.storage.forEach(s=>locs.push([`s/${s.id}`,s.name]));
  const ruleHTML=(r,i)=>`<div class="card" style="padding:12px" data-rule="${i}"><div class="row end">${fieldHTML({key:"event",label:"When",type:"select",value:r.event,options:[["finished","A download finishes"],["errored","A download fails"],["lowspace","Free space is low"]]})}
@@ -126,3 +127,33 @@ ACT.connRules=async a=>{const c=S.conns2.connectors.find(x=>x.id===a);const rule
    d.addEventListener("click",e=>{const x=e.target.closest("[data-del-rule]");if(x)x.closest("[data-rule]").remove()})},
   onOk:async(v,d)=>{const out=[...d.querySelectorAll("[data-rule]")].map(el=>{const r=formValues(el);r.threshold=+r.threshold;return r});
    await api("/api/connectors","POST",{id:a,name:c.name,type:c.type,host:c.host===S.site.relay?"":c.host,settings:c.settings,rules:out});route()}})};
+
+// ---------- shortcut bar (0.6.5) ----------
+// A column of rounded squares on the right: each opens an addon (qBittorrent, DSM…) in a
+// window over the current page. An empty square with a + pins another one. Pinned
+// shortcuts are saved with the account, so the Android app shows the same ones.
+async function renderShortcuts(){const el=$("#shortcuts");if(el===NOWHERE||!S.me)return;
+ if(!canAny("connectors.view")){el.classList.add("hide");document.body.classList.remove("has-sc");return}
+ el.classList.remove("hide");document.body.classList.add("has-sc");
+ if(!S.conns2||Date.now()-(S.conns2.t||0)>60000){try{S.conns2=await api("/api/connectors");S.conns2.t=Date.now()}catch(e){S.conns2=S.conns2||{connectors:[],types:[]}}}
+ const all=S.conns2.connectors||[],pins=(S.prefs.shortcuts||[]).filter(id=>all.some(c=>c.id===id));
+ const ini=n=>(n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
+ el.innerHTML=`<button class="sctoggle" data-act="scToggle" aria-label="Shortcuts" title="Shortcuts">${svg("connectors",18)}</button><div class="scl">`+pins.map(id=>{const c=all.find(x=>x.id===id),h=nodeById(c.host);
+  return `<div class="scw"><button class="sc" data-act="scOpen" data-arg="${esc(id)}" title="${esc(c.name)}${h&&!h.online?" ("+esc(h.name)+" is asleep)":""}"><span>${esc(ini(c.name))}</span>${h&&!h.online?'<i class="dot off"></i>':""}</button><button class="scx" data-act="scUnpin" data-arg="${esc(id)}" aria-label="Remove ${esc(c.name)} from shortcuts" title="Remove shortcut">${svg("x",12)}</button><span class="scn">${esc(c.name)}</span></div>`}).join("")+
+  `<div class="scw"><button class="sc add" data-act="scAdd" title="Add a shortcut" aria-label="Add a shortcut">${svg("plus",22)}</button></div></div>`}
+ACT.scToggle=()=>document.body.classList.toggle("sc-open");
+ACT.scAdd=async()=>{document.body.classList.remove("sc-open");const all=(S.conns2&&S.conns2.connectors)||[],pins=S.prefs.shortcuts||[];const free=all.filter(c=>!pins.includes(c.id));
+ if(!free.length){if(await dialog({title:"Add a shortcut",body:`<p class="small">${all.length?"Every addon already has a shortcut.":"No addons yet. Add one (for example qBittorrent) on the Addons page, then pin it here."}</p>`,ok:can("connectors.config")?"Open Addons":null,cancel:"Close"}))go("connectors");return}
+ const r=await dialog({title:"Add a shortcut",body:`<p class="small muted">Opens the addon in a window over whatever page you are on.</p><div class="col" style="gap:6px">${free.map((c,i)=>`<label class="chk card" style="padding:10px"><input type="radio" name="id" value="${esc(c.id)}" ${i?"":"checked"}><span><b>${esc(c.name)}</b><br><span class="xs muted">${esc(c.type)} · on ${esc(c.hostName||"")}</span></span></label>`).join("")}</div>`,ok:"Add"});
+ if(!r||!r.id)return;S.prefs.shortcuts=pins.concat(r.id);await savePrefs();renderShortcuts()};
+ACT.scUnpin=async a=>{S.prefs.shortcuts=(S.prefs.shortcuts||[]).filter(x=>x!==a);await savePrefs();renderShortcuts()};
+// the addon in its own window, over the page (actions inside it can still open dialogs on top)
+ACT.scOpen=async a=>{document.body.classList.remove("sc-open");const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a);if(!c)return;
+ let d=document.getElementById("addonDlg");if(!d){d=document.createElement("dialog");d.id="addonDlg";d.className="wide";document.body.appendChild(d)}
+ d.innerHTML=`<div class="dh"><h3>${esc(c.name)}</h3><div class="row nowrap"><button class="btn sm ghost" data-goaddon title="Open on the Addons page">Open page</button><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div></div><div class="db" id="adb"><p class="empty">Loading…</p></div>`;
+ let tm=0;const stop=()=>{clearInterval(tm);d.close()};
+ d.querySelector("[data-close]").onclick=stop;d.querySelector("[data-goaddon]").onclick=()=>{stop();go("connectors/"+c.id)};d.onclose=()=>clearInterval(tm);
+ const body=d.querySelector("#adb");
+ const draw=async()=>{if(!d.open)return;const h=nodeById(c.host);if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
+  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);drawConn(c,v,body);const cb=body.querySelector(".row[style*=border-top]");if(cb)cb.remove()}catch(e){body.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
+ d.showModal();await draw();tm=setInterval(draw,5000)};

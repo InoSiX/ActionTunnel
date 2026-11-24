@@ -31,6 +31,7 @@ type siteSeen struct {
 	ID    string            `json:"id"`
 	Name  string            `json:"name"`
 	Nodes map[string]string `json:"nodes"` // node name -> address
+	Ports map[string]int    `json:"ports,omitempty"`
 	Seen  time.Time         `json:"-"`
 }
 

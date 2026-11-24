@@ -182,6 +182,8 @@ func (a *App) publishSelfLocked() {
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
 	n.Laptop = a.node.Laptop
+	n.ListenIPs = a.node.ListenIPs
+	n.Holder = a.lastHolder // the settled view only, never the guess of the first seconds
 	n.Updating, _ = updatingNow()
 	netState.Lock()
 	n.DoubleNAT = netState.doubleNAT
@@ -316,6 +318,14 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				e["lastSeen"], e["appVersion"], e["ip"], e["via"] = pi.At, pi.App, pi.IP, pi.Via
 				e["online"] = time.Since(time.Unix(pi.At, 0)) < 2*time.Minute
 			}
+			if v, ok := phoneMetrics.Load(rr.ID); ok && (c.U.Master || d.Owner == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+				pr := v.(phoneReport)
+				e["metrics"], e["metricsAt"] = pr.Data, pr.At
+				if pr.At > 0 && (e["lastSeen"] == nil || e["lastSeen"].(int64) < pr.At) {
+					e["lastSeen"] = pr.At
+					e["online"] = time.Since(time.Unix(pr.At, 0)) < 2*time.Minute
+				}
+			}
 			devs = append(devs, e)
 		}
 	}
@@ -375,6 +385,9 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		sm["updateTokenInfo"] = tokenInfo(st.UpdateToken)
 		out["settings"] = sm
+	}
+	if c.U.can("devices.config", "*") || c.U.Master {
+		out["conflicts"] = a.conflictsLocked()
 	}
 	writeJSON(w, 200, out)
 }

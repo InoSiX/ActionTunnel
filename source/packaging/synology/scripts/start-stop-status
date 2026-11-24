@@ -6,8 +6,17 @@ PID="$DATA/actiontunnel.pid"
 case "$1" in
   start)
     [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+    # keep the console log small, and mark each start so a crash is easy to find
+    [ -f "$DATA/console.log" ] && [ "$(wc -c < "$DATA/console.log")" -gt 2097152 ] && tail -c 1048576 "$DATA/console.log" > "$DATA/console.log.tmp" && mv "$DATA/console.log.tmp" "$DATA/console.log"
+    echo "== start $(date '+%Y-%m-%d %H:%M:%S') $("$BIN" -version 2>/dev/null)" >> "$DATA/console.log"
     SYNOPKG_PKGVAR="$DATA" nohup "$BIN" -agent -data "$DATA" >> "$DATA/console.log" 2>&1 &
     echo $! > "$PID"
+    # still running two seconds later? If not, Package Center shows the reason (View log)
+    sleep 2
+    if ! kill -0 "$(cat "$PID")" 2>/dev/null; then
+      echo "Action Tunnel stopped right after starting. Open Package Center > Action Tunnel > View log." >&2
+      exit 1
+    fi
     exit 0 ;;
   stop)
     [ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null
@@ -17,7 +26,22 @@ case "$1" in
     [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
     exit 3 ;;
   log)
-    echo "$DATA/actiontunnel.log"
+    # Package Center > Action Tunnel > View log: one file with everything needed to see
+    # why it failed (setup codes are masked)
+    OUT="$DATA/diagnostics.log"
+    {
+      echo "Action Tunnel diagnostics, $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "Program: $("$BIN" -version 2>/dev/null || echo 'cannot run')"
+      echo "Package: $(grep '^version=' /var/packages/ActionTunnel/INFO 2>/dev/null)"
+      if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then echo "Running: yes (pid $(cat "$PID"))"; else echo "Running: NO"; fi
+      echo "Disk: $(df -h "$DATA" 2>/dev/null | tail -1)"
+      for f in crash-last.log crash.log; do
+        [ -s "$DATA/$f" ] && { echo; echo "===== $f ====="; tail -n 120 "$DATA/$f"; }
+      done
+      echo; echo "===== console.log (last 200 lines) ====="; tail -n 200 "$DATA/console.log" 2>/dev/null
+      echo; echo "===== actiontunnel.log (last 600 lines) ====="; tail -n 600 "$DATA/actiontunnel.log" 2>/dev/null
+    } 2>&1 | sed -E 's/([Ss]etup code[^0-9]{0,12})[0-9]{6,10}/\1########/g' > "$OUT"
+    echo "$OUT"
     exit 0 ;;
 esac
 exit 0

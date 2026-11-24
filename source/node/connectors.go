@@ -537,7 +537,7 @@ func (e *execConn) call(verb string, req any) ([]byte, error) {
 	c.Stderr = &stderr
 	out, err := c.Output()
 	if err != nil {
-		return nil, fmt.Errorf("connector program failed: %v %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("addon program failed: %v %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -549,7 +549,7 @@ func (e *execConn) View() (*ConnView, error) {
 	}
 	var v ConnView
 	if err := json.Unmarshal(out, &v); err != nil {
-		return nil, errors.New("connector program returned bad JSON")
+		return nil, errors.New("addon program returned bad JSON")
 	}
 	if v.Status == "" {
 		v.Status = "connected"
@@ -588,11 +588,11 @@ func makeConnector(r ConnRec) (Connector, error) {
 		return newSyno(r.Settings), nil
 	case "exec":
 		if r.Settings["command"] == "" {
-			return nil, errors.New("enter the connector program path")
+			return nil, errors.New("enter the addon program path")
 		}
 		return &execConn{cmd: r.Settings["command"], settings: r.Settings}, nil
 	}
-	return nil, errors.New("unknown connector type")
+	return nil, errors.New("unknown addon type")
 }
 
 func (a *App) connectorHost(r ConnRec) string {
@@ -703,7 +703,7 @@ func (a *App) connectorStep(id, action string) error {
 	rt := a.conns[id]
 	a.mu.Unlock()
 	if rt == nil || rt.c == nil {
-		return errors.New("connector is not running on this device")
+		return errors.New("this addon is not running on this device (it may still be starting)")
 	}
 	return rt.c.Action(action, nil, nil)
 }
@@ -754,7 +754,7 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if in.Type == "exec" && !c.U.Master {
-		fail(w, 403, "only the master can install external connector programs")
+		fail(w, 403, "only the master can install external addon programs")
 		return
 	}
 	if in.Settings == nil {
@@ -820,7 +820,7 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rt := a.conns[r.URL.Query().Get("id")]
 	a.mu.Unlock()
 	if rt == nil {
-		fail(w, 404, "this connector does not run on this device")
+		fail(w, 404, "this addon is not running on this device (it may still be starting)")
 		return
 	}
 	if rt.c == nil {
@@ -881,7 +881,7 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rt := a.conns[in.ID]
 	a.mu.Unlock()
 	if rt == nil || rt.c == nil {
-		fail(w, 404, "this connector does not run on this device")
+		fail(w, 404, "this addon is not running on this device (it may still be starting)")
 		return
 	}
 	err := rt.c.Action(in.Action, in.Items, in.Args)

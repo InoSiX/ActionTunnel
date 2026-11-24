@@ -391,6 +391,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		log.Fatalf("cannot create data folder %s: %v", dataDir, err)
 	}
 	secureDataDir(dataDir)
+	crashed := captureCrashes(dataDir)
 	if f, err := os.OpenFile(filepath.Join(dataDir, "actiontunnel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		if st, _ := f.Stat(); st != nil && st.Size() > 5<<20 {
 			f.Truncate(0)
@@ -471,6 +472,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.netLoop()
 	go a.holderWatch()
 	go a.updateLoop()
+	go a.checkUpdateResult()
+	go a.reportCrash(crashed)
 	go a.backupLoop()
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
@@ -571,6 +574,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
+	m.HandleFunc("POST /api/peer/wipe", a.peer(a.hPeerWipe))
+	m.HandleFunc("GET /api/peer/vpnstate", a.peer(a.hPeerVPNState))
+	m.HandleFunc("POST /api/peer/phonemetrics", a.peer(a.hPeerPhoneMetrics))
 	m.HandleFunc("POST /api/peer/waketrack", a.peer(a.hPeerWakeTrack))
 	m.HandleFunc("POST /api/peer/indexkick", a.peer(a.hPeerIndexKick))
 	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
@@ -598,6 +604,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
 	m.HandleFunc("GET /api/diag/site", site("net.diag", a.hDiagSite))
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))
+	m.HandleFunc("GET /api/diag/logs", node("users.manage", a.hDiagLogs))
+	m.HandleFunc("POST /api/phone/metrics", site("", a.hPhoneMetrics))
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
 	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
@@ -705,6 +713,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/backup/file", node("users.manage", a.hBackupFile))
 	m.HandleFunc("POST /api/sensors/pawnio", node("devices.config", a.hPawnIOInstall))
 	m.HandleFunc("POST /api/node/leave", node("users.manage", a.hLeave))
+	m.HandleFunc("POST /api/site/destroy", node("users.manage", a.hSiteDestroy))
 	m.HandleFunc("GET /api/tunnel", node("remote.desktop", a.hTunnel))
 	m.HandleFunc("POST /api/rdp/open", site("", a.hRDPOpen))
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))

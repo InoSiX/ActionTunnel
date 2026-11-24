@@ -1,6 +1,7 @@
 package app.actiontunnel
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,20 +10,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
@@ -32,116 +35,162 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
-// The site's network map (0.6.3): devices away on top, the internet, the home router and the
-// devices at home. Problem links are coloured and can be tapped; picking who asks and who
-// answers draws the route a request takes.
+// The site's network map (0.6.5): the encrypted network, not each device's own internet link.
+// Apps away from home come in at the site address; the router passes the ports to the relay
+// holder, which passes commands on to the devices at home, unless a device has its own open
+// port. The relay holder also serves the VPN and hands out 100.88.x.x addresses. Tap a device
+// for the path a command takes to it; tap a line for what travels over it and what is wrong.
 
 @Composable
 fun NetMapScreen() {
     var data by remember { mutableStateOf<JSONObject?>(null) }
-    var from by remember { mutableStateOf("") }
-    var to by remember { mutableStateOf("") }
-    var sel by remember { mutableStateOf<Pair<String, Int>?>(null) } // ("node", index) or ("link", index)
+    var sel by remember { mutableStateOf<Pair<String, String>?>(null) } // ("node", id) or ("link", index)
     var err by remember { mutableStateOf("") }
-    Every(15000, "$from>$to") {
-        val q = if (from.isNotEmpty() && to.isNotEmpty()) "?from=${enc(from)}&to=${enc(to)}" else ""
-        try { data = AppState.api("GET", "/api/netmap$q"); err = "" } catch (e: Exception) { err = e.message ?: "" }
-    }
+    Every(15000, Unit) { try { data = AppState.api("GET", "/api/netmap"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
     val d = data
     val nodes = d?.a("nodes")?.objs() ?: emptyList()
     val links = d?.a("links")?.objs() ?: emptyList()
-    val route = d?.optJSONObject("route")?.a("path")?.strs() ?: emptyList()
-    val pick = nodes.filter { it.s("kind") != "internet" && it.s("kind") != "gateway" }
+    val holder = d?.s("holder") ?: ""
     val good = good(); val warn = warnC(); val bad = crit(); val line = MaterialTheme.colorScheme.outline
     val accent = MaterialTheme.colorScheme.primary; val text = MaterialTheme.colorScheme.onSurface; val mut = muted()
     val surface = MaterialTheme.colorScheme.surface
     val tm = rememberTextMeasurer()
+    fun nm(id: String) = nodes.find { it.s("id") == id }?.s("name") ?: id
+    fun stc(s: String) = when (s) { "bad" -> bad; "warn" -> warn; "off" -> mut; else -> text }
+    val selNode = if (sel?.first == "node") nodes.find { it.s("id") == sel!!.second } else null
+    val hot = mutableSetOf<String>()
+    selNode?.a("paths")?.objs()?.forEach { p -> p.a("hops").strs().zipWithNext().forEach { (a, b) -> hot += "$a>$b"; hot += "$b>$a" } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { SelectField("Request from", from, listOf("" to "—") + pick.map { it.s("id") to it.s("name").substringBefore(" (") }) { from = it } }
-                Column(Modifier.weight(1f)) { SelectField("To", to, listOf("" to "—") + pick.map { it.s("id") to it.s("name").substringBefore(" (") }) { to = it } }
-            }
-            if (from.isNotEmpty() || to.isNotEmpty()) OutlinedButton({ from = ""; to = ""; sel = null }) { Text("Clear") }
-        }
+        item { Text("How commands travel through your site's encrypted network. Tap a device or a line.", color = mut, fontSize = 13.sp) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         if (d != null) item {
-            // layout in dp units, scaled to the width
-            val away = nodes.filter { it.s("group") == "away" }
-            val home = nodes.filter { it.s("group") == "home" && it.s("kind") != "gateway" }
-            val per = 3
-            val rows = maxOf(1, (home.size + per - 1) / per)
-            val hDp = 300 + rows * 100
+            val homeDev = nodes.filter { it.s("group") == "home" && it.s("id") != holder && it.s("id") != "apph" }
+            val rows = maxOf(1, (homeDev.size + 2) / 3)
+            val hDp = 330 + rows * 110
             Canvas(Modifier.fillMaxWidth().height(hDp.dp).pointerInput(nodes, links) {
                 detectTapGestures { p ->
-                    val pos = mapPositions(nodes, size.width.toFloat(), density)
-                    nodes.forEachIndexed { i, n -> pos[n.s("id")]?.let { if ((it - p).getDistance() < 34 * density) { sel = "node" to i; return@detectTapGestures } } }
+                    val pos = mapPositions(nodes, holder, size.width.toFloat(), density)
+                    nodes.forEach { n -> pos[n.s("id")]?.let { if ((it - p).getDistance() < 30 * density) { sel = if (sel == "node" to n.s("id")) null else "node" to n.s("id"); return@detectTapGestures } } }
                     var best = -1; var bd = 18 * density
                     links.forEachIndexed { i, l -> val a = pos[l.s("from")]; val b = pos[l.s("to")]; if (a != null && b != null) { val dd = segDist(p, a, b); if (dd < bd) { bd = dd; best = i } } }
-                    sel = if (best >= 0) "link" to best else null
+                    sel = if (best >= 0) "link" to best.toString() else null
                 }
             }) {
-                val pos = mapPositions(nodes, size.width, density)
+                val pos = mapPositions(nodes, holder, size.width, density)
                 val px = density
-                // the two areas
-                drawRoundRect(line, topLeft = Offset(4 * px, 4 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, 92 * px),
+                drawRoundRect(line, topLeft = Offset(4 * px, 4 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, 96 * px),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(12 * px), style = Stroke(1 * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))))
-                drawText(tm, "AWAY", Offset(12 * px, 8 * px), TextStyle(fontSize = 9.sp, color = mut))
-                val gy = pos["gateway"]?.y ?: (230 * px)
-                drawRoundRect(line, topLeft = Offset(4 * px, gy - 34 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, size.height - gy + 30 * px),
+                drawText(tm, "AWAY FROM HOME", Offset(12 * px, 8 * px), TextStyle(fontSize = 9.sp, color = mut))
+                drawText(tm, "SITE ADDRESS", Offset(size.width / 2 + 30 * px, 140 * px), TextStyle(fontSize = 9.sp, color = mut))
+                drawRoundRect(line, topLeft = Offset(4 * px, 196 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, size.height - 200 * px),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(12 * px), style = Stroke(1 * px))
-                drawText(tm, "AT HOME", Offset(12 * px, gy - 30 * px), TextStyle(fontSize = 9.sp, color = mut))
-                fun onRoute(a: String, b: String) = route.zipWithNext().any { (x, y) -> (x == a && y == b) || (x == b && y == a) }
+                drawText(tm, "AT HOME (BEHIND THE ROUTER)", Offset(12 * px, 200 * px), TextStyle(fontSize = 9.sp, color = mut))
                 links.forEachIndexed { i, l ->
                     val a = pos[l.s("from")] ?: return@forEachIndexed; val b = pos[l.s("to")] ?: return@forEachIndexed
-                    val c = when { onRoute(l.s("from"), l.s("to")) -> accent; l.s("state") == "bad" -> bad; l.s("state") == "warn" -> warn; l.s("state") == "off" -> line; else -> good }
-                    drawLine(c, a, b, strokeWidth = if (onRoute(l.s("from"), l.s("to")) || sel == ("link" to i)) 5 * px else 2 * px,
-                        pathEffect = if (l.s("state") == "off") PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) else null)
-                    if (l.s("issue").isNotEmpty()) { val m = Offset((a.x + b.x) / 2, (a.y + b.y) / 2); drawCircle(if (l.s("state") == "bad") bad else warn, 8 * px, m) }
+                    val h = "${l.s("from")}>${l.s("to")}" in hot || sel == ("link" to i.toString())
+                    val st = l.s("state")
+                    val c = when { h -> accent; l.s("kind") == "vpn" && st == "ok" -> accent; st == "bad" -> bad; st == "warn" -> warn; st == "off" -> line; else -> good }
+                    val w = when (l.s("kind")) { "entry" -> 4f; "relay", "direct" -> 3f; "vpn" -> 2.5f; else -> 1.5f } * px * (if (h) 1.8f else 1f)
+                    val eff = when { l.s("kind") == "direct" -> PathEffect.dashPathEffect(floatArrayOf(20f, 10f)); l.s("kind") == "vpn" -> PathEffect.dashPathEffect(floatArrayOf(4f, 10f)); st == "off" -> PathEffect.dashPathEffect(floatArrayOf(10f, 10f)); else -> null }
+                    arrow(a, b, c, w, eff, 26 * px)
+                    if (l.s("issue").isNotEmpty()) drawCircle(if (st == "bad") bad else warn, 7 * px, Offset((a.x + b.x) / 2, (a.y + b.y) / 2))
                 }
-                // route legs not on a link (through the internet or the relay)
-                route.zipWithNext().forEach { (a, b) ->
+                // path legs that are not links (an app on the home Wi-Fi straight to a device)
+                selNode?.a("paths")?.objs()?.forEach { p -> p.a("hops").strs().zipWithNext().forEach { (a, b) ->
                     if (links.none { (it.s("from") == a && it.s("to") == b) || (it.s("from") == b && it.s("to") == a) })
-                        pos[a]?.let { p -> pos[b]?.let { q -> drawLine(accent, p, q, 5 * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 8f))) } }
-                }
-                nodes.forEachIndexed { i, n ->
-                    val p = pos[n.s("id")] ?: return@forEachIndexed
+                        pos[a]?.let { pa -> pos[b]?.let { pb -> arrow(pa, pb, accent, 4 * px, PathEffect.dashPathEffect(floatArrayOf(16f, 8f)), 26 * px) } }
+                } }
+                nodes.forEach { n ->
+                    val p = pos[n.s("id")] ?: return@forEach
                     val iss = n.a("issues").length() > 0
-                    drawCircle(surface, 22 * px, p)
-                    drawCircle(when { n.s("id") in route || sel == ("node" to i) -> accent; iss -> warn; n.b("online") -> good; else -> line }, 22 * px, p, style = Stroke(if (n.s("id") in route) 4 * px else 2 * px))
-                    val glyph = when (n.s("kind")) { "internet" -> "◎"; "gateway" -> "⇄"; "phone" -> "▯"; "agent" -> "▤"; "laptop" -> "⌨"; else -> "▭" }
-                    val g = tm.measure(glyph, TextStyle(fontSize = 16.sp, color = if (n.b("online")) text else mut))
+                    val isH = n.s("id") == holder
+                    val r = (if (isH) 26 else 20) * px
+                    val on = selNode?.a("paths")?.objs()?.any { n.s("id") in it.a("hops").strs() } == true
+                    if (isH) drawCircle(accent, r + 6 * px, p, style = Stroke(1 * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f))))
+                    drawCircle(surface, r, p)
+                    drawCircle(when { on || selNode?.s("id") == n.s("id") -> accent; iss -> warn; n.b("online") -> good; else -> line }, r, p, style = Stroke(if (on) 3 * px else 2 * px))
+                    val glyph = when (n.s("kind")) { "entry" -> "◎"; "phone", "apps" -> "▯"; "agent" -> "▤"; "laptop" -> "⌨"; "vpn" -> "⚿"; else -> "▭" }.let { if (isH) "✳" else it }
+                    val g = tm.measure(glyph, TextStyle(fontSize = 15.sp, color = if (n.b("online") || n.b("seen")) text else mut))
                     drawText(g, topLeft = Offset(p.x - g.size.width / 2, p.y - g.size.height / 2))
-                    val lb = tm.measure(n.s("name").substringBefore(" (").take(18), TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
-                    drawText(lb, topLeft = Offset(p.x - lb.size.width / 2, p.y + 25 * px))
-                    if (iss) drawCircle(warn, 7 * px, Offset(p.x + 17 * px, p.y - 17 * px))
+                    val lb = tm.measure(n.s("name").substringBefore(" (").take(20), TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
+                    drawText(lb, topLeft = Offset(p.x - lb.size.width / 2, p.y + r + 2 * px))
+                    val sub = when {
+                        isH -> "RELAY HOLDER"
+                        n.s("kind") == "entry" -> n.s("addr").ifEmpty { "no address" }
+                        n.s("vpnIp").isNotEmpty() -> "VPN ${n.s("vpnIp")}"
+                        else -> mapOf("relay" to "via relay holder", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
+                    }
+                    if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else mut, fontWeight = if (isH) FontWeight.Bold else FontWeight.Normal)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, p.y + r + 16 * px)) }
+                    if (iss) drawCircle(warn, 6 * px, Offset(p.x + r - 4 * px, p.y - r + 4 * px))
                 }
             }
         }
-        // what was tapped, the route, and every problem
         if (d != null) item {
             Card(padding = 12) {
-                d.optJSONObject("route")?.a("steps")?.objs()?.takeIf { it.isNotEmpty() }?.let { steps ->
-                    Text("Route", fontWeight = FontWeight.SemiBold)
-                    steps.forEachIndexed { i, s ->
-                        Text("${i + 1}. ${s.s("text")}", fontSize = 13.sp, color = when (s.s("state")) { "bad" -> bad; "warn" -> warn; else -> text })
-                        if (s.s("fix").isNotEmpty()) Text("Fix: ${s.s("fix")}", fontSize = 12.sp, color = mut)
-                    }
-                }
-                when (sel?.first) {
-                    "link" -> links.getOrNull(sel!!.second)?.let { l ->
+                when {
+                    sel?.first == "link" -> links.getOrNull(sel!!.second.toInt())?.let { l ->
+                        Text("${nm(l.s("from"))} → ${nm(l.s("to"))}", fontWeight = FontWeight.SemiBold)
+                        Text(l.s("text"), fontSize = 13.sp)
                         if (l.s("issue").isNotEmpty()) { Text(l.s("issue"), color = if (l.s("state") == "bad") bad else warn, fontSize = 13.sp); if (l.s("fix").isNotEmpty()) Text("Fix: ${l.s("fix")}", fontSize = 12.sp, color = mut) }
-                        else Text("This link works (${l.s("label").ifEmpty { l.s("kind") }}).", color = good, fontSize = 13.sp)
+                        else if (l.s("state") == "ok") Text("Works.", color = good, fontSize = 13.sp)
                     }
-                    "node" -> nodes.getOrNull(sel!!.second)?.let { n ->
+                    selNode != null -> {
+                        val n = selNode
                         Text(n.s("name"), fontWeight = FontWeight.SemiBold)
-                        Text(listOf(if (n.s("group") == "home") "At home" else if (n.s("group") == "away") "Away" else "", n.s("addr"), if (n.b("online")) "online" else "asleep or offline").filter { it.isNotEmpty() }.joinToString(" · "), color = mut, fontSize = 12.sp)
+                        Text(listOf(n.s("addr"), if (n.s("vpnIp").isNotEmpty()) "VPN ${n.s("vpnIp")}" else "", if (n.s("kind") in listOf("entry", "apps")) "" else if (n.b("online")) "online" else if (n.b("seen")) "on, not answering" else "asleep or offline").filter { it.isNotEmpty() }.joinToString(" · "), color = mut, fontSize = 12.sp)
+                        n.a("roles").strs().forEach { Text("• $it", fontSize = 13.sp) }
+                        n.a("paths").objs().forEach { p ->
+                            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                            SmallTitle(if (p.s("from") == "away") "A command from away" else "A command from home")
+                            Text(p.a("hops").strs().joinToString(" → ") { nm(it) }, color = stc(p.s("state")), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(p.s("text"), fontSize = 13.sp)
+                            if (p.s("fix").isNotEmpty()) Text("Fix: ${p.s("fix")}", color = mut, fontSize = 12.sp)
+                        }
                         n.a("issues").strs().forEach { Text(it, color = warn, fontSize = 13.sp) }
                     }
+                    else -> Text("Tap a device for the path a command takes to it, or a line for what travels over it.", color = mut, fontSize = 13.sp)
                 }
-                val all = nodes.flatMap { n -> n.a("issues").strs().map { n.s("name") to it } } +
-                    links.filter { it.s("issue").isNotEmpty() }.map { l -> "${nodes.find { it.s("id") == l.s("from") }?.s("name")} → ${nodes.find { it.s("id") == l.s("to") }?.s("name")}" to (l.s("issue") + " " + l.s("fix")).trim() }
+            }
+        }
+        if (d != null) item {
+            Card(padding = 12) {
+                Text("How commands reach each device", fontWeight = FontWeight.SemiBold)
+                nodes.filter { it.a("paths").length() > 0 }.forEach { n ->
+                    Column(Modifier.fillMaxWidth().clickable { sel = "node" to n.s("id") }.padding(vertical = 6.dp)) {
+                        Text(n.s("name") + if (n.s("id") == holder) " · relay holder" else "", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        n.a("paths").objs().forEach { p -> Text((if (p.s("from") == "away") "Away: " else "Home: ") + p.a("hops").strs().joinToString(" → ") { nm(it) }, color = stc(p.s("state")), fontSize = 12.sp) }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                val v = d.optJSONObject("vpn") ?: JSONObject()
+                KV("Site address", d.s("entry").ifEmpty { "none" }, if (d.s("entry").isEmpty()) bad else Color.Unspecified)
+                KV("Relay holder", d.s("holderName"))
+                KV("VPN", when {
+                    v.b("off") -> "Turned off for the site"
+                    v.b("running") -> "Running on ${d.s("holderName")}: hands out ${v.s("net")} (${v.i("clients", 0)} registered)"
+                    v.b("known") -> "Not running" + if (v.s("err").isNotEmpty()) ": ${v.s("err")}" else ""
+                    else -> "Unknown"
+                }, if (v.b("running")) good else if (v.b("off")) Color.Unspecified else warn)
+            }
+        }
+        val cf = d?.a("conflicts")?.objs() ?: emptyList()
+        if (cf.isNotEmpty()) item {
+            Card(padding = 12) {
+                Text("Clashing configurations (${cf.size})", fontWeight = FontWeight.SemiBold)
+                cf.forEach { c -> Text(c.s("text"), color = if (c.s("level") == "bad") bad else warn, fontSize = 13.sp); if (c.s("fix").isNotEmpty()) Text("Fix: ${c.s("fix")}", color = mut, fontSize = 12.sp) }
+            }
+        }
+        if (d != null) item {
+            Card(padding = 12) {
+                val seen = mutableSetOf<String>()
+                val all = (nodes.flatMap { n -> n.a("issues").strs().map { n.s("name") to it } } +
+                    links.filter { it.s("issue").isNotEmpty() }.map { l -> "${nm(l.s("from"))} → ${nm(l.s("to"))}" to (l.s("issue") + if (l.s("fix").isNotEmpty()) " Fix: ${l.s("fix")}" else "") })
+                    .filter { seen.add(it.second.substringBefore(" Fix:")) }
                 Text(if (all.isEmpty()) "No problems found." else "Problems (${all.size})", fontWeight = FontWeight.SemiBold, color = if (all.isEmpty()) good else text)
                 all.forEach { (w, x) -> Text("$w: $x", fontSize = 12.sp) }
             }
@@ -149,15 +198,30 @@ fun NetMapScreen() {
     }
 }
 
-/** Where each node sits, in pixels: away on top, then the internet, the router, and home in rows of three. */
-private fun mapPositions(nodes: List<JSONObject>, w: Float, px: Float): Map<String, Offset> {
+/** A line from a to b that stops short of both circles, with an arrow head at b. */
+private fun DrawScope.arrow(a: Offset, b: Offset, c: Color, w: Float, eff: PathEffect?, r: Float) {
+    val dx = b.x - a.x; val dy = b.y - a.y; val len = hypot(dx, dy).coerceAtLeast(1f)
+    val s = Offset(a.x + dx / len * r, a.y + dy / len * r); val e = Offset(b.x - dx / len * r, b.y - dy / len * r)
+    drawLine(c, s, e, strokeWidth = w, pathEffect = eff)
+    val ang = atan2(dy, dx); val hs = 10 * density
+    val path = Path().apply {
+        moveTo(e.x, e.y)
+        lineTo(e.x - hs * cos(ang - 0.45f), e.y - hs * sin(ang - 0.45f))
+        lineTo(e.x - hs * cos(ang + 0.45f), e.y - hs * sin(ang + 0.45f))
+        close()
+    }
+    drawPath(path, c)
+}
+
+/** Where each node sits, in pixels: away on top, the site address, the relay holder, then home in rows of three. */
+private fun mapPositions(nodes: List<JSONObject>, holder: String, w: Float, px: Float): Map<String, Offset> {
     val out = mutableMapOf<String, Offset>()
     fun row(l: List<JSONObject>, y: Float) = l.forEachIndexed { i, n -> out[n.s("id")] = Offset(w * (i + 1) / (l.size + 1), y) }
     row(nodes.filter { it.s("group") == "away" }, 52 * px)
-    out["internet"] = Offset(w / 2, 140 * px)
-    out["gateway"] = Offset(w / 2, 232 * px)
-    val home = nodes.filter { it.s("group") == "home" && it.s("kind") != "gateway" }
-    home.chunked(3).forEachIndexed { r, l -> row(l, (330 + r * 100) * px) }
+    out["entry"] = Offset(w / 2, 150 * px)
+    out[holder] = Offset(w / 2, 262 * px)
+    out["apph"] = Offset(w * 0.15f, 262 * px)
+    nodes.filter { it.s("group") == "home" && it.s("id") != holder && it.s("id") != "apph" }.chunked(3).forEachIndexed { r, l -> row(l, (380 + r * 110) * px) }
     return out
 }
 

@@ -85,6 +85,11 @@ func (a *App) holderWatch() {
 			h = prev
 		}
 		changed := prev != "" && prev != h
+		// each device publishes which device it sees as the relay holder, so a split
+		// (two devices each thinking another holds it) shows up on every device (0.6.5)
+		if me := decode[NodeRec](a.recGet("node", a.node.NodeID)); me != nil && a.lastHolder != "" && me.Holder != a.lastHolder {
+			a.publishSelfLocked()
+		}
 		var why, fromName, toName, toIP string
 		if changed {
 			nameOf := func(id string) string {

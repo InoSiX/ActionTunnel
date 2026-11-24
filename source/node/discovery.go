@@ -222,8 +222,10 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 			continue
 		}
 		switch {
-		case b.Site != "" && !a.inSite() && len(a.sitesSeen) < 16:
-			// not set up yet: remember sites around us so the user can join one
+		case b.Site != "" && b.Site != a.node.SiteID && (len(a.sitesSeen) < 16 || a.sitesSeen[b.Site] != nil):
+			// another site on this network: remember it, so a device that is not set up
+			// can join it, and a device that is can warn about two sites fighting over
+			// the router's ports (0.6.5)
 			s := a.sitesSeen[b.Site]
 			if s == nil {
 				s = &siteSeen{ID: b.Site, Nodes: map[string]string{}}
@@ -234,6 +236,12 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 			}
 			if len(s.Nodes) < 16 {
 				s.Nodes[b.Name] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
+			}
+			if s.Ports == nil {
+				s.Ports = map[string]int{}
+			}
+			if len(s.Ports) < 16 {
+				s.Ports[b.Name] = b.Port
 			}
 			s.Seen = time.Now()
 		case b.Site == "" && len(a.beacons) < 64:

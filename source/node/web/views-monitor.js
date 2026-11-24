@@ -75,7 +75,7 @@ ACT.pawnInfo=async a=>{const n=nodeById(a)||{name:"this PC"};const canInst=can("
 const gpuOf=m=>(m.sensors||[]).filter(s=>/gpu|nvidia|radeon|amd.*graphics/i.test(s.hw));
 const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;return `<div class="center"><svg viewBox="0 0 100 80" style="width:100%;max-height:80%"><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="${p>90?"var(--crit)":p>75?"var(--warn)":"var(--accent)"}" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${p*0.75*1.333} 200"/><text x="50" y="58" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${Math.round(p)}%</text></svg><span class="xs muted">${l}</span></div>`};
 
-const MG={tiles:[],cols:6,m:null,drag:null};
+const MG={tiles:[],cols:6,m:null,drag:null,edit:false};
 const DEFAULT_LAYOUT=[["cpu",0,0],["mem",3,0],["cpuGauge",5,0],["memGauge",5,1],["temps",0,2],["fans",2,2],["net",4,2],["disks",0,5],["sys",3,5],["gpu",6,0]];
 function monLayout(){const L=(S.prefs.mon||{})[S.node]||(S.prefs.mon||{})._default;
  if(L&&L.length)return L.map(t=>Object.assign({},t));
@@ -95,7 +95,9 @@ function packTiles(tiles,cols,anchor){
  return tiles}
 
 VIEWS.monitor=V=>{const n=nodeById(S.node);
- V.innerHTML=head("Monitor",`Live · every ${S.prefs.refresh||2} s`,`<button class="btn icon" data-act="monLayout" title="Edit layout" aria-label="Edit layout">${svg("edit",18)}</button><button class="btn icon" data-act="monAdd" title="Add a tile" aria-label="Add a tile">${svg("plus",18)}</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>`)+pawnBanner()+nodeChips(x=>can("metrics.view",x.id))+`<div id="mgrid" class="mgrid"></div>`;
+ const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
+  :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>`;
+ V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${S.prefs.refresh||2} s`,tools)+pawnBanner()+nodeChips(x=>can("metrics.view",x.id))+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.hist=null;MG.procs=null;
  buildGrid();
@@ -105,7 +107,10 @@ VIEWS.monitor=V=>{const n=nodeById(S.node);
 
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
 function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
- g.innerHTML=MG.tiles.map(t=>`<section class="tile card" data-tile="${t.id}"><header class="th" data-grip="${t.id}"><span class="grip" aria-hidden="true">⠿</span><h3>${esc(TILES[t.type].name)}</h3><button class="btn icon ghost sm" data-act="monTile" data-arg="${t.id}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div></section>`).join("");
+ g.classList.toggle("editing",!!MG.edit);
+ g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}" data-tile="${t.id}"><header class="th" data-grip="${t.id}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(T.name)}</h3>
+  ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${t.id}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${t.id}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
+  <button class="btn icon ghost sm" data-act="monTile" data-arg="${t.id}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit&&T.sizes.length>1?`<span class="rz" data-rz="${t.id}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles()}
 function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
 function placeAll(skip){const g=$("#mgrid");let rows=0;
@@ -116,20 +121,35 @@ function fillTiles(){const m=MG.m;if(!m)return;const g=$("#mgrid");
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
-document.addEventListener("pointerdown",e=>{const h=e.target.closest("[data-grip]");if(!h||e.target.closest("button")||e.button>0)return;
- const t=MG.tiles.find(x=>x.id===h.dataset.grip),el=h.closest(".tile"),g=$("#mgrid"),r=g.getBoundingClientRect(),p=px(t);
+document.addEventListener("pointerdown",e=>{if(!MG.edit||S.view!=="monitor"||e.button>0||e.target.closest("button,a,input,select,textarea"))return;
+ const rz=e.target.closest("[data-rz]");if(rz){startResize(e,rz);return}
+ const el0=e.target.closest(".mgrid .tile");if(!el0)return;const h=el0;
+ const t=MG.tiles.find(x=>x.id===el0.dataset.tile),el=el0,g=$("#mgrid"),r=g.getBoundingClientRect(),p=px(t);if(!t)return;
  e.preventDefault();MG.drag={t,el,dx:e.clientX-r.left-p.left,dy:e.clientY-r.top-p.top,orig:MG.tiles.map(x=>({x:x.x,y:x.y})),ph:document.createElement("div")};
  MG.drag.ph.className="tile-ph";Object.assign(MG.drag.ph.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"});g.appendChild(MG.drag.ph);
  el.classList.add("dragging");h.setPointerCapture(e.pointerId)});
-document.addEventListener("pointermove",e=>{const d=MG.drag;if(!d)return;const g=$("#mgrid"),r=g.getBoundingClientRect();
+document.addEventListener("pointermove",e=>{if(MG.rs){moveResize(e);return}const d=MG.drag;if(!d)return;const g=$("#mgrid"),r=g.getBoundingClientRect();
  const left=e.clientX-r.left-d.dx,top=e.clientY-r.top-d.dy;d.el.style.transform=`translate(${left}px,${top}px)`;
  const x=Math.max(0,Math.min(MG.cols-d.t.w,Math.round(left/(CELL+GAP)))),y=Math.max(0,Math.round(top/(CELL+GAP)));
  if(x===d.t.x&&y===d.t.y&&d.moved)return;d.moved=true;
  MG.tiles.forEach((x0,i)=>{x0.x=d.orig[i].x;x0.y=d.orig[i].y}); // others respond from where they started
  d.t.x=x;d.t.y=y;packTiles(MG.tiles,MG.cols,d.t);placeAll(d.t);const p=px(d.t);d.ph.style.transform=`translate(${p.left}px,${p.top}px)`;
  if(e.clientY>innerHeight-40)scrollBy(0,12);else if(e.clientY<60)scrollBy(0,-12)});
-const endDrag=()=>{const d=MG.drag;if(!d)return;MG.drag=null;d.ph.remove();d.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();if(d.moved)saveLayout()};
+const endDrag=()=>{if(MG.rs){const r=MG.rs;MG.rs=null;r.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();fillTiles();saveLayout();return}const d=MG.drag;if(!d)return;MG.drag=null;d.ph.remove();d.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();if(d.moved)saveLayout()};
 document.addEventListener("pointerup",endDrag);document.addEventListener("pointercancel",endDrag);
+
+// ---- resizing: drag the corner; the tile snaps to the nearest of its sizes ----
+function startResize(e,h){const t=MG.tiles.find(x=>x.id===h.dataset.rz);if(!t)return;e.preventDefault();const el=h.closest(".tile");
+ MG.rs={t,el,x0:e.clientX,y0:e.clientY,w0:t.w,h0:t.h,orig:MG.tiles.map(x=>({x:x.x,y:x.y,w:x.w,h:x.h}))};el.classList.add("dragging");h.setPointerCapture(e.pointerId)}
+function moveResize(e){const r=MG.rs,T=TILES[r.t.type],step=CELL+GAP;
+ const ww=r.w0+(e.clientX-r.x0)/step,hh=r.h0+(e.clientY-r.y0)/step;
+ const best=T.sizes.filter(s=>s[0]<=MG.cols).reduce((b,s)=>{const d=Math.hypot(s[0]-ww,s[1]-hh);return !b||d<b.d?{s,d}:b},null);if(!best)return;
+ if(best.s[0]===r.t.w&&best.s[1]===r.t.h)return;
+ MG.tiles.forEach((x,i)=>{x.x=r.orig[i].x;x.y=r.orig[i].y});r.t.w=best.s[0];r.t.h=best.s[1];packTiles(MG.tiles,MG.cols,r.t);placeAll()}
+ACT.monSize=a=>{const t=MG.tiles.find(x=>x.id===a);if(!t)return;const L=TILES[t.type].sizes;const i=L.findIndex(s=>s[0]===t.w&&s[1]===t.h);const n=L[(i+1)%L.length];t.w=n[0];t.h=n[1];packTiles(MG.tiles,MG.cols,t);placeAll();fillTiles();saveLayout()};
+ACT.monEdit=()=>{MG.edit=!MG.edit;if(!MG.edit)saveLayout();route()};
+ACT.monReset=async()=>{if(!await confirmDo("Put this device's Monitor back to the default tiles?","Reset"))return;if(S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}MG.tiles=monLayout();saveLayout();route()};
+addEventListener("hashchange",()=>{if(S.view!=="monitor"&&MG.edit){MG.edit=false;saveLayout()}});
 
 // ---- tile menu, adding tiles, options ----
 ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const items=typeof T.items==="function"?T.items(MG.m||{}):(T.items||[]);
@@ -146,19 +166,21 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  buildGrid();saveLayout()};
 // every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom
 ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node)),have=new Set(MG.tiles.map(t=>t.type));
- await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Drag tiles by their title to arrange them.</p><div class="chkgrid">${list.map(([k,T])=>`<label class="chk"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
+ await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><div class="chkgrid">${list.map(([k,T])=>`<label class="chk"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
   onOk:async(v,d)=>{const want=new Set([...d.querySelectorAll("[data-mt]")].filter(x=>x.checked).map(x=>x.dataset.mt));
    MG.tiles=MG.tiles.filter(t=>want.has(t.type));let bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);
    want.forEach(k=>{if(!MG.tiles.some(t=>t.type===k)){const T=TILES[k];MG.tiles.push({id:"t"+Date.now().toString(36)+k,type:k,x:0,y:bottom,w:T.sizes[0][0],h:T.sizes[0][1],hide:{}});bottom+=T.sizes[0][1]}});
-   buildGrid();saveLayout()}})};
+   saveLayout();route()}})};
 // folded groups (temperatures) are remembered with the account, shared with the Android app
 document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.dataset.fold)return;S.prefs.collapsed=S.prefs.collapsed||{};const c=!d.open;if(!!S.prefs.collapsed[d.dataset.fold]===c)return;S.prefs.collapsed[d.dataset.fold]=c;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)},true);
-ACT.monRemove=a=>{$("#dlg").close();MG.tiles=MG.tiles.filter(x=>x.id!==a);buildGrid();saveLayout()};
+ACT.monRemove=a=>{const d=$("#dlg");if(d.open)d.close();MG.tiles=MG.tiles.filter(x=>x.id!==a);saveLayout();buildGrid()};
 ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node));
  const r=await dialog({title:"Add a tile",wide:true,body:`<div class="addgrid">${list.map(([k,T])=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}"><span><b>${esc(T.name)}</b><br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>`,ok:"Add"});
  const k=r&&r.type;if(!k)return;const T=TILES[k];
- const bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);MG.tiles.push({id:"t"+Date.now().toString(36),type:k,x:0,y:bottom,w:T.sizes[0][0],h:T.sizes[0][1],hide:{}});
- route();saveLayout()};
+ const bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);const nt={id:"t"+Date.now().toString(36),type:k,x:0,y:bottom,w:Math.min(T.sizes[0][0],MG.cols),h:T.sizes[0][1],hide:{}};
+ // a widget goes into the first gap wide enough, beside the others, rather than on a new row
+ for(let y=0;y<=bottom;y++){let done=false;for(let x=0;x+nt.w<=MG.cols;x++){if(!MG.tiles.some(o=>x<o.x+o.w&&o.x<x+nt.w&&y<o.y+o.h&&o.y<y+nt.h)){nt.x=x;nt.y=y;done=true;break}}if(done)break}
+ MG.tiles.push(nt);saveLayout();route();toast(T.name+" added")};
 ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key:"refresh",label:"Refresh every (seconds)",type:"number",value:S.prefs.refresh||2,min:1,max:60},{key:"units_temp",label:"Temperature unit",type:"select",value:S.prefs.units_temp||"C",options:[["C","°C"],["F","°F"]]},
   {key:"units",label:"Network speed",type:"select",value:S.prefs.units||"bits",options:[["bits","bits per second"],["bytes","bytes per second"]]},{key:"reset",label:"Reset this device's layout to the default",type:"check"}],ok:"Save"});
  if(!r)return;S.prefs.refresh=Math.max(1,+r.refresh||2);S.prefs.units_temp=r.units_temp;S.prefs.units=r.units;if(r.reset&&S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}await savePrefs();route()};

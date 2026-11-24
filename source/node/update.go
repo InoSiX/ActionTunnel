@@ -212,6 +212,12 @@ func (m *manifest) updateFiles() []string {
 func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	m, src, err := a.fetchManifest()
 	out := map[string]any{"current": version, "platform": platformKey(), "source": src.base}
+	if st := a.loadUpdState(); st != nil {
+		out["last"] = st
+	}
+	if pv := dsmPackageVersion(); pv != "" {
+		out["dsmPackage"] = pv
+	}
 	if v, t := updatingNow(); v != "" {
 		out["installing"], out["installingSince"] = v, t
 	}
@@ -306,7 +312,7 @@ func (a *App) hUpdateApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installing " + m.Version + ". " + a.node.Name + " is back in about a minute; you stay signed in."})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installed " + m.Version + ". The service restarts in a few seconds."})
+	writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installed " + m.Version + ". The service restarts in a few seconds." + dsmNote()})
 	go func() {
 		time.Sleep(2 * time.Second)
 		a.restartKeep()
@@ -350,6 +356,7 @@ func (a *App) applyUpdate() (m *manifest, err error) {
 			updating.ver = ""
 		} else if m != nil {
 			updating.ver = m.Version // stays set until the service restarts
+			a.markUpdating(m.Version)
 		}
 		updating.Unlock()
 		a.mu.Lock()
@@ -460,6 +467,7 @@ func (a *App) updateLoop() {
 						a.restartKeep()
 					} else {
 						logf("automatic update failed: %v", err)
+						a.raise("update_failed", "", "Automatic update failed on "+a.node.Name, "Installing "+m.Version+" failed: "+err.Error(), "critical")
 					}
 				} else if told != m.Version {
 					told = m.Version

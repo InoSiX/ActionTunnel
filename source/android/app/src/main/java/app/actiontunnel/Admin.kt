@@ -61,8 +61,11 @@ fun ConnectorsScreen() {
     var action by remember { mutableStateOf<Pair<JSONObject, String?>?>(null) }
     var delConn by remember { mutableStateOf<JSONObject?>(null) }
     var reload by remember { mutableStateOf(0) }
-    Every(30000, reload) { list = AppState.api("GET", "/api/connectors").a("connectors").objs(); if (cur.isEmpty() || list.none { it.s("id") == cur }) cur = list.firstOrNull()?.s("id") ?: "" }
-    delConn?.let { d -> ConfirmDialog("Remove ${d.s("name")}?", "The connector and its rules are removed from the site. Nothing changes on the service itself.", "Remove", danger = true, onDismiss = { delConn = null }) {
+    Every(30000, reload) { list = AppState.api("GET", "/api/connectors").a("connectors").objs()
+        // opened from a shortcut: show that addon (0.6.5)
+        if (Shortcuts.focus.isNotEmpty() && list.any { it.s("id") == Shortcuts.focus }) { cur = Shortcuts.focus; Shortcuts.focus = "" }
+        if (cur.isEmpty() || list.none { it.s("id") == cur }) cur = list.firstOrNull()?.s("id") ?: "" }
+    delConn?.let { d -> ConfirmDialog("Remove ${d.s("name")}?", "The addon and its rules are removed from the site. Nothing changes on the service itself.", "Remove", danger = true, onDismiss = { delConn = null }) {
         AppState.api("DELETE", "/api/connectors?id=" + enc(d.s("id"))); AppState.toast("${d.s("name")} removed"); delConn = null; cur = ""; reload++
     } }
     val c = list.find { it.s("id") == cur }
@@ -77,7 +80,7 @@ fun ConnectorsScreen() {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (list.size > 1) item { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
-        if (c == null) { item { Empty("No connectors yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
+        if (c == null) { item { Empty("No addons yet. Add one (such as qBittorrent) from the Windows app or the web interface.") }; return@LazyColumn }
         // the device that runs it is asleep (0.6.3): say so, and offer to wake it
         val host = AppState.nodeObj(c.s("host"))
         if (host != null && !host.b("online")) item {
@@ -98,7 +101,7 @@ fun ConnectorsScreen() {
                 }
                 // a connector that cannot connect (wrong address or password) can always be removed (0.6.2)
                 if (AppState.can("connectors.config")) Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (view.s("status") != "connected") Text("Fix its address or password in the web interface (Connectors), or remove it.", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    if (view.s("status") != "connected") Text("Fix its address or password in the web interface (Addons), or remove it.", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
                     else Spacer(Modifier.weight(1f))
                     TextButton({ delConn = c }) { Icon(Icons.Outlined.Delete, null, Modifier.size(16.dp), tint = crit()); Gap(); Text("Remove", color = crit()) }
                 }

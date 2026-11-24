@@ -174,9 +174,17 @@ func runCGI(dataDir string) {
 	req.Header.Set("X-AT-Forwarded", "dsm")
 	req.Header.Set("X-AT-DSM-Remote", os.Getenv("REMOTE_ADDR"))
 	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // loopback to our own agent
+	if p == "/__diag" {                                                           // the logs, for a DSM administrator, even while the agent is down (0.6.5)
+		cgiDiag(out, dataDir, q.Get("SynoToken"))
+		return
+	}
 	resp, err := (&http.Client{Transport: tr, Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
-		bad(502, "The Action Tunnel agent on this NAS is not answering. Start the package in Package Center.")
+		if strings.HasPrefix(p, "/api/") {
+			bad(502, "The Action Tunnel agent on this NAS is not answering. Start the package in Package Center.")
+			return
+		}
+		cgiDown(out, dataDir, err, q.Get("SynoToken"))
 		return
 	}
 	defer resp.Body.Close()
@@ -268,4 +276,82 @@ func dsmNotify(text string) {
 			return
 		}
 	}
+}
+
+// ---------- the DSM window while the agent is down (0.6.5) ----------
+
+func cgiAdmin(token string) bool {
+	if token == "" {
+		token = os.Getenv("HTTP_X_SYNO_TOKEN")
+	}
+	return dsmCheckAdmin(os.Getenv("HTTP_COOKIE"), token, os.Getenv("REMOTE_ADDR"))
+}
+
+// cgiDiagText: what Package Center's View log shows, built the same way.
+func cgiDiagText(dataDir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Action Tunnel diagnostics, %s\nProgram: %s\nPackage lists: %s\n", time.Now().Format("2006-01-02 15:04:05"), version, orDefault(dsmPackageVersion(), "?"))
+	running := "NO"
+	if pb, err := os.ReadFile(filepath.Join(dataDir, "actiontunnel.pid")); err == nil {
+		if pid, _ := strconv.Atoi(strings.TrimSpace(string(pb))); pid > 0 {
+			if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); err == nil {
+				running = "yes (pid " + strconv.Itoa(pid) + ")"
+			}
+		}
+	}
+	fmt.Fprintf(&b, "Running: %s\n", running)
+	tail := func(name string, n int) {
+		data, err := os.ReadFile(filepath.Join(dataDir, name))
+		if err != nil || len(bytes.TrimSpace(data)) == 0 {
+			return
+		}
+		l := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		if len(l) > n {
+			l = l[len(l)-n:]
+		}
+		fmt.Fprintf(&b, "\n===== %s (last %d lines) =====\n%s\n", name, len(l), strings.Join(l, "\n"))
+	}
+	tail("crash-last.log", 120)
+	tail("crash.log", 120)
+	tail("console.log", 200)
+	tail("actiontunnel.log", 600)
+	return string(redactLog([]byte(b.String())))
+}
+
+func cgiDiag(out *bufio.Writer, dataDir, token string) {
+	if !cgiAdmin(token) {
+		fmt.Fprintf(out, "Status: 403\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nOnly a DSM administrator can download the logs. Or use Package Center › Action Tunnel › View log.\n")
+		return
+	}
+	fmt.Fprintf(out, "Status: 200\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=\"ActionTunnel-DSM-diagnostics-%s.txt\"\r\nCache-Control: no-store\r\n\r\n", time.Now().Format("2006-01-02-1504"))
+	out.WriteString(cgiDiagText(dataDir))
+}
+
+func cgiDown(out *bufio.Writer, dataDir string, why error, token string) {
+	admin := cgiAdmin(token)
+	esc := func(s string) string {
+		return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+	}
+	body := `<p>The agent on this NAS is not answering, so Action Tunnel cannot open here. This usually means it stopped, or is still starting after an update.</p>
+<ol><li>Open <b>Package Center</b> › <b>Action Tunnel</b>. If it says Stopped, press <b>Run</b>.</li>
+<li>If it stops again, choose <b>View log</b> (in the package's menu): it shows why. Send that text to whoever helps you.</li></ol>`
+	if admin {
+		tok := url.QueryEscape(token)
+		body += `<p><a class="b" href="` + dsmBase + `?p=/__diag&amp;SynoToken=` + tok + `">Download the logs</a></p><h3>Last lines of the log</h3><pre>` + esc(lastLines(cgiDiagText(dataDir), 80)) + `</pre>`
+	} else {
+		body += `<p class="m">Signed in to DSM as an administrator, this page also shows the latest log lines and a download button.</p>`
+	}
+	fmt.Fprintf(out, "Status: 503\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n")
+	fmt.Fprintf(out, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Action Tunnel is not running</title>
+<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:32px auto;padding:0 16px;color:#222;background:#fafafa}h1{font-size:20px}pre{background:#111;color:#ddd;padding:12px;border-radius:8px;overflow:auto;font-size:12px;max-height:50vh}
+.b{display:inline-block;background:#0b748e;color:#fff;padding:8px 14px;border-radius:8px;text-decoration:none}.m{color:#666;font-size:14px}@media(prefers-color-scheme:dark){body{background:#151515;color:#ddd}.m{color:#999}}</style></head>
+<body><h1>Action Tunnel is not running</h1>%s<p class="m">Details: %s</p></body></html>`, body, esc(why.Error()))
+}
+
+func lastLines(s string, n int) string {
+	l := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(l) > n {
+		l = l[len(l)-n:]
+	}
+	return strings.Join(l, "\n")
 }

@@ -61,7 +61,7 @@ fun MoreScreen() {
     when (AppState.sub) {
         "tasks" -> Sub("Task Manager") { TasksScreen() }
         "tools" -> Sub("Tools") { ToolsScreen() }
-        "connectors" -> Sub("Connectors") { ConnectorsScreen() }
+        "connectors" -> Sub("Addons") { ConnectorsScreen() }
         "admin" -> Sub("Admin") { AdminScreen() }
         "settings" -> Sub("Settings") { SettingsScreen() }
         "map" -> Sub("Network map") { NetMapScreen() }
@@ -80,7 +80,7 @@ fun MoreScreen() {
                 Triple("devices", "Devices", Icons.Outlined.Tune) to AppState.canAny("devices.config"),
                 Triple("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList) to (AppState.canAny("procs.view") || AppState.canAny("services.view")),
                 Triple("tools", "Tools", Icons.Outlined.Build) to (AppState.canAny("net.diag") || AppState.canAny("scripts.run") || AppState.canAny("logs.event")),
-                Triple("connectors", "Connectors", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),
+                Triple("connectors", "Addons", Icons.Outlined.Cable) to AppState.canAny("connectors.view"),
                 Triple("admin", "Admin", Icons.Outlined.AdminPanelSettings) to (AppState.canAny("users.manage") || AppState.canAny("users.approve") || AppState.canAny("devices.pair") || AppState.canAny("sched.view") || AppState.canAny("logs.audit")),
                 Triple("notes", "Alerts", Icons.Outlined.Notifications) to true,
                 Triple("settings", "Settings", Icons.Outlined.Settings) to true,

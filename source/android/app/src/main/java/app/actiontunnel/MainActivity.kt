@@ -354,12 +354,15 @@ fun MainScaffold() {
     Every(20_000) { if (AppState.foreground) AppState.refresh() }
     Every(8_000) { if (AppState.foreground) Activity.poll() }
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
+    // this phone's own numbers, for Monitor here and the phone's tile on every other device (0.6.5)
+    Every(60_000) { if (AppState.foreground) PhoneStats.report() }
     // the VPN follows the relay holder, and comes back on after the app was restarted
     Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (VpnPrefs.wanted && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect() }
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
+    CriticalPopup()
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -430,6 +433,8 @@ fun MainScaffold() {
                     "cloud" -> CloudScreen()
                     else -> MoreScreen()
                 }
+                // shortcuts to addons, behind a tab on the right edge (0.6.5)
+                ShortcutEdge(Modifier.align(Alignment.CenterEnd))
                 }
             }
         }
