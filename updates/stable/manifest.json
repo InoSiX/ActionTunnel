@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858497470,
+  "expires": 1858576825,
   "files": {
     "linux-amd64": {
-      "sha256": "fc7eefbc25b6ed093d9f566601bb2d4a07a49d2be1f4121a4e253fa073be6627",
-      "size": "14536888",
+      "sha256": "e715d06e02d1b5085540f6133965017e38b0a78de5e391073608d2f5591daa26",
+      "size": "14696632",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "5b28328375f0d305796428dc8dca5be88e4b5431175e9a839367de8694e6f3fb",
-      "size": "13828280",
+      "sha256": "24bc59fb0c13ed87ae17b4b80f57e3e2b8ef3c40dd5e08bb9b10eafff7ee090c",
+      "size": "13959352",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "f4b9cf486b4320e5b093a98e578521ef752ecc289b6bf91229ac824e979f7e1e",
-      "size": "15624494",
-      "url": "android/ActionTunnel-0.6.4.apk"
+      "sha256": "24ab4fc39731f978ebe17e1c5dd6b9b2cb0cd7c6ca697af533755cfd413a518b",
+      "size": "15640878",
+      "url": "android/ActionTunnel-0.6.5.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "a498317957a68cbb61f40558d125a758b539f840d9b3f5d2368bbb30e0896276",
-      "size": "4711222",
-      "url": "linux-x64/actiontunnel_0.6.4_amd64.deb"
+      "sha256": "2d824cbb398cb103b9375ad193394c56dac3dc7ec4e9ecd3e12ef18ee8aa80dd",
+      "size": "4753798",
+      "url": "linux-x64/actiontunnel_0.6.5_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "fc548679bf1754c1f50176d93f834c5c524ff1166c40532c250afb233ae545e4",
-      "size": "4259182",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.4_arm64.deb"
+      "sha256": "2c89f88d73d9a68b37edd32184c2146465bd45337e8354f26e8919024782c8f4",
+      "size": "4306986",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.5_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "ef4acdf4ac7e9fdc0541c9dc611035a40aee509e3958ab940b5015aba12c19d4",
-      "size": "5754880",
-      "url": "synology/ActionTunnel-0.6.4-x86_64.spk"
+      "sha256": "765d03dc4861fff592634a0a2786ead306fcf8aa19df3f37259eccf7aae49f2c",
+      "size": "5806080",
+      "url": "synology/ActionTunnel-0.6.5-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b8e0eb7633224fe87c329f53226824ca37969e82610f44a0ae19e06a9e3989ee",
-      "size": "6090354",
-      "url": "windows/ActionTunnel-0.6.4-Setup.exe"
+      "sha256": "3a9508f7aeedbcae36c6aba639c1fc24c632ebe32369db54de603f8c47633943",
+      "size": "6130105",
+      "url": "windows/ActionTunnel-0.6.5-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b8e0eb7633224fe87c329f53226824ca37969e82610f44a0ae19e06a9e3989ee",
-      "size": "6090354",
-      "url": "windows/ActionTunnel-0.6.4-Setup.exe"
+      "sha256": "3a9508f7aeedbcae36c6aba639c1fc24c632ebe32369db54de603f8c47633943",
+      "size": "6130105",
+      "url": "windows/ActionTunnel-0.6.5-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "62ec58c3b7f8d1850c18cf9bdde1333ae7f70698994224178d414223c4a52813",
-      "size": "15130624",
+      "sha256": "c5a121daf6f844bb288114c9ea5b83933be4da6698c4c45ee424b7fed2e50383",
+      "size": "15289856",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "ee8f34d32c0005433121bb17730831a9008629a829b8cd5fdd5e58dac928f421",
+      "sha256": "c8d1c95c266ee19bed8419b080c74692bfb48e5038e4ee60ca37e96a69f910ad",
       "size": "73728",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "aa5405b4c1375d579d3dd7a3339fb343f6ddb2220739014c3810777f5e5b4b3a",
+      "sha256": "b43618bec98b24e66a9c1eebbbdba1c4b1fcc78c13974288f263ee261ca108c1",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Site-wide connectivity diagnostics (multi-vantage check) and a redacted, audit-logged support bundle.",
-  "sig": "mp5EzI/3rMbXlYqgaBHst8+qR6NSxQ+5KygHujwWgib84cL1sNEu/vivssKwkVjDE6QTZ/CmD1M8R0CWpz0FCw==",
-  "version": "0.6.4"
+  "notes": "",
+  "sig": "2JnnPq+7vmxK48AYzlwk2Ov33TIyuju1U5nC6t1aFE4FVk2VyRiyJvRa8JHWd/Kiizlbx2rLxm8GE26DeNkECA==",
+  "version": "0.6.5"
 }
