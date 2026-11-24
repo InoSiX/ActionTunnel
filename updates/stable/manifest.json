@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858576825,
+  "expires": 1858627368,
   "files": {
     "linux-amd64": {
-      "sha256": "e715d06e02d1b5085540f6133965017e38b0a78de5e391073608d2f5591daa26",
-      "size": "14696632",
+      "sha256": "ff7aa8a8a96a637ccccd774818236843f37d0ee90b3406fb590849d979af683d",
+      "size": "14942392",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "24bc59fb0c13ed87ae17b4b80f57e3e2b8ef3c40dd5e08bb9b10eafff7ee090c",
-      "size": "13959352",
+      "sha256": "6557d0122a99623bbb209515f5d0d5d2fcce9c79bd547af8545d9a34d06462b8",
+      "size": "14155960",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "24ab4fc39731f978ebe17e1c5dd6b9b2cb0cd7c6ca697af533755cfd413a518b",
-      "size": "15640878",
-      "url": "android/ActionTunnel-0.6.5.apk"
+      "sha256": "be4ee2ff556128804fd93290f2fda14e3bc94687c8af905a0d912c0c06e67c39",
+      "size": "15706414",
+      "url": "android/ActionTunnel-0.6.6.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "2d824cbb398cb103b9375ad193394c56dac3dc7ec4e9ecd3e12ef18ee8aa80dd",
-      "size": "4753798",
-      "url": "linux-x64/actiontunnel_0.6.5_amd64.deb"
+      "sha256": "c0616b54670cb08838076d4ffd58d18e9cb2c89b7f096f9e775d5dc76aa8436f",
+      "size": "4831236",
+      "url": "linux-x64/actiontunnel_0.6.6_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "2c89f88d73d9a68b37edd32184c2146465bd45337e8354f26e8919024782c8f4",
-      "size": "4306986",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.5_arm64.deb"
+      "sha256": "ff225d662caf578cdcc7a470472ca1b7a8b8256ba889921c6b7dd92560cebdc0",
+      "size": "4374000",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.6_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "765d03dc4861fff592634a0a2786ead306fcf8aa19df3f37259eccf7aae49f2c",
-      "size": "5806080",
-      "url": "synology/ActionTunnel-0.6.5-x86_64.spk"
+      "sha256": "0aa8f9a1f2e9a2c7a8b8bd75ff753f792402ed8b756e6a4fbc6dde12ef1ad066",
+      "size": "5898240",
+      "url": "synology/ActionTunnel-0.6.6-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "3a9508f7aeedbcae36c6aba639c1fc24c632ebe32369db54de603f8c47633943",
-      "size": "6130105",
-      "url": "windows/ActionTunnel-0.6.5-Setup.exe"
+      "sha256": "f0039a74579509d363e572273d0303502f23ad4a1bcdbc9840e6734c3c5aea6e",
+      "size": "6199041",
+      "url": "windows/ActionTunnel-0.6.6-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "3a9508f7aeedbcae36c6aba639c1fc24c632ebe32369db54de603f8c47633943",
-      "size": "6130105",
-      "url": "windows/ActionTunnel-0.6.5-Setup.exe"
+      "sha256": "f0039a74579509d363e572273d0303502f23ad4a1bcdbc9840e6734c3c5aea6e",
+      "size": "6199041",
+      "url": "windows/ActionTunnel-0.6.6-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "c5a121daf6f844bb288114c9ea5b83933be4da6698c4c45ee424b7fed2e50383",
-      "size": "15289856",
+      "sha256": "406ddec7328d2def6ddb043a9785e7265508e74967aa57bd695d197a2cb4dc8a",
+      "size": "15532544",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "c8d1c95c266ee19bed8419b080c74692bfb48e5038e4ee60ca37e96a69f910ad",
+      "sha256": "47f6835709cc5cdb0b0ca21677f7135dd7b70ead00262d2f485df509f802359e",
       "size": "73728",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "b43618bec98b24e66a9c1eebbbdba1c4b1fcc78c13974288f263ee261ca108c1",
+      "sha256": "8b52c104fb9e624d12b584f8ddc287f33d9469e1e2b2afbfe89cded92baa8098",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
   "notes": "",
-  "sig": "2JnnPq+7vmxK48AYzlwk2Ov33TIyuju1U5nC6t1aFE4FVk2VyRiyJvRa8JHWd/Kiizlbx2rLxm8GE26DeNkECA==",
-  "version": "0.6.5"
+  "sig": "GQqEHImpx/dexRBgU1pIgr9on+lo1nCUCu8+agCzaXsI1aQECwcohy/DXvjs5lMBiLYinM+KHVF8sufFx95xAw==",
+  "version": "0.6.6"
 }
