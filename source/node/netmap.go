@@ -22,6 +22,7 @@ type mapNode struct {
 	Group  string   `json:"group"` // home, away, internet
 	OS     string   `json:"os,omitempty"`
 	Online bool     `json:"online"`
+	Seen   bool     `json:"seen,omitempty"` // heard from lately but does not answer: on, not asleep
 	Relay  bool     `json:"relay,omitempty"`
 	Addr   string   `json:"addr,omitempty"`
 	Issues []string `json:"issues,omitempty"`
@@ -78,19 +79,23 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		recs[rr.ID] = n
 		home := a.atHomeLocked(n)
 		on := a.isOnline(rr.ID)
+		// isOnline is already false for a device that is heard from but does not answer,
+		// so tell the two apart here: one is asleep, the other is on behind a wall.
+		deaf := !on && a.notAnswering(rr.ID) && a.heardLately(rr.ID)
 		kind := n.Kind
 		if n.Laptop {
 			kind = "laptop"
 		}
-		m := mapNode{ID: rr.ID, Name: n.Name, Kind: kind, Group: map[bool]string{true: "home", false: "away"}[home], OS: n.OS, Online: on, Relay: rr.ID == holder, Addr: firstLANIP(n)}
+		m := mapNode{ID: rr.ID, Name: n.Name, Kind: kind, Group: map[bool]string{true: "home", false: "away"}[home], OS: n.OS, Online: on, Seen: deaf, Relay: rr.ID == holder, Addr: a.mapAddrLocked(n, recs[holder])}
 		if n.DoubleNAT {
 			m.Issues = append(m.Issues, "Behind two routers (double NAT): UPnP opens only the inner one. Forward the ports on the outer router too, or put the inner router in access-point mode.")
 			gwIssues = append(gwIssues, n.Name+" reports two routers in front of the internet (double NAT).")
 		}
-		if !on {
+		switch {
+		case deaf:
+			m.Issues = append(m.Issues, "On and sending signs of life, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (firewall, Windows calls the network Public, or a VPN on it blocks the home network).")
+		case !on:
 			m.Issues = append(m.Issues, "Asleep or off. Apps wake it through "+nameOrID(recs, holder, a)+" when needed.")
-		} else if a.notAnswering(rr.ID) {
-			m.Issues = append(m.Issues, "Sends signs of life but does not accept connections on port "+strconv.Itoa(n.Port)+" (firewall, or Windows calls the network Public).")
 		}
 		nodes = append(nodes, m)
 		// its link: home devices to the router on the home network, away devices to the internet
@@ -99,12 +104,12 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			l = mapLink{From: rr.ID, To: "internet", Kind: "wan", State: "ok", Label: "its own connection"}
 		}
 		switch {
+		case deaf:
+			l.State, l.Issue = "bad", n.Name+" is on but does not accept connections."
+			l.Fix = "Open Check connection for it (Admin › Devices); on Windows set the network to Private, and let a VPN on it reach the local network."
 		case !on:
 			l.State, l.Issue = "off", n.Name+" is asleep or off."
 			l.Fix = "Wake it (Home › its tile › Wake)."
-		case a.notAnswering(rr.ID):
-			l.State, l.Issue = "bad", n.Name+" does not accept connections."
-			l.Fix = "Open Check connection for it (Admin › Devices); on Windows set the network to Private."
 		}
 		links = append(links, l)
 		// how it is reached from outside
@@ -180,7 +185,10 @@ func (a *App) routeLocked(from, to string, nodes []mapNode, recs map[string]*Nod
 	}
 	hn := nameOrID(recs, holder, a)
 	tn := recs[t.ID]
-	if !t.Online && t.Kind != "phone" {
+	if t.Seen {
+		steps = append(steps, mapStep{Text: t.Name + " is on but does not accept connections: the request will fail until that is fixed.", State: "bad",
+			Fix: "Open Check connection for it (Admin › Devices)."})
+	} else if !t.Online && t.Kind != "phone" {
 		steps = append(steps, mapStep{Text: t.Name + " is asleep: " + hn + " wakes it first (Wake-on-LAN on the home network), then the request goes ahead.", State: "warn"})
 	}
 	switch {
@@ -219,7 +227,53 @@ func (a *App) routeLocked(from, to string, nodes []mapNode, recs map[string]*Nod
 	return map[string]any{"path": path, "steps": steps}
 }
 
+// heardLately: a sign of life within the online window, whether or not it answered. Caller holds a.mu.
+func (a *App) heardLately(id string) bool {
+	t, ok := a.online[id]
+	return ok && time.Since(t) < 65*time.Second
+}
+
+// mapAddrLocked: the address to show for a device — the one on the relay holder's home
+// network when it has one, not whichever private address its first adapter has (a VPN
+// or virtual adapter can come first on Windows).
+func (a *App) mapAddrLocked(n, h *NodeRec) string {
+	if h != nil && h != n {
+		for _, x := range n.Nets {
+			for _, y := range h.Nets {
+				if sameSubnet(x, y) {
+					return x.IP
+				}
+			}
+		}
+	}
+	return firstLANIP(n)
+}
+
+func lanIPs(n *NodeRec) []string {
+	out := []string{}
+	for _, x := range n.Nets {
+		if ip := net.ParseIP(x.IP); ip != nil && ip.IsPrivate() {
+			out = append(out, x.IP)
+		}
+	}
+	return out
+}
+
+func orNone(l []string) string {
+	if len(l) == 0 {
+		return "no home-network address"
+	}
+	s := l[0]
+	for _, x := range l[1:] {
+		s += ", " + x
+	}
+	return s
+}
+
 func stateOf(n *mapNode) string {
+	if n.Seen {
+		return "bad"
+	}
 	if !n.Online {
 		return "warn"
 	}
