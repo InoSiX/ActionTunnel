@@ -192,7 +192,8 @@ fun AdminScreen() {
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                 Text(d.s("name"), fontWeight = FontWeight.SemiBold)
                                 Text(listOfNotNull("Android phone", d.s("appVersion").takeIf { it.isNotEmpty() }?.let { "app $it" }, m?.s("model")?.takeIf { it.isNotEmpty() },
-                                    bat?.takeIf { it.i("percent", -1) >= 0 }?.let { "battery ${it.i("percent")}%" + if (it.b("charging")) " ⚡" else "" }).joinToString(" · "), color = muted(), fontSize = 12.sp)
+                                    bat?.takeIf { it.i("percent", -1) >= 0 }?.let { "battery ${it.i("percent")}%" + if (it.b("charging")) " ⚡" else "" },
+                                    m?.optJSONObject("storage")?.takeIf { it.d("total") > 0 }?.let { "storage ${Math.round(100 * (it.d("total") - it.d("free")) / it.d("total"))}% used" }).joinToString(" · "), color = muted(), fontSize = 12.sp)
                                 Text("Paired by ${d.s("owner")} ${ago(d.l("created"))}" + (if (d.l("lastSeen") > 0) " · seen ${ago(d.l("lastSeen"))}" else "") + if (d.s("id") == AppState.me.s("device")) " · this phone" else "", color = muted(), fontSize = 11.sp)
                             }
                             Dot(d.b("online"))
@@ -318,7 +319,7 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.7"
+const val BuildConfigVersion = "0.6.8"
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {

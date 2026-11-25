@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.3
+# Action Tunnel 0.6.8
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.3-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.6.3.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.3-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.3_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.3_amd64.deb` |
+| `windows/ActionTunnel-0.6.8-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.6.8.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.6.8-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.8_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.8_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,73 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.8
+
+**Remote screen over WebRTC**
+- **Remote connections › Screen** (or Remote desktop › *Screen in this window*) shows a Windows PC's
+  screen inside Action Tunnel, with mouse and keyboard, in the Windows app or any modern browser.
+  Nothing to install: no VNC or RDP server, no viewer.
+- The PC's service holds the WebRTC connection (encrypted, DTLS); its tray app captures the screen and
+  sends only frames that changed. Choose the screen (or all screens), Low / Medium / High quality, full
+  screen, and send keys such as Windows key, Alt+Tab or Ctrl+Shift+Esc.
+- At home and over the Action Tunnel VPN the connection is direct. Elsewhere STUN finds a path, and the
+  relay holder relays it when nothing else works (TURN on UDP port + 4, 47114 by default, opened by
+  UPnP). The window's title shows *direct* or *through the relay holder*.
+- The person at the PC gets a notice, and the tray menu shows **Stop screen sharing** while anyone
+  watches. The secure desktop (UAC prompts, the sign-in screen) cannot be shown.
+
+**Windows app**
+- **Resizing works again** from every edge and corner, at any display scaling.
+- **Moving the window by its title bar works again.** The title bar is now a real Windows caption
+  (WebView2 drag regions): drag, snap, and double-click to maximise.
+- The window remembers its size and place. The **(a)** next to the site name is now an ⓘ icon.
+- Tray menu: **Restart Action Tunnel** (Windows asks for administrator rights; the window reconnects).
+
+**Pop-out windows**
+- Monitor › pop-out button (also in a device's ⓘ dialog and in the Home tile dialogs) opens that device's
+  Monitor in a window of its own. Move it, resize it, edit its tiles.
+- The gear in its title bar sets **that window's own theme** and, in the Windows app, its
+  **transparency** and **keep on top**. Pop-outs reopen where they were when the app starts.
+
+**DSM window**
+- A Synology's DSM opens **in an Action Tunnel window** instead of a browser tab (window icon on its
+  Home card, the DSM tile, its ⓘ dialog). DSM 7.2 refuses to be shown inside another page by default
+  (*Control Panel › Security › Do not allow DSM to be embedded with iFrame*). So the Windows app gives
+  DSM a window of its own, which is not a frame. A browser shows DSM in a frame through the device's
+  web-interface relay, which drops DSM's frame headers for that one signed-in browser. If DSM stays
+  blank in a browser, accept the device's certificate once or turn that DSM option off.
+- Inside DSM, Action Tunnel's window has **Full web interface**, which opens Action Tunnel in its own tab.
+- In the Windows app, a DSM certificate that Windows does not trust is shown with its fingerprint:
+  accept it once, or always for that address.
+
+**Certificates**
+- **Accept an invalid certificate** (self-signed or expired) can now also be chosen for the ntfy server,
+  the webhook and the SMTP server (Settings › Notifications). Addons and FTPS/WebDAV storage already
+  had it.
+
+**Home and pages**
+- **Each device has its own pencil** to choose its tiles; there is no page-wide layout dialog any more.
+  The same goes for *Other devices*.
+- Home tiles are all the same height.
+- **Only the page scrolls**, not the whole window: the title bar, menu and shortcut bar stay put.
+- **Busy feedback**: while an action runs, its button turns into a spinner in the theme's colour (also
+  the OK button of dialogs).
+- **Event log**: each event has a **Copy** button (web and Android), which copies the whole message.
+
+**qBittorrent**
+- The free-space circle shows the **disk's size** even when qBittorrent runs in Docker or on another
+  device: the disk is found by its free space among the disks the site's devices report.
+- qBittorrent's **blue "qb" icon** on its shortcut, its addon page, its window and its dock (web and
+  Android).
+
+**Phones**
+- **Storage in use (%)** on each phone's Home tile (web and Android), in the device list and in the
+  phone's details.
+
+**Updates**
+- **"Last update failed" no longer stays** once a later update, or a package installed by hand, brought
+  the version in. Its critical event is removed too. Automatic updates that fail are now listed there.
 
 ## New in 0.6.3
 

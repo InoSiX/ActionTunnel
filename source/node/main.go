@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.7"
+	version       = "0.6.8"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -474,6 +474,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.holderWatch()
 	go a.updateLoop()
 	go a.checkUpdateResult()
+	siteDiskMatch = a.matchDisk
+	go a.turnLoop()
 	go a.reportCrash(crashed)
 	go a.backupLoop()
 	go a.resumeWatch()
@@ -584,11 +586,13 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/speed", a.peer(a.hPeerSpeed))
 	m.HandleFunc("POST /api/peer/speed", a.peer(a.hPeerSpeedUp))
 	m.HandleFunc("GET /api/peer/notes", a.peer(a.hPeerNotes))
+	m.HandleFunc("GET /api/peer/disks", a.peer(a.hPeerDisks))
 	m.HandleFunc("GET /api/peer/audit", a.peer(a.hPeerAudit))
 	m.HandleFunc("GET /api/peer/jobs", a.peer(a.hPeerJobs))
 	// local session helper (tray app)
 	m.HandleFunc("GET /api/local/helper", a.hHelperPoll)
 	m.HandleFunc("POST /api/local/helper", a.hHelperResult)
+	m.HandleFunc("GET /api/local/rtc", a.hRTCHelper)
 
 	site := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, false, h) }
 	node := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, true, h) }
@@ -724,6 +728,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/tunnel", node("remote.desktop", a.hTunnel))
 	m.HandleFunc("POST /api/rdp/open", site("", a.hRDPOpen))
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
+	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
+	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
+	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))

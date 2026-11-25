@@ -206,16 +206,21 @@ type StorageRec struct {
 }
 
 type SiteSettings struct {
-	RelayOrder   []string            `json:"relayOrder"`
-	WakeOrder    []string            `json:"wakeOrder"`
-	PushKey      string              `json:"pushKey"`
-	PushMode     string              `json:"pushMode"` // off, node, external
-	PushNode     string              `json:"pushNode"`
-	PushURL      string              `json:"pushUrl"`
-	SMTP         map[string]string   `json:"smtp"`
-	Webhook      string              `json:"webhook"`
-	Ntfy         string              `json:"ntfy"`
-	NtfyContent  bool                `json:"ntfyContent"`
+	RelayOrder  []string          `json:"relayOrder"`
+	WakeOrder   []string          `json:"wakeOrder"`
+	PushKey     string            `json:"pushKey"`
+	PushMode    string            `json:"pushMode"` // off, node, external
+	PushNode    string            `json:"pushNode"`
+	PushURL     string            `json:"pushUrl"`
+	SMTP        map[string]string `json:"smtp"`
+	Webhook     string            `json:"webhook"`
+	Ntfy        string            `json:"ntfy"`
+	NtfyContent bool              `json:"ntfyContent"`
+	// AlertsTLSAny: the webhook and ntfy server may have an invalid certificate (self-signed,
+	// expired), 0.6.8. The SMTP server has its own choice: SMTP["insecure"] == "1".
+	AlertsTLSAny bool `json:"alertsTlsAny"`
+	// RTCICE: extra STUN or TURN server addresses for remote screens (0.6.8)
+	RTCICE       []string            `json:"rtcIce,omitempty"`
 	RouterWake   string              `json:"routerWake"` // host:port
 	Roles        map[string][]string `json:"roles"`
 	SessionHours int                 `json:"sessionHours"`

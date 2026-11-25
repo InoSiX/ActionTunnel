@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858628257,
+  "expires": 1858641730,
   "files": {
     "linux-amd64": {
-      "sha256": "b1fef7fff497bd72deceb9165c090d8e86fde71555ea349ad766909d43736364",
-      "size": "14954680",
+      "sha256": "5f6e70c1624384cba6384ae27ce974a314d6b97ffef7240ce34987688ed4a1a3",
+      "size": "18292920",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "9f1ceba857d107a5e89a672db7bb8ab769d8c1ab2b2942e7e38c5c6e8b70edc7",
-      "size": "14155960",
+      "sha256": "05a8ff76ab0e292f2d178c6e9b2c622c9e8b2a29fc0a274f4e8c848367a136b6",
+      "size": "17301688",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "c04c129eefff3b42e7ce1a4cac120b0a82775543b382e88e3ec6d1433d38efcf",
+      "sha256": "6a36b2901791bb8e36ee258fb0f1e847b94d44bea596d2d6b3b1d46ef1655468",
       "size": "15706414",
-      "url": "android/ActionTunnel-0.6.7.apk"
+      "url": "android/ActionTunnel-0.6.8.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "7567ea4ceb1b0cb3bf1331a3bf8572c74f9401c18b916d53fb47c864e608aa2e",
-      "size": "4834472",
-      "url": "linux-x64/actiontunnel_0.6.7_amd64.deb"
+      "sha256": "dca527d928df51c8aef3f841678659023bacb6316f1db1af2b77623583841399",
+      "size": "5856694",
+      "url": "linux-x64/actiontunnel_0.6.8_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "b68dbe80d57b2654b483c32f3a563d4f48b4d440972ca39ed6d66ace6f359e00",
-      "size": "4377680",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.7_arm64.deb"
+      "sha256": "d22ae73c3ea7a0a642c3ebfef3368d21a0bff6af4677d7dd23849978340d0486",
+      "size": "5297664",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.8_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "5e3af27296ef263a3cde186521c03b394a152bbc88c252871d8cb6d92250f5b6",
-      "size": "5908480",
-      "url": "synology/ActionTunnel-0.6.7-x86_64.spk"
+      "sha256": "428a7b6c3a54b8b3d76f3225d84ac15cda26838b5380b955a79aa96ee4b01df2",
+      "size": "7178240",
+      "url": "synology/ActionTunnel-0.6.8-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "c04d562d08ab7fa76ce10c5a4d40f2b278d05b627b87a9c81428dae242de283c",
-      "size": "6205497",
-      "url": "windows/ActionTunnel-0.6.7-Setup.exe"
+      "sha256": "e3ec804f5fefb14b1eb9a51c5c5e064a7f3a0e4b5b5d13b5314ecf24470f2d15",
+      "size": "7164235",
+      "url": "windows/ActionTunnel-0.6.8-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "c04d562d08ab7fa76ce10c5a4d40f2b278d05b627b87a9c81428dae242de283c",
-      "size": "6205497",
-      "url": "windows/ActionTunnel-0.6.7-Setup.exe"
+      "sha256": "e3ec804f5fefb14b1eb9a51c5c5e064a7f3a0e4b5b5d13b5314ecf24470f2d15",
+      "size": "7164235",
+      "url": "windows/ActionTunnel-0.6.8-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "2b6e59f00e87481af642e321b2748bc388cfcf5dea8857bdde8280f20db31efa",
-      "size": "15546368",
+      "sha256": "fc1e31cbd1552807b9dc7d19d92d6ee716fbe5ea5cb867a2501ad59d2bf70664",
+      "size": "18928128",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "ecbeb0edc8a4aa97a429273435ba04a9a8a937802ef9daa98e0cf3d1610f53d3",
-      "size": "73728",
+      "sha256": "23c1d8ba877674fac0153920a11c7e44dbe07bc104d06c25ef6c59d8133cf36e",
+      "size": "101888",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "be624f3f2bfc684cb8b2c4d03f871718e7dd70d14a29dcea226f22bd7b39497e",
+      "sha256": "67fc822f297b30f1b89e6d150d67959d473764ca95c53cd322181c5d1d24eb4f",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "",
-  "sig": "Mn3TmZLvQPHctBu86mwutqQLK2v1/4rzWFVBykZZlXF86wgetEknApZPgU5C5PbJN8LIE5DjxgmoRe1BEgoYDw==",
-  "version": "0.6.7"
+  "notes": "Remote screen over WebRTC, pop-out Monitor windows, DSM window, Windows app resize and move fixed, per-device Home tiles, qBittorrent disk size and icon, phone storage, update-failed notice cleared",
+  "sig": "NZoNlJzNS2rMQ/rpJE6BVYJEnCN6bpqqTEW9Yk1THjumZ6B2QEn4gDjeYEb9h8VfQ/kU3AU1/9cppYT+Pzu2AA==",
+  "version": "0.6.8"
 }

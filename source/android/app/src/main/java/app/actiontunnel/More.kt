@@ -270,7 +270,18 @@ fun ToolsScreen() {
                         }
                     }
                 }
-                items(events) { e -> Card(padding = 12) { Text("${e.s("level")} · ${e.s("source")}", fontWeight = FontWeight.SemiBold, color = if (e.s("level").contains("rror") || e.s("level").contains("ritical")) crit() else warnC()); Text(whenStr(e.l("time")), color = muted(), fontSize = 12.sp); Text(e.s("message").take(300), fontSize = 13.sp) } }
+                items(events) { e -> Card(padding = 12) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${e.s("level")} · ${e.s("source")}", fontWeight = FontWeight.SemiBold, color = if (e.s("level").contains("rror") || e.s("level").contains("ritical")) crit() else warnC(), modifier = Modifier.weight(1f))
+                        // copy one event, whole (0.6.8)
+                        TextButton({
+                            (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("event",
+                                "${whenStr(e.l("time"))} · ${e.s("level")} · ${e.s("source")}${if (e.s("id").isNotEmpty()) " · event " + e.s("id") else ""}\n${e.s("message")}"))
+                            AppState.toast("Copied")
+                        }) { Text("Copy") }
+                    }
+                    Text(whenStr(e.l("time")), color = muted(), fontSize = 12.sp); Text(e.s("message").take(300), fontSize = 13.sp) } }
             }
         }
         if (out.isNotEmpty()) item { Card(padding = 12) { Text(out, fontFamily = FontFamily.Monospace, fontSize = 12.sp) } }

@@ -163,6 +163,16 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 	p.Director = func(q *http.Request) {
 		base(q)
 		q.Host = u.Host
+		// DSM 7.2 checks where requests come from: they come from itself
+		if q.Header.Get("Origin") != "" {
+			q.Header.Set("Origin", u.Scheme+"://"+u.Host)
+		}
+		if ref := q.Header.Get("Referer"); ref != "" {
+			if ru, e := url.Parse(ref); e == nil {
+				ru.Scheme, ru.Host = u.Scheme, u.Host
+				q.Header.Set("Referer", ru.String())
+			}
+		}
 		// our cookie stays here
 		cs := q.Cookies()
 		q.Header.Del("Cookie")
@@ -175,6 +185,20 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 	p.ModifyResponse = func(resp *http.Response) error {
 		if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, s.target) {
 			resp.Header.Set("Location", strings.TrimPrefix(loc, s.target))
+		}
+		// The DSM window of Action Tunnel (0.6.8) shows DSM in a frame. DSM 7.2 refuses
+		// frames from other sites ("Do not allow DSM to be embedded with iFrame", on by
+		// default): its X-Frame-Options and CSP frame-ancestors apply to that frame only,
+		// and the relay serves just one signed-in browser, so they are taken out here.
+		resp.Header.Del("X-Frame-Options")
+		if csp := resp.Header.Get("Content-Security-Policy"); csp != "" {
+			parts := []string{}
+			for _, d := range strings.Split(csp, ";") {
+				if !strings.HasPrefix(strings.TrimSpace(strings.ToLower(d)), "frame-ancestors") {
+					parts = append(parts, d)
+				}
+			}
+			resp.Header.Set("Content-Security-Policy", strings.Join(parts, ";"))
 		}
 		return nil
 	}

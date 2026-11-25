@@ -1,0 +1,477 @@
+package main
+
+// ---------- remote desktop over WebRTC (0.6.8) ----------
+//
+// A browser (or the Windows app) shows a Windows PC's screen and controls it, with no
+// VNC or RDP server on the PC and nothing to install on the viewing side.
+//
+//   viewer ──offer/answer (the normal, signed-in API; through the relay when away)──▶ PC's service
+//   viewer ◀════ WebRTC data channels, encrypted (DTLS), peer to peer ════▶ PC's service
+//   PC's service ◀── local WebSocket, pinned certificate ──▶ tray helper in the signed-in session
+//
+// The service runs in session 0 and cannot see the desktop, so the tray helper captures
+// the screen (JPEG frames, sent only when the picture changed) and injects the mouse and
+// keyboard. The service passes frames to the "screen" channel and input from the "input"
+// channel back to the helper.
+//
+// Connecting: at home and over the Action Tunnel VPN the two ends reach each other
+// directly. Elsewhere STUN finds the public addresses, and when the routers do not allow a
+// direct path the relay holder relays the packets (TURN, UDP port + 4, opened on the
+// router by UPnP). TURN credentials are short-lived and derived from the site key, so
+// every device of the site can issue them and the holder can check them.
+
+import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pion/turn/v4"
+	"github.com/pion/webrtc/v4"
+	"golang.org/x/net/websocket"
+)
+
+type rtcSession struct {
+	id      string
+	user    string
+	session int // Windows session of the helper that serves it
+	pc      *webrtc.PeerConnection
+	mu      sync.Mutex
+	screen  *webrtc.DataChannel
+	input   chan string
+	helper  *websocket.Conn
+	ready   chan struct{} // closed once the helper is connected
+	closed  bool
+	started time.Time
+	frames  int
+	bytes   int64
+}
+
+var rtcSessions sync.Map // id -> *rtcSession
+
+// rtcOS: Windows only. AT_RTC_ANYOS=1 lets a test build on Linux answer, with a stand-in helper.
+var rtcOS = runtime.GOOS == "windows" || os.Getenv("AT_RTC_ANYOS") == "1"
+
+func (s *rtcSession) close(why string) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	h := s.helper
+	s.mu.Unlock()
+	if h != nil {
+		h.Close()
+	}
+	if s.pc != nil {
+		s.pc.Close()
+	}
+	rtcSessions.Delete(s.id)
+	logf("remote screen: session %s ended (%s) after %s, %d frames, %s", s.id, why, time.Since(s.started).Round(time.Second), s.frames, humanBytes(s.bytes))
+}
+
+// rtcTurnSecret: the TURN secret every device of the site computes the same way.
+func (a *App) rtcTurnSecret() []byte {
+	a.mu.Lock()
+	k := append([]byte{}, a.node.SiteKey...)
+	a.mu.Unlock()
+	m := hmac.New(sha256.New, k)
+	m.Write([]byte("actiontunnel-turn-v1"))
+	return m.Sum(nil)
+}
+
+func turnPassword(secret []byte, user string) string {
+	m := hmac.New(sha1.New, secret)
+	m.Write([]byte(user))
+	return base64.StdEncoding.EncodeToString(m.Sum(nil))
+}
+
+const turnRealm = "actiontunnel"
+
+func (a *App) turnPort() int { return a.node.Port + 4 }
+
+// rtcICE: the servers the viewer and this PC use to find a path: public STUN, the site's
+// own TURN on the relay holder (its home address and the site's internet name), and any
+// the master added in Settings › Remote connections.
+func (a *App) rtcICE() []map[string]any {
+	a.mu.Lock()
+	st := a.settings()
+	holder := decode[NodeRec](a.recGet("node", a.relayHolder()))
+	extra := append([]string{}, st.RTCICE...)
+	ddns := st.DDNS
+	if holder != nil && holder.DDNS != "" {
+		ddns = holder.DDNS
+	}
+	port := 47114
+	if holder != nil && holder.Port > 0 {
+		port = holder.Port + 4
+	}
+	a.mu.Unlock()
+	out := []map[string]any{{"urls": []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}}}
+	if holder != nil {
+		user := strconv.FormatInt(time.Now().Add(12*time.Hour).Unix(), 10) + ":at"
+		pass := turnPassword(a.rtcTurnSecret(), user)
+		urls := []string{}
+		for _, n := range holder.Nets {
+			if n.IP != "" && !strings.Contains(n.IP, ":") {
+				urls = append(urls, fmt.Sprintf("turn:%s:%d?transport=udp", n.IP, port))
+				break
+			}
+		}
+		if ddns != "" {
+			urls = append(urls, fmt.Sprintf("turn:%s:%d?transport=udp", ddns, port))
+		}
+		if len(urls) > 0 {
+			out = append(out, map[string]any{"urls": urls, "username": user, "credential": pass})
+		}
+	}
+	for _, u := range extra {
+		if u = strings.TrimSpace(u); u != "" {
+			out = append(out, map[string]any{"urls": []string{u}})
+		}
+	}
+	return out
+}
+
+func iceForPion(l []map[string]any) []webrtc.ICEServer {
+	out := []webrtc.ICEServer{}
+	for _, s := range l {
+		is := webrtc.ICEServer{}
+		if u, ok := s["urls"].([]string); ok {
+			is.URLs = u
+		}
+		if v, ok := s["username"].(string); ok {
+			is.Username = v
+		}
+		if v, ok := s["credential"].(string); ok {
+			is.Credential = v
+		}
+		out = append(out, is)
+	}
+	return out
+}
+
+// GET /api/rtc/config: whether this device can share its screen, and the ICE servers.
+func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	ok, why := true, ""
+	if !rtcOS {
+		ok, why = false, "Screen sharing over WebRTC needs a Windows PC."
+	} else if !a.helper.connected() {
+		ok, why = false, "Nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there."
+	}
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE()})
+}
+
+// POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
+func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		SDP     string `json:"sdp"`
+		FPS     int    `json:"fps"`
+		Width   int    `json:"width"`
+		Quality int    `json:"quality"`
+		Monitor int    `json:"monitor"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !rtcOS {
+		fail(w, 400, "screen sharing over WebRTC needs a Windows PC")
+		return
+	}
+	if !a.helper.connected() {
+		fail(w, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there")
+		return
+	}
+	n := 0
+	rtcSessions.Range(func(_, _ any) bool { n++; return true })
+	if n >= 4 {
+		fail(w, 429, "four people are already viewing this screen")
+		return
+	}
+	se := webrtc.SettingEngine{}
+	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(a.rtcICE())})
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	s := &rtcSession{id: randHex(8), user: c.Name, pc: pc, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now()}
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		switch dc.Label() {
+		case "screen":
+			s.mu.Lock()
+			s.screen = dc
+			s.mu.Unlock()
+			dc.SetBufferedAmountLowThreshold(512 << 10)
+		case "input":
+			dc.OnMessage(func(m webrtc.DataChannelMessage) {
+				if !m.IsString || len(m.Data) > 4096 {
+					return
+				}
+				if string(m.Data) == `{"t":"bye"}` {
+					go s.close("the viewer closed it")
+					return
+				}
+				select {
+				case s.input <- string(m.Data):
+				default: // the helper is not keeping up: drop, the next event carries the state
+				}
+			})
+		}
+	})
+	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		switch st {
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			go s.close("connection " + st.String())
+		case webrtc.PeerConnectionStateDisconnected:
+			go func() {
+				time.Sleep(15 * time.Second)
+				if s.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
+					s.close("the viewer went away")
+				}
+			}()
+		}
+	})
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: in.SDP}); err != nil {
+		pc.Close()
+		fail(w, 400, "the viewer's offer was not understood: "+err.Error())
+		return
+	}
+	ans, err := pc.CreateAnswer(nil)
+	if err != nil {
+		pc.Close()
+		fail(w, 500, err.Error())
+		return
+	}
+	gather := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(ans); err != nil {
+		pc.Close()
+		fail(w, 500, err.Error())
+		return
+	}
+	select {
+	case <-gather:
+	case <-time.After(5 * time.Second): // send what was found so far
+	}
+	rtcSessions.Store(s.id, s)
+	// the tray app in the signed-in session captures and controls the screen
+	opts, _ := json.Marshal(map[string]int{"fps": clampInt(in.FPS, 1, 30, 10), "width": clampInt(in.Width, 640, 3840, 1600),
+		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor})
+	a.mu.Lock()
+	port := a.node.Port
+	a.mu.Unlock()
+	sess := activeSession()
+	s.session = sess
+	a.helper.add(HelperCmd{Type: "rtc-start", Text: s.id, Cmd: string(opts), Session: sess, Action: strconv.Itoa(port),
+		Body: c.Name})
+	a.auditLog(c, "remote screen", "WebRTC session "+s.id, true)
+	logf("remote screen: %s opened session %s", c.Name, s.id)
+	go func() { // the helper did not come: tell the viewer and end it
+		select {
+		case <-s.ready:
+		case <-time.After(20 * time.Second):
+			s.mu.Lock()
+			dc := s.screen
+			s.mu.Unlock()
+			if dc != nil {
+				dc.SendText(`{"error":"The tray app on the PC did not start the screen capture. Make sure it runs and is up to date (0.6.8 or newer)."}`)
+			}
+			time.Sleep(time.Second)
+			s.close("the tray app did not answer")
+		}
+	}()
+	writeJSON(w, 200, map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id})
+}
+
+func clampInt(v, lo, hi, def int) int {
+	if v == 0 {
+		return def
+	}
+	return max(lo, min(hi, v))
+}
+
+// GET /api/local/rtc?sid=…: the tray helper's WebSocket for one session (loopback only,
+// from the Windows session the session was given to).
+func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
+	if !isLoopback(r) {
+		fail(w, 403, "local only")
+		return
+	}
+	v, ok := rtcSessions.Load(r.URL.Query().Get("sid"))
+	if !ok {
+		fail(w, 404, "no such session")
+		return
+	}
+	s := v.(*rtcSession)
+	if sess, err := helperSession(r); err != nil || (runtime.GOOS == "windows" && sess != s.session) {
+		fail(w, 403, "this session belongs to another desktop")
+		return
+	}
+	websocket.Server{Handshake: func(*websocket.Config, *http.Request) error { return nil }, Handler: func(ws *websocket.Conn) {
+		ws.MaxPayloadBytes = 8 << 20
+		s.mu.Lock()
+		if s.helper != nil || s.closed {
+			s.mu.Unlock()
+			ws.Close()
+			return
+		}
+		s.helper = ws
+		s.mu.Unlock()
+		close(s.ready)
+		done := make(chan struct{})
+		go func() { // input from the viewer to the helper
+			for {
+				select {
+				case m := <-s.input:
+					if websocket.Message.Send(ws, m) != nil {
+						return
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+		defer close(done)
+		for { // frames (binary) and notes (text) from the helper to the viewer
+			var msg []byte
+			if err := websocket.Message.Receive(ws, &msg); err != nil {
+				break
+			}
+			s.mu.Lock()
+			dc := s.screen
+			s.mu.Unlock()
+			if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+				continue
+			}
+			if len(msg) > 0 && msg[0] == '{' { // a note (JSON); frames are JPEG (0xFF 0xD8)
+				dc.SendText(string(msg))
+				continue
+			}
+			if dc.BufferedAmount() > 4<<20 {
+				continue // the viewer's path is slower than the screen changes: skip a frame
+			}
+			if sendChunked(dc, msg) == nil {
+				s.frames++
+				s.bytes += int64(len(msg))
+			}
+		}
+		s.close("the tray app stopped")
+	}}.ServeHTTP(w, r)
+}
+
+// sendChunked sends one frame in messages of at most 60 KB (what every browser takes in
+// one data-channel message): a 1-byte header per piece, 1 = more follows, 0 = last.
+func sendChunked(dc *webrtc.DataChannel, b []byte) error {
+	const max = 60 << 10
+	for len(b) > 0 {
+		n := min(len(b), max)
+		flag := byte(0)
+		if n < len(b) {
+			flag = 1
+		}
+		if err := dc.Send(append([]byte{flag}, b[:n]...)); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+// POST /api/rtc/close {id}: end a session (the viewer, or someone who may manage devices).
+func (a *App) hRTCClose(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if v, ok := rtcSessions.Load(in.ID); ok {
+		v.(*rtcSession).close("closed by " + c.Name)
+	}
+	okJSON(w)
+}
+
+// ---------- TURN on the relay holder ----------
+
+var turnSrv struct {
+	sync.Mutex
+	srv    *turn.Server
+	mapped bool
+}
+
+// turnLoop keeps the TURN server running while this device holds the relay.
+func (a *App) turnLoop() {
+	for {
+		a.mu.Lock()
+		holder := a.inSite() && a.relayHolder() == a.node.NodeID
+		port, upnp := a.turnPort(), a.node.UPnP
+		ip := ""
+		var nets []ifInfo
+		if me := decode[NodeRec](a.recGet("node", a.node.NodeID)); me != nil {
+			nets = me.Nets
+		}
+		for _, n := range nets {
+			if n.IP != "" && !strings.Contains(n.IP, ":") {
+				ip = n.IP
+				break
+			}
+		}
+		a.mu.Unlock()
+		turnSrv.Lock()
+		running := turnSrv.srv != nil
+		turnSrv.Unlock()
+		if holder && !running && ip != "" {
+			if err := a.startTURN(port, ip); err != nil {
+				logf("remote screen: TURN on UDP %d: %v", port, err)
+			} else if upnp && !turnSrv.mapped {
+				turnSrv.mapped = upnpMap(port, "UDP", "Action Tunnel remote screen") == nil
+			}
+		} else if !holder && running {
+			turnSrv.Lock()
+			turnSrv.srv.Close()
+			turnSrv.srv = nil
+			turnSrv.Unlock()
+		}
+		time.Sleep(time.Minute)
+	}
+}
+
+func (a *App) startTURN(port int, relayIP string) error {
+	conn, err := net.ListenPacket("udp4", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		return err
+	}
+	srv, err := turn.NewServer(turn.ServerConfig{
+		Realm: turnRealm,
+		AuthHandler: func(user, realm string, src net.Addr) ([]byte, bool) {
+			exp, _, _ := strings.Cut(user, ":")
+			t, err := strconv.ParseInt(exp, 10, 64)
+			if err != nil || time.Now().Unix() > t || t-time.Now().Unix() > 13*3600 {
+				return nil, false
+			}
+			return turn.GenerateAuthKey(user, realm, turnPassword(a.rtcTurnSecret(), user)), true
+		},
+		PacketConnConfigs: []turn.PacketConnConfig{{PacketConn: conn, RelayAddressGenerator: &turn.RelayAddressGeneratorPortRange{
+			RelayAddress: net.ParseIP(relayIP), Address: "0.0.0.0", MinPort: 49200, MaxPort: 49400}}},
+	})
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	turnSrv.Lock()
+	turnSrv.srv = srv
+	turnSrv.Unlock()
+	logf("remote screen: TURN relay on UDP %d (relaying from %s)", port, relayIP)
+	return nil
+}
+

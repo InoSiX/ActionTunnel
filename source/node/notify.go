@@ -103,7 +103,7 @@ func (a *App) raiseFor(users []string, typ, node, title, body, level string) {
 	go func() {
 		if st.Webhook != "" {
 			b, _ := json.Marshal(map[string]any{"site": site, "node": node, "type": typ, "title": title, "body": body, "level": level, "time": n.T})
-			if resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(st.Webhook, "application/json", bytes.NewReader(b)); err == nil {
+			if resp, err := alertClient(st.AlertsTLSAny).Post(st.Webhook, "application/json", bytes.NewReader(b)); err == nil {
 				resp.Body.Close()
 			}
 		}
@@ -118,7 +118,7 @@ func (a *App) raiseFor(users []string, typ, node, title, body, level string) {
 			if level == "critical" || level == "warning" {
 				req.Header.Set("Priority", "high")
 			}
-			if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
+			if resp, err := alertClient(st.AlertsTLSAny).Do(req); err == nil {
 				resp.Body.Close()
 			}
 		}
@@ -158,7 +158,7 @@ func sendMail(s map[string]string, to []string, subject, body string) error {
 	var c *smtp.Client
 	var err error
 	if port == "465" {
-		conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: s["host"]})
+		conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: s["host"], InsecureSkipVerify: s["insecure"] == "1"})
 		if err != nil {
 			return err
 		}
@@ -172,7 +172,7 @@ func sendMail(s map[string]string, to []string, subject, body string) error {
 			return err
 		}
 		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err := c.StartTLS(&tls.Config{ServerName: s["host"]}); err != nil {
+			if err := c.StartTLS(&tls.Config{ServerName: s["host"], InsecureSkipVerify: s["insecure"] == "1"}); err != nil {
 				return err
 			}
 		}
@@ -1165,4 +1165,15 @@ func runPushGateway(port int, key, dir string) {
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: m, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 15 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	log.Fatal(srv.ListenAndServeTLS("", ""))
+}
+
+// alertClient posts alerts; with anyCert it also accepts a server whose certificate is not
+// valid (self-signed, expired), as chosen in Settings › Notifications (0.6.8).
+func alertClient(anyCert bool) *http.Client {
+	if !anyCert {
+		return &http.Client{Timeout: 10 * time.Second}
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return &http.Client{Timeout: 10 * time.Second, Transport: t}
 }

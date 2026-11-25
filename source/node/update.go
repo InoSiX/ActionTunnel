@@ -467,6 +467,7 @@ func (a *App) updateLoop() {
 						a.restartKeep()
 					} else {
 						logf("automatic update failed: %v", err)
+						a.recordUpdateFailure(m.Version, err)
 						a.raise("update_failed", "", "Automatic update failed on "+a.node.Name, "Installing "+m.Version+" failed: "+err.Error(), "critical")
 					}
 				} else if told != m.Version {

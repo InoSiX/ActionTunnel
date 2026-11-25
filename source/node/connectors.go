@@ -333,6 +333,9 @@ func (q *qbit) View() (*ConnView, error) {
 			diskTotal = t
 		}
 	}
+	if diskTotal == 0 && siteDiskMatch != nil {
+		diskTotal = siteDiskMatch(main.Server.Free)
+	}
 	alt := "Off"
 	if main.Server.AltSpeed {
 		alt = "On"

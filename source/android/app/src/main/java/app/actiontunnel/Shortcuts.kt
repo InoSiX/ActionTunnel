@@ -77,7 +77,8 @@ fun ShortcutEdge(modifier: Modifier = Modifier) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                         .combinedClickable(onClick = { open = false; Shortcuts.focus = c.s("id"); AppState.go("more", "connectors") }, onLongClick = { removing = c }),
                         contentAlignment = Alignment.Center) {
-                        Text(c.s("name").split(" ").mapNotNull { it.firstOrNull()?.toString() }.joinToString("").take(2).uppercase(), fontWeight = FontWeight.Bold,
+                        if (c.s("type") == "qbittorrent") QbMark(34.dp, asleep)
+                        else Text(c.s("name").split(" ").mapNotNull { it.firstOrNull()?.toString() }.joinToString("").take(2).uppercase(), fontWeight = FontWeight.Bold,
                             color = if (asleep) muted() else MaterialTheme.colorScheme.onSurface)
                     }
                     Text(c.s("name"), fontSize = 10.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 66.dp))
@@ -104,5 +105,14 @@ fun ShortcutEdge(modifier: Modifier = Modifier) {
         AppDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${c.s("name")}?") }, text = { Text("Only the shortcut goes; the addon stays.") },
             confirmButton = { TextButton({ Shortcuts.save(Shortcuts.pinned() - c.s("id")); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel") } })
+    }
+}
+
+/** qBittorrent's mark (0.6.8): a blue disc with "qb", on its shortcut and addon screen. */
+@Composable
+fun QbMark(size: androidx.compose.ui.unit.Dp, dim: Boolean = false) {
+    Box(Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape)
+        .background(androidx.compose.ui.graphics.Color(0xFF3B7DD8).copy(alpha = if (dim) 0.5f else 1f)), contentAlignment = Alignment.Center) {
+        Text("qb", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.42f).sp)
     }
 }

@@ -228,6 +228,12 @@ fun HomeScreen() {
                         }
                         Text(if (me) "This phone" else if (d.b("online")) "Active now" else if (d.l("lastSeen") > 0) "Seen ${ago(d.l("lastSeen"))}" else "Not seen lately",
                             fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        // battery and storage in use, from the phone's last report (0.6.8)
+                        val pm = (if (me) PhoneStats.last else null) ?: d.optJSONObject("metrics")
+                        val pst = pm?.optJSONObject("storage"); val pb = pm?.optJSONObject("battery")
+                        val parts = listOfNotNull(pb?.takeIf { it.i("percent", -1) >= 0 }?.let { "${it.i("percent")}%" + if (it.b("charging")) " ⚡" else "" },
+                            pst?.takeIf { it.d("total") > 0 }?.let { "storage ${Math.round(100 * (it.d("total") - it.d("free")) / it.d("total"))}% used" })
+                        if (parts.isNotEmpty()) Text(parts.joinToString(" · "), fontSize = 11.sp, maxLines = 1)
                         Text("${d.s("owner")}${if (d.s("appVersion").isNotEmpty()) " · app ${d.s("appVersion")}" else ""}", color = muted(), fontSize = 11.sp, maxLines = 1)
                     }
                 }
@@ -734,7 +740,7 @@ fun PhoneCard() {
                     if (b.i("percent") < 15 && !b.b("charging")) crit() else Color.Unspecified)
                 KV("Battery health", cap(b.s("health")), if (b.s("health") != "good") warnC() else Color.Unspecified)
             }
-            if (st.d("total") > 0) { KV("Storage", "${bytes(st.d("total") - st.d("free"))} of ${bytes(st.d("total"))}"); Bar((st.d("total") - st.d("free")) / st.d("total")) }
+            if (st.d("total") > 0) { KV("Storage", "${Math.round(100 * (st.d("total") - st.d("free")) / st.d("total"))}% used · ${bytes(st.d("total") - st.d("free"))} of ${bytes(st.d("total"))}"); Bar((st.d("total") - st.d("free")) / st.d("total")) }
             if (mem.d("total") > 0) KV("Memory", "${bytes(mem.d("total") - mem.d("available"))} of ${bytes(mem.d("total"))}" + if (mem.b("low")) " (low)" else "", if (mem.b("low")) warnC() else Color.Unspecified)
             KV("Network", net.s("type") + (if (net.has("rssi")) " · ${net.i("rssi")} dBm · ${net.i("linkMbps")} Mb/s" + (if (net.s("ghz").isNotEmpty()) " · ${net.s("ghz")} GHz" else "") else "") + if (net.b("metered")) " · metered" else "")
             if (net.has("rx")) KV("Traffic now", "↓ ${rate(net.d("rx"))}  ↑ ${rate(net.d("tx"))}")

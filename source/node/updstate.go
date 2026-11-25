@@ -59,7 +59,21 @@ func (a *App) markUpdating(to string) {
 // checkUpdateResult runs at start: was an update waiting for this restart?
 func (a *App) checkUpdateResult() {
 	s := a.loadUpdState()
-	if s == nil || s.Result != "" {
+	if s == nil {
+		return
+	}
+	if s.Result == "ok" {
+		return
+	}
+	if s.Result == "failed" {
+		// 0.6.8: a failure stayed on the Updates page (and as a critical event) even after
+		// a later update, or a package installed by hand, brought the version in.
+		if version == s.To || newerVersion(version, s.To) {
+			s.OK, s.Result, s.Done = true, "ok", time.Now().Unix()
+			s.Message = fmt.Sprintf("Updated to %s (an earlier attempt had failed).", version)
+			a.saveUpdState(s)
+			a.dropNotes("update_failed")
+		}
 		return
 	}
 	a.mu.Lock()
@@ -70,6 +84,7 @@ func (a *App) checkUpdateResult() {
 		s.OK, s.Result = true, "ok"
 		s.Message = fmt.Sprintf("Updated from %s to %s.", s.From, version)
 		a.saveUpdState(s)
+		a.dropNotes("update_failed") // an earlier failure is over
 		logf("update: %s", s.Message)
 		go func() {
 			time.Sleep(20 * time.Second) // let the site settle so the note reaches everyone
@@ -152,4 +167,27 @@ func cleanOldExes() {
 	if n, _ := filepath.Glob(exe + ".new"); len(n) > 0 {
 		os.Remove(exe + ".new")
 	}
+}
+
+// dropNotes removes this device's own events of the given types (0.6.8): once an update
+// worked, the "update failed" event of an earlier attempt no longer pops up.
+func (a *App) dropNotes(types ...string) {
+	notesMu.Lock()
+	kept := a.notes[:0]
+	for _, n := range a.notes {
+		if !contains(types, n.Type) {
+			kept = append(kept, n)
+		}
+	}
+	a.notes = kept
+	cp := append([]Note{}, a.notes...)
+	notesMu.Unlock()
+	a.vault.Save("notes.dat", cp)
+}
+
+// recordUpdateFailure keeps an update that failed before the restart (download, checksum,
+// installer) on the Updates page until a later one works (0.6.8).
+func (a *App) recordUpdateFailure(to string, err error) {
+	a.saveUpdState(&updateState{From: version, To: to, Started: time.Now().Unix(), Done: time.Now().Unix(), Result: "failed",
+		Message: fmt.Sprintf("Installing %s failed: %v", to, err)})
 }

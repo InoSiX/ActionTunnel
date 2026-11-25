@@ -68,10 +68,26 @@ namespace ActionTunnel.Desktop
                     return;
                 }
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                // the remote-screen WebSocket to this PC's service (0.6.8): pinned like the helper
+                ServicePointManager.ServerCertificateValidationCallback = (o, cert, chain, err) =>
+                    err == System.Net.Security.SslPolicyErrors.None ||
+                    (cert != null && PinnedFingerprint() != "" && Sha256Hex(cert.GetRawCertData()) == PinnedFingerprint());
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true)));
             }
+        }
+
+        static Task<CoreWebView2Environment> env;
+        /// <summary>One browser profile for every window, so they share the sign-in.</summary>
+        public static Task<CoreWebView2Environment> EnvAsync()
+        {
+            if (env == null)
+            {
+                var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
+                env = CoreWebView2Environment.CreateAsync(null, data);
+            }
+            return env;
         }
 
         /// <summary>The service publishes its certificate fingerprint in HKLM, which only administrators can write.</summary>
@@ -95,9 +111,17 @@ namespace ActionTunnel.Desktop
         readonly Helper helper;
         readonly EventWaitHandle showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ActionTunnelDesktopShow");
         public static Icon AppIcon;
+        public static TrayContext Current;
+        ToolStripMenuItem stopShare;
+        /// <summary>Shows "Stop screen sharing" while someone sees this screen.</summary>
+        public void RtcChanged() => Ui(() => { var n = RtcStreamer.Count; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; });
+        public static bool Quitting;
+        readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
+        readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
 
         public TrayContext(bool startHidden)
         {
+            Current = this;
             using (var s = typeof(TrayContext).Assembly.GetManifestResourceStream("ActionTunnel.Desktop.icon.ico"))
                 AppIcon = s != null ? new Icon(s) : SystemIcons.Application;
             status = new ToolStripMenuItem("Connecting…") { Enabled = false };
@@ -109,6 +133,9 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Open Action Tunnel", null, (o, e) => ShowWindow()) { Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) });
             menu.Items.Add(new ToolStripMenuItem("Open in my browser", null, (o, e) => OpenBrowser()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
+            menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
+            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => RtcStreamer.StopAll()) { Visible = false, ForeColor = Color.Firebrick, Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
+            menu.Items.Insert(0, stopShare);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(status);
             menu.Items.Add(new ToolStripSeparator());
@@ -127,6 +154,72 @@ namespace ActionTunnel.Desktop
             helper.Start();
             new Thread(() => { while (true) { showEvent.WaitOne(); Ui(ShowWindow); } }) { IsBackground = true }.Start();
             if (!startHidden) ShowWindow();
+            // pop-out windows that were open when the app last closed
+            foreach (var r in WinStore.Get("pops", "open").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) OpenPop(r);
+        }
+
+        /// <summary>Opens (or brings forward) a pop-out such as "monitor/&lt;device&gt;".</summary>
+        public void OpenPop(string route)
+        {
+            route = (route ?? "").Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(route, @"^[a-z]+(/[A-Za-z0-9_.\-]+){0,3}$")) return;
+            Ui(() =>
+            {
+                if (pops.TryGetValue(route, out var f) && !f.IsDisposed) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
+                f = new PopForm(route);
+                pops[route] = f;
+                f.Show();
+                SavePops();
+            });
+        }
+
+        public void PopClosed(string route) { pops.Remove(route); SavePops(); }
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys));
+
+        /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
+        public void OpenDsm(string payload)
+        {
+            try
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(payload);
+                var url = d.TryGetValue("url", out var u) ? u?.ToString() ?? "" : "";
+                var title = d.TryGetValue("title", out var t) ? t?.ToString() ?? "DSM" : "DSM";
+                var node = d.TryGetValue("node", out var n) ? n?.ToString() ?? "dsm" : "dsm";
+                OpenDsmUrl(url, title, node);
+            }
+            catch { }
+        }
+
+        public void OpenDsmUrl(string url, string title, string key)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
+            Ui(() =>
+            {
+                if (dsms.TryGetValue(key, out var f) && !f.IsDisposed) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
+                f = new DsmForm(url, title, key);
+                dsms[key] = f;
+                f.FormClosed += (o, e) => dsms.Remove(key);
+                f.Show();
+            });
+        }
+
+        /// <summary>Restarts the Windows service (Windows asks for administrator rights), then reloads the windows.</summary>
+        void RestartService()
+        {
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Restart-Service -Name ActionTunnel -Force\"")
+                { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                Toast("Action Tunnel", "Restarting the Action Tunnel service…");
+                if (form != null && !form.IsDisposed) form.Reconnect();
+                Task.Run(async () =>
+                {
+                    try { p?.WaitForExit(60000); } catch { }
+                    for (int i = 0; i < 60 && !ActionTunnel.Desktop.MainForm.ServiceAnswers(); i++) await Task.Delay(1000);
+                    Toast("Action Tunnel", ActionTunnel.Desktop.MainForm.ServiceAnswers() ? "The Action Tunnel service has restarted." : "The Action Tunnel service did not come back. Tray › Open Action Tunnel explains what to do.");
+                });
+            }
+            catch { /* the administrator prompt was declined */ }
         }
 
         readonly Control marshal = new Control();
@@ -177,26 +270,248 @@ namespace ActionTunnel.Desktop
                 "Action Tunnel", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (r != DialogResult.OK) return;
             icon.Visible = false;
+            Quitting = true;
             helper.Stop();
             Application.Exit();
         }
     }
 
-    internal sealed class MainForm : Form
+    /// <summary>
+    /// A window that shows a page in WebView2 (0.6.8). Frameless windows draw their own
+    /// title bar in the page: the page marks it with the CSS "app-region: drag", which
+    /// WebView2 turns into a real caption (move, snap, double-click to maximise), and the
+    /// window keeps the standard resize borders on the left, right and bottom, sized for
+    /// the screen's DPI, plus a thin strip along the top.
+    /// </summary>
+    internal class WebForm : Form
     {
-        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        protected readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        protected readonly bool frameless;
+        public string Key = "";
 
-        public MainForm()
+        public WebForm(bool frameless)
+        {
+            this.frameless = frameless;
+            Icon = TrayContext.AppIcon;
+            BackColor = Color.FromArgb(15, 18, 21);
+            web.DefaultBackgroundColor = BackColor;
+            Controls.Add(web);
+        }
+
+        int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
+        /// <summary>The resize strip along the top, inside the window: 6 px at 100 %.</summary>
+        protected int TopEdge => Math.Max(4, (int)Math.Round(6 * Dpi / 96.0));
+
+        const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2, HTCLIENT = 1;
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int round = 2, dark = 1; // Windows 11 rounded corners and a dark frame; ignored elsewhere
+            Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
+            Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            if (!frameless) return;
+            var m = new Native.Margins { L = 0, R = 0, T = 1, B = 0 }; // keeps the drop shadow
+            Native.DwmExtendFrameIntoClientArea(Handle, ref m);
+            ApplyPadding();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (frameless && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            {
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    // a maximised window overhangs the screen by its frame; keep it on the work area
+                    var wa = Screen.FromHandle(Handle).WorkingArea;
+                    Marshal.Copy(new[] { wa.Left, wa.Top, wa.Right, wa.Bottom }, 0, m.LParam, 4);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+                // Let Windows place the standard frame, then give the caption back to the page:
+                // the left, right and bottom borders stay, so they resize as in any window
+                // (they are invisible on Windows 10 and 11, outside the visible edge).
+                int top = Marshal.ReadInt32(m.LParam, 4);
+                base.WndProc(ref m);
+                Marshal.WriteInt32(m.LParam, 4, top);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (frameless && m.Msg == WM_NCHITTEST)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == HTCLIENT && WindowState == FormWindowState.Normal)
+                {
+                    var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
+                    int corner = TopEdge * 3;
+                    if (p.Y < TopEdge) m.Result = (IntPtr)(p.X < corner ? 13 : p.X >= ClientSize.Width - corner ? 14 : 12);
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        void ApplyPadding() => Padding = frameless && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); ApplyPadding(); }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyPadding();
+            try { web.CoreWebView2?.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "win:maximized" : "win:normal"); } catch { }
+            SaveBounds();
+        }
+
+        protected override void OnMove(EventArgs e) { base.OnMove(e); SaveBounds(); }
+
+        /// <summary>Pop-out windows come back where they were (HKCU).</summary>
+        void SaveBounds()
+        {
+            if (Key == "" || WindowState != FormWindowState.Normal || !Visible) return;
+            WinStore.Set(Key, "bounds", $"{Left},{Top},{Width},{Height}");
+        }
+
+        protected void PlaceWindow(int w, int h)
+        {
+            var b = Key == "" ? "" : WinStore.Get(Key, "bounds");
+            var p = b.Split(',').Select(x => int.TryParse(x, out var v) ? v : int.MinValue).ToArray();
+            if (p.Length == 4 && p.All(v => v != int.MinValue) && p[2] >= MinimumSize.Width && p[3] >= MinimumSize.Height)
+            {
+                var r = new Rectangle(p[0], p[1], p[2], p[3]);
+                if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X + 40, r.Y + 10, Math.Max(1, r.Width - 80), 40))))
+                {
+                    StartPosition = FormStartPosition.Manual;
+                    Bounds = r;
+                    return;
+                }
+            }
+            Width = w; Height = h;
+            StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        /// <summary>Makes the browser, shared by every window (one profile: one sign-in).</summary>
+        protected async Task<bool> InitWebAsync()
+        {
+            try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+            catch { return false; }
+            await web.EnsureCoreWebView2Async(await Program.EnvAsync());
+            var st = web.CoreWebView2.Settings;
+            st.AreDevToolsEnabled = false;
+            st.IsStatusBarEnabled = false;
+            // "app-region: drag" in the page becomes the window's caption (WebView2 1.0.2420+)
+            try { if (frameless) st.IsNonClientRegionSupportEnabled = true; } catch { }
+            web.CoreWebView2.ServerCertificateErrorDetected += OnCertError;
+            web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; OnNewWindow(e.Uri); };
+            web.CoreWebView2.WebMessageReceived += (s, e) => { string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { } OnPageMessage(msg); };
+            web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
+            return true;
+        }
+
+        /// <summary>
+        /// Certificates: this PC's own service is accepted only with the fingerprint it published.
+        /// Anything else (a DSM with its own certificate, 0.6.8) is shown to the person, who can
+        /// accept it once or always; "always" remembers that exact certificate for that address.
+        /// </summary>
+        protected virtual void OnCertError(object s, CoreWebView2ServerCertificateErrorDetectedEventArgs e)
+        {
+            try
+            {
+                var cert = e.ServerCertificate.ToX509Certificate2();
+                var fp = Program.Sha256Hex(cert.RawData);
+                var u = new Uri(e.RequestUri);
+                if ((u.Host == "localhost" || u.Host == "127.0.0.1") && fp == Program.Fingerprint && fp != "")
+                {
+                    e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                    return;
+                }
+                if (u.Host == "localhost" || u.Host == "127.0.0.1") { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; return; }
+                var hp = u.Host + ":" + u.Port;
+                if (WinStore.Get("certs", hp) == fp) { e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow; return; }
+                var d = e.GetDeferral();
+                BeginInvoke((Action)(() =>
+                {
+                    var r = MessageBox.Show(this,
+                        $"{u.Host} shows a certificate Windows does not trust ({e.ErrorStatus}).\n\nIssued to: {cert.Subject}\nSHA-256: {fp.Substring(0, 32)}…\n\n" +
+                        "A Synology or other device on your own network usually has a certificate of its own, so this is expected there.\n\n" +
+                        "Yes: accept it and remember it for this address.\nNo: accept it this time only.\nCancel: do not connect.",
+                        "Untrusted certificate", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+                    if (r == DialogResult.Yes) WinStore.Set("certs", hp, fp);
+                    e.Action = r == DialogResult.Cancel ? CoreWebView2ServerCertificateErrorAction.Cancel : CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                    d.Complete();
+                }));
+            }
+            catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; }
+        }
+
+        /// <summary>Downloads and previews open in the person's browser.</summary>
+        protected virtual void OnNewWindow(string uri)
+        {
+            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+        }
+
+        protected virtual void OnPageMessage(string msg)
+        {
+            if (msg != null && msg.StartsWith("win:")) WindowCommand(msg);
+        }
+
+        /// <summary>Window commands from the page.</summary>
+        protected virtual bool WindowCommand(string msg)
+        {
+            switch (msg)
+            {
+                case "win:drag": // older pages, and runtimes without app-region support
+                    if (Control.MouseButtons != MouseButtons.Left) return true;
+                    Native.ReleaseCapture();
+                    Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                    return true;
+                case "win:min": WindowState = FormWindowState.Minimized; return true;
+                case "win:max": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return true;
+                case "win:close": Close(); return true;
+                case "win:quit": Application.Exit(); return true;
+            }
+            if (msg.StartsWith("win:bg:"))
+            {
+                // the page's title-bar colour, so the resize strip above it matches
+                try { BackColor = ColorTranslator.FromHtml(msg.Substring(7)); web.DefaultBackgroundColor = BackColor; } catch { }
+                return true;
+            }
+            if (msg.StartsWith("win:opacity:"))
+            {
+                if (double.TryParse(msg.Substring(12), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var o))
+                    Opacity = Math.Max(0.25, Math.Min(1, o));
+                return true;
+            }
+            if (msg.StartsWith("win:top:")) { TopMost = msg.EndsWith("1"); return true; }
+            if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
+            if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
+            return false;
+        }
+    }
+
+    /// <summary>Per-window settings in HKCU (positions, remembered certificates, open pop-outs).</summary>
+    internal static class WinStore
+    {
+        const string Root = @"Software\ActionTunnel\Desktop\Windows\";
+        static string Clean(string k) => new string(k.Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_').ToArray());
+        public static string Get(string key, string name)
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(Root + Clean(key))) return k?.GetValue(name) as string ?? ""; } catch { return ""; }
+        }
+        public static void Set(string key, string name, string v)
+        {
+            try { using (var k = Registry.CurrentUser.CreateSubKey(Root + Clean(key))) { if (v == null) k.DeleteValue(name, false); else k.SetValue(name, v); } } catch { }
+        }
+    }
+
+    internal sealed class MainForm : WebForm
+    {
+        public MainForm() : base(true)
         {
             Text = "Action Tunnel";
-            Icon = TrayContext.AppIcon;
-            Width = 1360; Height = 900;
             MinimumSize = new Size(420, 560);
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(15, 18, 21);
-            // No Windows title bar: the page draws its own (move, minimise, maximise,
-            // close). The window keeps a resizable frame, so snapping and resizing work.
-            Padding = new Padding(Edge);
+            Key = "main";
+            PlaceWindow(1360, 900);
             // Shown at once, before the embedded browser exists, so opening the window
             // never shows a blank black frame. It names each step while the window starts.
             splash = new Label
@@ -204,10 +519,8 @@ namespace ActionTunnel.Desktop
                 Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(169, 182, 194),
                 BackColor = BackColor, Font = new Font("Segoe UI", 12f), Text = "Action Tunnel\n\nStarting…",
             };
-            splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero); } };
-            web.DefaultBackgroundColor = BackColor;
+            splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
             web.Visible = false;
-            Controls.Add(web);
             Controls.Add(splash);
             Load += async (o, e) => await InitAsync();
         }
@@ -225,83 +538,14 @@ namespace ActionTunnel.Desktop
 
         // A small page with a spinner, shown in the browser while the service is looked for.
         static string Busy(string text) =>
-            "<!doctype html><html><body style=\"margin:0;background:#0F1215;color:#A9B6C2;font:15px Segoe UI,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;height:100vh\">" +
+            "<!doctype html><html><body style=\"margin:0;background:#0F1215;color:#A9B6C2;font:15px Segoe UI,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;height:100vh;app-region:drag\">" +
             "<style>@keyframes s{to{transform:rotate(360deg)}}</style><div style=\"width:28px;height:28px;border:3px solid #2A3540;border-top-color:#55D2F1;border-radius:50%;animation:s .8s linear infinite\"></div>" +
             "<div>" + System.Net.WebUtility.HtmlEncode(text) + "</div></body></html>";
 
-        const int Edge = 5;
-        const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2;
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            int round = 2, dark = 1; // Windows 11 rounded corners and a dark frame; ignored elsewhere
-            Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
-            Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-            var m = new Native.Margins { L = 0, R = 0, T = 1, B = 0 }; // keeps the drop shadow
-            Native.DwmExtendFrameIntoClientArea(Handle, ref m);
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
-            {
-                if (WindowState == FormWindowState.Maximized)
-                {
-                    // a maximised window overhangs the screen by its frame; keep it on the work area
-                    var wa = Screen.FromHandle(Handle).WorkingArea;
-                    var r = new int[] { wa.Left, wa.Top, wa.Right, wa.Bottom };
-                    Marshal.Copy(r, 0, m.LParam, 4);
-                }
-                m.Result = IntPtr.Zero; // the whole window is client area
-                return;
-            }
-            if (m.Msg == WM_NCHITTEST)
-            {
-                base.WndProc(ref m);
-                var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
-                if (WindowState == FormWindowState.Normal)
-                {
-                    bool l = p.X < Edge, r = p.X >= ClientSize.Width - Edge, t = p.Y < Edge, b = p.Y >= ClientSize.Height - Edge;
-                    int hit = t && l ? 13 : t && r ? 14 : b && l ? 16 : b && r ? 17 : l ? 10 : r ? 11 : t ? 12 : b ? 15 : 0;
-                    if (hit != 0) { m.Result = (IntPtr)hit; return; }
-                }
-                return;
-            }
-            base.WndProc(ref m);
-        }
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : Edge);
-            try { web.CoreWebView2?.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "win:maximized" : "win:normal"); } catch { }
-        }
-
-        // Window commands from the page's own title bar.
-        bool WindowCommand(string msg)
-        {
-            switch (msg)
-            {
-                case "win:drag":
-                    Native.ReleaseCapture();
-                    Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
-                    return true;
-                case "win:min": WindowState = FormWindowState.Minimized; return true;
-                case "win:max": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return true;
-                case "win:close": Hide(); return true;
-                case "win:quit": Application.Exit(); return true;
-            }
-            return false;
-        }
-
         async Task InitAsync()
         {
-            try
-            {
-                CoreWebView2Environment.GetAvailableBrowserVersionString();
-            }
-            catch
+            Step("Preparing the window…");
+            if (!await InitWebAsync())
             {
                 MessageBox.Show("The Microsoft Edge WebView2 Runtime is not installed, so Action Tunnel opens in your browser instead. Install the runtime from microsoft.com/edge/webview2 for the built-in window.",
                     "Action Tunnel", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -309,36 +553,8 @@ namespace ActionTunnel.Desktop
                 Close();
                 return;
             }
-            Step("Preparing the window…");
-            var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
-            var env = await CoreWebView2Environment.CreateAsync(null, data);
-            await web.EnsureCoreWebView2Async(env);
             web.CoreWebView2.NavigationCompleted += (s2, e2) => ShowPage();
             web.CoreWebView2.NavigateToString(Busy("Looking for the Action Tunnel service…"));
-            // The node's certificate is its own, made at install. Accept it only when it
-            // matches the fingerprint the service reported over the local connection.
-            web.CoreWebView2.ServerCertificateErrorDetected += (s, e) =>
-            {
-                try
-                {
-                    var cert = e.ServerCertificate.ToX509Certificate2();
-                    var fp = Program.Sha256Hex(cert.RawData);
-                    var host = new Uri(e.RequestUri).Host;
-                    e.Action = (host == "localhost" || host == "127.0.0.1") && fp == Program.Fingerprint
-                        ? CoreWebView2ServerCertificateErrorAction.AlwaysAllow
-                        : CoreWebView2ServerCertificateErrorAction.Cancel;
-                }
-                catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; }
-            };
-            web.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            web.CoreWebView2.Settings.IsStatusBarEnabled = false;
-            web.CoreWebView2.NewWindowRequested += (s, e) =>
-            {
-                // downloads and previews open in the user's browser
-                e.Handled = true;
-                try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
-            };
-            web.CoreWebView2.WebMessageReceived += (s, e) => OnPageMessage(e.TryGetWebMessageAsString());
             // The fingerprint comes from the running service; there is nothing to wait for
             // when the service is not installed, so the explanation shows at once.
             if (ServiceState() != "NotInstalled")
@@ -346,7 +562,17 @@ namespace ActionTunnel.Desktop
             await OpenOrExplainAsync();
         }
 
-        static bool ServiceAnswers()
+        /// <summary>After the service restarted (tray › Restart Action Tunnel): wait for it, then reload.</summary>
+        public async void Reconnect()
+        {
+            if (web.CoreWebView2 == null) return;
+            try { web.CoreWebView2.NavigateToString(Busy("Restarting the Action Tunnel service…")); } catch { }
+            await Task.Delay(3000);
+            for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++) await Task.Delay(1000);
+            await OpenOrExplainAsync();
+        }
+
+        public static bool ServiceAnswers()
         {
             try
             {
@@ -394,9 +620,9 @@ namespace ActionTunnel.Desktop
                 button = "Start the service (administrator)";
                 action = "start";
             }
-            var bar = "<div onmousedown=\"if(event.target===this)chrome.webview.postMessage('win:drag')\" style=\"position:fixed;top:0;left:0;right:0;height:36px;display:flex;justify-content:flex-end;align-items:center;gap:2px;padding:0 4px\">" +
-                "<button onclick=\"chrome.webview.postMessage('win:min')\" style=\"background:none;border:0;color:#A9B6C2;width:40px;height:30px;font-size:16px\">&#x2013;</button>" +
-                "<button onclick=\"chrome.webview.postMessage('win:close')\" style=\"background:none;border:0;color:#A9B6C2;width:40px;height:30px;font-size:16px\">&#x2715;</button></div>";
+            var bar = "<div style=\"position:fixed;top:0;left:0;right:0;height:36px;display:flex;justify-content:flex-end;align-items:center;gap:2px;padding:0 4px;app-region:drag\">" +
+                "<button onclick=\"chrome.webview.postMessage('win:min')\" style=\"app-region:no-drag;background:none;border:0;color:#A9B6C2;width:40px;height:30px;font-size:16px\">&#x2013;</button>" +
+                "<button onclick=\"chrome.webview.postMessage('win:close')\" style=\"app-region:no-drag;background:none;border:0;color:#A9B6C2;width:40px;height:30px;font-size:16px\">&#x2715;</button></div>";
             var html = "<!doctype html><html><body style=\"margin:0;background:#0F1215;color:#E8EDF2;font:15px Segoe UI,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh\">" + bar +
                 "<div style=\"max-width:560px;padding:32px;background:#161B20;border:1px solid #2A3540;border-radius:16px\">" +
                 $"<h2 style=\"margin:0 0 12px\">{title}</h2><p style=\"color:#A9B6C2;line-height:1.5\">{text}</p>" +
@@ -414,7 +640,13 @@ namespace ActionTunnel.Desktop
             return null;
         }
 
-        async void OnPageMessage(string msg)
+        protected override bool WindowCommand(string msg)
+        {
+            if (msg == "win:close") { Hide(); return true; } // the main window goes to the tray
+            return base.WindowCommand(msg);
+        }
+
+        protected override async void OnPageMessage(string msg)
         {
             if (msg != null && msg.StartsWith("win:")) { WindowCommand(msg); return; }
             if (msg != null && msg.StartsWith("rdp:"))
@@ -425,6 +657,7 @@ namespace ActionTunnel.Desktop
                     try { Process.Start(new ProcessStartInfo("mstsc.exe", "/v:" + addr) { UseShellExecute = true }); } catch { }
                 return;
             }
+            if (msg != "install" && msg != "start" && msg != "retry") return;
             try
             {
                 if (msg == "install" && FindInstaller() is string inst)
@@ -447,6 +680,71 @@ namespace ActionTunnel.Desktop
                 Hide();
             }
             base.OnFormClosing(e);
+        }
+    }
+
+    /// <summary>
+    /// A part of Action Tunnel in a window of its own (0.6.8), such as one device's Monitor:
+    /// it moves, resizes, stays on top if asked, and has its own theme and transparency
+    /// (the gear in its title bar). Pop-outs open again where they were when the app starts.
+    /// </summary>
+    internal sealed class PopForm : WebForm
+    {
+        readonly string route;
+        public PopForm(string route) : base(true)
+        {
+            this.route = route;
+            Text = "Action Tunnel";
+            Key = "pop-" + route;
+            MinimumSize = new Size(300, 220);
+            PlaceWindow(760, 620);
+            ShowInTaskbar = true;
+            Load += async (o, e) =>
+            {
+                if (!await InitWebAsync()) { Close(); return; }
+                web.CoreWebView2.DocumentTitleChanged += (s, a) => Text = web.CoreWebView2.DocumentTitle;
+                web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
+            };
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            // closed by the person: it does not come back at the next start
+            if (!TrayContext.Quitting) TrayContext.Current?.PopClosed(route);
+        }
+    }
+
+    /// <summary>
+    /// A Synology's DSM in an Action Tunnel window (0.6.8). DSM 7.2 refuses to be shown inside
+    /// another site's page ("Do not allow DSM to be embedded with iFrame", on by default),
+    /// so the app gives it a window of its own: a page in its own window is not a frame,
+    /// and DSM works as in a browser tab. It has the normal Windows title bar.
+    /// </summary>
+    internal sealed class DsmForm : WebForm
+    {
+        readonly string home, title, key;
+
+        // DSM opens some of its tools in new windows: they open in DSM windows too
+        protected override void OnNewWindow(string uri)
+        {
+            if (Uri.TryCreate(uri, UriKind.Absolute, out var u) && Uri.TryCreate(home, UriKind.Absolute, out var b0) && u.Host == b0.Host && u.Port == b0.Port)
+                TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            else base.OnNewWindow(uri);
+        }
+
+        public DsmForm(string url, string title, string key) : base(false)
+        {
+            home = url; this.title = title; this.key = key;
+            Text = title;
+            Key = "dsm-" + key;
+            MinimumSize = new Size(640, 420);
+            PlaceWindow(1280, 820);
+            Load += async (o, e) =>
+            {
+                if (!await InitWebAsync()) { Close(); return; }
+                web.CoreWebView2.Navigate(url);
+            };
         }
     }
 
@@ -635,6 +933,12 @@ namespace ActionTunnel.Desktop
                 case "open":
                     var oid = id;
                     Task.Run(() => Result(oid, OpenFile(Str(c, "exe"))));
+                    break;
+                case "rtc-start": // remote screen over WebRTC (0.6.8)
+                    {
+                        var st = new RtcStreamer(Str(c, "text"), int.TryParse(Str(c, "action"), out var rp) ? rp : Program.Port, Str(c, "cmd"), Str(c, "body"));
+                        Task.Run(() => st.RunAsync(tray));
+                    }
                     break;
                 case "install-pawnio":
                     Task.Run(() => InstallPawnIO(Str(c, "exe")));

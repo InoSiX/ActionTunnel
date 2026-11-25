@@ -8,13 +8,21 @@ const NOWHERE=document.createElement("div");const $=s=>document.querySelector(s)
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const MARK='<span class="mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 19v-7a8 8 0 0 1 16 0v7"/><path d="M9 19v-7a3 3 0 0 1 6 0v7"/></svg></span>';
 
+// ---------- pop-out windows (0.6.8) ----------
+// "#/pop/monitor/<device>" shows one part of Action Tunnel in a window of its own: in the
+// Windows app a real window (moves, resizes, stays on top, transparency), in a browser a
+// popup. Each pop-out keeps its own theme and settings (the gear in its title bar).
+const POP=(()=>{const h=(location.hash||"").slice(2).split("/");if(h[0]!=="pop"||!h[1])return null;const key=h.slice(1).join("/");
+ let cfg={};try{cfg=JSON.parse(localStorage.getItem("at_pop_"+key)||"{}")}catch(e){}return {kind:h[1],arg:h.slice(2).join("/"),key,cfg}})();
+const WV=window.chrome&&window.chrome.webview;
 // ---------- theme ----------
 let theme={mode:"system",pal:"Glacier",sync:true};
 try{const t=JSON.parse(localStorage.getItem("at_theme"));if(t&&t.pal)theme=Object.assign(theme,t)}catch(e){}
+if(POP&&POP.cfg.pal)theme={mode:POP.cfg.mode||"system",pal:POP.cfg.pal,sync:false};
 function vars(p,dark){const h=p[1],s=p[2];return dark?{bg:`hsl(${h} ${s}% 7%)`,surface:`hsl(${h} ${s}% 10.5%)`,raised:`hsl(${h} ${s}% 14.5%)`,line:`hsl(${h} ${s}% 21%)`,text:`hsl(${h} ${Math.min(s,15)}% 92%)`,muted:`hsl(${h} ${Math.min(s,14)}% 68%)`,accent:p[3],on:p[4]}:{bg:`hsl(${h} ${s}% 96.5%)`,surface:"#fff",raised:`hsl(${h} ${s}% 93%)`,line:`hsl(${h} ${s}% 85%)`,text:`hsl(${h} ${Math.min(s,25)}% 12%)`,muted:`hsl(${h} ${Math.min(s,12)}% 36%)`,accent:p[5],on:"#fff"}}
 function isDark(){return theme.mode==="dark"||(theme.mode==="system"&&matchMedia("(prefers-color-scheme: dark)").matches)}
 function applyTheme(save){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark()),r=document.documentElement;for(const k in v)r.style.setProperty("--"+k,v[k]);r.classList.toggle("light",!isDark());r.style.colorScheme=isDark()?"dark":"light";
- const m=$('meta[name=theme-color]');if(m)m.content=v.surface;try{localStorage.setItem("at_theme",JSON.stringify(theme))}catch(e){}
+ const m=$('meta[name=theme-color]');if(m)m.content=v.surface;if(window.AT_WINBG)window.AT_WINBG();if(POP)return;try{localStorage.setItem("at_theme",JSON.stringify(theme))}catch(e){}
  if(save&&theme.sync&&S.me&&S.me.user)api("/api/me/prefs","POST",{theme}).catch(()=>{})}
 applyTheme();matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>applyTheme());
 
@@ -49,7 +57,7 @@ const pct=v=>Math.round(v||0)+"%";
 const cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
 
 // ---------- icons ----------
-const IC={qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',upload:'<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',monitor:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',tasks:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h8"/>',files:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',transfers:'<path d="M7 7h13l-3-3M17 17H4l3 3"/>',tools:'<path d="M14 7a4 4 0 0 0 5 5l-8 8a2.1 2.1 0 0 1-3-3z"/>',connectors:'<path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/>',admin:'<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',bell:'<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',folder:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',file:'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>',power:'<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',plus:'<path d="M12 5v14M5 12h14"/>',down:'<path d="M12 4v12M6 10l6 6 6-6M5 20h14"/>',up:'<path d="M12 20V8M6 14l6-6 6 6M5 4h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',check:'<path d="M5 12l5 5 9-10"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',refresh:'<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',nas:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 17h.01"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',warn:'<path d="M12 3l10 18H2zM12 10v5M12 18h.01"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',play:'<path d="M7 4l13 8-13 8z"/>',pause:'<path d="M7 4h4v16H7zM13 4h4v16h-4z"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',back:'<path d="M15 6l-6 6 6 6"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',snow:'<path d="M12 2v20M4.9 7l14.2 10M4.9 17L19.1 7M9 4l3 3 3-3M9 20l3-3 3 3"/>',restart:'<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',screenoff:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M3 3l18 18"/>',hub:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',pi:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',chev:'<path d="M6 9l6 6 6-6"/>',chevup:'<path d="M6 15l6-6 6 6"/>',pie:'<path d="M12 3v9h9"/><path d="M21 12a9 9 0 1 1-9-9"/>',archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>'};
+const IC={qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',upload:'<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',monitor:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',tasks:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h8"/>',files:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',transfers:'<path d="M7 7h13l-3-3M17 17H4l3 3"/>',tools:'<path d="M14 7a4 4 0 0 0 5 5l-8 8a2.1 2.1 0 0 1-3-3z"/>',connectors:'<path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/>',admin:'<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',bell:'<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',folder:'<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',file:'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>',power:'<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',plus:'<path d="M12 5v14M5 12h14"/>',down:'<path d="M12 4v12M6 10l6 6 6-6M5 20h14"/>',up:'<path d="M12 20V8M6 14l6-6 6 6M5 4h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',check:'<path d="M5 12l5 5 9-10"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',refresh:'<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',nas:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 17h.01"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',warn:'<path d="M12 3l10 18H2zM12 10v5M12 18h.01"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',play:'<path d="M7 4l13 8-13 8z"/>',pause:'<path d="M7 4h4v16H7zM13 4h4v16h-4z"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',back:'<path d="M15 6l-6 6 6 6"/>',more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',snow:'<path d="M12 2v20M4.9 7l14.2 10M4.9 17L19.1 7M9 4l3 3 3-3M9 20l3-3 3 3"/>',restart:'<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',screenoff:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M3 3l18 18"/>',hub:'<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',pi:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',chev:'<path d="M6 9l6 6 6-6"/>',chevup:'<path d="M6 15l6-6 6 6"/>',pie:'<path d="M12 3v9h9"/><path d="M21 12a9 9 0 1 1-9-9"/>',pin:'<path d="M9 4h6l-1 6 4 3v1H6v-1l4-3zM12 14v7"/>',popout:'<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',window:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>'};
 const svg=(k,s)=>`<svg width="${s||20}" height="${s||20}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]||""}</svg>`;
 
 // ---------- permissions ----------
@@ -79,7 +87,7 @@ function dialog(o){
   d.querySelectorAll("[data-close]").forEach(b=>b.onclick=e=>{e.preventDefault();close(null)});
   const okb=d.querySelector("#dok");
   const go=async e=>{e&&e.preventDefault();const vals=formValues(d.querySelector("#dform"));if(!o.onOk){close(vals);return}
-   okb.disabled=true;try{const r=await o.onOk(vals,d);if(r!==false)close(r===undefined?vals:r)}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}finally{okb.disabled=false}};
+   okb.disabled=true;const bt=setTimeout(()=>okb.classList.add("busy"),180);try{const r=await o.onOk(vals,d);if(r!==false)close(r===undefined?vals:r)}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}finally{clearTimeout(bt);okb.classList.remove("busy");okb.disabled=false}};
   if(okb&&o.hold){
    // power commands: the button acts only after it is held for three seconds
    let t=null,t0=0,raf=0;const base=okb.textContent;
@@ -125,7 +133,7 @@ async function boot1(){
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
  if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
-  if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false){theme=Object.assign(theme,S.me.theme);applyTheme()}
+  if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
@@ -313,7 +321,9 @@ function shell(){
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
   <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
   <div class="me"><b>${esc(S.me.user)}</b><span class="small muted">${S.me.master?"Master":cap(S.me.role||"")} · ${esc(S.me.site)}</span><button class="btn sm" data-act="logout">Sign out</button></div>`;
- updateReach();updateBadges();renderPending();renderRelay();renderConflicts();renderShortcuts();restoreAddonWindows()}
+ updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
+ // in DSM's window: a link to the full web interface in its own tab (0.6.8)
+ const fg=$("#fullgui");if(window.AT_BASE&&fg!==NOWHERE){const me=nodeById(S.me.node)||{};fg.href=`https://${location.hostname}:${me.port||47110}/`;fg.innerHTML=svg("link",16)+"<span>Full web interface</span>";fg.classList.remove("hide")}}
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
@@ -354,13 +364,15 @@ const tabs=(list,cur,act)=>`<div class="tabs" role="tablist">${list.map(t=>`<but
 const VIEWS={};
 function go(v){location.hash="#/"+v}
 function route(){
- const h=(location.hash||"#/home").slice(2).split("/");S.view=h[0]||"home";S.sub=h.slice(1).join("/");
+ let h=(location.hash||"#/home").slice(2).split("/");
+ if(POP){popShell();h=[POP.kind];if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
+ S.view=h[0]||"home";S.sub=h.slice(1).join("/");
  S.timers.forEach(clearInterval);S.timers=[];
  const top=S.view==="more"?"more":S.view;
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
- window.scrollTo(0,0)}
+ const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
 addEventListener("hashchange",()=>{if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}
 
@@ -404,9 +416,22 @@ document.addEventListener("click",async e=>{
   else if(act==="setuprestore")setupScreen($("#auth"),S.status,"restore");
   else if(act==="notes")showNotes();
   else if(act==="pick"){setNode(arg);route()}
-  else if(ACT[act])await ACT[act](arg,b,e);
+  else if(ACT[act])await busy(b,()=>ACT[act](arg,b,e));
  }catch(err){toast(err.message,5000)}
 });
+// busy (0.6.8): while an action runs, its button turns into a spinner in the theme's colour.
+// While the action waits for a dialog to be answered nothing spins; when the button was
+// redrawn meanwhile, a spinner shows in the corner instead.
+let busyN=0;
+function ringOn(on){let r=document.getElementById("busyring");if(on&&!r){r=document.createElement("div");r.id="busyring";r.setAttribute("aria-hidden","true");document.body.appendChild(r)}else if(!on&&r)r.remove()}
+async function busy(b,f){const t0=Date.now();let ring=false;
+ const tick=()=>{const d=document.querySelector("dialog[open]"),waiting=d&&!d.contains(b),show=!waiting&&Date.now()-t0>180;
+  b.classList.toggle("busy",show&&b.isConnected);if(show&&b.isConnected)b.setAttribute("aria-busy","true");
+  const r=show&&!b.isConnected;if(r!==ring){ring=r;busyN+=r?1:-1;ringOn(busyN>0)}};
+ const iv=setInterval(tick,100);
+ try{return await f()}finally{clearInterval(iv);b.classList.remove("busy");b.removeAttribute("aria-busy");if(ring){busyN--;ringOn(busyN>0)}}}
+// the same for actions started from code (api calls a page waits on)
+async function withBusy(f){busyN++;ringOn(true);try{return await f()}finally{busyN--;ringOn(busyN>0)}}
 document.addEventListener("change",e=>{const t=e.target.closest("[data-change]");if(t&&ACT[t.dataset.change])Promise.resolve(ACT[t.dataset.change](t.value,t,e)).catch(err=>toast(err.message))});
 document.addEventListener("input",e=>{const t=e.target.closest("[data-input]");if(t&&ACT[t.dataset.input])ACT[t.dataset.input](t.value,t,e)});
 
@@ -431,9 +456,10 @@ ACT.pendDiscard=async a=>{if(!await confirmDo("Discard the staged changes? The c
 
 // ---------- remote desktop ----------
 ACT.rdp=async id=>{const n=nodeById(id);
- const r=await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:"3389",options:[["3389","Windows Remote Desktop"],["5900","VNC"]]}],
+ const r=await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:n.os==="windows"?"rtc":"3389",options:(n.os==="windows"?[["rtc","Screen in this window (WebRTC, nothing to install)"]]:[]).concat([["3389","Windows Remote Desktop"],["5900","VNC"]])}],
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
+ if(r.port==="rtc"){await ACT.rtcOpen(id);return}
  if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the site.</p>`,cancel:"Close"});return}
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port});
  const wv=window.chrome&&window.chrome.webview;
@@ -445,6 +471,38 @@ ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast
 
 // a device's own web interface (DSM), 0.6.3: at home its home address; away, the site's internet
 // name on the same port; when that does not answer, through the relay, with a warning
+// DSM in an Action Tunnel window (0.6.8). In the Windows app: a window of its own, where DSM
+// works as in a browser tab. In a browser: a window on the page with DSM in a frame, through
+// this device's relay, which lets DSM 7.2 be shown there (its iframe protection refuses
+// frames from other addresses).
+ACT.dsmWindow=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;
+ if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id}));return}
+ openDsmFrame(n)};
+// the address of a device's web interface from here: at home its own; away the site's
+// internet name if that answers, else a one-time link through the relay
+async function webUiUrl(n){const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
+ if(local)return n.webUi;const u=new URL(n.webUi),dd=n.ddns||(S.site.settings||{}).ddns||"";
+ if(dd){const t=`${u.protocol}//${dd}:${u.port||(u.protocol==="https:"?443:80)}${u.pathname}`;try{const c=new AbortController();setTimeout(()=>c.abort(),4000);await fetch(t,{mode:"no-cors",signal:c.signal});return t}catch(e){}}
+ return (await api("/api/webui/ticket","POST",{node:n.id})).url}
+async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+key)||"{}")}catch(e){}
+ const old=document.querySelector(`.awin[data-dsm="${CSS.escape(n.id)}"]`);if(old){old.style.zIndex=42;return}
+ let r;try{r=await api("/api/webui/ticket","POST",{node:n.id})}catch(e){toast(e.message,6000);return}
+ const w=document.createElement("div");w.className="awin dsm";w.dataset.dsm=n.id;w.setAttribute("role","dialog");w.setAttribute("aria-label","DSM · "+n.name);
+ Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});
+ w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
+  <div class="awb"><iframe class="dsmf" src="${esc(r.url)}" title="DSM of ${esc(n.name)}" allow="clipboard-read; clipboard-write; fullscreen" referrerpolicy="no-referrer"></iframe></div>
+  <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If DSM stays blank: the browser has not accepted this device's certificate yet (<a href="${esc(r.url.replace(/__at\/open.*$/,""))}" target="_blank" rel="noopener">open it once</a>), or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>.</p>`;
+ document.body.appendChild(w);
+ const save=()=>{try{localStorage.setItem("at_aw_"+key,JSON.stringify({x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight}))}catch(e){}};
+ w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");const fr=w.querySelector("iframe");fr.style.pointerEvents="none";
+  const mv=ev=>{w.style.left=Math.min(innerWidth-80,Math.max(-w.offsetWidth+120,ev.clientX-x0))+"px";w.style.top=Math.min(innerHeight-40,Math.max(0,ev.clientY-y0))+"px"};
+  const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);w.classList.remove("moving");fr.style.pointerEvents="";save()};addEventListener("pointermove",mv);addEventListener("pointerup",up)});
+ new ResizeObserver(()=>{clearTimeout(w._rs);w._rs=setTimeout(save,400)}).observe(w);
+ w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=42});
+ w.querySelector("[data-dw=close]").onclick=()=>w.remove();
+ w.querySelector("[data-dw=reload]").onclick=async()=>{try{const t=await api("/api/webui/ticket","POST",{node:n.id});w.querySelector("iframe").src=t.url}catch(e){toast(e.message)}};
+ w.querySelector("[data-dw=tab]").onclick=()=>{w.remove();ACT.openWebUi(n.id)}}
+
 ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");
  const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
  const go=u=>{if(w)w.location=u;else location.href=u};
