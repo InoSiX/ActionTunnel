@@ -124,12 +124,12 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 
 	// ---- where apps away from home come in: the site address, forwarded to the holder
-	entry := mapNode{ID: "entry", Name: "Site address", Kind: "entry", Group: "entry", Online: entryAddr != "", Addr: entryAddr}
+	entry := mapNode{ID: "entry", Name: "Cluster address", Kind: "entry", Group: "entry", Online: entryAddr != "", Addr: entryAddr}
 	el := mapLink{From: "entry", To: holder, Kind: "entry", State: "ok", Label: "TCP " + strconv.Itoa(hport) + " · UDP " + strconv.Itoa(vpnPort),
-		Text: "The router passes the site's ports to " + hname + ": TCP " + strconv.Itoa(hport) + " for commands (TLS, pinned certificate) and UDP " + strconv.Itoa(vpnPort) + " for the VPN (WireGuard)."}
+		Text: "The router passes the cluster's ports to " + hname + ": TCP " + strconv.Itoa(hport) + " for commands (TLS, pinned certificate) and UDP " + strconv.Itoa(vpnPort) + " for the VPN (WireGuard)."}
 	switch {
 	case entryAddr == "":
-		el.State, el.Issue, el.Fix = "bad", "The site has no internet address yet, so apps away from home cannot find it.", "Set the site's internet name in Settings › Connection › The whole site, or let "+hname+" find its public address (UPnP on the router)."
+		el.State, el.Issue, el.Fix = "bad", "The cluster has no internet address yet, so apps away from home cannot find it.", "Set the cluster's internet name in Settings › Connection › The whole cluster, or let "+hname+" find its public address (UPnP on the router)."
 	case hrec != nil && hrec.DoubleNAT:
 		el.State, el.Issue, el.Fix = "bad", hname+" is behind two routers (double NAT): the outer router does not pass the ports on.", "Forward TCP "+strconv.Itoa(hport)+" and UDP "+strconv.Itoa(vpnPort)+" on the outer router to the inner router, or put the inner router in access-point mode."
 	case hrec != nil && hrec.UPnP != "" && hrec.UPnP != "ok":
@@ -138,7 +138,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		el.State, el.Issue, el.Fix = "warn", "Port mapping is off on "+hname+", so the router must forward the ports by hand. Action Tunnel cannot confirm that it does.", "Forward TCP "+strconv.Itoa(hport)+" and UDP "+strconv.Itoa(vpnPort)+" to "+firstLANIP(hrec)+", or turn on Open the port automatically on "+hname+"."
 	}
 	if site == "" && pub != "" {
-		entry.Issues = append(entry.Issues, "No internet name: apps use the public address "+pub+", which can change. Set one in Settings › Connection › The whole site.")
+		entry.Issues = append(entry.Issues, "No internet name: apps use the public address "+pub+", which can change. Set one in Settings › Connection › The whole cluster.")
 	}
 	if el.Issue != "" {
 		entry.Issues = append(entry.Issues, el.Issue)
@@ -153,7 +153,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	vpnRole := ""
 	switch {
 	case vpnOff:
-		vpnRole = "VPN turned off for the site"
+		vpnRole = "VPN turned off for the cluster"
 	case !vok:
 		vpnRole = "VPN server (state unknown: " + hname + " did not answer)"
 	case vv.Running:
@@ -210,15 +210,15 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 		if id == holder {
 			m.Reach = "holder"
-			m.Roles = append(m.Roles, "Relay holder: every app away from home comes in here")
+			m.Roles = append(m.Roles, "Cluster Master: every app away from home comes in here")
 			if vpnRole != "" {
 				m.Roles = append(m.Roles, vpnRole)
 			}
 			if st.DDNSProv != "" {
-				m.Roles = append(m.Roles, "Keeps the site's internet name up to date ("+st.DDNSProv+")")
+				m.Roles = append(m.Roles, "Keeps the cluster's internet name up to date ("+st.DDNSProv+")")
 			}
 			m.Paths = append(m.Paths,
-				mapPath{From: "away", Hops: []string{"entry", id}, Text: "App → site address " + orDefault(entryAddr, "(none)") + " → router → " + n.Name + ". Commands to " + n.Name + " stop here.", State: worst(el.State, devState), Fix: el.Fix},
+				mapPath{From: "away", Hops: []string{"entry", id}, Text: "App → cluster address " + orDefault(entryAddr, "(none)") + " → router → " + n.Name + ". Commands to " + n.Name + " stop here.", State: worst(el.State, devState), Fix: el.Fix},
 				mapPath{From: "home", Hops: []string{id}, Text: "App on the home Wi-Fi → " + n.Name + " at " + lanIP + " directly.", State: devState})
 			nodes = append(nodes, m)
 			continue
@@ -226,7 +226,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 		// holder → device: how commands from away reach it
 		rl := mapLink{From: holder, To: id, Kind: "relay", State: devState, Label: "relays",
-			Text: hname + " passes commands on to " + n.Name + " over the home network (TLS, pinned certificate, signed by the site)."}
+			Text: hname + " passes commands on to " + n.Name + " over the home network (TLS, pinned certificate, signed by the cluster)."}
 		switch {
 		case !home:
 			rl.State, rl.Issue = "bad", n.Name+" is away from home: "+hname+" cannot reach it over the home network."
@@ -238,7 +238,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			rl.Issue = n.Name + " is asleep: " + hname + " wakes it first, then passes the command on."
 			rl.Fix = "Nothing to do if Wake-on-LAN works (Settings › Power and wake on " + n.Name + ")."
 		case !holderOK:
-			rl.State, rl.Issue = "bad", hname+", the relay holder, does not answer."
+			rl.State, rl.Issue = "bad", hname+", the Cluster Master, does not answer."
 		}
 		if n.Mode == "vpn" && len(n.ListenIPs) > 0 && !anyIn(n.ListenIPs, lanIPs(n)) {
 			rl.State, rl.Issue, rl.Fix = "bad", n.Name+" does not listen on the home network.", "Tick its home-network adapter under Listen on (Settings › Connection on "+n.Name+")."
@@ -247,13 +247,13 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		case !home && n.Mode == "direct" && (n.DDNS != "" || n.PublicIP != "") && n.UPnP == "ok":
 			m.Reach = "own"
 			addr := orDefault(n.DDNS, n.PublicIP) + ":" + strconv.Itoa(n.outsidePort())
-			links = append(links, mapLink{From: id, To: "entry", Kind: "direct", State: devState, Label: addr, Text: n.Name + " is away from home and takes commands at its own address " + addr + "; it keeps in sync with the site through the site address."})
+			links = append(links, mapLink{From: id, To: "entry", Kind: "direct", State: devState, Label: addr, Text: n.Name + " is away from home and takes commands at its own address " + addr + "; it keeps in sync with the cluster through the cluster address."})
 			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{id}, Text: "App → " + n.Name + "'s own address " + addr + " (it is away from home).", State: devState})
 		case !home:
 			m.Reach = "none"
-			m.Issues = append(m.Issues, "Away from home without an open address of its own: commands cannot reach it until it is home. It still connects out to the site to sync.")
+			m.Issues = append(m.Issues, "Away from home without an open address of its own: commands cannot reach it until it is home. It still connects out to the cluster to sync.")
 			links = append(links, mapLink{From: id, To: "entry", Kind: "app", State: map[bool]string{true: "warn", false: "off"}[on], Label: "syncs out only",
-				Text: n.Name + " is away from home. It connects out to the site to keep in sync, but nothing can connect in to it.", Issue: n.Name + " cannot take commands while away.", Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
+				Text: n.Name + " is away from home. It connects out to the cluster to keep in sync, but nothing can connect in to it.", Issue: n.Name + " cannot take commands while away.", Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
 			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"entry", holder}, Text: "Commands stop at " + hname + ": " + n.Name + " is away and has no open address of its own.", State: "bad",
 				Fix: "Settings › Connection on " + n.Name + ": Direct, with its own internet name."})
 		case direct:
@@ -266,7 +266,7 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			m.Reach = "relay"
 			ps := worst(el.State, rl.State)
 			links = append(links, rl)
-			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"entry", holder, id}, Text: "App → site address " + orDefault(entryAddr, "(none)") + " → router → " + hname + " → " + n.Name + " on the home network. " + n.Name + " opens nothing to the internet.", State: ps,
+			m.Paths = append(m.Paths, mapPath{From: "away", Hops: []string{"entry", holder, id}, Text: "App → cluster address " + orDefault(entryAddr, "(none)") + " → router → " + hname + " → " + n.Name + " on the home network. " + n.Name + " opens nothing to the internet.", State: ps,
 				Fix: orDefault(rl.Fix, el.Fix)})
 			if n.Mode == "direct" {
 				reason := "the router has not opened its port"
@@ -322,9 +322,9 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				links = append(links, l)
 			case atHome:
 				m.Group = "home"
-				links = append(links, mapLink{From: m.ID, To: via, Kind: "lan", State: state, Label: "home Wi-Fi", Text: d.Name + " is on the home network and sends its commands to " + vn + " directly. " + vn + " passes commands for other devices on."})
+				links = append(links, mapLink{From: m.ID, To: via, Kind: "lan", State: state, Label: "home Wi-Fi", Text: d.Name + " is on the home network and sends its commands to " + vn + " directly. " + vn + " passes commands for other Cluster Nodes on."})
 			default:
-				links = append(links, mapLink{From: m.ID, To: "entry", Kind: "app", State: state, Label: "attached to " + vn, Text: d.Name + " is away from home and sends its commands to " + vn + " through the site address. " + vn + " passes commands for other devices on."})
+				links = append(links, mapLink{From: m.ID, To: "entry", Kind: "app", State: state, Label: "attached to " + vn, Text: d.Name + " is away from home and sends its commands to " + vn + " through the cluster address. " + vn + " passes commands for other Cluster Nodes on."})
 			}
 			if !m.Online {
 				m.Issues = append(m.Issues, "Not heard from for "+agoText(time.Unix(pi.At, 0))+".")
@@ -367,17 +367,17 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // vpnLink: a client's WireGuard tunnel to the relay holder.
 func vpnLink(from, holder string, p VPNPeerRec, vv vpnView, vok, off bool) mapLink {
-	l := mapLink{From: from, To: holder, Kind: "vpn", Label: p.IP, Tunnel: true, Text: "WireGuard tunnel to the relay holder. It gave this device the address " + p.IP + "; everything inside goes on from the holder."}
+	l := mapLink{From: from, To: holder, Kind: "vpn", Label: p.IP, Tunnel: true, Text: "WireGuard tunnel to the Cluster Master. It gave this device the address " + p.IP + "; everything inside goes on from the holder."}
 	hs := vv.Handshakes[p.Pub]
 	switch {
 	case off:
-		l.State, l.Issue = "off", "The VPN is turned off for the site."
+		l.State, l.Issue = "off", "The VPN is turned off for the cluster."
 	case !vok:
 		l.State = "off"
 	case !vv.Running:
-		l.State, l.Issue, l.Fix = "bad", "The relay holder's VPN is not running"+map[bool]string{true: ": " + vv.Err, false: "."}[vv.Err != ""], "Check that UDP "+strconv.Itoa(vpnPort)+" is free on the relay holder."
+		l.State, l.Issue, l.Fix = "bad", "The Cluster Master's VPN is not running"+map[bool]string{true: ": " + vv.Err, false: "."}[vv.Err != ""], "Check that UDP "+strconv.Itoa(vpnPort)+" is free on the Cluster Master."
 	case hs == 0:
-		l.State, l.Issue = "off", "No handshake since the relay holder started: not connected."
+		l.State, l.Issue = "off", "No handshake since the Cluster Master started: not connected."
 	case time.Since(time.Unix(hs, 0)) < 3*time.Minute:
 		l.State = "ok"
 	default:
@@ -412,7 +412,7 @@ func nameOrID(recs map[string]*NodeRec, id string, a *App) string {
 	if n := decode[NodeRec](a.recGet("node", id)); n != nil {
 		return n.Name
 	}
-	return "the relay holder"
+	return "the Cluster Master"
 }
 
 // heardLately: a sign of life within the online window, whether or not it answered. Caller holds a.mu.

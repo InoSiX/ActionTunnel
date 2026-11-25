@@ -255,7 +255,7 @@ func (a *App) hDiskDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if c.U == nil || !c.U.Master {
-		fail(w, 403, "only the site's master can delete outside the published folders")
+		fail(w, 403, "only the cluster's master can delete outside the published folders")
 		return
 	}
 	p := filepath.Clean(strings.TrimSpace(in.Path))

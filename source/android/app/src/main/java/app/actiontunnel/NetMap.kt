@@ -72,7 +72,7 @@ fun NetMapScreen() {
     val hot = mutableSetOf<String>()
     selNode?.a("paths")?.objs()?.forEach { p -> p.a("hops").strs().zipWithNext().forEach { (a, b) -> hot += "$a>$b"; hot += "$b>$a" } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("How commands travel through your site's encrypted network. Tap a device or a line; pinch to zoom, double-tap to reset. 🔒 marks lines inside the VPN tunnel.", color = mut, fontSize = 13.sp) }
+        item { Text("How commands travel through your cluster's encrypted network. Tap a device or a line; pinch to zoom, double-tap to reset. 🔒 marks lines inside the VPN tunnel.", color = mut, fontSize = 13.sp) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         if (d != null) item {
             val homeDev = nodes.filter { it.s("group") == "home" && it.s("id") != holder }
@@ -96,7 +96,7 @@ fun NetMapScreen() {
                 drawRoundRect(line, topLeft = Offset(4 * px, 4 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, 96 * px),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(12 * px), style = Stroke(1 * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))))
                 drawText(tm, "AWAY FROM HOME", Offset(12 * px, 8 * px), TextStyle(fontSize = 9.sp, color = mut))
-                drawText(tm, "SITE ADDRESS", Offset(size.width / 2 + 30 * px, 140 * px), TextStyle(fontSize = 9.sp, color = mut))
+                drawText(tm, "CLUSTER ADDRESS", Offset(size.width / 2 + 30 * px, 140 * px), TextStyle(fontSize = 9.sp, color = mut))
                 drawRoundRect(line, topLeft = Offset(4 * px, 196 * px), size = androidx.compose.ui.geometry.Size(size.width - 8 * px, size.height - 200 * px),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(12 * px), style = Stroke(1 * px))
                 drawText(tm, "AT HOME (BEHIND THE ROUTER)", Offset(12 * px, 200 * px), TextStyle(fontSize = 9.sp, color = mut))
@@ -139,7 +139,7 @@ fun NetMapScreen() {
                         isH -> "RELAY HOLDER"
                         n.s("kind") == "entry" -> n.s("addr").ifEmpty { "no address" }
                         n.s("vpnIp").isNotEmpty() -> "VPN ${n.s("vpnIp")}"
-                        else -> mapOf("relay" to "via relay holder", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
+                        else -> mapOf("relay" to "via Cluster Master", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
                     }
                     if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else mut, fontWeight = if (isH) FontWeight.Bold else FontWeight.Normal))
                         drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - sb.size.width / 2 - 3 * px, p.y + r + 16 * px), androidx.compose.ui.geometry.Size(sb.size.width + 6 * px, sb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, p.y + r + 16 * px)) }
@@ -180,16 +180,16 @@ fun NetMapScreen() {
                 Text("How commands reach each device", fontWeight = FontWeight.SemiBold)
                 nodes.filter { it.a("paths").length() > 0 }.forEach { n ->
                     Column(Modifier.fillMaxWidth().clickable { sel = "node" to n.s("id") }.padding(vertical = 6.dp)) {
-                        Text(n.s("name") + if (n.s("id") == holder) " · relay holder" else "", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(n.s("name") + if (n.s("id") == holder) " · Cluster Master" else "", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         n.a("paths").objs().forEach { p -> Text((if (p.s("from") == "away") "Away: " else "Home: ") + p.a("hops").strs().joinToString(" → ") { nm(it) }, color = stc(p.s("state")), fontSize = 12.sp) }
                     }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 val v = d.optJSONObject("vpn") ?: JSONObject()
-                KV("Site address", d.s("entry").ifEmpty { "none" }, if (d.s("entry").isEmpty()) bad else Color.Unspecified)
-                KV("Relay holder", d.s("holderName"))
+                KV("Cluster address", d.s("entry").ifEmpty { "none" }, if (d.s("entry").isEmpty()) bad else Color.Unspecified)
+                KV("Cluster Master", d.s("holderName"))
                 KV("VPN", when {
-                    v.b("off") -> "Turned off for the site"
+                    v.b("off") -> "Turned off for the cluster"
                     v.b("running") -> "Running on ${d.s("holderName")}: hands out ${v.s("net")} (${v.i("clients", 0)} registered)"
                     v.b("known") -> "Not running" + if (v.s("err").isNotEmpty()) ": ${v.s("err")}" else ""
                     else -> "Unknown"

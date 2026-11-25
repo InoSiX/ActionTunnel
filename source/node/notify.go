@@ -35,6 +35,9 @@ type Note struct {
 	Body  string   `json:"body"`
 	Level string   `json:"level"` // info, warning, critical
 	Users []string `json:"users"`
+	// Client: the app window this note answers (a power action it asked for, 0.7.0); that
+	// window shows it as a popup as well
+	Client string `json:"client,omitempty"`
 }
 
 var notesMu sync.Mutex
@@ -71,6 +74,10 @@ func (a *App) raise(typ, node, title, body, level string) {
 }
 
 func (a *App) raiseFor(users []string, typ, node, title, body, level string) {
+	a.raiseForClient(users, "", typ, node, title, body, level)
+}
+
+func (a *App) raiseForClient(users []string, client, typ, node, title, body, level string) {
 	a.mu.Lock()
 	if node == "" {
 		node = a.node.Name
@@ -89,7 +96,7 @@ func (a *App) raiseFor(users []string, typ, node, title, body, level string) {
 	st := a.settings()
 	site := a.node.SiteName
 	a.mu.Unlock()
-	n := Note{ID: randHex(6), T: time.Now().Unix(), Node: node, Type: typ, Title: title, Body: body, Level: level, Users: users}
+	n := Note{ID: randHex(6), T: time.Now().Unix(), Node: node, Type: typ, Title: title, Body: body, Level: level, Users: users, Client: client}
 	notesMu.Lock()
 	a.notes = append(a.notes, n)
 	if len(a.notes) > 500 {
@@ -319,7 +326,7 @@ var alertTypes = []map[string]string{
 	{"id": "service_stopped", "name": "Service stopped"}, {"id": "reboot_pending", "name": "Restart pending"},
 	{"id": "transfer_done", "name": "Transfer finished"}, {"id": "transfer_failed", "name": "Transfer failed"},
 	{"id": "login_failed", "name": "Failed sign-ins"}, {"id": "ip_changed", "name": "Public IP changed"},
-	{"id": "relay_changed", "name": "Relay holder changed"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
+	{"id": "relay_changed", "name": "Cluster Master changed"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
 	{"id": "connector", "name": "Connector event"},
 }
 
@@ -1022,7 +1029,7 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 		return d != nil && !d.Revoked && u != nil && u.Status == "active"
 	}
 	if !devLive() {
-		fail(w, 401, "this phone has been removed from the site")
+		fail(w, 401, "this phone has been removed from the cluster")
 		return
 	}
 	fl, ok := w.(http.Flusher)

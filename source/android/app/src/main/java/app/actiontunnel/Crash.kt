@@ -90,14 +90,14 @@ fun CrashDialog(f: File, onDone: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     AppDialog(onDismissRequest = onDone, title = { Text("Action Tunnel closed unexpectedly") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Sorry about that. Here's what happened. Sending it to your site helps us fix it.", fontSize = 14.sp)
+            Text("Sorry about that. Here's what happened. Sending it to your cluster helps us fix it.", fontSize = 14.sp)
             SelectionContainer {
                 Text(f.readText(), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
                     modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
             }
         }
     }, confirmButton = {
-        Button({ AppState.scope.launchSafe { CrashLog.send(f) }; onDone() }) { Text("Send to site") }
+        Button({ AppState.scope.launchSafe { CrashLog.send(f) }; onDone() }) { Text("Send to cluster") }
     }, dismissButton = {
         Column {
             TextButton({ CrashLog.share(ctx, f); onDone() }) { Text("Share") }

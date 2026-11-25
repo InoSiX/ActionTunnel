@@ -88,9 +88,9 @@ const viewable=n=>/^(image|video|audio)$/.test(fkind(n));
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
  `<div class="row" style="margin:6px 0"><input type="search" class="grow" data-pfilter="${i}" value="${esc(P.filter||"")}" placeholder="Filter files, e.g. .mkv or *2024*.jpg (folders stay)" aria-label="Filter files"></div>`+
- `<div class="filelist"><table><thead><tr><th style="width:28px"><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name</th><th class="r">Size</th><th class="r">Modified</th></tr></thead><tbody>`+
+ `<div class="filelist"><table class="ftable"><colgroup><col style="width:30px"><col><col style="width:${fcol("size")}px"><col style="width:${fcol("mod")}px"></colgroup><thead><tr><th><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name<span class="colrs" data-col="size" title="Drag to resize"></span></th><th class="r">Size<span class="colrs" data-col="mod" title="Drag to resize"></span></th><th class="r">Modified</th></tr></thead><tbody>`+
  (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" draggable="${!P.cached}" data-ent="${esc(e.name)}" data-pane="${i}" ${e.dir?'data-dir="1"':`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
- <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
+ <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" style="flex:none" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
  <td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="4" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
  `<div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;paneActions(i)}
 // the file filter (0.6.2): only files are filtered; folders always show, so you can go into them
@@ -169,7 +169,7 @@ function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
   :`${st==="paused"?`<button class="btn sm" data-act="jobact" data-arg="resume" data-id="${j.id}" data-node="${j.node}">${svg("play",14)}Resume</button>`:`<button class="btn sm" data-act="jobact" data-arg="pause" data-id="${j.id}" data-node="${j.node}">${svg("pause",14)}Pause</button>`}${st==="queued"?`<button class="btn sm ghost" data-act="jobact" data-arg="up" data-id="${j.id}" data-node="${j.node}" aria-label="Move up">↑</button>`:""}<button class="btn sm danger" data-act="jobact" data-arg="cancel" data-id="${j.id}" data-node="${j.node}">Cancel</button>`;
  const pill={running:"acc",done:"good",failed:"crit",attention:"warn",canceled:"",queued:"",waiting:"acc",paused:"warn"}[st]||"";
  return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow"><b>${esc(j.name)}</b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p></div><span class="pill ${pill}">${esc(cap(st))}</span></div>
- ${!j.finished||st==="done"?barHTML(p,100,101):""}<div class="row between small muted"><span>${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.skipped?` · ${j.skipped} skipped`:""}${j.resumed?" · resumed from partial file":""}</span><span>${st==="running"&&j.speed?rate(j.speed)+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):j.finished?when(j.finished):esc(j.current||"")}</span></div>
+ ${!j.finished||st==="done"?barHTML(p,100,101):""}<div class="row between small muted"><span>${!j.finished&&!j.total&&!j.files?esc(j.current||(st==="queued"?"Waiting for its turn (two transfers run at a time on a device)":"Getting ready…")):`${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.skipped?` · ${j.skipped} skipped`:""}${j.resumed?" · resumed from partial file":""}`}</span><span>${j.phase==="verifying"&&!j.finished?`<span class="spin"></span> Checking the copy of ${esc(j.current||"")} on the destination`:st==="running"&&j.speed?rate(j.speed)+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):j.finished?when(j.finished):esc(j.current||"")}</span></div>
  ${j.error?`<p class="small crit">${esc(j.error)}</p>`:""}<div class="row" style="gap:6px">${acts}<button class="btn sm ghost" data-act="joblog" data-id="${j.id}">Details</button></div></div>`}
 S.jobs=[];
 VIEWS.transfers=V=>{const t=S.sub||"active";
@@ -215,9 +215,9 @@ ACT.paneIndex=async a=>{const i=+a,id=F.panes[i].loc.split("/")[1],n=nodeById(id
 // See inside a .zip, .tar(.gz/.bz2), .gz (and .7z/.rar where 7-Zip is installed), tick what to
 // take out, and pick where it goes: any device or storage. The device that holds the archive
 // extracts it and sends the files there, as a transfer.
-const isArchive=n=>/\.(zip|tar|tgz|tbz2?|gz|7z|rar)$/i.test(n)||/\.tar\.(gz|bz2)$/i.test(n);
+const isArchive=n=>/\.(zip|tar|tgz|tbz2?|txz|tzst|gz|xz|7z|rar|iso|cab|cpio|lzh)$/i.test(n)||/\.tar\.(gz|bz2|xz|zst)$/i.test(n);
 ACT.paneArchive=a=>{const P=F.panes[+a],f=P.ents.find(e=>P.sel.has(e.name)&&!e.dir);if(f)archiveOpen(joinLoc(P.loc,f.name),F.panes[1-(+a)].loc||P.loc)};
-async function archiveOpen(loc,dstDefault){const name=loc.split("/").pop(),stem=name.replace(/\.(tar\.(gz|bz2)|tgz|tbz2?|zip|tar|gz|7z|rar)$/i,"");
+async function archiveOpen(loc,dstDefault){const name=loc.split("/").pop(),stem=name.replace(/\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2?|txz|tzst|zip|tar|gz|xz|7z|rar|iso|cab|cpio|lzh)$/i,"");
  const sel=new Set();let ents=[];
  dialog({title:name,wide:true,ok:"Extract",body:`<div id="arcl"><p class="small"><span class="spin"></span> Reading the archive on ${esc(locLabel(loc.split("/").slice(0,3).join("/")))}…</p></div>
   <h4 style="margin-top:10px">Extract to</h4><div class="row end"><label class="f grow">Device or storage<select id="arcroot">${rootOptions(dstDefault)}</select></label><label class="f grow">Folder in it (empty = its top)<input id="arcsub" value="${esc(dstDefault.split("/").slice(dstDefault.startsWith("n/")?3:2).join("/"))}" placeholder="e.g. Downloads"></label></div>
@@ -298,3 +298,80 @@ document.addEventListener("drop",async e=>{if(S.view!=="files")return;const t=dr
  const r=await dialog({title:`Place in ${t.label}`,body:`<p class="small">${src.names.length>1?src.names.length+" items":`<b>${esc(src.names[0])}</b>`} from <b>${esc(locLabel(src.loc))}</b><br>into <b>${esc(locLabel(t.loc))}</b></p>`,
   extra:`<button class="btn" type="button" id="fdcopy">Copy</button>`,ok:"Move",init:d=>{d.querySelector("#fdcopy").onclick=ev=>{ev.preventDefault();d.dataset.mode="copy";d.querySelector("#dok").click()}},onOk:(v,d)=>({mode:d.dataset.mode||"move"})});
  if(!r)return;try{const j=await api("/api/jobs","POST",{src:items,dst:t.loc,mode:r.mode,conflict:"keepboth",verify:true,wake:true});toast((r.mode==="move"?"Moving":"Copying")+" on "+(j.nodeName||"")+". Follow it in Transfers.",5000);F.panes[src.pane].sel.clear();drawQueue();setTimeout(()=>{loadPane(0);loadPane(1)},2500)}catch(err){toast(err.message,6000)}});
+
+// ---------- Files 0.7.0: columns, names, right-click, text, archives, previews ----------
+// Column widths: Size and Modified keep the width they are given (dragged at the right edge
+// of the column before them), so a long name never pushes them away; the name takes the rest.
+const FCOL_DEF={size:96,mod:108};let FCOLS={};try{FCOLS=JSON.parse(localStorage.getItem("at_fcols")||"{}")}catch(e){}
+const fcol=k=>Math.max(56,Math.min(420,FCOLS[k]||FCOL_DEF[k]));
+document.addEventListener("pointerdown",e=>{const h=e.target.closest(".ftable .colrs");if(!h)return;e.preventDefault();e.stopPropagation();const k=h.dataset.col,x0=e.clientX,w0=fcol(k);
+ const set=w=>{FCOLS[k]=w;document.querySelectorAll(".ftable").forEach(t=>{const c=t.querySelectorAll("col");c[k==="size"?2:3].style.width=fcol(k)+"px"})};
+ const mv=ev=>set(Math.max(56,Math.min(420,w0-(ev.clientX-x0))));
+ const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);document.body.classList.remove("colresizing");try{localStorage.setItem("at_fcols",JSON.stringify(FCOLS))}catch(_){}};
+ document.body.classList.add("colresizing");addEventListener("pointermove",mv);addEventListener("pointerup",up)},true);
+document.addEventListener("dblclick",e=>{const h=e.target.closest(".ftable .colrs");if(!h)return;delete FCOLS[h.dataset.col];try{localStorage.setItem("at_fcols",JSON.stringify(FCOLS))}catch(_){}drawPane(0);drawPane(1)});
+// a name too long for its column scrolls by while the mouse is over it
+document.addEventListener("mouseover",e=>{const sp=e.target.closest(".filelist .fname > span, .filelist .fname a > span");if(!sp||sp.dataset.sc)return;const over=sp.scrollWidth-sp.clientWidth;if(over<=4)return;
+ sp.dataset.sc="1";sp.classList.add("fscroll");const inner=document.createElement("i");inner.textContent=sp.textContent;sp.textContent="";sp.appendChild(inner);
+ inner.style.setProperty("--sx",-over-8+"px");inner.style.animationDuration=Math.max(3,over/40)+"s";
+ const off=()=>{sp.removeEventListener("mouseleave",off);sp.textContent=inner.textContent;sp.classList.remove("fscroll");delete sp.dataset.sc};sp.addEventListener("mouseleave",off)});
+
+// what a file is, for the right-click menu
+const TEXTRE=/\.(txt|log|md|markdown|json|csv|tsv|ini|cfg|conf|config|xml|ya?ml|toml|nfo|srt|ass|vtt|bat|cmd|ps1|sh|bash|js|ts|py|go|c|h|cpp|cs|java|kt|rs|html?|css|sql|reg|properties|gitignore|env)$/i;
+const isText=n=>TEXTRE.test(n)||!/\.[^./]+$/.test(n);
+function ctxClose(){const m=document.getElementById("fctx");if(m)m.remove()}
+document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist tr[data-ent]");if(!tr)return;const i=+tr.dataset.pane,P=F.panes[i];if(!P||P.loc.startsWith("p/"))return;e.preventDefault();ctxClose();clearTimeout(FT.t);FT.row=tr;const th=document.getElementById("fthumb");if(th)th.remove();
+ const nm=tr.dataset.ent;if(!P.sel.has(nm)){P.sel=new Set([nm]);$("#pane"+i).querySelectorAll("tr[data-ent]").forEach(r=>{const on=r.dataset.ent===nm;r.classList.toggle("sel",on);const c=r.querySelector("input");if(c)c.checked=on});paneActions(i)}
+ const sel=P.ents.filter(x=>P.sel.has(x.name)),one=sel.length===1?sel[0]:null,files=sel.filter(x=>!x.dir),k=one&&!one.dir?fkind(one.name):"",it=[];
+ const add=(icon,label,fn,cls)=>it.push({icon,label,fn,cls});
+ if(one&&one.dir)add("folder","Open folder",()=>ACT.paneCd(joinLoc(P.loc,one.name),{dataset:{pane:i}}));
+ if(one&&!one.dir&&!P.cached){
+  if(k==="video"||k==="audio")add("play","Play",()=>ACT.fview(one.name,{dataset:{pane:i}}));
+  if(k==="image")add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
+  if(isText(one.name)&&!/^(image|video|audio|archive|app|disk)$/.test(k))add("doc","Open",()=>textView(joinLoc(P.loc,one.name),one));
+  if(/\.pdf$/i.test(one.name))add("doc","Open",()=>open("/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,one.name)),"_blank","noopener"));
+  if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
+  if(openablePC(P.loc))add("pc","Open on "+openablePC(P.loc).name,()=>ACT.paneOpenPC(String(i)))}
+ if(it.length)it.push(null);
+ if(!P.cached&&canAny("files.transfer")&&F.panes[1-i].loc)add("transfers",(i?"← Copy to left":"Copy to right →"),()=>{F.panes[1-i].sel=new Set();ACT.copyto()});
+ if(!P.cached&&canAny("files.transfer"))add("archive",sel.length>1?`Create compressed archive of ${sel.length} items…`:"Create compressed archive…",()=>packDialog(i));
+ if(files.length&&!P.cached&&canAny("files.download"))add("down","Download",()=>ACT.paneDownload(String(i)));
+ if(sel.length===1&&!P.cached){it.push(null);add("edit","Rename",()=>ACT.paneRename(String(i)))}
+ if(!P.cached)add("trash","Delete",()=>ACT.paneDelete(String(i)),"crit");
+ const m=document.createElement("div");m.id="fctx";m.className="ctxmenu";m.setAttribute("role","menu");
+ m.innerHTML=it.map((x,n)=>x?`<button role="menuitem" data-n="${n}" class="${x.cls||""}">${svg(x.icon,16)}<span>${esc(x.label)}</span></button>`:'<hr>').join("");
+ document.body.appendChild(m);const r=m.getBoundingClientRect();m.style.left=Math.min(e.clientX,innerWidth-r.width-8)+"px";m.style.top=Math.min(e.clientY,innerHeight-r.height-8)+"px";
+ m.onclick=ev=>{const b=ev.target.closest("[data-n]");if(!b)return;ctxClose();Promise.resolve(it[+b.dataset.n].fn()).catch(err=>toast(err.message))};
+ const f=m.querySelector("button");m.dataset.t=Date.now();if(f)f.focus({preventScroll:true});
+ m.onkeydown=ev=>{const bs=[...m.querySelectorAll("button")],k2=bs.indexOf(document.activeElement);if(ev.key==="ArrowDown"){ev.preventDefault();(bs[k2+1]||bs[0]).focus()}else if(ev.key==="ArrowUp"){ev.preventDefault();(bs[k2-1]||bs[bs.length-1]).focus()}else if(ev.key==="Escape")ctxClose()}});
+document.addEventListener("pointerdown",e=>{if(!e.target.closest("#fctx"))ctxClose()});addEventListener("blur",ctxClose);
+document.addEventListener("scroll",e=>{const m=document.getElementById("fctx");if(m&&!m.contains(e.target)&&Date.now()-(+m.dataset.t||0)>400)ctxClose()},true);
+
+// a text file, read in a window (0.7.0)
+async function textView(loc,e){const name=loc.split("/").pop(),url="/api/fs/read?preview=1&loc="+encodeURIComponent(loc),big=e&&e.size>4<<20;
+ await dialog({title:name,wide:true,cancel:"Close",extra:`<a class="btn" href="${url.replace("preview=1&","")}" download="${esc(name)}">${svg("download",16)}Download</a>`,
+  body:`<p class="xs muted">${esc(locLabel(loc.split("/").slice(0,-1).join("/")))}${e?" · "+bytes(e.size):""}${big?" · the first 4 MB":""}</p><pre class="ftext" tabindex="0"><span class="spin"></span></pre>`,
+  init:async d=>{const pre=d.querySelector(".ftext");try{const r=await fetch(url,{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||"Could not read it ("+r.status+")");
+   let t=await r.text();if(t.length>4<<20)t=t.slice(0,4<<20);pre.textContent=t||"(empty)"}catch(err){pre.innerHTML=`<span class="crit">${esc(err.message)}</span>`}}})}
+
+// packing files into one archive (0.7.0): the device that holds them does it, with libarchive
+async function packDialog(i){const P=F.panes[i],sel=[...P.sel];if(!sel.length)return;const src=sel.map(n=>joinLoc(P.loc,n));
+ const base=sel.length===1?sel[0].replace(/\.[^.]+$/,""):(P.loc.split("/").pop()||"Archive"),dev=locLabel(P.loc.split("/").slice(0,P.loc.startsWith("n/")?3:2).join("/"));
+ const r=await dialog({title:"Create compressed archive",ok:"Create",body:`<p class="small muted">${sel.length} item${sel.length>1?"s":""} from ${esc(locLabel(P.loc))}. ${esc(dev)} packs ${sel.length>1?"them":"it"} with libarchive and writes the archive where you choose, even on another device.</p>`,
+  fields:[{key:"name",label:"Archive name",value:base,required:true},{key:"format",label:"Format",type:"select",value:"zip",options:[["zip","ZIP (opens everywhere)"],["7z","7z (smallest)"],["tgz","tar.gz"],["txz","tar.xz"],["tbz","tar.bz2"],["tar","tar (not compressed)"],["store","ZIP without compression (fastest)"]]},
+   {key:"root",label:"Save on",type:"select",value:P.loc,options:[]},{key:"sub",label:"Folder in it (empty = its top)",value:P.loc.split("/").slice(P.loc.startsWith("n/")?3:2).join("/")},
+   {key:"conflict",label:"If it already exists",type:"select",value:"keepboth",options:[["keepboth","Keep both (add a number)"],["overwrite","Replace it"]]}],
+  init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(P.loc)},
+  onOk:async v=>{const ext={zip:".zip",store:".zip","7z":".7z",tgz:".tar.gz",txz:".tar.xz",tbz:".tar.bz2",tar:".tar"}[v.format];let nm=v.name.trim().replace(/[\\/]/g,"_");if(!nm.toLowerCase().endsWith(ext))nm+=ext;
+   const dst=[v.root,v.sub.trim().replace(/^\/+|\/+$/g,""),nm].filter(Boolean).join("/");
+   await api("/api/jobs","POST",{mode:"compress",format:v.format,src,dst,conflict:v.conflict,wake:true});return {nm}}});
+ if(r){toast("Packing "+r.nm+" on "+dev+". Follow it in the queue below.",6000);drawQueue()}}
+
+// a picture or video under the mouse shows a small preview after a moment (0.7.0)
+const FT={t:0,row:null};
+document.addEventListener("mouseover",e=>{const tr=e.target.closest(".filelist tr[data-fn]");if(tr===FT.row)return;FT.row=tr;clearTimeout(FT.t);const old=document.getElementById("fthumb");if(old)old.remove();if(!tr)return;
+ const i=+tr.dataset.pane,P=F.panes[i],nm=tr.dataset.fn,k=fkind(nm);if(!P||P.cached||!(k==="image"||k==="video")||!/\.(jpe?g|png|gif|mp4|mkv|avi|mov|wmv|m4v|webm|ts|mpe?g|flv|3gp)$/i.test(nm))return;
+ FT.t=setTimeout(()=>{if(FT.row!==tr||document.getElementById("fctx"))return;const b=document.createElement("div");b.id="fthumb";b.innerHTML=`<span class="spin"></span>`;document.body.appendChild(b);
+  const r=tr.getBoundingClientRect(),place=()=>{const w=b.offsetWidth,h=b.offsetHeight;b.style.left=Math.min(innerWidth-w-8,Math.max(8,r.left+80))+"px";b.style.top=(r.bottom+h+8>innerHeight?Math.max(8,r.top-h-6):r.bottom+6)+"px"};place();
+  const img=new Image();img.alt=nm;img.onload=()=>{if(FT.row!==tr){b.remove();return}b.innerHTML="";b.appendChild(img);place()};img.onerror=()=>b.remove();
+  img.src="/api/fs/thumb?loc="+encodeURIComponent(joinLoc(P.loc,nm))},450)});

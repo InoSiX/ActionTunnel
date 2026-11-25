@@ -682,7 +682,7 @@ func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
 		last = errors.New("the router has no free port")
 	}
 	if len(taken) > 0 {
-		return 0, fmt.Errorf("%v (outside ports already used by other devices: %s)", last, strings.Join(taken, ", "))
+		return 0, fmt.Errorf("%v (outside ports already used by other Cluster Nodes: %s)", last, strings.Join(taken, ", "))
 	}
 	return 0, last
 }

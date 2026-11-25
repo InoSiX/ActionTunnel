@@ -10,8 +10,10 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +33,13 @@ type JobSpec struct {
 	Exec       string   `json:"exec,omitempty"`
 	TopOnly    bool     `json:"topOnly,omitempty"` // copy a folder's own files, not its subfolders
 	Entries    []string `json:"entries,omitempty"` // mode extract: what to take out of the archive (none = all) (0.6.6)
+	Format     string   `json:"format,omitempty"`  // mode compress: zip, tgz, txz, 7z, tar, tbz, store (0.7.0)
+	// mode website (0.7.0): Src[0] is the web address; links followed, pages and size at most
+	Depth    int    `json:"depth,omitempty"`
+	MaxPages int    `json:"maxPages,omitempty"`
+	MaxMB    int    `json:"maxMb,omitempty"`
+	Subs     bool   `json:"subs,omitempty"`
+	Website  string `json:"website,omitempty"` // the saved website's record
 }
 
 type Attn struct {
@@ -52,6 +61,7 @@ type Job struct {
 	Skipped   int      `json:"skipped"`
 	Speed     float64  `json:"speed"`
 	Current   string   `json:"current"`
+	Phase     string   `json:"phase,omitempty"` // verifying: the copy is being checked (0.7.0)
 	Resumed   bool     `json:"resumed,omitempty"`
 	Error     string   `json:"error,omitempty"`
 	Attention *Attn    `json:"attention,omitempty"`
@@ -254,8 +264,12 @@ func (q *JobQueue) exec(j *Job) {
 		finish("failed", "the transfer's authorisation is no longer valid; start it again")
 		return
 	}
-	// the owner must still be allowed to use every location, within the grant's scope
 	gc := &Ctx{U: u, Name: as.U, Scope: as.Sc}
+	if j.Mode == "website" {
+		q.runWebsite(j, gc, auth, finish)
+		return
+	}
+	// the owner must still be allowed to use every location, within the grant's scope
 	for i, x := range append(append([]string{}, j.Src...), j.Dst) {
 		l, err := parseLoc(x)
 		if err != nil {
@@ -343,7 +357,12 @@ func (q *JobQueue) exec(j *Job) {
 		q.execExtract(j, open, srcs[0], dst, dstStore, finish)
 		return
 	}
+	if j.Mode == "compress" {
+		q.execCompress(j, open, srcs, dst, dstStore, finish)
+		return
+	}
 	// check sources and build the file list
+	q.set(j, func() { j.Current = "Counting the files…" })
 	items := []jobItem{}
 	var total int64
 	for i := 0; i < len(srcs); i++ {
@@ -405,7 +424,7 @@ func (q *JobQueue) exec(j *Job) {
 		}
 	}
 	q.set(j, func() {
-		j.Status, j.Total, j.Files = "running", total, len(items)
+		j.Status, j.Total, j.Files, j.Current = "running", total, len(items), ""
 		j.logf("%d files, %s", len(items), humanBytes(total))
 	})
 	var doneBefore int64
@@ -588,15 +607,29 @@ func (q *JobQueue) copyOne(j *Job, src Store, it jobItem, dst Store, dl Loc, bef
 		return false, err
 	}
 	if j.Verify {
-		q.set(j, func() { j.Current = it.rel + " (checking)" })
-		vr, err := dst.Open(part, 0)
-		if err != nil {
-			return false, err
+		// 0.7.0: the device holding the copy reads it back itself and sends only the hash;
+		// before, the whole file came back over the network, so a large file sat at 100%
+		// for as long as the copy itself had taken
+		q.set(j, func() { j.Current, j.Phase, j.Speed = it.rel, "verifying", 0 })
+		var sum []byte
+		if hs, ok := dst.(Hasher); ok {
+			sum, err = hs.Hash(part)
 		}
-		vh := sha256.New()
-		io.CopyBuffer(vh, vr, buf)
-		vr.Close()
-		if !bytes.Equal(vh.Sum(nil), h.Sum(nil)) {
+		if sum == nil {
+			vr, err := dst.Open(part, 0)
+			if err != nil {
+				return false, err
+			}
+			vh := sha256.New()
+			_, cerr := io.CopyBuffer(vh, vr, buf)
+			vr.Close()
+			if cerr != nil {
+				return false, cerr
+			}
+			sum = vh.Sum(nil)
+		}
+		q.set(j, func() { j.Phase = "" })
+		if !bytes.Equal(sum, h.Sum(nil)) {
 			dst.Remove(part)
 			return false, errors.New("the copy does not match the original (hash check failed); it was removed")
 		}
@@ -770,6 +803,29 @@ func validSpec(s *JobSpec) error {
 	if len(s.Src) == 0 || s.Dst == "" {
 		return errors.New("choose what to copy and where")
 	}
+	if s.Mode == "website" {
+		u, err := url.Parse(strings.TrimSpace(s.Src[0]))
+		if len(s.Src) != 1 || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("enter the website's address, starting with https:// or http://")
+		}
+		if _, err := parseLoc(s.Dst); err != nil {
+			return err
+		}
+		if s.Name == "" {
+			s.Name = "Website " + u.Host
+		}
+		if s.Depth == 0 {
+			s.Depth = 3
+		}
+		if s.MaxPages == 0 {
+			s.MaxPages = 500
+		}
+		if s.MaxMB == 0 {
+			s.MaxMB = 4096
+		}
+		s.Conflict = "overwrite"
+		return nil
+	}
 	for _, x := range append(append([]string{}, s.Src...), s.Dst) {
 		if _, err := parseLoc(x); err != nil {
 			return err
@@ -790,6 +846,30 @@ func validSpec(s *JobSpec) error {
 			s.Name = "Extract " + l.Base()
 		}
 	}
+	if s.Mode == "compress" { // Dst is the archive file to make (0.7.0)
+		f, ok := arcFormats[s.Format]
+		if !ok {
+			return errors.New("choose the archive's format")
+		}
+		l, _ := parseLoc(s.Dst)
+		if l.Path == "" || !strings.HasSuffix(strings.ToLower(l.Path), f.ext) {
+			return errors.New("the archive's name must end in " + f.ext)
+		}
+		r0, _ := parseLoc(s.Src[0])
+		for _, x := range s.Src[1:] {
+			if l2, _ := parseLoc(x); l2.Kind != r0.Kind || l2.ID != r0.ID {
+				return errors.New("pack files from one device at a time")
+			}
+		}
+		if s.Name == "" {
+			s.Name = "Pack " + l.Base()
+		}
+		if s.Conflict == "" {
+			s.Conflict = "keepboth"
+		}
+	} else if s.Mode != "copy" && s.Mode != "move" && s.Mode != "sync" && s.Mode != "extract" && s.Mode != "website" {
+		return errors.New("unknown transfer mode")
+	}
 	if s.Conflict == "" {
 		s.Conflict = "skip"
 	}
@@ -808,8 +888,16 @@ func (a *App) chooseExec(s JobSpec) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	self := a.node.NodeID
-	// extracting: the device that holds the archive reads it and sends the files (0.6.6)
-	if s.Mode == "extract" {
+	// a website is downloaded by the Cluster Master (0.7.0) unless the job says which device
+	if s.Mode == "website" {
+		if r := a.relayHolder(); r != "" && (r == self || a.isOnline(r)) {
+			return r
+		}
+		return self
+	}
+	// extracting: the device that holds the archive reads it and sends the files (0.6.6);
+	// packing: the device that holds the files makes the archive (0.7.0)
+	if s.Mode == "extract" || s.Mode == "compress" {
 		if l, err := parseLoc(s.Src[0]); err == nil && l.Kind == "n" && (l.ID == self || a.isOnline(l.ID)) {
 			return l.ID
 		}
@@ -846,10 +934,17 @@ func (a *App) startJob(spec JobSpec, owner, grant, source string) (*Job, error) 
 	a.mu.Lock()
 	self, selfName := a.node.NodeID, a.node.Name
 	a.mu.Unlock()
+	id := "j-" + randHex(6)
 	if exec != self {
-		b, _ := json.Marshal(map[string]any{"spec": spec, "owner": owner, "grant": grant, "source": source})
+		// the job's ID is chosen here (0.7.0): when the answer is lost (a slow or busy device
+		// past the time limit) the job may still have been created there; running it here as
+		// well made two copies of one transfer, one of them stuck at "0 B of 0 B"
+		b, _ := json.Marshal(map[string]any{"spec": spec, "owner": owner, "grant": grant, "source": source, "id": id})
 		resp, err := a.peerDo(exec, "POST", "/api/peer/jobcreate", bytes.NewReader(b), "", 20*time.Second)
 		if err != nil {
+			if j := a.peerJob(exec, id); j != nil {
+				return j, nil
+			}
 			// that node went away: run it here instead
 			exec = self
 		} else {
@@ -864,10 +959,29 @@ func (a *App) startJob(spec JobSpec, owner, grant, source string) (*Job, error) 
 			return &j, nil
 		}
 	}
-	j := &Job{ID: "j-" + randHex(6), JobSpec: spec, Owner: owner, Grant: grant, Status: "queued", Created: time.Now().Unix(), Source: source, Node: self, NodeName: selfName}
+	j := &Job{ID: id, JobSpec: spec, Owner: owner, Grant: grant, Status: "queued", Created: time.Now().Unix(), Source: source, Node: self, NodeName: selfName}
 	a.jobs.add(j)
 	return a.jobs.snapshot(j), nil
 }
+
+// peerJob asks a device for one of its jobs by ID (nil when it does not have it or does not answer).
+func (a *App) peerJob(node, id string) *Job {
+	resp, err := a.peerDo(node, "GET", "/api/peer/jobs", nil, "", 8*time.Second)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var out struct{ Jobs []*Job }
+	json.NewDecoder(resp.Body).Decode(&out)
+	for _, j := range out.Jobs {
+		if j.ID == id {
+			return j
+		}
+	}
+	return nil
+}
+
+var jobIDRe = regexp.MustCompile(`^j-[0-9a-f]{12}$`)
 
 // snapshot copies a job under the queue lock, for answers sent while it runs.
 func (q *JobQueue) snapshot(j *Job) *Job {
@@ -884,9 +998,18 @@ func (a *App) hPeerJobCreate(w http.ResponseWriter, r *http.Request) {
 		Owner  string
 		Grant  string
 		Source string
+		ID     string
 	}
 	if !readJSON(w, r, &in) {
 		return
+	}
+	if in.ID != "" && jobIDRe.MatchString(in.ID) {
+		if old := a.jobs.get(in.ID); old != nil { // asked again after a lost answer
+			writeJSON(w, 200, a.jobs.snapshot(old))
+			return
+		}
+	} else {
+		in.ID = "j-" + randHex(6)
 	}
 	a.mu.Lock()
 	as, _, err := a.verifyAssertion(in.Grant, "*", "*")
@@ -895,7 +1018,11 @@ func (a *App) hPeerJobCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "the transfer's authorisation is not valid")
 		return
 	}
-	for _, x := range append(append([]string{}, in.Spec.Src...), in.Spec.Dst) {
+	plocs := append(append([]string{}, in.Spec.Src...), in.Spec.Dst)
+	if in.Spec.Mode == "website" {
+		plocs = []string{in.Spec.Dst}
+	}
+	for _, x := range plocs {
 		l, err := parseLoc(x)
 		if err != nil || !scopeCovers(as.Sc, l) {
 			fail(w, 403, "the transfer's authorisation does not cover "+x)
@@ -910,7 +1037,7 @@ func (a *App) hPeerJobCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	j := &Job{ID: "j-" + randHex(6), JobSpec: in.Spec, Owner: in.Owner, Grant: in.Grant, Status: "queued", Created: time.Now().Unix(), Source: in.Source, Node: self, NodeName: selfName}
+	j := &Job{ID: in.ID, JobSpec: in.Spec, Owner: in.Owner, Grant: in.Grant, Status: "queued", Created: time.Now().Unix(), Source: in.Source, Node: self, NodeName: selfName}
 	a.jobs.add(j)
 	writeJSON(w, 200, a.jobs.snapshot(j))
 }
@@ -924,9 +1051,13 @@ func (a *App) hJobCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
-	for i, x := range append(append([]string{}, spec.Src...), spec.Dst) {
+	locs := append(append([]string{}, spec.Src...), spec.Dst)
+	if spec.Mode == "website" { // only the destination is a location
+		locs = []string{spec.Dst}
+	}
+	for i, x := range locs {
 		l, _ := parseLoc(x)
-		if err := a.fsAuth(c, l, i == len(spec.Src) || spec.Mode == "move"); err != nil {
+		if err := a.fsAuth(c, l, i == len(locs)-1 || spec.Mode == "move"); err != nil {
 			fail(w, 403, err.Error())
 			return
 		}

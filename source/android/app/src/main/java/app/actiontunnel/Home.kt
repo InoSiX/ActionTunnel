@@ -288,7 +288,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
             Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = muted())
         }
         Spacer(Modifier.width(4.dp))
-        if (n.b("relay")) Icon(Icons.Outlined.Hub, "Relay holder", Modifier.size(15.dp), tint = muted())
+        if (n.b("relay")) Icon(Icons.Outlined.Hub, "Cluster Master", Modifier.size(15.dp), tint = muted())
         Spacer(Modifier.width(6.dp))
         var why by remember { mutableStateOf(false) }
         if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
@@ -300,7 +300,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
-        if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Relay holder settings", Modifier.size(18.dp), tint = muted()) }
+        if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Cluster Master settings", Modifier.size(18.dp), tint = muted()) }
     }
 }
 
@@ -324,7 +324,7 @@ fun DeviceInfo(n: JSONObject) {
         if (upd) UpdateDeviceDialog(n) { upd = false }
         KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
         if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
-        if (n.b("relay")) KV("Role", "Relay holder (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
+        if (n.b("relay")) KV("Role", "Cluster Master (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
         Row {
             if (n.s("webUi").isNotEmpty()) TextButton({ openWebUI(n) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
             if (AppState.can("devices.config", n.s("id"))) TextButton({ openDeviceSettings(n.s("id")) }) { Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Settings") }
@@ -718,7 +718,7 @@ fun openWebUI(n: JSONObject) = AppState.scope.launchSafe {
     }
     // not reachable from outside: through the relay
     val r = AppState.api("POST", "/api/webui/ticket", jobj("node" to n.s("id")))
-    AppState.toast(if (ddns.isEmpty()) "No internet name for the site yet: opening ${n.s("name")} through ${AppState.nodeName(AppState.conn?.nodeId ?: "")}. " + r.s("warning")
+    AppState.toast(if (ddns.isEmpty()) "No internet name for the cluster yet: opening ${n.s("name")} through ${AppState.nodeName(AppState.conn?.nodeId ?: "")}. " + r.s("warning")
         else "$ddns doesn't answer on port $port (the router doesn't forward it). " + r.s("warning"))
     if (!r.b("mapped") && r.s("error").isNotEmpty()) AppState.toast("The relay port isn't open on the router (${r.s("error")}); this only works where the router passes port ${r.i("port", 0)}.")
     openUrl(r.s("url"))
@@ -745,7 +745,7 @@ fun PhoneCard() {
             KV("Network", net.s("type") + (if (net.has("rssi")) " · ${net.i("rssi")} dBm · ${net.i("linkMbps")} Mb/s" + (if (net.s("ghz").isNotEmpty()) " · ${net.s("ghz")} GHz" else "") else "") + if (net.b("metered")) " · metered" else "")
             if (net.has("rx")) KV("Traffic now", "↓ ${rate(net.d("rx"))}  ↑ ${rate(net.d("tx"))}")
             KV("Action Tunnel used", "↓ ${bytes(net.d("appRx"))}  ↑ ${bytes(net.d("appTx"))}")
-            KV("Reaches the site", (when (site.s("path")) { "LAN" -> "home network"; "relay" -> "through the relay holder"; "" -> "—"; else -> site.s("path") }) + if (site.s("via").isNotEmpty()) " · ${site.s("via")}" else "")
+            KV("Reaches the cluster", (when (site.s("path")) { "LAN" -> "home network"; "relay" -> "through the Cluster Master"; "" -> "—"; else -> site.s("path") }) + if (site.s("via").isNotEmpty()) " · ${site.s("via")}" else "")
             KV("VPN", cap(site.s("vpn")))
             KV("Power", listOfNotNull(if (p.b("powerSave")) "battery saver on" else null, "heat ${p.s("thermal")}").joinToString(" · "), if (p.s("thermal") in listOf("severe", "critical", "shutdown")) crit() else Color.Unspecified)
             KV("Up for", dur(p.l("uptime")))

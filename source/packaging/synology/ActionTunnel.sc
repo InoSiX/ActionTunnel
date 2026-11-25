@@ -12,6 +12,6 @@ dst.ports="47111/udp"
 
 [ActionTunnelVPN]
 title="Action Tunnel VPN"
-desc="WireGuard VPN served by the relay holder"
+desc="WireGuard VPN served by the Cluster Master"
 port_forward="yes"
 dst.ports="47112/udp"

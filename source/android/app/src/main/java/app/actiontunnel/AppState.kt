@@ -133,6 +133,7 @@ object AppState {
     fun onForeground() {
         val away = System.currentTimeMillis() - backgroundAt
         foreground = true
+        AppUpdate.resume(ctx) // back from "install unknown apps": the update goes on (0.7.0)
         if (backgroundAt == 0L) return
         resumedAt = System.currentTimeMillis()
         val c = conn
@@ -153,7 +154,7 @@ object AppState {
     }
 
     suspend fun api(method: String, p: String, body: JSONObject? = null, node: String? = null): JSONObject {
-        val c = conn ?: throw ApiError(0, "No site")
+        val c = conn ?: throw ApiError(0, "No cluster")
         try {
             return c.call(method, p, body, node)
         } catch (e: ApiError) {
@@ -168,7 +169,7 @@ object AppState {
     suspend fun nodeApi(method: String, p: String, body: JSONObject? = null) = api(method, p, body, node)
 
     suspend fun login(user: String, pass: String, totp: String): JSONObject {
-        val c = conn ?: throw ApiError(0, "No site")
+        val c = conn ?: throw ApiError(0, "No cluster")
         // sessions belong to the device that issued them: sign in through the always-on
         // agent (relay holder) when it answers, so the session survives PCs going to sleep
         c.connect(preferRelay = true)
@@ -232,7 +233,7 @@ object AppState {
                 Store.upsert(st)
             }
         } catch (e: ApiError) {
-            if (e.code != 401) toast(e.message ?: "Cannot reach the site")
+            if (e.code != 401) toast(e.message ?: "Cannot reach the cluster")
         }
     }
 

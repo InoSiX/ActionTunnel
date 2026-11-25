@@ -73,7 +73,7 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	steps := []step{}
 	if !holder {
-		writeJSON(w, 200, map[string]any{"verdict": "unknown", "text": "This device does not hold the relay; ask the relay holder.", "steps": steps})
+		writeJSON(w, 200, map[string]any{"verdict": "unknown", "text": "This device does not hold the relay; ask the Cluster Master.", "steps": steps})
 		return
 	}
 	vpnSrv.mu.Lock()
@@ -126,7 +126,7 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		pub = ip
 	}
 	if dd == "" {
-		steps = append(steps, step{"Internet name", "warn", "The site has no internet name: devices away from home use the public address " + pub + ", which can change."})
+		steps = append(steps, step{"Internet name", "warn", "The cluster has no internet name: devices away from home use the public address " + pub + ", which can change."})
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		ips, err := net.DefaultResolver.LookupHost(ctx, dd)

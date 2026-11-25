@@ -164,12 +164,12 @@ object Vpn {
             val pk = info.s("serverPub")
             if (pk.isNotEmpty()) s.peer(com.wireguard.crypto.Key.fromBase64(pk))?.let { handshake = it.latestHandshakeEpochMillis() }
         } catch (_: Exception) {}
-        val holderName = info.s("holderName").ifEmpty { "the relay holder" }
+        val holderName = info.s("holderName").ifEmpty { "the Cluster Master" }
         if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
         if (handshake == 0L && waited > 15_000) {
             val next = candidates(info).firstOrNull { it !in tried }
-            val holder = info.s("holderName").ifEmpty { "the relay holder" }
+            val holder = info.s("holderName").ifEmpty { "the Cluster Master" }
             val port = info.i("port", 47112)
             if (next != null) lock.withLock {
                 detail = "No answer at $endpoint. Trying $next…"
@@ -225,7 +225,7 @@ suspend fun vpnDiagnostics(): String {
     if (i.length() > 0) sb.append("config address=").append(i.s("address")).append(" dns=").append(i.s("dns")).append(" allowed=").append(i.a("allowed").strs())
         .append(" endpoints=").append(i.a("endpoints").strs()).append(" lan=").append(i.a("lanEndpoints").strs()).append(" mtu=").append(i.i("mtu", 0)).append('\n')
     val holder = i.s("holder").ifEmpty { try { AppState.api("GET", "/api/vpn").s("holder") } catch (_: Exception) { "" } }
-    sb.append("\n[relay holder]\n")
+    sb.append("\n[Cluster Master]\n")
     try {
         val d = AppState.api("GET", "/api/vpn/diag", node = holder.ifEmpty { null })
         sb.append(d.toString(2)).append('\n')
@@ -252,7 +252,7 @@ fun VpnDiagDialog(onDone: () -> Unit) {
             androidx.compose.material3.TextButton(onDone) { Text("Close") }
         }
     }, title = { Text("VPN diagnostics") }, text = {
-        if (text.isEmpty()) Text("Asking the phone and the relay holder…", color = muted())
+        if (text.isEmpty()) Text("Asking the phone and the Cluster Master…", color = muted())
         else Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             SelectionContainer { Text(text, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
         }
@@ -269,7 +269,7 @@ fun VpnScreen() {
     var up by remember { mutableStateOf(false) }
     Every(5000) { Vpn.watch(); up = Vpn.isUp(); try { status = AppState.api("GET", "/api/vpn") } catch (_: Exception) {} }
     if (diag) VpnDiagDialog { diag = false }
-    val holder = status.s("holderName").ifEmpty { Vpn.info.s("holderName").ifEmpty { "the relay holder" } }
+    val holder = status.s("holderName").ifEmpty { Vpn.info.s("holderName").ifEmpty { "the Cluster Master" } }
     fun apply() = AppState.scope.launchSafe { Vpn.reapply() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -327,7 +327,7 @@ fun VpnScreen() {
                 }
             }
         }
-        if (status.b("siteOff")) item { Banner("The VPN is off for this site (Settings › Connection).", warnC()) }
+        if (status.b("siteOff")) item { Banner("The VPN is off for this cluster (Settings › Connection).", warnC()) }
         else if (status.has("allowed") && !status.b("allowed")) item { Banner("The VPN is off for your account. Ask the master to turn it on.", warnC()) }
         if (status.has("reachable") && !status.b("reachable")) item { Banner("$holder doesn't have an internet name yet, so the VPN only connects at home. Set it up in Settings › Connection on $holder.", warnC()) }
         item {

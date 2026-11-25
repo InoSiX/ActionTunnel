@@ -62,6 +62,7 @@ namespace ActionTunnel.Desktop
         {
             bool tray = args.Contains("--tray");
             for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--port") int.TryParse(args[i + 1], out Port);
+            if (args.Contains("--rtc-agent")) { RunRtcAgent(args); return; }
             if (tray && Settings.Get("NoAutostart", false)) return;
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
@@ -80,6 +81,23 @@ namespace ActionTunnel.Desktop
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true)));
             }
+        }
+
+        /// <summary>
+        /// The remote screen's agent (0.7.0): started by the service as SYSTEM in the console
+        /// session for one viewer; captures and controls the screen, including programs run as
+        /// administrator and the sign-in screen, and ends with the session. Arguments:
+        /// --rtc-agent --sid ID --port N --opts BASE64(JSON) --viewer BASE64(name).
+        /// </summary>
+        static void RunRtcAgent(string[] args)
+        {
+            string A(string k) { var i = Array.IndexOf(args, k); return i >= 0 && i < args.Length - 1 ? args[i + 1] : ""; }
+            string B64(string v) { try { return Encoding.UTF8.GetString(Convert.FromBase64String(v)); } catch { return ""; } }
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            ServicePointManager.ServerCertificateValidationCallback = (o, cert, chain, err) =>
+                cert != null && PinnedFingerprint() != "" && Sha256Hex(cert.GetRawCertData()) == PinnedFingerprint();
+            var st = new RtcStreamer(A("--sid"), Port, B64(A("--opts")), B64(A("--viewer"))) { Agent = true };
+            try { st.RunAsync(null).Wait(); } catch { }
         }
 
         static Task<CoreWebView2Environment> env;
@@ -138,7 +156,7 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Open in my browser", null, (o, e) => OpenBrowser()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
             menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
-            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => RtcStreamer.StopAll()) { Visible = false, ForeColor = Color.Firebrick, Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
+            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
             menu.Items.Insert(0, stopShare);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(status);
@@ -887,6 +905,12 @@ namespace ActionTunnel.Desktop
         }
 
         public void Start() => new Thread(Loop) { IsBackground = true, Name = "helper" }.Start();
+
+        /// <summary>Ends the screen sessions the service's agent runs on this desktop.</summary>
+        public void StopAgents()
+        {
+            foreach (var k in RtcStreamer.AgentSessions.Keys.ToList()) Task.Run(() => Result(k, "rtc-stop"));
+        }
         public void Stop() => running = false;
 
         string Base => $"https://127.0.0.1:{Program.Port}";
@@ -912,7 +936,7 @@ namespace ActionTunnel.Desktop
                             if (shownCode != "shown")
                             {
                                 shownCode = "shown";
-                                tray.Toast("Set up Action Tunnel", "Open Action Tunnel to create a site, or add this PC from a device already in your site. Right-click the tray icon › Show setup code (needs administrator).");
+                                tray.Toast("Set up Action Tunnel", "Open Action Tunnel to create a cluster, or add this PC from a device already in your cluster. Right-click the tray icon › Show setup code (needs administrator).");
                             }
                         }
                         else tray.SetStatus($"{name} · {site} · running", $"Action Tunnel · {name}");
@@ -990,6 +1014,18 @@ namespace ActionTunnel.Desktop
                     {
                         var st = new RtcStreamer(Str(c, "text"), int.TryParse(Str(c, "action"), out var rp) ? rp : Program.Port, Str(c, "cmd"), Str(c, "body"));
                         Task.Run(() => st.RunAsync(tray));
+                    }
+                    break;
+                case "rtc-notice": // 0.7.0: the service's agent shows this screen; the tray only tells the person and offers Stop
+                    {
+                        var rsid = Str(c, "text");
+                        if (Str(c, "action") == "end") { RtcStreamer.AgentSessions.TryRemove(rsid, out _); tray.RtcChanged(); tray.Toast("Action Tunnel", "Screen sharing has ended."); }
+                        else
+                        {
+                            RtcStreamer.AgentSessions[rsid] = Str(c, "body");
+                            tray.RtcChanged();
+                            tray.Toast("Action Tunnel", $"{Str(c, "body")} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+                        }
                     }
                     break;
                 case "install-pawnio":

@@ -1329,7 +1329,7 @@ func netProfileWarning() string {
 			if err == nil {
 				if s := strings.TrimSpace(decodeConsole(out)); s != "" {
 					msg = "Windows treats this network as Public: " + strings.Join(strings.Fields(strings.ReplaceAll(s, "\r\n", "; ")), " ") +
-						". Action Tunnel accepts connections on Private and domain networks only, so other devices cannot reach this PC. In Windows, open Settings > Network & internet > the network, and choose Private."
+						". Action Tunnel accepts connections on Private and domain networks only, so other Cluster Nodes cannot reach this PC. In Windows, open Settings > Network & internet > the network, and choose Private."
 				}
 			}
 			netProfile.Lock()

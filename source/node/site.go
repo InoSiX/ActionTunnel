@@ -72,6 +72,8 @@ type UserRec struct {
 	// notifications this account dismissed (0.6.2): everything up to NotesBefore, and single ones
 	NotesBefore int64    `json:"notesBefore,omitempty"`
 	NotesHidden []string `json:"notesHidden,omitempty"`
+	// Avatar: the profile picture (0.7.0), a data: URL of a PNG, JPEG, GIF (animated too) or WebP
+	Avatar string `json:"avatar,omitempty"`
 }
 
 type NodeRec struct {
@@ -428,7 +430,7 @@ func (a *App) settings() *SiteSettings {
 // so a node holding the site key cannot inject scripts, storage, connectors or settings.
 var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
 	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
-	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer"}
+	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer"}
 
 func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
 
@@ -720,7 +722,7 @@ func (a *App) dirtyDB() {
 
 func (a *App) saveDB() {
 	if err := a.vault.Save("site.dat", a.db); err != nil {
-		logf("cannot save the site database: %v", err)
+		logf("cannot save the cluster database: %v", err)
 	}
 }
 

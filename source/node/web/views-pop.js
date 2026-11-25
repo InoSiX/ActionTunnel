@@ -21,14 +21,21 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
 // background and title bar see-through while text and controls stay solid; "Content"
 // fades the whole window. With the mouse over the window it is solid again, so it can be
 // read and used; it goes back when the mouse leaves. Windows app only.
+IC.tiles='<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>';
 const PW={hover:false,preview:0};
-const popBgT=()=>POP?Math.max(0,Math.min(90,+POP.cfg.bgT||0)):0;
+// 0.7.0: the background and title bar can go fully clear (100) while tiles are shown, and the
+// tiles' own background has a slider of its own, so tiles can float on the desktop. With no
+// tile on show the window stays at least a little visible, so it cannot be lost.
+const popHasTiles=()=>!!document.querySelector("#view .tile");
+const popBgT=()=>POP?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
+const popTileT=()=>POP?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
 const popFgT=()=>POP?Math.max(0,Math.min(75,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
-  ${WV?`<label class="pslide" title="Background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="90" step="5" value="${popBgT()}" aria-label="Background transparency"></label>
+  ${WV?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
+  <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="75" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
   <button data-pw="top" aria-pressed="${!!POP.cfg.top}" title="Keep on top of other windows" aria-label="Keep on top">${svg("pin",16)}</button>`:""}
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
@@ -48,12 +55,15 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
 
 function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP.cfg))}catch(e){}popApply()}
 // the page's own background colours with the chosen transparency
-function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1500,a=solid?1:1-popBgT()/100,r=document.documentElement;
- if(a>=1){if(r.dataset.glass){delete r.dataset.glass;applyTheme()}return}
- const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";
- ["bg","surface","raised"].forEach(k=>r.style.setProperty("--"+k,`color-mix(in srgb, ${v[k]} ${Math.round(a*100)}%, transparent)`))}
+function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1500,a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,r=document.documentElement;
+ if(a>=1&&ta>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
+ const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";const mix=(c,x)=>`color-mix(in srgb, ${c} ${Math.round(x*100)}%, transparent)`;
+ r.style.setProperty("--bg",mix(v.bg,a));r.style.setProperty("--popbar",mix(v.surface,a));
+ ["surface","raised"].forEach(k=>r.style.setProperty("--"+k,mix(v[k],ta)));
+ // fully clear tiles lose their outline as well: only the text floats
+ if(v.line)r.style.setProperty("--line",mix(v.line,Math.min(1,ta*1.5)))}
 function popApply(){if(!WV)return;const solid=PW.hover&&Date.now()-PW.preview>1500;
- if(popBgT()>0)WV.postMessage("win:glass:1");
+ if(popBgT()>0||popTileT()>0)WV.postMessage("win:glass:1");
  WV.postMessage("win:opacity:"+(solid?1:1-popFgT()/100));WV.postMessage("win:top:"+(POP.cfg.top?1:0));popGlass();
  // after a slider preview, become solid again if the mouse is still over the window
  if(PW.hover&&!solid){clearTimeout(PW.st);PW.st=setTimeout(popApply,1600)}}

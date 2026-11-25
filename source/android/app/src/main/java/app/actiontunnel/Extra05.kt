@@ -265,7 +265,7 @@ fun CloudScreen() {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SelectField("Service", prov, CLOUD_SIGNIN + CLOUD_PASSWORD) { prov = it; perr = "" }
                 if (pw) Text("MEGA encrypts every file on ${AppState.nodeName(AppState.conn?.nodeId ?: "")} before it is uploaded, with a key made from your password; MEGA itself cannot read them. " +
-                    "The password is saved with the site's storage settings on your devices, like other storage passwords. Accounts with two-factor sign-in: turn it off for this account, or use a second MEGA account.", fontSize = 13.sp)
+                    "The password is saved with the cluster's storage settings on your devices, like other storage passwords. Accounts with two-factor sign-in: turn it off for this account, or use a second MEGA account.", fontSize = 13.sp)
                 else Text("Sign in with your account on the provider's own page. ${AppState.nodeName(AppState.conn?.nodeId ?: "")} then talks to the service directly. Your password isn't stored anywhere.", fontSize = 13.sp)
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name shown in Files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (pw) {

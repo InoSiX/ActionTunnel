@@ -66,7 +66,7 @@ fun ConnectorsScreen() {
         // opened from a shortcut: show that addon (0.6.5)
         if (Shortcuts.focus.isNotEmpty() && list.any { it.s("id") == Shortcuts.focus }) { cur = Shortcuts.focus; Shortcuts.focus = "" }
         if (cur.isEmpty() || list.none { it.s("id") == cur }) cur = list.firstOrNull()?.s("id") ?: "" }
-    delConn?.let { d -> ConfirmDialog("Remove ${d.s("name")}?", "The addon and its rules are removed from the site. Nothing changes on the service itself.", "Remove", danger = true, onDismiss = { delConn = null }) {
+    delConn?.let { d -> ConfirmDialog("Remove ${d.s("name")}?", "The addon and its rules are removed from the cluster. Nothing changes on the service itself.", "Remove", danger = true, onDismiss = { delConn = null }) {
         AppState.api("DELETE", "/api/connectors?id=" + enc(d.s("id"))); AppState.toast("${d.s("name")} removed"); delConn = null; cur = ""; reload++
     } }
     val c = list.find { it.s("id") == cur }
@@ -181,7 +181,7 @@ fun AdminScreen() {
             "devices" -> {
                 items(AppState.nodes()) { n -> Card(padding = 10) { Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(n.s("name"), fontWeight = FontWeight.SemiBold); Text("${n.s("os")} · ${n.s("version")}${if (n.b("relay")) " · relay holder" else ""}", color = muted(), fontSize = 12.sp) }
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(n.s("name"), fontWeight = FontWeight.SemiBold); Text("${n.s("os")} · ${n.s("version")}${if (n.b("relay")) " · Cluster Master" else ""}", color = muted(), fontSize = 12.sp) }
                     Dot(n.b("online")) } } }
                 items(AppState.site.a("devices").objs()) { d ->
                     Card(padding = 12) {
@@ -277,12 +277,12 @@ fun SettingsScreen() {
         }
         item {
             Card(padding = 12) {
-                KV("Site", Store.site()?.name ?: ""); KV("Connection", AppState.path.ifEmpty { "not connected" }); KV("Entry point", AppState.nodeName(AppState.conn?.nodeId ?: ""))
+                KV("Cluster", Store.site()?.name ?: ""); KV("Connection", AppState.path.ifEmpty { "not connected" }); KV("Entry point", AppState.nodeName(AppState.conn?.nodeId ?: ""))
                 KV("This phone", phoneName()); KV("App version", BuildConfigVersion)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton({ pw = true }) { Text("Change password", fontSize = 13.sp) }
                     TextButton({ AppState.scope.launchSafe { AppState.logout() } }) { Text("Sign out", fontSize = 13.sp) }
-                    TextButton({ Store.site()?.let { Store.remove(it.id) }; AppState.screen = Screen.Sites }) { Text("Forget site", color = crit(), fontSize = 13.sp) }
+                    TextButton({ Store.site()?.let { Store.remove(it.id) }; AppState.screen = Screen.Sites }) { Text("Forget cluster", color = crit(), fontSize = 13.sp) }
                 }
             }
         }

@@ -67,7 +67,7 @@ func (a *App) createSiteLocked(user, pw, siteName, devName, totpSecret string) (
 	a.node.SiteRoot = u.PubKey
 	a.node.SiteName = strings.TrimSpace(siteName)
 	if a.node.SiteName == "" {
-		a.node.SiteName = "Home site"
+		a.node.SiteName = "Home cluster"
 	}
 	if n := strings.TrimSpace(devName); n != "" && len(n) <= 40 {
 		a.node.Name = n
@@ -183,7 +183,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 	a.mu.Lock()
 	if a.inSite() {
 		a.mu.Unlock()
-		return errors.New("this device is already in a site")
+		return errors.New("this device is already in a cluster")
 	}
 	a.updateWakeMACs()
 	self := NodeRec{Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: localNets(), Port: a.node.Port,
@@ -209,7 +209,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 		if out.Totp {
 			return errTotpNeeded
 		}
-		if resp.StatusCode == 409 && strings.Contains(out.Error, "not in a site") {
+		if resp.StatusCode == 409 && (strings.Contains(out.Error, "not in a cluster") || strings.Contains(out.Error, "not in a site")) {
 			return errTargetNotSite
 		}
 		if out.Error == "" {
@@ -218,7 +218,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 		return errors.New(out.Error)
 	}
 	if len(out.SiteKey) != 32 || out.SiteID == "" {
-		return errors.New("bad answer from the site")
+		return errors.New("bad answer from the cluster")
 	}
 	a.mu.Lock()
 	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey, a.node.KeyGen = out.SiteID, out.SiteName, out.SiteRoot, out.SiteKey, out.KeyGen
@@ -226,7 +226,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 	a.addrs[out.From] = addr
 	a.finishSetupLocked()
 	a.mu.Unlock()
-	logf("joined site %s through %s", out.SiteName, addr)
+	logf("joined cluster %s through %s", out.SiteName, addr)
 	select {
 	case a.syncNow <- struct{}{}:
 	default:
@@ -235,7 +235,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 }
 
 var errTotpNeeded = errors.New("enter the six-digit code from your authenticator app")
-var errTargetNotSite = errors.New("that device is not set up yet, so there is no site to join. Create the site on this device instead; the other device then shows up under Admin › Devices › Add, or finish its own setup and choose Join")
+var errTargetNotSite = errors.New("that device is not set up yet, so there is no cluster to join. Create the cluster on this device instead; the other device then shows up under Admin › Devices › Add, or finish its own setup and choose Join")
 
 func (a *App) hSetupJoin(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-AT") != "1" {
@@ -301,7 +301,7 @@ func (a *App) hAdmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.inSite() {
 		a.mu.Unlock()
-		fail(w, 409, "that device is not in a site yet")
+		fail(w, 409, "that device is not in a cluster yet")
 		return
 	}
 	u := a.userRec(in.User)
@@ -339,7 +339,7 @@ func (a *App) hAdmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if cur := a.recGet("node", id); cur != nil {
 		if n := decode[NodeRec](cur); n == nil || n.CertFP != in.Node.CertFP {
-			fail(w, 409, "a different device with this identity is already in the site")
+			fail(w, 409, "a different device with this identity is already in the cluster")
 			return
 		}
 	} else {
@@ -397,7 +397,7 @@ func (a *App) firstRun() {
 			a.mu.Unlock()
 		}
 		if addr == "" {
-			err = errors.New("no Action Tunnel site was found on the network; enter the address of a PC in the site")
+			err = errors.New("no Action Tunnel cluster was found on the network; enter the address of a PC in the cluster")
 		} else {
 			err = a.joinSite(addr, f.User, f.Password, f.Totp, "")
 		}

@@ -130,13 +130,13 @@ func (a *App) hDiagNode(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		adv = append(adv, n.Name+"'s router refused the port mapping: "+n.UPnP+". Turn UPnP on in the router, or forward the port by hand.")
 	}
 	if n.Mode == "relay" && id != holder {
-		adv = append(adv, fmt.Sprintf("%s uses relay mode: apps reach it through %s (the relay holder), which must reach it on the home network. Away from home that is the normal way in, so the LAN results above matter most.", n.Name, names[holder]))
+		adv = append(adv, fmt.Sprintf("%s uses relay mode: apps reach it through %s (the Cluster Master), which must reach it on the home network. Away from home that is the normal way in, so the LAN results above matter most.", n.Name, names[holder]))
 	}
 	if n.Mode == "lan" {
 		adv = append(adv, n.Name+" is set to Home network only: nothing from the internet is accepted, by design.")
 	}
 	if anyOK && notAns {
-		adv = append(adv, "It answers now. The site had marked it as not answering in the last 90 seconds; that clears on its own.")
+		adv = append(adv, "It answers now. The cluster had marked it as not answering in the last 90 seconds; that clears on its own.")
 	}
 	if anyOK && len(adv) == 0 {
 		adv = append(adv, "Everything answers as it should.")
@@ -210,7 +210,7 @@ func probeNode(addr, kind, want, fp, next string, names map[string]string) diagP
 		}
 		p.Result = "a different device answered (" + who + ")"
 	case certBad:
-		p.Result = "answered, but its certificate does not match the site record"
+		p.Result = "answered, but its certificate does not match the cluster record"
 	default:
 		p.OK, p.Result = true, "answers ("+strconv.FormatInt(p.Ms, 10)+" ms)"
 	}

@@ -13,7 +13,7 @@ ACT.rtcOpen=async a=>{const [id,m]=String(a).split("/"),n=nodeById(id);if(!n)ret
  rtcWindow(n,cfg,m==null?null:+m)};
 // a screen in a pop-out of its own (0.6.9): "#/pop/screen/<device>/<monitor>"
 VIEWS.screen=async V=>{const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
- if(!n){V.innerHTML='<p class="empty">This device is not in the site.</p>';return}
+ if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
  let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!cfg.ok){V.innerHTML=`<p class="empty">${esc(cfg.why||"This PC cannot share its screen.")}</p>`;return}
  if(RTC[id+"/"+(+m||0)])return;rtcWindow(n,cfg,+m||0,true)};
@@ -31,6 +31,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b><span class="xs muted rtcst">Connecting…</span></span>
   <span class="row nowrap" style="gap:4px"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
+  <select class="rtcfps" title="Frames per second (most 30)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,25,30].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
    :`<button class="btn sm ghost" data-rw="keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button>`}
   ${pop||phone?"":`<button class="btn sm ghost icon" data-rw="pop" title="Pop out this screen into a window of its own" aria-label="Pop out">${svg("window",16)}</button>`}
@@ -40,13 +41,15 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
    <canvas tabindex="0" style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none"></canvas>
    <div class="rtcmsg" style="position:absolute;color:#ccc;text-align:center;padding:16px"><span class="spin"></span><p class="small">Connecting to ${esc(n.name)}…</p></div></div>`;
  document.body.appendChild(w);
- const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq");qs.value=q.q;
+ const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
+ // the frame rate chosen on its own (0.7.0) wins over the quality preset's
+ const QF=()=>Object.assign({},Q[qs.value],fp.value?{fps:Math.min(30,+fp.value)}:{});
  const R=RTC[rkey]={w,pc:null,inp:null};let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
  const send=o=>{try{if(R.inp&&R.inp.readyState==="open")R.inp.send(JSON.stringify(o))}catch(e){}};
  const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>send({t:"bye"}));
- const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value}))}catch(e){}};
+ const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
   const mv=ev=>{w.style.left=Math.min(innerWidth-80,Math.max(-w.offsetWidth+120,ev.clientX-x0))+"px";w.style.top=Math.min(innerHeight-40,Math.max(0,ev.clientY-y0))+"px"};
@@ -56,10 +59,14 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const pb=w.querySelector("[data-rw=pop]");if(pb)pb.onclick=()=>{const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};
  const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},Q[qs.value]));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
  w.querySelectorAll("[data-rw=g]").forEach(b=>b.onclick=()=>{send({t:"g",a:b.dataset.g});cv.focus()});
- const kb=w.querySelector("[data-rw=keys]");if(kb)kb.onclick=async()=>{const k=await dialog({title:"Send keys to "+n.name,fields:[{key:"k",label:"Keys",type:"select",options:[["win","Windows key"],["alttab","Alt+Tab"],["tm","Ctrl+Shift+Esc (Task Manager)"],["lock","Windows+L (lock)"],["desk","Windows+D (desktop)"]]}],ok:"Send"});if(!k)return;
+ const kb=w.querySelector("[data-rw=keys]");if(kb)kb.onclick=async()=>{const k=await dialog({title:"Send keys to "+n.name,fields:[{key:"k",label:"Keys",type:"select",options:[["win","Windows key"],["alttab","Alt+Tab"],["tm","Ctrl+Shift+Esc (Task Manager)"],["lock","Windows+L (lock)"],["desk","Windows+D (desktop)"],["cad","Ctrl+Alt+Del (secure sign-in)"]]}],ok:"Send"});if(!k)return;if(k.k==="cad"){send({t:"cad"});cv.focus();return}
   const K={win:["MetaLeft"],alttab:["AltLeft","Tab"],tm:["ControlLeft","ShiftLeft","Escape"],lock:["MetaLeft","KeyL"],desk:["MetaLeft","KeyD"]}[k.k];K.forEach(c=>send({t:"k",code:c,key:"",down:true}));K.slice().reverse().forEach(c=>send({t:"k",code:c,key:"",down:false}));cv.focus()};
+ // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
+ if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
+  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){pb.insertBefore(stx,g);pb.insertBefore(ctl,g)}};
+  hd.remove();w.classList.add("nohead");place();R.place=place}
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
   try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();
@@ -87,14 +94,14 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   const pc=R.pc=new RTCPeerConnection({iceServers:cfg.iceServers||[]});
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"){say(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the relay holder's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`,true);stEl.textContent="Failed"}
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"){say(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`,true);stEl.textContent="Failed"}
    else if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
-  const a=phone?await api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):await api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon},Q[q.q]),n.id);R.id=a.id;
-  if(phone)setTimeout(()=>send(Object.assign({t:"q"},Q[q.q])),1500);
+  const a=phone?await api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):await api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon},QF()),n.id);R.id=a.id;
+  if(phone)setTimeout(()=>send(Object.assign({t:"q"},QF())),1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
-  R.t=setInterval(async()=>{if(closed)return;const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
-   try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the relay holder":"direct"}})}catch(e){}
+  R.t=setInterval(async()=>{if(closed)return;if(R.place)R.place();const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
+   try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the Cluster Master":"direct"}})}catch(e){}
    if(pc.connectionState==="connected")stEl.textContent=`${via?via+" · ":""}${Math.round(frames/dt)} fps · ${bytes(bytesIn/dt)}/s`;frames=0;bytesIn=0},2000);
  }catch(e){say(esc(e.message),true);stEl.textContent="Failed"}})()}

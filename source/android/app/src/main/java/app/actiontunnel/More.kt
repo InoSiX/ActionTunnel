@@ -308,7 +308,17 @@ object Notes {
         list = AppState.api("GET", "/api/notifications").a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before }
         val seen = Store.long("notes.seen")
         AppState.notesUnseen = list.count { it.l("t") > seen }
+        // a power action this app asked for, cancelled at the PC with an answer (0.7.0): a popup
+        val shown = Store.str("notes.popped", "").split(',').toSet()
+        list.firstOrNull { it.s("type") == "power_cancelled" && it.s("client") == clientId() && it.s("id") !in shown && System.currentTimeMillis() / 1000 - it.l("t") < 3600 }?.let {
+            Store.putStr("notes.popped", (shown + it.s("id")).filter { x -> x.isNotEmpty() }.takeLast(50).joinToString(","))
+            popup = it
+        }
     }
+    /** The note shown as a popup, if any. */
+    var popup by mutableStateOf<JSONObject?>(null)
+    /** This app's own name for the power actions it sends, so their answers come back here. */
+    fun clientId(): String = Store.str("client.id").ifEmpty { ("a" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)).also { Store.putStr("client.id", it) } }
     /** Dismisses one notification (or all) for this account, on every device; also kept on the phone. */
     suspend fun dismiss(id: String?) {
         if (id == null) { Store.putLong("notes.before", System.currentTimeMillis() / 1000); Store.putStr("notes.hidden", ""); list = emptyList() }

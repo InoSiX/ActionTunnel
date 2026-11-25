@@ -29,3 +29,7 @@
 | 25 | Phone as a *source* in Files (browsing the phone's own files from a PC) | Not done: the phone is a destination; its files are sent from the app (Files › This phone) |
 | 26 | Remote shell has no terminal emulation (no full-screen programs, no prompts that wait for a key) | Line-based shell over HTTPS long polling |
 
+| 27 | Chat: should IRC programs from outside the home reach port 6697 (UPnP / router forwarding)? | Not forwarded. Home network and the Action Tunnel VPN only; the apps reach the chat through the cluster from anywhere |
+| 28 | Remote screen agent as SYSTEM (0.7.0) reaches elevated programs and the sign-in screen. Ctrl+Alt+Del needs Windows' *SoftwareSASGeneration* policy | Policy left as it is; Keys › Ctrl+Alt+Del works only where an administrator allowed it |
+| 29 | Website backup: respect robots.txt? | Not checked: it saves sites the person chooses, at a modest pace (4 at a time). Pages built by scripts after loading are saved as delivered |
+| 30 | Video previews in Files need ffmpeg on the device that holds the video | Not bundled; pictures work everywhere |

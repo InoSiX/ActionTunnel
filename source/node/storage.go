@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -511,4 +513,43 @@ func folderErr(err error) error {
 		return errors.New("that folder no longer exists")
 	}
 	return errors.New("cannot open that folder")
+}
+
+// Hasher: a store that can compute a file's SHA-256 where the file is (0.7.0), so a
+// transfer's check does not read the whole copy back over the network.
+type Hasher interface {
+	Hash(p string) ([]byte, error)
+}
+
+func (s *localStore) Hash(p string) ([]byte, error) {
+	r, err := s.Open(p, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	h := sha256.New()
+	if _, err := io.CopyBuffer(h, r, make([]byte, 1<<20)); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+// Hash asks the device to hash its own file; nil (and the caller reads it back) when the
+// device is older than 0.7.0.
+func (s *nodeStore) Hash(p string) ([]byte, error) {
+	b, _ := json.Marshal(map[string]string{"op": "sha256", "loc": s.loc(p)})
+	resp, err := s.a.peerDo(s.node, "POST", "/api/fs/op", strings.NewReader(string(b)), s.assert("POST", "/api/fs/op"), 0)
+	if err != nil {
+		return nil, nil
+	}
+	defer resp.Body.Close()
+	var out struct {
+		SHA256 string `json:"sha256"`
+		Error  string
+	}
+	json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != 200 || out.SHA256 == "" {
+		return nil, nil
+	}
+	return hex.DecodeString(out.SHA256)
 }

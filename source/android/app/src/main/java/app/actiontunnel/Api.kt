@@ -34,7 +34,7 @@ class PinnedTrust(private val pins: () -> Set<String>, private val tofu: ((Strin
         val fp = sha256Hex(chain[0].encoded)
         val p = pins()
         if (p.isEmpty() && tofu != null) { tofu.invoke(fp); return }
-        if (fp !in p) throw java.security.cert.CertificateException("certificate does not match the site (pinned fingerprint)")
+        if (fp !in p) throw java.security.cert.CertificateException("certificate does not match the cluster (pinned fingerprint)")
     }
     override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
 }

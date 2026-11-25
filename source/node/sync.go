@@ -217,7 +217,7 @@ func (a *App) onDBChange() {
 				if !a.inSite() || r == nil || !r.Del || r.Origin == a.node.NodeID {
 					return
 				}
-				logf("this node was removed from the site")
+				logf("this node was removed from the cluster")
 				a.leaveLocked()
 			}()
 		}
@@ -524,7 +524,7 @@ func (a *App) hNodeRemove(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if in.ID == a.node.NodeID {
-		fail(w, 400, "use Settings > Backup and reset > Leave site on this device instead")
+		fail(w, 400, "use Settings > Backup and reset > Leave cluster on this device instead")
 		return
 	}
 	if err := a.sput(c, "node", in.ID, struct{}{}, true); err != nil {
@@ -566,7 +566,7 @@ func (a *App) leaveLocked() {
 	a.sessions = map[string]*Session{}
 	a.setupCode = randDigits(8)
 	os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
-	logf("left the site; new setup code %s", a.setupCode)
+	logf("left the cluster; new setup code %s", a.setupCode)
 	go a.unmapIfMapped() // a device that left must not keep the router port pointed at itself
 }
 
@@ -658,7 +658,7 @@ func (a *App) hImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.saveNode()
 	} else {
 		a.mu.Unlock()
-		fail(w, 400, "this backup belongs to a different site; leave the current site first")
+		fail(w, 400, "this backup belongs to a different cluster; leave the current cluster first")
 		return
 	}
 	a.mu.Unlock()

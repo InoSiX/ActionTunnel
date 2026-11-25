@@ -495,7 +495,7 @@ type rcloneStore struct {
 
 func openRclone(r *StorageRec, bin string) (Store, error) {
 	if _, err := exec.LookPath(bin); err != nil && !fileExists(bin) {
-		return nil, errors.New("cloud storage needs rclone on the relay holder: Remote Storage › Cloud › Add a cloud account installs it there (or put rclone next to Action Tunnel on that device)")
+		return nil, errors.New("cloud storage needs rclone on the Cluster Master: Remote Storage › Cloud › Add a cloud account installs it there (or put rclone next to Action Tunnel on that device)")
 	}
 	f, err := os.CreateTemp("", "at-rclone-*.conf")
 	if err != nil {

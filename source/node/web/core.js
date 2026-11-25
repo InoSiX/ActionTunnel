@@ -65,6 +65,10 @@ function can(perm,node){if(!S.me)return false;if(S.me.master)return true;const l
 function canAny(perm){if(!S.me)return false;if(S.me.master)return true;return !!S.me.perms[perm]}
 function hasCap(n,c){return n&&n.caps&&n.caps.includes(c)}
 
+// profile pictures (0.7.0): the account's picture where it has one, else its first letter
+function avatarInner(user,tag){return tag?`<img class="avimg" src="/api/avatar?user=${encodeURIComponent(user)}&v=${encodeURIComponent(tag)}" alt="" onerror="this.replaceWith(document.createTextNode('${esc((user||"?")[0].toUpperCase())}'))">`:esc((user||"?")[0].toUpperCase())}
+function avatarHTML(user,tag,size){return `<span class="av" style="${size?`width:${size}px;height:${size}px;font-size:${Math.round(size*.42)}px`:""}" aria-hidden="true">${avatarInner(user,tag)}</span>`}
+
 // ---------- dialogs ----------
 function fieldHTML(f){
  const v=f.value==null?"":f.value,id="f_"+f.key,adv=f.adv?' data-adv="1"':"";if(f.adv&&!S.adv)return"";
@@ -160,7 +164,7 @@ function loginScreen(a,st,msg){
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
 function requestScreen(a,st){
  a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
- <p class="muted small">Your request goes to the master of ${esc(st.site||"this site")}, who chooses what you can do.</p>
+ <p class="muted small">Your request goes to the master of ${esc(st.site||"this cluster")}, who chooses what you can do.</p>
  <label class="f">User name<input type="text" name="user" required autocomplete="username"></label>
  <label class="f">Password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
  <label class="f">Note for the master (optional)<input type="text" name="note" maxlength="200"></label>
@@ -176,7 +180,7 @@ function codeField(st){if(st.local)return "";
 function joinScreen(a,st,tgt){
  clearInterval(S.siteScan);
  const addrs=(tgt.addrs||[]).filter(Boolean);
- a.innerHTML=`<div class="card" id="fjoin"><div class="row">${MARK}<div><h2>Join ${esc(tgt.site||"a site")}</h2><p class="muted small">${esc(addrs.join(", "))}</p></div></div>
+ a.innerHTML=`<div class="card" id="fjoin"><div class="row">${MARK}<div><h2>Join ${esc(tgt.site||"a cluster")}</h2><p class="muted small">${esc(addrs.join(", "))}</p></div></div>
   <ol class="hs" id="hs"></ol>
   <form id="hscode" class="col${st.local?" hide":""}">${codeField(st)}<button class="btn">Check the address</button></form>
   <div id="hsact" class="row"></div><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></div>`;
@@ -189,21 +193,21 @@ function joinScreen(a,st,tgt){
    let r;try{r=await api("/api/setup/probe","POST",{address:ad,code})}catch(e){
     if(/setup code/i.test(e.message)){$("#hscode").classList.remove("hide");hs.innerHTML="";err.textContent=e.message;return}
     r={ok:false,address:ad,stage:"connect",error:e.message}}
-   if(r.ok&&tgt.fp&&r.fp!==tgt.fp){r={ok:false,address:r.address,stage:"tls",error:"A device answers there, but its certificate is not the one in the QR code. Make sure you scanned the code of your own site."}}
+   if(r.ok&&tgt.fp&&r.fp!==tgt.fp){r={ok:false,address:r.address,stage:"tls",error:"A device answers there, but its certificate is not the one in the QR code. Make sure you scanned the code of your own cluster."}}
    if(r.ok){signIn(r);return}
    last=r;if(addrs.length>1)continue}
   const r=last||{stage:"connect",error:"No address to try."},st2=["dns","connect","tls","protocol"],at=st2.indexOf(r.stage);
-  const steps=[["dns","Name found"+(r.resolved?` (${esc(r.resolved)})`:"")],["connect","Port open"],["tls","Action Tunnel answers"],["protocol","Site found"]];
+  const steps=[["dns","Name found"+(r.resolved?` (${esc(r.resolved)})`:"")],["connect","Port open"],["tls","Action Tunnel answers"],["protocol","Cluster found"]];
   hs.innerHTML=steps.map((x,i)=>i<at?line("ok",x[1]):i===at?line("bad",x[1]):line("todo",x[1])).join("");
-  err.innerHTML=esc(r.error||"No answer.")+(r.notSite?' <button type="button" class="btn sm" data-act="setupnew">Create the site here</button>':"");
+  err.innerHTML=esc(r.error||"No answer.")+(r.notSite?' <button type="button" class="btn sm" data-act="setupnew">Create the cluster here</button>':"");
   act.innerHTML=`<button class="btn pri" type="button" id="hsretry">Try again</button><button class="btn" type="button" data-act="setupback">Change the address</button>`;
   $("#hsretry").onclick=run};
  $("#hscode").onsubmit=e=>{e.preventDefault();code=formValues(e.target).code||"";$("#hscode").classList.add("hide");run()};
  const signIn=r=>{
   a.innerHTML=`<form class="card" id="fjoin"><div class="row">${MARK}<div><h2>Join ${esc(r.site)}</h2><p class="muted small">${esc(r.address)}</p></div></div>
-  <ol class="hs">${line("ok",`Connected to <b>${esc(r.device)}</b>, Action Tunnel ${esc(r.version)} (${r.ms} ms)`)}${line("ok",`Site <b>${esc(r.site)}</b> found`)}</ol>
+  <ol class="hs">${line("ok",`Connected to <b>${esc(r.device)}</b>, Action Tunnel ${esc(r.version)} (${r.ms} ms)`)}${line("ok",`Cluster <b>${esc(r.site)}</b> found`)}</ol>
   <p class="xs muted">Certificate ${esc((r.fp||"").slice(0,16).replace(/(..)/g,"$1:").replace(/:$/,""))}… The sign-in goes only to this device.</p>
-  <label class="f">Your user name on that site<input type="text" name="user" autocomplete="username" required></label>
+  <label class="f">Your user name on that cluster<input type="text" name="user" autocomplete="username" required></label>
   <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
   <label class="f hide" id="jtotp">Two-factor code<input type="text" name="totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
   <p class="xs muted">Your account needs permission to add devices (the master and admins have it).</p>
@@ -211,7 +215,7 @@ function joinScreen(a,st,tgt){
   a.querySelector("input[name=user]").focus();
   a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.address=r.address;d.fp=r.fp;d.code=code;const btn=e.target.querySelector("button.pri");btn.disabled=true;btn.textContent="Joining…";
    try{await api("/api/setup/join","POST",d);location.hash="#/welcome";boot()}catch(err){if(err.data&&err.data.totp){$("#jtotp").classList.remove("hide");$("#jtotp input").focus()}$("#aerr").textContent=err.message;
-    if(err.data&&err.data.notSite)$("#aerr").insertAdjacentHTML("beforeend",' <button type="button" class="btn sm" data-act="setupnew">Create the site here</button>')}finally{btn.disabled=false;btn.textContent="Join"}}};
+    if(err.data&&err.data.notSite)$("#aerr").insertAdjacentHTML("beforeend",' <button type="button" class="btn sm" data-act="setupnew">Create the cluster here</button>')}finally{btn.disabled=false;btn.textContent="Join"}}};
  if(st.local)run()}
 
 // ---------- QR codes on computers: camera, image file or pasted screenshot ----------
@@ -246,19 +250,19 @@ function parseJoinCode(t){t=(t||"").trim();
  if(/^actiontunnel:/i.test(t))throw new Error("That is a phone pairing code. On this device, use the join code from Admin › Devices › Add a PC or agent.");
  if(/^[\w.\-\[\]:]+$/.test(t))return{addrs:[t]};
  throw new Error("That QR code is not an Action Tunnel join code.")}
-ACT.setupqr=async()=>{const t=await scanQR("Scan the join code","On a device already in the site, open Admin › Devices › <b>Add a PC or agent</b>. It shows the join QR code.");if(!t)return;
+ACT.setupqr=async()=>{const t=await scanQR("Scan the join code","On a device already in the cluster, open Admin › Devices › <b>Add a PC or agent</b>. It shows the join QR code.");if(!t)return;
  try{const tgt=parseJoinCode(t);joinScreen($("#auth"),S.status,tgt)}catch(e){toast(e.message,6000)}};
 
 // ---------- restoring a site from a backup ----------
 function restoreScreen(a,st){
  clearInterval(S.siteScan);
- a.innerHTML=`<form class="card" id="frestore"><div class="row">${MARK}<div><h2>Restore from a backup</h2><p class="muted small">For a site whose devices are all gone, for example after reinstalling the only PC. If another device of the site still runs, join it instead: nothing is lost that way.</p></div></div>
+ a.innerHTML=`<form class="card" id="frestore"><div class="row">${MARK}<div><h2>Restore from a backup</h2><p class="muted small">For a cluster whose devices are all gone, for example after reinstalling the only PC. If another Cluster Node still runs, join it instead: nothing is lost that way.</p></div></div>
  ${codeField(st)}
  <label class="f">Backup file (.atbackup)<input type="file" name="file" accept=".atbackup" required></label>
  <label class="f">Passphrase of the backup<input type="password" name="passphrase" autocomplete="off" required></label>
  <button class="btn pri">Restore</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const f=e.target.querySelector("input[type=file]").files[0];if(!f)return;const btn=e.target.querySelector("button.pri");btn.disabled=true;btn.textContent="Restoring…";
-  try{const data=await fileB64(f);const v=formValues(e.target);const r=await api("/api/setup/restore","POST",{data,passphrase:v.passphrase,code:v.code||""});toast("Site "+r.site+" restored. Sign in with your account.",6000);boot()}
+  try{const data=await fileB64(f);const v=formValues(e.target);const r=await api("/api/setup/restore","POST",{data,passphrase:v.passphrase,code:v.code||""});toast("Cluster "+r.site+" restored. Sign in with your account.",6000);boot()}
   catch(err){$("#aerr").textContent=err.message}finally{btn.disabled=false;btn.textContent="Restore"}}}
 function fileB64(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]||"");r.onerror=()=>rej(new Error("The file cannot be read"));r.readAsDataURL(f)})}
 // downloadJSON saves an object as a file
@@ -268,35 +272,35 @@ function setupScreen(a,st,step,pre){
  clearInterval(S.siteScan);
  if(!step){
   a.innerHTML=`<div class="card"><div class="row">${MARK}<div><h2>Set up ${esc(st.name)}</h2><p class="muted small">Action Tunnel ${esc(st.version)}</p></div></div>
-  <div class="setup-hero col" style="gap:8px"><b>Add this device to your existing site</b><span class="small muted">Already using Action Tunnel on another PC or NAS? Join it here. Sign in with your account on that site.</span>
-   <div id="sitelist" class="col" style="gap:6px"><p class="small muted">Looking for sites on this network…</p></div>
-   <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a device of the site">${svg("qr",16)}QR code</button></form>
-   <p class="xs muted">The QR code is under Admin › Devices › <b>Add a PC or agent</b> on any device of the site. Scan it with this computer's camera, or open a photo or screenshot of it.</p></div>
-  <div class="row between" style="margin-top:4px"><span class="small muted">First Action Tunnel device you set up?</span><button class="btn sm" data-act="setupnew">Create a new site</button></div>
-  <div class="row between"><span class="small muted">Reinstalled, and the site's other devices are gone?</span><button class="btn sm ghost" data-act="setuprestore">Restore from a backup</button></div></div>`;
+  <div class="setup-hero col" style="gap:8px"><b>Add this device to your existing cluster</b><span class="small muted">Already using Action Tunnel on another PC or NAS? Join it here. Sign in with your account on that cluster.</span>
+   <div id="sitelist" class="col" style="gap:6px"><p class="small muted">Looking for clusters on this network…</p></div>
+   <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a Cluster Node">${svg("qr",16)}QR code</button></form>
+   <p class="xs muted">The QR code is under Admin › Devices › <b>Add a PC or agent</b> on any Cluster Node. Scan it with this computer's camera, or open a photo or screenshot of it.</p></div>
+  <div class="row between" style="margin-top:4px"><span class="small muted">First Action Tunnel device you set up?</span><button class="btn sm" data-act="setupnew">Create a new cluster</button></div>
+  <div class="row between"><span class="small muted">Reinstalled, and the cluster's other Cluster Nodes are gone?</span><button class="btn sm ghost" data-act="setuprestore">Restore from a backup</button></div></div>`;
   const scan=async()=>{try{const r=await fetch("/api/setup/sites").then(x=>x.json());const l=$("#sitelist");if(!l){clearInterval(S.siteScan);return}
    const h=r.sites.length?r.sites.map(x=>{const ad=Object.values(x.nodes)[0]||"";return `<div class="siteitem"><span class="dot on"></span><div class="grow"><b>${esc(x.name)}</b><div class="xs muted">${esc(Object.keys(x.nodes).join(", "))}</div></div><button class="btn pri sm" data-act="setupjoin" data-arg="${esc(ad)}" data-name="${esc(x.name)}">Join</button></div>`}).join("")
-    :'<p class="small muted">No site found on this network yet. Still looking… Devices on another network or behind a VPN: enter the address below.</p>';
+    :'<p class="small muted">No cluster found on this network yet. Still looking… Devices on another network or behind a VPN: enter the address below.</p>';
    // only redraw on change, so a click on Join is never lost to the 3-second refresh
    if(l.dataset.h!==h){l.dataset.h=h;l.innerHTML=h}}catch(e){}};
   scan();S.siteScan=setInterval(scan,3000);
   a.querySelector("#fmanual").onsubmit=e=>{e.preventDefault();setupScreen(a,st,"join",formValues(e.target).address)};return}
  if(step==="join"){joinScreen(a,st,typeof pre==="string"?{addrs:[pre]}:pre);return}
  if(step==="restore"){restoreScreen(a,st);return}
- a.innerHTML=`<form class="card" id="fsetup"><div class="row">${MARK}<h2>Create a new site</h2></div>
+ a.innerHTML=`<form class="card" id="fsetup"><div class="row">${MARK}<h2>Create a new cluster</h2></div>
  <p class="muted small">You become the master: only the master approves other accounts and grants the admin role.</p>
  ${codeField(st)}
- <div class="row end"><label class="f grow">Site name<input type="text" name="site" value="Home site" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
+ <div class="row end"><label class="f grow">Cluster name<input type="text" name="site" value="Home cluster" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
  <div class="row end"><label class="f grow">Master user name<input type="text" name="user" autocomplete="username" required></label><label class="f grow">Password (10+ characters)<input type="password" name="password" autocomplete="new-password" minlength="10" required></label></div>
  <label class="chk"><input type="checkbox" id="use2fa"><span>Turn on two-factor sign-in now (recommended)</span></label>
  <div id="tfa" class="hide col"></div>
- <button class="btn pri">Create site</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
+ <button class="btn pri">Create cluster</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
  let secret="";
  $("#use2fa").onchange=async e=>{const t=$("#tfa");if(!e.target.checked){t.classList.add("hide");secret="";return}
   const k=new Uint8Array(20);crypto.getRandomValues(k);const A="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let bitsS="";k.forEach(b=>bitsS+=b.toString(2).padStart(8,"0"));secret="";for(let i=0;i+5<=bitsS.length;i+=5)secret+=A[parseInt(bitsS.slice(i,i+5),2)];
   t.innerHTML=`<p class="small">Add this key to your authenticator app, then enter the code it shows.</p>${copyField("Key",secret.match(/.{1,4}/g).join(" "),secret)}<label class="f">Code from the app<input name="totp" inputmode="numeric" maxlength="6"></label>`;t.classList.remove("hide")};
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);d.totpSecret=secret;
-  try{const r=await fetch("/api/setup/sites").then(x=>x.json());if(r.sites&&r.sites.length&&!await confirmDo(`${r.sites.map(x=>`<b>${esc(x.name)}</b> (${esc(Object.keys(x.nodes).join(", "))})`).join(", ")} already ${r.sites.length>1?"run":"runs"} on this network. Two sites behind one router compete for its ports (the VPN's UDP 47112, and TCP 47110 when they share it). Join the existing site instead, or destroy it on its devices first.`,"Create anyway",true))return}catch(_){}try{await api("/api/setup","POST",d);location.hash="#/welcome";boot()}catch(err){$("#aerr").textContent=err.message}}}
+  try{const r=await fetch("/api/setup/sites").then(x=>x.json());if(r.sites&&r.sites.length&&!await confirmDo(`${r.sites.map(x=>`<b>${esc(x.name)}</b> (${esc(Object.keys(x.nodes).join(", "))})`).join(", ")} already ${r.sites.length>1?"run":"runs"} on this network. Two clusters behind one router compete for its ports (the VPN's UDP 47112, and TCP 47110 when they share it). Join the existing cluster instead, or destroy it on its devices first.`,"Create anyway",true))return}catch(_){}try{await api("/api/setup","POST",d);location.hash="#/welcome";boot()}catch(err){$("#aerr").textContent=err.message}}}
 
 // ---------- staged settings ("settings changed" banner) ----------
 function renderPending(){const b=$("#pendbar");if(!b||!S.site)return;
@@ -314,18 +318,18 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const MOBILE=["home","monitor","files","cloud"];
 function navVisible(k){switch(k){case"transfers":return false;case"backups":return S.site&&S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
- $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
+ $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
  const items=NAV.filter(n=>navVisible(n[0]));
  $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
   <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
   ${sitesNav()}
-  <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${esc((S.me.user||"?")[0].toUpperCase())}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
+  <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
  updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
@@ -334,19 +338,19 @@ function shell(){
 // Other sites this browser knows, above the signed-in user: one press opens the other
 // site (its own address, its own sign-in). "Add site" saves another site's address.
 function siteList(){let l=[];try{l=JSON.parse(localStorage.getItem("at_sites")||"[]")}catch(e){}
- const here=location.origin;if(S.me&&!l.some(x=>x.url===here)){l.unshift({url:here,name:S.me.site||"This site"});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}
+ const here=location.origin;if(S.me&&!l.some(x=>x.url===here)){l.unshift({url:here,name:S.me.site||"This cluster"});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}
  const me=l.find(x=>x.url===here);if(me&&S.me&&S.me.site&&me.name!==S.me.site){me.name=S.me.site;try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}return l}
 function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"></div>`;const l=siteList(),here=location.origin;
- return `<div class="sites" aria-label="Sites"><span class="lbl" style="padding:0 12px">SITES</span>${l.map((x,i)=>x.url===here?`<div class="site on" title="${esc(x.url)}"><span class="dot on"></span><span class="ell grow">${esc(x.name)}</span></div>`
+ return `<div class="sites" aria-label="Clusters"><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?`<div class="site on" title="${esc(x.url)}"><span class="dot on"></span><span class="ell grow">${esc(x.name)}</span></div>`
   :`<div class="site"><button class="sitego" data-act="siteGo" data-arg="${i}" title="Open ${esc(x.name)} (${esc(x.url)})"><span class="dot"></span><span class="ell grow">${esc(x.name)}</span></button><button class="btn icon ghost sm sitex" data-act="siteDel" data-arg="${i}" title="Forget ${esc(x.name)}" aria-label="Forget ${esc(x.name)}">${svg("x",12)}</button></div>`).join("")}
-  <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add site</span></button></div>`}
+  <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add cluster</span></button></div>`}
 ACT.siteGo=a=>{const x=siteList()[+a];if(x)location.href=x.url+"/"};
-ACT.siteDel=async a=>{const l=siteList(),x=l[+a];if(!x||!await confirmDo(`Forget <b>${esc(x.name)}</b> in this browser? Nothing changes on that site.`,"Forget"))return;l.splice(+a,1);try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell()};
-ACT.siteAdd=async()=>{await dialog({title:"Add site",ok:"Save",body:`<p class="small">Another Action Tunnel site you use, such as a second home or the office. It is listed in the menu; pressing it opens that site, where you sign in with your account there.</p>`,
+ACT.siteDel=async a=>{const l=siteList(),x=l[+a];if(!x||!await confirmDo(`Forget <b>${esc(x.name)}</b> in this browser? Nothing changes on that cluster.`,"Forget"))return;l.splice(+a,1);try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell()};
+ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class="small">Another Action Tunnel cluster you use, such as a second home or the office. It is listed in the menu; pressing it opens that cluster, where you sign in with your account there.</p>`,
  fields:[{key:"name",label:"Name",required:true,placeholder:"e.g. Office"},{key:"url",label:"Address of one of its devices",required:true,placeholder:"office.example.com:47110 or 192.168.2.10:47110",wide:true}],
  onOk:async v=>{let u=v.url.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;let o;try{o=new URL(u)}catch(e){throw new Error("That address is not valid")}if(!o.port&&o.protocol==="https:")o.port="47110";
   const url=o.origin;try{const c=new AbortController();setTimeout(()=>c.abort(),6000);await fetch(url+"/api/status",{mode:"no-cors",signal:c.signal})}catch(e){if(!await confirmDo(`${esc(url)} does not answer from here (or its certificate is not trusted yet). Save it anyway?`,"Save anyway"))return false}
-  const l=siteList();if(l.some(x=>x.url===url))throw new Error("That site is already in the list");l.push({name:v.name.trim(),url});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell();toast(v.name+" added")}})};
+  const l=siteList();if(l.some(x=>x.url===url))throw new Error("That cluster is already in the list");l.push({name:v.name.trim(),url});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell();toast(v.name+" added")}})};
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
@@ -360,7 +364,7 @@ ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+S.site.lates
 // The relay holder changed: phones and PCs outside the home reconnect through the new one.
 function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
  if(!c||c.time<=seen){b.classList.add("hide");return}
- b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Relay holder changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
+ b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Cluster Master changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
 // configurations that clash (0.6.5): another site on the network, devices that disagree on the
 // relay holder, two devices wanting the same router port or internet name
 function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts)||[];let hide="";try{hide=sessionStorage.getItem("at_cf")||""}catch(e){}
@@ -415,7 +419,7 @@ function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("us
  box.onclick=e=>{const b=e.target.closest("[data-critok]");if(!b)return;const id=b.dataset.critok,c=b.closest(".critc");
   try{const l=JSON.parse(localStorage.getItem("at_crit")||"[]");l.push(id);localStorage.setItem("at_crit",JSON.stringify(l.slice(-200)))}catch(err){}
   c.classList.add("gone");setTimeout(()=>{c.remove();if(!box.children.length)box.remove()},600)}}
-async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;critPopups(r.notes);const n=r.notes.filter(x=>x.t>S.notesSeen).length;
+async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;critPopups(r.notes);notePopups(r.notes);const n=r.notes.filter(x=>x.t>S.notesSeen).length;
  $("#bell").innerHTML=svg("bell")+(n?`<span class="pill acc" style="position:absolute;margin:-18px 0 0 18px;padding:0 6px">${n}</span>`:"")}catch(e){}}
 async function showNotes(){const l=S.notes||[];S.notesSeen=Math.floor(Date.now()/1000);try{localStorage.setItem("at_seen",S.notesSeen)}catch(e){}pollNotes();
  const item=n=>`<div class="check" data-note="${esc(n.id)}"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(nodeName(n.node)||n.node)} · ${ago(n.t)}</p></div><button class="btn icon ghost sm" type="button" data-dismiss="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div>`;
@@ -465,12 +469,51 @@ async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","
   {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
   body:`<p class="small muted">Hold the button for 3 seconds to send.</p>`});
  if(!r)return;
- await api("/api/power","POST",{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force},nodeId);toast("Sent to "+n.name)}
+ await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force});toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 3 seconds.</p>`,ok:"Hold to sleep",hold:true})){await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" is going to sleep")}};
+ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 3 seconds.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
 ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
  const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
-ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled")};
+ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};
+// ---------- power status (0.7.0) ----------
+// Every power action sent from here is followed in a small panel in the corner: the delay,
+// the wait for copies, the countdown shown on the PC (with its time left), the person there
+// writing an answer, then done, failed or cancelled. When the person at the PC cancels with
+// a message, this window shows it as a popup (the notification is sent as well).
+try{S.cid=localStorage.getItem("at_cid")||("c"+Math.random().toString(36).slice(2,12));localStorage.setItem("at_cid",S.cid)}catch(e){S.cid="c"+Math.random().toString(36).slice(2,12)}
+const PWW={};
+async function sendPower(nodeId,body){const r=await api("/api/power","POST",Object.assign({client:S.cid},body),nodeId);pwWatch(nodeId,r&&r.pending);return r}
+function pwWatch(nid,pending){PWW[nid]=Object.assign(PWW[nid]||{},{t0:Date.now(),id:pending?pending.id:(PWW[nid]||{}).id,action:pending?pending.action:(PWW[nid]||{}).action,st:pending?{pending}:(PWW[nid]||{}).st,done:0,miss:0});
+ if(!S.pwT)S.pwT=setInterval(pwPoll,2000);pwPoll()}
+const PW_ACT={sleep:"Sleep",hibernate:"Hibernate",restart:"Restart",shutdown:"Shut down",lock:"Lock",signout:"Sign out",displayoff:"Display off"};
+async function pwPoll(){const ids=Object.keys(PWW);if(!ids.length){clearInterval(S.pwT);S.pwT=0;pwDraw();return}
+ await Promise.all(ids.map(async nid=>{const w=PWW[nid];if(w.done&&Date.now()-w.done>15000){delete PWW[nid];return}if(w.done)return;
+  try{const r=await api("/api/power",undefined,undefined,nid);w.miss=0;w.st=r;w.skew=Date.now()/1000-r.now;
+   const l=r.last;if(!r.pending&&l&&(w.id?l.id===w.id:l.t>=w.t0/1000-(w.skew||0)-5)){w.done=Date.now();w.out=l;if(l.state==="cancelled"&&l.msg&&!/^cancelled by /.test(l.msg))pwPopup(nid,l)}
+   else if(!r.pending&&!l&&Date.now()-w.t0>8000){w.done=Date.now();w.out={state:"gone"}}}
+  catch(e){w.miss++;// the device went to sleep or is restarting: that is the action working
+   if(w.miss>=2&&w.st&&(w.st.pending||{}).stage){w.done=Date.now();w.out={state:"done",action:w.action}}else if(w.miss>=4){w.done=Date.now();w.out={state:"failed",msg:e.message}}}}));
+ pwDraw()}
+function pwDraw(){let el=document.getElementById("pwstat");const ids=Object.keys(PWW);if(!ids.length){if(el)el.remove();return}
+ if(!el){el=document.createElement("div");el.id="pwstat";el.setAttribute("role","status");el.setAttribute("aria-live","polite");document.body.appendChild(el)}
+ const mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+ el.innerHTML=ids.map(nid=>{const w=PWW[nid],n=nodeById(nid),name=n?n.name:nid,p=(w.st||{}).pending,act=PW_ACT[(p||w.out||{}).action||w.action]||"Power action",now=Date.now()/1000-(w.skew||0);let line="",cls="",cancel=false;
+  if(w.out){const o=w.out;cls=o.state==="done"?"good":o.state==="failed"?"crit":"warn";
+   line=esc(o.state==="done"?(o.action==="lock"?"Locked":o.action==="displayoff"?"Display turned off":o.action==="signout"?"Signed out":"Sent: "+name+(o.action==="restart"?" is restarting":o.action==="shutdown"?" is shutting down":" is going to sleep")):o.state==="failed"?"Failed: "+(o.msg||""):o.state==="gone"?"No action pending":"Cancelled"+(o.msg?(/^cancelled by /.test(o.msg)?" ("+o.msg.slice(10)+")":": “"+o.msg+"”"):" at the PC"))}
+  else if(p){cancel=true;const left=p.until?p.until-now:0;
+   line=p.stage==="countdown"?`Countdown on ${esc(name)}: ${mmss(left)} left`:p.stage==="message"?`Someone at ${esc(name)} is writing an answer…`:p.stage==="transfers"?"Waiting for the copies to finish":p.at&&p.at>now?`In ${mmss(p.at-now)} (at ${new Date(p.at*1000).toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))})`:"Starting…";
+   if(p.stage==="countdown"&&p.until){const tot=Math.max(1,p.until-((w.cdStart)||(w.cdStart=now)));line+=`<span class="pwbar"><i style="width:${Math.min(100,100*left/tot)}%"></i></span>`}}
+  else line='<span class="spin"></span> Sending…';
+  return `<div class="pwrow"><span class="${cls||"acc"}">${svg("power",18)}</span><div class="grow"><b class="small">${esc(act)} · ${esc(name)}</b><div class="xs ${cls?cls:"muted"}">${line}</div></div>${cancel&&can("power.sleep",nid)?`<button class="btn sm" data-act="cancelpower" data-arg="${esc(nid)}">Cancel</button>`:""}<button class="btn icon ghost sm" data-pwx="${esc(nid)}" aria-label="Hide">${svg("x",14)}</button></div>`}).join("");
+ el.onclick=e=>{const x=e.target.closest("[data-pwx]");if(x){delete PWW[x.dataset.pwx];pwDraw()}}}
+const PW_SHOWN=new Set();
+function pwPopup(nid,o){const key=o.id||o.noteId;if(PW_SHOWN.has(key))return;PW_SHOWN.add(key);if(o.noteId)PW_SHOWN.add(o.noteId);const n=nodeById(nid),name=n?n.name:(o.node||"the device");
+ dialog({title:(PW_ACT[o.action]||"Power action")+" cancelled · "+name,cancel:"OK",body:`<div class="row nowrap" style="gap:12px;align-items:flex-start"><span class="warn">${svg("power",28)}</span><div><p>Someone at <b>${esc(name)}</b> cancelled it${o.msg?" and wrote:":"."}</p>${o.msg?`<blockquote class="pwmsg">${esc(o.msg)}</blockquote>`:""}<p class="xs muted">${new Date((o.t||Date.now()/1000)*1000).toLocaleTimeString()}</p></div></div>`,
+  extra:n&&can("power.sleep",n.id)?`<button class="btn" type="button" onclick="document.getElementById('dlg').close();powerMenu('${esc(n.id)}')">Send again…</button>`:""})}
+// notes that answer this window (its power actions) pop up too, for ones it no longer watches
+function notePopups(notes){(notes||[]).filter(x=>x.type==="power_cancelled"&&x.client&&x.client===S.cid&&Date.now()/1000-x.t<3600).forEach(x=>{if(PW_SHOWN.has(x.id))return;let seen=[];try{seen=JSON.parse(localStorage.getItem("at_pwseen")||"[]")}catch(e){}if(seen.includes(x.id))return;
+ try{localStorage.setItem("at_pwseen",JSON.stringify(seen.concat(x.id).slice(-100)))}catch(e){}const m=/wrote: "([\s\S]*)"$/.exec(x.body||"");const nd=(S.site&&S.site.nodes||[]).find(y=>y.name===x.node);
+ if(nd&&PWW[nd.id]&&PWW[nd.id].out)return;pwPopup(nd?nd.id:"",{noteId:x.id,id:x.id,action:(/: (\w+) cancelled$/.exec(x.title)||[])[1],msg:m?m[1]:"",t:x.t,node:x.node})})}
 ACT.tab=a=>{location.hash="#/"+S.view+"/"+a};
 ACT.toggleAdv=async()=>{S.adv=!S.adv;try{localStorage.setItem("at_adv",S.adv?"1":"0")}catch(e){}route()};
 async function savePrefs(){try{await api("/api/me/prefs","POST",{layout:S.prefs})}catch(e){toast(e.message)}}
@@ -483,7 +526,7 @@ ACT.rdp=async id=>{const n=nodeById(id);
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
- if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the site.</p>`,cancel:"Close"});return}
+ if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the cluster.</p>`,cancel:"Close"});return}
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port});
  const wv=window.chrome&&window.chrome.webview;
  if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}

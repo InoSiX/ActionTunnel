@@ -76,12 +76,38 @@ type connEvent struct {
 }
 
 type connRuntime struct {
-	id   string
-	rec  ConnRec
-	c    Connector
-	last *ConnView
-	err  string
-	mu   sync.Mutex
+	id      string
+	rec     ConnRec
+	c       Connector
+	last    *ConnView
+	err     string
+	started time.Time // when this device began talking to the service
+	everOK  bool      // the service has answered at least once
+	mu      sync.Mutex
+}
+
+// connWarmup: for this long after an addon is added (or changed, or this device started),
+// a failed answer is shown as "Establishing connection" rather than as an error, since
+// services such as DSM or OctoPrint can take several seconds to sign in the first time.
+const connWarmup = 25 * time.Second
+
+// connKick wakes the addon loop at once (an addon was saved) instead of within 10 seconds.
+var connKick = make(chan struct{}, 1)
+
+func kickConnectors() {
+	select {
+	case connKick <- struct{}{}:
+	default:
+	}
+}
+
+// connecting: the answer shown while the first connection is being made.
+func connecting(detail string) *ConnView {
+	msg := "Establishing connection, please wait…"
+	if detail != "" {
+		msg += " (last try: " + detail + ")"
+	}
+	return &ConnView{Status: "connecting", Error: msg}
 }
 
 // ---------- qBittorrent ----------
@@ -612,6 +638,16 @@ func makeConnector(r ConnRec) (Connector, error) {
 			return nil, errors.New("enter the OctoPrint address")
 		}
 		return newOcto(r.Settings), nil
+	case "asus":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the router's address")
+		}
+		return newAsus(r.Settings), nil
+	case "pihole":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the Pi-hole address")
+		}
+		return newPihole(r.Settings), nil
 	case "exec":
 		if r.Settings["command"] == "" {
 			return nil, errors.New("enter the addon program path")
@@ -647,7 +683,7 @@ func (a *App) connectorLoop() {
 		for id, rec := range want {
 			if a.conns[id] == nil {
 				c, err := makeConnector(rec)
-				rt := &connRuntime{id: id, rec: rec, c: c}
+				rt := &connRuntime{id: id, rec: rec, c: c, started: time.Now()}
 				if err != nil {
 					rt.err = err.Error()
 				}
@@ -669,13 +705,17 @@ func (a *App) connectorLoop() {
 				rt.err = err.Error()
 			} else {
 				rt.err = ""
+				rt.everOK = true
 			}
 			rt.mu.Unlock()
 			for _, e := range ev {
 				a.connectorEvent(rt, e, spaceWarned)
 			}
 		}
-		time.Sleep(10 * time.Second)
+		select {
+		case <-connKick:
+		case <-time.After(10 * time.Second):
+		}
 	}
 }
 
@@ -683,7 +723,7 @@ func (a *App) connectorEvent(rt *connRuntime, e connEvent, warned map[string]tim
 	for i, rule := range rt.rec.Rules {
 		match := false
 		switch {
-		case rule.Event == "finished" && e.Type == "finished", rule.Event == "errored" && e.Type == "errored":
+		case rule.Event == "finished" && e.Type == "finished", rule.Event == "errored" && e.Type == "errored", rule.Event == "joined" && e.Type == "joined":
 			match = rule.Category == "" || strings.EqualFold(rule.Category, e.Category)
 		case rule.Event == "lowspace" && e.Type == "space":
 			free, _ := strconv.ParseFloat(e.Detail, 64)
@@ -701,7 +741,7 @@ func (a *App) connectorEvent(rt *connRuntime, e connEvent, warned map[string]tim
 		if len(users) == 0 && rule.Owner != "" {
 			users = []string{rule.Owner}
 		}
-		title := rt.rec.Name + ": " + map[string]string{"finished": "download finished", "errored": "download error", "space": "free space low"}[e.Type]
+		title := rt.rec.Name + ": " + map[string]string{"finished": "download finished", "errored": "download error", "space": "free space low", "joined": "a device joined the network"}[e.Type]
 		switch rule.Action {
 		case "transfer":
 			if rule.SrcLoc == "" || rule.Dst == "" || rule.Grant == "" {
@@ -764,8 +804,10 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		out = append(out, map[string]any{"id": rr.ID, "name": cr.Name, "type": cr.Type, "host": host, "hostName": hostName, "hostOnline": a.isOnline(host), "settings": safe, "rules": rules})
 	}
-	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "octoprint", "name": "OctoPrint (3D printer)"}, {"id": "exec", "name": "External program (master only)"}}})
+	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "octoprint", "name": "OctoPrint (3D printer)"}, {"id": "asus", "name": "ASUS router"}, {"id": "pihole", "name": "Pi-hole (ad blocking DNS)"}, {"id": "exec", "name": "External program (master only)"}}})
 }
+
+var connTypes = map[string]bool{"qbittorrent": true, "synology": true, "octoprint": true, "asus": true, "pihole": true, "exec": true}
 
 func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
@@ -775,7 +817,7 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Name == "" || (in.Type != "qbittorrent" && in.Type != "synology" && in.Type != "octoprint" && in.Type != "exec") {
+	if in.Name == "" || !connTypes[in.Type] {
 		fail(w, 400, "enter a name and choose the service")
 		return
 	}
@@ -833,6 +875,7 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
+	kickConnectors()
 	go a.auditLog(c, "connector.save", in.Name, true)
 	writeJSON(w, 200, map[string]any{"ok": true, "id": in.ID})
 }
@@ -842,10 +885,22 @@ func (a *App) hConnectorDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
 	a.mu.Lock()
-	rt := a.conns[r.URL.Query().Get("id")]
+	rt := a.conns[id]
+	var rec *ConnRec
+	if rt == nil {
+		rec = decode[ConnRec](a.recGet("connector", id))
+	}
+	self := a.node.NodeID
 	a.mu.Unlock()
 	if rt == nil {
+		if rec != nil && a.connectorHost(*rec) == self {
+			// saved a moment ago: the addon loop picks it up within a second
+			kickConnectors()
+			writeJSON(w, 200, connecting(""))
+			return
+		}
 		fail(w, 404, "this addon is not running on this device (it may still be starting)")
 		return
 	}
@@ -866,13 +921,23 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if err == nil {
 			rt.mu.Lock()
 			rt.last = v
+			rt.everOK = true
 			rt.mu.Unlock()
 		}
 		ch <- res{v, err}
 	}()
+	warming := func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return !rt.everOK && time.Since(rt.started) < connWarmup
+	}
 	select {
 	case x := <-ch:
 		if x.err != nil {
+			if warming() {
+				writeJSON(w, 200, connecting(x.err.Error()))
+				return
+			}
 			writeJSON(w, 200, &ConnView{Status: "error", Error: x.err.Error()})
 			return
 		}
@@ -885,11 +950,11 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			writeJSON(w, 200, last)
 			return
 		}
-		msg := "the service is slow to answer; still trying"
-		if perr != "" {
-			msg = perr
+		if warming() || perr == "" {
+			writeJSON(w, 200, connecting(perr))
+			return
 		}
-		writeJSON(w, 200, &ConnView{Status: "connecting", Error: msg})
+		writeJSON(w, 200, &ConnView{Status: "connecting", Error: perr})
 	}
 }
 
@@ -978,4 +1043,25 @@ func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"tab": q.Get("tab"), "data": v})
+}
+
+// Streamer: an addon with a live stream (OctoPrint's webcam).
+type Streamer interface {
+	Stream(w http.ResponseWriter, r *http.Request)
+}
+
+func (a *App) hConnectorStream(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	rt := a.conns[r.URL.Query().Get("id")]
+	a.mu.Unlock()
+	if rt == nil || rt.c == nil {
+		fail(w, 404, "this addon is not running on this device (it may still be starting)")
+		return
+	}
+	st, ok := rt.c.(Streamer)
+	if !ok {
+		fail(w, 400, "this addon has no live stream")
+		return
+	}
+	st.Stream(w, r)
 }

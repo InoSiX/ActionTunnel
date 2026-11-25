@@ -23,11 +23,29 @@ type PendingPower struct {
 	When   string `json:"when,omitempty"` // "", transfers
 	By     string `json:"by"`
 	Force  bool   `json:"force"`
+	// 0.7.0: where it stands, for the app that asked: "delay" (until At), "transfers"
+	// (waiting for copies), "countdown" (shown on the PC until Until), "message" (the person
+	// at the PC is writing an answer), "running"
+	Stage  string `json:"stage,omitempty"`
+	Until  int64  `json:"until,omitempty"`
+	Client string `json:"client,omitempty"` // the app window that asked (its popups)
+}
+
+// PowerOutcome: how the last power action ended (0.7.0), so the app that asked can say so.
+type PowerOutcome struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	State  string `json:"state"` // done, cancelled, failed
+	Msg    string `json:"msg,omitempty"`
+	By     string `json:"by,omitempty"`
+	Client string `json:"client,omitempty"`
+	T      int64  `json:"t"`
 }
 
 type PowerState struct {
 	mu      sync.Mutex
 	pending *PendingPower
+	last    *PowerOutcome
 	cancel  chan struct{}
 	holds   int
 	// the person at the PC started writing a message (pause) or closed the window after it (go)
@@ -52,6 +70,7 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Delay  int
 		When   string
 		Force  bool
+		Client string
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -79,6 +98,9 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			close(a.power.cancel)
 			a.power.cancel = nil
 		}
+		if pp := a.power.pending; pp != nil {
+			a.power.last = &PowerOutcome{ID: pp.ID, Action: pp.Action, State: "cancelled", Msg: "cancelled by " + c.Name, By: pp.By, Client: pp.Client, T: time.Now().Unix()}
+		}
 		a.power.pending = nil
 		a.power.mu.Unlock()
 		cancelPower()
@@ -87,9 +109,15 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		okJSON(w)
 		return
 	}
-	pp := &PendingPower{ID: randHex(4), Action: in.Action, When: in.When, By: c.Name, Force: in.Force}
+	if len(in.Client) > 40 {
+		in.Client = in.Client[:40]
+	}
+	pp := &PendingPower{ID: randHex(4), Action: in.Action, When: in.When, By: c.Name, Force: in.Force, Client: in.Client, Stage: "delay"}
 	if in.Delay > 0 {
 		pp.At = time.Now().Add(time.Duration(in.Delay) * time.Second).Unix()
+	}
+	if in.When == "transfers" {
+		pp.Stage = "transfers"
 	}
 	a.power.mu.Lock()
 	if a.power.cancel != nil {
@@ -103,8 +131,33 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	go a.runPower(pp, ch, time.Duration(in.Delay)*time.Second)
 }
 
+// stage records where a pending action stands (for GET /api/power).
+func (a *App) stage(pp *PendingPower, st string, until int64) {
+	a.power.mu.Lock()
+	pp.Stage, pp.Until = st, until
+	a.power.mu.Unlock()
+}
+
+// hPowerState: the pending power action on this device and how the last one ended (0.7.0).
+func (a *App) hPowerState(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.power.mu.Lock()
+	var p *PendingPower
+	if a.power.pending != nil {
+		cp := *a.power.pending
+		p = &cp
+	}
+	var l *PowerOutcome
+	if a.power.last != nil {
+		cp := *a.power.last
+		l = &cp
+	}
+	a.power.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"pending": p, "last": l, "now": time.Now().Unix()})
+}
+
 func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Duration) {
 	if pp.When == "transfers" {
+		a.stage(pp, "transfers", 0)
 		for a.jobs.active() > 0 {
 			select {
 			case <-cancel:
@@ -113,6 +166,7 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			}
 		}
 	}
+	a.stage(pp, "delay", time.Now().Add(delay).Unix())
 	select {
 	case <-cancel:
 		return
@@ -132,6 +186,7 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 		a.power.pause, a.power.goNow = pause, goNow
 		a.power.mu.Unlock()
 		a.helper.add(HelperCmd{Type: "warn", Action: pp.Action, Seconds: warn, Text: pp.By + " asked this PC to " + pp.Action})
+		a.stage(pp, "countdown", time.Now().Add(time.Duration(warn)*time.Second).Unix())
 		deadline := time.NewTimer(time.Duration(warn) * time.Second)
 	wait:
 		for {
@@ -142,6 +197,7 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			case <-pause:
 				// someone is writing a message at the PC: wait for it, up to five minutes
 				deadline.Reset(5 * time.Minute)
+				a.stage(pp, "message", time.Now().Add(5*time.Minute).Unix())
 			case <-goNow:
 				break wait
 			case <-deadline.C:
@@ -155,6 +211,8 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 		return
 	}
 	a.power.pending, a.power.cancel = nil, nil
+	out := &PowerOutcome{ID: pp.ID, Action: pp.Action, State: "done", By: pp.By, Client: pp.Client, T: time.Now().Unix()}
+	a.power.last = out
 	a.power.mu.Unlock()
 	var err error
 	switch pp.Action {
@@ -176,6 +234,9 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 		err = powerAction(pp.Action, warn, pp.Force)
 	}
 	if err != nil {
+		a.power.mu.Lock()
+		out.State, out.Msg = "failed", err.Error()
+		a.power.mu.Unlock()
 		logf("power action %s failed: %v", pp.Action, err)
 		a.raise("power_failed", "", "Power action failed", fmt.Sprintf("%s on %s: %v", pp.Action, a.node.Name, err), "warning")
 	}
@@ -513,7 +574,7 @@ func finishWolReport(r *WolReport) {
 			}
 		}
 	}
-	r.Checks = append(r.Checks, WolCheck{Name: "MAC address shared with site", State: "done", Text: "Every adapter's address is published to the site."})
+	r.Checks = append(r.Checks, WolCheck{Name: "MAC address shared with cluster", State: "done", Text: "Every adapter's address is published to the cluster."})
 	if !wired {
 		r.Checks = append(r.Checks, WolCheck{Name: "Wired adapter", State: "warn", Text: "No wired adapter found. Wake-on-LAN over Wi-Fi rarely works."})
 	} else if magic {
@@ -707,6 +768,17 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// "Stop screen sharing" in the tray for a session the agent serves (0.7.0)
+	if in.Result == "rtc-stop" {
+		if v, ok := rtcSessions.Load(in.ID); ok {
+			s := v.(*rtcSession)
+			if sess, err := helperSession(r); err == nil && (runtime.GOOS != "windows" || sess == s.session) {
+				go s.close("stopped at the PC")
+			}
+		}
+		okJSON(w)
+		return
+	}
 	// a result counts only from the session the command was delivered to
 	a.helper.mu.Lock()
 	want, known := a.helper.issued[in.ID]
@@ -748,6 +820,9 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 			pp = a.power.pending
 			logf("the signed-in user cancelled the pending %v", a.power.pending.Action)
 			a.power.pending = nil
+			if pp != nil {
+				a.power.last = &PowerOutcome{ID: pp.ID, Action: pp.Action, State: "cancelled", Msg: msg, By: pp.By, Client: pp.Client, T: time.Now().Unix()}
+			}
 		}
 		a.power.mu.Unlock()
 		// the person who asked hears it, with what was typed at the PC (0.6.3)
@@ -759,7 +834,7 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 			if msg != "" {
 				body = "Someone at " + name + " cancelled it and wrote: \"" + msg + "\""
 			}
-			go a.raiseFor([]string{pp.By}, "power_cancelled", name, name+": "+pp.Action+" cancelled", body, "warning")
+			go a.raiseForClient([]string{pp.By}, pp.Client, "power_cancelled", name, name+": "+pp.Action+" cancelled", body, "warning")
 		}
 	}
 	a.helper.mu.Lock()

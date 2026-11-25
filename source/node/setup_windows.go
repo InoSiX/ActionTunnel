@@ -99,3 +99,53 @@ func startInUserSession(exe, args string) error {
 	}
 	return err
 }
+
+// startAgentInSession runs a program as SYSTEM inside a desktop session (0.7.0): the remote
+// screen's capture and input agent. The tray app runs as the signed-in person and Windows
+// keeps it from sending keys or clicks to programs running as administrator (many games,
+// FFXI among them) and from seeing the sign-in and lock screens; the agent can do both.
+// It returns the process, so the service can end it with the session.
+func startAgentInSession(exe, args string, session uint32) (windows.Handle, error) {
+	var self windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ALL_ACCESS, &self); err != nil {
+		return 0, err
+	}
+	defer self.Close()
+	var tok windows.Token
+	if err := windows.DuplicateTokenEx(self, windows.MAXIMUM_ALLOWED, nil, windows.SecurityIdentification, windows.TokenPrimary, &tok); err != nil {
+		return 0, err
+	}
+	defer tok.Close()
+	sid := session
+	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&sid)), 4); err != nil {
+		return 0, err
+	}
+	cmd, _ := windows.UTF16PtrFromString(`"` + exe + `" ` + args)
+	dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
+	si := windows.StartupInfo{Desktop: desk}
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcessAsUser(tok, nil, cmd, nil, nil, false, windows.CREATE_NO_WINDOW, nil, dir, &si, &pi); err != nil {
+		return 0, err
+	}
+	windows.CloseHandle(pi.Thread)
+	return pi.Process, nil
+}
+
+func stopAgent(h windows.Handle) {
+	if h != 0 {
+		windows.TerminateProcess(h, 0)
+		windows.CloseHandle(h)
+	}
+}
+
+// consoleSession: the session shown on the PC's screen, signed in or not (the sign-in screen
+// has a session of its own); -1 when there is none.
+func consoleSession() int {
+	s := windows.WTSGetActiveConsoleSessionId()
+	if s == 0xFFFFFFFF {
+		return -1
+	}
+	return int(s)
+}

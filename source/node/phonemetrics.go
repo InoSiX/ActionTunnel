@@ -200,6 +200,21 @@ func (a *App) hPhoneWant(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "only the phone app asks this")
 		return
 	}
+	// wait=1 (0.7.0): the app, while open, waits here up to 15 s for a screen request, so the
+	// question shows on the phone at once instead of up to a minute later
+	if r.URL.Query().Get("wait") == "1" {
+		end := time.Now().Add(15 * time.Second)
+		for time.Now().Before(end) && pendingScreen(c.Dev) == nil {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			if loadI64(&phoneNow, c.Dev) > phoneReportAt(c.Dev) { // "Update now" on Monitor
+				break
+			}
+		}
+	}
 	t := time.Now().Unix()
 	at, now, watch := phoneReportAt(c.Dev), loadI64(&phoneNow, c.Dev), loadI64(&phoneWatch, c.Dev)
 	send := now > at || (t-watch < 2*phoneEvery && t-at >= phoneEvery-15)

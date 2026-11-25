@@ -138,7 +138,7 @@ func (a *App) rotateSiteKeyLocked() {
 			ids = append(ids, rr.ID)
 		}
 	}
-	logf("site key replaced (generation %d) after a device was removed", gen)
+	logf("cluster key replaced (generation %d) after a device was removed", gen)
 	go func() {
 		for _, id := range ids {
 			a.pushSiteKey(id)
@@ -197,7 +197,7 @@ func (a *App) hPeerSiteKey(w http.ResponseWriter, r *http.Request) {
 	}
 	a.node.SiteKey, a.node.KeyGen = in.Key, in.Gen
 	a.saveNode()
-	logf("received the new site key (generation %d)", in.Gen)
+	logf("received the new cluster key (generation %d)", in.Gen)
 	okJSON(w)
 }
 
@@ -241,7 +241,7 @@ func (a *App) fetchSiteKey(id string) {
 		}
 		a.node.SiteKey, a.node.KeyGen = in.Key, in.Gen
 		a.saveNode()
-		logf("fetched the new site key (generation %d) from %s", in.Gen, id)
+		logf("fetched the new cluster key (generation %d) from %s", in.Gen, id)
 	}
 }
 

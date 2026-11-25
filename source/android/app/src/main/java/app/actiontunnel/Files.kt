@@ -629,7 +629,7 @@ class DownloadService : Service() {
     private suspend fun work() {
         while (true) {
             val d = Downloads.list.firstOrNull { it.status == "queued" || it.status == "waiting" } ?: break
-            val site = Store.sites.find { it.id == d.siteId } ?: run { d.status = "failed"; d.error = "site removed"; null } ?: continue
+            val site = Store.sites.find { it.id == d.siteId } ?: run { d.status = "failed"; d.error = "cluster removed"; null } ?: continue
             val conn = if (AppState.conn?.site?.id == site.id) AppState.conn!! else SiteConn(site)
             val part = File(getExternalFilesDir("partial"), sha256Hex(d.loc.toByteArray()).take(24))
             var attempts = 0

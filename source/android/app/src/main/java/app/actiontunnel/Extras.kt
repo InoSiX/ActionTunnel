@@ -3,6 +3,9 @@
 package app.actiontunnel
 
 import android.content.Context
+import android.content.pm.PackageInstaller
+import android.content.BroadcastReceiver
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -67,7 +70,7 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
             Text("• Windows treats the network as Public. Action Tunnel accepts connections on Private networks only. On the PC: Settings › Network & internet › the network › Private.\n" +
                 "• It has just woken up and the service is still starting. Wait a minute.\n" +
                 "• A firewall or antivirus blocks TCP port ${n.i("port", 47110)}.", fontSize = 13.sp)
-            Text("You can keep using the other devices, and sign out, as usual.", color = muted(), fontSize = 12.sp)
+            Text("You can keep using the other Cluster Nodes, and sign out, as usual.", color = muted(), fontSize = 12.sp)
         }
     }, confirmButton = { TextButton(onDismiss) { Text("OK") } })
 }
@@ -79,7 +82,7 @@ fun RelayBanner() {
     val c = AppState.site.optJSONObject("relayChange") ?: return
     var seen by remember { mutableStateOf(Store.long("relay.seen", 0)) }
     if (c.l("time") <= seen) return
-    Banner("Relay holder changed: ${c.s("fromName")} → ${c.s("toName")}, because ${c.s("why")}. Connections from outside the home move there and may drop for a moment.", warnC()) {
+    Banner("Cluster Master changed: ${c.s("fromName")} → ${c.s("toName")}, because ${c.s("why")}. Connections from outside the home move there and may drop for a moment.", warnC()) {
         TextButton({ Store.putLong("relay.seen", c.l("time")); seen = c.l("time") }) { Text("OK") }
     }
 }
@@ -214,16 +217,107 @@ object AppUpdate {
         f
     }
 
+    /** A checked download waiting for Android's "install unknown apps" OK; installed once it is given. */
+    @Volatile var pending: File? = null
+
+    /**
+     * Installs the downloaded update straight from the app (0.7.0), with Android's package
+     * installer session: Android shows its own "Update this app?" confirmation over the app,
+     * nothing to find in Settings. The one thing Android insists on is the "install unknown
+     * apps" permission for Action Tunnel, given once: its screen opens, and the install
+     * continues by itself when the person comes back with it on.
+     */
     fun install(ctx: Context, f: File) {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
-            AppState.toast("Android needs your OK first: allow Action Tunnel to install apps, then tap Install again.")
+            pending = f
+            AppState.toast("Allow Action Tunnel to install apps, then come back: the update continues by itself.")
             ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        pending = null
+        try {
+            val pi = ctx.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(ctx.packageName)
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            val id = pi.createSession(params)
+            pi.openSession(id).use { s ->
+                s.openWrite("ActionTunnel.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out) }; s.fsync(out) }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val cb = PendingIntent.getBroadcast(ctx, id, Intent(ctx, InstallReceiver::class.java).setPackage(ctx.packageName), flags)
+                s.commit(cb.intentSender)
+            }
+        } catch (e: Exception) {
+            // the classic way, through Android's installer screen
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
+
+    /** Back in the app after the permission screen: go on with the waiting update. */
+    fun resume(ctx: Context) {
+        val f = pending ?: return
+        if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) return
+        if (f.exists()) install(ctx, f) else pending = null
+    }
+
+    /** When the app opens: is there a newer app (asked at most every 6 hours)? */
+    suspend fun offer(): JSONObject? {
+        val now = System.currentTimeMillis()
+        if (now - Store.long("upd.asked") < 6 * 3600_000L) return null
+        Store.putLong("upd.asked", now)
+        val r = try { check() } catch (_: Exception) { return null }
+        val pkg = r.a("packages").objs().find { it.s("key") == "pkg-android" } ?: return null
+        if (!newerThan(r.s("latest"), BuildConfigVersion) || Store.str("upd.skip") == r.s("latest")) return null
+        return jobj("latest" to r.s("latest"), "notes" to r.s("notes"), "pkg" to pkg)
+    }
+}
+
+/** The package installer's answers: its confirmation screen when it needs one, or the outcome. */
+class InstallReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION") val confirm = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else i.getParcelableExtra(Intent.EXTRA_INTENT)
+                confirm?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {}
+            PackageInstaller.STATUS_FAILURE_ABORTED -> AppState.toast("The update was not installed")
+            else -> AppState.toast("The update could not be installed: " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason"))
+        }
+    }
+}
+
+/** Shown when the app opens and a newer version exists (0.7.0): download and install from here. */
+@Composable
+fun UpdateOffer() {
+    val ctx = LocalContext.current
+    var offer by remember { mutableStateOf<JSONObject?>(null) }
+    var prog by remember { mutableStateOf(-1f) }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(AppState.conn) { if (AppState.conn != null) { kotlinx.coroutines.delay(4000); offer = AppUpdate.offer() } }
+    val o = offer ?: return
+    AlertDialog(onDismissRequest = { if (!busy) offer = null },
+        title = { Text("Action Tunnel ${o.s("latest")} is available") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("This app is $BuildConfigVersion.${if (o.s("notes").isNotEmpty()) " " + o.s("notes") else ""}", fontSize = 13.sp)
+            Text("It is downloaded through your cluster, checked against the signed release, and installed by Android. You stay signed in.", fontSize = 12.sp, color = muted())
+            if (prog >= 0f) LinearProgressIndicator({ prog }, Modifier.fillMaxWidth())
+            if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
+        } },
+        confirmButton = { Button({
+            busy = true; err = ""; prog = 0f
+            AppState.scope.launchSafe {
+                try { val f = AppUpdate.download(ctx, o.optJSONObject("pkg")!!) { prog = it }; AppUpdate.install(ctx, f); offer = null }
+                catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false; prog = -1f }
+            }
+        }, enabled = !busy) { Text(if (busy) "Downloading…" else "Download and install") } },
+        dismissButton = { Row {
+            TextButton({ Store.putStr("upd.skip", o.s("latest")); offer = null }, enabled = !busy) { Text("Skip this version") }
+            TextButton({ offer = null }, enabled = !busy) { Text("Later") }
+        } })
 }
 
 @Composable

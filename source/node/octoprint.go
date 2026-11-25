@@ -29,14 +29,115 @@ import (
 type octo struct {
 	base, key string
 	cl        *http.Client
+	stream    *http.Client // no time limit: the webcam stream runs as long as someone watches
 	mu        sync.Mutex
 	lastState string
 	lastFile  string
 	snapURL   string
+	streamURL string
+	camFixed  string // the stream address set in the addon's settings (wins over OctoPrint's)
+	// the connection to use for "Connect printer" (0.7.0): OctoPrint does not always find the
+	// serial port again after an update, so it can be fixed here
+	port, baud, profile string
+	psuAt               time.Time
+	psu                 *bool // PSU Control plugin: nil when it is not installed
 }
 
 func newOcto(s map[string]string) *octo {
-	return &octo{base: normalizeURL(s["url"]), key: strings.TrimSpace(s["apikey"]), cl: &http.Client{Timeout: 10 * time.Second, Transport: connTransport(s)}}
+	tr := connTransport(s)
+	return &octo{base: normalizeURL(s["url"]), key: strings.TrimSpace(s["apikey"]), cl: &http.Client{Timeout: 10 * time.Second, Transport: tr},
+		stream: &http.Client{Transport: tr}, camFixed: strings.TrimSpace(s["camurl"]),
+		port: strings.TrimSpace(s["port"]), baud: strings.TrimSpace(s["baud"]), profile: strings.TrimSpace(s["profile"])}
+}
+
+// local rewrites an address OctoPrint gives as seen from the Pi itself ("http://127.0.0.1/webcam/
+// ?action=stream", "/webcam/?action=snapshot", "http://localhost:8080/…") to one this device can
+// reach: the Pi's own address, from the addon's OctoPrint address.
+func (o *octo) local(su string) string {
+	su = strings.TrimSpace(su)
+	if su == "" {
+		return ""
+	}
+	if strings.HasPrefix(su, "/") {
+		return o.base + su
+	}
+	u, err := url.Parse(su)
+	if err != nil {
+		return su
+	}
+	if u.Scheme == "" { // "octopi.local/webcam/…"
+		if u2, err := url.Parse("http://" + su); err == nil {
+			u = u2
+		}
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "0.0.0.0" || strings.HasPrefix(h, "127.") {
+		if b, err := url.Parse(o.base); err == nil {
+			bh := b.Hostname()
+			if bh != "" && bh != "127.0.0.1" && bh != "localhost" {
+				if strings.Contains(bh, ":") {
+					bh = "[" + bh + "]"
+				}
+				if u.Port() != "" {
+					u.Host = bh + ":" + u.Port()
+				} else {
+					u.Host = bh
+					if u.Scheme == b.Scheme && b.Port() != "" { // same server, through the same port as OctoPrint
+						u.Host = bh + ":" + b.Port()
+					}
+				}
+			}
+		}
+	}
+	return u.String()
+}
+
+// cams fetches the webcam addresses from OctoPrint's settings (once; again after a failure).
+func (o *octo) cams() (snap, stream string) {
+	o.mu.Lock()
+	snap, stream = o.snapURL, o.streamURL
+	o.mu.Unlock()
+	if snap != "" || stream != "" {
+		return
+	}
+	var st struct {
+		Webcam struct {
+			Snapshot string `json:"snapshotUrl"`
+			Stream   string `json:"streamUrl"`
+			Enabled  bool   `json:"webcamEnabled"`
+		} `json:"webcam"`
+	}
+	if o.do("GET", "/api/settings", nil, &st) == nil {
+		snap, stream = o.local(st.Webcam.Snapshot), o.local(st.Webcam.Stream)
+		o.mu.Lock()
+		o.snapURL, o.streamURL = snap, stream
+		o.mu.Unlock()
+	}
+	return
+}
+
+// psuState asks the PSU Control plugin whether the printer's power is on (every 5 seconds at most).
+func (o *octo) psuState() *bool {
+	o.mu.Lock()
+	if time.Since(o.psuAt) < 5*time.Second {
+		v := o.psu
+		o.mu.Unlock()
+		return v
+	}
+	o.psuAt = time.Now()
+	o.mu.Unlock()
+	var st struct {
+		On *bool `json:"isPSUOn"`
+	}
+	err := o.do("POST", "/api/plugin/psucontrol", map[string]any{"command": "getPSUState"}, &st)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err != nil {
+		o.psu = nil
+	} else {
+		o.psu = st.On
+	}
+	return o.psu
 }
 
 func (o *octo) do(method, p string, body any, out any) error {
@@ -139,20 +240,23 @@ func (o *octo) View() (*ConnView, error) {
 		Total int64      `json:"total"`
 	}
 	o.do("GET", "/api/files?recursive=true", nil, &fl)
-	o.mu.Lock()
-	if o.snapURL == "" {
-		var st struct {
-			Webcam struct {
-				Snapshot string `json:"snapshotUrl"`
-				Stream   string `json:"streamUrl"`
-				Enabled  bool   `json:"webcamEnabled"`
-			} `json:"webcam"`
-		}
-		if o.do("GET", "/api/settings", nil, &st) == nil && st.Webcam.Snapshot != "" {
-			o.snapURL = st.Webcam.Snapshot
-		}
+	snapU, streamU := o.cams()
+	if o.camFixed != "" {
+		streamU = o.local(o.camFixed)
 	}
-	o.mu.Unlock()
+	psu := o.psuState()
+	var conn2 struct {
+		Options struct {
+			Ports    []string         `json:"ports"`
+			Bauds    []int            `json:"baudrates"`
+			Profiles []map[string]any `json:"printerProfiles"`
+			PortPref string           `json:"portPreference"`
+			BaudPref int              `json:"baudratePreference"`
+			ProfPref string           `json:"printerProfilePreference"`
+			Auto     bool             `json:"autoconnect"`
+		} `json:"options"`
+	}
+	o.do("GET", "/api/connection", nil, &conn2)
 	state := job.State
 	if prErr != nil || state == "" {
 		state = conn.Current.State
@@ -212,22 +316,38 @@ func (o *octo) View() (*ConnView, error) {
 	if job.Job.File.Name != "" {
 		tiles = append(tiles, map[string]any{"label": "Progress", "value": fmt.Sprintf("%.0f%%", pct)}, map[string]any{"label": "Time left", "value": humanDur(left)})
 	}
-	o.mu.Lock()
-	snap := o.snapURL != ""
-	o.mu.Unlock()
+	snap := snapU != "" || streamU != ""
+	profiles := []map[string]string{}
+	for _, p := range conn2.Options.Profiles {
+		profiles = append(profiles, map[string]string{"id": fmt.Sprint(p["id"]), "name": fmt.Sprint(p["name"])})
+	}
+	if psu != nil {
+		tiles = append(tiles, map[string]any{"label": "Printer power", "value": map[bool]string{true: "On", false: "Off"}[*psu]})
+	}
 	return &ConnView{Status: "connected", Version: "OctoPrint " + ver.Server, Tiles: tiles,
 		Raw: map[string]any{"kind": "octoprint", "state": state, "flags": pr.State.Flags, "temps": temps, "file": job.Job.File.Name, "filePath": job.Job.File.Path,
-			"progress": pct, "left": left, "elapsed": elapsed, "estimated": job.Job.Estimated, "port": conn.Current.Port, "free": fl.Free, "total": fl.Total, "webcam": snap,
-			"printerError": errStr(prErr)},
+			"progress": pct, "left": left, "elapsed": elapsed, "estimated": job.Job.Estimated, "port": conn.Current.Port, "free": fl.Free, "total": fl.Total, "webcam": snap, "stream": streamU != "",
+			"printerError": errStr(prErr), "psu": psu,
+			"conn": map[string]any{"ports": conn2.Options.Ports, "bauds": conn2.Options.Bauds, "profiles": profiles, "auto": conn2.Options.Auto,
+				"port": firstNE(o.port, conn2.Options.PortPref), "baud": firstNE(o.baud, strconv.Itoa(conn2.Options.BaudPref)), "profile": firstNE(o.profile, conn2.Options.ProfPref)}},
 		Columns: []map[string]any{{"key": "name", "label": "File"}, {"key": "size", "label": "Size"}, {"key": "date", "label": "Uploaded"}},
 		Items:   items,
 		Actions: []map[string]any{{"id": "pause", "label": "Pause"}, {"id": "resume", "label": "Resume"}, {"id": "cancel", "label": "Cancel print", "confirm": "Cancel the print in progress?", "danger": true},
 			{"id": "preheat", "label": "Preheat", "fields": []map[string]any{{"key": "tool", "label": "Hotend (°C)", "type": "number"}, {"key": "bed", "label": "Bed (°C)", "type": "number"}}},
-			{"id": "cool", "label": "Cool down"}, {"id": "home", "label": "Home axes"}, {"id": "connect", "label": "Connect printer"}, {"id": "disconnect", "label": "Disconnect printer"},
+			{"id": "cool", "label": "Cool down"}, {"id": "home", "label": "Home axes"}, {"id": "connect", "label": "Connect printer"}, {"id": "psuOn", "label": "Printer power on"}, {"id": "psuOff", "label": "Printer power off", "confirm": "Turn the printer's power off?", "danger": true}, {"id": "disconnect", "label": "Disconnect printer"},
 			{"id": "upload", "label": "Upload G-code", "fields": []map[string]any{{"key": "file", "label": ".gcode file", "type": "file"}}}},
 		ItemActions: []map[string]any{{"id": "print", "label": "Print", "confirm": "Start printing this file?"}, {"id": "select", "label": "Load"},
 			{"id": "delete", "label": "Delete", "confirm": "Delete this file from OctoPrint?", "danger": true}},
 	}, nil
+}
+
+func firstNE(l ...string) string {
+	for _, s := range l {
+		if s != "" && s != "0" {
+			return s
+		}
+	}
+	return ""
 }
 
 func errStr(e error) string {
@@ -297,8 +417,35 @@ func (o *octo) Action(action string, items []string, args map[string]string) err
 	case "jog": // args: x, y, z in mm
 		f := func(k string) float64 { v, _ := strconv.ParseFloat(args[k], 64); return max(-100, min(100, v)) }
 		return o.do("POST", "/api/printer/printhead", map[string]any{"command": "jog", "x": f("x"), "y": f("y"), "z": f("z")}, nil)
-	case "connect":
-		return o.do("POST", "/api/connection", map[string]any{"command": "connect"}, nil)
+	case "connect": // args (all optional): port, baudrate, profile, save, autoconnect; else the addon's settings
+		body := map[string]any{"command": "connect"}
+		port, baud, prof := firstNE(args["port"], o.port), firstNE(args["baudrate"], o.baud), firstNE(args["profile"], o.profile)
+		if port != "" && port != "AUTO" {
+			body["port"] = port
+		}
+		if n, err := strconv.Atoi(baud); err == nil && n > 0 {
+			body["baudrate"] = n
+		}
+		if prof != "" {
+			body["printerProfile"] = prof
+		}
+		if args["save"] == "true" {
+			body["save"] = true
+		}
+		if v := args["autoconnect"]; v == "true" || v == "false" {
+			body["autoconnect"] = v == "true"
+		}
+		return o.do("POST", "/api/connection", body, nil)
+	case "psuOn", "psuOff", "psuToggle": // the PSU Control plugin
+		cmd := map[string]string{"psuOn": "turnPSUOn", "psuOff": "turnPSUOff", "psuToggle": "togglePSU"}[action]
+		err := o.do("POST", "/api/plugin/psucontrol", map[string]any{"command": cmd}, nil)
+		if err != nil && strings.Contains(err.Error(), "404") {
+			return errors.New("the PSU Control plugin is not installed on OctoPrint (OctoPrint › Settings › Plugin Manager)")
+		}
+		o.mu.Lock()
+		o.psuAt = time.Time{}
+		o.mu.Unlock()
+		return err
 	case "disconnect":
 		return o.do("POST", "/api/connection", map[string]any{"command": "disconnect"}, nil)
 	case "print", "select":
@@ -388,28 +535,12 @@ func (o *octo) Detail(item, tab string) (any, error) {
 	if tab != "snapshot" {
 		return nil, fmt.Errorf("unknown tab %q", tab)
 	}
-	o.mu.Lock()
-	su := o.snapURL
-	o.mu.Unlock()
+	su, _ := o.cams()
 	if su == "" {
+		o.mu.Lock()
+		o.snapURL, o.streamURL = "", "" // look again next time (the webcam may have been set up since)
+		o.mu.Unlock()
 		return nil, errors.New("OctoPrint has no webcam snapshot address (Settings › Webcam & Timelapse)")
-	}
-	if strings.HasPrefix(su, "/") {
-		su = o.base + su
-	}
-	// "http://127.0.0.1:8080/?action=snapshot" is the webcam seen from the Pi itself:
-	// from here it is on the Pi's address
-	if u, err := url.Parse(su); err == nil {
-		if h := u.Hostname(); h == "127.0.0.1" || h == "localhost" {
-			if b, err := url.Parse(o.base); err == nil && b.Hostname() != "127.0.0.1" && b.Hostname() != "localhost" {
-				if u.Port() != "" {
-					u.Host = b.Hostname() + ":" + u.Port()
-				} else {
-					u.Host = b.Hostname()
-				}
-				su = u.String()
-			}
-		}
 	}
 	resp, err := o.cl.Get(su)
 	if err != nil {
@@ -428,4 +559,46 @@ func (o *octo) Detail(item, tab string) (any, error) {
 		ct = "image/jpeg"
 	}
 	return map[string]any{"type": ct, "data": base64.StdEncoding.EncodeToString(b), "at": time.Now().Unix()}, nil
+}
+
+// Stream passes the webcam's live MJPEG stream through (0.7.0): the browser shows it in an
+// <img>, as OctoPrint's own page does, but from the Pi's real address rather than 127.0.0.1.
+func (o *octo) Stream(w http.ResponseWriter, r *http.Request) {
+	_, su := o.cams()
+	if o.camFixed != "" {
+		su = o.local(o.camFixed)
+	}
+	if su == "" {
+		fail(w, 404, "OctoPrint has no webcam stream address (Settings › Webcam & Timelapse), and none is set in the addon's settings")
+		return
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), "GET", su, nil)
+	resp, err := o.stream.Do(req)
+	if err != nil {
+		fail(w, 502, explainNetErr(err, "the webcam").Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		fail(w, 502, fmt.Sprintf("the webcam answered %d at %s", resp.StatusCode, su))
+		return
+	}
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.Header().Set("Cache-Control", "no-store")
+	fl, _ := w.(http.Flusher)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }

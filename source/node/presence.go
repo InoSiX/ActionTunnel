@@ -103,7 +103,7 @@ func (a *App) holderWatch() {
 			case a.recGet("node", prev) != nil && a.isOnline(prev) && a.relayRank(h) < a.relayRank(prev):
 				why = toName + " is back online and comes first in the relay order, so " + fromName + " handed the relay back"
 			case a.recGet("node", prev) == nil:
-				why = fromName + " was removed from the site"
+				why = fromName + " was removed from the cluster"
 			case a.isSeen(prev) && a.notAnswering(prev):
 				why = fromName + " stopped answering"
 			case !a.isOnline(prev):
@@ -128,7 +128,7 @@ func (a *App) holderWatch() {
 		mode, upnp := a.node.Mode, a.node.UPnP
 		a.mu.Unlock()
 		if changed {
-			logf("relay holder changed: %s -> %s (%s)", fromName, toName, why)
+			logf("Cluster Master changed: %s -> %s (%s)", fromName, toName, why)
 			select { // the new holder maps the router port now, not in ten minutes
 			case a.netKick <- false:
 			default:
@@ -136,7 +136,7 @@ func (a *App) holderWatch() {
 		}
 		// Only the new holder announces it, so each user is warned once.
 		if changed && self {
-			body := fmt.Sprintf("%s now relays connections for the site, because %s. Phones and PCs outside the home network reconnect through it by themselves and may lose the connection for a moment.", toName, why)
+			body := fmt.Sprintf("%s now relays connections for the cluster, because %s. Phones and PCs outside the home network reconnect through it by themselves and may lose the connection for a moment.", toName, why)
 			if mode == "relay" && !upnp {
 				body += fmt.Sprintf(" If your router forwards port %d by hand, point that rule at %s", a.node.Port, toName)
 				if toIP != "" {
@@ -144,7 +144,7 @@ func (a *App) holderWatch() {
 				}
 				body += "."
 			}
-			a.raiseFor(users, "relay_changed", "", "Relay holder changed", body, "warn")
+			a.raiseFor(users, "relay_changed", "", "Cluster Master changed", body, "warn")
 		}
 		time.Sleep(5 * time.Second)
 	}

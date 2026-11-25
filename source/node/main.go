@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.6.9"
+	version       = "0.7.0"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -189,18 +189,21 @@ type App struct {
 	dsmKey    string
 	sitesSeen map[string]*siteSeen // sites seen on the LAN while this device is not set up
 
-	met     *Metrics
-	jobs    *JobQueue
-	notes   []Note
-	helper  *HelperQueue
-	power   *PowerState
-	conns   map[string]*connRuntime
-	indexes map[string]*FolderIndex
-	push    *PushHub
-	alertSt map[string]*alertState
-	logBuf  []string
-	pubIP   string
-	stopCh  chan struct{}
+	met    *Metrics
+	jobs   *JobQueue
+	notes  []Note
+	helper *HelperQueue
+	power  *PowerState
+	conns  map[string]*connRuntime
+	// chat (0.7.0): the IRC hub, on the Cluster Master
+	chatOnce sync.Once
+	chatH    *chatHub
+	indexes  map[string]*FolderIndex
+	push     *PushHub
+	alertSt  map[string]*alertState
+	logBuf   []string
+	pubIP    string
+	stopCh   chan struct{}
 
 	unreach    map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
 	netKick    chan bool            // runs the reachability loop now; true = reset first
@@ -352,7 +355,7 @@ func main() {
 			if setClipboard(code) {
 				note = " (copied to the clipboard)"
 			}
-			showMessage("Action Tunnel", "Setup code: "+code+note+"\n\nPaste it in Action Tunnel on another device to add this PC to your site. On this PC itself no code is needed.")
+			showMessage("Action Tunnel", "Setup code: "+code+note+"\n\nPaste it in Action Tunnel on another device to add this PC to your cluster. On this PC itself no code is needed.")
 		}
 		return
 	}
@@ -417,7 +420,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		a.migrate()
 	}
 	if err := v.Load("site.dat", &a.db); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Fatalf("cannot read the site database: %v", err)
+		log.Fatalf("cannot read the cluster database: %v", err)
 	}
 	if a.db.Recs == nil {
 		a.db.Recs = map[string]*Record{}
@@ -469,6 +472,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.scheduler()
 	go a.alertLoop()
 	go a.connectorLoop()
+	go a.ircLoop()
 	go a.indexLoop()
 	go a.netLoop()
 	go a.holderWatch()
@@ -490,7 +494,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	fmt.Printf("Action Tunnel %s on %s (%s)\n", version, a.node.Name, a.node.Kind)
 	fmt.Printf("Open in a browser:  https://localhost:%d\n", a.node.Port)
 	for _, n := range localNets() {
-		fmt.Printf("From other devices: https://%s:%d\n", n.IP, a.node.Port)
+		fmt.Printf("From other Cluster Nodes: https://%s:%d\n", n.IP, a.node.Port)
 	}
 	if a.setupCode != "" {
 		fmt.Printf("\nFirst-time setup code: %s\n(also saved in %s)\n\n", a.setupCode, filepath.Join(a.dir, "setup-code.txt"))
@@ -602,6 +606,13 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/me/password", site("", a.hMyPassword))
 	m.HandleFunc("POST /api/me/totp", site("", a.hMyTOTP))
 	m.HandleFunc("POST /api/me/prefs", site("", a.hMyPrefs))
+	m.HandleFunc("POST /api/me/avatar", site("", a.hMyAvatar))
+	m.HandleFunc("GET /api/chat", node("", a.hChat))
+	m.HandleFunc("GET /api/websites", site("", a.hWebsites))
+	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
+	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
+	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
+	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
 	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
@@ -674,6 +685,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/fs/roots", site("", a.hFsRoots))
 	m.HandleFunc("GET /api/fs/list", site("", a.hFsList))
 	m.HandleFunc("GET /api/fs/read", site("", a.hFsRead))
+	m.HandleFunc("GET /api/fs/thumb", site("", a.hFsThumb))
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
@@ -694,6 +706,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/startup", node("services.view", a.hStartup))
 	m.HandleFunc("POST /api/startup/action", node("services.control", a.hStartupAction))
 	m.HandleFunc("POST /api/power", node("", a.hPower))
+	m.HandleFunc("GET /api/power", node("", a.hPowerState))
 	m.HandleFunc("GET /api/wol/readiness", node("metrics.view", a.hWolReadiness))
 	m.HandleFunc("POST /api/wol/fix", node("devices.config", a.hWolFix))
 	m.HandleFunc("GET /api/node/settings", node("devices.config", a.hNodeSettings))
@@ -732,6 +745,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/connector", node("connectors.view", a.hConnector))
 	m.HandleFunc("POST /api/connector/action", node("connectors.control", a.hConnectorAction))
 	m.HandleFunc("GET /api/connector/detail", node("connectors.view", a.hConnectorDetail))
+	m.HandleFunc("GET /api/connector/stream", node("connectors.view", a.hConnectorStream))
 	m.HandleFunc("GET /api/update/check", node("", a.hUpdateCheck)) // version info only; installing needs devices.config
 	m.HandleFunc("POST /api/update/apply", node("devices.config", a.hUpdateApply))
 	m.HandleFunc("GET /api/update/download", node("", a.hUpdateDownload))
@@ -778,7 +792,7 @@ func (a *App) routes() http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
 		if !privateIP(clientIP(r)) && r.URL.Path == "/" && !a.settings0().WebInternet {
-			http.Error(w, "The web interface is not available from the internet on this site. Use the app, or turn this on in Settings.", 403)
+			http.Error(w, "The web interface is not available from the internet on this cluster. Use the app, or turn this on in Settings.", 403)
 			return
 		}
 		m.ServeHTTP(w, r)

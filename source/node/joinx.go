@@ -121,7 +121,7 @@ func probeSite(addr string) probeResult {
 	res.Device, res.Version, res.OS = st.Name, st.Version, st.OS
 	if st.Setup || st.SiteID == "" {
 		res.NotSite = true
-		res.Stage, res.Error = "protocol", fmt.Sprintf("%s answers, but it is not set up yet, so there is no site to join. Create the site on one device first.", st.Name)
+		res.Stage, res.Error = "protocol", fmt.Sprintf("%s answers, but it is not set up yet, so there is no cluster to join. Create the cluster on one device first.", st.Name)
 		return res
 	}
 	res.OK, res.Site, res.SiteID = true, st.Site, st.SiteID

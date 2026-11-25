@@ -93,8 +93,8 @@ fun DeviceSettingsScreen() {
             val holder = relayHolderId()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (holder.isNotEmpty() && holder != id && nodes.any { it.s("id") == holder })
-                    OutlinedButton({ DevCfg.node = holder; AppState.node = holder }) { Icon(Icons.Outlined.Hub, null, Modifier.size(16.dp)); Gap(); Text("Relay holder: ${AppState.nodeName(holder)}") }
-                else if (holder == id) Pill("This is the relay holder", MaterialTheme.colorScheme.primary)
+                    OutlinedButton({ DevCfg.node = holder; AppState.node = holder }) { Icon(Icons.Outlined.Hub, null, Modifier.size(16.dp)); Gap(); Text("Cluster Master: ${AppState.nodeName(holder)}") }
+                else if (holder == id) Pill("This is the Cluster Master", MaterialTheme.colorScheme.primary)
             }
         }
         if (!n.b("online")) item { Banner("${n.s("name")} is asleep. Wake it to change its settings.", warnC()) }
@@ -338,7 +338,7 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
         Toggle("This is a laptop: often away from home, reached at its own address", laptop) { laptop = it }
         if (AppState.nodeObj(key)?.s("os") == "synology" || node.s("webUiScheme").isNotEmpty() || isNasNode(key))
             SelectField("DSM opens with", scheme, listOf("" to "As DSM is set up", "https" to "HTTPS (5001)", "http" to "HTTP (5000)")) { scheme = it }
-        Text("This device's own internet name: only for a device away from home. Leave it empty to use the site's (Site card above).", color = muted(), fontSize = 12.sp)
+        Text("This device's own internet name: only for a device away from home. Leave it empty to use the cluster's (Cluster card above).", color = muted(), fontSize = 12.sp)
         SelectField("Its own name kept up to date by", prov, listOf("" to "Kept up to date by my router (e.g. ASUS)", "duckdns" to "DuckDNS", "url" to "Another service (update address)")) { prov = it }
         OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Its own name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (node.s("ddnsToken") == "set") "DuckDNS token (saved; type to replace)" else "DuckDNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -370,7 +370,7 @@ private fun ReachCard(id: String, n: JSONObject) {
             KV("Router port mapping", when { x.b("mapped") -> "Open on port ${x.i("port", 0)}"; x.b("upnp") -> "Not mapped: ${x.s("mapError").ifEmpty { x.s("routerError") }}"; else -> "Off" },
                 if (x.b("mapped")) good() else if (x.b("upnp")) warnC() else Color.Unspecified)
             if (x.s("ddns").isNotEmpty()) KV("Dynamic DNS", x.s("ddns") + if (x.s("ddnsError").isNotEmpty()) " · ${x.s("ddnsError")}" else "", if (x.s("ddnsError").isNotEmpty()) crit() else Color.Unspecified)
-            KV("Relay holder", AppState.nodeName(x.s("relayHolder")))
+            KV("Cluster Master", AppState.nodeName(x.s("relayHolder")))
         }
         if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -535,23 +535,23 @@ private fun SiteCard() {
     var busy by remember { mutableStateOf(false) }
     val opts = nodes.map { it.s("id") to it.s("name") }
     Card(padding = 12) {
-        Text("Site", fontWeight = FontWeight.SemiBold)
+        Text("Cluster", fontWeight = FontWeight.SemiBold)
         Text("One internet name for the home, used by every device and phone away from home. Whichever device holds the relay keeps it up to date.", color = muted(), fontSize = 12.sp)
-        OutlinedTextField(ddns, { ddns = it.trim() }, label = { Text("Site's internet name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(ddns, { ddns = it.trim() }, label = { Text("Cluster's internet name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service", "duckdns" to "Action Tunnel, Duck DNS", "url" to "Action Tunnel, update address")) { prov = it }
         if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (st.s("ddnsToken") == "set") "Duck DNS token (saved; type to replace)" else "Duck DNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        SelectField("Preferred relay holder", pref, listOf("" to "Automatic (agent first)") + opts) { pref = it }
-        SelectField("Fallback relay holder", fb, listOf("" to "Automatic") + opts) { fb = it }
+        SelectField("Preferred Cluster Master", pref, listOf("" to "Automatic (agent first)") + opts) { pref = it }
+        SelectField("Fallback Cluster Master", fb, listOf("" to "Automatic") + opts) { fb = it }
         Button({
             busy = true
             AppState.scope.launchSafe {
                 try {
                     val body = jobj("ddns" to ddns, "ddnsProvider" to prov, "ddnsUrl" to url, "relayOrder" to org.json.JSONArray(listOf(pref, fb).filter { it.isNotEmpty() }.distinct()))
                     if (token.isNotEmpty()) body.put("ddnsToken", token)
-                    AppState.api("POST", "/api/site/settings", body); AppState.toast("Site settings saved"); AppState.refresh()
+                    AppState.api("POST", "/api/site/settings", body); AppState.toast("Cluster settings saved"); AppState.refresh()
                 } finally { busy = false }
             }
-        }, Modifier.fillMaxWidth(), enabled = !busy && AppState.can("devices.config")) { Text("Save site settings") }
+        }, Modifier.fillMaxWidth(), enabled = !busy && AppState.can("devices.config")) { Text("Save cluster settings") }
     }
 }

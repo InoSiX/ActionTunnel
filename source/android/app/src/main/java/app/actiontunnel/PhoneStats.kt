@@ -106,6 +106,24 @@ object PhoneStats {
         if (want.optBoolean("send")) report()
     }
 
+    /**
+     * While the app is open (0.7.0): waits at the site for a request (up to 15 s at a time), so
+     * someone asking for this phone's screen gets the question on the phone at once. Before,
+     * the app asked once a minute and the viewer could wait that long.
+     */
+    suspend fun watchLoop() {
+        while (true) {
+            if (!AppState.foreground || AppState.conn == null) { kotlinx.coroutines.delay(2000); continue }
+            val t0 = System.currentTimeMillis()
+            val want = try { AppState.api("GET", "/api/phone/want?wait=1") } catch (_: Exception) { kotlinx.coroutines.delay(10_000); continue }
+            ScreenShare.onWant(AppState.ctx, want)
+            if (want.optBoolean("send")) try { report() } catch (_: Exception) {}
+            // a device older than 0.7.0 answers at once: do not ask in a tight loop
+            val took = System.currentTimeMillis() - t0
+            if (took < 5000) kotlinx.coroutines.delay(10_000 - took)
+        }
+    }
+
     /** The same from the push service, which has its own connection to the site. */
     suspend fun maybeReportVia(c: Context, conn: SiteConn) {
         try {

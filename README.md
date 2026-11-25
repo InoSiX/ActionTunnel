@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.9
+# Action Tunnel 0.7.0
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,10 +11,10 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.9-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.6.9.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.9-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.9_arm64.deb` |
+| `windows/ActionTunnel-0.7.0-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.7.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.7.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.0_arm64.deb` |
 | `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.9_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
@@ -52,20 +52,20 @@ this folder), then commit and push. Devices see it within a day, or at once with
 
 ## First run
 
-1. **First device.** Open Action Tunnel and choose **Create a new site**. On the same PC, and in
+1. **First device.** Open Action Tunnel and choose **Create a new cluster**. On the same PC, and in
    the Synology install wizard, no setup code is needed. A setup code is asked for only when you
    set up a headless Pi or Linux box from another computer. It has a copy button.
-2. **Every other device.** Open Action Tunnel on it. Sites on your network are listed at the top;
+2. **Every other Cluster Node.** Open Action Tunnel on it. Clusters on your network are listed at the top;
    choose **Join**. For a device on another network, type the address (for example your
    dynamic DNS name) or choose **QR code** and scan the join code from Admin › Devices ›
-   **Add a PC or agent** on a device of the site. Action Tunnel first checks that the site
+   **Add a PC or agent** on a Cluster Node. Action Tunnel first checks that the cluster
    answers there, then asks you to sign in. In the Synology install wizard, choose
-   **Join my existing site**.
+   **Join my existing cluster**.
 3. **Welcome steps.** These follow automatically:
    1. Internet access, including your dynamic DNS name (an ASUS `asuscomm.com` name works as is).
    2. Wake-on-LAN.
    3. Shared folders.
-   4. Your other devices.
+   4. Your other Cluster Nodes.
    5. Pairing the phone.
 4. **Pair the phone.** Go to Admin › Devices › **Pair a phone**. **Enlarge** fills the screen with
    the QR code. You can also type the code and address, or scan a photo or screenshot of the code.
@@ -73,6 +73,91 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.7.0
+
+**Names.** A *site* is now a **cluster**. The device that holds the relay (the *relay holder*) is
+the **Cluster Master**; the other PCs, NAS and agents are **Cluster Nodes**. Every screen, message
+and the Synology wizard use the new words; nothing changes in how they work.
+
+**Activities** (new in the menu)
+- **Chat:** an IRC server on the Cluster Master. Channels (#general to start, `/join #name` for
+  more), `/me`, `/topic`, links, profile pictures. Everyone shows as **USERNAME@DEVICE**, the account
+  and the device they are signed in on. Any IRC program can join too: the Cluster Master, port
+  **6697 (TLS)**, server password `account:password` (`account:password:123456` with two-factor
+  sign-in); its nick there is `account|device`.
+- **Website backup:** saved websites, each with **Save now**. The wizard asks for the address and
+  where to keep the copy (by default on the Cluster Master, which also downloads). Everything the
+  pages need is saved: style sheets, scripts, pictures, fonts, video and sound, HLS streams
+  (`.m3u8` and their pieces) and files on other servers (CDNs); links are changed so the copy works
+  offline, and *Open <site>.html* at the top opens it. When the Cluster Master cannot get the site,
+  the app offers to download it from the device you are using instead.
+
+**Files**
+- Columns can be resized (drag the edge between titles; double-click resets). Size and Modified
+  keep their width, so the play button and the size always show; a long name scrolls by under the
+  mouse.
+- **Right-click** a file: Play (video, sound), Open (pictures, text documents, PDF), Extract…
+  (archives), Open on the PC, Copy to the other side, **Create compressed archive…** (also for
+  several selected items), Download, Rename, Delete.
+- Text documents open in a window. Pictures and videos show a preview when the mouse rests on
+  them (videos need ffmpeg on the device that holds them).
+- Archives use **libarchive** (`bsdtar`; built into Windows 10 and 11 as `tar.exe`, the
+  `libarchive-tools` package on Linux and the Pi): create ZIP, 7z, tar.gz, tar.xz, tar.bz2 or tar;
+  open 7z and RAR without 7-Zip, and tar.xz, tar.zst, iso, cab. The device that holds the files
+  packs or unpacks them, and writes the result wherever you choose, even on another device.
+
+**Transfers**
+- Large files no longer sit at 99–100 %. That was Action Tunnel's own check of the copy (not a
+  virus scan): it read the whole copy back across the network. The destination now checks its
+  copy itself and sends only the result; the queue shows *Checking the copy…* meanwhile.
+- A transfer handed to another device could run twice when that device answered slowly, leaving a
+  copy stuck at "0 B of 0 B". Each job now has its ID from the start, so it is created once.
+  A job still counting its files says so instead of showing 0 %.
+
+**Remote screen (WebRTC)**
+- Keys and clicks reach **games and programs run as administrator** (FFXI and others) and the
+  **sign-in and lock screens**, which are now shown too (you can type the password). The service
+  starts a capture agent as SYSTEM in the console session; the tray app is still the fallback.
+  Keys are sent with their scan codes, which games read. *Keys › Ctrl+Alt+Del* works where Windows'
+  *SoftwareSASGeneration* policy allows it.
+- **Frame rate** of your choice, up to 30 fps.
+- A popped-out screen has one title bar (its controls moved into the window's own).
+
+**Power**
+- Every power action you send is followed in a small panel: the delay, the wait for copies, the
+  **countdown on the PC with its time left**, someone at the PC writing an answer, then done,
+  failed or cancelled, with Cancel while it waits.
+- When the person at the PC cancels and writes a message, the app that sent the action shows it
+  as a **popup** (web, Windows and Android), besides the notification.
+
+**Addons**
+- The settings ask only for what the chosen service uses (no DSM 2-step code or API key for
+  qBittorrent, and so on).
+- Right after saving: **Establishing connection, please wait…** instead of an error, while the
+  device starts the addon and signs in.
+- **ASUS router** (stock ASUSWRT/Merlin web interface): model, firmware, internet address,
+  traffic, CPU, memory, uptime, the devices it sees (wired or which Wi-Fi band); Reboot, Restart
+  Wi-Fi, **Open router page** (its own web page in a window), and a rule when a device joins.
+- **Pi-hole** (5 and 6), on the Cluster Master by default: queries, blocked, blocklist, clients,
+  pause blocking (5 min, 30 min, 1 h, until turned on), update blocklists, restart DNS, the latest
+  queries with Block / Allow, and its own page in a window.
+- **OctoPrint:** the live webcam stream; a `127.0.0.1` stream or snapshot address is changed to
+  the Pi's own (or set your own in the addon's settings). **Connect printer…** chooses the serial
+  port, baud rate and printer profile (remembered in the addon, optionally saved in OctoPrint).
+  **PSU Control** plugin: printer power on/off. **Dock**: the live camera and the print (progress,
+  time left, temperatures) in the corner.
+- Shortcuts can be **rearranged**: drag them in the bar, or use Arrange.
+
+**More**
+- **Profile pictures** (PNG, JPEG, WebP, and GIF that moves): Settings › My account.
+- **Pop-out Monitor:** a third slider for the **tiles' background**; the window and title bar can
+  go fully clear while tiles are shown, so the tiles float on the desktop.
+- **Android:** a new version is offered in a dialog when the app opens: **Download and install**
+  from there (Settings › App updates still works). Android's installer is used directly; if Android
+  first asks to allow Action Tunnel to install apps, the update continues by itself afterwards.
+- **Android:** a request to see the phone's screen shows on the phone within a second while the
+  app is open (it was checked once a minute).
 
 ## New in 0.6.9
 

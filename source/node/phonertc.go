@@ -164,7 +164,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	go a.deliverPushKind([]string{d.Owner}, "metrics") // wakes the phone's listener; it then asks /api/phone/want
 	a.auditLog(c, "phone screen", d.Name, true)
 	go func() { // nobody answered on the phone
-		time.Sleep(75 * time.Second)
+		time.Sleep(120 * time.Second)
 		s.mu.Lock()
 		st := s.state
 		s.mu.Unlock()
@@ -196,7 +196,7 @@ func pendingScreen(dev string) *phoneScreenReq {
 		return nil
 	}
 	q := v.(phoneScreenReq)
-	if time.Now().Unix()-q.T > 75 {
+	if time.Now().Unix()-q.T > 120 {
 		phoneScreenReqs.Delete(dev)
 		return nil
 	}

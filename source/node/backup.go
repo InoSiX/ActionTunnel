@@ -229,7 +229,7 @@ func (a *App) hSetupRestore(w http.ResponseWriter, r *http.Request) {
 		DB   SiteDB
 	}
 	if json.Unmarshal(pl, &b) != nil || b.Node.SiteID == "" || len(b.Node.SiteKey) != 32 {
-		fail(w, 400, "the backup does not contain a site")
+		fail(w, 400, "the backup does not contain a cluster")
 		return
 	}
 	a.mu.Lock()
@@ -252,7 +252,7 @@ func (a *App) hSetupRestore(w http.ResponseWriter, r *http.Request) {
 	a.finishSetupLocked()
 	site := a.node.SiteName
 	a.mu.Unlock()
-	logf("site %s restored from a backup", site)
+	logf("cluster %s restored from a backup", site)
 	select {
 	case a.syncNow <- struct{}{}:
 	default:

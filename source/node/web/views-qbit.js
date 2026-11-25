@@ -67,11 +67,11 @@ ACT.qbTrackerAdd=async()=>{const c=S.cview.c;const r=await dialog({title:"Add tr
 // ---------- the floating window and the dock ----------
 // A plain panel, not a modal dialog: the page underneath stays usable.
 const AW={};
-function awTitle(c){const h=nodeById(c.host);return `${c.name} · addon on ${h?h.name:c.hostName||"the relay holder"}`}
+function awTitle(c){const h=nodeById(c.host);return `${c.name} · addon on ${h?h.name:c.hostName||"the Cluster Master"}`}
 function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")}catch(e){}
  const w=document.createElement("div");w.className="awin";w.setAttribute("role","dialog");w.setAttribute("aria-label",awTitle(c));
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-450))+"px",top:(st.y!=null?st.y:80)+"px",width:(st.w||900)+"px",height:(st.h||Math.min(640,innerHeight-120))+"px"});
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b>${esc(awTitle(c))}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-aw="pop" title="Pop out: a window of its own, outside the page">${svg("popout",15)}Pop out</button>${c.type==="qbittorrent"?`<button class="btn sm ghost" data-aw="dock" title="Dock: only what is downloading, in the corner">Dock</button>`:""}<button class="btn sm ghost" data-aw="page" title="Open on the Addons page">Open page</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header><div class="awb"><p class="empty">Loading…</p></div>`;
+ w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b>${esc(awTitle(c))}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-aw="pop" title="Pop out: a window of its own, outside the page">${svg("popout",15)}Pop out</button>${c.type==="qbittorrent"||c.type==="octoprint"?`<button class="btn sm ghost" data-aw="dock" title="${c.type==="octoprint"?"Dock: the live camera and the print in the corner":"Dock: only what is downloading, in the corner"}">Dock</button>`:""}<button class="btn sm ghost" data-aw="page" title="Open on the Addons page">Open page</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header><div class="awb"><p class="empty">Loading…</p></div>`;
  document.body.appendChild(w);const rec=AW[c.id]={w,c,mode:"win",t:0};
  const save=()=>{try{localStorage.setItem("at_aw_"+c.id,JSON.stringify({x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight}))}catch(e){}};
  // move by the title bar
@@ -91,12 +91,13 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
  tick();rec.t=setInterval(tick,5000);try{localStorage.setItem("at_awmode_"+c.id,"win")}catch(e){}}
 function closeAddonWindow(id,keep){const r=AW[id];if(r){clearInterval(r.t);r.w.remove();delete AW[id]}if(!keep)try{localStorage.removeItem("at_awmode_"+id)}catch(e){}}
 // the dock: a small panel in the bottom-right corner, only the active downloads
-function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createElement("div");w.className="adock";w.setAttribute("role","status");w.setAttribute("aria-label",awTitle(c));
+function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createElement("div");w.className="adock"+(c.type==="octoprint"?" opdock":"");w.setAttribute("role","status");w.setAttribute("aria-label",awTitle(c));
  w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,16)}<b>${esc(c.name)}</b><span class="xs muted ell">· ${esc((nodeById(c.host)||{}).name||c.hostName||"")}</span></span><span class="row nowrap" style="gap:2px"><button class="btn icon ghost sm" data-aw="expand" title="Open the full window" aria-label="Open the full window">${svg("chevup",16)}</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",14)}</button></span></header><div class="awb"><p class="xs muted">Loading…</p></div>`;
  let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}dk.appendChild(w);const rec=AW[c.id]={w,c,mode:"dock",t:0};
  w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);w.querySelector("[data-aw=expand]").onclick=()=>openAddonWindow(c);
  const tick=async()=>{if(!AW[c.id]||AW[c.id].w!==w)return;const b=w.querySelector(".awb");
-  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);if(v.status!=="connected"){b.innerHTML=`<p class="xs warn">${esc(v.error||cap(v.status))}</p>`;return}
+  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);if(v.status!=="connected"){b.innerHTML=`<p class="xs ${v.status==="connecting"?"muted":"warn"}">${v.status==="connecting"?'<span class="spin"></span> ':""}${esc(v.error||cap(v.status))}</p>`;return}
+   if(c.type==="octoprint"){octoDock(b,c,v);return}
    const all=v.items||[],dl=all.filter(i=>i.state==="Downloading"),seed=all.filter(i=>i.state==="Seeding").length;
    b.innerHTML=dl.length?`<p class="xs muted">↓ ${rate((v.raw||{}).dl||0)} · ↑ ${rate((v.raw||{}).ul||0)}</p>`+dl.map(i=>`<div class="col" style="gap:2px;padding:4px 0"><div class="row between nowrap small"><span class="ell" title="${esc(i.cells.name)}">${esc(i.cells.name)}</span><span class="xs">${qbPct(i.raw.progress)}</span></div>${barHTML(100*i.raw.progress,100,101)}<span class="xs muted">${rate(i.raw.dl)} · ${qbEta(i.raw.eta)} left</span></div>`).join("")
     :`<div class="row nowrap" style="gap:8px;padding:6px 0"><span class="good">${svg("check",18)}</span><div><b class="small">${all.length?"All downloads are done":"Nothing is downloading"}</b><p class="xs muted">${seed?"Now seeding "+seed+" torrent"+(seed>1?"s":""):"Idle"}</p></div></div>`}
@@ -150,3 +151,15 @@ ACT.qbAdd=async a=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a)||(
    const args={files:JSON.stringify(picked.map(t=>t.b64)),skip:JSON.stringify(picked.map(t=>[...t.skip])),urls:(v.urls||"").trim(),savepath:v.savepath,category:v.category,tags:v.tags,
     root:String(!!v.root),paused:String(!!v.paused),sequential:String(!!v.sequential),firstLast:String(!!v.firstLast),skipCheck:String(!!v.skipCheck)};
    await api("/api/connector/action","POST",{id:c.id,action:"addTorrents",args},c.host);toast(picked.length+((v.urls||"").trim()?1:0)>1?"Torrents added":"Torrent added")}})};
+
+// the OctoPrint dock (0.7.0): the live camera, then the print: state, progress, time left,
+// temperatures. The camera stays connected; only the numbers below it are redrawn.
+function octoDock(b,c,v){const r=v.raw||{},t=r.temps||{},fl=r.flags||{},printing=fl.printing||/^Printing/.test(r.state),paused=fl.paused||/^Paus/.test(r.state);
+ if(!b.querySelector(".odcam")){b.innerHTML=`<div class="odcam"></div><div class="odm"></div>`}
+ const cw=b.querySelector(".odcam"),k=String(!!r.webcam)+(r.stream&&OP.live[c.id]!==false);if(cw.dataset.k!==k){cw.dataset.k=k;cw.innerHTML=octoCamHTML(c,r,true)}
+ if(r.webcam&&!(r.stream&&OP.live[c.id]!==false)&&(!OP.camT[c.id]||Date.now()-OP.camT[c.id]>4000))octoSnap(c);
+ const T=x=>x?`${Math.round(x.actual)}${x.target>0?" / "+Math.round(x.target):""} °C`:"–";
+ b.querySelector(".odm").innerHTML=`<div class="row between nowrap small" style="margin-top:6px"><b class="${/error|offline|closed/i.test(r.state)?"crit":printing?"acc":""}">${esc(r.state||"?")}</b>${r.psu===true||r.psu===false?`<span class="xs ${r.psu?"acc":"muted"}" title="Printer power (PSU Control)">${svg("bolt",12)}${r.psu?"On":"Off"}</span>`:""}</div>
+  ${r.file?`<div class="col" style="gap:3px;margin-top:4px"><div class="row between nowrap xs"><span class="ell" title="${esc(r.file)}">${esc(r.file)}</span><b class="num">${(r.progress||0).toFixed(1)}%</b></div>${barHTML(r.progress||0,100,101)}
+   <div class="row between xs muted"><span>${dur(r.elapsed||0)} printing</span><span>${r.left>0?dur(r.left)+" left · "+new Date(Date.now()+r.left*1000).toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc())):paused?"paused":""}</span></div></div>`:""}
+  <div class="row between xs" style="margin-top:4px"><span>Hotend <b>${T(t.tool0)}</b></span><span>Bed <b>${T(t.bed)}</b></span></div>`}

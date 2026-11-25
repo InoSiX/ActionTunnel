@@ -27,6 +27,7 @@ import (
 type wuiTicket struct {
 	target  string // the device's web interface, e.g. https://192.168.24.101:5001
 	expires time.Time
+	start   string // the page opened first ("/admin/" for Pi-hole); "/" when empty
 }
 
 var wui = struct {
@@ -90,13 +91,30 @@ func (a *App) webUIRelayLoop() {
 
 // hWebUITicket: a one-time link to a device's web interface through this device.
 func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	var in struct{ Node string }
+	var in struct{ Node, Connector string }
 	if !readJSON(w, r, &in) {
 		return
 	}
 	a.mu.Lock()
 	n := decode[NodeRec](a.recGet("node", in.Node))
 	ok := c.U.can("devices.config", in.Node) || c.U.can("nas.use", in.Node)
+	start := ""
+	// an addon's own web page (0.7.0): the router's, Pi-hole's or OctoPrint's, through this device
+	if in.Connector != "" {
+		n, ok = nil, false
+		if cr := decode[ConnRec](a.recGet("connector", in.Connector)); cr != nil && cr.Settings["url"] != "" && cr.Type != "exec" {
+			ok = c.U.can("connectors.control", a.connectorHost(*cr))
+			n = &NodeRec{Name: cr.Name, WebUI: normalizeURL(cr.Settings["url"])}
+			if u, err := url.Parse(n.WebUI); err == nil {
+				start = strings.TrimSuffix(u.Path, "/") + "/"
+				u.Path, u.RawQuery = "", ""
+				n.WebUI = u.String()
+			}
+			if cr.Type == "pihole" && !strings.HasSuffix(start, "/admin/") {
+				start = strings.TrimSuffix(start, "/") + "/admin/"
+			}
+		}
+	}
 	a.mu.Unlock()
 	if n == nil || n.WebUI == "" {
 		fail(w, 404, "that device has no web interface")
@@ -108,7 +126,7 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	t := randHex(16)
 	wui.Lock()
-	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute)}
+	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start}
 	port, mapped, err := wui.port, wui.mapped, wui.err
 	wui.Unlock()
 	host := r.Host
@@ -137,7 +155,11 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: wuiCookie, Value: sid, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 8 * 3600})
-		http.Redirect(w, r, "/", http.StatusFound)
+		to := "/"
+		if strings.HasPrefix(tk.start, "/") && !strings.HasPrefix(tk.start, "//") {
+			to = tk.start
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
 	ck, err := r.Cookie(wuiCookie)

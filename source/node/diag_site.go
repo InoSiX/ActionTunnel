@@ -232,7 +232,7 @@ func siteDiagAdvice(name string, vantages []vantageResult, f siteDiagFacts) []st
 	case "lan":
 		adv = append(adv, name+" is set to Home network only, so nothing from the internet is accepted — that is by design. The results below are only for devices on the same home network.")
 	case "relay":
-		adv = append(adv, name+" uses relay mode: other devices reach it through the relay holder, which must reach it on the home network. The home-network results below are the ones that matter.")
+		adv = append(adv, name+" uses relay mode: other Cluster Nodes reach it through the Cluster Master, which must reach it on the home network. The home-network results below are the ones that matter.")
 	}
 
 	if f.mode != "lan" && f.mode != "relay" && hasOutside {

@@ -248,7 +248,7 @@ fun SitesScreen() = Centered {
             }
         }
     }
-    Button({ AppState.screen = Screen.Pair }, Modifier.fillMaxWidth().height(52.dp)) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Pair with a site") }
+    Button({ AppState.screen = Screen.Pair }, Modifier.fillMaxWidth().height(52.dp)) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Pair with a cluster") }
 }
 
 @Composable
@@ -267,7 +267,7 @@ fun PairScreen() {
     }
     Centered {
         Logo()
-        Text("Pair with a site", style = MaterialTheme.typography.headlineSmall)
+        Text("Pair with a cluster", style = MaterialTheme.typography.headlineSmall)
         Text("On a PC, open Admin › Devices › Pair a phone. Then scan the code it shows.", color = muted(), fontSize = 14.sp)
         Button({ scope.launch { val t = Act.scan?.invoke(); val p = t?.let { Pairing.parse(it) }; if (p != null) doPair(p) else if (t != null) err = "That isn't an Action Tunnel code." } },
             Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Scan the code") }
@@ -315,7 +315,7 @@ fun LoginScreen() {
             }
         }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Text(if (busy) "Signing in…" else "Sign in") }
         if (err.isNotEmpty()) Text(err, color = crit())
-        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Sites }) { Text("Other sites") } }
+        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Sites }) { Text("Other clusters") } }
     }
 }
 
@@ -355,7 +355,12 @@ fun MainScaffold() {
     Every(8_000) { if (AppState.foreground) Activity.poll() }
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
     // this phone's own numbers for Monitor on other devices: only while someone looks (0.6.9)
-    Every(60_000) { if (AppState.foreground) PhoneStats.maybeReport() }
+    LaunchedEffect(Unit) { PhoneStats.watchLoop() }
+    UpdateOffer()
+    Notes.popup?.let { n ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { Notes.popup = null }, title = { Text(n.s("title")) },
+            text = { Text(n.s("body")) }, confirmButton = { androidx.compose.material3.TextButton({ Notes.popup = null }) { Text("OK") } })
+    }
     // the VPN follows the relay holder, and comes back on after the app was restarted
     Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (VpnPrefs.wanted && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect() }
     val wide = LocalConfiguration.current.screenWidthDp >= 720
@@ -401,7 +406,7 @@ fun MainScaffold() {
                         DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
                             DropdownMenuItem(text = { Text("Signed in as ${AppState.me.s("user")}") }, onClick = {}, enabled = false)
                             Store.sites.filter { it.id != Store.current }.forEach { s -> DropdownMenuItem(text = { Text("Switch to ${s.name}") }, onClick = { menu = false; AppState.selectSite(s) }) }
-                            DropdownMenuItem(text = { Text("Pair with another site") }, onClick = { menu = false; AppState.screen = Screen.Pair })
+                            DropdownMenuItem(text = { Text("Pair with another cluster") }, onClick = { menu = false; AppState.screen = Screen.Pair })
                             DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; AppState.scope.launch { AppState.logout() } })
                         }
                     }

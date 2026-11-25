@@ -28,6 +28,15 @@ namespace ActionTunnel.Desktop
         readonly string sid, viewer;
         readonly int port;
         int fps, width, quality, monitor;
+        /// <summary>
+        /// 0.7.0: started by the service as SYSTEM in the console session ("--rtc-agent"), not
+        /// by the tray app. Windows lets it send keys and clicks to programs running as
+        /// administrator (games such as FFXI) and to the sign-in and lock screens, which it
+        /// can also capture. Capture and input run on one thread that follows the desktop
+        /// that has the input (the normal one, or the secure one while it is shown).
+        /// </summary>
+        public bool Agent;
+        readonly DeskThread desk = new DeskThread();
         readonly ClientWebSocket ws = new ClientWebSocket();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
@@ -44,15 +53,17 @@ namespace ActionTunnel.Desktop
             monitor = I("monitor", 0);
         }
 
-        public static int Count => Active.Count;
+        /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
+        public static readonly ConcurrentDictionary<string, string> AgentSessions = new ConcurrentDictionary<string, string>();
+        public static int Count => Active.Count + AgentSessions.Count;
         public static void StopAll() { foreach (var s in Active.Values.ToList()) s.Stop(); }
         public void Stop() { try { stop.Cancel(); } catch { } }
 
         public async Task RunAsync(TrayContext tray)
         {
             Active[sid] = this;
-            tray.RtcChanged();
-            tray.Toast("Action Tunnel", $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+            tray?.RtcChanged();
+            tray?.Toast("Action Tunnel", $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
             try
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
@@ -65,8 +76,9 @@ namespace ActionTunnel.Desktop
             {
                 try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
                 Active.TryRemove(sid, out _);
-                tray.RtcChanged();
-                tray.Toast("Action Tunnel", "Screen sharing has ended.");
+                tray?.RtcChanged();
+                tray?.Toast("Action Tunnel", "Screen sharing has ended.");
+                desk.Dispose();
             }
         }
 
@@ -97,7 +109,22 @@ namespace ActionTunnel.Desktop
                     await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", Screen.AllScreens.Length }, { "monitor", monitor } } } });
                     force = true;
                 }
+                var jpeg = await desk.Run(() => Grab(codec, ref lastSum, ref lastSent));
+                if (jpeg != null)
+                {
+                    force = false;
+                    await ws.SendAsync(new ArraySegment<byte>(jpeg), WebSocketMessageType.Binary, true, stop.Token);
+                }
+                var wait = 1000 / fps - (int)(DateTime.UtcNow - t0).TotalMilliseconds;
+                if (wait > 0) try { await Task.Delay(wait, stop.Token); } catch { }
+            }
+        }
+
+        /// <summary>One picture of the screen, on the desktop thread; null when nothing changed.</summary>
+        byte[] Grab(ImageCodecInfo codec, ref long lastSum, ref DateTime lastSent)
+        {
                 byte[] jpeg = null; long sum = 0;
+                bounds = PickScreen();
                 try
                 {
                     double k = Math.Min(1.0, (double)width / bounds.Width);
@@ -132,15 +159,9 @@ namespace ActionTunnel.Desktop
                         }
                     }
                 }
-                catch { /* the secure desktop (UAC, lock screen) cannot be captured; try again */ }
-                if (jpeg != null)
-                {
-                    force = false; lastSum = sum; lastSent = DateTime.UtcNow;
-                    await ws.SendAsync(new ArraySegment<byte>(jpeg), WebSocketMessageType.Binary, true, stop.Token);
-                }
-                var wait = 1000 / fps - (int)(DateTime.UtcNow - t0).TotalMilliseconds;
-                if (wait > 0) try { await Task.Delay(wait, stop.Token); } catch { }
-            }
+                catch { /* the tray app cannot capture the secure desktop (UAC, sign-in); the agent can */ }
+                if (jpeg != null) { lastSum = sum; lastSent = DateTime.UtcNow; }
+                return jpeg;
         }
 
         static unsafe long Checksum(Bitmap b)
@@ -173,7 +194,7 @@ namespace ActionTunnel.Desktop
                     if (r.MessageType == WebSocketMessageType.Close) { Stop(); return; }
                     sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
                 } while (!r.EndOfMessage);
-                try { Input(json.Deserialize<Dictionary<string, object>>(sb.ToString())); } catch { }
+                try { var m = json.Deserialize<Dictionary<string, object>>(sb.ToString()); desk.Post(() => Input(m)); } catch { }
             }
         }
 
@@ -199,7 +220,9 @@ namespace ActionTunnel.Desktop
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
                     force = true; break;
-                case "cad": break; // Ctrl+Alt+Del cannot be sent from an app
+                case "cad": // Ctrl+Alt+Del: only a service may ask for it, and only where the policy allows (SoftwareSASGeneration)
+                    if (Agent) try { SendSAS(false); } catch { }
+                    break;
             }
         }
 
@@ -249,15 +272,76 @@ namespace ActionTunnel.Desktop
             return d;
         }
 
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+        [DllImport("sas.dll")] static extern void SendSAS(bool asUser);
+        // keys whose scan code alone does not say which key it is: sent as virtual keys only
+        static readonly HashSet<string> VkOnly = new HashSet<string> { "Pause", "PrintScreen", "NumLock" };
+
         static void Key(string code, string key, bool down)
         {
             var i = new INPUT { type = 1 };
             if (VK.TryGetValue(code, out var vk))
-                i.u.ki = new KEYBDINPUT { wVk = vk, dwFlags = (down ? 0u : 0x0002u) | (Extended.Contains(code) ? 0x0001u : 0u) };
+            {
+                // 0.7.0: the scan code as well, as a real keyboard sends it. Games read the
+                // keyboard through DirectInput or raw input, which look at scan codes and
+                // ignore keys sent as virtual keys only.
+                uint sc = VkOnly.Contains(code) ? 0 : MapVirtualKey(vk, 0);
+                if (code == "ShiftRight") sc = 0x36;
+                uint fl = (down ? 0u : 0x0002u) | (Extended.Contains(code) ? 0x0001u : 0u) | (sc != 0 ? 0x0008u : 0u); // KEYUP, EXTENDEDKEY, SCANCODE
+                i.u.ki = new KEYBDINPUT { wVk = sc != 0 ? (ushort)0 : vk, wScan = (ushort)sc, dwFlags = fl };
+            }
             else if (key != null && key.Length == 1)
                 i.u.ki = new KEYBDINPUT { wScan = key[0], dwFlags = 0x0004u | (down ? 0u : 0x0002u) }; // a character with no key of its own here
             else return;
             SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
         }
+    }
+
+    /// <summary>
+    /// A thread with no windows, so it can move to whichever desktop has the input
+    /// (SetThreadDesktop): the normal desktop, or the secure one while the sign-in, lock or
+    /// UAC screen is shown. Capture and input both run here, in order.
+    /// </summary>
+    internal sealed class DeskThread : IDisposable
+    {
+        readonly BlockingCollection<Action> q = new BlockingCollection<Action>();
+        readonly Thread t;
+        IntPtr cur = IntPtr.Zero;
+        string curName = "";
+
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr desk);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder info, int len, out int needed);
+
+        public DeskThread()
+        {
+            t = new Thread(() => { foreach (var a in q.GetConsumingEnumerable()) { Follow(); try { a(); } catch { } } }) { IsBackground = true, Name = "rtc-desktop" };
+            t.Start();
+        }
+
+        /// <summary>Moves to the input desktop when it changed (silently stays when not allowed).</summary>
+        void Follow()
+        {
+            var h = OpenInputDesktop(0, false, 0x10000000); // GENERIC_ALL
+            if (h == IntPtr.Zero) return;
+            var sb = new StringBuilder(256);
+            GetUserObjectInformation(h, 2, sb, sb.Capacity * 2, out _); // UOI_NAME
+            var name = sb.ToString();
+            if (name == curName || !SetThreadDesktop(h)) { CloseDesktop(h); return; }
+            if (cur != IntPtr.Zero) CloseDesktop(cur);
+            cur = h; curName = name;
+        }
+
+        public void Post(Action a) { try { q.Add(a); } catch { } }
+
+        public Task<T> Run<T>(Func<T> f)
+        {
+            var tcs = new TaskCompletionSource<T>();
+            Post(() => { try { tcs.SetResult(f()); } catch (Exception e) { tcs.SetException(e); } });
+            return tcs.Task;
+        }
+
+        public void Dispose() { try { q.CompleteAdding(); } catch { } }
     }
 }

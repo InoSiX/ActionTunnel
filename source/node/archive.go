@@ -55,6 +55,9 @@ func arcKind(name string) string {
 		return "gz"
 	case strings.HasSuffix(n, ".7z"), strings.HasSuffix(n, ".rar"):
 		return "7z"
+	case strings.HasSuffix(n, ".tar.xz"), strings.HasSuffix(n, ".txz"), strings.HasSuffix(n, ".tar.zst"), strings.HasSuffix(n, ".tzst"),
+		strings.HasSuffix(n, ".xz"), strings.HasSuffix(n, ".iso"), strings.HasSuffix(n, ".cab"), strings.HasSuffix(n, ".cpio"), strings.HasSuffix(n, ".lzh"), strings.HasSuffix(n, ".ar"):
+		return "lib" // libarchive only (0.7.0)
 	}
 	return ""
 }
@@ -191,9 +194,17 @@ func walkArchive(file, name string, fn func(e arcEntry, r io.Reader) error) erro
 	case "7z":
 		bin := sevenZip()
 		if bin == "" {
-			return errors.New("7z and RAR files need 7-Zip on the device that holds them (install 7-Zip, or p7zip on Linux)")
+			if lb := bsdtar(); lb != "" { // libarchive reads 7z and RAR too (0.7.0)
+				return walkLib(lb, file, fn)
+			}
+			return errors.New("7z and RAR files need 7-Zip or libarchive (bsdtar) on the device that holds them")
 		}
 		return walk7z(bin, file, fn)
+	case "lib":
+		if lb := bsdtar(); lb != "" {
+			return walkLib(lb, file, fn)
+		}
+		return errors.New("this kind of archive needs libarchive (bsdtar) on the device that holds it: built into Windows 10 and 11; on Linux the libarchive-tools package")
 	}
 	return errors.New("not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar)")
 }

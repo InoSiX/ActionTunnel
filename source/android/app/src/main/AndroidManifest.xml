@@ -99,6 +99,9 @@
             </intent-filter>
         </service>
 
+        <!-- the package installer's answers for an update installed from the app (0.7.0) -->
+        <receiver android:name=".InstallReceiver" android:exported="false" />
+
         <!-- hands a downloaded, checked update to Android's package installer -->
         <provider
             android:name="androidx.core.content.FileProvider"

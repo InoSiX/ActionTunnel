@@ -528,7 +528,7 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 	h := a.relayHolder()
 	n := decode[NodeRec](a.recGet("node", h))
 	if n == nil || n.VPNPub == "" {
-		return nil, errors.New("the relay holder has not started its VPN yet; try again in a minute")
+		return nil, errors.New("the Cluster Master has not started its VPN yet; try again in a minute")
 	}
 	eps := []string{}
 	if n.DDNS != "" {
@@ -568,7 +568,7 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 	if priv != "" {
 		var b strings.Builder
 		fmt.Fprintf(&b, "[Interface]\n# %s on %s (Action Tunnel)\nPrivateKey = %s\nAddress = %s/32\nDNS = %s\nMTU = %d\n\n", p.Name, a.node.SiteName, priv, p.IP, vpnServer, vpnMTU)
-		fmt.Fprintf(&b, "[Peer]\n# %s, the relay holder\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = %s\nPersistentKeepalive = 25\n", n.Name, n.VPNPub, strings.Join(allowed, ", "), ep)
+		fmt.Fprintf(&b, "[Peer]\n# %s, the Cluster Master\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = %s\nPersistentKeepalive = 25\n", n.Name, n.VPNPub, strings.Join(allowed, ", "), ep)
 		conf = b.String()
 	}
 	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan,
@@ -618,7 +618,7 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.vpnOff() {
-		fail(w, 403, "the VPN is turned off for this site")
+		fail(w, 403, "the VPN is turned off for this cluster")
 		return
 	}
 	if !vpnAllowed(c.U) {

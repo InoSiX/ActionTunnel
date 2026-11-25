@@ -267,7 +267,7 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
 #popbar{display:none}
 body.popwin #app{grid-template-columns:1fr!important;grid-template-rows:40px minmax(0,1fr)}
 body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
-body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--surface);border-bottom:1px solid var(--line);user-select:none;app-region:drag;-webkit-app-region:drag;min-width:0}
+body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;app-region:drag;-webkit-app-region:drag;min-width:0}
 body.popwin #popbar b{font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.popwin #popbar button{app-region:no-drag;-webkit-app-region:no-drag;width:36px;height:32px;border:0;background:none;color:var(--muted);border-radius:8px;display:grid;place-items:center}
 body.popwin #popbar button:hover{background:var(--raised);color:var(--text)}body.popwin #popbar button.x:hover{background:#c42b1c;color:#fff}body.popwin #popbar button[aria-pressed=true]{color:var(--accent)}
@@ -322,6 +322,31 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 .dbox{min-height:0}.dbox .dout{flex:1;min-height:90px;max-height:none;overflow:auto}.dbox .f.dnum{flex:0 0 104px}div.dout{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
 .shellc .shout{height:min(56vh,520px);max-height:none;background:#0b0d0f;color:#d6dde4;border-color:#1f262c;font-size:12.5px;line-height:1.4}
 #busyring{bottom:84px}}
+/* 0.7.0 */
+.chatc{display:grid;grid-template-columns:190px minmax(0,1fr) 200px;gap:0;padding:0;height:min(72vh,760px);overflow:hidden}
+.chatl,.chatu{padding:12px;display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto}.chatl{border-right:1px solid var(--line)}.chatu{border-left:1px solid var(--line)}
+.chatm{display:flex;flex-direction:column;min-width:0;min-height:0}.chlog{flex:1;overflow:auto;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
+.chch{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--text);padding:6px 8px;border-radius:8px;text-align:left;font:inherit;cursor:pointer}.chch:hover{background:var(--raised)}.chch[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 16%,transparent);font-weight:600}
+.chmsg{display:flex;gap:10px;padding:6px 0 0}.chmsg.cont{padding-top:0}.chav{width:32px;flex:none}.chtext{white-space:pre-wrap;word-break:break-word;font-size:14px}.chtext.act{font-style:italic;color:var(--muted)}.chev{margin:4px 0 0 42px}
+@media (max-width:900px){.chatc{grid-template-columns:1fr;height:auto}.chatl,.chatu{border:0;max-height:none}.chlog{height:52vh}}
+.av{overflow:hidden}.avimg{width:100%;height:100%;object-fit:cover;display:block}
+.fname>span:first-child{flex:none}
+.ftable{table-layout:fixed;width:100%}.ftable th{position:relative}.ftable td:nth-child(2){overflow:hidden}.ftable .fname{overflow:hidden}.ftable .fname a{min-width:0;overflow:hidden;display:flex}
+.colrs{position:absolute;right:-4px;top:4px;bottom:4px;width:9px;cursor:col-resize;z-index:2;border-right:2px solid transparent}.colrs:hover,.colresizing .colrs{border-right-color:var(--accent)}body.colresizing{cursor:col-resize;user-select:none}
+.fscroll{text-overflow:clip!important}.fscroll i{font-style:normal;display:inline-block;animation:fscroll linear infinite alternate;padding-right:8px}@keyframes fscroll{0%,15%{transform:translateX(0)}85%,100%{transform:translateX(var(--sx))}}
+@media (prefers-reduced-motion:reduce){.fscroll i{animation:none}}
+.ctxmenu{position:fixed;z-index:90;min-width:220px;max-width:320px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.35);display:flex;flex-direction:column}
+.ctxmenu button{display:flex;align-items:center;gap:10px;padding:7px 10px;border:0;background:none;color:var(--text);border-radius:8px;text-align:left;font:inherit;cursor:pointer}.ctxmenu button:hover,.ctxmenu button:focus{background:var(--raised);outline:none}.ctxmenu button.crit{color:var(--crit)}.ctxmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.ftext{max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--raised);border-radius:10px;padding:12px;margin:0}
+#fthumb{position:fixed;z-index:85;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35);pointer-events:none;min-width:40px;min-height:40px;display:grid;place-items:center}#fthumb img{display:block;max-width:320px;max-height:240px;border-radius:6px}
+body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{app-region:no-drag;-webkit-app-region:no-drag;display:flex;align-items:center;gap:4px;flex:none}
+body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;overflow:hidden;white-space:nowrap;font-size:11px}
+#pwstat{position:fixed;left:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;width:340px;max-width:calc(100vw - 32px)}
+.pwrow{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.pwbar{display:block;height:4px;border-radius:2px;background:var(--raised);margin-top:4px;overflow:hidden}.pwbar i{display:block;height:100%;background:var(--accent);transition:width 1.8s linear}
+.pwmsg{margin:8px 0;padding:8px 12px;border-left:3px solid var(--accent);background:var(--raised);border-radius:6px;white-space:pre-wrap}
+.adock.opdock{width:360px}.adock.opdock .awb{max-height:none}.odcam .opcam{width:100%;min-height:150px;cursor:zoom-in}
+.scw.dragging{opacity:.4}.scw.dropb::before{content:"";position:absolute;top:-7px;left:10px;right:10px;height:3px;border-radius:2px;background:var(--accent)}.scw .sc{touch-action:none}
 </style>
 </head>
 <body>
@@ -394,6 +419,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-pop.js"></script>
 <script src="/assets/views-rtc.js"></script>
 <script src="/assets/views-octo.js"></script>
+<script src="/assets/views-act.js"></script>
 <script>boot()</script>
 </body>
 </html>

@@ -118,7 +118,7 @@ func (s *folderStore) ok(p string) error {
 			return nil
 		}
 	}
-	return errors.New("that folder is not made available on this site (Remote Storage › the connection › Folders)")
+	return errors.New("that folder is not made available on this cluster (Remote Storage › the connection › Folders)")
 }
 
 func (s *folderStore) List(p string) ([]Entry, error) {
@@ -194,7 +194,7 @@ func (s *folderStore) writeOK(p string) error {
 			return nil
 		}
 	}
-	return errors.New("only the inside of the folders made available on this site can be changed")
+	return errors.New("only the inside of the folders made available on this cluster can be changed")
 }
 
 // storageVia: the device that reaches a storage connection. Chosen by hand, or, for cloud

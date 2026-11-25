@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -398,6 +399,19 @@ func (a *App) hFsOp(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	defer st.Close()
 	switch in.Op {
+	case "sha256": // a transfer checking its copy (0.7.0): only the hash goes back
+		hs, ok := st.(Hasher)
+		if !ok {
+			fail(w, 400, "this storage cannot hash files")
+			return
+		}
+		sum, err := hs.Hash(l.Path)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"sha256": hex.EncodeToString(sum)})
+		return
 	case "mkdir":
 		p := l.Path
 		if in.Name != "" {

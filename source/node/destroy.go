@@ -33,7 +33,7 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if c.U == nil || !c.U.Master {
-		fail(w, 403, "only the site's master can destroy the site")
+		fail(w, 403, "only the cluster's master can destroy the cluster")
 		return
 	}
 	a.mu.Lock()
@@ -42,7 +42,7 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	siteName := a.node.SiteName
 	a.mu.Unlock()
 	if holder != self {
-		fail(w, 409, "this device does not hold the relay; run Destroy site from the relay holder")
+		fail(w, 409, "this device does not hold the relay; run Destroy cluster from the Cluster Master")
 		return
 	}
 	switch in.Step {
@@ -68,7 +68,7 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		known := a.recGet("node", in.ID) != nil
 		a.mu.Unlock()
 		if !known {
-			fail(w, 404, "that device is not in the site")
+			fail(w, 404, "that device is not in the cluster")
 			return
 		}
 		b, _ := json.Marshal(map[string]string{"by": c.Name})
@@ -92,11 +92,11 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		okJSON(w)
 	case "self":
 		if !strings.EqualFold(strings.TrimSpace(in.Confirm), strings.TrimSpace(siteName)) {
-			fail(w, 400, "type the site's name to confirm")
+			fail(w, 400, "type the cluster's name to confirm")
 			return
 		}
 		a.auditLog(c, "site.destroy", siteName, true)
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "The site is destroyed. This device shows a new setup code."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "The cluster is destroyed. This device shows a new setup code."})
 		go func() {
 			time.Sleep(1500 * time.Millisecond)
 			a.wipeSite("destroyed by " + c.Name)
@@ -115,13 +115,13 @@ func (a *App) hPeerWipe(w http.ResponseWriter, r *http.Request) {
 	holder := a.relayHolder()
 	a.mu.Unlock()
 	if from == "" || from != holder {
-		fail(w, 403, "only the relay holder can destroy the site")
+		fail(w, 403, "only the Cluster Master can destroy the cluster")
 		return
 	}
 	okJSON(w)
 	go func() {
 		time.Sleep(time.Second)
-		a.wipeSite("site destroyed from " + a.nodeNameOf(from) + " by " + orDefault(in.By, "the master"))
+		a.wipeSite("cluster destroyed from " + a.nodeNameOf(from) + " by " + orDefault(in.By, "the master"))
 	}()
 }
 
@@ -145,7 +145,7 @@ func (a *App) wipeSite(why string) {
 	for _, f := range []string{"jobs.dat", "history.dat", "notes.dat", sessionsFile} {
 		os.Remove(filepath.Join(a.dir, f))
 	}
-	logf("site configuration wiped: %s; restarting", why)
+	logf("cluster configuration wiped: %s; restarting", why)
 	time.Sleep(500 * time.Millisecond)
 	restartSelf() // start clean: nothing of the old site stays in memory
 }
@@ -206,15 +206,15 @@ func (a *App) conflictsLocked() []conflict {
 			}
 		}
 		sort.Strings(names)
-		sn := orDefault(s.Name, "another site")
-		c := conflict{Level: "warn", Text: "Another Action Tunnel site, " + sn + ", runs on this network (" + strings.Join(names, ", ") + "). Its relay holder competes with " + nameOf(hrec, "this site's") + " for the router's VPN port (UDP " + strconv.Itoa(vpnPort) + ").",
-			Fix: "If it is an old site, open it on those devices and use Settings › Backup and reset › Destroy site (or Leave site); otherwise have them join this site."}
+		sn := orDefault(s.Name, "another cluster")
+		c := conflict{Level: "warn", Text: "Another Action Tunnel cluster, " + sn + ", runs on this network (" + strings.Join(names, ", ") + "). Its Cluster Master competes with " + nameOf(hrec, "this cluster's") + " for the router's VPN port (UDP " + strconv.Itoa(vpnPort) + ").",
+			Fix: "If it is an old cluster, open it on those devices and use Settings › Backup and reset › Destroy cluster (or Leave cluster); otherwise have them join this cluster."}
 		if len(clash) > 0 {
 			c.Level = "bad"
-			c.Text += " " + strings.Join(clash, ", ") + " also uses TCP " + strconv.Itoa(hport) + ", the relay holder's port: the router can pass it to only one of them."
+			c.Text += " " + strings.Join(clash, ", ") + " also uses TCP " + strconv.Itoa(hport) + ", the Cluster Master's port: the router can pass it to only one of them."
 		}
 		if strings.EqualFold(strings.TrimSpace(s.Name), strings.TrimSpace(a.node.SiteName)) {
-			c.Text += " It even has the same name as this site."
+			c.Text += " It even has the same name as this cluster."
 		}
 		out = append(out, c)
 	}
@@ -246,8 +246,8 @@ func (a *App) conflictsLocked() []conflict {
 			parts = append(parts, strings.Join(who, ", ")+" → "+nameOf(recs[h], h))
 		}
 		sort.Strings(parts)
-		out = append(out, conflict{Level: "bad", Text: "Devices do not agree on the relay holder (" + strings.Join(parts, "; ") + "). Connections from away may reach the wrong device.",
-			Fix: "Usually settles within a minute. If it stays, choose the preferred relay holder in Settings › Connection › The whole site, and check that the devices can reach each other (Network map)."})
+		out = append(out, conflict{Level: "bad", Text: "Devices do not agree on the Cluster Master (" + strings.Join(parts, "; ") + "). Connections from away may reach the wrong device.",
+			Fix: "Usually settles within a minute. If it stays, choose the preferred Cluster Master in Settings › Connection › The whole cluster, and check that the devices can reach each other (Network map)."})
 	}
 	// two devices wanting the same router port, or the same internet name
 	ids := make([]string, 0, len(recs))
@@ -265,7 +265,7 @@ func (a *App) conflictsLocked() []conflict {
 			}
 			if nx.DDNS != "" && strings.EqualFold(nx.DDNS, ny.DDNS) {
 				out = append(out, conflict{Level: "warn", Text: nx.Name + " and " + ny.Name + " both keep the internet name " + nx.DDNS + " up to date; each overwrites the other.",
-					Fix: "The site's name belongs in Settings › Connection › The whole site. Clear the device's own internet name on both."})
+					Fix: "The cluster's name belongs in Settings › Connection › The whole cluster. Clear the device's own internet name on both."})
 			}
 		}
 	}

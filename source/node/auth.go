@@ -368,7 +368,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
 				delete(a.sessions, s.Token)
-				return nil, 401, "this device has been removed from the site"
+				return nil, 401, "this device has been removed from the cluster"
 			}
 		}
 	} else if ck, err := r.Cookie("at_session"); err == nil {
@@ -463,7 +463,7 @@ func (a *App) hJoin(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if a.inSite() || a.setupCode == "" {
 		a.mu.Unlock()
-		fail(w, 409, "this device is already in a site")
+		fail(w, 409, "this device is already in a cluster")
 		return
 	}
 	code := a.setupCode
@@ -495,7 +495,7 @@ func (a *App) hJoin(w http.ResponseWriter, r *http.Request) {
 	a.setupCode = ""
 	a.mu.Unlock()
 	os.Remove(filepath.Join(a.dir, "setup-code.txt"))
-	logf("joined site %s", b.SiteName)
+	logf("joined cluster %s", b.SiteName)
 	select {
 	case a.syncNow <- struct{}{}:
 	default:
@@ -593,7 +593,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "app" && !devOK {
 		a.mu.Unlock()
-		fail(w, 401, "this phone is not paired with the site (or was removed); pair it again")
+		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
 		return
 	}
 	if !privateIP(ip) && !devOK && !st.WebInternet {
@@ -933,7 +933,89 @@ func (a *App) hMe(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	writeJSON(w, 200, map[string]any{"user": c.U.Name, "master": c.U.Master, "role": c.U.Role, "perms": perms, "totp": c.U.TOTP != "",
 		"theme": c.U.Theme, "layout": c.U.Layout, "node": a.node.NodeID, "nodeName": a.node.Name, "site": a.node.SiteName, "siteId": a.node.SiteID,
-		"device": c.Dev, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage})
+		"device": c.Dev, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage, "avatar": avatarTag(c.U)})
+}
+
+// ---------- profile pictures (0.7.0) ----------
+
+const avatarMax = 2 << 20 // the picture itself; animated GIFs are often a megabyte or more
+
+// avatarTag: a short tag that changes with the picture ("" = none), for image addresses that cache.
+func avatarTag(u *UserRec) string {
+	if u == nil || u.Avatar == "" {
+		return ""
+	}
+	return hexHash([]byte(u.Avatar))[:12]
+}
+
+// POST /api/me/avatar {data: "data:image/gif;base64,…"}: sets (or with "" removes) the picture.
+func (a *App) hMyAvatar(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	r.Body = http.MaxBytesReader(w, r.Body, avatarMax*4/3+4096)
+	var in struct{ Data string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Data != "" {
+		mt, b64, ok := strings.Cut(strings.TrimPrefix(in.Data, "data:"), ";base64,")
+		if !ok || !strings.HasPrefix(in.Data, "data:") {
+			fail(w, 400, "not a picture")
+			return
+		}
+		switch mt {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			fail(w, 400, "choose a PNG, JPEG, GIF or WebP picture")
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(raw) == 0 {
+			fail(w, 400, "the picture could not be read")
+			return
+		}
+		if len(raw) > avatarMax {
+			fail(w, 413, "the picture is larger than 2 MB")
+			return
+		}
+		// the file must really be what it says (its first bytes)
+		sig := map[string]string{"image/png": "\x89PNG", "image/jpeg": "\xff\xd8", "image/gif": "GIF8", "image/webp": "RIFF"}[mt]
+		if !strings.HasPrefix(string(raw), sig) {
+			fail(w, 400, "the file is not the kind of picture its name says")
+			return
+		}
+	}
+	a.mu.Lock()
+	err := a.selfUpdate(c, func(u *UserRec) { u.Avatar = in.Data })
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "avatar": avatarTag(&UserRec{Avatar: in.Data})})
+}
+
+// GET /api/avatar?user=…: an account's picture, for anyone signed in to the cluster.
+func (a *App) hAvatar(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	u := a.userRec(strings.ToLower(r.URL.Query().Get("user")))
+	var data string
+	if u != nil {
+		data = u.Avatar
+	}
+	a.mu.Unlock()
+	if data == "" {
+		fail(w, 404, "no picture")
+		return
+	}
+	mt, b64, _ := strings.Cut(strings.TrimPrefix(data, "data:"), ";base64,")
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		fail(w, 500, "bad picture")
+		return
+	}
+	w.Header().Set("Content-Type", mt)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(raw)
 }
 
 // selfUpdate re-signs the caller's own user record.
@@ -1051,7 +1133,7 @@ func (a *App) hMyPrefs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // ---------- users ----------
 
 func publicUser(u *UserRec) map[string]any {
-	return map[string]any{"name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.Perms, "folders": u.Folders,
+	return map[string]any{"avatar": avatarTag(u), "name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.Perms, "folders": u.Folders,
 		"storage": u.Storage, "totp": u.TOTP != "", "created": u.Created, "requested": u.Requested, "note": u.Note, "vpn": !u.NoVPN}
 }
 
@@ -1341,7 +1423,7 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 		}
 		h := sha256.Sum256(raw[0])
 		if got := hex.EncodeToString(h[:]); fp != "" && got != fp && (next == "" || got != next) {
-			return errors.New("certificate does not match the site record")
+			return errors.New("certificate does not match the cluster record")
 		}
 		return nil
 	}}
@@ -1437,7 +1519,7 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 
 func (a *App) userAssert(c *Ctx, target, method, path string) (string, error) {
 	if c.Sess == nil || c.Sess.Priv == nil {
-		return "", errors.New("this session cannot act on other devices; sign in again")
+		return "", errors.New("this session cannot act on other Cluster Nodes; sign in again")
 	}
 	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev}), nil
 }
@@ -1449,7 +1531,7 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		return
 	}
 	timeout := 60 * time.Second
-	if strings.HasPrefix(r.URL.Path, "/api/fs/") {
+	if strings.HasPrefix(r.URL.Path, "/api/fs/") || r.URL.Path == "/api/connector/stream" {
 		timeout = 0
 	}
 	cl, addr, err := a.peerClient(target, timeout)
