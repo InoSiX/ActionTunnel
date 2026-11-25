@@ -22,7 +22,7 @@ if(POP&&POP.cfg.pal)theme={mode:POP.cfg.mode||"system",pal:POP.cfg.pal,sync:fals
 function vars(p,dark){const h=p[1],s=p[2];return dark?{bg:`hsl(${h} ${s}% 7%)`,surface:`hsl(${h} ${s}% 10.5%)`,raised:`hsl(${h} ${s}% 14.5%)`,line:`hsl(${h} ${s}% 21%)`,text:`hsl(${h} ${Math.min(s,15)}% 92%)`,muted:`hsl(${h} ${Math.min(s,14)}% 68%)`,accent:p[3],on:p[4]}:{bg:`hsl(${h} ${s}% 96.5%)`,surface:"#fff",raised:`hsl(${h} ${s}% 93%)`,line:`hsl(${h} ${s}% 85%)`,text:`hsl(${h} ${Math.min(s,25)}% 12%)`,muted:`hsl(${h} ${Math.min(s,12)}% 36%)`,accent:p[5],on:"#fff"}}
 function isDark(){return theme.mode==="dark"||(theme.mode==="system"&&matchMedia("(prefers-color-scheme: dark)").matches)}
 function applyTheme(save){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark()),r=document.documentElement;for(const k in v)r.style.setProperty("--"+k,v[k]);r.classList.toggle("light",!isDark());r.style.colorScheme=isDark()?"dark":"light";
- const m=$('meta[name=theme-color]');if(m)m.content=v.surface;if(window.AT_WINBG)window.AT_WINBG();if(POP)return;try{localStorage.setItem("at_theme",JSON.stringify(theme))}catch(e){}
+ const m=$('meta[name=theme-color]');if(m)m.content=v.surface;if(window.AT_WINBG)window.AT_WINBG();if(POP){if(window.popGlass&&document.documentElement.dataset.glass!==undefined)popGlass();return}try{localStorage.setItem("at_theme",JSON.stringify(theme))}catch(e){}
  if(save&&theme.sync&&S.me&&S.me.user)api("/api/me/prefs","POST",{theme}).catch(()=>{})}
 applyTheme();matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>applyTheme());
 
@@ -79,11 +79,15 @@ function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){
  const d=$("#dlg");d.className=o.wide?"wide":"";
+ // a dialog opened over another one ends the first (it answers "cancelled"): before 0.6.9 the
+ // first one's action waited for ever and left the busy ring spinning in the corner
+ if(d._res){const r=d._res;d._res=null;r(null)}
  d.innerHTML=`<div class="dh"><h3>${esc(o.title)}</h3><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div>
  <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row end">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
  <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
  return new Promise(res=>{
-  const close=v=>{d.close();res(v)};
+  let done=false;const res1=res;res=v=>{if(done)return;done=true;if(d._res===res)d._res=null;res1(v)};d._res=res;
+  const close=v=>{res(v);if(d.open)d.close()};
   d.querySelectorAll("[data-close]").forEach(b=>b.onclick=e=>{e.preventDefault();close(null)});
   const okb=d.querySelector("#dok");
   const go=async e=>{e&&e.preventDefault();const vals=formValues(d.querySelector("#dform"));if(!o.onOk){close(vals);return}
@@ -100,7 +104,7 @@ function dialog(o){
    okb.onkeyup=()=>{if(t){stop()}};
   }else if(okb)okb.onclick=go;
   d.querySelector("#dform").onsubmit=o.hold?(e=>e.preventDefault()):go;
-  d.onclose=()=>res(null);
+  d.onclose=()=>{if(d._res===res)res(null)};
   if(o.init)o.init(d);
   d.showModal()})}
 // copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
@@ -259,7 +263,7 @@ function restoreScreen(a,st){
 function fileB64(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]||"");r.onerror=()=>rej(new Error("The file cannot be read"));r.readAsDataURL(f)})}
 // downloadJSON saves an object as a file
 function downloadJSON(name,obj){const b=new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),l=document.createElement("a");l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
-function pickFile(accept){return new Promise(res=>{const i=document.createElement("input");i.type="file";i.accept=accept||"";i.onchange=()=>res(i.files[0]||null);i.click()})}
+function pickFile(accept){return new Promise(res=>{const i=document.createElement("input");i.type="file";i.accept=accept||"";i.onchange=()=>res(i.files[0]||null);i.oncancel=()=>res(null);i.click()})}
 function setupScreen(a,st,step,pre){
  clearInterval(S.siteScan);
  if(!step){
@@ -310,9 +314,9 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Cloud"],["remote","Remote connections"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const MOBILE=["home","monitor","files","cloud"];
-function navVisible(k){switch(k){case"transfers":return false;case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+function navVisible(k){switch(k){case"transfers":return false;case"backups":return S.site&&S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
  $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").textContent=(S.me.user||"?")[0].toUpperCase();$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
@@ -320,10 +324,29 @@ function shell(){
  $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
   <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
-  <div class="me"><b>${esc(S.me.user)}</b><span class="small muted">${S.me.master?"Master":cap(S.me.role||"")} · ${esc(S.me.site)}</span><button class="btn sm" data-act="logout">Sign out</button></div>`;
+  ${sitesNav()}
+  <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${esc((S.me.user||"?")[0].toUpperCase())}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
+   <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
  updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
  const fg=$("#fullgui");if(window.AT_BASE&&fg!==NOWHERE){const me=nodeById(S.me.node)||{};fg.href=`https://${location.hostname}:${me.port||47110}/`;fg.innerHTML=svg("link",16)+"<span>Full web interface</span>";fg.classList.remove("hide")}}
+// ---------- sites (0.6.9) ----------
+// Other sites this browser knows, above the signed-in user: one press opens the other
+// site (its own address, its own sign-in). "Add site" saves another site's address.
+function siteList(){let l=[];try{l=JSON.parse(localStorage.getItem("at_sites")||"[]")}catch(e){}
+ const here=location.origin;if(S.me&&!l.some(x=>x.url===here)){l.unshift({url:here,name:S.me.site||"This site"});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}
+ const me=l.find(x=>x.url===here);if(me&&S.me&&S.me.site&&me.name!==S.me.site){me.name=S.me.site;try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}return l}
+function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"></div>`;const l=siteList(),here=location.origin;
+ return `<div class="sites" aria-label="Sites"><span class="lbl" style="padding:0 12px">SITES</span>${l.map((x,i)=>x.url===here?`<div class="site on" title="${esc(x.url)}"><span class="dot on"></span><span class="ell grow">${esc(x.name)}</span></div>`
+  :`<div class="site"><button class="sitego" data-act="siteGo" data-arg="${i}" title="Open ${esc(x.name)} (${esc(x.url)})"><span class="dot"></span><span class="ell grow">${esc(x.name)}</span></button><button class="btn icon ghost sm sitex" data-act="siteDel" data-arg="${i}" title="Forget ${esc(x.name)}" aria-label="Forget ${esc(x.name)}">${svg("x",12)}</button></div>`).join("")}
+  <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add site</span></button></div>`}
+ACT.siteGo=a=>{const x=siteList()[+a];if(x)location.href=x.url+"/"};
+ACT.siteDel=async a=>{const l=siteList(),x=l[+a];if(!x||!await confirmDo(`Forget <b>${esc(x.name)}</b> in this browser? Nothing changes on that site.`,"Forget"))return;l.splice(+a,1);try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell()};
+ACT.siteAdd=async()=>{await dialog({title:"Add site",ok:"Save",body:`<p class="small">Another Action Tunnel site you use, such as a second home or the office. It is listed in the menu; pressing it opens that site, where you sign in with your account there.</p>`,
+ fields:[{key:"name",label:"Name",required:true,placeholder:"e.g. Office"},{key:"url",label:"Address of one of its devices",required:true,placeholder:"office.example.com:47110 or 192.168.2.10:47110",wide:true}],
+ onOk:async v=>{let u=v.url.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;let o;try{o=new URL(u)}catch(e){throw new Error("That address is not valid")}if(!o.port&&o.protocol==="https:")o.port="47110";
+  const url=o.origin;try{const c=new AbortController();setTimeout(()=>c.abort(),6000);await fetch(url+"/api/status",{mode:"no-cors",signal:c.signal})}catch(e){if(!await confirmDo(`${esc(url)} does not answer from here (or its certificate is not trusted yet). Save it anyway?`,"Save anyway"))return false}
+  const l=siteList();if(l.some(x=>x.url===url))throw new Error("That site is already in the list");l.push({name:v.name.trim(),url});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell();toast(v.name+" added")}})};
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
@@ -415,7 +438,7 @@ document.addEventListener("click",async e=>{
   else if(act==="setupjoin"){clearInterval(S.siteScan);setupScreen($("#auth"),S.status,"join",{addrs:[arg],site:b.dataset.name||""})}
   else if(act==="setuprestore")setupScreen($("#auth"),S.status,"restore");
   else if(act==="notes")showNotes();
-  else if(act==="pick"){setNode(arg);route()}
+  else if(act==="pick"){S.phone=null;setNode(arg);route()}
   else if(ACT[act])await busy(b,()=>ACT[act](arg,b,e));
  }catch(err){toast(err.message,5000)}
 });
@@ -427,7 +450,7 @@ function ringOn(on){let r=document.getElementById("busyring");if(on&&!r){r=docum
 async function busy(b,f){const t0=Date.now();let ring=false;
  const tick=()=>{const d=document.querySelector("dialog[open]"),waiting=d&&!d.contains(b),show=!waiting&&Date.now()-t0>180;
   b.classList.toggle("busy",show&&b.isConnected);if(show&&b.isConnected)b.setAttribute("aria-busy","true");
-  const r=show&&!b.isConnected;if(r!==ring){ring=r;busyN+=r?1:-1;ringOn(busyN>0)}};
+  const r=show&&!b.isConnected&&Date.now()-t0<20000;if(r!==ring){ring=r;busyN+=r?1:-1;ringOn(busyN>0)}};
  const iv=setInterval(tick,100);
  try{return await f()}finally{clearInterval(iv);b.classList.remove("busy");b.removeAttribute("aria-busy");if(ring){busyN--;ringOn(busyN>0)}}}
 // the same for actions started from code (api calls a page waits on)
@@ -475,8 +498,13 @@ ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast
 // works as in a browser tab. In a browser: a window on the page with DSM in a frame, through
 // this device's relay, which lets DSM 7.2 be shown there (its iframe protection refuses
 // frames from other addresses).
+// "accept its certificate when self-signed or expired" (0.6.9): per device, saved with the account
+const dsmAnyCert=id=>!!((S.prefs.dsmAnyCert||{})[id]);
+ACT.dsmCert=async a=>{const n=nodeById(a);if(!n)return;const on=dsmAnyCert(a);
+ const r=await dialog({title:(isNas(n)?"DSM":"Web interface")+" window · "+n.name,ok:"Save",fields:[{key:"any",label:"Accept its certificate when it is self-signed or expired",type:"check",value:on,help:"The connection stays encrypted, but Action Tunnel no longer checks that it really is "+n.name+". Use it for a device on your own network that has no certificate from a public authority (a Synology does not, by default). Otherwise the Windows app asks each time."}]});
+ if(!r)return;S.prefs.dsmAnyCert=Object.assign({},S.prefs.dsmAnyCert||{},{[a]:!!r.any});if(!r.any)delete S.prefs.dsmAnyCert[a];await savePrefs();toast(r.any?"Its certificate is accepted from now on":"Its certificate is checked again")};
 ACT.dsmWindow=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;
- if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id}));return}
+ if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id,insecure:dsmAnyCert(n.id)}));return}
  openDsmFrame(n)};
 // the address of a device's web interface from here: at home its own; away the site's
 // internet name if that answers, else a one-time link through the relay
@@ -489,7 +517,7 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
  let r;try{r=await api("/api/webui/ticket","POST",{node:n.id})}catch(e){toast(e.message,6000);return}
  const w=document.createElement("div");w.className="awin dsm";w.dataset.dsm=n.id;w.setAttribute("role","dialog");w.setAttribute("aria-label","DSM · "+n.name);
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});
- w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
+ w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-act="dsmCert" data-arg="${esc(n.id)}" title="Certificate: ${dsmAnyCert(n.id)?"self-signed and expired accepted":"checked"}">${svg("lock",16)}</button><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
   <div class="awb"><iframe class="dsmf" src="${esc(r.url)}" title="DSM of ${esc(n.name)}" allow="clipboard-read; clipboard-write; fullscreen" referrerpolicy="no-referrer"></iframe></div>
   <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If DSM stays blank: the browser has not accepted this device's certificate yet (<a href="${esc(r.url.replace(/__at\/open.*$/,""))}" target="_blank" rel="noopener">open it once</a>), or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>.</p>`;
  document.body.appendChild(w);

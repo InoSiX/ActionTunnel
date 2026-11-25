@@ -68,8 +68,10 @@ func (a *App) fsRoute(w http.ResponseWriter, r *http.Request, c *Ctx, l Loc) boo
 	if l.Kind == "n" && l.ID != self {
 		target = l.ID
 	} else if l.Kind == "s" {
-		if s := decode[StorageRec](a.recGet("storage", l.ID)); s != nil && s.Via != "" && s.Via != self && a.isOnline(s.Via) {
-			target = s.Via
+		if s := decode[StorageRec](a.recGet("storage", l.ID)); s != nil {
+			if v := a.storageViaLocked(s); v != "" && v != self && a.isOnline(v) {
+				target = v
+			}
 		}
 	}
 	a.mu.Unlock()
@@ -1089,6 +1091,7 @@ func (a *App) hStorageTest(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		s.Opts = map[string]string{}
 	}
 	start := time.Now()
+	s.Opts["folders"] = "" // the test lists every folder, for choosing which the site may use
 	st, err := openBackend(&s, rc)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
@@ -1100,14 +1103,17 @@ func (a *App) hStorageTest(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	names := []string{}
+	names, dirs := []string{}, []string{}
 	for i, e := range ents {
-		if i >= 8 {
-			break
+		if i < 8 {
+			names = append(names, e.Name)
 		}
-		names = append(names, e.Name)
+		if e.Dir && len(dirs) < 1000 {
+			dirs = append(dirs, e.Name)
+		}
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "ms": time.Since(start).Milliseconds(), "count": len(ents), "sample": names, "hostkey": s.Opts["seenHostkey"], "providers": cloudProviders})
+	sort.Strings(dirs)
+	writeJSON(w, 200, map[string]any{"ok": true, "ms": time.Since(start).Milliseconds(), "count": len(ents), "sample": names, "dirs": dirs, "hostkey": s.Opts["seenHostkey"], "providers": cloudProviders})
 }
 
 // browseErr explains why a folder cannot be opened (0.6.2). On a Synology the

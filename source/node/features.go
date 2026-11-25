@@ -659,7 +659,13 @@ func (a *App) hDeploy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		items = append(items, it)
 	}
 	st := a.settingsSafe()
-	writeJSON(w, 200, map[string]any{"items": items, "source": src.base, "extra": st.Deploy, "ref": src.ref})
+	// the same files straight from GitHub (0.6.9), for a device that should not download
+	// through the relay holder: github.com/<owner>/<repo>/raw/<ref>/<path>
+	gh := ""
+	if src.owner != "" {
+		gh = "https://github.com/" + src.owner + "/" + src.repo + "/raw/" + src.ref + "/"
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "source": src.base, "extra": st.Deploy, "ref": src.ref, "github": gh})
 }
 
 func deployFile(n string) bool {

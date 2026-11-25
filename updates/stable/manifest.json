@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858641730,
+  "expires": 1858656465,
   "files": {
     "linux-amd64": {
-      "sha256": "5f6e70c1624384cba6384ae27ce974a314d6b97ffef7240ce34987688ed4a1a3",
-      "size": "18292920",
+      "sha256": "90c2ae869b7b460d30dcb6fb855632e88d59d1b87ed44d713dafc0aa6f3b24cf",
+      "size": "18559160",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "05a8ff76ab0e292f2d178c6e9b2c622c9e8b2a29fc0a274f4e8c848367a136b6",
-      "size": "17301688",
+      "sha256": "86ccac0c7dcaea1cb20c85bf8a134086b6c7da5ea443a31bbb35622ce9641de1",
+      "size": "17629368",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "6a36b2901791bb8e36ee258fb0f1e847b94d44bea596d2d6b3b1d46ef1655468",
-      "size": "15706414",
-      "url": "android/ActionTunnel-0.6.8.apk"
+      "sha256": "e75538c7f18c0c012942ad30d25db4496b485a28e66d16244091970971913772",
+      "size": "15724590",
+      "url": "android/ActionTunnel-0.6.9.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "dca527d928df51c8aef3f841678659023bacb6316f1db1af2b77623583841399",
-      "size": "5856694",
-      "url": "linux-x64/actiontunnel_0.6.8_amd64.deb"
+      "sha256": "8ece3fb6bf6ae8e69208e286348a3773219a75f98a73a629b85dc0ea49b5d8c1",
+      "size": "5933786",
+      "url": "linux-x64/actiontunnel_0.6.9_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "d22ae73c3ea7a0a642c3ebfef3368d21a0bff6af4677d7dd23849978340d0486",
-      "size": "5297664",
-      "url": "raspberry-pi-arm64/actiontunnel_0.6.8_arm64.deb"
+      "sha256": "0138d37345cc22762d7390baef5698d4e128f616cc27faaae07b992b511930f7",
+      "size": "5365240",
+      "url": "raspberry-pi-arm64/actiontunnel_0.6.9_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "428a7b6c3a54b8b3d76f3225d84ac15cda26838b5380b955a79aa96ee4b01df2",
-      "size": "7178240",
-      "url": "synology/ActionTunnel-0.6.8-x86_64.spk"
+      "sha256": "ec34c10078f7fd5820596c3398bd1ef7ec789c6d7f38a39abbeedda729c558f0",
+      "size": "7270400",
+      "url": "synology/ActionTunnel-0.6.9-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "e3ec804f5fefb14b1eb9a51c5c5e064a7f3a0e4b5b5d13b5314ecf24470f2d15",
-      "size": "7164235",
-      "url": "windows/ActionTunnel-0.6.8-Setup.exe"
+      "sha256": "4a1b017527404ff295b21d4947e5a556b4cc0fea5de87172fec8b1d7c44d8ed0",
+      "size": "7233482",
+      "url": "windows/ActionTunnel-0.6.9-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "e3ec804f5fefb14b1eb9a51c5c5e064a7f3a0e4b5b5d13b5314ecf24470f2d15",
-      "size": "7164235",
-      "url": "windows/ActionTunnel-0.6.8-Setup.exe"
+      "sha256": "4a1b017527404ff295b21d4947e5a556b4cc0fea5de87172fec8b1d7c44d8ed0",
+      "size": "7233482",
+      "url": "windows/ActionTunnel-0.6.9-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "fc1e31cbd1552807b9dc7d19d92d6ee716fbe5ea5cb867a2501ad59d2bf70664",
-      "size": "18928128",
+      "sha256": "664fd978c1b15190740e9393e40735ad4ef17819037e28db361ead051c83512c",
+      "size": "19201536",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "23c1d8ba877674fac0153920a11c7e44dbe07bc104d06c25ef6c59d8133cf36e",
-      "size": "101888",
+      "sha256": "d6859fad88c37624f3798e66f2229ea366af659868e676be019e854c56d8cb6e",
+      "size": "102912",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "67fc822f297b30f1b89e6d150d67959d473764ca95c53cd322181c5d1d24eb4f",
+      "sha256": "f930cf6098252ba37805d447ae7e32576706db79dca58df54b6428606d65cf20",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Remote screen over WebRTC, pop-out Monitor windows, DSM window, Windows app resize and move fixed, per-device Home tiles, qBittorrent disk size and icon, phone storage, update-failed notice cleared",
-  "sig": "NZoNlJzNS2rMQ/rpJE6BVYJEnCN6bpqqTEW9Yk1THjumZ6B2QEn4gDjeYEb9h8VfQ/kU3AU1/9cppYT+Pzu2AA==",
-  "version": "0.6.8"
+  "notes": "0.6.9: phone screen and control, phones on Monitor (reports only while watched), remote shell, Remote Storage, OctoPrint addon, Backups, Files viewer and drag and drop, sites in the menu",
+  "sig": "JAxHJi5mBLZ6z5rXVRWSPrTpwMh0DYDaVUyJuz3jVkZdfjQIEu653I/gOpJOp2IWPS0ngoHHl0WNgjzpbHrbDg==",
+  "version": "0.6.9"
 }

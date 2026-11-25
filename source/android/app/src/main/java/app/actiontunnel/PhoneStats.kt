@@ -94,4 +94,26 @@ object PhoneStats {
         last = s
         try { AppState.api("POST", "/api/phone/metrics", s) } catch (_: Exception) {}
     }
+
+    /**
+     * Reports only when somebody looks at this phone on Monitor (0.6.9): every 10 minutes
+     * while they do, or at once after "Update now". Asked once a minute while the app is open;
+     * in the background the site's push channel asks instead (see PushService).
+     */
+    suspend fun maybeReport() {
+        val want = try { AppState.api("GET", "/api/phone/want") } catch (_: Exception) { return }
+        ScreenShare.onWant(AppState.ctx, want)
+        if (want.optBoolean("send")) report()
+    }
+
+    /** The same from the push service, which has its own connection to the site. */
+    suspend fun maybeReportVia(c: Context, conn: SiteConn) {
+        try {
+            val want = conn.call("GET", "/api/phone/want")
+            ScreenShare.onWant(c, want)
+            if (!want.optBoolean("send")) return
+            val s = sample(c); last = s
+            conn.call("POST", "/api/phone/metrics", s)
+        } catch (_: Exception) {}
+    }
 }

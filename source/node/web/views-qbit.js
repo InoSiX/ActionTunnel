@@ -32,7 +32,7 @@ function qbitView(el,c,v){S.cview={c,v};const id=c.id,ctl=can("connectors.contro
    <div class="tile"><span class="lbl">Down</span><b>${rate(r.dl||0)}</b></div><div class="tile"><span class="lbl">Up</span><b>${rate(r.ul||0)}</b></div>
    <div class="tile"><span class="lbl">Downloading</span><b>${cnt("Downloading")}</b></div><div class="tile"><span class="lbl">Seeding</span><b>${cnt("Seeding")}</b></div>
    <div class="tile"><span class="lbl">Alternative speed</span><b>${r.altSpeed?"On":"Off"}</b></div></div>${qbFree(v)}</div>`;
- el.querySelector(".qbacts").innerHTML=ctl?(v.actions||[]).map(a=>`<button class="btn sm ${a.id==="add"?"pri":""}" data-act="connAct" data-arg="${esc(a.id)}">${esc(a.label)}</button>`).join(""):"";
+ el.querySelector(".qbacts").innerHTML=ctl?(v.actions||[]).filter(a=>a.id!=="addFile").map(a=>a.id==="add"?`<button class="btn sm pri" data-act="qbAdd" data-arg="${esc(id)}">${svg("plus",14)}Add torrents</button>`:`<button class="btn sm" data-act="connAct" data-arg="${esc(a.id)}">${esc(a.label)}</button>`).join(""):"";
  const th=(k,l)=>`<th style="cursor:pointer" data-qbsort="${k}">${l}${so===k?" ▾":""}</th>`;
  el.querySelector(".qblist").innerHTML=`<table class="small"><thead><tr>${th("name","Name")}${th("size","Size")}${th("progress","Progress")}<th>State</th>${th("down","Down")}<th>Up</th><th>ETA</th><th>Ratio</th><th></th></tr></thead><tbody>
   ${sorted.map(i=>{const x=i.raw;return `<tr data-qbsel="${esc(i.id)}" style="cursor:pointer;${i.id===QB.sel[id]?"background:var(--raised);outline:2px solid var(--accent);outline-offset:-2px":""}"><td class="ell" style="max-width:320px" title="${esc(i.cells.name)}">${esc(i.cells.name)}</td><td>${bytes(x.size)}</td>
@@ -71,7 +71,7 @@ function awTitle(c){const h=nodeById(c.host);return `${c.name} · addon on ${h?h
 function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")}catch(e){}
  const w=document.createElement("div");w.className="awin";w.setAttribute("role","dialog");w.setAttribute("aria-label",awTitle(c));
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-450))+"px",top:(st.y!=null?st.y:80)+"px",width:(st.w||900)+"px",height:(st.h||Math.min(640,innerHeight-120))+"px"});
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b>${esc(awTitle(c))}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-aw="dock" title="Dock: only what is downloading, in the corner">Dock</button><button class="btn sm ghost" data-aw="page" title="Open on the Addons page">Open page</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header><div class="awb"><p class="empty">Loading…</p></div>`;
+ w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b>${esc(awTitle(c))}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-aw="pop" title="Pop out: a window of its own, outside the page">${svg("popout",15)}Pop out</button>${c.type==="qbittorrent"?`<button class="btn sm ghost" data-aw="dock" title="Dock: only what is downloading, in the corner">Dock</button>`:""}<button class="btn sm ghost" data-aw="page" title="Open on the Addons page">Open page</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header><div class="awb"><p class="empty">Loading…</p></div>`;
  document.body.appendChild(w);const rec=AW[c.id]={w,c,mode:"win",t:0};
  const save=()=>{try{localStorage.setItem("at_aw_"+c.id,JSON.stringify({x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight}))}catch(e){}};
  // move by the title bar
@@ -82,10 +82,11 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=41});
  w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);
  w.querySelector("[data-aw=page]").onclick=()=>{closeAddonWindow(c.id);go("connectors/"+c.id)};
- w.querySelector("[data-aw=dock]").onclick=()=>openAddonDock(c);
+ const dkb=w.querySelector("[data-aw=dock]");if(dkb)dkb.onclick=()=>openAddonDock(c);
+ w.querySelector("[data-aw=pop]").onclick=()=>{closeAddonWindow(c.id);ACT.popOut("addon/"+c.id)};
  const tick=async()=>{if(!AW[c.id]||AW[c.id].w!==w)return;const body=w.querySelector(".awb"),h=nodeById(c.host);
   if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
-  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);if(c.type==="qbittorrent"&&v.status==="connected"&&v.raw){qbitView(body,c,v);if(QB.sel[c.id])qbDetail(body,c)}else{drawConn(c,v,body);const cb=body.querySelector(".row[style*=border-top]");if(cb)cb.remove()}}
+  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);addonBody(body,c,v)}
   catch(e){body.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
  tick();rec.t=setInterval(tick,5000);try{localStorage.setItem("at_awmode_"+c.id,"win")}catch(e){}}
 function closeAddonWindow(id,keep){const r=AW[id];if(r){clearInterval(r.t);r.w.remove();delete AW[id]}if(!keep)try{localStorage.removeItem("at_awmode_"+id)}catch(e){}}
@@ -105,3 +106,47 @@ function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createEle
 async function restoreAddonWindows(){if(!canAny("connectors.view"))return;let l=[];try{l=Object.keys(localStorage).filter(k=>k.startsWith("at_awmode_"))}catch(e){return}if(!l.length)return;
  if(!S.conns2||!S.conns2.connectors){try{S.conns2=await api("/api/connectors");S.conns2.t=Date.now()}catch(e){return}}
  l.forEach(k=>{const id=k.slice(10),c=(S.conns2.connectors||[]).find(x=>x.id===id);if(!c){try{localStorage.removeItem(k)}catch(e){}return}if(AW[id])return;localStorage.getItem(k)==="dock"?openAddonDock(c):openAddonWindow(c)})}
+
+// ---------- Add torrents (0.6.9) ----------
+// Like qBittorrent's own dialog: drop .torrent files (or browse), magnet links folded away
+// below, where to save, category and tags, and qBittorrent's options. Each .torrent file's
+// contents are listed so files can be left out before the download starts.
+function bdecode(u8){let i=0;const td=new TextDecoder();
+ const rd=()=>{const c=u8[i];if(c===105){i++;let j=i;while(u8[j]!==101)j++;const n=+td.decode(u8.subarray(i,j));i=j+1;return n}
+  if(c===108){i++;const l=[];while(u8[i]!==101)l.push(rd());i++;return l}
+  if(c===100){i++;const o={};while(u8[i]!==101){const k=td.decode(rd(true));o[k]=k==="pieces"?(rd(),null):rd()}i++;return o}
+  let j=i;while(u8[j]!==58)j++;const n=+td.decode(u8.subarray(i,j));const b=u8.subarray(j+1,j+1+n);i=j+1+n;return b};
+ const str=b=>b instanceof Uint8Array?td.decode(b):b;
+ const t=rd(),info=t.info||{};const name=str(info["name.utf-8"]||info.name)||"torrent";
+ const files=info.files?info.files.map(f=>({path:(f["path.utf-8"]||f.path||[]).map(str).join("/"),size:f.length||0})):[{path:name,size:info.length||0}];
+ return {name,files}}
+ACT.qbAdd=async a=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a)||(S.cview&&S.cview.c);if(!c)return;const v=(S.cview&&S.cview.c&&S.cview.c.id===c.id?S.cview.v:null)||await api("/api/connector?id="+c.id,undefined,undefined,c.host);
+ const r=v.raw||{},cats=r.categories||[];let picked=[];
+ const list=()=>picked.length?picked.map((t,ti)=>`<details class="fold card" style="padding:8px 10px" ${picked.length===1?"open":""}><summary><b class="ell small">${esc(t.name)}</b><span class="xs muted">${t.files.length} file${t.files.length>1?"s":""} · ${bytes(t.files.reduce((s,f)=>s+f.size,0))}</span><button type="button" class="btn icon ghost sm" data-qbrm="${ti}" aria-label="Remove">${svg("x",14)}</button><span class="chev">${svg("chev",14)}</span></summary>
+   ${t.files.length>1?`<div class="row" style="gap:6px;margin:6px 0"><button type="button" class="btn sm" data-qball="${ti}">All</button><button type="button" class="btn sm" data-qbnone="${ti}">None</button></div>`:""}
+   <div class="vscroll" style="max-height:30vh">${t.files.map((f,fi)=>`<label class="chk small" style="padding:3px 0"><input type="checkbox" data-qbf="${ti}:${fi}" ${t.skip.has(fi)?"":"checked"}><span class="ell grow" title="${esc(f.path)}">${esc(f.path)}</span><span class="xs muted">${bytes(f.size)}</span></label>`).join("")}</div></details>`).join(""):"";
+ const res=await dialog({title:"Add torrents",ok:"Add",body:`
+  <label class="qbdrop" id="qbdrop" tabindex="0"><input type="file" accept=".torrent,application/x-bittorrent" multiple class="hide" id="qbfile"><span>Drop .torrent files here or <u>browse</u></span></label>
+  <div id="qbpicked" class="col" style="gap:6px"></div>
+  <details class="fold card" style="padding:10px 12px" id="qbmag"><summary>${svg("link",16)}<span>Magnet links or URLs</span><span class="chev">${svg("chev",14)}</span></summary><textarea name="urls" placeholder="One per line" style="margin-top:8px;min-height:80px"></textarea><p class="xs muted">The files of a magnet link are known only once it starts: leave some out afterwards in its Content tab.</p></details>
+  <label class="f">Save to<input name="savepath" value="${esc(r.savePath||"")}" placeholder="qBittorrent's default"></label>
+  <div class="row end"><label class="f">Category<select name="category"><option value="">(none)</option>${cats.map(x=>`<option>${esc(x)}</option>`).join("")}</select></label><label class="f">Tags (comma separated)<input name="tags"></label></div>
+  <label class="chk"><input type="checkbox" name="root" checked><span>Put the files in a folder named after the torrent</span></label>
+  <label class="chk"><input type="checkbox" name="paused"><span>Add without starting</span></label>
+  <label class="chk"><input type="checkbox" name="sequential"><span>Download in sequential order</span></label>
+  <label class="chk"><input type="checkbox" name="firstLast"><span>Download first and last pieces first</span></label>
+  <label class="chk"><input type="checkbox" name="skipCheck"><span>Skip hash check</span></label>`,
+  init:d=>{const box=d.querySelector("#qbpicked"),draw=()=>{box.innerHTML=list()};
+   const add=async fl=>{for(const f of fl){if(!/\.torrent$/i.test(f.name)&&f.type!=="application/x-bittorrent")continue;try{const buf=new Uint8Array(await f.arrayBuffer());const t=bdecode(buf);t.b64=await fileB64(f);t.skip=new Set();picked.push(t)}catch(e){toast(f.name+": not a .torrent file")}}draw()};
+   const dz=d.querySelector("#qbdrop"),fi=d.querySelector("#qbfile");fi.onchange=()=>{add([...fi.files]);fi.value=""};
+   dz.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();fi.click()}});
+   ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add("over")}));["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,()=>dz.classList.remove("over")));
+   dz.addEventListener("drop",e=>{e.preventDefault();add([...e.dataTransfer.files])});
+   box.addEventListener("change",e=>{const x=e.target.closest("[data-qbf]");if(!x)return;const [ti,fi2]=x.dataset.qbf.split(":").map(Number);x.checked?picked[ti].skip.delete(fi2):picked[ti].skip.add(fi2)});
+   box.addEventListener("click",e=>{const rm=e.target.closest("[data-qbrm]");if(rm){e.preventDefault();picked.splice(+rm.dataset.qbrm,1);draw();return}
+    const al=e.target.closest("[data-qball],[data-qbnone]");if(al){const ti=+(al.dataset.qball||al.dataset.qbnone);picked[ti].skip=al.dataset.qball!=null?new Set():new Set(picked[ti].files.map((_,i)=>i));draw()}})},
+  onOk:async v=>{if(!picked.length&&!(v.urls||"").trim())throw new Error("Add a .torrent file or a magnet link");
+   if(picked.some(t=>t.skip.size===t.files.length))throw new Error("Every file of a torrent is left out: keep at least one");
+   const args={files:JSON.stringify(picked.map(t=>t.b64)),skip:JSON.stringify(picked.map(t=>[...t.skip])),urls:(v.urls||"").trim(),savepath:v.savepath,category:v.category,tags:v.tags,
+    root:String(!!v.root),paused:String(!!v.paused),sequential:String(!!v.sequential),firstLast:String(!!v.firstLast),skipCheck:String(!!v.skipCheck)};
+   await api("/api/connector/action","POST",{id:c.id,action:"addTorrents",args},c.host);toast(picked.length+((v.urls||"").trim()?1:0)>1?"Torrents added":"Torrent added")}})};

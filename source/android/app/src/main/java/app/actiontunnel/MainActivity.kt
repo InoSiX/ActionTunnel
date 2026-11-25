@@ -343,7 +343,7 @@ data class NavItem(val key: String, val label: String, val icon: androidx.compos
 
 // Transfers moved to the title bar (shown while something runs or is scheduled); Cloud sits next to Files.
 val NAV = listOf(NavItem("home", "Home", Icons.Outlined.Home), NavItem("monitor", "Monitor", Icons.AutoMirrored.Outlined.ShowChart),
-    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("cloud", "Cloud", Icons.Outlined.Cloud),
+    NavItem("files", "Files", Icons.Outlined.Folder), NavItem("cloud", "Storage", Icons.Outlined.Cloud),
     NavItem("more", "More", Icons.Outlined.MoreHoriz))
 
 @Composable
@@ -354,8 +354,8 @@ fun MainScaffold() {
     Every(20_000) { if (AppState.foreground) AppState.refresh() }
     Every(8_000) { if (AppState.foreground) Activity.poll() }
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
-    // this phone's own numbers, for Monitor here and the phone's tile on every other device (0.6.5)
-    Every(60_000) { if (AppState.foreground) PhoneStats.report() }
+    // this phone's own numbers for Monitor on other devices: only while someone looks (0.6.9)
+    Every(60_000) { if (AppState.foreground) PhoneStats.maybeReport() }
     // the VPN follows the relay holder, and comes back on after the app was restarted
     Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (VpnPrefs.wanted && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect() }
     val wide = LocalConfiguration.current.screenWidthDp >= 720

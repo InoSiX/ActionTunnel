@@ -1047,7 +1047,12 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case m := <-s.ch:
-			fmt.Fprintf(w, "event: alert\ndata: %s\n\n", m)
+			// "metrics": someone looks at the phone on Monitor and wants a fresh report (0.6.9)
+			ev := "alert"
+			if bytes.Contains(m, []byte(`"k":"metrics"`)) {
+				ev = "metrics"
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, m)
 			fl.Flush()
 		case <-time.After(25 * time.Second):
 			if !devLive() {
@@ -1072,14 +1077,28 @@ func (a *App) hPushSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "bad signature")
 		return
 	}
-	var in struct{ Users, Revoked []string }
+	var in struct {
+		Users, Revoked []string
+		Kind           string
+	}
 	json.Unmarshal(body, &in)
 	// content-free: the phone fetches the alert text over its encrypted connection
-	n := a.push.publish(in.Users, in.Revoked, []byte(`{"t":`+strconv.FormatInt(time.Now().Unix(), 10)+`}`))
+	n := a.push.publish(in.Users, in.Revoked, pushPayload(in.Kind))
 	writeJSON(w, 200, map[string]any{"ok": true, "delivered": n})
 }
 
-func (a *App) deliverPush(users []string) {
+func pushPayload(kind string) []byte {
+	k := ""
+	if kind == "metrics" {
+		k = `,"k":"metrics"`
+	}
+	return []byte(`{"t":` + strconv.FormatInt(time.Now().Unix(), 10) + k + `}`)
+}
+
+func (a *App) deliverPush(users []string) { a.deliverPushKind(users, "") }
+
+// deliverPushKind: kind "" is an alert, "metrics" asks the phones for a fresh report.
+func (a *App) deliverPushKind(users []string, kind string) {
 	a.mu.Lock()
 	st := a.settings()
 	self := a.node.NodeID
@@ -1104,9 +1123,9 @@ func (a *App) deliverPush(users []string) {
 		}
 	}
 	a.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"users": users, "revoked": revoked})
+	body, _ := json.Marshal(map[string]any{"users": users, "revoked": revoked, "kind": kind})
 	if st.PushMode == "node" && gw == self {
-		a.push.publish(users, revoked, []byte(`{"t":`+strconv.FormatInt(time.Now().Unix(), 10)+`}`))
+		a.push.publish(users, revoked, pushPayload(kind))
 		return
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)

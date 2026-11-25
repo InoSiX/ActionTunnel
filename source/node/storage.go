@@ -448,9 +448,19 @@ func (a *App) openStore(l Loc, auth func(target, method, p string) string) (Stor
 	}
 	rec := decode[StorageRec](a.recGet("storage", l.ID))
 	rclone := a.rclonePath()
+	via := ""
+	if rec != nil {
+		via = a.storageViaLocked(rec)
+	}
+	viaOn := via != "" && via != self && a.isOnline(via)
 	a.mu.Unlock()
 	if rec == nil {
 		return nil, errors.New("storage connection not found")
+	}
+	// cloud storage through the relay holder (and storage set to go through one device):
+	// this device reaches it through that device's file API (0.6.9)
+	if viaOn && auth != nil {
+		return &nodeStore{a: a, node: via, root: l.Root(), assert: func(m, p string) string { return auth(via, m, p) }}, nil
 	}
 	if rec.Type == "cloud" {
 		cp := *rec

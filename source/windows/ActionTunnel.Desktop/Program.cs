@@ -45,6 +45,10 @@ namespace ActionTunnel.Desktop
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
         [StructLayout(LayoutKind.Sequential)] public struct Margins { public int L, R, T, B; }
+        // see-through background behind the page (0.6.9): the desktop shows through where the page is transparent
+        [StructLayout(LayoutKind.Sequential)] public struct AccentPolicy { public int AccentState, AccentFlags, GradientColor, AnimationId; }
+        [StructLayout(LayoutKind.Sequential)] public struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
+        [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr h, ref WinCompAttrData d);
         public static void DisplayOff() => SendMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
     }
 
@@ -185,18 +189,19 @@ namespace ActionTunnel.Desktop
                 var url = d.TryGetValue("url", out var u) ? u?.ToString() ?? "" : "";
                 var title = d.TryGetValue("title", out var t) ? t?.ToString() ?? "DSM" : "DSM";
                 var node = d.TryGetValue("node", out var n) ? n?.ToString() ?? "dsm" : "dsm";
-                OpenDsmUrl(url, title, node);
+                var insecure = d.TryGetValue("insecure", out var ins) && ins is bool b && b;
+                OpenDsmUrl(url, title, node, insecure);
             }
             catch { }
         }
 
-        public void OpenDsmUrl(string url, string title, string key)
+        public void OpenDsmUrl(string url, string title, string key, bool insecure = false)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
             Ui(() =>
             {
                 if (dsms.TryGetValue(key, out var f) && !f.IsDisposed) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
-                f = new DsmForm(url, title, key);
+                f = new DsmForm(url, title, key, insecure);
                 dsms[key] = f;
                 f.FormClosed += (o, e) => dsms.Remove(key);
                 f.Show();
@@ -444,6 +449,36 @@ namespace ActionTunnel.Desktop
             catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; }
         }
 
+        bool glass;
+        /// <summary>
+        /// Pop-out windows (0.6.9): with "background transparency" the page paints its
+        /// background see-through and the window lets the desktop show behind it, while the
+        /// text and controls stay solid. The page's transparent pixels need a window that
+        /// composes with what is behind it (Windows' accent policy), and WebView2 with a
+        /// transparent default background.
+        /// </summary>
+        void SetGlass(bool on)
+        {
+            if (glass == on) return;
+            glass = on;
+            try
+            {
+                if (on) { BackColor = Color.Black; web.DefaultBackgroundColor = Color.Transparent; }
+                else { BackColor = Color.FromArgb(15, 18, 21); web.DefaultBackgroundColor = BackColor; }
+                var acc = new Native.AccentPolicy { AccentState = on ? 2 : 0, AccentFlags = on ? 2 : 0, GradientColor = 0 }; // 2: transparent gradient
+                int size = Marshal.SizeOf(acc);
+                IntPtr ptr = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(acc, ptr, false);
+                    var d = new Native.WinCompAttrData { Attribute = 19, Data = ptr, SizeOfData = size }; // WCA_ACCENT_POLICY
+                    Native.SetWindowCompositionAttribute(Handle, ref d);
+                }
+                finally { Marshal.FreeHGlobal(ptr); }
+            }
+            catch { }
+        }
+
         /// <summary>Downloads and previews open in the person's browser.</summary>
         protected virtual void OnNewWindow(string uri)
         {
@@ -470,6 +505,8 @@ namespace ActionTunnel.Desktop
                 case "win:close": Close(); return true;
                 case "win:quit": Application.Exit(); return true;
             }
+            if (msg.StartsWith("win:glass:")) { SetGlass(msg.EndsWith("1")); return true; }
+            if (msg.StartsWith("win:bg:") && glass) return true;
             if (msg.StartsWith("win:bg:"))
             {
                 // the page's title-bar colour, so the resize strip above it matches
@@ -724,18 +761,33 @@ namespace ActionTunnel.Desktop
     internal sealed class DsmForm : WebForm
     {
         readonly string home, title, key;
+        readonly bool insecure;
+
+        /// <summary>
+        /// "Accept its certificate when self-signed or expired" (0.6.9, chosen per device):
+        /// the DSM's own certificate is accepted without asking, for its own address only.
+        /// </summary>
+        protected override void OnCertError(object s, CoreWebView2ServerCertificateErrorDetectedEventArgs e)
+        {
+            if (insecure && Uri.TryCreate(e.RequestUri, UriKind.Absolute, out var u) && Uri.TryCreate(home, UriKind.Absolute, out var b0) && u.Host == b0.Host && u.Port == b0.Port)
+            {
+                e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                return;
+            }
+            base.OnCertError(s, e);
+        }
 
         // DSM opens some of its tools in new windows: they open in DSM windows too
         protected override void OnNewWindow(string uri)
         {
             if (Uri.TryCreate(uri, UriKind.Absolute, out var u) && Uri.TryCreate(home, UriKind.Absolute, out var b0) && u.Host == b0.Host && u.Port == b0.Port)
-                TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                TrayContext.Current?.OpenDsmUrl(uri, title, key + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), insecure);
             else base.OnNewWindow(uri);
         }
 
-        public DsmForm(string url, string title, string key) : base(false)
+        public DsmForm(string url, string title, string key, bool insecure = false) : base(false)
         {
-            home = url; this.title = title; this.key = key;
+            home = url; this.title = title; this.key = key; this.insecure = insecure;
             Text = title;
             Key = "dsm-" + key;
             MinimumSize = new Size(640, 420);

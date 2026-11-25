@@ -83,7 +83,7 @@ ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
   ${n.relay?"<dt>Role</dt><dd>Relay holder</dd>":n.kind==="agent"?"<dt>Role</dt><dd>Always-on agent</dd>":""}${n.webUi?`<dt>Web interface</dt><dd><a href="#" data-act="openWebUi" data-arg="${n.id}">${esc(n.webUi)}</a></dd>`:""}</dl>
   ${n.staleOf?`<div class="banner warn small"><div class="grow">This looks like an old entry of <b>${esc(nodeName(n.staleOf))}</b>, left when it was set up again.</div>${can("devices.pair")?`<button class="btn sm danger" type="button" data-act="nodeRemove" data-arg="${n.id}">Remove the old entry</button>`:""}</div>`:""}
   ${can("devices.config",a)?`<p class="xs muted">Description and web address: Settings › General on that device.</p>`:""}`,
-  extra:`${n.online&&can("metrics.view",a)?`<button class="btn" type="button" data-act="popOut" data-arg="monitor/${esc(a)}">${svg("popout",16)}Pop out Monitor</button>`:""}${n.webUi&&n.online?`<button class="btn" type="button" data-act="dsmWindow" data-arg="${esc(a)}">${svg("window",16)}${isNas(n)?"DSM window":"Web interface window"}</button>`:""}`})};
+  extra:`${n.online&&can("metrics.view",a)?`<button class="btn" type="button" data-act="popOut" data-arg="monitor/${esc(a)}">${svg("popout",16)}Pop out Monitor</button>`:""}${n.webUi?`<button class="btn" type="button" data-act="dsmCert" data-arg="${esc(a)}" title="Certificate options for its window">${svg("lock",16)}Certificate</button>`:""}${n.webUi&&n.online?`<button class="btn" type="button" data-act="dsmWindow" data-arg="${esc(a)}">${svg("window",16)}${isNas(n)?"DSM window":"Web interface window"}</button>`:""}`})};
 ACT.tileInfo=async(a,b)=>{const n=nodeById(a),m=S.metrics[a],k=b.dataset.k,h=S.hist[a]||[];if(!m)return;let body="";
  if(/^cpu/.test(k))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist&&m.cpuHist.length?m.cpuHist:h.map(x=>x.cpu),100,"chart")}<p class="small muted">${esc(m.cpuName||"")} · ${m.threads||""} threads</p><div class="cores">${(m.cores||[]).map(c=>`<div class="bar" title="${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
  else if(/^mem/.test(k))body=`<div class="big">${bytes(m.memUsed)} <span class="muted small">of ${bytes(m.memTotal)}</span></div>${sparkSVG(h.map(x=>x.mem),100,"chart")}`;
@@ -131,8 +131,9 @@ ACT.homeLayout=async a=>{const en=homeTiles();
    S.prefs.homeTiles=en.filter(x=>!x.startsWith(n.id+":")).concat(on.length?on:[n.id+":_none"]);
    const ph=Object.assign({},S.prefs.powerHidden||{}),hid=[];d.querySelectorAll("[data-pwrshow]").forEach(x=>{if(!x.checked)hid.push(x.dataset.pwrshow)});ph[n.id]=hid;S.prefs.powerHidden=ph;
    await savePrefs();route()}})};
-ACT.phoneInfo=a=>{const d=(S.site.devices||[]).find(x=>x.id===a);if(!d)return;const m=d.metrics;
- if(!m){dialog({title:d.name,cancel:"Close",body:`<p class="small">No report from this phone yet. The app sends one every minute while it is open (version 0.6.5 or newer).</p><dl class="kv"><dt>Owner</dt><dd>${esc(d.owner)}</dd><dt>App</dt><dd>${esc(d.appVersion||"?")}</dd><dt>Last seen</dt><dd>${d.lastSeen?ago(d.lastSeen):"not lately"}</dd></dl>`});return}
+ACT.phoneMon=a=>{$("#dlg").open&&$("#dlg").close();S.phone=a;go("monitor")};
+ACT.phoneInfo=a=>{const d=(S.site.devices||[]).find(x=>x.id===a);if(!d)return;const m=d.metrics;const ex=`<button class="btn" type="button" data-act="phoneMon" data-arg="${esc(a)}">${svg("monitor",16)}Monitor</button>`;
+ if(!m){dialog({title:d.name,cancel:"Close",body:`<p class="small">No report from this phone yet. Open it on Monitor: the phone reports while someone looks at it there.</p><dl class="kv"><dt>Owner</dt><dd>${esc(d.owner)}</dd><dt>App</dt><dd>${esc(d.appVersion||"?")}</dd><dt>Last seen</dt><dd>${d.lastSeen?ago(d.lastSeen):"not lately"}</dd></dl>`,extra:ex});return}
  const b=m.battery||{},st=m.storage||{},me=m.memory||{},n=m.network||{},si=m.site||{};
  const pathTxt={LAN:"home network",relay:"through the relay holder"}[si.path]||si.path||"—";
  dialog({title:d.name,cancel:"Close",body:`<p class="xs muted">${esc(m.model||"")} · Android ${esc(m.android||"")} · app ${esc(m.app||d.appVersion||"")} · reported ${ago(d.metricsAt)}</p>
@@ -143,7 +144,7 @@ ACT.phoneInfo=a=>{const d=(S.site.devices||[]).find(x=>x.id===a);if(!d)return;co
   <dt>Network</dt><dd>${esc(n.type||"—")}${n.rssi?` · ${n.rssi} dBm · ${n.linkMbps} Mb/s${n.ghz?" · "+n.ghz+" GHz":""}`:""}${n.metered?" · metered":""}${n.validated===false?' · <span class="warn">no internet</span>':""}</dd>
   ${n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}<dt>Action Tunnel used</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>
   <dt>Reaches the site</dt><dd>${esc(pathTxt)}${si.via?" · via "+esc(si.via):""}</dd><dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>
-  <dt>Power</dt><dd>${m.powerSave?"Battery saver on · ":""}heat ${esc(m.thermal||"?")}${m.screenOn===false?" · screen off":""}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd><dt>Address</dt><dd>${esc(d.ip||"")}</dd></dl>`})};
+  <dt>Power</dt><dd>${m.powerSave?"Battery saver on · ":""}heat ${esc(m.thermal||"?")}${m.screenOn===false?" · screen off":""}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd><dt>Address</dt><dd>${esc(d.ip||"")}</dd></dl>`,extra:ex})};
 
 // Why are there no metrics? Each source checked on the device itself (0.6.6).
 ACT.metricsCheck=async a=>{const id=a||S.node,n=nodeById(id)||{name:"this device"};

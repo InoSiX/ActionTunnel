@@ -1,4 +1,4 @@
-# Action Tunnel 0.6.8
+# Action Tunnel 0.6.9
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.6.8-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.6.8.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.6.8-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.8_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.8_amd64.deb` |
+| `windows/ActionTunnel-0.6.9-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.6.9.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.6.9-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.6.9_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.9_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,55 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.6.9
+
+- **Phones on Monitor.** Pick a phone among the devices on Monitor: battery, storage, memory,
+  network, power and heat, its connection to the site, each as a tile you can move, resize, add
+  or remove (Edit). To spare the battery the phone reports **only while someone looks**: every
+  10 minutes while the page is open, or at once with **Update now**. A timer next to the phone's
+  name shows how old the numbers are and when the next ones come. The phone learns it through
+  the site's push channel (Settings › Notifications in the app) or, while its app is open, once
+  a minute.
+- **A phone's screen, with control** (Remote Desktop › Phones). The phone asks the person
+  holding it, then Android's own capture prompt; nothing is shared before both. Taps, swipes,
+  Back, Home, Recent apps, notifications, lock and typing need the *Action Tunnel remote
+  control* accessibility service, turned on once in Android's settings; without it the screen
+  is shown only. WebRTC to the viewer (pion, MIT), so any modern browser and the Windows app
+  work; "Stop" in the phone's notification ends it.
+- **Remote shell** (Tools › Shell): PowerShell or the command prompt on Windows, bash or sh on
+  Linux and Synology, as the service. Master and script editors only; every line is audited.
+- **Remote Desktop** (was Remote connections): grouped *by type* or *by device*. A PC with
+  several screens offers each one; each pops out into a window of its own, one per screen.
+- **Pop-out windows:** two transparency sliders in the title bar, *background and title bar*
+  (text and controls stay solid) and *everything*. With the mouse over the window it is solid.
+- **qBittorrent:** the shortcut window pops out. **Add torrents** works like qBittorrent's
+  own dialog (drop .torrent files or browse, magnet links folded below, save path, category,
+  tags and options) and lists each torrent's files so some can be left out.
+- **OctoPrint addon:** state, temperatures (set the targets), the job with time left, webcam,
+  files (print, load, delete, upload G-code), pause, resume, cancel, preheat, cool, home, move.
+  In a window over the page that pops out. Rules can notify when a print ends or fails.
+- **Remote Storage** (was Cloud): *Cloud* and *Remote storage* (SMB, FTP, FTPS, SFTP, WebDAV,
+  mounted paths). FTPS and WebDAV accept self-signed and expired certificates, each on its own.
+  After the first good **Test**, tick the folders the site may use; only those are listed.
+  **rclone runs on the relay holder only**: every other device reaches cloud storage through it.
+- **Backups**, a section of its own: back up Windows PCs to a device, a cloud account or remote
+  storage, on a schedule.
+- **Files:** devices as icons above each side, the list below holds only that device's folders;
+  icons by file type; a selected folder shows a small pie of its disk with **View**; photos and
+  videos open in a viewer (Left/Right for the next one); drag files between the sides: over a
+  folder they go into it, elsewhere into the folder shown, "Place in …" follows the pointer, and
+  on release choose Move or Copy. Files dragged in from the computer are uploaded. Phones are a
+  destination (the **To phone** button is gone).
+- **DSM window:** per device, *accept its certificate when self-signed or expired* (lock icon).
+- **Deployment:** boxes of one size; the Windows installer downloads as is (no zip); download
+  **from GitHub** instead of through the site.
+- **VPN:** *Check UDP 47112* on the relay holder: listening, router forwarding, internet name,
+  and proof from devices that connected from outside.
+- **Sites** in the menu: **Add site** saves another site's address; one press opens it. The
+  signed-in user box is smaller, with Account and Sign out.
+- Tools › Diagnostics boxes are one size. The busy ring that could stay spinning in the corner
+  after one dialog replaced another is gone.
 
 ## New in 0.6.8
 

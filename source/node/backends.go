@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -34,6 +33,14 @@ import (
 )
 
 func openBackend(r *StorageRec, rclone string) (Store, error) {
+	st, err := openBackend1(r, rclone)
+	if err != nil {
+		return nil, err
+	}
+	return limitFolders(st, r), nil
+}
+
+func openBackend1(r *StorageRec, rclone string) (Store, error) {
 	switch r.Type {
 	case "smb":
 		return openSMB(r)
@@ -169,7 +176,7 @@ type ftpStore struct {
 func openFTP(r *StorageRec) (Store, error) {
 	opts := []ftp.DialOption{ftp.DialWithTimeout(10 * time.Second)}
 	if r.Type == "ftps" {
-		tc := &tls.Config{ServerName: r.Host, InsecureSkipVerify: r.Opts["insecure"] == "1"}
+		tc := storageTLS(r, r.Host)
 		if r.Opts["implicit"] == "1" {
 			opts = append(opts, ftp.DialWithTLS(tc))
 		} else {
@@ -395,8 +402,12 @@ func openWebDAV(r *StorageRec) (Store, error) {
 	}
 	c := gowebdav.NewClient(u, r.User, r.Pass)
 	c.SetTimeout(0)
-	if r.Opts["insecure"] == "1" {
-		c.SetTransport(&http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: http.ProxyFromEnvironment})
+	if r.Opts["insecure"] == "1" || r.Opts["selfsigned"] == "1" || r.Opts["expired"] == "1" {
+		h := r.Host
+		if pu, err := url.Parse(u); err == nil {
+			h = pu.Hostname()
+		}
+		c.SetTransport(&http.Transport{TLSClientConfig: storageTLS(r, h), Proxy: http.ProxyFromEnvironment})
 	}
 	if err := c.Connect(); err != nil {
 		return nil, fmt.Errorf("WebDAV sign-in failed: %v", err)
@@ -484,7 +495,7 @@ type rcloneStore struct {
 
 func openRclone(r *StorageRec, bin string) (Store, error) {
 	if _, err := exec.LookPath(bin); err != nil && !fileExists(bin) {
-		return nil, errors.New("cloud storage needs rclone: put rclone.exe next to ActionTunnel.exe (or install rclone) and try again")
+		return nil, errors.New("cloud storage needs rclone on the relay holder: Remote Storage › Cloud › Add a cloud account installs it there (or put rclone next to Action Tunnel on that device)")
 	}
 	f, err := os.CreateTemp("", "at-rclone-*.conf")
 	if err != nil {

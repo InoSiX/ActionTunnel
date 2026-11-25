@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">Action Tunnel</string>
     <string name="tile_wake">Wake PC</string>
+    <string name="control_label">Action Tunnel remote control</string>
+    <string name="control_desc">Lets someone you allow on Remote Desktop tap, swipe and type on this phone while you share its screen through Action Tunnel. It does nothing while the screen is not shared, and reads nothing.</string>
 </resources>

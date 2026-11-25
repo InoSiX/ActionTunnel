@@ -59,6 +59,13 @@ type rtcSession struct {
 
 var rtcSessions sync.Map // id -> *rtcSession
 
+// rtcMonitors: how many screens the PC had when last shared (0 = not known yet), so the
+// Remote Desktop page can offer each screen on its own (0.6.9)
+var rtcMonitors struct {
+	sync.Mutex
+	n int
+}
+
 // rtcOS: Windows only. AT_RTC_ANYOS=1 lets a test build on Linux answer, with a stand-in helper.
 var rtcOS = runtime.GOOS == "windows" || os.Getenv("AT_RTC_ANYOS") == "1"
 
@@ -170,7 +177,10 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	} else if !a.helper.connected() {
 		ok, why = false, "Nobody is signed in to this PC's desktop, or the Action Tunnel tray app is not running there."
 	}
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE()})
+	rtcMonitors.Lock()
+	mons := rtcMonitors.n
+	rtcMonitors.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -356,6 +366,16 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if len(msg) > 0 && msg[0] == '{' { // a note (JSON); frames are JPEG (0xFF 0xD8)
+				var note struct {
+					Screen struct {
+						Monitors int `json:"monitors"`
+					} `json:"screen"`
+				}
+				if json.Unmarshal(msg, &note) == nil && note.Screen.Monitors > 0 {
+					rtcMonitors.Lock()
+					rtcMonitors.n = note.Screen.Monitors
+					rtcMonitors.Unlock()
+				}
 				dc.SendText(string(msg))
 				continue
 			}

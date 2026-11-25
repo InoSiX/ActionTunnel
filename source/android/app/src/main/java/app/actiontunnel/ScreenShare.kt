@@ -1,0 +1,347 @@
+package app.actiontunnel
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * This phone's screen, seen and controlled from Action Tunnel (0.6.9).
+ *
+ * Someone asks on Remote Desktop › Phones. The phone learns it from the site (the push
+ * channel, or the once-a-minute check while the app is open) and asks the person holding it.
+ * If they allow it, Android's own "start recording or casting" prompt follows; then the
+ * screen is captured (MediaProjection), sent as JPEG pictures to the device that holds the
+ * session, and the viewer's taps, swipes and keys come back. Control needs the Action Tunnel
+ * accessibility service, turned on once in Android's settings; without it the screen is
+ * only shown. A notification with "Stop" stays while the screen is shared.
+ */
+object ScreenShare {
+    private var handled = ""
+    @Volatile var active: String = ""
+
+    /** The site's answer to /api/phone/want: start the question when a new request is in it. */
+    fun onWant(c: Context, want: JSONObject) {
+        val q = want.optJSONObject("screen") ?: return
+        val sid = q.s("sid")
+        if (sid.isEmpty() || sid == handled || sid == active) return
+        handled = sid
+        val i = Intent(c, ScreenAskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("sid", sid).putExtra("node", q.s("node")).putExtra("user", q.s("user"))
+        // in the foreground the question opens at once; otherwise a notification opens it
+        if (AppState.foreground) try { c.startActivity(i); return } catch (_: Exception) {}
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("screen", "Screen sharing requests", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(c, sid.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(7001, NotificationCompat.Builder(c, "screen").setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("${q.s("user")} asks to see this phone's screen").setContentText("Tap to allow or decline")
+            .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(pi).setFullScreenIntent(pi, true).setAutoCancel(true).setTimeoutAfter(75_000).build())
+    }
+
+    fun conn(): SiteConn? = AppState.conn ?: Store.site()?.let { SiteConn(it) }
+
+    suspend fun answer(sid: String, node: String, ok: Boolean, why: String = "", w: Int = 0, h: Int = 0) {
+        try {
+            conn()?.call("POST", "/api/phonertc/answer", jobj("sid" to sid, "ok" to ok, "why" to why, "control" to (ControlService.instance != null), "w" to w, "h" to h), node)
+        } catch (_: Exception) {}
+    }
+
+    fun controlEnabled(c: Context): Boolean {
+        val want = ComponentName(c, ControlService::class.java).flattenToString()
+        val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return on.split(':').any { it.equals(want, true) }
+    }
+}
+
+/** Asks the person holding the phone, then Android's own capture prompt. */
+class ScreenAskActivity : Activity() {
+    private var sid = ""; private var node = ""
+    private val reqCapture = 41
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
+        val user = intent.getStringExtra("user") ?: "Someone"
+        getSystemService(NotificationManager::class.java).cancel(7001)
+        val control = ControlService.instance != null
+        AlertDialog.Builder(this)
+            .setTitle("Share this phone's screen?")
+            .setMessage("$user asks to see this phone's screen through Action Tunnel" +
+                (if (control) " and to control it (taps, swipes and typing)." else ". They can only watch: to let them control it, turn on Action Tunnel in Android's accessibility settings.") +
+                "\n\nYou can stop at any time from the notification.")
+            .setPositiveButton("Allow") { _, _ ->
+                val mpm = getSystemService(MediaProjectionManager::class.java)
+                @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
+            }
+            .setNegativeButton("Decline") { _, _ -> decline("The person on the phone declined.") }
+            .apply { if (!control) setNeutralButton("Accessibility settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); decline("Not now: the phone is turning on control first. Ask again in a moment.") } }
+            .setOnCancelListener { decline("The person on the phone declined.") }
+            .show()
+    }
+
+    private fun decline(why: String) {
+        val s = sid; val n = node
+        AppState.scope.launch(Dispatchers.IO) { ScreenShare.answer(s, n, false, why) }
+        finish()
+    }
+
+    @Deprecated("startActivityForResult is enough here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reqCapture) return
+        if (resultCode != RESULT_OK || data == null) { decline("Android's screen capture was not allowed on the phone."); return }
+        val i = Intent(this, ScreenShareService::class.java).putExtra("sid", sid).putExtra("node", node)
+            .putExtra("code", resultCode).putExtra("data", data)
+        startForegroundService(i)
+        finish()
+    }
+}
+
+/** Captures the screen and sends it; brings the viewer's input back. */
+class ScreenShareService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private lateinit var thread: HandlerThread
+    private var sid = ""; private var node = ""
+    private val latest = AtomicReference<ByteArray?>(null)
+    @Volatile private var maxW = 720; @Volatile private var quality = 60; @Volatile private var fps = 8
+    @Volatile private var capW = 0; @Volatile private var capH = 0
+    @Volatile private var stopping = false
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "stop") { stopAll(true); return START_NOT_STICKY }
+        sid = intent?.getStringExtra("sid") ?: ""; node = intent?.getStringExtra("node") ?: ""
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("sharing", "Screen sharing", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 2, Intent(this, ScreenShareService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(this, "sharing").setSmallIcon(R.drawable.ic_stat).setContentTitle("Sharing this phone's screen")
+            .setContentText("Through Action Tunnel").setOngoing(true).addAction(0, "Stop", stop).build()
+        startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        val code = intent?.getIntExtra("code", 0) ?: 0
+        @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
+        if (data == null || sid.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+        ScreenShare.active = sid
+        val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+        projection = mp
+        thread = HandlerThread("capture").also { it.start() }
+        mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopAll(true) } }, Handler(thread.looper))
+        startCapture()
+        scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH) }
+        scope.launch { sendLoop() }
+        scope.launch { inputLoop() }
+        scope.launch { watchRotation() }
+        return START_NOT_STICKY
+    }
+
+    private fun realSize(): Pair<Int, Int> {
+        val wm = getSystemService(WindowManager::class.java)
+        return if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        else DisplayMetrics().also { @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels }
+    }
+
+    private fun startCapture() {
+        val (rw, rh) = realSize()
+        val k = minOf(1f, maxW.toFloat() / minOf(rw, rh).coerceAtLeast(1))
+        capW = (rw * k).toInt() / 2 * 2; capH = (rh * k).toInt() / 2 * 2
+        val r = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        r.setOnImageAvailableListener({ ir ->
+            val img = try { ir.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
+            try {
+                val p = img.planes[0]; val rowPad = p.rowStride - p.pixelStride * img.width
+                val bmp = Bitmap.createBitmap(img.width + rowPad / p.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(p.buffer)
+                val crop = if (rowPad > 0) Bitmap.createBitmap(bmp, 0, 0, img.width, img.height) else bmp
+                val out = ByteArrayOutputStream(64 shl 10)
+                crop.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                latest.set(out.toByteArray())
+                if (crop !== bmp) crop.recycle(); bmp.recycle()
+            } catch (_: Exception) {} finally { img.close() }
+        }, Handler(thread.looper))
+        val dpi = resources.displayMetrics.densityDpi
+        if (display == null) display = projection?.createVirtualDisplay("ActionTunnel", capW, capH, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null)
+        else { display?.resize(capW, capH, dpi); display?.surface = r.surface }
+        reader?.close(); reader = r
+    }
+
+    /** Turning the phone (or a new quality) makes a new capture size. */
+    private suspend fun watchRotation() {
+        var last = realSize()
+        while (scope.isActive && !stopping) {
+            delay(1500)
+            val now = realSize()
+            if (now != last) { last = now; Handler(thread.looper).post { startCapture(); scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH) } } }
+        }
+    }
+
+    /** The newest picture, at most fps a second; nothing is sent while the screen does not change. */
+    private suspend fun sendLoop() {
+        val conn = ScreenShare.conn() ?: return stopAll(false)
+        val jpeg = "image/jpeg".toMediaType()
+        var fails = 0
+        while (scope.isActive && !stopping) {
+            val t0 = System.currentTimeMillis()
+            val b = latest.getAndSet(null)
+            if (b != null) {
+                try {
+                    conn.rawPut("/api/phonertc/frame?sid=$sid&node=$node", b.toRequestBody(jpeg)).use { r ->
+                        if (r.code == 410 || r.code == 403) { stopAll(false); return }
+                        val busy = r.isSuccessful && (r.body?.string() ?: "").contains("\"busy\":true")
+                        if (busy) delay(400)
+                        fails = if (r.isSuccessful) 0 else fails + 1
+                    }
+                } catch (_: Exception) { fails++ }
+                if (fails > 20) { stopAll(true); return }
+            }
+            delay(maxOf(20L, 1000L / fps - (System.currentTimeMillis() - t0)))
+        }
+    }
+
+    private suspend fun inputLoop() {
+        val conn = ScreenShare.conn() ?: return
+        var down: Pair<Float, Float>? = null; var downAt = 0L
+        val path = ArrayList<Pair<Float, Float>>()
+        while (scope.isActive && !stopping) {
+            val r = try { conn.call("GET", "/api/phonertc/input?sid=$sid", null, node) } catch (e: ApiError) { if (e.code == 410 || e.code == 403) { stopAll(false); return }; delay(1000); continue } catch (_: Exception) { delay(1000); continue }
+            if (r.optBoolean("done")) { stopAll(false); return }
+            val ev = r.optJSONArray("events") ?: continue
+            val (rw, rh) = realSize()
+            for (i in 0 until ev.length()) {
+                val e = ev.optJSONObject(i) ?: continue
+                val x = (e.optDouble("x", 0.0) * rw).toFloat(); val y = (e.optDouble("y", 0.0) * rh).toFloat()
+                val ctl = ControlService.instance
+                when (e.s("t")) {
+                    "d" -> { down = x to y; downAt = System.currentTimeMillis(); path.clear(); path.add(x to y) }
+                    "m" -> if (down != null) path.add(x to y)
+                    "u" -> {
+                        val d0 = down ?: continue
+                        path.add(x to y); down = null
+                        val dt = System.currentTimeMillis() - downAt
+                        val moved = Math.hypot((x - d0.first).toDouble(), (y - d0.second).toDouble()) > 24
+                        ctl?.gesture(if (moved) path.toList() else listOf(d0), if (moved) dt.coerceIn(80, 3000) else if (dt > 500) 700 else 60)
+                    }
+                    "w" -> ctl?.let { c ->
+                        val dy = e.optDouble("dy", 0.0); val cx = rw / 2f; val cy = rh / 2f; val len = rh / 4f * (if (dy > 0) -1 else 1)
+                        c.gesture(listOf(cx to cy, cx to cy + len), 250)
+                    }
+                    "g" -> ctl?.global(e.s("a"))
+                    "k" -> if (e.optBoolean("down")) ctl?.key(e.s("key"), e.s("code"))
+                    "q" -> { maxW = (e.optInt("width", 1600) / 2).coerceIn(360, 1080); quality = e.optInt("quality", 60).coerceIn(25, 90); fps = e.optInt("fps", 8).coerceIn(2, 15)
+                        Handler(thread.looper).post { startCapture() } }
+                    "bye" -> { stopAll(false); return }
+                }
+            }
+        }
+    }
+
+    private fun stopAll(tell: Boolean) {
+        if (stopping) return
+        stopping = true
+        val s = sid; val n = node
+        if (tell) CoroutineScope(Dispatchers.IO).launch { try { ScreenShare.conn()?.call("POST", "/api/phonertc/stop", jobj("sid" to s), n) } catch (_: Exception) {} }
+        ScreenShare.active = ""
+        try { display?.release() } catch (_: Exception) {}
+        try { reader?.close() } catch (_: Exception) {}
+        try { projection?.stop() } catch (_: Exception) {}
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() { stopAll(false); if (::thread.isInitialized) thread.quitSafely(); super.onDestroy() }
+}
+
+/**
+ * Taps, swipes, Back, Home and typing from the viewer (0.6.9). Android lets an app act on
+ * the screen only through an accessibility service the person turns on themselves
+ * (Settings › Accessibility › Action Tunnel). It acts only while the screen is shared.
+ */
+class ControlService : AccessibilityService() {
+    companion object { @Volatile var instance: ControlService? = null }
+
+    override fun onServiceConnected() { instance = this }
+    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+    override fun onDestroy() { instance = null; super.onDestroy() }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    private fun sharing() = ScreenShare.active.isNotEmpty()
+
+    fun gesture(points: List<Pair<Float, Float>>, ms: Long) {
+        if (!sharing() || points.isEmpty()) return
+        val p = Path().apply { moveTo(points[0].first, points[0].second); points.drop(1).forEach { lineTo(it.first, it.second) } }
+        try { dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, ms.coerceAtLeast(1))).build(), null, null) } catch (_: Exception) {}
+    }
+
+    fun global(a: String) {
+        if (!sharing()) return
+        performGlobalAction(when (a) {
+            "back" -> GLOBAL_ACTION_BACK; "home" -> GLOBAL_ACTION_HOME; "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS; "lock" -> GLOBAL_ACTION_LOCK_SCREEN; else -> return
+        })
+    }
+
+    /** A key from the viewer's keyboard: letters go into the focused field, a few keys act. */
+    fun key(key: String, code: String) {
+        if (!sharing()) return
+        when (code) {
+            "Escape" -> { global("back"); return }
+            "Home" -> { global("home"); return }
+        }
+        val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
+        if (!f.isEditable) return
+        val cur = f.text?.toString() ?: ""
+        val shown = if (f.isShowingHintText) "" else cur
+        val next = when {
+            key == "Backspace" -> shown.dropLast(1)
+            key == "Enter" -> { if (Build.VERSION.SDK_INT >= 30) f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id); return }
+            key.length == 1 -> shown + key
+            else -> return
+        }
+        f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next) })
+    }
+}

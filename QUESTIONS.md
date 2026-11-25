@@ -25,3 +25,7 @@
 | 21 | Opening files on a PC from another device needs which permission? | "Control processes" on that PC (starting a program is the same power) |
 | 22 | Remote desktop over WebRTC | **Done in 0.6.8** with JPEG frames over a WebRTC data channel (pion/webrtc in the service, capture and input in the tray app, TURN on the relay holder). Open: H.264 video through Media Foundation for lower bandwidth; Android viewer; clipboard |
 | 23 | Deleting from a whole disk (Disk usage on Monitor) | Master only; volume roots, system and program folders and Action Tunnel's own folders are refused. Published folders follow the normal "Write, rename, delete" permission |
+| 24 | Phone screen control: Android allows input only through an accessibility service; Google Play restricts those to accessibility uses | APK from GitHub: fine. For the Play Store, the control part may need to be dropped (view-only stays) |
+| 25 | Phone as a *source* in Files (browsing the phone's own files from a PC) | Not done: the phone is a destination; its files are sent from the app (Files › This phone) |
+| 26 | Remote shell has no terminal emulation (no full-screen programs, no prompts that wait for a key) | Line-based shell over HTTPS long polling |
+

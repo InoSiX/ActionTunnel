@@ -43,10 +43,10 @@ ACT.startup=async(v,t)=>{await nodeApi("/api/startup/action","POST",{id:t.datase
 
 // ---------- Files ----------
 const F={roots:null,panes:[{loc:"",ents:[],sel:new Set(),cached:false},{loc:"",ents:[],sel:new Set(),cached:false}]};
-function locLabel(loc){if(!loc)return"";const p=loc.split("/");if(p[0]==="n")return [nodeName(p[1])].concat(p.slice(2)).join(" / ");const s=(S.site.storage||[]).find(x=>x.id===p[1]);return [s?s.name:p[1]].concat(p.slice(2)).join(" / ")}
+function locLabel(loc){if(!loc)return"";const p=loc.split("/");if(p[0]==="p"){const ph=((F.roots||{}).phones||[]).find(x=>x.id===p[1]);return ph?ph.name:"Phone"}if(p[0]==="n")return [nodeName(p[1])].concat(p.slice(2)).join(" / ");const s=(S.site.storage||[]).find(x=>x.id===p[1]);return [s?s.name:p[1]].concat(p.slice(2)).join(" / ")}
 const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
 VIEWS.files=async V=>{
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="sendPhone" title="Send the selected files to your phone">${svg("android",16)}To phone</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of [0,1]){if(!F.panes[i].loc){const first=i===0?F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length):null;
@@ -56,24 +56,43 @@ VIEWS.files=async V=>{
  drawQueue()};
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
  const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
-async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();
+async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();P.info=null;
+ if(P.loc.startsWith("p/"))return phonePane(i);
  if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
  el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.cached=!!r.cached;P.indexAt=r.indexAt;drawPane(i)}
  catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
-function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");
- return `<div class="row between"><select data-change="paneRoot" data-pane="${i}" aria-label="Location" style="flex:1;min-width:180px">${rootOptions(P.loc)}</select>
- <div class="row" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
- <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button>${p[0]==="n"?`<button class="btn icon sm" data-act="usageFs" data-arg="${esc(P.loc)}" title="Disk usage: what fills this folder" aria-label="Disk usage">${svg("pie",16)}</button>`:""}${p[0]==="n"?`<button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index">${svg("restart",16)}</button>`:""}</div></div>
+// ---- devices above each pane (0.6.9): icon and name; the list below holds only that device's folders ----
+function paneDevs(){const d=[];F.roots.nodes.filter(n=>n.folders.length).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name,icon:devIcon(nd),off:!n.online})});
+ F.roots.storage.forEach(x=>d.push({key:"s/"+x.id,name:x.name,icon:x.type==="cloud"?"cloud":"nas"}));(F.roots.phones||[]).forEach(x=>d.push({key:"p/"+x.id,name:x.name.split(" (")[0],icon:"android",phone:1}));return d}
+const devKey=loc=>{const p=(loc||"").split("/");return p[0]==="n"?"n/"+p[1]:p.slice(0,2).join("/")};
+function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");const dk=devKey(P.loc);
+ const fold=p[0]==="n"?(F.roots.nodes.find(n=>n.id===p[1])||{folders:[]}).folders:[];
+ return `<div class="fdevs" role="radiogroup" aria-label="Device">${paneDevs().map(d=>`<button class="fdev" role="radio" aria-checked="${d.key===dk}" data-act="paneDev" data-pane="${i}" data-arg="${esc(d.key)}" title="${esc(d.name)}${d.off?" (asleep)":""}">${svg(d.icon,18)}<span class="ell">${esc(d.name)}</span>${d.off?'<i class="dot off"></i>':""}</button>`).join("")}</div>
+ ${p[0]==="n"?`<select class="fsel" data-change="paneRoot" data-pane="${i}" aria-label="Folder">${fold.map(f=>`<option value="${esc("n/"+p[1]+"/"+f)}" ${f===p[2]?"selected":""}>${esc(f)}</option>`).join("")}</select>`:`<div class="fsel fsel-static">${esc(locLabel(base.join("/")))}</div>`}
+ <div class="row ftools" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
+ <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button><button class="btn icon sm" data-act="usageFs" data-arg="${esc(P.loc)}" title="Disk usage: what fills this folder" aria-label="Disk usage" ${p[0]==="n"?"":"disabled"}>${svg("pie",16)}</button><button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index" ${p[0]==="n"?"":"disabled"}>${svg("restart",16)}</button></div>
  <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
+ACT.paneDev=(a,b)=>{const i=+b.dataset.pane,P=F.panes[i];if(devKey(P.loc)===a)return;const p=a.split("/");
+ if(p[0]==="n"){const n=F.roots.nodes.find(x=>x.id===p[1]);if(!n||!n.folders.length)return;P.loc=`n/${p[1]}/${n.folders[0]}`}else P.loc=a;loadPane(i)};
+// generic icons by file type (0.6.9)
+IC.video='<rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>';IC.audio='<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>';
+IC.doc='<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/>';IC.code='<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M10 12l-2 2 2 2M14 12l2 2-2 2"/>';
+IC.sheet='<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M4 9h16M4 15h16M10 3v18"/>';IC.app='<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>';
+IC.disk='<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>';
+const FKIND=[["image",/\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|avif|raw|cr2|nef|arw|dng)$/i],["video",/\.(mp4|mkv|avi|mov|wmv|m4v|webm|ts|mpe?g|flv|3gp)$/i],["audio",/\.(mp3|flac|wav|aac|ogg|opus|m4a|wma)$/i],["archive",/\.(zip|7z|rar|tar|gz|tgz|bz2|xz|zst)$/i],["disk",/\.(iso|img|vhdx?|vmdk|dmg)$/i],["sheet",/\.(xlsx?|ods|csv|tsv)$/i],["doc",/\.(pdf|docx?|odt|rtf|txt|md|pptx?|odp|epub|log)$/i],["code",/\.(js|ts|go|py|cs|java|kt|c|cpp|h|rs|rb|php|sh|ps1|bat|cmd|json|ya?ml|xml|html?|css|ini|conf|toml|sql)$/i],["app",/\.(exe|msi|apk|deb|rpm|spk|appx|msix|dll)$/i]];
+const fkind=n=>(FKIND.find(k=>k[1].test(n))||["file"])[0];
+const FKCOL={image:"#59b36b",video:"#c0607d",audio:"#b07cd8",archive:"#e0a33a",disk:"#d4805a",sheet:"#3f9b5f",doc:"#6f86d6",code:"#3fb3b0",app:"#8a8fd8",file:"var(--muted)"};
+const ficon=(e,s)=>e.dir?`<span style="color:var(--accent);display:inline-flex">${svg("folder",s)}</span>`:(k=>`<span style="color:${FKCOL[k]};display:inline-flex">${svg(k==="archive"?"archive":k==="file"?"file":k,s)}</span>`)(fkind(e.name));
+const viewable=n=>/^(image|video|audio)$/.test(fkind(n));
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
  el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
  `<div class="row" style="margin:6px 0"><input type="search" class="grow" data-pfilter="${i}" value="${esc(P.filter||"")}" placeholder="Filter files, e.g. .mkv or *2024*.jpg (folders stay)" aria-label="Filter files"></div>`+
  `<div class="filelist"><table><thead><tr><th style="width:28px"><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name</th><th class="r">Size</th><th class="r">Modified</th></tr></thead><tbody>`+
- (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" ${e.dir?"":`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
- <td><div class="fname">${svg(e.dir?"folder":"file",18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}</div></td>
+ (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" draggable="${!P.cached}" data-ent="${esc(e.name)}" data-pane="${i}" ${e.dir?'data-dir="1"':`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
+ <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
  <td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="4" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
- `<div class="row small" id="pact${i}"></div>`;paneActions(i)}
+ `<div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;paneActions(i)}
 // the file filter (0.6.2): only files are filtered; folders always show, so you can go into them
 function fileMatch(f,name){f=(f||"").trim().toLowerCase();if(!f)return true;name=name.toLowerCase();
  if(!/[*?]/.test(f))return name.includes(f);
@@ -81,7 +100,7 @@ function fileMatch(f,name){f=(f||"").trim().toLowerCase();if(!f)return true;name
 document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||t.dataset.pfilter===undefined)return;const i=+t.dataset.pfilter,P=F.panes[i];P.filter=t.value;
  const el=$("#pane"+i);el.querySelectorAll("tr[data-fn]").forEach(r=>{const show=fileMatch(P.filter,r.dataset.fn);r.style.display=show?"":"none";
   if(!show&&P.sel.has(r.dataset.fn)){P.sel.delete(r.dataset.fn);r.classList.remove("sel");const c=r.querySelector("input");if(c)c.checked=false}});paneActions(i)});
-function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===NOWHERE)return;
+function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===NOWHERE)return;folderInfo(i);
  const files=P.ents.filter(e=>P.sel.has(e.name)&&!e.dir);
  el.innerHTML=n?`<span class="muted">${n} selected · ${bytes(P.ents.filter(e=>P.sel.has(e.name)).reduce((a,e)=>a+(e.size||0),0))}</span>
  ${files.length&&!P.cached&&canAny("files.download")?`<button class="btn sm" data-act="paneDownload" data-arg="${i}">${svg("down",16)}Download</button>`:""}
@@ -91,6 +110,15 @@ function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===
  ${n===1&&!P.cached?`<button class="btn sm" data-act="paneRename" data-arg="${i}">Rename</button>`:""}${!P.cached?`<button class="btn sm danger" data-act="paneDelete" data-arg="${i}">Delete</button>`:""}`:"";
  const s0=F.panes[0].sel.size,s1=F.panes[1].sel.size,b=$("#copybtn");if(b){b.disabled=!(s0||s1)||!canAny("files.transfer");b.textContent=s0?"Copy to right →":s1?"← Copy to left":"Copy"}
  const si=$("#selinfo");if(si)si.textContent=""}
+// a folder selected (0.6.9): a small pie of what it takes on its disk, and View below it (the disk usage window)
+async function folderInfo(i){const P=F.panes[i],box=$("#pinfo"+i);if(box===NOWHERE)return;const sel=[...P.sel],e=sel.length===1&&P.ents.find(x=>x.name===sel[0]);
+ if(!e||!e.dir||!P.loc.startsWith("n/")||P.cached){box.innerHTML="";return}const loc=joinLoc(P.loc,e.name);if(box.dataset.loc===loc&&box.innerHTML)return;box.dataset.loc=loc;
+ box.innerHTML=`<div class="finfo"><span class="spin"></span><span class="xs muted">Measuring ${esc(e.name)}…</span></div>`;
+ let u;try{u=await api("/api/fs/usage?loc="+encodeURIComponent(loc))}catch(err){if(box.dataset.loc===loc)box.innerHTML=`<p class="xs muted">${esc(err.message)}</p>`;return}
+ if(box.dataset.loc!==loc||!P.sel.has(e.name))return;const tot=u.volTotal||0,free=u.volFree||0,other=Math.max(0,tot-free-u.total);
+ box.innerHTML=`<div class="finfo">${pieSVG(tot?[{v:u.total,color:"var(--accent)",label:e.name},{v:other,color:"#7c8a99",label:"Rest of the disk"},{v:free,color:"var(--line)",label:"Free"}]:[{v:1,color:"var(--accent)",label:e.name}],64,tot?(u.total&&100*u.total/tot<1?"<1%":Math.round(100*u.total/tot)+"%"):"")}
+  <div class="col" style="gap:2px;min-width:0"><b class="small ell">${esc(e.name)}</b><span class="xs">${bytes(u.total)}${u.partial?"+":""} · ${(u.files||0).toLocaleString()} files</span>${tot?`<span class="xs muted">of a ${bytes(tot)} disk · ${bytes(free)} free</span>`:""}
+  <button class="btn sm" data-act="usageFs" data-arg="${esc(loc)}" style="align-self:flex-start;margin-top:4px">${svg("pie",14)}View</button></div></div>`}
 ACT.paneRoot=(v,t)=>{F.panes[+t.dataset.pane].loc=v;loadPane(+t.dataset.pane)};
 ACT.paneCd=(a,b)=>{F.panes[+b.dataset.pane].loc=a;loadPane(+b.dataset.pane)};
 ACT.paneUp=a=>{const P=F.panes[+a],p=P.loc.split("/"),min=p[0]==="n"?3:2;if(p.length>min){P.loc=p.slice(0,-1).join("/");loadPane(+a)}};
@@ -120,7 +148,8 @@ const jobFields=(v)=>[{key:"mode",label:"Mode",type:"select",value:v.mode||"copy
  {key:"conflict",label:"If a file already exists",type:"select",value:v.conflict||"skip",options:[["skip","Skip it"],["overwrite","Overwrite"],["keepboth","Keep both"],["newer","Keep the newer one"]]},
  {key:"verify",label:"Check every file by hash after copying",type:"check",value:v.verify!==false},{key:"wake",label:"Wake sleeping devices first",type:"check",value:v.wake!==false},
  {key:"sleepAfter",label:"Put devices I woke back to sleep when done",type:"check",value:!!v.sleepAfter},{key:"bwKb",label:"Bandwidth limit (KB/s, 0 = none)",type:"number",value:v.bwKb||0,adv:true}];
-ACT.copyto=async()=>{const sp=copySpec();if(!sp.src.length)return;const asleep=[F.panes[0].cached,F.panes[1].cached].some(Boolean);
+ACT.copyto=async()=>{const sp=copySpec();if(!sp.src.length)return;
+ if(sp.dst.startsWith("p/"))return sendToPhone(sp);if(sp.src[0].startsWith("p/")){toast("A phone's own files are opened in the Action Tunnel app on the phone",6000);return}const asleep=[F.panes[0].cached,F.panes[1].cached].some(Boolean);
  await dialog({title:"Copy "+sp.src.length+" item(s)",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b><br>to <b>${esc(sp.dstLabel)}</b></p>${asleep?'<div class="banner warn small">A device here is asleep. It is woken first, then the job checks the paths still exist.</div>':""}<p class="small muted">The devices move the data directly; this browser can be closed while it runs.</p>`,
  fields:jobFields({sleepAfter:asleep}).filter(f=>!asleep||(f.key!=="wake"&&f.key!=="sleepAfter")),ok:asleep?"Wake › Transfer › Sleep":"Start",
  extra:asleep?`<button class="btn" type="button" id="wakexfer">Wake › Transfer</button>`:"",
@@ -207,3 +236,65 @@ async function archiveOpen(loc,dstDefault){const name=loc.split("/").pop(),stem=
    const dst=[root,sub,d.querySelector("#arcnew").checked?stem:""].filter(Boolean).join("/");
    await api("/api/jobs","POST",{mode:"extract",src:[loc],dst,entries:[...sel],conflict:v.conflict,wake:true});
    toast("Extracting on "+locLabel(loc.split("/").slice(0,3).join("/"))+". Follow it in Transfers.",6000);pollActivity&&pollActivity()}})}
+
+// ---------- a phone in Files (0.6.9) ----------
+// A phone is a destination: what is copied to it waits on the site, and the phone downloads
+// it into Downloads/Action Tunnel the next time its app is open. Its own files are opened
+// in the app on the phone (Files › This phone), so as a source it lists what waits for it.
+async function phonePane(i){const P=F.panes[i],el=$("#pane"+i),dev=P.loc.split("/")[1],ph=(F.roots.phones||[]).find(x=>x.id===dev)||{name:"Phone"};
+ el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;P.ents=[];
+ let r;try{r=await api("/api/inbox?device="+encodeURIComponent(dev))}catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ const items=(r.items||[]).flatMap(x=>x.items.map(it=>({it,by:x.by,at:x.created,id:x.id})));
+ el.querySelector(".filelist").outerHTML=`<div class="banner small"><span class="grow">Copy files here and <b>${esc(ph.name)}</b> downloads them into Downloads/Action Tunnel the next time its app is open. To send files from the phone, use Files › This phone in the app.</span></div>
+  <div class="filelist fdrop" data-pane="${i}"><table><thead><tr><th>Waiting for the phone</th><th class="r">Sent</th></tr></thead><tbody>${items.length?items.map(x=>`<tr><td><div class="fname">${ficon({name:x.it},18)}<span title="${esc(locLabel(x.it))}">${esc(x.it.split("/").pop())}</span></div></td><td class="r small muted">${ago(x.at)}</td></tr>`).join(""):'<tr><td colspan="2" class="empty">Nothing waiting. Copy or drag files here.</td></tr>'}</tbody></table></div><div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;
+ paneActions(i)}
+async function sendToPhone(sp){const dev=sp.dst.split("/")[1];if(!await confirmDo(`Send ${sp.src.length} item(s) from <b>${esc(sp.srcLabel)}</b> to <b>${esc(sp.dstLabel)}</b>? The phone downloads them the next time its app is open.`,"Send"))return;
+ const r=await api("/api/inbox","POST",{device:dev,items:sp.src});toast("Sent to "+r.phone);F.panes[sp.side].sel.clear();drawPane(sp.side);loadPane(1-sp.side)}
+
+// ---------- viewer (0.6.9): photos and videos in the folder, Left and Right for the next ----------
+ACT.fview=(a,b)=>{const i=+b.dataset.pane,P=F.panes[i],list=P.ents.filter(e=>!e.dir&&viewable(e.name)&&fileMatch(P.filter,e.name));let k=Math.max(0,list.findIndex(e=>e.name===a));
+ let v=document.getElementById("fviewer");if(v)v.remove();v=document.createElement("div");v.id="fviewer";v.setAttribute("role","dialog");v.setAttribute("aria-label","Viewer");v.tabIndex=-1;document.body.appendChild(v);
+ const src=e=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,e.name));
+ const show=()=>{const e=list[k],kind=fkind(e.name);
+  v.innerHTML=`<div class="fvtop"><span class="ell"><b>${esc(e.name)}</b> <span class="muted small">${k+1} of ${list.length} · ${bytes(e.size)}</span></span><span class="row nowrap" style="gap:4px"><a class="btn sm ghost" href="${src(e).replace("preview=1&","")}" download="${esc(e.name)}" title="Download">${svg("download",16)}</a><button class="btn sm ghost" data-fv="x" aria-label="Close">${svg("x",18)}</button></span></div>
+   <div class="fvbody">${kind==="image"?`<img src="${src(e)}" alt="${esc(e.name)}">`:kind==="video"?`<video src="${src(e)}" controls autoplay playsinline></video>`:`<audio src="${src(e)}" controls autoplay></audio>`}</div>
+   ${list.length>1?`<button class="fvnav prev" data-fv="p" aria-label="Previous">${svg("back",28)}</button><button class="fvnav next" data-fv="n" aria-label="Next">${svg("back",28)}</button>`:""}`;
+  // the next picture loads ahead
+  const nx=list[(k+1)%list.length];if(nx&&fkind(nx.name)==="image"){const im=new Image();im.src=src(nx)}};
+ const close=()=>{v.remove();removeEventListener("keydown",key,true)};
+ const step=d=>{k=(k+d+list.length)%list.length;show()};
+ const key=e=>{if(!document.getElementById("fviewer"))return;if(e.key==="ArrowRight"){e.preventDefault();step(1)}else if(e.key==="ArrowLeft"){e.preventDefault();step(-1)}else if(e.key==="Escape"){e.preventDefault();close()}};
+ v.addEventListener("click",e=>{const b=e.target.closest("[data-fv]");if(b){const x=b.dataset.fv;x==="x"?close():step(x==="n"?1:-1)}else if(e.target===v||e.target.classList.contains("fvbody"))close()});
+ let tx=0;v.addEventListener("touchstart",e=>{tx=e.touches[0].clientX},{passive:true});v.addEventListener("touchend",e=>{const dx=e.changedTouches[0].clientX-tx;if(Math.abs(dx)>60)step(dx<0?1:-1)});
+ addEventListener("keydown",key,true);show();v.focus()};
+
+// ---------- drag and drop between the panes (0.6.9) ----------
+// Drag files or folders from one pane: over a folder, they go into that folder; anywhere
+// else in a pane, into the folder it shows. A label follows the pointer: "Place in …".
+// On release, choose Move or Copy. Files dragged in from the computer are uploaded.
+const FD={src:null};
+function dragTip(t,x,y){let el=document.getElementById("fdtip");if(!t){if(el)el.remove();return}if(!el){el=document.createElement("div");el.id="fdtip";document.body.appendChild(el)}el.textContent=t;el.style.left=(x+16)+"px";el.style.top=(y+18)+"px"}
+function dropTarget(e){const pane=e.target.closest(".pane");if(!pane)return null;const i=+pane.id.slice(4),P=F.panes[i];if(!P||!P.loc)return null;
+ const tr=e.target.closest("tr[data-dir]");const name=tr?tr.dataset.ent:"";
+ if(tr&&FD.src&&FD.src.pane===i&&FD.src.names.includes(name))return {i,loc:P.loc,label:locLabel(P.loc).split(" / ").pop(),self:true};
+ return tr?{i,loc:joinLoc(P.loc,name),label:name,tr}:{i,loc:P.loc,label:P.loc.startsWith("p/")?locLabel(P.loc):(P.loc.split("/").length>(P.loc.startsWith("n/")?3:2)?P.loc.split("/").pop():locLabel(P.loc))}}
+document.addEventListener("dragstart",e=>{const tr=e.target.closest&&e.target.closest(".pane tr[data-ent]");if(!tr)return;const i=+tr.dataset.pane,P=F.panes[i];
+ if(!P.sel.has(tr.dataset.ent)){P.sel=new Set([tr.dataset.ent]);$$(`#pane${i} tr.sel`).forEach(r=>r.classList.remove("sel"));tr.classList.add("sel")}
+ FD.src={pane:i,loc:P.loc,names:[...P.sel]};e.dataTransfer.effectAllowed="copyMove";e.dataTransfer.setData("text/plain",FD.src.names.join("\n"));
+ const g=document.createElement("div");g.className="fdghost";g.textContent=FD.src.names.length>1?FD.src.names.length+" items":FD.src.names[0];document.body.appendChild(g);e.dataTransfer.setDragImage(g,10,10);setTimeout(()=>g.remove(),0)});
+document.addEventListener("dragover",e=>{if(S.view!=="files")return;const t=dropTarget(e),ext=!FD.src&&[...(e.dataTransfer.types||[])].includes("Files");
+ $$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||(!FD.src&&!ext)||t.self){dragTip("");return}
+ if(FD.src&&t.loc===FD.src.loc&&!t.tr){dragTip("");return}
+ e.preventDefault();e.dataTransfer.dropEffect=FD.src?"move":"copy";if(t.tr)t.tr.classList.add("fdover");dragTip("Place in "+t.label,e.clientX,e.clientY)});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget)dragTip("")});
+document.addEventListener("dragend",()=>{FD.src=null;dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"))});
+document.addEventListener("drop",async e=>{if(S.view!=="files")return;const t=dropTarget(e);dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||t.self)return;
+ if(!FD.src){const fl=[...(e.dataTransfer.files||[])];if(!fl.length)return;e.preventDefault();if(t.loc.startsWith("p/")){toast("Copy files to the phone from a device or storage");return}
+  const P=F.panes[t.i],keep=P.loc;P.loc=t.loc;await uploadFiles(t.i,fl);if(t.tr){P.loc=keep;loadPane(t.i)}return}
+ e.preventDefault();const src=FD.src;FD.src=null;if(t.loc===src.loc)return;
+ const items=src.names.map(n=>joinLoc(src.loc,n));
+ if(t.loc.startsWith("p/")){await sendToPhone({src:items,dst:t.loc,srcLabel:locLabel(src.loc),dstLabel:locLabel(t.loc),side:src.pane});return}
+ if(src.loc.startsWith("p/"))return;
+ const r=await dialog({title:`Place in ${t.label}`,body:`<p class="small">${src.names.length>1?src.names.length+" items":`<b>${esc(src.names[0])}</b>`} from <b>${esc(locLabel(src.loc))}</b><br>into <b>${esc(locLabel(t.loc))}</b></p>`,
+  extra:`<button class="btn" type="button" id="fdcopy">Copy</button>`,ok:"Move",init:d=>{d.querySelector("#fdcopy").onclick=ev=>{ev.preventDefault();d.dataset.mode="copy";d.querySelector("#dok").click()}},onOk:(v,d)=>({mode:d.dataset.mode||"move"})});
+ if(!r)return;try{const j=await api("/api/jobs","POST",{src:items,dst:t.loc,mode:r.mode,conflict:"keepboth",verify:true,wake:true});toast((r.mode==="move"?"Moving":"Copying")+" on "+(j.nodeName||"")+". Follow it in Transfers.",5000);F.panes[src.pane].sel.clear();drawQueue();setTimeout(()=>{loadPane(0);loadPane(1)},2500)}catch(err){toast(err.message,6000)}});

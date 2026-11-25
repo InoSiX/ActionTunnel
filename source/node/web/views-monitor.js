@@ -54,7 +54,30 @@ const TILES={
   draw:(m,on,t)=>{const k=t.pick||"cpu",f={cpu:pct,mem:pct,temp,rx:fmtRate}[k];return MG.hist?`<p class="xs muted">${{cpu:"CPU",mem:"Memory",temp:"Hottest sensor",rx:"Network in"}[k]} · last 24 h</p>`+lineChart(MG.hist.points,k,f,k==="cpu"||k==="mem"?100:0):'<p class="xs muted">Loading…</p>'}},
  actions:{name:"Quick actions",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const id=S.node;return `<div class="row" style="gap:6px;height:100%;align-items:center">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
  note:{name:"Note",widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
+ // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
+ pbattery:{name:"Battery",phone:1,sizes:[[2,2],[3,2],[2,1]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
+  draw:(m,on)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${b.percent}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
+   ${on("bar")?barHTML(b.percent,100,101):""}<dl class="kv">${on("temp")&&b.temp?`<dt>Temperature</dt><dd>${temp(b.temp)}</dd>`:""}${on("health")?`<dt>Health</dt><dd>${esc(cap(b.health||"unknown"))}</dd>`:""}${on("volt")&&b.voltage?`<dt>Voltage</dt><dd>${b.voltage.toFixed(2)} V</dd>`:""}</dl>`}},
+ pstorage:{name:"Storage",phone:1,sizes:[[2,2],[3,2],[2,1]],draw:m=>{const st=m.storage||{};if(!st.total)return '<p class="xs muted">No storage reading.</p>';const u=100*(st.total-st.free)/st.total;
+  return `<div class="row between"><span class="big">${pct(u)}</span><span class="xs muted">used</span></div>${barHTML(u)}<p class="xs muted">${bytes(st.total-st.free)} of ${bytes(st.total)} · ${bytes(st.free)} free</p>`}},
+ pmemory:{name:"Phone memory",phone:1,sizes:[[2,2],[3,2],[2,1]],draw:m=>{const me=m.memory||{};if(!me.total)return '<p class="xs muted">No memory reading.</p>';const u=100*(me.total-me.available)/me.total;
+  return `<div class="row between"><span class="big">${pct(u)}</span>${me.low?'<span class="pill warn">Low</span>':""}</div>${barHTML(u)}<p class="xs muted">${bytes(me.total-me.available)} of ${bytes(me.total)}</p>`}},
+ pnetwork:{name:"Phone network",phone:1,sizes:[[3,2],[3,3],[2,2]],items:[["type","Connection"],["wifi","Wi-Fi signal and speed"],["rate","Traffic"],["app","Used by Action Tunnel"]],
+  draw:(m,on)=>{const n=m.network||{};return `${on("type")?`<div class="li"><b>${esc(n.type||"—")}</b><span class="small">${n.metered?'<span class="warn">metered</span>':""}${n.validated===false?' <span class="crit">no internet</span>':""}${n.vpn?" · VPN":""}</span></div>`:""}
+   <dl class="kv">${on("wifi")&&n.rssi?`<dt>Signal</dt><dd>${n.rssi} dBm${n.ghz?" · "+n.ghz+" GHz":""}</dd><dt>Link</dt><dd>${n.linkMbps} Mb/s</dd>`:""}${on("rate")&&n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}${on("app")?`<dt>Action Tunnel</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>`:""}</dl>`}},
+ psite:{name:"Connection to the site",phone:1,sizes:[[3,2],[2,2]],draw:m=>{const si=m.site||{};const p={LAN:"Home network",relay:"Through the relay holder"}[si.path]||si.path||"—";
+  return `<dl class="kv"><dt>Path</dt><dd>${esc(p)}</dd>${si.via?`<dt>Via</dt><dd>${esc(si.via)}</dd>`:""}<dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>${PH.dev&&PH.dev.ip?`<dt>Address</dt><dd>${esc(PH.dev.ip)}</dd>`:""}</dl>`}},
+ ppower:{name:"Power and heat",phone:1,sizes:[[2,2],[3,1]],draw:m=>`<dl class="kv"><dt>Battery saver</dt><dd>${m.powerSave?'<span class="warn">On</span>':"Off"}</dd><dt>Heat</dt><dd class="${/severe|critical|shutdown/.test(m.thermal)?"crit":/moderate/.test(m.thermal)?"warn":""}">${esc(cap(m.thermal||"?"))}</dd><dt>Screen</dt><dd>${m.screenOn===false?"Off":"On"}</dd></dl>`},
+ pdevice:{name:"Phone",phone:1,sizes:[[3,2],[2,2]],draw:m=>`<dl class="kv"><dt>Model</dt><dd>${esc(m.model||"")}</dd><dt>Android</dt><dd>${esc(m.android||"")}${m.sdk?" (API "+m.sdk+")":""}</dd><dt>App</dt><dd>${esc(m.app||"")}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd>${m.cores?`<dt>Cores</dt><dd>${m.cores}</dd>`:""}</dl>`},
+ pbatGauge:{name:"Battery gauge",phone:1,widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge((m.battery||{}).percent,"Battery")},
+ pstoreGauge:{name:"Storage gauge",phone:1,widget:1,sizes:[[1,1],[2,2]],draw:m=>{const st=m.storage||{};return gauge(st.total?100*(st.total-st.free)/st.total:0,"Storage")}},
+ pclock:{name:"Clock",phone:1,widget:1,sizes:[[2,1],[3,1]],draw:()=>TILES.clock.draw()},
+ pnote:{name:"Note",phone:1,widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>TILES.note.draw(m,on,t)},
 };
+// a phone is picked on Monitor (0.6.9): its own tiles, keyed "p:<device>"
+const PH={dev:null,st:null};
+const monKey=()=>S.phone?"p:"+S.phone:S.node;
+const tileOK=([k,T])=>!!T.phone===!!S.phone&&(!T.perm||S.phone||can(T.perm,S.node));
 const needDriver=m=>!m.sensorDriver&&(nodeById(S.node)||{}).os==="windows";
 const noDriver=()=>`<p class="xs muted">Needs the PawnIO sensor driver on this PC. <button class="ib" data-act="pawnInfo" data-arg="${S.node}" title="About PawnIO" aria-label="About PawnIO">i</button></p>`;
 // every Windows device without PawnIO gets a warning on Monitor, with details behind (i)
@@ -77,13 +100,15 @@ const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;retur
 
 const MG={tiles:[],cols:6,m:null,drag:null,edit:false};
 const DEFAULT_LAYOUT=[["cpu",0,0],["mem",3,0],["cpuGauge",5,0],["memGauge",5,1],["temps",0,2],["fans",2,2],["net",4,2],["disks",0,5],["sys",3,5],["gpu",6,0]];
-function monLayout(){const L=(S.prefs.mon||{})[S.node]||(S.prefs.mon||{})._default;
+const PHONE_LAYOUT=[["pbattery",0,0],["pstorage",2,0],["pmemory",4,0],["pnetwork",0,2],["psite",3,2],["ppower",0,4],["pdevice",2,4],["pbatGauge",5,4]];
+function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._phone):(pm[S.node]||pm._default);
+ if(S.phone&&!(L&&L.length))return PHONE_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}));
  // a saved tile with a missing or impossible size or place (older versions) gets its default (0.6.6)
  const ok=t=>t&&TILES[t.type]&&Number.isFinite(+t.x)&&Number.isFinite(+t.y)&&+t.w>0&&+t.h>0;
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
-let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text})=>({id,type,x,y,w,h,hide,pick,text}));S.prefs.mon[S.node]=l;S.prefs.mon._default=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text})=>({id,type,x,y,w,h,hide,pick,text}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
 // Place tiles: the anchored tile keeps its square; every other tile keeps its column and
 // rises as high as it can without overlapping (tiles below are pushed down).
@@ -97,10 +122,10 @@ function packTiles(tiles,cols,anchor){
   t.y=y;placed.push(t)}
  return tiles}
 
-VIEWS.monitor=V=>{const n=nodeById(S.node);
+VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))return phoneMonitor(V);S.phone=null;const n=nodeById(S.node);
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
-  :`<button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn icon" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own" aria-label="Pop out">${svg("popout",18)}</button>`}`;
- V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${S.prefs.refresh||2} s`,tools)+pawnBanner()+nodeChips(x=>can("metrics.view",x.id))+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
+  :`<button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own">${svg("popout",18)}Pop out</button>`}`;
+ V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${S.prefs.refresh||2} s`,tools)+pawnBanner()+monChips()+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
  buildGrid();
@@ -152,7 +177,7 @@ function moveResize(e){const r=MG.rs,T=TILES[r.t.type],step=CELL+GAP;
  MG.tiles.forEach((x,i)=>{x.x=r.orig[i].x;x.y=r.orig[i].y});r.t.w=best.s[0];r.t.h=best.s[1];packTiles(MG.tiles,MG.cols,r.t);placeAll()}
 ACT.monSize=a=>{const t=MG.tiles.find(x=>x.id===a);if(!t)return;const L=TILES[t.type].sizes;const i=L.findIndex(s=>s[0]===t.w&&s[1]===t.h);const n=L[(i+1)%L.length];t.w=n[0];t.h=n[1];packTiles(MG.tiles,MG.cols,t);placeAll();fillTiles();saveLayout()};
 ACT.monEdit=()=>{MG.edit=!MG.edit;if(!MG.edit)saveLayout();route()};
-ACT.monReset=async()=>{if(!await confirmDo("Put this device's Monitor back to the default tiles?","Reset"))return;if(S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}MG.tiles=monLayout();saveLayout();route()};
+ACT.monReset=async()=>{if(!await confirmDo("Put this device's Monitor back to the default tiles?","Reset"))return;if(S.prefs.mon){delete S.prefs.mon[monKey()];delete S.prefs.mon[S.phone?"_phone":"_default"]}MG.tiles=monLayout();saveLayout();route()};
 addEventListener("hashchange",()=>{if(S.view!=="monitor"&&MG.edit){MG.edit=false;saveLayout()}});
 
 // ---- tile menu, adding tiles, options ----
@@ -169,7 +194,7 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  if(fans.length){S.prefs.fanNames=S.prefs.fanNames||{};const mine=S.prefs.fanNames[S.node]=S.prefs.fanNames[S.node]||{};fans.forEach((s,i)=>{const v=(r["fn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  buildGrid();saveLayout()};
 // every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom
-ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node)),have=new Set(MG.tiles.map(t=>t.type));
+ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(tileOK),have=new Set(MG.tiles.map(t=>t.type));
  await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><div class="chkgrid">${list.map(([k,T])=>`<label class="chk"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
   onOk:async(v,d)=>{const want=new Set([...d.querySelectorAll("[data-mt]")].filter(x=>x.checked).map(x=>x.dataset.mt));
    MG.tiles=MG.tiles.filter(t=>want.has(t.type));let bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);
@@ -178,7 +203,7 @@ ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm
 // folded groups (temperatures) are remembered with the account, shared with the Android app
 document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.dataset.fold)return;S.prefs.collapsed=S.prefs.collapsed||{};const c=!d.open;if(!!S.prefs.collapsed[d.dataset.fold]===c)return;S.prefs.collapsed[d.dataset.fold]=c;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)},true);
 ACT.monRemove=a=>{const d=$("#dlg");if(d.open)d.close();MG.tiles=MG.tiles.filter(x=>x.id!==a);saveLayout();buildGrid()};
-ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||can(T.perm,S.node));
+ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK);
  const r=await dialog({title:"Add a tile",wide:true,body:`<div class="addgrid">${list.map(([k,T])=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}"><span><b>${esc(T.name)}</b><br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>`,ok:"Add"});
  const k=r&&r.type;if(!k)return;const T=TILES[k];
  const bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);const nt={id:"t"+Date.now().toString(36),type:k,x:0,y:bottom,w:Math.min(T.sizes[0][0],MG.cols),h:T.sizes[0][1],hide:{}};
@@ -188,3 +213,29 @@ ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(([k,T])=>!T.perm||c
 ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key:"refresh",label:"Refresh every (seconds)",type:"number",value:S.prefs.refresh||2,min:1,max:60},{key:"units_temp",label:"Temperature unit",type:"select",value:S.prefs.units_temp||"C",options:[["C","°C"],["F","°F"]]},
   {key:"units",label:"Network speed",type:"select",value:S.prefs.units||"bits",options:[["bits","bits per second"],["bytes","bytes per second"]]},{key:"reset",label:"Reset this device's layout to the default",type:"check"}],ok:"Save"});
  if(!r)return;S.prefs.refresh=Math.max(1,+r.refresh||2);S.prefs.units_temp=r.units_temp;S.prefs.units=r.units;if(r.reset&&S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}await savePrefs();route()};
+
+// ---------- phones on Monitor (0.6.9) ----------
+// The chips list the site's phones after the PCs. A phone reports only while someone looks
+// at it here: the page tells the site once a minute, and the phone sends a report every
+// 10 minutes while that lasts (Update now asks at once). The timer next to the name shows
+// how old the numbers are and when the next ones come.
+function monChips(){const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("devices.pair")));
+ const c=nodeChips(x=>can("metrics.view",x.id));if(!ph.length)return c.replace(/aria-pressed="true"/g,S.phone?'aria-pressed="false"':'aria-pressed="true"');
+ const pc=ph.map(d=>`<button class="chip" data-act="pickPhone" data-arg="${esc(d.id)}" aria-pressed="${d.id===S.phone}" title="Phone · ${esc(d.owner)}">${svg("phone",14)}${esc(d.name.split(" (")[0])}</button>`).join("");
+ return (S.phone?c.replace(/aria-pressed="true"/g,'aria-pressed="false"'):c).replace(/<\/div>$/,pc+"</div>")}
+ACT.pickPhone=a=>{S.phone=a;route()};
+function phoneTimer(){const st=PH.st,el=$("#ptimer");if(!st||el===NOWHERE)return;const now=Date.now()/1000,mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+ el.innerHTML=st.waiting?`<span class="spin"></span> Asking the phone…${st.at?` · last ${mmss(now-st.at)} ago`:""}`:st.at?`Updated <b class="num">${mmss(now-st.at)}</b> ago · next in <b class="num">${mmss(Math.max(0,st.at+st.every-now))}</b>`:"No report yet"}
+async function phoneMonitor(V){const d=(S.site.devices||[]).find(x=>x.id===S.phone);PH.dev=d;PH.st=null;
+ const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
+  :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button>`;
+ V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize.":"Phones report every 10 minutes while someone looks at them here, to spare their battery.",tools)+monChips()+
+  `<div class="row" style="gap:10px"><span class="ico">${svg("phone",18)}</span><b style="font-size:16px">${esc(d.name.split(" (")[0])}</b><span class="small muted" id="ptimer" aria-live="polite">…</span><button class="btn sm" data-act="phoneNow">${svg("refresh",14)}Update now</button><span class="xs muted">${esc(d.owner)}${d.appVersion?" · app "+esc(d.appVersion):""}</span></div>`+
+  `<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
+ MG.tiles=monLayout().filter(t=>TILES[t.type]&&TILES[t.type].phone);MG.m=d.metrics||null;MG.err=MG.m?"":"No report from this phone yet. Press Update now: the phone answers within a minute while its app is open, or at once when it listens for alerts (Settings › Notifications in the app).";
+ buildGrid();
+ const watch=async now=>{try{PH.st=await api("/api/phone/watch","POST",{dev:d.id,now:!!now});if(PH.st.metrics){MG.m=PH.st.metrics;MG.err=""}if(S.view==="monitor"&&S.phone===d.id){fillTiles();phoneTimer()}}catch(e){MG.err=e.message;fillTiles()}};
+ ACT.phoneNow=()=>watch(true);
+ every(60000,()=>watch(false));
+ S.timers.push(setInterval(phoneTimer,1000));
+ S.timers.push(setInterval(async()=>{try{const st=await api("/api/phone/report?dev="+encodeURIComponent(d.id));const fresh=!PH.st||st.at!==PH.st.at;PH.st=st;if(st.metrics&&fresh){MG.m=st.metrics;MG.err="";fillTiles()}phoneTimer()}catch(e){}},PH.st&&!PH.st.waiting?20000:5000))}

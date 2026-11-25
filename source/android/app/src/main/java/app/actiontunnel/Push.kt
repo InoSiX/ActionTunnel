@@ -78,7 +78,14 @@ class PushService : Service() {
                         val line = src.readUtf8Line() ?: break
                         when {
                             line.startsWith("event:") -> event = line.substringAfter(":").trim()
-                            line.isEmpty() -> { if (event == "alert") fetchAndNotify(conn); event = "" }
+                            line.isEmpty() -> {
+                                when (event) {
+                                    "alert" -> fetchAndNotify(conn)
+                                    // someone looks at this phone on Monitor (0.6.9)
+                                    "metrics" -> scope.launch { PhoneStats.maybeReportVia(this@PushService, conn) }
+                                }
+                                event = ""
+                            }
                         }
                     }
                 }

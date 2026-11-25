@@ -328,7 +328,9 @@ func (q *qbit) View() (*ConnView, error) {
 	// the size of the disk qBittorrent saves to, for the free-space pie (0.6.6): known when
 	// qBittorrent runs on the device that hosts this addon and its save path is local
 	var diskTotal uint64
+	defSave := ""
 	if sp, err := q.getText("/api/v2/app/defaultSavePath"); err == nil && sp != "" {
+		defSave = strings.TrimSpace(sp)
 		if t, _, ok := diskSpace(strings.TrimSpace(sp)); ok {
 			diskTotal = t
 		}
@@ -345,7 +347,7 @@ func (q *qbit) View() (*ConnView, error) {
 			{"label": "Down", "value": humanBytes(info.DL) + "/s"}, {"label": "Up", "value": humanBytes(info.UL) + "/s"},
 			{"label": "Free space", "value": humanBytes(main.Server.Free)}, {"label": "Alternative speed", "value": alt}},
 		Raw: map[string]any{"dl": info.DL, "ul": info.UL, "free": main.Server.Free, "altSpeed": main.Server.AltSpeed, "categories": catList,
-			"dlLimit": main.Server.DLLimit, "ulLimit": main.Server.ULLimit, "kind": "qbittorrent", "diskTotal": diskTotal},
+			"dlLimit": main.Server.DLLimit, "ulLimit": main.Server.ULLimit, "kind": "qbittorrent", "diskTotal": diskTotal, "savePath": defSave},
 		Columns: []map[string]any{{"key": "name", "label": "Name"}, {"key": "size", "label": "Size"}, {"key": "progress", "label": "Progress", "bar": "progressValue"},
 			{"key": "state", "label": "State"}, {"key": "down", "label": "Down"}, {"key": "up", "label": "Up"}, {"key": "category", "label": "Category"}},
 		Items: items,
@@ -400,6 +402,8 @@ func (q *qbit) Action(action string, items []string, args map[string]string) err
 	}
 	kb := func(s string) string { n, _ := strconv.Atoi(s); return strconv.Itoa(n * 1024) }
 	switch action {
+	case "addTorrents": // the Add dialog (0.6.9): files and links together, with options
+		return q.addTorrents(args)
 	case "add":
 		if strings.TrimSpace(args["urls"]) == "" {
 			return errors.New("enter a magnet link or URL")
@@ -603,6 +607,11 @@ func makeConnector(r ConnRec) (Connector, error) {
 			return nil, errors.New("enter the DSM address")
 		}
 		return newSyno(r.Settings), nil
+	case "octoprint":
+		if r.Settings["url"] == "" {
+			return nil, errors.New("enter the OctoPrint address")
+		}
+		return newOcto(r.Settings), nil
 	case "exec":
 		if r.Settings["command"] == "" {
 			return nil, errors.New("enter the addon program path")
@@ -744,7 +753,7 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		safe := map[string]string{}
 		for k, v := range cr.Settings {
-			if k != "pass" && k != "password" && k != "token" {
+			if k != "pass" && k != "password" && k != "token" && k != "apikey" {
 				safe[k] = v
 			}
 		}
@@ -755,7 +764,7 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		out = append(out, map[string]any{"id": rr.ID, "name": cr.Name, "type": cr.Type, "host": host, "hostName": hostName, "hostOnline": a.isOnline(host), "settings": safe, "rules": rules})
 	}
-	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "exec", "name": "External program (master only)"}}})
+	writeJSON(w, 200, map[string]any{"connectors": out, "types": []map[string]string{{"id": "qbittorrent", "name": "qBittorrent"}, {"id": "synology", "name": "Synology NAS (DSM)"}, {"id": "octoprint", "name": "OctoPrint (3D printer)"}, {"id": "exec", "name": "External program (master only)"}}})
 }
 
 func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -766,7 +775,7 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Name == "" || (in.Type != "qbittorrent" && in.Type != "synology" && in.Type != "exec") {
+	if in.Name == "" || (in.Type != "qbittorrent" && in.Type != "synology" && in.Type != "octoprint" && in.Type != "exec") {
 		fail(w, 400, "enter a name and choose the service")
 		return
 	}
@@ -788,7 +797,7 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if in.ID == "" {
 		in.ID = "cn-" + randHex(6)
 	} else if old := decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
-		for _, k := range []string{"pass", "password", "token"} {
+		for _, k := range []string{"pass", "password", "token", "apikey"} {
 			if in.Settings[k] == "" && old.Settings[k] != "" {
 				in.Settings[k] = old.Settings[k]
 			}
