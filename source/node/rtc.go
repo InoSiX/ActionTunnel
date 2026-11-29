@@ -565,4 +565,3 @@ func (a *App) startTURN(port int, relayIP string) error {
 	logf("remote screen: TURN relay on UDP %d (relaying from %s)", port, relayIP)
 	return nil
 }
-

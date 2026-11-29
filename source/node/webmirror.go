@@ -409,7 +409,19 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		m.base += "/"
 	}
 	m.base += folder
-	dstStore.Mkdir(m.base)
+	// 0.7.2: a destination that cannot be written fails at once with the reason, instead of
+	// every page failing later with "no such file or directory" (the folder was never made)
+	if err := dstStore.Mkdir(m.base); err != nil {
+		finish("failed", "could not create the backup folder at the destination: "+writeHint(err))
+		return
+	}
+	if w, err := dstStore.Create(m.base+"/.at-write-test", 0); err != nil {
+		finish("failed", "could not write to the destination: "+writeHint(err))
+		return
+	} else {
+		w.Close()
+		dstStore.Remove(m.base + "/.at-write-test")
+	}
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
 	resp, err := m.fetch(root)
@@ -685,9 +697,13 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 
 func (m *mirror) save(p string, r io.Reader) {
 	q, j := m.q, m.j
-	m.dst.Mkdir(path.Dir(p))
+	merr := m.dst.Mkdir(path.Dir(p))
 	w, err := m.dst.Create(p, 0)
+	if err != nil && merr != nil {
+		err = merr // the folder could not be made: that is the real reason
+	}
 	if err != nil {
+		err = errors.New(writeHint(err))
 		m.mu.Lock()
 		m.failed++
 		m.lastErr = p + ": " + err.Error()
@@ -1001,4 +1017,16 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	io.CopyBuffer(w, rd, make([]byte, 256<<10))
+}
+
+// writeHint explains a write failure in words, with the usual fix for a NAS package.
+func writeHint(err error) string {
+	msg := err.Error()
+	if strings.Contains(strings.ToLower(msg), "permission denied") {
+		if strings.Contains(msg, "/volume") {
+			return msg + ". On Synology, Action Tunnel runs as the DSM user \"ActionTunnel\": in Control Panel › Shared Folder, edit this shared folder › Permissions › System internal user, and give ActionTunnel Read/Write."
+		}
+		return msg + ". The Action Tunnel service has no write permission in that folder."
+	}
+	return msg
 }

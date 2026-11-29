@@ -33,6 +33,9 @@
 | 28 | Remote screen agent as SYSTEM (0.7.0) reaches elevated programs and the sign-in screen. Ctrl+Alt+Del needs Windows' *SoftwareSASGeneration* policy | Policy left as it is; Keys › Ctrl+Alt+Del works only where an administrator allowed it |
 | 29 | Website backup: respect robots.txt? | Not checked: it saves sites the person chooses, at a modest pace (4 at a time). Pages built by scripts after loading are saved as delivered |
 | 30 | Video previews in Files need ffmpeg on the device that holds the video | Not bundled; pictures work everywhere |
-| 31 | Mumble voice: also in the Android app (native Opus)? | Web and Windows app only for now (WebCodecs); the Android app has Chat and Website backup |
+| 31 | Mumble voice: also in the Android app (native Opus)? | 0.7.2: through More › Voice (the full interface inside the app, with the microphone). A native screen is still open |
 | 32 | Synology: the DSM window is now a DSM application (main.js). Keep the old iframe "legacy" entry as a fallback? | Replaced; the full web interface is one click away in the window's title bar |
 
+| 33 | Voice server on the Cluster Master (0.7.2): port 64738 also from outside the home? | Home network and VPN only (Windows firewall rule limited to them; no router forwarding). The apps reach it through their own device |
+| 34 | Sign-in links (0.7.2) for another account cannot carry that account's key | Such a session works on the device that made the link; other devices need that person's password once. Links for your own account work everywhere |
+| 35 | OctoPrint plugins in the addon | Evaluated, not built: see REPORT-0.7.2.md |

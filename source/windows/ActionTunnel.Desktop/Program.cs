@@ -799,7 +799,29 @@ namespace ActionTunnel.Desktop
                 if (!await InitWebAsync()) { Close(); return; }
                 web.CoreWebView2.DocumentTitleChanged += (s, a) => Text = web.CoreWebView2.DocumentTitle;
                 web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
+                hover.Tick += (s, a) => SendHover();
+                hover.Start();
             };
+        }
+
+        // 0.7.2: whether the pointer is over the window, from its bounds. The page's own
+        // mouseenter/mouseleave fire as the pointer passes over see-through pixels (they are
+        // click-through), which made a transparent window blink between solid and clear.
+        readonly System.Windows.Forms.Timer hover = new System.Windows.Forms.Timer { Interval = 120 };
+        int lastHover = -1;
+        void SendHover()
+        {
+            if (web?.CoreWebView2 == null) return;
+            int on = Bounds.Contains(Cursor.Position) && WindowState != FormWindowState.Minimized ? 1 : 0;
+            if (on == lastHover) return;
+            lastHover = on;
+            try { web.CoreWebView2.PostWebMessageAsString("win:hover:" + on); } catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            hover.Stop();
+            base.OnFormClosing(e);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

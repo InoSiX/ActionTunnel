@@ -138,6 +138,7 @@ fun canRemote(n: JSONObject?) = n != null && !isNas(n) && ("remote" in n.a("caps
 fun hasPower(n: JSONObject?) = n != null && "power" in n.a("caps").strs()
 
 fun fanName(node: String, orig: String) = AppState.prefs.o("fanNames").o(node).s(orig).ifEmpty { orig }
+fun tempName(node: String, orig: String) = AppState.prefs.o("tempNames").o(node).s(orig).ifEmpty { orig }
 
 // ---------- Home: tiles the user chooses ----------
 
@@ -583,7 +584,8 @@ fun MonitorScreen() {
         }
         val temps = Metrics.sensors(x, "temp").filter { it.d("value") in 1.0..149.0 && !AppState.hidden("temp.$node.${it.s("hw")}.${it.s("name")}") }
         val fans = Metrics.sensors(x, "fan").filter { !AppState.hidden("fan.$node.${it.s("name")}") }
-        val needsDriver = AppState.nodeObj()?.s("os") == "windows" && !x.b("sensorDriver")
+        // 0.7.2: only a PC without PawnIO needs it; a restarting sensor helper keeps its last readings
+        val needsDriver = AppState.nodeObj()?.s("os") == "windows" && (if (x.has("pawnio")) x.s("pawnio") == "missing" else !x.b("sensorDriver")) && x.a("sensors").length() == 0
         if (needsDriver && (sec("temps") || sec("fans"))) item {
             Card(padding = 12) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -597,7 +599,7 @@ fun MonitorScreen() {
                     Fold("temps", "Temperatures", temps.maxOf { it.d("value") }.let { "max " + temp(it) }) {
                         temps.groupBy { tempGroup(it) }.toSortedMap(compareBy { listOf("CPU", "GPU", "Disks", "Motherboard", "Other").indexOf(it) }).forEach { (g, l) ->
                             Fold("temps.$g", g, temp(l.maxOf { it.d("value") }), sub = true) {
-                                l.forEach { s -> KV(s.s("name").ifEmpty { s.s("hw") }, temp(s.d("value")), tempColor(s.d("value"))) }
+                                l.forEach { s -> KV(tempName(node, s.s("name")).ifEmpty { s.s("hw") }, temp(s.d("value")), tempColor(s.d("value"))) }
                             }
                         }
                     }
@@ -683,6 +685,7 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
     temps.forEach { val k = "temp.$node.${it.s("hw")}.${it.s("name")}"; if (k !in hidden) hidden[k] = AppState.hidden(k) }
     fans.forEach { val k = "fan.$node.${it.s("name")}"; if (k !in hidden) hidden[k] = AppState.hidden(k) }
     val names = remember { mutableStateMapOf<String, String>().apply { fans.forEach { put(it.s("name"), fanName(node, it.s("name"))) } } }
+    val tnames = remember { mutableStateMapOf<String, String>().apply { temps.forEach { put(it.s("name"), tempName(node, it.s("name"))) } } }
     var refresh by remember { mutableStateOf(Store.long("refresh", 2).toString()) }
     var ut by remember { mutableStateOf(unit("units_temp", "C")) }
     var un by remember { mutableStateOf(unit("units", "bits")) }
@@ -691,7 +694,16 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
             item { SmallTitle("Sections") }
             MON_SECTIONS.forEach { (k, l) -> item { CheckRow(l, hidden["mon.$k"] != true) { hidden["mon.$k"] = hidden["mon.$k"] != true } } }
             if (temps.isNotEmpty()) item { SmallTitle("Temperatures · ${AppState.nodeName(node)}") }
-            temps.forEach { s -> val k = "temp.$node.${s.s("hw")}.${s.s("name")}"; item { CheckRow("${tempGroup(s)} · ${s.s("name")}", hidden[k] != true) { hidden[k] = hidden[k] != true } } }
+            temps.forEach { s ->
+                val k = "temp.$node.${s.s("hw")}.${s.s("name")}"
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(hidden[k] != true, { hidden[k] = !it })
+                        OutlinedTextField(tnames[s.s("name")] ?: "", { tnames[s.s("name")] = it }, Modifier.weight(1f), singleLine = true, textStyle = MaterialTheme.typography.bodyMedium,
+                            label = { Text(tempGroup(s), fontSize = 11.sp) }, placeholder = { Text(s.s("name"), fontSize = 13.sp) })
+                    }
+                }
+            }
             if (fans.isNotEmpty()) item { SmallTitle("Fans · ${AppState.nodeName(node)}") }
             fans.forEach { f ->
                 val k = "fan.$node.${f.s("name")}"
@@ -716,8 +728,12 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
             val mine = fn.optJSONObject(node) ?: JSONObject()
             names.forEach { (orig, nm) -> if (nm.isBlank() || nm == orig) mine.remove(orig) else mine.put(orig, nm.trim()) }
             fn.put(node, mine)
+            val tn = AppState.prefs.optJSONObject("tempNames") ?: JSONObject()
+            val tmine = tn.optJSONObject(node) ?: JSONObject()
+            tnames.forEach { (orig, nm) -> if (nm.isBlank() || nm == orig) tmine.remove(orig) else tmine.put(orig, nm.trim()) }
+            tn.put(node, tmine)
             Store.putLong("refresh", refresh.toLongOrNull()?.coerceIn(1, 600) ?: 2)
-            AppState.prefs = JSONObject(AppState.prefs.put("hidden", h).put("fanNames", fn).put("units_temp", ut).put("units", un).toString()); AppState.savePrefs(); onDismiss()
+            AppState.prefs = JSONObject(AppState.prefs.put("hidden", h).put("fanNames", fn).put("tempNames", tn).put("units_temp", ut).put("units", un).toString()); AppState.savePrefs(); onDismiss()
         }) { Text("Save") }
     }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
 }

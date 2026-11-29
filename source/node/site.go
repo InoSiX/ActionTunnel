@@ -234,7 +234,8 @@ type SiteSettings struct {
 	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
 	VPNOff       bool                `json:"vpnOff,omitempty"`
-	Deploy       []DeployLink        `json:"deploy,omitempty"` // extra packages for Deployment > Deploy On
+	MumbleOff    bool                `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
+	Deploy       []DeployLink        `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`
 	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", duckdns, url

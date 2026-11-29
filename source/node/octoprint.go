@@ -39,6 +39,10 @@ type octo struct {
 	// the connection to use for "Connect printer" (0.7.0): OctoPrint does not always find the
 	// serial port again after an update, so it can be fixed here
 	port, baud, profile string
+	iconMu              sync.Mutex
+	iconB               []byte
+	iconCT              string
+	iconAt              time.Time
 	psuAt               time.Time
 	psu                 *bool // PSU Control plugin: nil when it is not installed
 }
@@ -321,6 +325,27 @@ func (o *octo) View() (*ConnView, error) {
 	for _, p := range conn2.Options.Profiles {
 		profiles = append(profiles, map[string]string{"id": fmt.Sprint(p["id"]), "name": fmt.Sprint(p["name"])})
 	}
+	// 0.7.2: say what is actually going on, from OctoPrint's connection state and the power
+	// switch, instead of "not connected (or busy)" for every case
+	if prErr != nil {
+		ls := strings.ToLower(state)
+		switch {
+		case psu != nil && !*psu:
+			prErr = errors.New("The printer is switched off. Turn its power on, then press Connect printer.")
+		case strings.Contains(ls, "error"):
+			prErr = fmt.Errorf("OctoPrint lost the printer (%s). Check the USB cable, then press Connect printer.", state)
+		case ls == "offline" || ls == "closed" || ls == "unknown":
+			if psu != nil && *psu {
+				prErr = errors.New("The printer has power, but OctoPrint is not connected to it. Press Connect printer (a printer just switched on needs a few seconds first).")
+			} else {
+				prErr = errors.New("OctoPrint is not connected to the printer. Press Connect printer.")
+			}
+		case strings.Contains(ls, "connecting") || strings.Contains(ls, "detecting"):
+			prErr = errors.New("OctoPrint is connecting to the printer…")
+		case strings.Contains(ls, "printing") || strings.Contains(ls, "paus") || strings.Contains(ls, "busy"):
+			prErr = nil // busy with a job: the readings come back with the next poll
+		}
+	}
 	if psu != nil {
 		tiles = append(tiles, map[string]any{"label": "Printer power", "value": map[bool]string{true: "On", false: "Off"}[*psu]})
 	}
@@ -601,4 +626,33 @@ func (o *octo) Stream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// icon: the OctoPrint server's own icon, for the addon's tab and shortcut (0.7.2). It comes
+// from the person's own OctoPrint, so it always matches what they run.
+func (o *octo) icon() ([]byte, string, error) {
+	o.iconMu.Lock()
+	defer o.iconMu.Unlock()
+	if o.iconB != nil || time.Since(o.iconAt) < 10*time.Minute {
+		if o.iconB == nil {
+			return nil, "", errors.New("no icon")
+		}
+		return o.iconB, o.iconCT, nil
+	}
+	o.iconAt = time.Now()
+	for _, p := range []string{"/static/img/tentacle-32x32.png", "/static/img/tentacle-20x20@2x.png", "/static/img/apple-touch-icon.png", "/static/img/tentacle-20x20.png", "/favicon.ico"} {
+		r, _ := http.NewRequest("GET", o.base+p, nil)
+		resp, err := o.cl.Do(r)
+		if err != nil {
+			return nil, "", err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+		resp.Body.Close()
+		ct := resp.Header.Get("Content-Type")
+		if resp.StatusCode == 200 && len(b) > 0 && strings.HasPrefix(ct, "image/") {
+			o.iconB, o.iconCT = b, ct
+			return b, ct, nil
+		}
+	}
+	return nil, "", errors.New("no icon")
 }

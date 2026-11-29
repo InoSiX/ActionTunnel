@@ -377,7 +377,14 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if s != nil && r.Method != http.MethodGet && r.Header.Get("X-AT") != "1" {
 			return nil, 403, "missing request header"
 		}
-		if s != nil && !privateIP(ip) && !a.settings().WebInternet {
+		// a paired phone's own session (its full interface inside the app, 0.7.2) works from
+		// anywhere, as it does for the app's own calls; a browser session needs the setting
+		if s != nil && s.Kind == "app" {
+			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
+				delete(a.sessions, s.Token)
+				return nil, 401, "this device has been removed from the cluster"
+			}
+		} else if s != nil && !privateIP(ip) && !a.settings().WebInternet {
 			return nil, 403, "the web interface is not enabled for internet access"
 		}
 	}
@@ -1577,7 +1584,14 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		return
 	}
 	a.markReach(target, true)
-	w.Header().Set("X-AT-Responder", target)
+	// 0.7.2: only a call addressed to a device (X-AT-Node / ?node=) answers in that device's name.
+	// A call routed by its location (Files: /api/fs/*) keeps this device as the responder, which
+	// is what the page asked; stamping the target here made the page refuse every remote folder.
+	if r.Header.Get("X-AT-Node") != "" || r.URL.Query().Get("node") != "" {
+		w.Header().Set("X-AT-Responder", target)
+	} else {
+		w.Header().Set("X-AT-Responder", a.node.NodeID)
+	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "Last-Modified", "Cache-Control"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
@@ -1628,7 +1642,7 @@ func peerTransport(id, fp, next string, tc *tls.Config) *http.Transport {
 			delete(peerTransports.m, k)
 		}
 	}
-	t := &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	t := &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: peerDial(id), // direct, else through the Cluster Master (0.7.2)
 		IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, TLSHandshakeTimeout: 10 * time.Second}
 	peerTransports.m[key] = t
 	return t

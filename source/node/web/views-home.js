@@ -93,7 +93,7 @@ ACT.tileInfo=async(a,b)=>{const n=nodeById(a),m=S.metrics[a],k=b.dataset.k,h=S.h
  if(/^cpu/.test(k))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist&&m.cpuHist.length?m.cpuHist:h.map(x=>x.cpu),100,"chart")}<p class="small muted">${esc(m.cpuName||"")} · ${m.threads||""} threads</p><div class="cores">${(m.cores||[]).map(c=>`<div class="bar" title="${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
  else if(/^mem/.test(k))body=`<div class="big">${bytes(m.memUsed)} <span class="muted small">of ${bytes(m.memTotal)}</span></div>${sparkSVG(h.map(x=>x.mem),100,"chart")}`;
  else if(/^temp/.test(k)){const g={};sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).forEach(s=>{(g[tempGroup(s)]=g[tempGroup(s)]||[]).push(s)});
-  body=sparkSVG(h.map(x=>x.temp),100,"chart")+Object.entries(g).map(([gn,l])=>`<h4 class="lbl">${gn}</h4><dl class="kv">${l.map(s=>`<dt>${esc(s.name)}</dt><dd class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</dd>`).join("")}</dl>`).join("")}
+  body=sparkSVG(h.map(x=>x.temp),100,"chart")+Object.entries(g).map(([gn,l])=>`<h4 class="lbl">${gn}</h4><dl class="kv">${l.map(s=>`<dt>${esc(tempName(a,s.name))}</dt><dd class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</dd>`).join("")}</dl>`).join("")}
  else if(k==="fan")body=`<dl class="kv">${sensorsOf(m,"fan").map(s=>`<dt>${esc(fanName(a,s.name))}</dt><dd>${Math.round(s.value)} rpm</dd>`).join("")}</dl>`;
  else if(k==="disk")body=(m.disks||[]).map(d=>`<div class="li"><span>${esc(d.name)} ${esc(d.label||"")}</span><span class="small">${bytes(d.total-d.free)} of ${bytes(d.total)}</span></div><div class="bar"><i style="width:${d.total?100*(d.total-d.free)/d.total:0}%"></i></div>`).join("");
  else if(/^net/.test(k))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>${sparkSVG(h.map(x=>x.net),0,"chart")}<dl class="kv">${(m.adapters||[]).filter(x=>x.up).map(x=>`<dt>${esc(x.name)}</dt><dd>↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}</dd>`).join("")}</dl>`;
@@ -102,6 +102,7 @@ ACT.tileInfo=async(a,b)=>{const n=nodeById(a),m=S.metrics[a],k=b.dataset.k,h=S.h
   extra:can("metrics.view",a)?`<button class="btn" type="button" data-act="popOut" data-arg="monitor/${esc(a)}" title="This device's Monitor in a window of its own: move it, resize it, give it its own theme">${svg("popout",16)}Pop out</button>`:""})};
 function tempGroup(s){const t=(s.hw+" "+s.name).toLowerCase();return /gpu|nvidia|radeon|geforce/.test(t)?"GPU":/nvme|ssd|hdd|disk|drive|sata|wdc|samsung|crucial|seagate|toshiba/.test(t)?"Disks":/cpu|core|package|tctl|tdie|k10temp|coretemp|ryzen|intel|soc/.test(t)?"CPU":/board|chipset|pch|vrm|system|motherboard|acpi|nct|it8/.test(t)?"Motherboard":"Other"}
 function fanName(node,orig){return ((S.prefs.fanNames||{})[node]||{})[orig]||orig}
+function tempName(node,orig){return ((S.prefs.tempNames||{})[node]||{})[orig]||orig}
 
 // The cards below the devices are cached and refreshed once a minute, so the 5-second
 // redraw of the device cards never blanks them (they used to blink).

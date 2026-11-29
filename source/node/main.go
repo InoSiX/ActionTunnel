@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.1"
+	version       = "0.7.2"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -197,6 +197,9 @@ type App struct {
 	conns  map[string]*connRuntime
 	// chat (0.7.0): the IRC hub, on the Cluster Master
 	chatOnce sync.Once
+	// the voice server on the Cluster Master (0.7.2)
+	mumbleMu sync.Mutex
+	mumbleS  *mumbleServer
 	chatH    *chatHub
 	indexes  map[string]*FolderIndex
 	push     *PushHub
@@ -407,6 +410,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		syncNow: make(chan struct{}, 1), online: map[string]time.Time{}, unreach: map[string]time.Time{}, netKick: make(chan bool, 1), addrs: map[string]string{}, beacons: map[string]beacon{},
 		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, indexes: map[string]*FolderIndex{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
 	theApp = a
+	hopApp.Store(a)
+	go hopJanitor()
 	app = a
 	v, err := openVault(dataDir)
 	if err != nil {
@@ -473,6 +478,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.alertLoop()
 	go a.connectorLoop()
 	go a.ircLoop()
+	go a.mumbleLoop()
 	go a.indexLoop()
 	go a.netLoop()
 	go a.holderWatch()
@@ -561,6 +567,7 @@ func (a *App) routes() http.Handler {
 	})
 	// open
 	m.HandleFunc("GET /api/status", a.hStatus)
+	m.HandleFunc("GET /api/peer/hop", a.hPeerHop)
 	m.HandleFunc("POST /api/setup", a.hSetup)
 	m.HandleFunc("GET /api/setup/sites", a.hSetupSites)
 	m.HandleFunc("POST /api/setup/join", a.hSetupJoin)
@@ -570,6 +577,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/join", a.hJoin)
 	m.HandleFunc("POST /api/login", a.hLogin)
 	m.HandleFunc("POST /api/login/device", a.hLoginDevice)
+	m.HandleFunc("POST /api/login/invite", a.hLoginInvite)
 	m.HandleFunc("POST /api/logout", a.hLogout)
 	m.HandleFunc("POST /api/account/request", a.hAccountRequest)
 	m.HandleFunc("POST /api/pair", a.hPair)
@@ -614,6 +622,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
 	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
+	m.HandleFunc("GET /api/mumble/info", site("", a.hMumbleInfo))
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
@@ -753,6 +762,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/connector/action", node("connectors.control", a.hConnectorAction))
 	m.HandleFunc("GET /api/connector/detail", node("connectors.view", a.hConnectorDetail))
 	m.HandleFunc("GET /api/connector/stream", node("connectors.view", a.hConnectorStream))
+	m.HandleFunc("GET /api/connector/icon", node("connectors.view", a.hConnectorIcon))
 	m.HandleFunc("GET /api/update/check", node("", a.hUpdateCheck)) // version info only; installing needs devices.config
 	m.HandleFunc("POST /api/update/apply", node("devices.config", a.hUpdateApply))
 	m.HandleFunc("GET /api/update/download", node("", a.hUpdateDownload))

@@ -149,7 +149,9 @@ func (m *Metrics) sample() {
 	var sens []Sensor
 	if runtime.GOOS == "windows" {
 		m.mu.Lock()
-		if time.Since(m.helperT) < 20*time.Second {
+		// 0.7.2: the last readings stay for two minutes while the helper restarts, instead of
+		// the page saying "needs PawnIO" every time the helper was slow or restarted
+		if time.Since(m.helperT) < 2*time.Minute {
 			sens = m.helperS
 		}
 		m.mu.Unlock()
@@ -318,7 +320,9 @@ func (m *Metrics) sensorHelper() {
 		return
 	}
 	p := filepath.Join(m.a.exeDir, "ActionTunnel.Sensors.exe")
+	quick := 0
 	for {
+		started := time.Now()
 		if _, err := os.Stat(p); err != nil {
 			time.Sleep(60 * time.Second)
 			continue
@@ -356,8 +360,17 @@ func (m *Metrics) sensorHelper() {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		logf("sensor helper stopped; restarting in 30 s")
-		time.Sleep(30 * time.Second)
+		// quick restarts first, then slower (0.7.2: 30 s each time left Monitor without readings)
+		quick++
+		wait := 5 * time.Second
+		if quick > 3 {
+			wait = 30 * time.Second
+		}
+		if time.Since(started) > 10*time.Minute {
+			quick, wait = 0, 3*time.Second
+		}
+		logf("sensor helper stopped; restarting in %v", wait)
+		time.Sleep(wait)
 	}
 }
 
@@ -434,12 +447,17 @@ func (m *Metrics) snapshot() map[string]any {
 	a.mu.Lock()
 	name, id, kind := a.node.Name, a.node.NodeID, a.node.Kind
 	a.mu.Unlock()
+	pawn, stale := pawnIOState(), false
+	if runtime.GOOS == "windows" {
+		stale = time.Since(m.helperT) > 20*time.Second // m.mu is held
+	}
 	return map[string]any{
 		"node": id, "name": name, "kind": kind, "host": host, "os": osName(), "arch": runtime.GOARCH, "threads": runtime.NumCPU(),
 		"cpuName": cpuName(), "uptime": uptimeSec(), "cpu": m.cpu, "cores": m.cores, "cpuHist": append([]float64{}, m.cpuHist...),
 		"memTotal": total, "memUsed": used, "mem": memExtra(), "rx": m.rx, "tx": m.tx, "adapters": m.adapters, "disks": m.disks,
 		"physDisks": m.phys, "sensors": m.sensors, "sys": m.sys, "nets": localNets(), "wake": wk, "wakeWhy": wy,
-		"sensorDriver": runtime.GOOS != "windows" || len(m.sensors) > 0, "caps": caps(kind), "time": time.Now().Unix(),
+		"sensorDriver": runtime.GOOS != "windows" || len(m.sensors) > 0 || pawn == "ok", "pawnio": pawn, "sensorStale": stale,
+		"caps": caps(kind), "time": time.Now().Unix(),
 	}
 }
 

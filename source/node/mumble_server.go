@@ -1,0 +1,626 @@
+package main
+
+// ---------- The cluster's own Mumble server (0.7.2) ----------
+//
+// The Cluster Master hosts a small Mumble server on TCP port 64738 (TLS with the device's own
+// certificate), always on while it holds the role, the same way it hosts the IRC chat. The
+// apps join it with nothing to set up: the device the app is connected to signs a short-lived
+// ticket with the cluster key, so nobody types a server address or password. Ordinary Mumble
+// programs connect too, with the Action Tunnel account as the password ("name:password", or
+// "name:password:123456" with two-factor sign-in).
+//
+// What it does: channels (Root plus any made by people, removed when empty), voice relayed
+// to everyone in the same channel (Opus, in the TCP connection: Mumble's "UDP tunnel", which
+// every client falls back to without UDP), text messages, mute and deafen, and moving between
+// channels. It reports itself as version 1.4, so clients use the long-standing voice format.
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const mumblePort = 64738
+
+var celtAlpha = func() uint64 { v := int64(-2147483637); return uint64(v) }()
+
+const (
+	mCryptSetup      = 15
+	mPermissionQuery = 20
+	mServerConfig    = 24
+)
+
+// what everyone may do: traverse, enter, speak, whisper, text, make temporary channels
+const mumblePerms = 0x2 | 0x4 | 0x8 | 0x100 | 0x200 | 0x400
+
+type mumbleChan struct {
+	id, parent uint32
+	name       string
+	temp       bool
+}
+
+type mumbleSess struct {
+	id         uint32
+	name, user string
+	ch         uint32
+	selfMute   bool
+	selfDeaf   bool
+	c          net.Conn
+	out        chan []byte
+	once       sync.Once
+	closed     chan struct{}
+}
+
+type mumbleServer struct {
+	a     *App
+	mu    sync.Mutex
+	next  uint32
+	nextC uint32
+	sess  map[uint32]*mumbleSess
+	chans map[uint32]*mumbleChan
+}
+
+func newMumbleServer(a *App) *mumbleServer {
+	return &mumbleServer{a: a, next: 1, nextC: 1, sess: map[uint32]*mumbleSess{},
+		chans: map[uint32]*mumbleChan{0: {id: 0, name: "Action Tunnel"}}}
+}
+
+func mframe(t uint16, payload []byte) []byte {
+	h := make([]byte, 6, 6+len(payload))
+	binary.BigEndian.PutUint16(h, t)
+	binary.BigEndian.PutUint32(h[2:], uint32(len(payload)))
+	return append(h, payload...)
+}
+
+// queue: never blocks the server; a session that cannot keep up is dropped
+func (s *mumbleSess) queue(t uint16, p []byte) {
+	select {
+	case <-s.closed:
+	case s.out <- mframe(t, p):
+	default:
+		s.close()
+	}
+}
+
+func (s *mumbleSess) close() {
+	s.once.Do(func() { close(s.closed); s.c.Close() })
+}
+
+func (s *mumbleSess) writer() {
+	for {
+		select {
+		case <-s.closed:
+			return
+		case b := <-s.out:
+			s.c.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			if _, err := s.c.Write(b); err != nil {
+				s.close()
+				return
+			}
+		}
+	}
+}
+
+func (ms *mumbleServer) userState(s *mumbleSess) []byte {
+	return pbuf{}.uint(1, uint64(s.id)).str(3, s.name).uint(5, uint64(s.ch)).boolean(9, s.selfMute).boolean(10, s.selfDeaf)
+}
+
+func (ms *mumbleServer) chanState(c *mumbleChan) []byte {
+	b := pbuf{}.uint(1, uint64(c.id))
+	if c.id != 0 {
+		b = b.uint(2, uint64(c.parent))
+	}
+	b = b.str(3, c.name)
+	if c.temp {
+		b = b.boolean(8, true)
+	}
+	return b
+}
+
+func (ms *mumbleServer) broadcastLocked(t uint16, p []byte, skip uint32) {
+	for id, s := range ms.sess {
+		if id != skip {
+			s.queue(t, p)
+		}
+	}
+}
+
+// mumbleTicket: what a cluster device sends as the password for one of its signed-in people.
+func mumbleTicket(key []byte, user, dev string) string {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "mumble|%s|%s|%s", user, dev, ts)
+	return "at1:" + user + ":" + dev + ":" + ts + ":" + hex.EncodeToString(m.Sum(nil))
+}
+
+// authenticate checks a ticket from a cluster device, or an account password.
+func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display string, err error) {
+	a := ms.a
+	if strings.HasPrefix(pass, "at1:") {
+		p := strings.Split(pass, ":")
+		if len(p) != 5 {
+			return "", "", errors.New("bad ticket")
+		}
+		ts, _ := strconv.ParseInt(p[3], 10, 64)
+		if d := time.Since(time.Unix(ts, 0)); d > 5*time.Minute || d < -5*time.Minute {
+			return "", "", errors.New("the ticket expired: check the clocks of your devices")
+		}
+		a.mu.Lock()
+		key := a.node.SiteKey
+		u := a.userRec(strings.ToLower(p[1]))
+		a.mu.Unlock()
+		m := hmac.New(sha256.New, key)
+		fmt.Fprintf(m, "mumble|%s|%s|%s", p[1], p[2], p[3])
+		want := hex.EncodeToString(m.Sum(nil))
+		if !hmac.Equal([]byte(want), []byte(p[4])) || u == nil || u.Status != "active" {
+			return "", "", errors.New("not signed in")
+		}
+		disp := strings.TrimSpace(name)
+		if disp == "" {
+			disp = u.Name + "@" + p[2]
+		}
+		return u.Name, disp, nil
+	}
+	ircFails.Lock()
+	recent := 0
+	for _, t := range ircFails.m[ip] {
+		if time.Since(t) < 5*time.Minute {
+			recent++
+		}
+	}
+	ircFails.Unlock()
+	// the account is the user name ("six" or "six@laptop") with the password "password[:code]";
+	// or the password holds both, "six:password[:code]", as for the IRC chat
+	acct, _, _ := strings.Cut(name, "@")
+	pw, code, _ := strings.Cut(pass, ":")
+	a.mu.Lock()
+	known := a.userRec(strings.ToLower(acct)) != nil
+	a.mu.Unlock()
+	if x, rest, ok := strings.Cut(pass, ":"); ok && (!known || a.userRecName(x)) {
+		acct = x
+		pw, code, _ = strings.Cut(rest, ":")
+	}
+	a.mu.Lock()
+	u := a.userRec(strings.ToLower(acct))
+	a.mu.Unlock()
+	if recent >= 5 || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
+		ircFails.Lock()
+		ircFails.m[ip] = append(ircFails.m[ip], time.Now())
+		ircFails.Unlock()
+		time.Sleep(time.Second)
+		return "", "", errors.New("wrong password. Use your Action Tunnel account: name:password (name:password:code with two-factor sign-in)")
+	}
+	disp := strings.TrimSpace(name)
+	if disp == "" || strings.EqualFold(disp, acct) {
+		disp = u.Name + "@mumble"
+	}
+	return u.Name, disp, nil
+}
+
+func (ms *mumbleServer) serve(c net.Conn) {
+	defer c.Close()
+	ip, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	read := func() (uint16, []byte, error) {
+		h := make([]byte, 6)
+		c.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if _, err := io.ReadFull(c, h); err != nil {
+			return 0, nil, err
+		}
+		n := binary.BigEndian.Uint32(h[2:])
+		if n > 1<<20 {
+			return 0, nil, errors.New("too large")
+		}
+		b := make([]byte, n)
+		_, err := io.ReadFull(c, b)
+		return binary.BigEndian.Uint16(h), b, err
+	}
+	// the client's Version, then Authenticate
+	var name, pass string
+	for name == "" && pass == "" {
+		t, b, err := read()
+		if err != nil {
+			return
+		}
+		if t == mAuthenticate {
+			for _, f := range pbRead(b) {
+				switch f.n {
+				case 1:
+					name = string(f.b)
+				case 2:
+					pass = string(f.b)
+				}
+			}
+			if name == "" && pass == "" {
+				name = "?"
+			}
+		}
+	}
+	c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	c.Write(mframe(mVersion, pbuf{}.uint(1, 1<<16|4<<8).str(2, "Action Tunnel "+version).str(3, "Action Tunnel").str(4, version)))
+	user, disp, err := ms.authenticate(name, pass, ip)
+	if err != nil {
+		c.Write(mframe(mReject, pbuf{}.uint(1, 4).str(2, err.Error()))) // 4: wrong password
+		return
+	}
+	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), closed: make(chan struct{})}
+	ms.mu.Lock()
+	// the same name again (an app reconnecting): the old connection gives way
+	for _, o := range ms.sess {
+		if strings.EqualFold(o.name, disp) {
+			o.close()
+		}
+	}
+	s.id = ms.next
+	ms.next++
+	ms.sess[s.id] = s
+	go s.writer()
+	// alpha -2147483637 (CELT 0.7, unused), beta 0, prefer alpha, Opus
+	s.queue(mCodecVersion, pbuf{}.uint(1, celtAlpha).uint(2, 0).boolean(3, true).boolean(4, true))
+	ids := []uint32{}
+	for id := range ms.chans {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		s.queue(mChannelState, ms.chanState(ms.chans[id]))
+	}
+	for _, o := range ms.sess {
+		if o != s {
+			s.queue(mUserState, ms.userState(o))
+		}
+	}
+	ms.broadcastLocked(mUserState, ms.userState(s), 0)
+	s.queue(mServerSync, pbuf{}.uint(1, uint64(s.id)).uint(2, 558000).str(3, "Welcome to the Action Tunnel voice chat, hosted by "+ms.a.node.Name+".").uint(4, mumblePerms))
+	s.queue(mServerConfig, pbuf{}.uint(1, 558000).boolean(3, true).uint(4, 5000).uint(6, 100))
+	ms.mu.Unlock()
+	logf("mumble: %s joined from %s", disp, ip)
+	defer func() {
+		s.close()
+		ms.mu.Lock()
+		if ms.sess[s.id] == s {
+			delete(ms.sess, s.id)
+			ms.broadcastLocked(mUserRemove, pbuf{}.uint(1, uint64(s.id)), 0)
+			ms.dropEmptyLocked()
+		}
+		ms.mu.Unlock()
+	}()
+	for {
+		t, b, err := read()
+		if err != nil {
+			return
+		}
+		switch t {
+		case mPing:
+			ts := uint64(0)
+			for _, f := range pbRead(b) {
+				if f.n == 1 {
+					ts = f.v
+				}
+			}
+			s.queue(mPing, pbuf{}.uint(1, ts))
+		case mUDPTunnel:
+			ms.voice(s, b)
+		case mUserState:
+			ms.userChange(s, b)
+		case mTextMessage:
+			ms.text(s, b)
+		case mChannelState:
+			ms.makeChannel(s, b)
+		case mPermissionQuery:
+			ch := uint64(0)
+			for _, f := range pbRead(b) {
+				if f.n == 1 {
+					ch = f.v
+				}
+			}
+			s.queue(mPermissionQuery, pbuf{}.uint(1, ch).uint(2, mumblePerms))
+		}
+	}
+}
+
+// voice: [type/target][sequence][payload] in, [type/target][session][sequence][payload] out
+func (ms *mumbleServer) voice(s *mumbleSess, b []byte) {
+	if len(b) < 2 {
+		return
+	}
+	kind, target := b[0]>>5, b[0]&0x1F
+	if kind == 1 { // a ping inside the tunnel: echoed
+		s.queue(mUDPTunnel, b)
+		return
+	}
+	out := mvarintPut([]byte{kind << 5}, uint64(s.id))
+	out = append(out, b[1:]...)
+	if target == 31 { // the server loopback, for testing one's microphone
+		s.queue(mUDPTunnel, out)
+		return
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if s.selfMute {
+		return
+	}
+	for id, o := range ms.sess {
+		if id != s.id && o.ch == s.ch && !o.selfDeaf {
+			o.queue(mUDPTunnel, out)
+		}
+	}
+}
+
+func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	target := s.id
+	for _, f := range pbRead(b) {
+		if f.n == 1 {
+			target = uint32(f.v)
+		}
+	}
+	if target != s.id {
+		s.queue(mPermDenied, pbuf{}.str(2, "You can only change yourself.").uint(6, 1))
+		return
+	}
+	for _, f := range pbRead(b) {
+		switch f.n {
+		case 5:
+			if _, ok := ms.chans[uint32(f.v)]; ok {
+				s.ch = uint32(f.v)
+			}
+		case 9:
+			s.selfMute = f.v != 0
+			if !s.selfMute {
+				s.selfDeaf = false
+			}
+		case 10:
+			s.selfDeaf = f.v != 0
+			if s.selfDeaf {
+				s.selfMute = true
+			}
+		}
+	}
+	ms.broadcastLocked(mUserState, append(ms.userState(s), pbuf{}.uint(2, uint64(s.id))...), 0)
+	ms.dropEmptyLocked()
+}
+
+func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
+	var to []uint32
+	var chans []uint32
+	msg := ""
+	for _, f := range pbRead(b) {
+		switch f.n {
+		case 2:
+			to = append(to, uint32(f.v))
+		case 3, 4:
+			chans = append(chans, uint32(f.v))
+		case 5:
+			msg = string(f.b)
+		}
+	}
+	if msg == "" || len(msg) > 5000 {
+		return
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	out := pbuf{}.uint(1, uint64(s.id))
+	for _, x := range to {
+		out = out.uint(2, uint64(x))
+	}
+	for _, x := range chans {
+		out = out.uint(3, uint64(x))
+	}
+	out = out.str(5, msg)
+	for id, o := range ms.sess {
+		if id == s.id {
+			continue
+		}
+		hit := false
+		for _, x := range to {
+			hit = hit || x == id
+		}
+		for _, x := range chans {
+			hit = hit || x == o.ch
+		}
+		if hit {
+			o.queue(mTextMessage, out)
+		}
+	}
+}
+
+// makeChannel: a new temporary channel under another one; its maker moves into it
+func (ms *mumbleServer) makeChannel(s *mumbleSess, b []byte) {
+	var parent uint32
+	name, hasID := "", false
+	for _, f := range pbRead(b) {
+		switch f.n {
+		case 1:
+			hasID = true
+		case 2:
+			parent = uint32(f.v)
+		case 3:
+			name = strings.TrimSpace(string(f.b))
+		}
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if hasID || name == "" || len(name) > 64 || ms.chans[parent] == nil || len(ms.chans) > 200 {
+		s.queue(mPermDenied, pbuf{}.str(2, "Only new channels can be made here (a name of up to 64 characters).").uint(6, 1))
+		return
+	}
+	for _, c := range ms.chans {
+		if c.parent == parent && strings.EqualFold(c.name, name) && c.id != 0 {
+			s.ch = c.id
+			ms.broadcastLocked(mUserState, ms.userState(s), 0)
+			return
+		}
+	}
+	c := &mumbleChan{id: ms.nextC, parent: parent, name: name, temp: true}
+	ms.nextC++
+	ms.chans[c.id] = c
+	ms.broadcastLocked(mChannelState, ms.chanState(c), 0)
+	s.ch = c.id
+	ms.broadcastLocked(mUserState, ms.userState(s), 0)
+}
+
+// dropEmptyLocked removes temporary channels nobody is in (and that have no sub-channels).
+func (ms *mumbleServer) dropEmptyLocked() {
+	for {
+		removed := false
+		for id, c := range ms.chans {
+			if !c.temp {
+				continue
+			}
+			used := false
+			for _, s := range ms.sess {
+				used = used || s.ch == id
+			}
+			for _, k := range ms.chans {
+				used = used || k.parent == id && k.id != id
+			}
+			if !used {
+				delete(ms.chans, id)
+				ms.broadcastLocked(mChannelRemove, pbuf{}.uint(1, uint64(id)), 0)
+				removed = true
+			}
+		}
+		if !removed {
+			return
+		}
+	}
+}
+
+func (ms *mumbleServer) count() int {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	return len(ms.sess)
+}
+
+// mumbleLoop runs the server on the Cluster Master only; it starts and stops as the role moves.
+func (a *App) mumbleLoop() {
+	var ln net.Listener
+	// right after start every device briefly sees itself as the only one online: wait until
+	// the others have been heard from, so only the real Cluster Master opens the port
+	time.Sleep(45 * time.Second)
+	for {
+		a.mu.Lock()
+		master := a.relayHolder() == a.node.NodeID && a.inSite() && !a.settings().MumbleOff
+		cert := a.cert
+		a.mu.Unlock()
+		if master && ln == nil {
+			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", mumblePort), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+			if err == nil {
+				ln = l
+				a.mumbleMu.Lock()
+				if a.mumbleS == nil {
+					a.mumbleS = newMumbleServer(a)
+				}
+				srv := a.mumbleS
+				a.mumbleMu.Unlock()
+				logf("mumble: voice server on port %d", mumblePort)
+				go func(l net.Listener) {
+					for {
+						c, err := l.Accept()
+						if err != nil {
+							return
+						}
+						go srv.serve(c)
+					}
+				}(l)
+			} else {
+				logf("mumble: port %d is in use (%v); another Mumble server on this device?", mumblePort, err)
+			}
+		} else if !master && ln != nil {
+			ln.Close()
+			ln = nil
+		}
+		time.Sleep(20 * time.Second)
+	}
+}
+
+// mumbleTarget: where this device reaches the cluster's Mumble server, and a ticket for the person.
+func (a *App) mumbleTarget(c *Ctx, dev string) (addr, ticket, host string, err error) {
+	a.mu.Lock()
+	master := a.relayHolder()
+	key := a.node.SiteKey
+	self := a.node.NodeID
+	n := decode[NodeRec](a.recGet("node", master))
+	off := a.settings().MumbleOff
+	a.mu.Unlock()
+	if off {
+		return "", "", "", errors.New("the cluster's voice server is switched off (Settings › Chat on the Cluster Master)")
+	}
+	if n != nil {
+		host = n.Name
+	}
+	ticket = mumbleTicket(key, c.Name, dev)
+	if master == self {
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), ticket, host, nil
+	}
+	_, pa, perr := a.peerClient(master, 10*time.Second)
+	if perr != nil {
+		return "", "", host, fmt.Errorf("the Cluster Master (%s) is not reachable from here: %v", host, perr)
+	}
+	h, _, _ := net.SplitHostPort(pa)
+	return net.JoinHostPort(h, strconv.Itoa(mumblePort)), ticket, host, nil
+}
+
+// mumblePins: the Cluster Master's certificate fingerprints (current and next), by its name
+func (a *App) mumblePins(name string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if n := decode[NodeRec](a.recGet("node", a.relayHolder())); n != nil {
+		if n.NextFP != "" {
+			return n.CertFP + "," + n.NextFP
+		}
+		return n.CertFP
+	}
+	return ""
+}
+
+// GET /api/mumble/info: the cluster's voice server, for the apps and for Mumble programs.
+func (a *App) hMumbleInfo(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	master := a.relayHolder()
+	off := a.settings().MumbleOff
+	n := decode[NodeRec](a.recGet("node", master))
+	addrs := []string{}
+	if n != nil {
+		for _, x := range n.Nets {
+			addrs = append(addrs, net.JoinHostPort(x.IP, strconv.Itoa(mumblePort)))
+		}
+		if dn := a.ddnsForLocked(n); dn != "" {
+			addrs = append(addrs, net.JoinHostPort(dn, strconv.Itoa(mumblePort)))
+		}
+	}
+	self := master == a.node.NodeID
+	a.mu.Unlock()
+	out := map[string]any{"builtin": !off, "port": mumblePort, "master": master, "addresses": addrs,
+		"howto": "In a Mumble program: the address above, port " + strconv.Itoa(mumblePort) + ", your Action Tunnel account name as the user name and its password (password:123456 with two-factor sign-in)."}
+	if n != nil {
+		out["masterName"] = n.Name
+	}
+	if self {
+		a.mumbleMu.Lock()
+		if a.mumbleS != nil {
+			out["people"] = a.mumbleS.count()
+		}
+		a.mumbleMu.Unlock()
+	}
+	writeJSON(w, 200, out)
+}
+
+func (a *App) userRecName(n string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.userRec(strings.ToLower(n)) != nil
+}

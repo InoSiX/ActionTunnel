@@ -226,7 +226,7 @@ func mumbleDial(addr, user, pass, pin string) (*mumbleConn, error) {
 		h := sha256.Sum256(st.PeerCertificates[0].Raw)
 		fp = hex.EncodeToString(h[:])
 	}
-	if pin != "" && fp != pin {
+	if pin != "" && !strings.Contains(","+pin+",", ","+fp+",") {
 		c.Close()
 		return nil, errors.New("the Mumble server's certificate changed since you last connected. If you expected this, forget the server's certificate and connect again.")
 	}
@@ -540,6 +540,7 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				User     string `json:"user"`
 				Password string `json:"password"`
 				Pin      string `json:"pin"`
+				Device   string `json:"device"`
 				Text     string `json:"text"`
 				Channel  uint32 `json:"channel"`
 				On       bool   `json:"on"`
@@ -556,8 +557,27 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				if user == "" {
 					user = c.Name
 				}
+				server, pass, pin := strings.TrimSpace(in.Server), in.Password, in.Pin
+				builtin := server == "" || server == "cluster"
+				if builtin {
+					// the cluster's own server on the Cluster Master (0.7.2): its address, and a
+					// ticket signed with the cluster key instead of a password
+					nick := a.chatNick(c, in.Device)
+					_, dev, _ := strings.Cut(nick, "@")
+					if strings.TrimSpace(in.User) == "" {
+						user = nick
+					}
+					var host string
+					var err error
+					server, pass, host, err = a.mumbleTarget(c, dev)
+					if err != nil {
+						sendJSON(map[string]any{"t": "error", "text": err.Error()})
+						continue
+					}
+					pin = a.mumblePins(host)
+				}
 				var err error
-				mc, err = mumbleDial(strings.TrimSpace(in.Server), user, in.Password, in.Pin)
+				mc, err = mumbleDial(server, user, pass, pin)
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
 					mc = nil

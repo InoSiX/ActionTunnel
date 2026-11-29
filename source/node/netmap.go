@@ -12,6 +12,8 @@ package main
 // from home, hop by hop.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -286,8 +288,12 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 	// ---- phones: attached to whichever device answered them first
 	vpnByOwner := map[string]VPNPeerRec{}
+	vpnByDev := map[string]VPNPeerRec{}
 	for _, p := range peers {
 		vpnByOwner[strings.ToLower(p.User+"|"+p.Name)] = p
+		if p.Dev != "" {
+			vpnByDev[p.Dev] = p
+		}
 	}
 	usedVPN := map[string]bool{}
 	for _, rr := range a.recList("device") {
@@ -297,7 +303,11 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		m := mapNode{ID: "p:" + rr.ID, Name: d.Name, Kind: "phone", Group: "away"}
 		var vp *VPNPeerRec
-		if p, ok := vpnByOwner[strings.ToLower(d.Owner+"|"+d.Name)]; ok {
+		p, ok := vpnByDev[rr.ID]
+		if !ok {
+			p, ok = vpnByOwner[strings.ToLower(d.Owner+"|"+d.Name)]
+		}
+		if ok {
 			m.VPNIP = p.IP
 			usedVPN[p.Pub] = true
 			vp = &p
@@ -357,7 +367,8 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if merged {
 			continue
 		}
-		m := mapNode{ID: "v:" + p.IP, Name: p.Name, Kind: "vpn", Group: "away", VPNIP: p.IP, Online: vv.Handshakes[p.Pub] > 0 && time.Since(time.Unix(vv.Handshakes[p.Pub], 0)) < 3*time.Minute}
+		sum := sha256.Sum256([]byte(p.Pub))
+		m := mapNode{ID: "v:" + hex.EncodeToString(sum[:8]), Name: p.Name, Kind: "vpn", Group: "away", VPNIP: p.IP, Online: vv.Handshakes[p.Pub] > 0 && time.Since(time.Unix(vv.Handshakes[p.Pub], 0)) < 3*time.Minute}
 		nodes = append(nodes, m)
 		links = append(links, vpnLink(m.ID, holder, p, vv, vok, vpnOff))
 	}

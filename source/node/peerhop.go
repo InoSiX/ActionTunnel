@@ -1,0 +1,215 @@
+package main
+
+// ---------- Through the Cluster Master when a device cannot reach another (0.7.2) ----------
+//
+// Devices talk to each other directly whenever they can. When a device cannot open a
+// connection to another one (a router or firewall between them, another network), it opens
+// one to the Cluster Master instead and asks it to pass the bytes on to that device. The
+// TLS session still runs end to end, pinned to the far device's certificate, so the Cluster
+// Master carries the traffic without being able to read or change it. Every call between
+// devices uses this: commands, Files, transfers and jobs, sync and presence.
+//
+// A device that needed the Cluster Master is tried directly again after two minutes, so the
+// direct path is used again as soon as it works.
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var (
+	hopApp  atomic.Pointer[App]
+	hopNeed sync.Map // node ID -> time.Time the direct path last failed
+	hopUsed sync.Map // node ID -> time.Time of the last connection through the Cluster Master
+)
+
+// peerDial: direct first; through the Cluster Master when the direct connection fails.
+func peerDial(id string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		a := hopApp.Load()
+		if t, ok := hopNeed.Load(id); ok && time.Since(t.(time.Time)) < 2*time.Minute && a != nil {
+			if c, err := a.hopDial(ctx, id); err == nil {
+				return c, nil
+			}
+			hopNeed.Delete(id)
+		}
+		c, err := d.DialContext(ctx, network, addr)
+		if err == nil || a == nil || ctx.Err() != nil {
+			if err == nil {
+				if _, was := hopNeed.LoadAndDelete(id); was {
+					logf("peer: %s answers directly again", a.nodeNameSafe(id))
+				}
+			}
+			return c, err
+		}
+		if hc, herr := a.hopDial(ctx, id); herr == nil {
+			if _, was := hopNeed.Swap(id, time.Now()); !was {
+				logf("peer: %s is not reachable directly (%v); going through the Cluster Master", a.nodeNameSafe(id), err)
+			}
+			return hc, nil
+		}
+		return nil, err
+	}
+}
+
+type hopConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *hopConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+
+// hopDial opens a byte stream to another device through the Cluster Master.
+func (a *App) hopDial(ctx context.Context, target string) (net.Conn, error) {
+	a.mu.Lock()
+	master, self := a.relayHolder(), a.node.NodeID
+	m := decode[NodeRec](a.recGet("node", master))
+	maddr := a.addrs[master]
+	a.mu.Unlock()
+	if m == nil || master == self || master == target {
+		return nil, errors.New("no Cluster Master to pass through")
+	}
+	if maddr == "" {
+		_, ad, err := a.peerClient(master, 10*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		maddr = ad
+	}
+	raw, err := (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", maddr)
+	if err != nil {
+		return nil, err
+	}
+	fp, next := m.CertFP, m.NextFP
+	tc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
+		VerifyPeerCertificate: func(rc [][]byte, _ [][]*x509.Certificate) error {
+			if len(rc) == 0 {
+				return errors.New("no certificate")
+			}
+			h := sha256.Sum256(rc[0])
+			if got := hex.EncodeToString(h[:]); fp != "" && got != fp && (next == "" || got != next) {
+				return errors.New("the Cluster Master's certificate does not match the cluster record")
+			}
+			return nil
+		}})
+	tc.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := tc.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	req, _ := http.NewRequest("GET", "https://"+maddr+"/api/peer/hop?to="+url.QueryEscape(target), nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "at-hop")
+	a.signPeer(req)
+	if err := req.Write(tc); err != nil {
+		tc.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(tc)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		tc.Close()
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		resp.Body.Close()
+		tc.Close()
+		return nil, fmt.Errorf("the Cluster Master could not pass the connection on (%s)", resp.Status)
+	}
+	tc.SetDeadline(time.Time{})
+	hopUsed.Store(target, time.Now())
+	return &hopConn{Conn: tc, r: br}, nil
+}
+
+// GET /api/peer/hop?to=ID on the Cluster Master: passes a device's connection on to another.
+func (a *App) hPeerHop(w http.ResponseWriter, r *http.Request) {
+	from, target := r.Header.Get("X-AT-From"), r.URL.Query().Get("to")
+	a.mu.Lock()
+	ok := a.inSite() && from != "" && a.peerOK(from, r)
+	known := a.recGet("node", target) != nil
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if !ok {
+		fail(w, 401, "node authentication failed")
+		return
+	}
+	if !known || target == from || target == self {
+		fail(w, 400, "no such device to pass on to")
+		return
+	}
+	_, addr, err := a.peerClient(target, 10*time.Second)
+	if err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	up, err := (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).Dial("tcp", addr)
+	if err != nil {
+		a.markReach(target, false)
+		fail(w, 502, "the Cluster Master cannot reach that device either: "+err.Error())
+		return
+	}
+	conn, rw, err := hijack(w)
+	if err != nil {
+		up.Close()
+		fail(w, 500, err.Error())
+		return
+	}
+	pipe(conn, rw, up)
+}
+
+// hopping: devices reached through the Cluster Master in the last two minutes (for diagnostics).
+func hopping() map[string]int64 {
+	out := map[string]int64{}
+	hopUsed.Range(func(k, v any) bool {
+		if t := v.(time.Time); time.Since(t) < 2*time.Minute {
+			out[k.(string)] = t.Unix()
+		}
+		return true
+	})
+	return out
+}
+
+func (a *App) nodeNameSafe(id string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if n := decode[NodeRec](a.recGet("node", id)); n != nil {
+		return n.Name
+	}
+	return id
+}
+
+// hopJanitor: idle connections that go through the Cluster Master are closed every two
+// minutes, so the next call tries the direct path again (a transfer in progress is not cut).
+func hopJanitor() {
+	for {
+		time.Sleep(60 * time.Second)
+		hopNeed.Range(func(k, v any) bool {
+			if time.Since(v.(time.Time)) < 2*time.Minute {
+				return true
+			}
+			id := k.(string)
+			peerTransports.Lock()
+			for key, t := range peerTransports.m {
+				if strings.HasPrefix(key, id+"|") {
+					t.CloseIdleConnections()
+				}
+			}
+			peerTransports.Unlock()
+			return true
+		})
+	}
+}

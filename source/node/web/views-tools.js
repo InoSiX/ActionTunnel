@@ -96,7 +96,9 @@ const QBMARK=s=>`<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden
 const OPMARK=s=>`<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#13C100"/><path d="M9 21h14M11 21V11h10v10M14 11V8h4v3M16 15v3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ASMARK=s=>`<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#1B6FD1"/><path d="M8 19h16v4H8zM11 19l-2-7M21 19l2-7M13 15a4 4 0 0 1 6 0M11 12.5a7 7 0 0 1 10 0" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="21" r=".9" fill="#1B6FD1"/></svg>`;
 const PHMARK=s=>`<svg width="${s}" height="${s}" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#96060C"/><path d="M16 9c-4 0-7 3-7 7.5S12 25 16 25s7-4 7-8.5S20 9 16 9z" fill="#fff"/><path d="M16 9c0-2 1-3.5 3-4.5M16 9c-1-1.6-2.6-2.4-4.5-2.4" stroke="#7BC043" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
-function addonIcon(c,s){s=s||20;const t=c&&c.type;return t==="qbittorrent"?QBMARK(s):t==="octoprint"?OPMARK(s):t==="asus"?ASMARK(s):t==="pihole"?PHMARK(s):svg("connectors",s)}
+// OctoPrint (0.7.2): the server's own icon, from the device that runs the addon; the drawn mark until it loads or if it cannot
+const opIcon=(c,s)=>c.id&&c.host?`<span class="opico" style="display:inline-flex;width:${s}px;height:${s}px;position:relative;flex:none">${OPMARK(s)}<img src="/api/connector/icon?id=${encodeURIComponent(c.id)}&node=${encodeURIComponent(c.host)}" width="${s}" height="${s}" alt="" style="position:absolute;inset:0;width:${s}px;height:${s}px;object-fit:contain;border-radius:50%;background:#fff;opacity:0" onload="this.style.opacity=1" onerror="this.remove()"></span>`:OPMARK(s);
+function addonIcon(c,s){s=s||20;const t=c&&c.type;return t==="qbittorrent"?QBMARK(s):t==="octoprint"?opIcon(c,s):t==="asus"?ASMARK(s):t==="pihole"?PHMARK(s):svg("connectors",s)}
 const MARKED=["qbittorrent","octoprint","asus","pihole"];
 
 VIEWS.addons=V=>VIEWS.connectors(V);
@@ -123,7 +125,7 @@ function drawConn(c,v,into){S.cview={c,v};const ctl=can("connectors.control",c.h
  <td class="r" style="white-space:nowrap">${ctl?(it.actions||[]).slice(0,1).map(a=>`<button class="btn sm" data-act="connItem" data-arg="${esc(a)}" data-item="${esc(it.id)}">${esc(((v.itemActions||[]).find(x=>x.id===a)||{label:a}).label)}</button>`).join("")+` <button class="btn sm ghost" data-act="connItemMore" data-item="${esc(it.id)}">⋯</button>`:""}</td></tr>`).join("")||`<tr><td class="empty" colspan="9">Nothing here</td></tr>`}</tbody></table></div>`}${connButtons(c)}</section>`}
 async function actionForm(a){if(!a.fields||!a.fields.length)return {};const r=await dialog({title:a.label,fields:a.fields.map(f=>f.type==="file"?{key:f.key,label:f.label,type:"html",html:`<label class="f">${esc(f.label)}<input type="file" id="cf_${f.key}" accept=".torrent"></label>`}:{key:f.key,label:f.label,type:f.type==="select"?"select":f.type==="number"?"number":"text",options:f.type==="select"?[["","(none)"]].concat((f.options||[]).map(o=>[o,o])):undefined}),ok:a.label,
  onOk:async(v,d)=>{for(const f of a.fields.filter(f=>f.type==="file")){const file=d.querySelector("#cf_"+f.key).files[0];if(!file)throw new Error("Choose a file");v[f.key]=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result.split(",")[1]);fr.readAsDataURL(file)})}Object.keys(v).forEach(k=>v[k]=String(v[k]));return v}});return r}
-ACT.connAct=async a=>{const {c,v}=S.cview;if(a==="webui"){openAddonFrame(c);return}const act=v.actions.find(x=>x.id===a);if(act.confirm&&!await confirmDo(esc(act.confirm),act.label,act.danger))return;const args=await actionForm(act);if(args===null)return;await api("/api/connector/action","POST",{id:c.id,action:a,args},c.host);toast("Done")};
+ACT.connAct=async a=>{const {c,v}=S.cview;if(a==="webui"){openAddonFrame(c,!WV&&window.open("about:blank","_blank"));return}const act=v.actions.find(x=>x.id===a);if(act.confirm&&!await confirmDo(esc(act.confirm),act.label,act.danger))return;const args=await actionForm(act);if(args===null)return;await api("/api/connector/action","POST",{id:c.id,action:a,args},c.host);toast("Done")};
 ACT.connItem=async(a,b)=>{const {c,v}=S.cview;const act=(v.itemActions||[]).find(x=>x.id===a)||{id:a,label:a};if(act.confirm&&!await confirmDo(esc(act.confirm),act.label,act.danger))return;const args=await actionForm(act);if(args===null)return;
  await api("/api/connector/action","POST",{id:c.id,action:a,items:[b.dataset.item],args},c.host);toast("Done")};
 ACT.connItemMore=async(a,b)=>{const {v}=S.cview;const it=v.items.find(x=>x.id===b.dataset.item);const r=await dialog({title:it.cells.name||it.id,fields:[{key:"a",label:"Action",type:"select",options:(it.actions||[]).map(x=>[x,((v.itemActions||[]).find(y=>y.id===x)||{label:x}).label])}],ok:"Continue"});if(r)ACT.connItem(r.a,b)};
@@ -252,10 +254,15 @@ ACT.shCtrlC=async()=>{const nid=S.node,s=SH.sess[nid];if(!s)return;await api("/a
 
 // an addon's own web page in a window (0.7.0): the router's, Pi-hole's, OctoPrint's. It
 // passes through the device this page talks to, which reaches the service on the home network.
-async function openAddonFrame(c){const key="aw_web_"+c.id;let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+key)||"{}")}catch(e){}
- const old=document.querySelector(`.awin[data-web="${CSS.escape(c.id)}"]`);if(old){old.style.zIndex=42;return}
- let r;try{r=await api("/api/webui/ticket","POST",{connector:c.id})}catch(e){toast(e.message,6000);return}
+// 0.7.2: in a browser the page opens in a tab of its own. In a frame it stayed blank: the
+// frame is on another port with the device's own certificate (browsers block that silently),
+// and routers such as ASUS refuse to be shown in a frame at all.
+async function openAddonFrame(c,tab){const key="aw_web_"+c.id;let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+key)||"{}")}catch(e){}
+ if(!WV&&tab===undefined)tab=window.open("about:blank","_blank");
+ const old=document.querySelector(`.awin[data-web="${CSS.escape(c.id)}"]`);if(old&&!tab){old.style.zIndex=42;return}
+ let r;try{r=await api("/api/webui/ticket","POST",{connector:c.id})}catch(e){if(tab)tab.close();toast(e.message,6000);return}
  if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:r.url,title:c.name,node:c.host,insecure:true}));return}
+ if(tab){try{tab.opener=null;tab.location.href=r.url;toast(`${c.name} opened in a new tab. The first time, the browser asks to accept ${nodeName(S.me.node)}'s certificate.`,7000);return}catch(e){}}
  const w=document.createElement("div");w.className="awin dsm";w.dataset.web=c.id;w.setAttribute("role","dialog");w.setAttribute("aria-label",c.name);
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});
  w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,16)}<b>${esc(c.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><a class="btn sm ghost" href="${esc(r.url)}" target="_blank" rel="noopener" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</a><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>

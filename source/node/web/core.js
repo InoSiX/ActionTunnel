@@ -6,7 +6,7 @@ const PAL=[["Glacier",212,18,"#55D2F1","#091F25","#0B748E"],["Graphite",220,6,"#
 const ACT={};
 const NOWHERE=document.createElement("div");const $=s=>document.querySelector(s)||NOWHERE, $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const MARK='<span class="mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 19v-7a8 8 0 0 1 16 0v7"/><path d="M9 19v-7a3 3 0 0 1 6 0v7"/></svg></span>';
+const MARK='<span class="mark img" aria-hidden="true"><img src="/assets/icon-64.png" width="32" height="32" alt="" style="border-radius:8px;display:block"></span>';
 
 // ---------- pop-out windows (0.6.8) ----------
 // "#/pop/monitor/<device>" shows one part of Action Tunnel in a window of its own: in the
@@ -35,7 +35,7 @@ async function api(path,method,body,node){
  if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
  const g=S.gen,r=await fetch(path,o);let j={};
  // 0.7.1: an answer from another device than the one asked is refused (never shown under the wrong name)
- const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node);if(who&&want&&who!==want){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
+ const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node),routed=!node&&r.headers.get("X-AT-Via");if(who&&want&&who!==want&&!routed){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
  if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
  if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
@@ -152,6 +152,12 @@ let booting=null;
 async function boot(){if(booting)return booting;booting=boot1().finally(()=>booting=null);return booting}
 async function boot1(){
  S.timers.forEach(clearInterval);S.timers=[];
+ // 0.7.2: a link from Deployment › Deploy On that signs in: once, then the package downloads
+ const inv=/^#\/invite\/([0-9a-f]{48})(?:\?dl=(.*))?$/.exec(location.hash);
+ if(inv){history.replaceState(null,"",location.pathname+"#/");let msg="";
+  try{const r=await api("/api/login/invite","POST",{token:inv[1]});msg=`Signed in as ${r.user}.`}catch(e){msg=e.message}
+  if(inv[2]){const dl=decodeURIComponent(inv[2]);if(dl.startsWith("/api/deploy/dl?")){const l=document.createElement("a");l.href=dl;l.download="";document.body.appendChild(l);l.click();l.remove();msg+=" The download has started."}}
+  setTimeout(()=>toast(msg,9000),1500)}
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
  if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
@@ -605,3 +611,16 @@ ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=win
  if(dd){const t=`${u.protocol}//${dd}:${u.port||(u.protocol==="https:"?443:80)}${u.pathname}`;
   try{const c=new AbortController();setTimeout(()=>c.abort(),4000);await fetch(t,{mode:"no-cors",signal:c.signal});go(t);return}catch(e){}}
  try{const r=await api("/api/webui/ticket","POST",{node:id});toast((dd?dd+" does not answer on that port (the router does not forward it). ":"")+r.warning,9000);go(r.url)}catch(e){if(w)w.close();toast(e.message)}};
+// 0.7.2: every list of 5 or more checkboxes gets "All" and "None" buttons. Each box that
+// changes fires its usual change event, so the page reacts as if it had been clicked.
+(function(){let t=0;const scan=()=>{t=0;const groups=new Map();
+ document.querySelectorAll('input[type=checkbox]:not([role=switch])').forEach(i=>{const l=i.closest("label")||i;let g=l.parentElement;if(!g)return;
+  if(g.querySelectorAll('input[type=checkbox]:not([role=switch])').length<2&&g.parentElement)g=g.parentElement;
+  if(g.closest("[data-nochkall]")||g.querySelector("[data-fsall]"))return;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(i)});
+ groups.forEach((list,g)=>{if(list.length<5||!g.parentElement)return;const prev=g.previousElementSibling;if(prev&&prev.classList.contains("chkall"))return;
+  const bar=document.createElement("div");bar.className="chkall row nowrap";bar.style.cssText="gap:4px;margin:4px 0";
+  bar.innerHTML='<button type="button" class="btn sm ghost" data-ca="1">Tick all</button><button type="button" class="btn sm ghost" data-ca="0">Untick all</button>';
+  bar.addEventListener("click",e=>{const b=e.target.closest("[data-ca]");if(!b)return;e.preventDefault();const on=b.dataset.ca==="1";
+   g.querySelectorAll('input[type=checkbox]:not([role=switch]):not(:disabled)').forEach(x=>{if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event("input",{bubbles:true}));x.dispatchEvent(new Event("change",{bubbles:true}))}})});
+  g.parentElement.insertBefore(bar,g)})};
+ new MutationObserver(()=>{if(!t)t=setTimeout(scan,120)}).observe(document.documentElement,{childList:true,subtree:true})})();

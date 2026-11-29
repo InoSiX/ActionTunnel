@@ -99,7 +99,9 @@ object Vpn {
         val my = ++gen
         state = "connecting"; detail = "Getting the settings…"; warning = ""; tried.clear()
         try {
-            if (Act.vpn?.invoke() != true) { down(); state = "off"; detail = "Android didn't allow the VPN"; return@withLock }
+            // from the app the permission is asked in its window; from the tile or widget it was given already
+            val allowed = Act.vpn?.invoke() ?: (android.net.VpnService.prepare(AppState.ctx) == null)
+            if (!allowed) { down(); state = "off"; detail = "Android didn't allow the VPN"; return@withLock }
             val (p, pub) = keys(); priv = p
             val r = AppState.api("POST", "/api/vpn/peer", jobj("pub" to pub, "name" to phoneName(), "all" to VpnPrefs.all,
                 "tcp" to VpnPrefs.tcp, "udp" to VpnPrefs.udp))
@@ -113,7 +115,7 @@ object Vpn {
             state = "on"; detail = "Trying ${r.s("holderName")} at $ep…"
         } catch (e: Exception) {
             if (my == gen) { down(); state = "error"; detail = e.message ?: e.javaClass.simpleName; handshake = 0; endpoint = "" }
-        }
+        } finally { VpnQuick.refresh(AppState.ctx) }
     }
 
     /** True while Android's VPN is up for this app, whatever the screen thinks. */
@@ -147,6 +149,7 @@ object Vpn {
             down()
             state = "off"; detail = ""; warning = ""; handshake = 0; endpoint = ""
         }
+        VpnQuick.refresh(AppState.ctx)
     }
 
     /** Applies a changed option: a quick reconnect when on. */
@@ -185,7 +188,7 @@ object Vpn {
                     try { up(first); detail = "Trying $holder at $first again…" } catch (e: Exception) { detail = e.message ?: "" }
                 }
             }
-        } else if (handshake > 0) { warning = ""; detail = "Connected through $holderName ($endpoint)" }
+        } else if (handshake > 0) { warning = ""; detail = "Connected through $holderName ($endpoint)"; VpnQuick.refresh(AppState.ctx) }
         try {
             val v = AppState.api("GET", "/api/vpn")
             if (v.s("holder").isNotEmpty() && info.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) {

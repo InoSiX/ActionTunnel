@@ -194,6 +194,14 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    private var micPerm: CompletableDeferred<Boolean>? = null
+    private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { micPerm?.complete(it) }
+    /** The microphone, for voice chat in the full interface (0.7.2). */
+    suspend fun micPermission(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+        val d = CompletableDeferred<Boolean>(); micPerm = d; micLauncher.launch(Manifest.permission.RECORD_AUDIO); return d.await()
+    }
+
     private var vpnPerm: CompletableDeferred<Boolean>? = null
     private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vpnPerm?.complete(r.resultCode == RESULT_OK) }
 
@@ -212,6 +220,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Act.vpn = { vpnPermission() }
+        Act.mic = { micPermission() }
         Act.storage = { storagePermission() }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -238,6 +247,7 @@ class MainActivity : FragmentActivity() {
 
 object Act {
     var vpn: (suspend () -> Boolean)? = null
+    var mic: (suspend () -> Boolean)? = null
     var storage: (suspend () -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
@@ -265,9 +275,7 @@ fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun Logo() = Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-    Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_stat), null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
-}
+fun Logo() = androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.at_logo), null, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
 
 @Composable
 fun SitesScreen() = Centered {

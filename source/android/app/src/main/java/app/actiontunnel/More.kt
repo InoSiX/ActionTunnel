@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Language
 import org.json.JSONObject
 
 @Composable
@@ -73,10 +75,13 @@ fun MoreScreen() {
         "deploy" -> Sub("Deployment") { DeployScreen() }
         "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         "activities" -> Sub("Activities") { ActivitiesScreen() }
+        "voice" -> Sub("Voice chat") { WebFullScreen("activities/voice") }
+        "full" -> Sub("Full interface") { WebFullScreen() }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
+                Triple("voice", "Voice", Icons.Outlined.Mic) to true,
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
@@ -87,6 +92,8 @@ fun MoreScreen() {
                 Triple("admin", "Admin", Icons.Outlined.AdminPanelSettings) to (AppState.canAny("users.manage") || AppState.canAny("users.approve") || AppState.canAny("devices.pair") || AppState.canAny("sched.view") || AppState.canAny("logs.audit")),
                 Triple("notes", "Alerts", Icons.Outlined.Notifications) to true,
                 Triple("settings", "Settings", Icons.Outlined.Settings) to true,
+                // everything the web interface offers, inside the app (0.7.2)
+                Triple("full", "Full interface", Icons.Outlined.Language) to true,
             ).filter { it.second }.map { it.first }
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

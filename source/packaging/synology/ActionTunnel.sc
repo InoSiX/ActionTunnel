@@ -15,3 +15,9 @@ title="Action Tunnel VPN"
 desc="WireGuard VPN served by the Cluster Master"
 port_forward="yes"
 dst.ports="47112/udp"
+
+[ActionTunnelChat]
+title="Action Tunnel chat and voice"
+desc="IRC (6697) and Mumble voice (64738) hosted by the Cluster Master"
+port_forward="no"
+dst.ports="6697,64738/tcp"

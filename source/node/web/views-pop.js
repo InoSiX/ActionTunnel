@@ -56,7 +56,12 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   // the sliders show their effect while they move, even with the mouse over the window
   b.addEventListener("input",e=>{const x=e.target.closest("[data-pws]");if(!x)return;POP.cfg[x.dataset.pws]=+x.value;delete POP.cfg.opacity;PW.preview=Date.now();popApply();clearTimeout(PW.pt);PW.pt=setTimeout(()=>{popSave()},1600)});
   b.addEventListener("dblclick",e=>{if(!e.target.closest("button,input")&&WV)WV.postMessage("win:max")});
-  const de=document.documentElement;de.addEventListener("mouseenter",()=>{PW.hover=true;popApply()});de.addEventListener("mouseleave",()=>{PW.hover=false;popApply()});
+  // 0.7.2: in the Windows app the window reports the pointer from its bounds ("win:hover:1/0");
+  // the page's own enter/leave fire over see-through (click-through) pixels and made it blink
+  const de=document.documentElement,setH=h=>{if(PW.hover===h)return;PW.hover=h;popApply()};
+  if(WV){WV.addEventListener("message",e=>{if(e.data==="win:hover:1"){PW.native=true;setH(true)}else if(e.data==="win:hover:0"){PW.native=true;setH(false)}})}
+  de.addEventListener("mouseenter",()=>{if(!PW.native)setH(true)});
+  de.addEventListener("mouseleave",e=>{if(PW.native)return;if(e.clientX>0&&e.clientY>0&&e.clientX<innerWidth-1&&e.clientY<innerHeight-1)return;setH(false)});
   popApply()}}
 
 function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP.cfg))}catch(e){}popApply()}

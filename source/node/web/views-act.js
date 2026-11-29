@@ -20,7 +20,7 @@ function chatSave(){try{localStorage.setItem("at_chatch",JSON.stringify(CH.joine
 function chatView(el){const m=nodeById(masterId());CH.loop++;
  el.innerHTML=`<section class="card chatc"><div class="chatl"><div class="row between"><b class="small">Channels</b><button class="btn icon ghost sm" data-act="chatJoin" title="Join or create a channel" aria-label="Join a channel">${svg("plus",16)}</button></div><div id="chchans" class="col" style="gap:2px"></div>
   <p class="xs muted" style="margin-top:auto">IRC programs: <span class="mono">${esc(m?((m.nets||[])[0]||{}).ip||m.name:"")}</span>:6697 (TLS). Server password: <i>account:password</i>.</p></div>
-  <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><button class="btn sm ghost" data-act="chatJP" id="chjp" aria-pressed="${CH.showJP}" title="Show or hide the lines that say someone joined or left">${CH.showJP?"Hide":"Show"} joins/leaves</button>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
+  <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><label class="swl" title="Show the lines that say someone joined or left"><span class="sw"><input type="checkbox" id="chjp" data-change="chatJP" role="switch" ${CH.showJP?"checked":""}><i></i></span><span class="xs">Joins/leaves</span></label>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
    <div id="chlog" class="chlog" role="log" aria-live="polite"><p class="empty">Connecting to the chat on ${esc(m?m.name:"the Cluster Master")}…</p></div>
    <form id="chform" class="row nowrap" style="padding:8px;border-top:1px solid var(--line);gap:6px" autocomplete="off"><button type="button" class="btn icon ghost" data-act="chatFile" title="Send a file to the channel (IRC programs receive it by DCC)" aria-label="Send a file">${svg("clip",18)}</button><input id="chin" placeholder="Message · /me waves · /join #name · /topic …" maxlength="2000" aria-label="Message"><button class="btn pri">Send</button></form></div>
   <div class="chatu"><b class="small">Here</b><div id="chusers" class="col" style="gap:4px;margin-top:6px"></div></div></section>`;
@@ -138,7 +138,7 @@ ACT.wcMode=async a=>{S.prefs.wcMode=a;const g=document.querySelector(".wcgal");i
 ACT.wcOpen=a=>ACT.popOut("site/"+a);
 ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c||!await confirmDo(`Remove <b>${esc(c.copy.title)}</b> from the saved copies? The files stay in ${esc(locLabel(c.copy.loc))}; delete them in Files.`,"Remove",true))return;await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");route()};
 
-ACT.chatJP=()=>{CH.showJP=!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE){b.textContent=(CH.showJP?"Hide":"Show")+" joins/leaves";b.setAttribute("aria-pressed",CH.showJP)}chatDraw()};
+ACT.chatJP=(v,t)=>{CH.showJP=t&&t.type==="checkbox"?t.checked:!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE)b.checked=CH.showJP;chatDraw()};
 IC.clip='<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>';
 ACT.chatFile=()=>{const i=document.createElement("input");i.type="file";i.multiple=true;i.onchange=()=>[...i.files].forEach(chatUpload);i.click()};
 // a file for the channel (0.7.1): uploaded to the Cluster Master, shown to everyone; IRC programs get a DCC offer
@@ -160,11 +160,15 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 VIEWS.voice=V=>{document.body.classList.add("mediapop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';mbDraw()};
 function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
-  el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">Talk with a Mumble server. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it directly${S.me.node!==masterId()?" (not through the Cluster Master)":""}.</p>
+  el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">The Cluster Master, ${esc(nodeName(masterId()))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
+   <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Pop out</button>`}</div>
+   <p class="xs muted" id="mbinfo"></p>
+   <details${c.server?" open":""}><summary class="small">Another Mumble server</summary>
    ${typeof AudioEncoder==="undefined"?'<div class="banner warn small">This browser cannot send or play voice (it lacks WebCodecs). Text works; use the Windows app, Chrome or Edge for voice.</div>':""}
    <form id="mbf" class="col" style="gap:8px"><label class="f">Server<input name="server" required placeholder="mumble.example.com or 192.168.1.5:64738" value="${esc(c.server||"")}"></label>
    <label class="f">Your name there<input name="user" value="${esc(c.user||S.me.user)}" maxlength="64"></label><label class="f">Password (if the server asks for one)<input name="password" type="password" autocomplete="off"></label>
-   <div class="row" style="gap:8px"><button class="btn pri">${svg("audio",16)}Connect</button>${POP?"":`<button type="button" class="btn ghost" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Pop out</button>`}</div><p class="crit small" id="mberr">${esc(MB.err||"")}</p></form></div>`;
+   <div class="row" style="gap:8px"><button class="btn">${svg("audio",16)}Connect</button></div></form></details><p class="crit small" id="mberr">${esc(MB.err||"")}</p></div>`;
+  api("/api/mumble/info").then(i=>{const e=$("#mbinfo");if(e===NOWHERE)return;e.textContent=i.builtin?(i.addresses&&i.addresses.length?`Mumble programs: ${i.addresses.join(" or ")} · your Action Tunnel account and password.`:""):"The cluster's voice server is switched off (Settings › Connection)."}).catch(()=>{});
   $("#mbf").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);MB.cfg={server:v.server.trim(),user:v.user.trim(),pins:MB.cfg.pins||{}};try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect(v)};return}
  const me=MB.users[MB.me]||{},cur=me.channel||0;
  const kids=p=>Object.values(MB.chans).filter(c=>c.id!==0&&(+c.parent)===p).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name));
@@ -177,7 +181,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");if(+lg.dataset.n!==MB.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=MB.log.length;if(end)lg.scrollTop=lg.scrollHeight}
   const ci=$("#mbin");if(ci!==NOWHERE)ci.placeholder="Message to "+((MB.chans[cur]||root).name||"the channel");
   [["mbMute",MB.muted,"Unmute","Mute"],["mbDeaf",MB.deaf,"Undeafen","Deafen"]].forEach(([k,on,a,b])=>{const x=document.querySelector(`[data-act="${k}"]`);if(x){x.textContent=on?a:b;x.className="btn sm "+(on?"pri":"ghost");x.setAttribute("aria-pressed",on)}});mbPtt();return}
- el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server)}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
+ el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server||"Cluster voice · "+nodeName(masterId()))}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
   <div class="mbm"><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold the space bar when no text box has the focus)">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
@@ -192,7 +196,7 @@ function mbSend(o){if(MB.ws&&MB.ws.readyState===1)MB.ws.send(JSON.stringify(o))}
 function mbConnect(v){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];
  try{MB.ctx=MB.ctx||new AudioContext({sampleRate:48000})}catch(e){}if(MB.ctx&&MB.ctx.state==="suspended")MB.ctx.resume();
  const ws=MB.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/mumble");ws.binaryType="arraybuffer";
- ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server,user:v.user,password:v.password,pin:(MB.cfg.pins||{})[v.server]||""}));
+ ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}));
  ws.onmessage=e=>{if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   switch(m.t){case"ready":MB.me=m.me;if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
@@ -230,6 +234,7 @@ ACT.mbJoin=a=>mbSend({t:"join",channel:+a});
 ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
 ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
 ACT.mbBye=()=>{mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbDraw()};
+ACT.mbCluster=()=>{MB.cfg=Object.assign(MB.cfg,{server:""});try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect({server:""})};
 // hold the space bar to talk, when no text box has the focus
 addEventListener("keydown",e=>{if(e.code!=="Space"||e.repeat||!MB.me||$("#mbc")===NOWHERE||e.target.closest("input,textarea,select,button"))return;e.preventDefault();mbTalk(true)});
 addEventListener("keyup",e=>{if(e.code!=="Space"||!MB.me||!MB.tx||MB.open)return;mbTalk(false)});

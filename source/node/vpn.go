@@ -76,6 +76,9 @@ type VPNPeerRec struct {
 	// traffic kinds the owner turned off for this device (0.6.0); DNS always passes
 	NoTCP bool `json:"noTcp,omitempty"`
 	NoUDP bool `json:"noUdp,omitempty"`
+	// Dev: the Action Tunnel device (a paired phone) this key belongs to (0.7.2). The VPN
+	// shows and matches devices by it and their name, never by an address.
+	Dev string `json:"dev,omitempty"`
 }
 
 // vpnBlock: per client address, the traffic kinds it turned off. Read by the
@@ -639,7 +642,24 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	sum := sha256.Sum256([]byte(in.Pub))
 	id := hex.EncodeToString(sum[:8])
-	p := VPNPeerRec{User: c.Name, Name: name, Pub: in.Pub, IP: a.vpnIPLocked(in.Pub), Created: time.Now().Unix()}
+	p := VPNPeerRec{User: c.Name, Name: name, Pub: in.Pub, IP: a.vpnIPLocked(in.Pub), Created: time.Now().Unix(), Dev: c.Dev}
+	if c.Dev != "" {
+		// the phone's name as the cluster knows it (Admin › Devices), so the VPN lists it by that name
+		if d := decode[DeviceRec](a.recGet("device", c.Dev)); d != nil && d.Name != "" {
+			p.Name = d.Name
+			name = d.Name
+		}
+	}
+	// 0.7.2: one entry per device. A new key from the same phone (reinstalled app, cleared
+	// data) or the same named device replaces its old entry instead of adding another.
+	for _, rr := range a.recList("vpnpeer") {
+		if rr.ID == id {
+			continue
+		}
+		if o := decode[VPNPeerRec](rr); o != nil && o.User == c.Name && ((c.Dev != "" && o.Dev == c.Dev) || (o.Dev == "" && strings.EqualFold(o.Name, name) && name != "Device")) {
+			a.sput(c, "vpnpeer", rr.ID, o, true)
+		}
+	}
 	if old := decode[VPNPeerRec](a.recGet("vpnpeer", id)); old != nil && old.User == c.Name {
 		p.Created, p.NoTCP, p.NoUDP = old.Created, old.NoTCP, old.NoUDP
 		if old.Name == name {

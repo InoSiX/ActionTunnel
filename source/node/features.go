@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -707,11 +708,48 @@ func (a *App) hDeployLink(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		addrs = append(addrs, "https://"+x)
 	}
 	a.mu.Unlock()
+	// 0.7.2: "download and sign in as" a chosen account, for the master and user managers.
+	// The link opens Action Tunnel's page on the new device, signs that browser in once,
+	// and starts the download. It works once, for 24 hours.
+	as := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("as")))
+	inv := ""
+	if as != "" {
+		a.mu.Lock()
+		ok := c.U.Master || c.U.can("users.manage", "*")
+		u := a.userRec(as)
+		a.mu.Unlock()
+		if !ok {
+			fail(w, 403, "only the master or a user manager can make links that sign in")
+			return
+		}
+		if u == nil || u.Status != "active" {
+			fail(w, 400, "that account does not exist or is not active")
+			return
+		}
+		iv := &invite{User: u.Name, Exp: time.Unix(exp, 0), By: c.Name}
+		if strings.EqualFold(u.Name, c.Name) && c.Sess != nil {
+			iv.Priv = c.Sess.Priv // your own account: the new session can act on every device
+		}
+		inv = randHex(24)
+		invites.Lock()
+		for k, x := range invites.m {
+			if time.Now().After(x.Exp) {
+				delete(invites.m, k)
+			}
+		}
+		invites.m[inv] = iv
+		invites.Unlock()
+		go a.auditLog(c, "deploy.invite", "sign-in link for "+u.Name, true)
+	}
 	links := []string{}
 	for _, b := range addrs {
-		links = append(links, b+"/api/deploy/dl?"+q.Encode())
+		if inv != "" {
+			links = append(links, b+"/#/invite/"+inv+"?dl="+url.QueryEscape("/api/deploy/dl?"+q.Encode()))
+		} else {
+			links = append(links, b+"/api/deploy/dl?"+q.Encode())
+		}
 	}
-	out := map[string]any{"links": links, "expires": exp, "query": "/api/deploy/dl?" + q.Encode()}
+	out := map[string]any{"links": links, "expires": exp, "query": "/api/deploy/dl?" + q.Encode(), "signin": as}
 	if len(links) > 0 {
 		out["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(links[0], 300))
 	}
@@ -865,4 +903,56 @@ func (a *App) hPublicPackages(w http.ResponseWriter, r *http.Request) {
 		res = append(res, x)
 	}
 	writeJSON(w, 200, map[string]any{"packages": res, "version": version})
+}
+
+// ---------- sign-in links (0.7.2) ----------
+
+type invite struct {
+	User string
+	By   string
+	Exp  time.Time
+	Priv ed25519.PrivateKey
+}
+
+var invites = struct {
+	sync.Mutex
+	m map[string]*invite
+}{m: map[string]*invite{}}
+
+// POST /api/login/invite {token}: a link from Deployment signs this browser in, once.
+func (a *App) hLoginInvite(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Token string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ip := clientIP(r)
+	invites.Lock()
+	iv := invites.m[in.Token]
+	if iv != nil {
+		delete(invites.m, in.Token) // once
+	}
+	invites.Unlock()
+	if iv == nil || time.Now().After(iv.Exp) {
+		time.Sleep(500 * time.Millisecond)
+		fail(w, 401, "this sign-in link was already used or has expired; ask for a new one, or sign in with your password")
+		return
+	}
+	a.mu.Lock()
+	st := a.settings()
+	if !privateIP(ip) && !st.WebInternet {
+		a.mu.Unlock()
+		fail(w, 403, "sign-in from the internet is off for this cluster (Settings › Security); the download still works")
+		return
+	}
+	u := a.userRec(iv.User)
+	if u == nil || u.Status != "active" {
+		a.mu.Unlock()
+		fail(w, 403, "this account is not active")
+		return
+	}
+	s := a.newSession(u, "web", "", iv.Priv, r)
+	a.mu.Unlock()
+	setCookie(w, s)
+	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip}, "login", "sign-in link from "+iv.By, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "full": iv.Priv != nil})
 }

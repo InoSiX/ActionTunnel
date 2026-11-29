@@ -67,7 +67,7 @@ async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.sett
   if(v.webUiScheme!==undefined)body.webUiScheme=v.webUiScheme;
   await saveNode(body);route()};
  FORMS.fsite=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;
-  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;
+  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;if(v.mumbleOn!==undefined)ss.mumbleOff=!v.mumbleOn;
   await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
  const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
  el.innerHTML=`<section class="card"><h3>How ${esc(n.name)} is reached</h3><p class="small muted">These settings belong to <b>${esc(n.name)}</b> only. Pick another device above to change its own.</p><form class="col" id="fconn">
@@ -89,6 +89,7 @@ async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.sett
   {key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
   {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name]))}].map(fieldHTML).join("")}</div>
  ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff}):""}
+ ${can("users.manage","*")?fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff}):""}
  ${fieldHTML({key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet,adv:true})}
  <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fsite">Save for the whole cluster</button></form></section>`:""}
  <section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>
@@ -119,23 +120,26 @@ ACT.folderEdit=async a=>{const c=await nodeCfg(),f=(c.node.folders||[]).find(x=>
   d.querySelector("#fexl").innerHTML=ex.length?ex.map((e,i)=>`<span class="chip">${svg("folder",14)}${esc(e)}<button class="btn icon ghost sm" type="button" data-fxdel="${i}" aria-label="Publish ${esc(e)} again" title="Publish again">${svg("x",14)}</button></span>`).join(" "):'<span class="small muted">None: every subfolder inherits the folder\'s publishing.</span>'};
  const load=async(p,d)=>{const L=d.querySelector("#fsl");L.innerHTML='<p class="small muted"><span class="spin"></span> Loading…</p>';let r;
   try{r=await nodeApi("/api/browse?path="+encodeURIComponent(p))}catch(e){L.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
-  cur=r.path;const rp=rel(cur);d.querySelector("#fsp").textContent=f.name+(rp?" / "+rp.split("/").join(" / "):"");
+  cur=r.path;R=r;paint(d)};
+ // 0.7.2: ticking a box repaints this list from what was loaded (no new request, the scroll position stays)
+ let R=null;const paint=d=>{const r=R,L=d.querySelector("#fsl");if(!r)return;const top=L.scrollTop;const rp=rel(cur);d.querySelector("#fsp").textContent=f.name+(rp?" / "+rp.split("/").join(" / "):"");
+  d.querySelector("#fsall").classList.toggle("hide",!r.dirs.length);
   L.innerHTML=(rp?`<button class="btn sm ghost" style="align-self:flex-start" type="button" data-fsp="${esc(r.parent)}">↑ Up</button>`:"")+(r.dirs.map(x=>{const xr=rel(x.path),on=!isEx(xr);
-   return `<div class="row between nowrap" style="padding:2px 0"><label class="chk grow" title="${on?"Published with the folder":"Not published"}"><input type="checkbox" data-fsx="${esc(xr)}" ${on?"checked":""}><span>${esc(x.name)}</span></label>${on?`<button class="btn sm ghost" type="button" data-fsp="${esc(x.path)}" aria-label="Open ${esc(x.name)}">Open ›</button>`:'<span class="xs muted">Not published</span>'}</div>`}).join("")||'<p class="small muted">No subfolders here.</p>')};
+   return `<div class="row between nowrap" style="padding:2px 0"><label class="chk grow" title="${on?"Published with the folder":"Not published"}"><input type="checkbox" data-fsx="${esc(xr)}" ${on?"checked":""}><span>${esc(x.name)}</span></label>${on?`<button class="btn sm ghost" type="button" data-fsp="${esc(x.path)}" aria-label="Open ${esc(x.name)}">Open ›</button>`:'<span class="xs muted">Not published</span>'}</div>`}).join("")||'<p class="small muted">No subfolders here.</p>');L.scrollTop=top};
+ const setEx=(r,on)=>{const l=r.toLowerCase();if(on)ex=ex.filter(v=>v.toLowerCase()!==l);else if(!isEx(r)){ex=ex.filter(v=>!v.toLowerCase().startsWith(l+"/"));ex.push(r);ex.sort((a,b)=>a.localeCompare(b))}};
  const r=await dialog({title:"Edit "+f.name,wide:true,ok:"Save",body:`<p class="small muted">The name stays: access in Admin › Users refers to it.</p>
   <div class="row end"><label class="f grow">Folder on ${esc(c.node.name)}<input name="path" required value="${esc(f.path)}"></label></div>
   <label class="chk" title="Subfolders can be opened and copied"><input type="checkbox" name="subfolders" ${f.noSub?"":"checked"}><span>Include subfolders</span></label>
   <div id="fsub"><h4 style="margin:14px 0 4px">Inherited subfolders</h4><p class="small muted">Ticked subfolders inherit this folder's publishing. Untick one to leave it, and everything inside it, out.</p>
   <p class="small"><b>Excluded:</b> <span id="fexl"></span></p>
-  <p class="small mono" id="fsp"></p><div id="fsl" class="col" style="gap:0;max-height:40vh;overflow:auto"></div></div>`,
+  <div class="row between"><p class="small mono" id="fsp"></p><span class="row nowrap" id="fsall" style="gap:4px"><button class="btn sm ghost" type="button" data-fsall="1">Tick all</button><button class="btn sm ghost" type="button" data-fsall="0">Untick all</button></span></div><div id="fsl" class="col" style="gap:0;max-height:40vh;overflow:auto"></div></div>`,
   init:d=>{draw(d);load(base,d);
    d.querySelector("[name=subfolders]").addEventListener("change",()=>draw(d));
    d.querySelector("[name=path]").addEventListener("change",e=>{const v=e.target.value.trim();if(v&&v!==base){base=v;ex=[];draw(d);load(base,d)}});
    d.addEventListener("click",e=>{const o=e.target.closest("[data-fsp]");if(o){e.preventDefault();load(o.dataset.fsp,d);return}
-    const x=e.target.closest("[data-fxdel]");if(x){e.preventDefault();ex.splice(+x.dataset.fxdel,1);draw(d);load(cur,d)}});
-   d.addEventListener("change",e=>{const x=e.target.closest("[data-fsx]");if(!x)return;const r=x.dataset.fsx,l=r.toLowerCase();
-    if(x.checked)ex=ex.filter(v=>v.toLowerCase()!==l);else{ex=ex.filter(v=>!v.toLowerCase().startsWith(l+"/"));ex.push(r);ex.sort((a,b)=>a.localeCompare(b))}
-    draw(d);load(cur,d)})},
+    const x=e.target.closest("[data-fxdel]");if(x){e.preventDefault();ex.splice(+x.dataset.fxdel,1);draw(d);paint(d);return}
+    const all=e.target.closest("[data-fsall]");if(all&&R){e.preventDefault();R.dirs.forEach(x=>setEx(rel(x.path),all.dataset.fsall==="1"));draw(d);paint(d)}});
+   d.addEventListener("change",e=>{const x=e.target.closest("[data-fsx]");if(!x)return;setEx(x.dataset.fsx,x.checked);draw(d);paint(d)})},
   onOk:async v=>nodeApi("/api/folders","PUT",{name:f.name,path:v.path.trim(),subfolders:v.subfolders,exclude:ex})});
  if(r){toast("Saved");refreshSite();route()}};
 ACT.unpublish=async a=>{if(await confirmDo(`Stop publishing <b>${esc(a)}</b>? The files are not deleted.`,"Stop")){await nodeApi("/api/folders?name="+encodeURIComponent(a),"DELETE");route()}};

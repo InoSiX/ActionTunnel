@@ -19,7 +19,7 @@ const TILES={
    if(!l.length)return '<p class="xs muted">No sensors shown.</p>';const g={};l.forEach(s=>{(g[tempGroup(s)]=g[tempGroup(s)]||[]).push(s)});
    return ["CPU","GPU","Disks","Motherboard","Other"].filter(k=>g[k]).map(k=>{const mx=Math.max(...g[k].map(s=>s.value));
     return `<details class="fold" data-fold="temps.${k}" ${(S.prefs.collapsed||{})["temps."+k]?"":"open"}><summary><span class="lbl">${k}</span><span class="num small ${mx>85?"crit":mx>70?"warn":""}">${temp(mx)}</span><span class="chev">${svg("chev",14)}</span></summary>
-    ${g[k].map(s=>`<div class="li"><span class="ell">${esc(s.name)}</span><span class="num ${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span></div>`).join("")}</details>`}).join("")}},
+    ${g[k].map(s=>`<div class="li"><span class="ell" title="${esc(s.name+" · "+s.hw)}">${esc(tempName(S.node,s.name))}</span><span class="num ${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span></div>`).join("")}</details>`}).join("")}},
  fans:{name:"Fans",sizes:[[2,2],[2,3],[3,2]],items:m=>sensorsOf(m,"fan").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
   draw:(m,on)=>{if(needDriver(m))return noDriver();return sensorsOf(m,"fan").filter(s=>on(s.hw+"|"+s.name)).map(s=>`<div class="li"><span class="ell" title="${esc(s.name)}">${esc(fanName(S.node,s.name))}</span><span class="num ${s.value===0?"muted":""}">${Math.round(s.value)} rpm</span></div>`).join("")||'<p class="xs muted">No fans reported.</p>'}},
  gpu:{name:"GPU",sizes:[[2,2],[3,2],[3,3]],items:m=>gpuOf(m).map(s=>[s.kind+"|"+s.name,s.name+" ("+s.kind+")"]),
@@ -90,12 +90,13 @@ const TILES={
 const PH={dev:null,st:null};
 const monKey=()=>S.phone?"p:"+S.phone:S.node;
 const tileOK=([k,T])=>!!T.phone===!!S.phone&&(!T.perm||S.phone||can(T.perm,S.node));
-const needDriver=m=>!m.sensorDriver&&(nodeById(S.node)||{}).os==="windows";
+// 0.7.2: only a PC without PawnIO "needs" it; a helper that is restarting shows its last readings
+const needDriver=m=>(m.pawnio?m.pawnio==="missing":!m.sensorDriver)&&(nodeById(S.node)||{}).os==="windows"&&!(m.sensors||[]).length;
 const noDriver=()=>`<p class="xs muted">Needs the PawnIO sensor driver on this PC. <button class="ib" data-act="pawnInfo" data-arg="${S.node}" title="About PawnIO" aria-label="About PawnIO">i</button></p>`;
 // every Windows device without PawnIO gets a warning on Monitor, with details behind (i)
 function pawnBanner(){const miss=(S.site.nodes||[]).filter(n=>n.pawnio==="missing"&&can("metrics.view",n.id));if(!miss.length)return"";
  return `<div class="banner warn" id="pawnb">${svg("warn",18)}<span class="grow">${miss.length===1?`<b>${esc(miss[0].name)}</b> has`:`${miss.map(n=>`<b>${esc(n.name)}</b>`).join(", ")} have`} no PawnIO driver: temperatures, fan speeds and some GPU and disk values are missing there.</span>
-  ${miss.map(n=>`<button class="ib" data-act="pawnInfo" data-arg="${n.id}" title="Details for ${esc(n.name)}" aria-label="Details for ${esc(n.name)}">i</button>`).join(miss.length>1?" ":"")}</div>`}
+  ${miss.map(n=>`<button class="btn sm${can("devices.config",n.id)&&n.online?" pri":""}" data-act="pawnInfo" data-arg="${n.id}" title="Install PawnIO on ${esc(n.name)}">${can("devices.config",n.id)&&n.online?"Install on ":"About PawnIO on "}${esc(n.name)}</button>`).join(" ")}</div>`}
 ACT.pawnInfo=async a=>{const n=nodeById(a)||{name:"this PC"};const canInst=can("devices.config",a)&&n.online;
  await dialog({title:"PawnIO on "+n.name,cancel:"Close",body:`<p class="small">Action Tunnel reads temperatures, fan speeds, GPU data and disk activity on Windows through <b>LibreHardwareMonitor</b>. Since 2025 it needs the <b>PawnIO</b> driver, a small signed kernel driver installed separately. Without it, CPU, memory, disks and network still work.</p>
   <p class="small"><b>Install it</b></p><ol class="small"><li>${canInst?`Press <b>Install on ${esc(n.name)}</b> below. The official installer downloads on that PC and Windows asks someone there to confirm.`:`On ${esc(n.name)}, download the installer from <a href="https://pawnio.eu" target="_blank" rel="noopener">pawnio.eu</a> and run it.`}</li><li>Temperatures appear within a minute. If not, restart the Action Tunnel service on it.</li></ol>
@@ -120,7 +121,7 @@ function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._p
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
-let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text})=>({id,type,x,y,w,h,hide,pick,text}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title})=>({id,type,x,y,w,h,hide,pick,text,title}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
 // Place tiles: the anchored tile keeps its square; every other tile keeps its column and
 // rises as high as it can without overlapping (tiles below are pushed down).
@@ -149,7 +150,7 @@ VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))retur
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
 function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
  g.classList.toggle("editing",!!MG.edit);
- g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}" data-tile="${t.id}"><header class="th" data-grip="${t.id}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(T.name)}</h3>
+ g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}" data-tile="${t.id}"><header class="th" data-grip="${t.id}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(t.title||T.name)}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${t.id}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${t.id}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
   <button class="btn icon ghost sm" data-act="monTile" data-arg="${t.id}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit&&T.sizes.length>1?`<span class="rz" data-rz="${t.id}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles()}
@@ -199,11 +200,15 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items});
  else if(items.length)items.forEach((it,i)=>f.push({key:"i"+i,label:it[1],type:"check",value:!(t.hide||{})[it[0]]}));
  if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
+ f.unshift({key:"title",label:"Tile name",value:t.title||T.name});
  const fans=t.type==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
- const r=await dialog({title:T.name,body:!T.single&&items.length?'<p class="small muted">Line items shown in this tile:</p>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${a}">Remove tile</button>`});
+ const temps=t.type==="temps"?sensorsOf(MG.m||{},"temp").filter(s=>s.value>0&&s.value<150):[];temps.forEach((s,i)=>f.push({key:"tn"+i,label:"Name for "+s.name+" ("+s.hw+")",value:tempName(S.node,s.name)}));
+ const r=await dialog({title:t.title||T.name,body:!T.single&&items.length?'<p class="small muted">Line items shown in this tile:</p>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${a}">Remove tile</button>`});
  if(!r)return;const [w,h]=r.size.split("x").map(Number);t.w=w;t.h=h;
  if(T.single)t.pick=r.pick;else{t.hide={};items.forEach((it,i)=>{if(!r["i"+i])t.hide[it[0]]=true})}
  if(t.type==="note")t.text=r.text;
+ {const nt=(r.title||"").trim();if(nt&&nt!==T.name)t.title=nt.slice(0,40);else delete t.title}
+ if(temps.length){S.prefs.tempNames=S.prefs.tempNames||{};const mine=S.prefs.tempNames[S.node]=S.prefs.tempNames[S.node]||{};temps.forEach((s,i)=>{const v=(r["tn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  if(fans.length){S.prefs.fanNames=S.prefs.fanNames||{};const mine=S.prefs.fanNames[S.node]=S.prefs.fanNames[S.node]||{};fans.forEach((s,i)=>{const v=(r["fn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  buildGrid();saveLayout()};
 // every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom

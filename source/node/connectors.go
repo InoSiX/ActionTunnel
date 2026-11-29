@@ -1070,3 +1070,27 @@ func (a *App) hConnectorStream(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	st.Stream(w, r)
 }
+
+// GET /api/connector/icon?id=: the service's own icon (OctoPrint), for the tabs and shortcuts.
+func (a *App) hConnectorIcon(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	rt := a.conns[r.URL.Query().Get("id")]
+	a.mu.Unlock()
+	if rt == nil || rt.c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	o, ok := rt.c.(*octo)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	b, ct, err := o.icon()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Write(b)
+}

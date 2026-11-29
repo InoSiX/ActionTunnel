@@ -54,6 +54,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -384,6 +386,7 @@ fun DeployScreen() {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { try { data = AppState.api("GET", "/api/deploy") } catch (e: Exception) { err = e.message ?: "" } }
+    DeploySigninDialog()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Setting up another device? Download its package here, or share a link and open it on the new device. Links work for 24 hours.", color = muted(), fontSize = 13.sp) }
         val e = err.ifEmpty { data?.s("error") ?: "" }
@@ -400,10 +403,32 @@ fun DeployScreen() {
                     }
                     IconButton({ deployDownload(ctx, it.s("file").ifEmpty { it.s("path") }, it.s("name") + if (dir && !single) ".zip" else "") }) { Icon(Icons.Outlined.Download, if (dir && !single) "Download as zip" else "Download") }
                     IconButton({ deployShare(ctx, it.s("package").ifEmpty { it.s("file").ifEmpty { it.s("path") } }, it.s("label").ifEmpty { it.s("name") }) }) { Icon(Icons.Outlined.Share, "Share a link") }
+                    // 0.7.2: a link that also signs the new device in, for the master and user managers
+                    if (AppState.can("users.manage", "*")) IconButton({ signinPick = it.s("package").ifEmpty { it.s("file").ifEmpty { it.s("path") } } to it.s("label").ifEmpty { it.s("name") } }) {
+                        Icon(Icons.Outlined.PersonAdd, "Share a link that signs in") }
                 }
             }
         }
     }
+}
+
+private var signinPick by mutableStateOf<Pair<String, String>?>(null)
+
+/** Who the sign-in link signs in as; then the usual share sheet. */
+@Composable
+fun DeploySigninDialog() {
+    val pick = signinPick ?: return
+    val ctx = LocalContext.current
+    var users by remember { mutableStateOf(listOf<String>()) }
+    var who by remember { mutableStateOf(AppState.me.s("user")) }
+    LaunchedEffect(Unit) { try { users = AppState.api("GET", "/api/users").a("users").objs().filter { it.s("status", "active") == "active" }.map { it.s("name") } } catch (_: Exception) {} }
+    AppDialog(onDismissRequest = { signinPick = null }, title = { Text("A link that signs in") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("The link downloads ${pick.second} and signs the new device's browser in once, as the account you choose. It works once, for 24 hours. Made for your own account it can use every device.", color = muted(), fontSize = 13.sp)
+            users.forEach { u -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(who == u, { who = u }); Text(u + if (u == AppState.me.s("user")) " (you)" else "") } }
+        }
+    }, confirmButton = { Button({ val p = pick; signinPick = null; deployShare(ctx, p.first, p.second, who) }, enabled = who.isNotEmpty()) { Text("Share") } },
+        dismissButton = { TextButton({ signinPick = null }) { Text("Cancel") } })
 }
 
 fun deployIcon(k: String): ImageVector = when (k) {
@@ -419,10 +444,10 @@ fun deployDownload(ctx: Context, path: String, name: String) {
     AppState.toast("Downloading $n to Downloads › Action Tunnel")
 }
 
-fun deployShare(ctx: Context, path: String, label: String) = AppState.scope.launchSafe {
-    val r = AppState.api("GET", "/api/deploy/link?path=" + enc(path))
+fun deployShare(ctx: Context, path: String, label: String, asUser: String = "") = AppState.scope.launchSafe {
+    val r = AppState.api("GET", "/api/deploy/link?path=" + enc(path) + if (asUser.isNotEmpty()) "&as=" + enc(asUser) else "")
     val links = r.a("links").strs()
-    val text = "Action Tunnel · $label\n${links.joinToString("\n")}\n(valid for 24 hours)"
+    val text = "Action Tunnel · $label\n${links.joinToString("\n")}\n" + if (asUser.isNotEmpty()) "(signs in as $asUser once; valid for 24 hours)" else "(valid for 24 hours)"
     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share the download link")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }

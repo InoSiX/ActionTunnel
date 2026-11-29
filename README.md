@@ -1,4 +1,4 @@
-# Action Tunnel 0.7.1
+# Action Tunnel 0.7.2
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.7.1-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.7.1.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.7.1-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.1_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.1_amd64.deb` |
+| `windows/ActionTunnel-0.7.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.7.2.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.7.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.2_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.2_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,60 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.7.2
+
+**Fixes.**
+- **Files and remote screens in the Windows app** no longer fail with "<device> answered instead
+  of <this PC>". A folder on another device is fetched by this device on the page's behalf, and
+  the answer was labelled with the other device's name, which the 0.7.1 page refused.
+- **Website backup to a NAS**: a destination that cannot be written now fails at once with the
+  reason, instead of every page failing with "no such file or directory". On Synology, Action
+  Tunnel runs as the DSM user *ActionTunnel*: give it Read/Write on the shared folder (Control
+  Panel › Shared Folder › Edit › Permissions › System internal user). The message says so.
+- **Monitor and PawnIO**: a PC with PawnIO no longer flips to "needs the PawnIO driver" whenever
+  its sensor helper restarts; the last readings stay and the helper restarts within seconds. A PC
+  without PawnIO gets an **Install on <PC>** button in the Monitor banner.
+- **Pop-out windows** (IRC chat and others) no longer blink between clear and solid as the mouse
+  moves over a see-through window: the Windows app reports the pointer from the window's bounds.
+- **Edit published folders**: ticking a subfolder no longer reloads the list (it kept jumping
+  back to the top); **Tick all / Untick all** added.
+- **ASUS router › Open router page** in a browser opens the router in a new tab (in a frame it
+  stayed blank: browsers block the device's own certificate there, and the router refuses frames).
+- **OctoPrint** says what is wrong (printer switched off, OctoPrint not connected to it, lost
+  after an error, connecting), instead of "not connected to OctoPrint (or busy)".
+- **Android** reports its real version (0.7.2, build 72).
+
+**Devices reach each other through the Cluster Master when they cannot directly.** Every call
+between devices (commands, Files, transfers, jobs, sync) tries the direct connection first. When
+it cannot be opened, the device connects to the Cluster Master, which passes the encrypted
+stream on: TLS stays end to end, pinned to the far device, so the Cluster Master cannot read it.
+The direct path is tried again every two minutes, so it is used again as soon as it works.
+
+**Voice chat hosted by the Cluster Master.** The Cluster Master runs a Mumble server (TCP 64738,
+always on while it holds the role, like the IRC chat). Activities › Voice › **Join cluster
+voice**: no address, no password, every device joins the same server. Mumble programs can join
+too, with your Action Tunnel account as user name and password. Switch it off in the site
+settings if you run your own Mumble server.
+
+**Android.** A **VPN quick-settings tile** and a **home-screen widget** switch the VPN to the
+Cluster Master on and off. **More › Full interface** shows the complete web interface inside the
+app (signed in, certificate pinned), so every function and setting is reachable from the phone,
+including remote shell, saved jobs, labels and diagnostics; **More › Voice** joins cluster voice.
+
+**Also new.**
+- New app icon everywhere (Windows, Android, Synology, web).
+- **Deploy On** shows the whole link. The master and user managers can make a link that
+  **downloads and signs in** the new device's browser once, as an account they choose (24 hours,
+  one use).
+- Every list of five or more checkboxes has **Tick all / Untick all**.
+- Monitor: rename any tile, and every temperature sensor (fans could already be renamed); the
+  names show on the web, in the Windows app and on Android.
+- Web chat: **Joins/leaves** is a switch like the others.
+- The VPN lists each device once, by its name: a phone that makes a new key (reinstalled app)
+  replaces its old entry, and the network map no longer keys VPN devices by address.
+- Files at phone width shows the names (the Type and Modified columns step aside); the device
+  tabs show the whole name with "this device" underneath.
 
 ## New in 0.7.1
 
