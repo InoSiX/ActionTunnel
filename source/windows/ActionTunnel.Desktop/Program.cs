@@ -196,7 +196,7 @@ namespace ActionTunnel.Desktop
         }
 
         public void PopClosed(string route) { pops.Remove(route); SavePops(); }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys));
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/")))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -428,7 +428,47 @@ namespace ActionTunnel.Desktop
             web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; OnNewWindow(e.Uri); };
             web.CoreWebView2.WebMessageReceived += (s, e) => { string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { } OnPageMessage(msg); };
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
+            web.CoreWebView2.ContextMenuRequested += OnContextMenu;
             return true;
+        }
+
+        /// <summary>
+        /// 0.7.1: the right-click menu of an app, not of a browser. Text editing, copying links
+        /// and pictures and spelling suggestions stay; Back, Save as, Print, Share, Inspect and
+        /// the like go, and "Reload" is added. Where the page has a menu of its own (Files), the
+        /// page shows that one instead.
+        /// </summary>
+        static readonly HashSet<string> KeepMenu = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "undo", "redo", "cut", "copy", "paste", "pasteAndMatchStyle", "selectAll", "copyLinkLocation", "copyImage", "copyImageLocation",
+            "emoji", "spellCheck", "spellCheckSuggestion", "spellCheckAddToDictionary", "spellCheckIgnore", "spellCheckLanguage", "other"
+        };
+
+        void OnContextMenu(object s, CoreWebView2ContextMenuRequestedEventArgs e)
+        {
+            try
+            {
+                var items = e.MenuItems;
+                for (int i = items.Count - 1; i >= 0; i--)
+                {
+                    var it = items[i];
+                    bool keep = it.Kind == CoreWebView2ContextMenuItemKind.Separator || KeepMenu.Contains(it.Name ?? "") || (it.Name ?? "").StartsWith("spellCheck", StringComparison.OrdinalIgnoreCase);
+                    if (!keep) items.RemoveAt(i);
+                }
+                // no separators at the start, the end, or twice in a row
+                for (int i = items.Count - 1; i >= 0; i--)
+                    if (items[i].Kind == CoreWebView2ContextMenuItemKind.Separator && (i == 0 || i == items.Count - 1 || items[i - 1].Kind == CoreWebView2ContextMenuItemKind.Separator)) items.RemoveAt(i);
+                if (!e.ContextMenuTarget.IsEditable && !e.ContextMenuTarget.HasSelection)
+                {
+                    var env = web.CoreWebView2.Environment;
+                    if (items.Count > 0) items.Add(env.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
+                    var reload = env.CreateContextMenuItem("Reload", null, CoreWebView2ContextMenuItemKind.Command);
+                    reload.CustomItemSelected += (o, a) => { try { web.CoreWebView2.Reload(); } catch { } };
+                    items.Add(reload);
+                }
+                if (items.Count == 0) e.Handled = true;
+            }
+            catch { }
         }
 
         /// <summary>

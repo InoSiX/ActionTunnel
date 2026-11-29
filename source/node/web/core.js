@@ -27,13 +27,15 @@ function applyTheme(save){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p
 applyTheme();matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>applyTheme());
 
 // ---------- state, API ----------
-const S={me:null,site:null,node:null,view:"home",sub:"",timers:[],adv:false,prefs:{},notesSeen:0};
+const S={gen:0,me:null,site:null,node:null,view:"home",sub:"",timers:[],adv:false,prefs:{},notesSeen:0};
 try{S.adv=localStorage.getItem("at_adv")==="1";S.notesSeen=+localStorage.getItem("at_seen")||0;S.node=localStorage.getItem("at_node")}catch(e){}
 async function api(path,method,body,node){
  const o={method:method||"GET",headers:{"X-AT":"1"},credentials:"same-origin"};
  if(node&&S.me&&node!==S.me.node)o.headers["X-AT-Node"]=node;
  if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
- const r=await fetch(path,o);let j={};const ct=r.headers.get("content-type")||"";
+ const g=S.gen,r=await fetch(path,o);let j={};
+ // 0.7.1: an answer from another device than the one asked is refused (never shown under the wrong name)
+ const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node);if(who&&want&&who!==want){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
  if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
  if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
@@ -120,9 +122,21 @@ document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){con
 async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
 
 // ---------- charts ----------
-function sparkSVG(vals,max,cls){vals=vals||[];if(!vals.length)return`<svg class="${cls||"spark"}"></svg>`;max=max||Math.max(1,...vals);
- const w=300,h=60,pts=vals.map((v,i)=>`${(i/Math.max(vals.length-1,1)*w).toFixed(1)},${(h-2-(v/max)*(h-4)).toFixed(1)}`).join(" ");
- return `<svg class="${cls||"spark"}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="trend"><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--accent)" fill-opacity=".12" stroke="none"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`}
+// 0.7.1: graphs with a soft gradient under the line (each graph has its own gradient id)
+let _gid=0;
+function sparkSVG(vals,max,cls,color){vals=vals||[];if(!vals.length)return`<svg class="${cls||"spark"}"></svg>`;max=max||Math.max(1,...vals);const c=color||"var(--accent)",id="sg"+(++_gid);
+ const w=300,h=60,pts=vals.map((v,i)=>`${(i/Math.max(vals.length-1,1)*w).toFixed(1)},${(h-2-(Math.min(v,max)/max)*(h-4)).toFixed(1)}`).join(" ");
+ return `<svg class="${cls||"spark"}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="trend"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".38"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs><polyline points="0,${h} ${pts} ${w},${h}" fill="url(#${id})" stroke="none"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`}
+// a ring gauge: the value as a gradient arc with a soft glow, the number in the middle
+const RINGC={cpu:["#34d399","#22d3ee"],mem:["#a78bfa","#60a5fa"],fan:["#22d3ee","#38bdf8"],temp:["#fbbf24","#f87171"],gpu:["#f472b6","#a78bfa"],disk:["#60a5fa","#34d399"]};
+function ringSVG(p,big,sub,kind,label){p=Math.max(0,Math.min(100,+p||0));const id="rg"+(++_gid),c=RINGC[kind]||["var(--accent)","var(--accent)"],r=40,C=2*Math.PI*r,hot=p>90?"crit":"";
+ return `<svg class="ring" viewBox="0 0 100 100" role="img" aria-label="${esc(label||"")} ${Math.round(p)}%"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient><filter id="${id}f" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2"/></filter></defs>
+  <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--line)" stroke-width="7" opacity=".7"/>
+  <circle cx="50" cy="50" r="${r}" fill="none" stroke="url(#${id})" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(p/100*C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)" filter="url(#${id}f)" opacity=".55"/>
+  <circle cx="50" cy="50" r="${r}" fill="none" stroke="url(#${id})" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(p/100*C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/>
+  ${label?`<text x="50" y="34" text-anchor="middle" class="rlbl">${esc(label)}</text>`:""}<text x="50" y="${label?57:55}" text-anchor="middle" class="rbig ${hot}">${esc(big)}</text>${sub?`<text x="50" y="${label?70:68}" text-anchor="middle" class="rsub">${esc(sub)}</text>`:""}</svg>`}
+// a fan that turns faster as its speed rises
+function fanSVG(rpm,size){const s=rpm>0?Math.max(.25,Math.min(3,1800/rpm)):0;return `<svg class="fanspin" width="${size||40}" height="${size||40}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="${s?`animation-duration:${s.toFixed(2)}s`:"animation:none"}"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s2 4-2 7M14 12c4 0 7 1 7 4s-4 2-7-2M12 14c0 4-1 7-4 7s-2-4 2-7M10 12c-4 0-7-1-7-4s4-2 7 2"/></svg>`}
 function lineChart(points,key,fmt,max){
  if(!points||points.length<2)return '<p class="muted small">Not enough history yet.</p>';
  const vals=points.map(p=>p[key]||0),mx=max||Math.max(1,...vals)*1.1,w=600,h=160,t0=points[0].t,t1=points[points.length-1].t;
@@ -159,9 +173,16 @@ function loginScreen(a,st,msg){
  <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
  <button class="btn pri">Sign in</button><p class="crit small" id="aerr"></p>
- <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.</p></form>`;
+ <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.</p></form><div id="pubpk"></div>`;
+ pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
+// 0.7.1: Action Tunnel for this device, without signing in (home network only)
+async function pubPackages(){const el=document.getElementById("pubpk");if(!el)return;let r;try{r=await fetch("/api/public/packages").then(x=>x.ok?x.json():null)}catch(e){return}
+ if(!r||!r.packages||!r.packages.length||!el.isConnected)return;const ua=navigator.userAgent,mine=/Android/i.test(ua)?"android":/Windows/i.test(ua)?"windows":/aarch64|arm64/i.test(ua)&&/Linux/i.test(ua)?"raspberry-pi-arm64":/Linux/i.test(ua)?"linux-x64":"";
+ const l=r.packages.slice().sort((a,b)=>(b.platform===mine)-(a.platform===mine));
+ el.innerHTML=`<section class="card" style="margin-top:14px"><h3 style="font-size:16px">Install Action Tunnel ${esc(r.version||"")}</h3><p class="small muted">Download it for this or another device. No account is needed for this.</p>
+  <div class="col" style="gap:6px;margin-top:8px">${l.map(p=>`<a class="btn ${p.platform===mine?"pri":""}" style="justify-content:flex-start" href="${esc(p.url)}" download>${svg("download",16)}<span class="grow" style="text-align:left">${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></a>`).join("")}</div></section>`}
 function requestScreen(a,st){
  a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
  <p class="muted small">Your request goes to the master of ${esc(st.site||"this cluster")}, who chooses what you can do.</p>
@@ -394,7 +415,7 @@ function route(){
  let h=(location.hash||"#/home").slice(2).split("/");
  if(POP){popShell();h=[POP.kind];if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
  S.view=h[0]||"home";S.sub=h.slice(1).join("/");
- S.timers.forEach(clearInterval);S.timers=[];
+ S.timers.forEach(clearInterval);S.timers=[];S.gen++;
  const top=S.view==="more"?"more":S.view;
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
@@ -402,6 +423,8 @@ function route(){
  const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
 addEventListener("hashchange",()=>{if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}
+// liveFor: true while the view that started a request is still the one on screen (0.7.1)
+function liveFor(g){return g===S.gen}
 
 VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBILE.includes(n[0])&&(navVisible(n[0])||n[0]==="transfers")).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
  <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};

@@ -36,9 +36,16 @@ func scopeCovers(sc []string, l Loc) bool {
 	return false
 }
 
+// fsAuthLocked: may the account read this location? Caller holds a.mu (0.7.1).
+func (a *App) fsAuthLocked(c *Ctx, l Loc) error { return a.fsAuthL(c, l, false) }
+
 func (a *App) fsAuth(c *Ctx, l Loc, write bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.fsAuthL(c, l, write)
+}
+
+func (a *App) fsAuthL(c *Ctx, l Loc, write bool) error {
 	if !scopeCovers(c.Scope, l) {
 		return errors.New("this transfer is not allowed to touch that location")
 	}
@@ -117,7 +124,7 @@ func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if ix := a.indexes[rr.ID]; ix != nil {
 			idx = ix.At
 		}
-		nodes = append(nodes, map[string]any{"os": n.OS, "id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "indexAt": idx, "wake": n.Wake})
+		nodes = append(nodes, map[string]any{"os": n.OS, "id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "sysRoots": n.SysRoots, "indexAt": idx, "wake": n.Wake})
 	}
 	stores := []map[string]any{}
 	if c.U.can("nas.use", a.node.NodeID) {
@@ -192,7 +199,24 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	sortEntries(ents)
-	writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path})
+	out := map[string]any{"entries": ents, "path": "/" + l.Path}
+	if l.Kind == "n" && a.folderIsSysRoot(l.Folder) {
+		out["sysRoot"] = true // the whole system disk: the page warns before changes (0.7.1)
+	}
+	writeJSON(w, 200, out)
+}
+
+// folderIsSysRoot: a shared folder that is the root of the system disk (/ or C:\).
+func (a *App) folderIsSysRoot(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, f := range a.node.Folders {
+		if f.Name == name {
+			p := filepath.Clean(f.Path)
+			return p == "/" || (len(p) <= 3 && len(p) >= 2 && p[1] == ':')
+		}
+	}
+	return false
 }
 
 func sortEntries(e []Entry) {
@@ -298,6 +322,14 @@ func setDownloadHeaders(w http.ResponseWriter, r *http.Request, name string) {
 	disp := "attachment"
 	if r.URL.Query().Get("preview") == "1" {
 		disp = "inline"
+		// a web page or SVG from a shared folder must not run scripts as the signed-in user;
+		// a PDF may be shown in the app's own viewer window (a frame of this page)
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		if strings.Contains(ct, "html") || strings.Contains(ct, "svg") || strings.Contains(ct, "xml") {
+			w.Header().Set("Content-Security-Policy", "sandbox; frame-ancestors 'self'")
+		} else {
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+		}
 	}
 	w.Header().Set("Content-Disposition", disp+"; filename*=UTF-8''"+urlEscape(name))
 }

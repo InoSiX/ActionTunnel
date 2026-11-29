@@ -807,3 +807,62 @@ var vncPackages = map[string][]map[string]string{
 func (a *App) hVNCPackages(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"packages": vncPackages})
 }
+
+// ---------- packages on the sign-in page (0.7.1) ----------
+// Someone on the home network who opens the web interface of a Cluster Node can download
+// Action Tunnel for their device without an account: the installable package of each
+// platform, through signed links that last a day. Not offered from the internet.
+var pubPkgs = struct {
+	sync.Mutex
+	at  time.Time
+	out []map[string]any
+}{}
+
+func (a *App) hPublicPackages(w http.ResponseWriter, r *http.Request) {
+	if !privateIP(clientIP(r)) {
+		fail(w, 403, "only on the home network")
+		return
+	}
+	pubPkgs.Lock()
+	defer pubPkgs.Unlock()
+	if pubPkgs.out == nil || time.Since(pubPkgs.at) > 10*time.Minute {
+		src := a.updateSource()
+		l, err := src.ghList("")
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"packages": []any{}, "error": err.Error()})
+			return
+		}
+		out := []map[string]any{}
+		pkg := regexp.MustCompile(`\.(apk|deb|spk|msi|exe)$`)
+		for _, e := range l {
+			lb, ok := deployLabels[e.Name]
+			if !ok || e.Type != "dir" {
+				continue
+			}
+			kids, err := src.ghList(e.Path)
+			if err != nil {
+				continue
+			}
+			for _, k := range kids {
+				if k.Type == "file" && pkg.MatchString(k.Name) {
+					out = append(out, map[string]any{"label": lb[0], "icon": lb[1], "platform": e.Name, "name": k.Name, "path": k.Path, "size": k.Size})
+					break
+				}
+			}
+		}
+		pubPkgs.out, pubPkgs.at = out, time.Now()
+	}
+	exp := time.Now().Add(24 * time.Hour).Unix()
+	res := []map[string]any{}
+	for _, p := range pubPkgs.out {
+		x := map[string]any{}
+		for k, v := range p {
+			x[k] = v
+		}
+		ps := p["path"].(string)
+		q := url.Values{"path": {ps}, "exp": {strconv.FormatInt(exp, 10)}, "sig": {a.deploySig(ps, exp)}}
+		x["url"] = "/api/deploy/dl?" + q.Encode()
+		res = append(res, x)
+	}
+	writeJSON(w, 200, map[string]any{"packages": res, "version": version})
+}

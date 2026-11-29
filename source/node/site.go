@@ -91,6 +91,7 @@ type NodeRec struct {
 	PublicIP  string          `json:"publicIp,omitempty"`
 	DDNS      string          `json:"ddns,omitempty"`
 	Folders   []string        `json:"folders"`
+	SysRoots  []string        `json:"sysRoots,omitempty"` // shared folders that are a whole system disk (0.7.1)
 	Caps      []string        `json:"caps"`
 	Wake      string          `json:"wake"` // ready, sleep-only, not-ready, unknown
 	WakeWhy   string          `json:"wakeWhy,omitempty"`

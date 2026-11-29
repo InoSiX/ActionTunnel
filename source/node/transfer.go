@@ -51,30 +51,32 @@ type Attn struct {
 type Job struct {
 	ID string `json:"id"`
 	JobSpec
-	Owner     string   `json:"owner"`
-	Grant     string   `json:"-"` // never sent in API answers; persisted through jobDisk
-	Status    string   `json:"status"`
-	Total     int64    `json:"total"`
-	Done      int64    `json:"done"`
-	Files     int      `json:"files"`
-	FilesDone int      `json:"filesDone"`
-	Skipped   int      `json:"skipped"`
-	Speed     float64  `json:"speed"`
-	Current   string   `json:"current"`
-	Phase     string   `json:"phase,omitempty"` // verifying: the copy is being checked (0.7.0)
-	Resumed   bool     `json:"resumed,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	Attention *Attn    `json:"attention,omitempty"`
-	Skip      []string `json:"-"`
-	Created   int64    `json:"created"`
-	Started   int64    `json:"started,omitempty"`
-	Finished  int64    `json:"finished,omitempty"`
-	Order     int64    `json:"order"`
-	Woken     []string `json:"woken,omitempty"`
-	Log       []string `json:"log,omitempty"`
-	Source    string   `json:"source,omitempty"` // phone, schedule, connector
-	Node      string   `json:"node"`
-	NodeName  string   `json:"nodeName"`
+	Owner     string         `json:"owner"`
+	Grant     string         `json:"-"` // never sent in API answers; persisted through jobDisk
+	Status    string         `json:"status"`
+	Total     int64          `json:"total"`
+	Done      int64          `json:"done"`
+	Files     int            `json:"files"`
+	FilesDone int            `json:"filesDone"`
+	Skipped   int            `json:"skipped"`
+	Reasons   map[string]int `json:"reasons,omitempty"` // why items were skipped, with counts (website backup, 0.7.1)
+	SkipLog   []string       `json:"skipLog,omitempty"` // the last skipped items and why
+	Speed     float64        `json:"speed"`
+	Current   string         `json:"current"`
+	Phase     string         `json:"phase,omitempty"` // verifying: the copy is being checked (0.7.0)
+	Resumed   bool           `json:"resumed,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Attention *Attn          `json:"attention,omitempty"`
+	Skip      []string       `json:"-"`
+	Created   int64          `json:"created"`
+	Started   int64          `json:"started,omitempty"`
+	Finished  int64          `json:"finished,omitempty"`
+	Order     int64          `json:"order"`
+	Woken     []string       `json:"woken,omitempty"`
+	Log       []string       `json:"log,omitempty"`
+	Source    string         `json:"source,omitempty"` // phone, schedule, connector
+	Node      string         `json:"node"`
+	NodeName  string         `json:"nodeName"`
 
 	pause, cancel bool
 	answer        chan [2]string

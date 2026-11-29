@@ -52,6 +52,9 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Toys
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -145,6 +148,7 @@ val TILE_KINDS = listOf(
     TileDef("memGraph", "Memory graph"), TileDef("fan", "Fan"), TileDef("disk", "Fullest disk"), TileDef("net", "Network"),
     TileDef("netGraph", "Network graph"), TileDef("tempGraph", "Temp graph"), TileDef("power", "Power buttons", 2), TileDef("wake", "Wake"),
     TileDef("remote", "Remote desktop"), TileDef("web", "Web interface"),
+    TileDef("cpuRing", "CPU ring"), TileDef("memRing", "Memory ring"), TileDef("fanSpin", "Fan (spinning)"), TileDef("rings", "Performance rings", 2),
 )
 
 fun tileKinds(n: JSONObject): List<TileDef> = TILE_KINDS.filter {
@@ -152,7 +156,7 @@ fun tileKinds(n: JSONObject): List<TileDef> = TILE_KINDS.filter {
         "power" -> hasPower(n)
         "remote" -> canRemote(n)
         "web" -> n.s("webUi").isNotEmpty()
-        "fan" -> n.s("os") == "windows" || Metrics.sensors(Metrics.cache[n.s("id")], "fan").isNotEmpty()
+        "fan", "fanSpin" -> n.s("os") == "windows" || Metrics.sensors(Metrics.cache[n.s("id")], "fan").isNotEmpty()
         else -> true
     }
 }
@@ -379,6 +383,27 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             val h = Metrics.hist[id] ?: emptyList()
             val vals = when (def.kind) { "cpuGraph" -> m?.a("cpuHist")?.nums()?.takeIf { it.size > 1 } ?: h.map { it.cpu }; "memGraph" -> h.map { it.mem }; "tempGraph" -> h.map { it.temp }; else -> h.map { it.net } }
             Spark(vals, if (def.kind == "netGraph") (vals.maxOrNull() ?: 1.0).coerceAtLeast(1.0) else 100.0, 34)
+        }
+        // 0.7.1: the modern tiles, as on the web
+        "cpuRing" -> TileBox(onClick = onOpen) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Ring(m?.d("cpu") ?: 0.0, tileValue("cpu", m), "CPU", "cpu") } }
+        "memRing" -> TileBox(onClick = onOpen) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Ring(Metrics.memPct(m), tileValue("mem", m), "RAM", "mem") } }
+        "rings" -> TileBox(onClick = onOpen) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Ring(m?.d("cpu") ?: 0.0, tileValue("cpu", m), "CPU", "cpu", 76.dp)
+                Ring(Metrics.memPct(m), tileValue("mem", m), "RAM", "mem", 76.dp)
+                Ring(Metrics.cpuTemp(m) ?: 0.0, tileValue("temp", m), "Temp", "temp", 76.dp)
+            }
+        }
+        "fanSpin" -> TileBox(onClick = onOpen) {
+            TileLabel("Fan")
+            val rpm = Metrics.fan(m) ?: 0.0
+            val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "fan")
+            val ms = if (rpm > 0) (1800.0 / rpm * 1000).coerceIn(250.0, 3000.0).toInt() else 0
+            val angle by turn.animateFloat(0f, if (ms > 0) 360f else 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(maxOf(ms, 250), easing = androidx.compose.animation.core.LinearEasing)), label = "a")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Toys, null, Modifier.size(26.dp).graphicsLayer { rotationZ = angle }, tint = Color(0xFF22D3EE))
+                Spacer(Modifier.width(8.dp)); Text(if (rpm > 0) "${rpm.toInt()} rpm" else "–", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         else -> TileBox(onClick = onOpen) {
             TileLabel(def.label)

@@ -204,6 +204,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Width   int    `json:"width"`
 		Quality int    `json:"quality"`
 		Monitor int    `json:"monitor"`
+		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -225,7 +226,11 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
-	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(a.rtcICE())})
+	ice := a.rtcICE()
+	if in.Direct {
+		ice = iceDirectOnly(ice)
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(ice)})
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
@@ -290,7 +295,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
-	opts, _ := json.Marshal(map[string]int{"fps": clampInt(in.FPS, 1, 30, 10), "width": clampInt(in.Width, 640, 3840, 1600),
+	opts, _ := json.Marshal(map[string]int{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
 		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor})
 	a.mu.Lock()
 	port := a.node.Port
@@ -350,6 +355,25 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}()
 	writeJSON(w, 200, map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id})
+}
+
+// iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two
+// devices or not at all (0.7.1).
+func iceDirectOnly(l []map[string]any) []map[string]any {
+	out := []map[string]any{}
+	for _, s := range l {
+		keep := []string{}
+		us, _ := s["urls"].([]string)
+		for _, u := range us {
+			if !strings.HasPrefix(u, "turn") {
+				keep = append(keep, u)
+			}
+		}
+		if len(keep) > 0 {
+			out = append(out, map[string]any{"urls": keep})
+		}
+	}
+	return out
 }
 
 func clampInt(v, lo, hi, def int) int {

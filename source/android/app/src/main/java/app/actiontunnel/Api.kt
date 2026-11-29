@@ -219,6 +219,8 @@ class SiteConn(val site: SiteEntry) {
     }
 
     fun rawPut(p: String, body: RequestBody): Response = longClient.newCall(build("PUT", p, body, null)).execute()
+    /** A body that is not JSON (a file for the chat, 0.7.1), to a chosen device. */
+    fun rawPost(p: String, body: RequestBody, node: String?): Response = longClient.newCall(build("POST", p, body, node)).execute()
 }
 
 object Pairing {

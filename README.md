@@ -1,4 +1,4 @@
-# Action Tunnel 0.7.0
+# Action Tunnel 0.7.1
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.7.0-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.7.0.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.7.0-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.0_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.6.9_amd64.deb` |
+| `windows/ActionTunnel-0.7.1-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.7.1.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.7.1-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.1_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.1_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,44 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.7.1
+
+**Fixes.** Monitor never shows one device's readings under another's: an answer from the wrong
+device (a slow request finishing after you switched, or an address that moved to another device)
+is refused, and the stale address is forgotten. Disk usage no longer counts /proc, /sys and /dev
+(the "128 TB kcore"). The ASUS router addon reads firmware that sends broken JSON, and has a
+**Refresh** button. Pairing from a screenshot or photo on Android tries harder (several sizes,
+light-on-dark codes, large photos).
+
+**Files.** Every device is listed, including the one you are using (with *Share a folder* when it
+has none). A folder that is a whole system disk ("/" on a NAS) is never opened by default and shows
+a warning. The folder bar is smaller, with the buttons beside it; *New folder* has a folder icon;
+the extension has its own **Type** column. Double-click a picture, video, music, PDF or text file
+to open it in a window of its own (also right-click › Open in a window).
+
+**Website backup.** With "links to follow: 0" only the first page and what it uses are saved
+(header links such as *next* and *amphtml* were followed before). The download rate, what was
+found and saved, and **why** items were skipped (with the last ones) are shown; the list no longer
+blinks. Devices without root certificates of their own (some NAS) use Mozilla's. **Saved copies**
+are shown as tiles (a picture of the page and its title) or a list, and open in a plain window
+that works without the internet.
+
+**Remote screen.** Capture and encoding overlap, and one GDI call copies and scales the screen:
+frame rates up to 60 instead of about 10. **Direct only** keeps the picture off the Cluster
+Master's relay.
+
+**Activities.** Chat hides *joined/left* lines (a button shows them), sends **files** (IRC programs
+are offered them by DCC, and can send by DCC too) and pops out. **Voice (Mumble)**: a Mumble client
+with channels, text, push-to-talk or an open microphone, in a window of its own if you like; the
+device you are on connects to the Mumble server directly. Android has Chat and Website backup.
+
+**Also.** Task Manager columns sort (click again to reverse); startup apps have proper switches.
+Monitor and Home have modern tiles (rings, a performance dashboard, minimal bars, a core grid, a
+spinning fan), and the tile pickers show a preview. The sign-in page offers the installers for
+download on the home network. On Synology, Action Tunnel opens as a DSM window, with a **Web
+interface** button in its title bar. The Windows app's right-click menu is the app's own (editing,
+copying, Reload) rather than a browser's.
 
 ## New in 0.7.0
 

@@ -33,3 +33,6 @@
 | 28 | Remote screen agent as SYSTEM (0.7.0) reaches elevated programs and the sign-in screen. Ctrl+Alt+Del needs Windows' *SoftwareSASGeneration* policy | Policy left as it is; Keys › Ctrl+Alt+Del works only where an administrator allowed it |
 | 29 | Website backup: respect robots.txt? | Not checked: it saves sites the person chooses, at a modest pace (4 at a time). Pages built by scripts after loading are saved as delivered |
 | 30 | Video previews in Files need ffmpeg on the device that holds the video | Not bundled; pictures work everywhere |
+| 31 | Mumble voice: also in the Android app (native Opus)? | Web and Windows app only for now (WebCodecs); the Android app has Chat and Website backup |
+| 32 | Synology: the DSM window is now a DSM application (main.js). Keep the old iframe "legacy" entry as a fallback? | Replaced; the full web interface is one click away in the window's title bar |
+

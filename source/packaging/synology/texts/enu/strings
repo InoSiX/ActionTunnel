@@ -1,0 +1,4 @@
+[app]
+title="Action Tunnel"
+open_full="Open the full web interface in a browser tab"
+load_failed="Action Tunnel could not be opened. Start the package in Package Center."

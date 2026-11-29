@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1858710568,
+  "expires": 1859012476,
   "files": {
     "linux-amd64": {
-      "sha256": "cdf9025623a7ce1dcedc07b5be25726af1d454ea31579bee27709bc52cc80f0f",
-      "size": "19308728",
+      "sha256": "361ec62a437b68c11efc8af5f8a3e8a68ce6c7300a23c7b797ef4192261f979e",
+      "size": "19751096",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "6ecd53ad96769055fa5dd16a1eb2593a9ffc827c71cd20473a555f8b27b2fb8e",
-      "size": "18350264",
+      "sha256": "7255362f60398b39410809d2d9c6ce3481753a8956163a42eecf11470d8297be",
+      "size": "18743480",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "f079d13585dbe5f5a3ceda11641602f9ac5edccd22949218101d3c8306e65f1a",
-      "size": "15741002",
-      "url": "android/ActionTunnel-0.7.0.apk"
+      "sha256": "6bda72922c79879d9674f7056b931d005855eb3947f630b386ea19c106bb24ca",
+      "size": "15790154",
+      "url": "android/ActionTunnel-0.7.1.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "bd9803c421ef05cba2d9ee7783c6d10bf4f2153c8045f2e5d0ab403e110235e0",
-      "size": "6187688",
-      "url": "linux-x64/actiontunnel_0.7.0_amd64.deb"
+      "sha256": "f18fb55fc351c07823e8c697ff2834756ae11c2eab0c4332241b4b28936e1a31",
+      "size": "6373602",
+      "url": "linux-x64/actiontunnel_0.7.1_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "dd2bf42df9ecf368eb55013a050430956da30c9363e3a369077ef6c86ee797ff",
-      "size": "5597470",
-      "url": "raspberry-pi-arm64/actiontunnel_0.7.0_arm64.deb"
+      "sha256": "309c2f70c1a7959abc2d2a46c13b085e03bc6c60b2428fd3a0849c2d98564381",
+      "size": "5774358",
+      "url": "raspberry-pi-arm64/actiontunnel_0.7.1_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "6ca130000c7259270b890fe697174ac5316a3dab8d8cdea3e7ef1dafd583893c",
-      "size": "7587840",
-      "url": "synology/ActionTunnel-0.7.0-x86_64.spk"
+      "sha256": "936b39fc42b1fae7c66f49941992552d34977c0e8d8457e02159daac8d6e0239",
+      "size": "7792640",
+      "url": "synology/ActionTunnel-0.7.1-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "0cad5256f700f23db1b48f1c7842daa4e7dbb18ed9511f42a268baabca09adab",
-      "size": "7473292",
-      "url": "windows/ActionTunnel-0.7.0-Setup.exe"
+      "sha256": "cb9270caf6b7d48a6f6cdc2a47b44f59fecd584665826953c4cc6a604fbd0f7e",
+      "size": "7656482",
+      "url": "windows/ActionTunnel-0.7.1-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "0cad5256f700f23db1b48f1c7842daa4e7dbb18ed9511f42a268baabca09adab",
-      "size": "7473292",
-      "url": "windows/ActionTunnel-0.7.0-Setup.exe"
+      "sha256": "cb9270caf6b7d48a6f6cdc2a47b44f59fecd584665826953c4cc6a604fbd0f7e",
+      "size": "7656482",
+      "url": "windows/ActionTunnel-0.7.1-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "d4a79ffe1471aeff3cf3834b60eb8e980006582299f7068d4ef90b23272b8c65",
-      "size": "19975168",
+      "sha256": "3b993104b1f681de740ec26956dc722a7bae31318a9389473b7753bb5d21cc97",
+      "size": "20419584",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "070014db556678332b95c68268699a5d7e3b49884dae1fc416f1d967a20246c0",
-      "size": "107008",
+      "sha256": "ba04b75980dd0142d9fc5c0f8ac596ed1e98c4d5502f9c0aa0ecddf965aa2f08",
+      "size": "110592",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "84ffe9f919c927127d5297df316bd58db19f0eb00e2db8ad74465bc14d5b3b80",
+      "sha256": "2d4209b2ea28dcc3f451f7c08c42dc06d02d355c7d07a9862522ea326b3ba125",
       "size": "22528",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "",
-  "sig": "zegw1m4LC66V0/6/pqgZusBsjxqQLYpysUJCMqvnACX5MYxenROfMr7v9lsVdAr6KSjKdQj4w6bvGzRbE/4MDg==",
-  "version": "0.7.0"
+  "notes": "Wrong-device metrics fixed; Files pop-out viewer; website backup feedback and offline viewer; remote screen up to 60 fps; chat files and DCC; Mumble voice; modern tiles; DSM application",
+  "sig": "syCneARB8GXSEfnoLV45vwpi0X0Euo0tpVcCyq1en6sBn/WgmYAced+HcwBs1JkbXmtxHJZsGcduegVOwdayAQ==",
+  "version": "0.7.1"
 }

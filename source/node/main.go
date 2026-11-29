@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.0"
+	version       = "0.7.1"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -612,6 +612,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
+	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
+	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
+	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
@@ -715,6 +718,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/node/apply", node("devices.config", a.hPendingApply))
 	m.HandleFunc("POST /api/node/cert", node("devices.config", a.hCertImport))
 	m.HandleFunc("GET /api/browse", node("devices.config", a.hBrowse))
+	m.HandleFunc("GET /api/webcopies", a.api("", false, a.hWebCopies))
+	m.HandleFunc("DELETE /api/webcopies", a.api("files.transfer", false, a.hWebCopyDel))
+	m.HandleFunc("POST /api/webcopies/open", a.api("", false, a.hWebCopyOpen))
+	m.HandleFunc("GET /webcopy/", a.hWebCopyServe)
 	m.HandleFunc("POST /api/folders", node("devices.config", a.hFolderAdd))
 	m.HandleFunc("DELETE /api/folders", node("devices.config", a.hFolderDel))
 	m.HandleFunc("PUT /api/folders", node("devices.config", a.hFolderEdit))
@@ -773,6 +780,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/deploy", site("", a.hDeploy))
 	m.HandleFunc("GET /api/deploy/link", site("", a.hDeployLink))
 	m.HandleFunc("GET /api/deploy/dl", a.hDeployDownload)
+	m.HandleFunc("GET /api/public/packages", a.hPublicPackages)
 	m.HandleFunc("GET /api/vnc/packages", site("", a.hVNCPackages))
 	m.HandleFunc("GET /api/inbox", site("", a.hInbox))
 	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))

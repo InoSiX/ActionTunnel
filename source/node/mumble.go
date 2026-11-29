@@ -1,0 +1,597 @@
+package main
+
+// ---------- Mumble voice chat (0.7.1) ----------
+//
+// A Mumble client in the apps. The device the app is connected to (the PC itself in the
+// Windows app: never through the Cluster Master) holds the connection to the Mumble server
+// (TLS, the Mumble protocol) and passes it to the page over a WebSocket: channels, people
+// and text as JSON, voice as Opus frames, which the page decodes and encodes itself
+// (WebCodecs). Voice travels in the TCP connection (Mumble's "UDP tunnel"), which every
+// Mumble server accepts.
+
+import (
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/websocket"
+)
+
+// Mumble's control messages
+const (
+	mVersion       = 0
+	mUDPTunnel     = 1
+	mAuthenticate  = 2
+	mPing          = 3
+	mReject        = 4
+	mServerSync    = 5
+	mChannelRemove = 6
+	mChannelState  = 7
+	mUserRemove    = 8
+	mUserState     = 9
+	mTextMessage   = 11
+	mPermDenied    = 12
+	mCodecVersion  = 21
+)
+
+// ---- a small protobuf writer and reader (the few fields Mumble needs) ----
+
+type pbuf []byte
+
+func (b pbuf) varint(v uint64) pbuf {
+	for v >= 0x80 {
+		b = append(b, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(b, byte(v))
+}
+func (b pbuf) uint(f int, v uint64) pbuf { return b.varint(uint64(f << 3)).varint(v) }
+func (b pbuf) boolean(f int, v bool) pbuf {
+	x := uint64(0)
+	if v {
+		x = 1
+	}
+	return b.uint(f, x)
+}
+func (b pbuf) str(f int, s string) pbuf {
+	return b.varint(uint64(f<<3 | 2)).varint(uint64(len(s))).raw(s)
+}
+func (b pbuf) raw(s string) pbuf { return append(b, s...) }
+
+type pbField struct {
+	n   int
+	v   uint64
+	b   []byte
+	wt  int
+	err bool
+}
+
+func pbRead(b []byte) []pbField {
+	out := []pbField{}
+	rd := func() (uint64, bool) {
+		v, n := binary.Uvarint(b)
+		if n <= 0 {
+			return 0, false
+		}
+		b = b[n:]
+		return v, true
+	}
+	for len(b) > 0 {
+		k, ok := rd()
+		if !ok {
+			break
+		}
+		f := pbField{n: int(k >> 3), wt: int(k & 7)}
+		switch f.wt {
+		case 0:
+			f.v, ok = rd()
+		case 1:
+			if len(b) < 8 {
+				return out
+			}
+			f.v, b = binary.LittleEndian.Uint64(b), b[8:]
+		case 2:
+			var l uint64
+			l, ok = rd()
+			if !ok || uint64(len(b)) < l {
+				return out
+			}
+			f.b, b = b[:l], b[l:]
+		case 5:
+			if len(b) < 4 {
+				return out
+			}
+			f.v, b = uint64(binary.LittleEndian.Uint32(b)), b[4:]
+		default:
+			return out
+		}
+		if !ok {
+			return out
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// ---- Mumble's own varint, used in voice packets ----
+
+func mvarintPut(b []byte, v uint64) []byte {
+	switch {
+	case v < 0x80:
+		return append(b, byte(v))
+	case v < 0x4000:
+		return append(b, byte(v>>8)|0x80, byte(v))
+	case v < 0x200000:
+		return append(b, byte(v>>16)|0xC0, byte(v>>8), byte(v))
+	case v < 0x10000000:
+		return append(b, byte(v>>24)|0xE0, byte(v>>16), byte(v>>8), byte(v))
+	case v < 0x100000000:
+		return append(b, 0xF0, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
+	}
+	b = append(b, 0xF4)
+	for i := 7; i >= 0; i-- {
+		b = append(b, byte(v>>(8*i)))
+	}
+	return b
+}
+
+func mvarintGet(b []byte) (uint64, int) {
+	if len(b) == 0 {
+		return 0, 0
+	}
+	c := b[0]
+	need := func(n int) bool { return len(b) >= n }
+	switch {
+	case c&0x80 == 0:
+		return uint64(c & 0x7F), 1
+	case c&0xC0 == 0x80:
+		if !need(2) {
+			return 0, 0
+		}
+		return uint64(c&0x3F)<<8 | uint64(b[1]), 2
+	case c&0xE0 == 0xC0:
+		if !need(3) {
+			return 0, 0
+		}
+		return uint64(c&0x1F)<<16 | uint64(b[1])<<8 | uint64(b[2]), 3
+	case c&0xF0 == 0xE0:
+		if !need(4) {
+			return 0, 0
+		}
+		return uint64(c&0x0F)<<24 | uint64(b[1])<<16 | uint64(b[2])<<8 | uint64(b[3]), 4
+	case c&0xFC == 0xF0:
+		if !need(5) {
+			return 0, 0
+		}
+		return uint64(binary.BigEndian.Uint32(b[1:5])), 5
+	case c&0xFC == 0xF4:
+		if !need(9) {
+			return 0, 0
+		}
+		return binary.BigEndian.Uint64(b[1:9]), 9
+	}
+	return 0, 0
+}
+
+// ---- the connection ----
+
+type mumbleConn struct {
+	c       *tls.Conn
+	wmu     sync.Mutex
+	session uint32
+	seq     uint64
+	out     func(v any)    // JSON to the page
+	voice   func(b []byte) // a voice frame to the page
+	users   map[uint32]map[string]any
+	chans   map[uint32]map[string]any
+	mu      sync.Mutex
+	closed  chan struct{}
+	fp      string
+}
+
+func (m *mumbleConn) send(t uint16, payload []byte) error {
+	h := make([]byte, 6, 6+len(payload))
+	binary.BigEndian.PutUint16(h, t)
+	binary.BigEndian.PutUint32(h[2:], uint32(len(payload)))
+	m.wmu.Lock()
+	defer m.wmu.Unlock()
+	m.c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_, err := m.c.Write(append(h, payload...))
+	return err
+}
+
+func mumbleDial(addr, user, pass, pin string) (*mumbleConn, error) {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, "64738")
+	}
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	c, err := tls.DialWithDialer(d, "tcp", addr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return nil, fmt.Errorf("could not reach the Mumble server at %s: %v", addr, err)
+	}
+	st := c.ConnectionState()
+	fp := ""
+	if len(st.PeerCertificates) > 0 {
+		h := sha256.Sum256(st.PeerCertificates[0].Raw)
+		fp = hex.EncodeToString(h[:])
+	}
+	if pin != "" && fp != pin {
+		c.Close()
+		return nil, errors.New("the Mumble server's certificate changed since you last connected. If you expected this, forget the server's certificate and connect again.")
+	}
+	m := &mumbleConn{c: c, users: map[uint32]map[string]any{}, chans: map[uint32]map[string]any{}, closed: make(chan struct{}), fp: fp}
+	// version 1.4: voice in the long-standing format every server understands
+	m.send(mVersion, pbuf{}.uint(1, 1<<16|4<<8).str(2, "Action Tunnel "+version).str(3, "Action Tunnel").str(4, version))
+	m.send(mAuthenticate, pbuf{}.str(1, user).str(2, pass).boolean(5, true))
+	return m, nil
+}
+
+func (m *mumbleConn) close() {
+	select {
+	case <-m.closed:
+	default:
+		close(m.closed)
+		m.c.Close()
+	}
+}
+
+func (m *mumbleConn) pinger() {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-m.closed:
+			return
+		case <-t.C:
+			if m.send(mPing, pbuf{}.uint(1, uint64(time.Now().Unix()))) != nil {
+				m.close()
+				return
+			}
+		}
+	}
+}
+
+func (m *mumbleConn) state() map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	us, cs := []map[string]any{}, []map[string]any{}
+	for _, u := range m.users {
+		us = append(us, u)
+	}
+	for _, c := range m.chans {
+		cs = append(cs, c)
+	}
+	return map[string]any{"t": "state", "users": us, "channels": cs, "me": m.session}
+}
+
+// reader handles what the server sends until the connection ends.
+func (m *mumbleConn) reader() error {
+	defer m.close()
+	h := make([]byte, 6)
+	for {
+		m.c.SetReadDeadline(time.Now().Add(60 * time.Second))
+		if _, err := io.ReadFull(m.c, h); err != nil {
+			return err
+		}
+		t, n := binary.BigEndian.Uint16(h), binary.BigEndian.Uint32(h[2:])
+		if n > 8<<20 {
+			return errors.New("message too large")
+		}
+		b := make([]byte, n)
+		if _, err := io.ReadFull(m.c, b); err != nil {
+			return err
+		}
+		switch t {
+		case mUDPTunnel:
+			m.voiceIn(b)
+		case mReject:
+			why := ""
+			for _, f := range pbRead(b) {
+				if f.n == 2 {
+					why = string(f.b)
+				}
+			}
+			if why == "" {
+				why = "the server refused the sign-in"
+			}
+			m.out(map[string]any{"t": "error", "text": why})
+			return errors.New(why)
+		case mServerSync:
+			for _, f := range pbRead(b) {
+				switch f.n {
+				case 1:
+					m.session = uint32(f.v)
+				case 3:
+					m.out(map[string]any{"t": "text", "from": "", "text": string(f.b), "welcome": true})
+				}
+			}
+			m.out(map[string]any{"t": "ready", "me": m.session, "fp": m.fp})
+			m.out(m.state())
+		case mChannelState:
+			m.mu.Lock()
+			var id uint32
+			fs := pbRead(b)
+			for _, f := range fs {
+				if f.n == 1 {
+					id = uint32(f.v)
+				}
+			}
+			ch := m.chans[id]
+			if ch == nil {
+				ch = map[string]any{"id": id, "parent": -1, "name": "", "position": 0}
+				m.chans[id] = ch
+			}
+			for _, f := range fs {
+				switch f.n {
+				case 2:
+					ch["parent"] = f.v
+				case 3:
+					ch["name"] = string(f.b)
+				case 5:
+					ch["description"] = string(f.b)
+				case 9:
+					ch["position"] = int32(f.v)
+				}
+			}
+			cp := map[string]any{"t": "channel"}
+			for k, v := range ch {
+				cp[k] = v
+			}
+			m.mu.Unlock()
+			m.out(cp)
+		case mChannelRemove:
+			for _, f := range pbRead(b) {
+				if f.n == 1 {
+					m.mu.Lock()
+					delete(m.chans, uint32(f.v))
+					m.mu.Unlock()
+					m.out(map[string]any{"t": "channelGone", "id": f.v})
+				}
+			}
+		case mUserState:
+			m.mu.Lock()
+			var id uint32
+			fs := pbRead(b)
+			for _, f := range fs {
+				if f.n == 1 {
+					id = uint32(f.v)
+				}
+			}
+			u := m.users[id]
+			if u == nil {
+				u = map[string]any{"session": id, "name": "", "channel": 0}
+				m.users[id] = u
+			}
+			for _, f := range fs {
+				switch f.n {
+				case 3:
+					u["name"] = string(f.b)
+				case 5:
+					u["channel"] = f.v
+				case 6:
+					u["mute"] = f.v != 0
+				case 7:
+					u["deaf"] = f.v != 0
+				case 9:
+					u["selfMute"] = f.v != 0
+				case 10:
+					u["selfDeaf"] = f.v != 0
+				}
+			}
+			cp := map[string]any{"t": "user"}
+			for k, v := range u {
+				cp[k] = v
+			}
+			m.mu.Unlock()
+			m.out(cp)
+		case mUserRemove:
+			for _, f := range pbRead(b) {
+				if f.n == 1 {
+					m.mu.Lock()
+					delete(m.users, uint32(f.v))
+					m.mu.Unlock()
+					m.out(map[string]any{"t": "userGone", "session": f.v})
+				}
+			}
+		case mTextMessage:
+			var actor uint64
+			text := ""
+			for _, f := range pbRead(b) {
+				switch f.n {
+				case 1:
+					actor = f.v
+				case 5:
+					text = string(f.b)
+				}
+			}
+			m.mu.Lock()
+			name := ""
+			if u := m.users[uint32(actor)]; u != nil {
+				name, _ = u["name"].(string)
+			}
+			m.mu.Unlock()
+			m.out(map[string]any{"t": "text", "from": name, "session": actor, "text": text})
+		case mPermDenied:
+			why := ""
+			for _, f := range pbRead(b) {
+				if f.n == 4 {
+					why = string(f.b)
+				}
+			}
+			if why == "" {
+				why = "the server did not allow that"
+			}
+			m.out(map[string]any{"t": "notice", "text": why})
+		}
+	}
+}
+
+// voiceIn: an Opus frame from someone: [type/target][session][sequence][opus header][data]
+func (m *mumbleConn) voiceIn(b []byte) {
+	if len(b) < 2 || b[0]>>5 != 4 { // only Opus
+		return
+	}
+	p := b[1:]
+	sess, n := mvarintGet(p)
+	if n == 0 {
+		return
+	}
+	p = p[n:]
+	if _, n = mvarintGet(p); n == 0 { // sequence
+		return
+	}
+	p = p[n:]
+	hdr, n := mvarintGet(p)
+	if n == 0 {
+		return
+	}
+	p = p[n:]
+	size := int(hdr & 0x1FFF)
+	if size > len(p) {
+		return
+	}
+	out := make([]byte, 5+size)
+	binary.BigEndian.PutUint32(out, uint32(sess))
+	if hdr&0x2000 != 0 {
+		out[4] = 1 // the last frame: they stopped talking
+	}
+	copy(out[5:], p[:size])
+	m.voice(out)
+}
+
+// voiceOut: a frame from the page's microphone.
+func (m *mumbleConn) voiceOut(frame []byte, last bool) {
+	if len(frame) > 0x1FFF {
+		return
+	}
+	pk := []byte{4 << 5}
+	pk = mvarintPut(pk, m.seq)
+	m.seq += 2 // 20 ms frames, counted in 10 ms steps
+	h := uint64(len(frame))
+	if last {
+		h |= 0x2000
+	}
+	pk = mvarintPut(pk, h)
+	pk = append(pk, frame...)
+	m.send(mUDPTunnel, pk)
+}
+
+// GET /api/mumble (WebSocket): {"t":"connect",server,user,password,pin} first; then
+// {"t":"text",text,channel} · {"t":"join",channel} · {"t":"mute"/"deaf",on}; binary = an
+// Opus frame of 20 ms (first byte 1 on the last frame of a sentence).
+func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	websocket.Server{Handshake: func(cfg *websocket.Config, req *http.Request) error {
+		// only this page, never another website the person has open
+		if o := req.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || u.Host != req.Host {
+				return errors.New("origin not allowed")
+			}
+		}
+		return nil
+	}, Handler: func(ws *websocket.Conn) {
+		ws.MaxPayloadBytes = 1 << 20
+		var wmu sync.Mutex
+		sendJSON := func(v any) {
+			b, _ := json.Marshal(v)
+			wmu.Lock()
+			ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			websocket.Message.Send(ws, string(b))
+			wmu.Unlock()
+		}
+		sendBin := func(b []byte) {
+			wmu.Lock()
+			ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			websocket.Message.Send(ws, b)
+			wmu.Unlock()
+		}
+		var mc *mumbleConn
+		defer func() {
+			if mc != nil {
+				mc.close()
+			}
+		}()
+		for {
+			ws.SetReadDeadline(time.Now().Add(10 * time.Minute))
+			var raw []byte
+			if err := websocket.Message.Receive(ws, &raw); err != nil {
+				return
+			}
+			if len(raw) > 1 && raw[0] <= 1 { // a voice frame: flag byte, then Opus
+				if mc != nil {
+					mc.voiceOut(raw[1:], raw[0] == 1)
+				}
+				continue
+			}
+			txt := string(raw)
+			var in struct {
+				T        string `json:"t"`
+				Server   string `json:"server"`
+				User     string `json:"user"`
+				Password string `json:"password"`
+				Pin      string `json:"pin"`
+				Text     string `json:"text"`
+				Channel  uint32 `json:"channel"`
+				On       bool   `json:"on"`
+			}
+			if json.Unmarshal([]byte(txt), &in) != nil {
+				continue
+			}
+			switch in.T {
+			case "connect":
+				if mc != nil {
+					mc.close()
+				}
+				user := strings.TrimSpace(in.User)
+				if user == "" {
+					user = c.Name
+				}
+				var err error
+				mc, err = mumbleDial(strings.TrimSpace(in.Server), user, in.Password, in.Pin)
+				if err != nil {
+					sendJSON(map[string]any{"t": "error", "text": err.Error()})
+					mc = nil
+					continue
+				}
+				mc.out, mc.voice = sendJSON, sendBin
+				go mc.pinger()
+				go func(m *mumbleConn) {
+					err := m.reader()
+					msg := "the connection to the Mumble server ended"
+					if err != nil && !errors.Is(err, net.ErrClosed) {
+						msg += ": " + err.Error()
+					}
+					sendJSON(map[string]any{"t": "closed", "text": msg})
+				}(mc)
+			case "text":
+				if mc != nil && strings.TrimSpace(in.Text) != "" {
+					mc.send(mTextMessage, pbuf{}.uint(3, uint64(in.Channel)).str(5, in.Text))
+				}
+			case "join":
+				if mc != nil {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).uint(5, uint64(in.Channel)))
+				}
+			case "mute":
+				if mc != nil {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).boolean(9, in.On))
+				}
+			case "deaf":
+				if mc != nil {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).boolean(10, in.On).boolean(9, in.On))
+				}
+			case "bye":
+				return
+			}
+		}
+	}}.ServeHTTP(w, r)
+}

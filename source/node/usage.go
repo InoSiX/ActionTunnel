@@ -41,6 +41,7 @@ type usageResult struct {
 	Dirs     int64       `json:"dirs"`
 	Items    []usageItem `json:"items"`
 	Partial  bool        `json:"partial,omitempty"`
+	Virtual  bool        `json:"virtual,omitempty"` // a kernel file system (/proc, /sys): nothing counted
 	VolTotal uint64      `json:"volTotal,omitempty"`
 	VolFree  uint64      `json:"volFree,omitempty"`
 	Took     int64       `json:"tookMs"`
@@ -72,12 +73,18 @@ func scanUsage(dir string, skip func(rel string) bool, budget time.Duration, fre
 		res.VolTotal, res.VolFree = t, f
 	}
 	deadline := t0.Add(budget)
+	if virtualFS(dir) {
+		ents, res.Virtual = nil, true
+	}
 	for _, e := range ents {
 		if skip != nil && skip(e.Name()) {
 			continue
 		}
 		if e.Type()&fs.ModeSymlink != 0 || e.Type()&fs.ModeIrregular != 0 {
 			continue // links and junctions are not followed (nor counted twice)
+		}
+		if e.IsDir() && virtualFS(filepath.Join(dir, e.Name())) {
+			continue // /proc, /sys, /dev: made-up sizes, not disk space
 		}
 		it := usageItem{Name: e.Name(), Dir: e.IsDir()}
 		if fi, err := e.Info(); err == nil {
@@ -116,6 +123,9 @@ func scanUsage(dir string, skip func(rel string) bool, budget time.Duration, fre
 				}
 				if d.IsDir() {
 					if p != root {
+						if virtualFS(p) {
+							return filepath.SkipDir
+						}
 						res.Dirs++
 					}
 					return nil

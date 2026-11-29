@@ -17,17 +17,23 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +74,51 @@ type mirror struct {
 	bytes    int64
 	failed   int
 	lastErr  string
+	title    string // the first page's <title>
 }
+
+var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// skip counts an item that was not saved, by reason, and keeps the last few for the page.
+func (m *mirror) skip(u, reason string) {
+	m.q.set(m.j, func() {
+		j := m.j
+		j.Skipped++
+		if j.Reasons == nil {
+			j.Reasons = map[string]int{}
+		}
+		j.Reasons[reason]++
+		if u != "" {
+			j.SkipLog = append(j.SkipLog, reason+" · "+u)
+			if len(j.SkipLog) > 40 {
+				j.SkipLog = j.SkipLog[len(j.SkipLog)-40:]
+			}
+		}
+	})
+}
+
+// netReason: a short reason for a failed download.
+func netReason(err error) string {
+	e := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(e, "certificate") || strings.Contains(e, "x509"):
+		return "certificate not trusted"
+	case strings.Contains(e, "no such host"):
+		return "server name not found"
+	case strings.Contains(e, "timeout") || strings.Contains(e, "deadline"):
+		return "timed out"
+	case strings.Contains(e, "refused"):
+		return "connection refused"
+	case strings.Contains(e, "redirect"):
+		return "too many redirects"
+	}
+	return "network error"
+}
+
+// linkRels: <link> tags whose files a page needs. Others (next, prev, amphtml, alternate,
+// search...) point at other pages and are not downloaded: before 0.7.1 they were, which with
+// "links to follow: 0" still went from page to page and counted thousands of files.
+var linkRels = regexp.MustCompile(`stylesheet|icon|preload|modulepreload|manifest|image_src|mask-icon`)
 
 type mirrorItem struct {
 	u     *url.URL
@@ -266,8 +316,8 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 							relv = strings.ToLower(a.Val)
 						}
 					}
-					if strings.Contains(relv, "canonical") || strings.Contains(relv, "alternate") || strings.Contains(relv, "dns-prefetch") || strings.Contains(relv, "preconnect") {
-						continue
+					if !linkRels.MatchString(relv) || strings.Contains(relv, "alternate") {
+						continue // another page (next, prev, amphtml, canonical...): left as a live link
 					}
 					if l, ok := link(at.Val, false); ok {
 						n.Attr[i].Val = l
@@ -344,12 +394,15 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	jar, _ := cookiejar.New(nil)
 	m := &mirror{q: q, j: j, root: root, subs: j.Subs, depth: max(0, min(20, j.Depth)), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
-		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if len(via) > 10 {
-				return errors.New("too many redirects")
-			}
-			return nil
-		}},
+		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
+			ResponseHeaderTimeout: 45 * time.Second, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second, ForceAttemptHTTP2: true},
+			CheckRedirect: func(r *http.Request, via []*http.Request) error {
+				if len(via) > 10 {
+					return errors.New("too many redirects")
+				}
+				return nil
+			}},
 		local: map[string]string{}, queued: map[string]bool{}}
 	folder := unsafeName.ReplaceAllString(root.Hostname(), "_") + " " + time.Now().Format("2006-01-02 1504")
 	if m.base != "" {
@@ -382,8 +435,28 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}
 		m.queued[k] = true
 		work = append(work, mirrorItem{u: u, depth: d, page: page})
-		q.set(j, func() { j.Files++ })
+		q.set(j, func() { j.Files++ }) // found; FilesDone counts the saved ones
 	}
+	// the download rate, every second (0.7.1)
+	rateStop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		var prev int64
+		for {
+			select {
+			case <-rateStop:
+				return
+			case <-t.C:
+				m.mu.Lock()
+				b := m.bytes
+				m.mu.Unlock()
+				q.set(j, func() { j.Speed = 0.6*j.Speed + 0.4*float64(b-prev) })
+				prev = b
+			}
+		}
+	}()
+	defer close(rateStop)
 	add(m.root, 0, true)
 	q.set(j, func() {
 		j.Status, j.Current = "running", m.root.String()
@@ -422,7 +495,16 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}
 		m.mu.Lock()
 		var it *mirrorItem
-		if len(work) > 0 && m.bytes < m.maxBytes {
+		if len(work) > 0 && m.bytes >= m.maxBytes { // the size limit: what is left is not saved
+			left := len(work)
+			work = nil
+			m.mu.Unlock()
+			for k := 0; k < left; k++ {
+				m.skip("", "size limit reached")
+			}
+			m.mu.Lock()
+		}
+		if len(work) > 0 {
 			x := work[0]
 			work = work[1:]
 			it = &x
@@ -449,7 +531,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			}
 			m.mu.Unlock()
 			if over {
-				q.set(j, func() { j.Skipped++ })
+				m.skip(it.u.String(), "page limit reached")
 				continue
 			}
 		}
@@ -477,12 +559,38 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	pages, failed, lastErr, total := m.pages, m.failed, m.lastErr, m.bytes
 	m.mu.Unlock()
 	q.set(j, func() { j.Total, j.Done = total, total; j.logf("%d pages, %s", pages, humanBytes(total)) })
-	if pages <= 1 && failed > 0 && total == 0 {
-		finish("failed", "nothing could be saved: "+lastErr)
+	if total == 0 && failed > 0 {
+		why := lastErr
+		q.mu.Lock()
+		top, n := "", 0
+		for r, c := range j.Reasons {
+			if c > n {
+				top, n = r, c
+			}
+		}
+		q.mu.Unlock()
+		if top != "" {
+			why = fmt.Sprintf("%s (%d items); last: %s", top, n, lastErr)
+		}
+		finish("failed", "nothing could be saved: "+why)
 		return
 	}
 	if failed > 0 {
 		q.set(j, func() { j.logf("%d files could not be saved; last: %s", failed, lastErr) })
+	}
+	// the saved copy, for the offline viewer on every device (0.7.1)
+	if a := q.a; a != nil {
+		m.mu.Lock()
+		title := m.title
+		m.mu.Unlock()
+		if title == "" {
+			title = root.Host
+		}
+		files, _ := func() (int, int) { q.mu.Lock(); defer q.mu.Unlock(); return j.FilesDone, 0 }()
+		wc := WebCopy{Website: j.Website, Title: title, URL: root.String(), Loc: dst.Root() + "/" + m.base, Start: start, Saved: time.Now().Unix(), Files: files, Bytes: total, Node: j.Node}
+		a.mu.Lock()
+		a.recPut("webcopy", j.ID, wc, false, "", nil)
+		a.mu.Unlock()
 	}
 	finish("done", "")
 }
@@ -490,13 +598,16 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 // one downloads one URL, rewrites it when it is a page, a style sheet or a playlist, and saves it.
 func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	q, j := m.q, m.j
+	if j.cancel {
+		return
+	}
 	resp, err := m.fetch(it.u)
 	if err != nil {
 		m.mu.Lock()
 		m.failed++
 		m.lastErr = it.u.String() + ": " + err.Error()
 		m.mu.Unlock()
-		q.set(j, func() { j.Skipped++ })
+		m.skip(it.u.String(), netReason(err))
 		return
 	}
 	defer resp.Body.Close()
@@ -505,7 +616,16 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		m.failed++
 		m.lastErr = fmt.Sprintf("%s: %d", it.u, resp.StatusCode)
 		m.mu.Unlock()
-		q.set(j, func() { j.Skipped++ })
+		why := fmt.Sprintf("server answered %d", resp.StatusCode)
+		switch resp.StatusCode {
+		case 401, 403:
+			why += " (refused: sign-in needed or downloads blocked)"
+		case 404, 410:
+			why += " (not found)"
+		case 429:
+			why += " (too many requests)"
+		}
+		m.skip(it.u.String(), why)
 		return
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -520,18 +640,42 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	isCSS := strings.Contains(ct, "text/css") || strings.HasSuffix(strings.ToLower(it.u.Path), ".css")
 	isM3U := strings.Contains(ct, "mpegurl") || strings.HasSuffix(strings.ToLower(it.u.Path), ".m3u8")
 	q.set(j, func() { j.Current = it.u.String() })
+	depth := it.depth
+	if isHTML && !it.page {
+		// a web page reached as a file (a frame, a link tag): it counts as a page, and the
+		// pages it links to are not followed from it
+		m.mu.Lock()
+		over := m.pages >= m.maxPages
+		if !over {
+			m.pages++
+		}
+		m.mu.Unlock()
+		if over {
+			m.skip(it.u.String(), "page limit reached")
+			return
+		}
+		depth = m.depth
+	}
 	if isHTML || isCSS || isM3U {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		if err != nil {
+			m.skip(it.u.String(), netReason(err))
 			return
+		}
+		if isHTML && keyOf(it.u) == keyOf(m.root) {
+			if t := titleRe.FindSubmatch(body); t != nil {
+				m.mu.Lock()
+				m.title = strings.Join(strings.Fields(html.UnescapeString(string(t[1]))), " ")
+				m.mu.Unlock()
+			}
 		}
 		switch {
 		case isHTML:
-			body = m.rewriteHTML(body, base, lp, it.depth, add)
+			body = m.rewriteHTML(body, base, lp, depth, add)
 		case isCSS:
-			body = []byte(m.rewriteCSS(string(body), base, lp, it.depth, add))
+			body = []byte(m.rewriteCSS(string(body), base, lp, depth, add))
 		case isM3U:
-			body = []byte(m.rewriteM3U8(string(body), base, lp, it.depth, add))
+			body = []byte(m.rewriteM3U8(string(body), base, lp, depth, add))
 		}
 		m.save(self, bytes.NewReader(body))
 		return
@@ -548,6 +692,7 @@ func (m *mirror) save(p string, r io.Reader) {
 		m.failed++
 		m.lastErr = p + ": " + err.Error()
 		m.mu.Unlock()
+		m.skip(p, "could not write to the destination: "+err.Error())
 		return
 	}
 	n, err := io.CopyBuffer(w, io.LimitReader(r, m.maxBytes), make([]byte, 256<<10))
@@ -563,6 +708,11 @@ func (m *mirror) save(p string, r io.Reader) {
 		m.lastErr = p + ": " + err.Error()
 	}
 	m.mu.Unlock()
+	if err != nil {
+		m.skip(p, "could not write to the destination: "+err.Error())
+		q.set(j, func() { j.Done, j.Total = total, total })
+		return
+	}
 	q.set(j, func() { j.Done, j.Total = total, total; j.FilesDone++ })
 }
 
@@ -649,4 +799,206 @@ func (a *App) hWebsiteSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func (a *App) hWebsiteDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.delSigned(w, c, "website", r.URL.Query().Get("id"))
+}
+
+// ---------- saved copies and the offline viewer (0.7.1) ----------
+
+// WebCopy is one finished website backup: where its files are and the page that opens it.
+type WebCopy struct {
+	Website string `json:"website"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Loc     string `json:"loc"`   // the copy's folder (a location)
+	Start   string `json:"start"` // the first page, relative to Loc
+	Saved   int64  `json:"saved"`
+	Files   int    `json:"files"`
+	Bytes   int64  `json:"bytes"`
+	Node    string `json:"node"` // the device that downloaded it
+}
+
+func (a *App) hWebCopies(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []map[string]any{}
+	for _, rr := range a.recList("webcopy") {
+		x := decode[WebCopy](rr)
+		if x == nil || x.Loc == "" {
+			continue
+		}
+		if l, err := parseLoc(x.Loc); err != nil || a.fsAuthLocked(c, l) != nil {
+			continue
+		}
+		out = append(out, map[string]any{"id": rr.ID, "copy": x})
+	}
+	writeJSON(w, 200, map[string]any{"copies": out})
+}
+
+func (a *App) hWebCopyDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
+	a.mu.Lock()
+	x := decode[WebCopy](a.recGet("webcopy", id))
+	if x != nil && x.Loc != "" {
+		if l, err := parseLoc(x.Loc); err == nil && a.fsAuthLocked(c, l) != nil {
+			a.mu.Unlock()
+			fail(w, 403, "no permission for that folder")
+			return
+		}
+	}
+	if x != nil {
+		a.recPut("webcopy", id, struct{}{}, true, "", nil)
+	}
+	a.mu.Unlock()
+	okJSON(w)
+}
+
+// The viewer reads a copy through /webcopy/<ticket>/<path>. The page is a stranger's website,
+// so it is served sandboxed (no access to Action Tunnel's cookies or storage) and the ticket,
+// not the session cookie, opens it: read-only, this one folder, for 12 hours. Any device in the
+// cluster can check a ticket (the cluster key signs it) and passes the request on to the device
+// that holds the files.
+type webTicket struct {
+	L string `json:"l"` // the copy's folder
+	U string `json:"u"`
+	E int64  `json:"e"`
+}
+
+func (a *App) webTicketMAC(b []byte) string {
+	a.mu.Lock()
+	k := a.node.SiteKey
+	a.mu.Unlock()
+	h := hmac.New(sha256.New, append([]byte("webcopy|"), k...))
+	h.Write(b)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct{ ID string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	x := decode[WebCopy](a.recGet("webcopy", in.ID))
+	var err error
+	if x == nil {
+		err = errors.New("this saved copy is no longer listed")
+	} else if l, e := parseLoc(x.Loc); e != nil {
+		err = e
+	} else {
+		err = a.fsAuthLocked(c, l)
+	}
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	b, _ := json.Marshal(webTicket{L: x.Loc, U: c.Name, E: time.Now().Add(12 * time.Hour).Unix()})
+	t := base64.RawURLEncoding.EncodeToString(b) + "." + a.webTicketMAC(b)
+	p := []string{}
+	for _, s := range strings.Split(x.Start, "/") {
+		p = append(p, url.PathEscape(s))
+	}
+	writeJSON(w, 200, map[string]any{"url": "/webcopy/" + t + "/" + strings.Join(p, "/"), "title": x.Title})
+}
+
+func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/webcopy/")
+	tok, rel, _ := strings.Cut(rest, "/")
+	pb, mac, ok := strings.Cut(tok, ".")
+	b, err := base64.RawURLEncoding.DecodeString(pb)
+	var t webTicket
+	if !ok || err != nil || !hmac.Equal([]byte(mac), []byte(a.webTicketMAC(b))) || json.Unmarshal(b, &t) != nil || time.Now().Unix() > t.E {
+		http.Error(w, "This viewer link has expired. Open the website again from Activities › Website backup.", 403)
+		return
+	}
+	a.mu.Lock()
+	u := a.userRec(t.U)
+	a.mu.Unlock()
+	if u == nil || u.Status != "active" {
+		http.Error(w, "unknown or disabled account", 403)
+		return
+	}
+	l, err := parseLoc(t.L)
+	if err != nil {
+		http.Error(w, "bad location", 400)
+		return
+	}
+	if rel == "" || strings.HasSuffix(rel, "/") {
+		rel += "index.html"
+	}
+	// the files are on another device: it checks the ticket itself
+	a.mu.Lock()
+	self := a.node.NodeID
+	via := ""
+	if l.Kind == "s" {
+		if rec := decode[StorageRec](a.recGet("storage", l.ID)); rec != nil {
+			via = a.storageViaLocked(rec)
+		}
+	}
+	a.mu.Unlock()
+	target := ""
+	if l.Kind == "n" && l.ID != self {
+		target = l.ID
+	} else if via != "" && via != self {
+		target = via
+	}
+	if target != "" {
+		if r.Header.Get("X-AT-Hop") != "" {
+			http.Error(w, "already forwarded", 400)
+			return
+		}
+		cl, addr, err := a.peerClient(target, 0)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://"+addr+r.URL.EscapedPath(), nil)
+		req.Header.Set("X-AT-Hop", "1")
+		if v := r.Header.Get("Range"); v != "" {
+			req.Header.Set("Range", v)
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			http.Error(w, "the device with this copy did not answer: "+err.Error(), 502)
+			return
+		}
+		defer resp.Body.Close()
+		for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Security-Policy", "X-Frame-Options", "Cache-Control"} {
+			if v := resp.Header.Get(h); v != "" {
+				w.Header().Set(h, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	defer st.Close()
+	p := cleanRel(l.Path + "/" + rel)
+	e, err := st.Stat(p)
+	if err != nil || e.Dir {
+		http.Error(w, "This part of the website was not saved.", 404)
+		return
+	}
+	rd, err := st.Open(p, 0)
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	defer rd.Close()
+	ct := mime.TypeByExtension(path.Ext(p))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
+	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	io.CopyBuffer(w, rd, make([]byte, 256<<10))
 }

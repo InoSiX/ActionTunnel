@@ -6,27 +6,32 @@ IC.activities='<path d="M4 5h16v10H8l-4 4z"/><path d="M8 9h8M8 12h5"/>';
 IC.chat='<path d="M4 5h16v10H8l-4 4z"/>';
 const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
 VIEWS.activities=V=>{const t=S.sub||"chat";
- V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["websites","Website backup"]],t)+`<div id="actv"></div>`;
- if(t==="websites")return websitesView($("#actv"));chatView($("#actv"))};
+ V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"],["websites","Website backup"]],t)+`<div id="actv"></div>`;
+ if(t==="websites")return websitesView($("#actv"));if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
 
 // ---------- Chat ----------
-const CH={seq:0,msgs:[],chans:[],me:"",cur:"#general",avatars:{},loop:0,unread:{}};
+const CH={seq:0,msgs:[],chans:[],me:"",cur:"#general",avatars:{},loop:0,unread:{},showJP:false};
+// 0.7.1: "joined" and "left" lines are hidden unless asked for
+try{CH.showJP=localStorage.getItem("at_chatjp")==="1"}catch(e){}
+const chatOn=()=>(S.view==="activities"&&(S.sub||"chat")==="chat")||S.view==="chat";
 try{CH.joined=JSON.parse(localStorage.getItem("at_chatch")||'["#general"]')}catch(e){CH.joined=["#general"]}
 try{CH.cur=localStorage.getItem("at_chatcur")||"#general"}catch(e){}
 function chatSave(){try{localStorage.setItem("at_chatch",JSON.stringify(CH.joined));localStorage.setItem("at_chatcur",CH.cur)}catch(e){}}
-function chatView(el){const m=nodeById(masterId());
+function chatView(el){const m=nodeById(masterId());CH.loop++;
  el.innerHTML=`<section class="card chatc"><div class="chatl"><div class="row between"><b class="small">Channels</b><button class="btn icon ghost sm" data-act="chatJoin" title="Join or create a channel" aria-label="Join a channel">${svg("plus",16)}</button></div><div id="chchans" class="col" style="gap:2px"></div>
   <p class="xs muted" style="margin-top:auto">IRC programs: <span class="mono">${esc(m?((m.nets||[])[0]||{}).ip||m.name:"")}</span>:6697 (TLS). Server password: <i>account:password</i>.</p></div>
-  <div class="chatm"><div class="row between" style="padding:8px 12px;border-bottom:1px solid var(--line)"><div><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="xs muted" id="chme"></span></div>
+  <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><button class="btn sm ghost" data-act="chatJP" id="chjp" aria-pressed="${CH.showJP}" title="Show or hide the lines that say someone joined or left">${CH.showJP?"Hide":"Show"} joins/leaves</button>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
    <div id="chlog" class="chlog" role="log" aria-live="polite"><p class="empty">Connecting to the chat on ${esc(m?m.name:"the Cluster Master")}…</p></div>
-   <form id="chform" class="row nowrap" style="padding:8px;border-top:1px solid var(--line);gap:6px" autocomplete="off"><input id="chin" placeholder="Message · /me waves · /join #name · /topic …" maxlength="2000" aria-label="Message"><button class="btn pri">Send</button></form></div>
+   <form id="chform" class="row nowrap" style="padding:8px;border-top:1px solid var(--line);gap:6px" autocomplete="off"><button type="button" class="btn icon ghost" data-act="chatFile" title="Send a file to the channel (IRC programs receive it by DCC)" aria-label="Send a file">${svg("clip",18)}</button><input id="chin" placeholder="Message · /me waves · /join #name · /topic …" maxlength="2000" aria-label="Message"><button class="btn pri">Send</button></form></div>
   <div class="chatu"><b class="small">Here</b><div id="chusers" class="col" style="gap:4px;margin-top:6px"></div></div></section>`;
  $("#chform").onsubmit=async e=>{e.preventDefault();const i=$("#chin"),t=i.value.trim();if(!t)return;i.value="";
   try{const r=await api("/api/chat","POST",{chan:CH.cur,text:t,device:S.me.node},masterId());if(r.chan){if(!CH.joined.includes(r.chan))CH.joined.push(r.chan);CH.cur=r.chan;chatSave();chatDraw()}if(r.left){CH.joined=CH.joined.filter(x=>x!==r.left);if(!CH.joined.length)CH.joined=["#general"];CH.cur=CH.joined[0];chatSave();chatDraw()}}
   catch(err){toast(err.message);i.value=t}};
+ const lg=$("#chlog");lg.addEventListener("dragover",e=>{if([...e.dataTransfer.types].includes("Files")){e.preventDefault();lg.classList.add("drop")}});lg.addEventListener("dragleave",()=>lg.classList.remove("drop"));
+ lg.addEventListener("drop",e=>{e.preventDefault();lg.classList.remove("drop");[...e.dataTransfer.files].forEach(chatUpload)});
  chatDraw();chatPump()}
 async function chatPump(){const id=++CH.loop;let fails=0;
- while(id===CH.loop&&S.view==="activities"&&(S.sub||"chat")==="chat"){
+ while(id===CH.loop&&chatOn()){
   try{const r=await api(`/api/chat?since=${CH.seq}&wait=${CH.seq?1:0}&chans=${encodeURIComponent(CH.joined.join(","))}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,masterId());if(id!==CH.loop)return;fails=0;
    const fresh=r.msgs.filter(x=>x.seq>CH.seq);CH.msgs=CH.msgs.concat(fresh).slice(-3000);CH.seq=r.seq;CH.chans=r.channels;CH.me=r.me;Object.assign(CH.avatars,r.avatars||{});
    fresh.forEach(x=>{if(x.chan!==CH.cur&&(x.kind==="msg"||x.kind==="action")&&x.nick!==CH.me)CH.unread[x.chan]=(CH.unread[x.chan]||0)+1});chatDraw(fresh.length>0)}
@@ -41,6 +46,9 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
  const log=$("#chlog"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<60,l=CH.msgs.filter(x=>x.chan===CH.cur);
  let last="",lastT=0;
  log.innerHTML=l.length?l.map(x=>{const t=new Date(x.t*1000),time=t.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()));
+  if((x.kind==="join"||x.kind==="part")&&!CH.showJP)return"";
+  if(x.kind==="file"&&x.file){const same=false;last="";const mine=x.nick===CH.me;return `<div class="chmsg${mine?" mine":""}"><span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>
+   <a class="chfile" href="/api/chat/file?id=${esc(x.file.id)}&node=${esc(masterId())}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
   if(x.kind==="join"||x.kind==="part"||x.kind==="topic"){last="";return `<p class="chev xs muted">${time} · <b>${esc(x.nick)}</b> ${x.kind==="topic"?"set the topic: "+esc(x.text):x.kind==="join"?"joined":"left"+(x.text&&x.text!=="left"?" ("+esc(x.text)+")":"")}</p>`}
   const same=last===x.nick&&x.t-lastT<300;last=x.nick;lastT=x.t;const mine=x.nick===CH.me;
   return `<div class="chmsg${same?" cont":""}${mine?" mine":""}">${same?'<span class="chav"></span>':`<span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span>`}<div class="grow" style="min-width:0">${same?"":`<div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>`}
@@ -52,8 +60,12 @@ ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key
  try{await api("/api/chat","POST",{chan:CH.cur,text:"/join "+n,device:S.me.node},masterId());if(!CH.joined.includes(n))CH.joined.push(n);CH.cur=n;chatSave();chatPump()}catch(e){toast(e.message)}};
 
 // ---------- Website backup ----------
-async function websitesView(el){el.innerHTML='<p class="empty">Loading…</p>';let r,jobs=[];
- try{[r,jobs]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[])])}catch(e){el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+// 0.7.1: the list refreshes in place while a download runs (no more blinking "Loading…"),
+// shows the download rate and why items were skipped, and the saved copies can be opened
+// in a viewer window that works without the internet.
+async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
+ try{[r,jobs,copies]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[])])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ if(!el.isConnected)return;S.webcopies=copies;const keep=el.querySelector(".wcgal"),scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||masterId());
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
  el.innerHTML=`<section class="card"><div class="row between"><div><h3>Saved websites</h3><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p></div>${canAny("files.transfer")?`<button class="btn pri" data-act="webAdd">${svg("plus",16)}Add a website</button>`:""}</div>
@@ -61,8 +73,9 @@ async function websitesView(el){el.innerHTML='<p class="empty">Loading…</p>';l
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${x.depth||3} links deep, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
-    ${j?`<div class="row between small" style="margin-top:4px"><span class="${st==="failed"?"crit":st==="done"?"good":"acc"}">${st==="done"?`Saved ${ago(j.finished)} · ${j.filesDone} files · ${bytes(j.done)}${j.skipped?" · "+j.skipped+" could not be saved":""}`:st==="failed"?"Failed: "+esc(j.error||""):`${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} of ${j.files} files · ${bytes(j.done)}`}</span>${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</div>`:""}</div>`}).join("")}</div>`
-   :`<p class="empty">No websites saved yet. Add one: Action Tunnel asks for its address and where to keep the copy.</p>`}</section>`;
+    ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
+   :`<p class="empty">No websites saved yet. Add one: Action Tunnel asks for its address and where to keep the copy.</p>`}</section>`+webGallery(copies);
+ if(keep&&el.querySelector(".wcgal"))keepThumbs(keep,el.querySelector(".wcgal"));const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
  // follow running ones
  if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="activities"&&S.sub==="websites")websitesView(el)},3000)}}
 ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
@@ -96,3 +109,127 @@ async function webStart(id,x,exec){let j;try{j=await api("/api/jobs","POST",{mod
    if(await dialog({title:"Download from this device instead?",ok:"Download from "+nodeName(here),body:`<p>${esc(nodeName(k.node))} could not save <b>${esc(x.name||x.url)}</b>:</p><p class="small crit">${esc(k.error||"")}</p><p class="small">Some sites refuse other networks or automatic downloads. ${esc(nodeName(here))}, the device you are using, can try instead; the copy still goes to ${esc(locLabel(x.dst))}.</p>`}))webStart(id,x,here)}
   else dialog({title:"The website could not be saved",cancel:"Close",body:`<p class="small crit">${esc(k.error||"")}</p>`})};
  setTimeout(poll,3000)}
+
+// one line per website: what its last download did, its rate, and why things were skipped
+function webJobLine(j,x){const st=j.status,run=!j.finished,rs=Object.entries(j.reasons||{}).sort((a,b)=>b[1]-a[1]);
+ const why=rs.length?`<details class="xs" style="margin-top:4px"><summary class="muted">${j.skipped} skipped: ${esc(rs.slice(0,2).map(([k,n])=>n+" "+k).join(", "))}${rs.length>2?"…":""}</summary>
+  <ul style="margin:6px 0 0 16px">${rs.map(([k,n])=>`<li><b class="num">${n}</b> ${esc(k)}</li>`).join("")}</ul>${(j.skipLog||[]).length?`<div class="mono xs muted" style="max-height:140px;overflow:auto;margin-top:6px">${j.skipLog.slice().reverse().map(l=>esc(l)).join("<br>")}</div>`:""}</details>`:"";
+ const head=st==="done"?`Saved ${ago(j.finished)} · ${j.filesDone} files · ${bytes(j.done)}`:st==="failed"?"Failed: "+esc(j.error||""):st==="canceled"?"Canceled":
+  `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${bytes(j.done)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>`:run&&st==="running"?" · waiting for the site…":""}`;
+ return `<div class="small" style="margin-top:4px"><div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
+  ${run&&j.current?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
+
+// ---- saved copies: a gallery with each site's picture and title, as tiles or a list ----
+const WC={tickets:{}};
+function webGallery(copies){if(!copies.length)return"";const mode=(S.prefs.wcMode||"tiles");
+ const l=copies.slice().sort((a,b)=>b.copy.saved-a.copy.saved);
+ return `<section class="card wcsec"><div class="row between"><div><h3>Saved copies</h3><p class="small muted">Open a copy to read the website without the internet. It opens in a window of its own.</p></div>
+  <div class="seg" role="group" aria-label="Show as"><button class="btn sm ${mode==="tiles"?"pri":"ghost"}" data-act="wcMode" data-arg="tiles" aria-pressed="${mode==="tiles"}">${svg("tiles",14)}Tiles</button><button class="btn sm ${mode==="list"?"pri":"ghost"}" data-act="wcMode" data-arg="list" aria-pressed="${mode==="list"}">${svg("tasks",14)}List</button></div></div>
+  <div class="wcgal ${mode}">${l.map(({id,copy:c})=>`<div class="wc" data-wc="${esc(id)}"><button class="wcthumb" data-act="wcOpen" data-arg="${esc(id)}" title="Open ${esc(c.title)}" aria-label="Open ${esc(c.title)}"><span class="wcph">${svg("globe",28)}</span></button>
+   <div class="wcmeta"><b class="ell" title="${esc(c.title)}">${esc(c.title)}</b><span class="xs muted ell">${esc(c.url)}</span><span class="xs muted">${day(c.saved)} · ${c.files} files · ${bytes(c.bytes)}</span></div>
+   <div class="row nowrap wcbtn" style="gap:4px"><button class="btn sm" data-act="wcOpen" data-arg="${esc(id)}">${svg("popout",14)}Open</button><button class="btn sm icon ghost" data-act="webOpen" data-arg="${esc(c.loc)}" title="Show in Files" aria-label="Show in Files">${svg("folder",14)}</button>${canAny("files.transfer")?`<button class="btn sm icon ghost danger" data-act="wcDel" data-arg="${esc(id)}" title="Remove from the list (the files stay)" aria-label="Remove">${svg("trash",14)}</button>`:""}</div></div>`).join("")}</div></section>`}
+// a live, script-free picture of the saved first page
+async function wcTicket(id){const t=WC.tickets[id];if(t&&t.at>Date.now()-6*3600e3)return t;const r=await api("/api/webcopies/open","POST",{id});WC.tickets[id]={url:r.url,title:r.title,at:Date.now()};return WC.tickets[id]}
+function fillThumbs(root){root.querySelectorAll(".wc").forEach(async w=>{const b=w.querySelector(".wcthumb");if(b.dataset.done)return;b.dataset.done="1";
+ try{const t=await wcTicket(w.dataset.wc);const f=document.createElement("iframe");f.setAttribute("sandbox","");f.setAttribute("loading","lazy");f.setAttribute("tabindex","-1");f.setAttribute("aria-hidden","true");f.src=t.url;f.onload=()=>b.classList.add("loaded");b.appendChild(f)}catch(e){}})}
+function keepThumbs(from,to){from.querySelectorAll(".wc").forEach(w=>{const n=to.querySelector(`.wc[data-wc="${CSS.escape(w.dataset.wc)}"] .wcthumb`),o=w.querySelector(".wcthumb");if(n&&o&&o.dataset.done)n.replaceWith(o)})}
+const _wvObs=new MutationObserver(()=>{if(S.view!=="activities")return;const g=document.querySelector(".wcgal");if(g)fillThumbs(g)});_wvObs.observe(document.body,{childList:true,subtree:true});
+ACT.wcMode=async a=>{S.prefs.wcMode=a;const g=document.querySelector(".wcgal");if(g){g.classList.toggle("tiles",a==="tiles");g.classList.toggle("list",a==="list");document.querySelectorAll('[data-act="wcMode"]').forEach(b=>{const on=b.dataset.arg===a;b.className="btn sm "+(on?"pri":"ghost");b.setAttribute("aria-pressed",on)})}savePrefs()};
+ACT.wcOpen=a=>ACT.popOut("site/"+a);
+ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c||!await confirmDo(`Remove <b>${esc(c.copy.title)}</b> from the saved copies? The files stay in ${esc(locLabel(c.copy.loc))}; delete them in Files.`,"Remove",true))return;await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");route()};
+
+ACT.chatJP=()=>{CH.showJP=!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE){b.textContent=(CH.showJP?"Hide":"Show")+" joins/leaves";b.setAttribute("aria-pressed",CH.showJP)}chatDraw()};
+IC.clip='<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>';
+ACT.chatFile=()=>{const i=document.createElement("input");i.type="file";i.multiple=true;i.onchange=()=>[...i.files].forEach(chatUpload);i.click()};
+// a file for the channel (0.7.1): uploaded to the Cluster Master, shown to everyone; IRC programs get a DCC offer
+function chatUpload(f){if(f.size>4*1024**3){toast(f.name+" is too large (4 GB at most)");return}
+ const x=new XMLHttpRequest(),q=`chan=${encodeURIComponent(CH.cur)}&name=${encodeURIComponent(f.name)}&device=${encodeURIComponent(S.me.node)}`;x.open("POST","/api/chat/file?"+q);x.setRequestHeader("X-AT","1");
+ if(masterId()!==S.me.node)x.setRequestHeader("X-AT-Node",masterId());
+ const t=document.createElement("div");t.className="chup small";t.innerHTML=`${svg("up",14)}<span class="ell grow">${esc(f.name)}</span><span class="num">0%</span>`;const log=$("#chlog");if(log!==NOWHERE)log.after(t);
+ x.upload.onprogress=e=>{if(e.lengthComputable)t.querySelector(".num").textContent=Math.round(100*e.loaded/e.total)+"%"};
+ x.onload=()=>{t.remove();if(x.status>=300){let m="";try{m=JSON.parse(x.responseText).error}catch(e){}toast("Could not send "+f.name+": "+(m||x.status),6000)}};x.onerror=()=>{t.remove();toast("Could not send "+f.name)};x.send(f)}
+// the chat in a pop-out (0.7.1): "#/pop/chat/x"
+VIEWS.chat=V=>{document.body.classList.add("mediapop");V.innerHTML='<div id="actv" class="chatpop"></div>';chatView($("#actv"))};
+
+// ---------- Voice: a Mumble client (0.7.1) ----------
+// The device this page is connected to (this PC in the Windows app) connects to the Mumble
+// server, never through the Cluster Master. Voice is Opus, encoded and decoded here.
+const MB={ws:null,users:{},chans:{},me:0,log:[],talk:{},dec:{},next:{},ctx:null,enc:null,mic:null,tx:false,open:false,last:false,ts:0,muted:false,deaf:false,cfg:{}};
+try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}")}catch(e){}
+function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></section>`;mbDraw()}
+VIEWS.voice=V=>{document.body.classList.add("mediapop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';mbDraw()};
+function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
+ if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
+  el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">Talk with a Mumble server. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it directly${S.me.node!==masterId()?" (not through the Cluster Master)":""}.</p>
+   ${typeof AudioEncoder==="undefined"?'<div class="banner warn small">This browser cannot send or play voice (it lacks WebCodecs). Text works; use the Windows app, Chrome or Edge for voice.</div>':""}
+   <form id="mbf" class="col" style="gap:8px"><label class="f">Server<input name="server" required placeholder="mumble.example.com or 192.168.1.5:64738" value="${esc(c.server||"")}"></label>
+   <label class="f">Your name there<input name="user" value="${esc(c.user||S.me.user)}" maxlength="64"></label><label class="f">Password (if the server asks for one)<input name="password" type="password" autocomplete="off"></label>
+   <div class="row" style="gap:8px"><button class="btn pri">${svg("audio",16)}Connect</button>${POP?"":`<button type="button" class="btn ghost" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Pop out</button>`}</div><p class="crit small" id="mberr">${esc(MB.err||"")}</p></form></div>`;
+  $("#mbf").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);MB.cfg={server:v.server.trim(),user:v.user.trim(),pins:MB.cfg.pins||{}};try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect(v)};return}
+ const me=MB.users[MB.me]||{},cur=me.channel||0;
+ const kids=p=>Object.values(MB.chans).filter(c=>c.id!==0&&(+c.parent)===p).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name));
+ const tree=(c,d)=>`<button class="mbch${c.id===cur?" on":""}" data-act="mbJoin" data-arg="${c.id}" style="padding-left:${8+d*14}px" title="Join ${esc(c.name)}">${svg("audio",13)}<span class="ell grow">${esc(c.name||"Root")}</span></button>
+  ${Object.values(MB.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${MB.talk[u.session]>Date.now()?" talk":""}" style="padding-left:${26+d*14}px"><span class="dot"></span><span class="ell grow">${esc(u.name)}${u.session===MB.me?" (you)":""}</span>${u.selfDeaf||u.deaf?svg("x",12):u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
+  ${kids(c.id).map(k=>tree(k,d+1)).join("")}`;
+ const root=MB.chans[0]||{id:0,name:"Root"};
+ const logHTML=()=>MB.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${l.html?mbSafe(l.text):esc(l.text)}</p>`).join("");
+ // already showing: only the tree and the messages change (the text box keeps what is typed)
+ if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");if(+lg.dataset.n!==MB.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=MB.log.length;if(end)lg.scrollTop=lg.scrollHeight}
+  const ci=$("#mbin");if(ci!==NOWHERE)ci.placeholder="Message to "+((MB.chans[cur]||root).name||"the channel");
+  [["mbMute",MB.muted,"Unmute","Mute"],["mbDeaf",MB.deaf,"Undeafen","Deafen"]].forEach(([k,on,a,b])=>{const x=document.querySelector(`[data-act="${k}"]`);if(x){x.textContent=on?a:b;x.className="btn sm "+(on?"pri":"ghost");x.setAttribute("aria-pressed",on)}});mbPtt();return}
+ el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server)}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
+  <div class="mbm"><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
+   <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
+   <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold the space bar when no text box has the focus)">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
+   <label class="swl"><span class="sw"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""} role="switch"><i></i></span><span class="small">Open microphone</span></label><span class="grow"></span>
+   <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="voice/x" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button>`}</div></div>`;
+ const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;
+ $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
+ const b=$("#mbptt");const dn=e=>{e.preventDefault();mbTalk(true)},up=()=>mbTalk(false);b.addEventListener("pointerdown",dn);b.addEventListener("pointerup",up);b.addEventListener("pointerleave",()=>{if(MB.tx&&!MB.open)up()})}
+// Mumble messages are HTML: only text and line breaks are kept
+const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");return esc(d.body.innerText||d.body.textContent||"").replace(/\n/g,"<br>")};
+function mbSend(o){if(MB.ws&&MB.ws.readyState===1)MB.ws.send(JSON.stringify(o))}
+function mbConnect(v){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];
+ try{MB.ctx=MB.ctx||new AudioContext({sampleRate:48000})}catch(e){}if(MB.ctx&&MB.ctx.state==="suspended")MB.ctx.resume();
+ const ws=MB.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/mumble");ws.binaryType="arraybuffer";
+ ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server,user:v.user,password:v.password,pin:(MB.cfg.pins||{})[v.server]||""}));
+ ws.onmessage=e=>{if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
+  switch(m.t){case"ready":MB.me=m.me;if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
+   case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
+   case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
+   case"userGone":{const u=MB.users[m.session];if(u)MB.log.push({sys:1,text:u.name+" left"});delete MB.users[m.session];break}
+   case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
+   case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome});break;
+   case"notice":toast(m.text,5000);break;
+   case"error":MB.err=m.text;MB.me=0;break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbMicOff();break}
+  if(MB.log.length>500)MB.log=MB.log.slice(-500);mbDraw()};
+ ws.onclose=()=>{if(MB.me){MB.err="The connection closed.";MB.me=0}mbMicOff();mbDraw()};
+ const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
+// voice in: [session 4 bytes][last 1 byte][opus]
+function mbVoice(b){if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);
+ MB.talk[s]=Date.now()+350;clearTimeout(MB.talkT);MB.talkT=setTimeout(()=>mbDraw(),400);if(!MB.talkDrawn||Date.now()-MB.talkDrawn>300){MB.talkDrawn=Date.now();mbDraw()}
+ let d=MB.dec[s];if(!d||d.state==="closed"){d=MB.dec[s]=new AudioDecoder({output:a=>mbPlay(s,a),error:()=>{delete MB.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
+ const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(MB.ts+=20000),data}))}catch(e){}}
+function mbPlay(s,a){const c=MB.ctx,n=a.numberOfFrames,buf=c.createBuffer(1,n,a.sampleRate),ch=new Float32Array(n);
+ try{a.copyTo(ch,{planeIndex:0,format:"f32-planar"})}catch(e){try{a.copyTo(ch,{planeIndex:0})}catch(_){a.close();return}}a.close();buf.copyToChannel(ch,0);
+ const src=c.createBufferSource();src.buffer=buf;src.connect(c.destination);const now=c.currentTime;let t=MB.next[s]||0;if(t<now+0.03||t>now+0.6)t=now+0.08;src.start(t);MB.next[s]=t+buf.duration}
+// voice out
+async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefined"){toast("This browser cannot send voice (no WebCodecs)");return false}
+ try{const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await c.resume();
+  MB.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  await c.audioWorklet.addModule("/assets/mumble-worklet.js");const src=c.createMediaStreamSource(MB.stream),node=new AudioWorkletNode(c,"mic-capture");src.connect(node);MB.mic={src,node};
+  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1)MB.ws.send(d);if(MB.last){MB.last=false;MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
+  MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
+  let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();if(MB.stopAfter&&--MB.stopAfter===0){MB.last=true}};return true}
+ catch(e){toast("The microphone could not be used: "+e.message,6000);mbMicOff();return false}}
+function mbMicOff(){MB.sending=false;MB.tx=false;try{MB.mic&&MB.mic.src.disconnect()}catch(e){}try{MB.enc&&MB.enc.close()}catch(e){}try{MB.stream&&MB.stream.getTracks().forEach(t=>t.stop())}catch(e){}MB.mic=MB.enc=MB.stream=null}
+async function mbTalk(on){if(on){if(MB.muted){toast("You are muted");return}if(!await mbMicOn())return;MB.stopAfter=0;MB.last=false;MB.sending=true;MB.tx=true}else if(!MB.open){MB.stopAfter=2;MB.tx=false}mbPtt()}
+function mbPtt(){const b=$("#mbptt");if(b===NOWHERE)return;b.classList.toggle("on",MB.tx);b.innerHTML=svg("audio",16)+(MB.tx?"Talking…":"Hold to talk")}
+ACT.mbOpen=async(v,t)=>{MB.open=t.checked;await mbTalk(MB.open);if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
+ACT.mbJoin=a=>mbSend({t:"join",channel:+a});
+ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
+ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
+ACT.mbBye=()=>{mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbDraw()};
+// hold the space bar to talk, when no text box has the focus
+addEventListener("keydown",e=>{if(e.code!=="Space"||e.repeat||!MB.me||$("#mbc")===NOWHERE||e.target.closest("input,textarea,select,button"))return;e.preventDefault();mbTalk(true)});
+addEventListener("keyup",e=>{if(e.code!=="Space"||!MB.me||!MB.tx||MB.open)return;mbTalk(false)});

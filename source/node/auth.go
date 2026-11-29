@@ -340,6 +340,7 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 			fail(w, 403, "your account does not have permission for this ("+perm+")")
 			return
 		}
+		w.Header().Set("X-AT-Responder", a.node.NodeID)
 		h(w, r, c)
 	}
 }
@@ -443,7 +444,7 @@ func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	c, _, _ := a.authenticate(r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := map[string]any{"setup": !a.inSite(), "loggedIn": c != nil, "local": trustedLocal(r), "name": a.node.Name, "node": a.node.NodeID, "kind": a.node.Kind,
+	out := map[string]any{"setup": !a.inSite(), "loggedIn": c != nil, "port": a.node.Port, "local": trustedLocal(r), "name": a.node.Name, "node": a.node.NodeID, "kind": a.node.Kind,
 		"site": a.node.SiteName, "siteId": a.node.SiteID, "version": version, "os": osName(), "fp": a.certFP,
 		"dsm": strings.HasPrefix(r.Header.Get("X-AT-Forwarded"), "dsm"), "nas": isDSM()}
 	if c != nil {
@@ -1531,7 +1532,7 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		return
 	}
 	timeout := 60 * time.Second
-	if strings.HasPrefix(r.URL.Path, "/api/fs/") || r.URL.Path == "/api/connector/stream" {
+	if strings.HasPrefix(r.URL.Path, "/api/fs/") || r.URL.Path == "/api/connector/stream" || r.URL.Path == "/api/chat/file" {
 		timeout = 0
 	}
 	cl, addr, err := a.peerClient(target, timeout)
@@ -1562,8 +1563,21 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		fail(w, 502, "the device did not answer: "+err.Error()+a.notAnsweringHint(target))
 		return
 	}
-	a.markReach(target, true)
 	defer resp.Body.Close()
+	// 0.7.1: the answer must come from the device that was asked. A stale address (a DHCP
+	// lease that moved to another cluster device) is forgotten instead of showing that
+	// device's data under the wrong name.
+	if got := resp.Header.Get("X-AT-Responder"); got != "" && got != target {
+		a.mu.Lock()
+		if a.addrs[target] == addr {
+			delete(a.addrs, target)
+		}
+		a.mu.Unlock()
+		fail(w, 502, "another cluster device answered at "+addr+"; its address was out of date and has been forgotten. Try again.")
+		return
+	}
+	a.markReach(target, true)
+	w.Header().Set("X-AT-Responder", target)
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "Last-Modified", "Cache-Control"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)

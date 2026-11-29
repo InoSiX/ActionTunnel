@@ -47,7 +47,7 @@ namespace ActionTunnel.Desktop
             this.sid = sid; this.port = port; this.viewer = viewer;
             var o = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(string.IsNullOrEmpty(opts) ? "{}" : opts);
             int I(string k, int d) => o.TryGetValue(k, out var v) && int.TryParse(v?.ToString(), out var x) ? x : d;
-            fps = Math.Max(1, Math.Min(30, I("fps", 10)));
+            fps = Math.Max(1, Math.Min(60, I("fps", 15)));
             width = Math.Max(640, Math.Min(3840, I("width", 1600)));
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
@@ -95,73 +95,103 @@ namespace ActionTunnel.Desktop
             await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
         }
 
+        /// <summary>
+        /// 0.7.1: capture and encoding overlap. Until 0.7.0 each frame was copied from the
+        /// screen at full size, scaled, checked and encoded one after the other on one thread,
+        /// about 80-100 ms per frame on a large screen: around 10 frames a second whatever the
+        /// PC. Now one GDI call (StretchBlt) copies and scales at once on the desktop thread,
+        /// and the JPEG encoding of a frame runs on another thread while the next is captured.
+        /// </summary>
         async Task CaptureLoop()
         {
             var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
             long lastSum = 0; var lastSent = DateTime.MinValue; Rectangle noted = Rectangle.Empty;
-            while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
+            Task<byte[]> enc = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long next = 0;
+            try
             {
-                var t0 = DateTime.UtcNow;
-                bounds = PickScreen();
-                if (bounds != noted)
+                while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
-                    noted = bounds;
-                    await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", Screen.AllScreens.Length }, { "monitor", monitor } } } });
-                    force = true;
+                    bounds = PickScreen();
+                    if (bounds != noted)
+                    {
+                        noted = bounds;
+                        await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", Screen.AllScreens.Length }, { "monitor", monitor } } } });
+                        force = true;
+                    }
+                    var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
+                    if (enc != null) { var prev = await enc; enc = null; if (prev != null) await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); }
+                    if (bmp != null)
+                    {
+                        force = false;
+                        int q = quality;
+                        enc = Task.Run(() => { using (bmp) return Encode(bmp, codec, q); });
+                    }
+                    next += 1000 / Math.Max(1, fps);
+                    var wait = next - clock.ElapsedMilliseconds;
+                    if (wait > 0) try { await Task.Delay((int)wait, stop.Token); } catch { }
+                    else if (wait < -500) next = clock.ElapsedMilliseconds; // fell behind: do not try to catch up
                 }
-                var jpeg = await desk.Run(() => Grab(codec, ref lastSum, ref lastSent));
-                if (jpeg != null)
-                {
-                    force = false;
-                    await ws.SendAsync(new ArraySegment<byte>(jpeg), WebSocketMessageType.Binary, true, stop.Token);
-                }
-                var wait = 1000 / fps - (int)(DateTime.UtcNow - t0).TotalMilliseconds;
-                if (wait > 0) try { await Task.Delay(wait, stop.Token); } catch { }
+            }
+            finally
+            {
+                if (enc != null) try { var last = await enc; if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
             }
         }
 
-        /// <summary>One picture of the screen, on the desktop thread; null when nothing changed.</summary>
-        byte[] Grab(ImageCodecInfo codec, ref long lastSum, ref DateTime lastSent)
+        static byte[] Encode(Bitmap img, ImageCodecInfo codec, int quality)
         {
-                byte[] jpeg = null; long sum = 0;
-                bounds = PickScreen();
-                try
+            using (var ms = new MemoryStream())
+            using (var ep = new EncoderParameters(1))
+            {
+                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+                img.Save(ms, codec, ep);
+                return ms.ToArray();
+            }
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int rop);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+        [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
+        [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr old);
+
+        /// <summary>One picture of the screen at the size sent, on the desktop thread; null when nothing changed.</summary>
+        Bitmap Grab(ref long lastSum, ref DateTime lastSent)
+        {
+            Bitmap small = null;
+            try
+            {
+                var b = bounds = PickScreen();
+                double k = Math.Min(1.0, (double)width / b.Width);
+                int w = Math.Max(1, (int)(b.Width * k)), h = Math.Max(1, (int)(b.Height * k));
+                small = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+                using (var g = Graphics.FromImage(small))
                 {
-                    double k = Math.Min(1.0, (double)width / bounds.Width);
-                    int w = Math.Max(1, (int)(bounds.Width * k)), h = Math.Max(1, (int)(bounds.Height * k));
-                    using (var full = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
+                    var dst = g.GetHdc();
+                    var src = GetDC(IntPtr.Zero);
+                    try
                     {
-                        using (var g = Graphics.FromImage(full))
-                        {
-                            g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
-                            var cp = Cursor.Position;
-                            if (bounds.Contains(cp)) try { Cursors.Arrow.Draw(g, new Rectangle(cp.X - bounds.X, cp.Y - bounds.Y, 32, 32)); } catch { }
-                        }
-                        using (var small = k < 1 ? new Bitmap(w, h, PixelFormat.Format32bppRgb) : null)
-                        {
-                            var img = full;
-                            if (small != null)
-                            {
-                                using (var g2 = Graphics.FromImage(small)) { g2.InterpolationMode = InterpolationMode.Bilinear; g2.DrawImage(full, 0, 0, w, h); }
-                                img = small;
-                            }
-                            sum = Checksum(img);
-                            if (sum != lastSum || force || (DateTime.UtcNow - lastSent).TotalSeconds > 3)
-                            {
-                                using (var ms = new MemoryStream())
-                                {
-                                    var ep = new EncoderParameters(1);
-                                    ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
-                                    img.Save(ms, codec, ep);
-                                    jpeg = ms.ToArray();
-                                }
-                            }
-                        }
+                        const int SRCCOPY = 0x00CC0020, HALFTONE = 4;
+                        if (k >= 1.0) BitBlt(dst, 0, 0, w, h, src, b.X, b.Y, SRCCOPY);
+                        else { SetStretchBltMode(dst, HALFTONE); SetBrushOrgEx(dst, 0, 0, IntPtr.Zero); StretchBlt(dst, 0, 0, w, h, src, b.X, b.Y, b.Width, b.Height, SRCCOPY); }
                     }
+                    finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
+                    var cp = Cursor.Position;
+                    if (b.Contains(cp)) try { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g, new Rectangle((int)((cp.X - b.X) * k), (int)((cp.Y - b.Y) * k), cs, cs)); } catch { }
                 }
-                catch { /* the tray app cannot capture the secure desktop (UAC, sign-in); the agent can */ }
-                if (jpeg != null) { lastSum = sum; lastSent = DateTime.UtcNow; }
-                return jpeg;
+                long sum = Checksum(small);
+                if (sum != lastSum || force || (DateTime.UtcNow - lastSent).TotalSeconds > 3)
+                {
+                    lastSum = sum; lastSent = DateTime.UtcNow;
+                    var r = small; small = null; return r;
+                }
+            }
+            catch { /* the tray app cannot capture the secure desktop (UAC, sign-in); the agent can */ }
+            finally { small?.Dispose(); }
+            return null;
         }
 
         static unsafe long Checksum(Bitmap b)
@@ -216,7 +246,7 @@ namespace ActionTunnel.Desktop
                 case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
                 case "mon": monitor = (int)D(m, "i"); force = true; break;
                 case "q":
-                    if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(30, (int)D(m, "fps")));
+                    if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
                     force = true; break;

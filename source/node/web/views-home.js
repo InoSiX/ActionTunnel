@@ -5,7 +5,7 @@ S.metrics={};
 S.metricsErr={};
 async function fetchMetrics(ids){await Promise.all(ids.map(async id=>{try{const m=await api("/api/metrics",undefined,undefined,id);
  // an empty answer (0.6.5 and older on a sensor reading JSON cannot carry) counts as a failure
- if(!m||m.cpu===undefined)throw new Error("the device sent no readings");S.metrics[id]=m;delete S.metricsErr[id]}catch(e){S.metricsErr[id]=e.message}}))}
+ if(!m||m.cpu===undefined)throw new Error("the device sent no readings");if(m.node&&m.node!==id)throw new Error(nodeName(m.node)+" answered instead");S.metrics[id]=m;delete S.metricsErr[id]}catch(e){S.metricsErr[id]=e.message}}))}
 function sensorsOf(m,kind){return (m&&m.sensors||[]).filter(s=>s.kind===kind)}
 function cpuTemp(m){const t=sensorsOf(m,"temp");const p=t.find(s=>/package|tctl|tdie|cpu/i.test(s.name)&&/cpu|intel|amd|ryzen|core|soc/i.test(s.hw+" "+s.name))||t.find(s=>/cpu|core|soc|k10temp|coretemp/i.test(s.hw+" "+s.name));return p?p.value:null}
 function fanMain(m){const f=sensorsOf(m,"fan").filter(s=>s.value>0);return f.length?f[0].value:(sensorsOf(m,"fan")[0]||{}).value}
@@ -18,7 +18,7 @@ function tileVal(k,m){if(!m)return"–";switch(k){case"cpu":return pct(m.cpu);ca
  case"net":return fmtRate(m.rx+m.tx);case"gpu":{const g=(m.sensors||[]).find(s=>s.kind==="load"&&/gpu/i.test(s.hw)&&/core|3d/i.test(s.name));return g?pct(g.value):"–"}}return"–"}
 
 // Home is tiles the user picks per device (same choice as the Android app: it is saved with the account).
-const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"]];
+const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"],["cpuRing","CPU ring"],["memRing","Memory ring"],["fanSpin","Fan (spinning)"],["rings","Performance rings",2]];
 const DEFAULT_TILES=["cpu","temp","cpuGraph","mem","power","wake","web"];
 const isNas=n=>n&&n.os==="synology";
 const canRemote=n=>n&&!isNas(n)&&(hasCap(n,"remote")||n.os==="windows");
@@ -45,6 +45,11 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
   case"cpuGraph":case"memGraph":case"netGraph":case"tempGraph":{const h=S.hist[n.id]||[];const f={cpuGraph:"cpu",memGraph:"mem",netGraph:"net",tempGraph:"temp"}[k];
    const vals=k==="cpuGraph"&&m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x[f]);
    return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="${k}"><div class="row between nowrap" style="width:100%">${lbl}<span class="num small">${tileVal(f==="temp"?"temp":f==="net"?"net":f,m)}</span></div>${sparkSVG(vals,k==="netGraph"?0:100,"hspark")}</button>`}
+  // 0.7.1: modern tiles
+  case"cpuRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${n.id}" data-k="cpu">${ringSVG(m?m.cpu:0,tileVal("cpu",m),"","cpu","CPU")}</button>`;
+  case"memRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${n.id}" data-k="mem">${ringSVG(memPct(m),tileVal("mem",m),m?bytes(m.memUsed):"","mem","RAM")}</button>`;
+  case"fanSpin":{const f=m?fanMain(m):0;return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="fan">${lbl}<span class="row nowrap" style="gap:8px;color:#22d3ee">${fanSVG(f,30)}<b style="color:var(--text)">${f>0?Math.round(f):"–"} <span class="xs muted">rpm</span></b></span></button>`}
+  case"rings":return `<div class="htile span2 hrings">${ringSVG(m?m.cpu:0,tileVal("cpu",m),"","cpu","CPU")}${ringSVG(memPct(m),tileVal("mem",m),"","mem","RAM")}${(t=>t!=null?ringSVG(t,temp(t),"","temp","Temp"):ringSVG(0,"–","","temp","Temp"))(m?cpuTemp(m):null)}</div>`;
   default:{const v=tileVal(k,m);const hot=k==="temp"&&cpuTemp(m)>85||k==="cpu"&&m&&m.cpu>90;
    return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="${k}">${lbl}<b class="${hot?"crit":""}">${v}${k==="fan"&&v!=="–"?' <span class="xs muted">rpm</span>':""}</b></button>`}}}
 
@@ -122,10 +127,13 @@ ACT.homeLayout=async a=>{const en=homeTiles();
  const n=nodeById(a);if(!n)return;
  // what shows now: the saved choice, or the default tiles of a device not chosen for yet
  const mine=en.filter(x=>x.startsWith(n.id+":")).map(x=>x.slice(n.id.length+1)),cur=mine.length?mine:tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>t[0]);
- const body=`<p class="xs muted">Tiles shown for ${esc(n.name)} on Home. Saved with your account, on every device.</p><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk"><input type="checkbox" data-tile="${t[0]}" ${cur.includes(t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div>
+ const body=`<p class="xs muted">Tiles shown for ${esc(n.name)} on Home. Saved with your account, on every device.</p><div class="tpick"><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk" data-hprev="${t[0]}"><input type="checkbox" data-tile="${t[0]}" ${cur.includes(t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div><div class="tprev"><p class="xs muted">Preview · point at a tile</p><div id="hprev" class="hgrid"></div></div></div>
   ${powerActs(n,true).length?`<p class="xs muted">Power buttons on the tile</p><div class="chkgrid">${powerActs(n,true).map(x=>`<label class="chk"><input type="checkbox" data-pwrshow="${x[0]}" ${powerActs(n).includes(x)?"checked":""}><span>${x[1]}</span></label>`).join("")}</div>`:""}`;
  await dialog({title:"Home tiles · "+n.name,body,ok:"Save",extra:`<button class="btn ghost" type="button" id="hlreset">Default tiles</button>`,
-  init:d=>{d.querySelector("#hlreset").onclick=e=>{e.preventDefault();d.querySelectorAll("[data-tile]").forEach(x=>x.checked=DEFAULT_TILES.includes(x.dataset.tile))}},
+  init:d=>{d.querySelector("#hlreset").onclick=e=>{e.preventDefault();d.querySelectorAll("[data-tile]").forEach(x=>x.checked=DEFAULT_TILES.includes(x.dataset.tile))};
+   // 0.7.1: a preview of the tile under the pointer (or the one just ticked), with this device's readings
+   const pv=d.querySelector("#hprev"),show=k=>{if(!k)return;let h="";try{h=homeTile(n,k)}catch(e){}pv.innerHTML=h||'<p class="xs muted">No preview</p>';pv.querySelectorAll("button").forEach(b=>{b.disabled=true;b.removeAttribute("data-act")})};
+   d.querySelectorAll("[data-hprev]").forEach(l=>{l.addEventListener("mouseenter",()=>show(l.dataset.hprev));l.addEventListener("focusin",()=>show(l.dataset.hprev))});show((cur||[])[0])},
   onOk:async(v,d)=>{const on=[...d.querySelectorAll("[data-tile]")].filter(x=>x.checked).map(x=>n.id+":"+x.dataset.tile);
    // the other devices keep what they show; this one gets its new choice ("_none" keeps an empty choice empty)
    S.prefs.homeTiles=en.filter(x=>!x.startsWith(n.id+":")).concat(on.length?on:[n.id+":_none"]);

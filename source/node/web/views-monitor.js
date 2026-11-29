@@ -39,6 +39,18 @@ const TILES={
  power:{name:"Power and voltages",sizes:[[2,3],[3,3]],items:m=>(m.sensors||[]).filter(s=>s.kind==="volt"||s.kind==="power").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
   draw:(m,on)=>(m.sensors||[]).filter(s=>(s.kind==="volt"||s.kind==="power")&&on(s.hw+"|"+s.name)).map(s=>`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.value.toFixed(s.kind==="volt"?3:1)} ${s.kind==="volt"?"V":"W"}</span></div>`).join("")||'<p class="xs muted">No readings.</p>'},
  // ---- widgets ----
+ dash:{name:"Performance dashboard",modern:1,widget:1,sizes:[[5,3],[4,3],[6,3]],items:[["cpu","CPU"],["mem","Memory"],["fan","Fan or temperature"],["graph","Usage graph"]],
+  draw:(m,on)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash"><div class="dashr">${on("cpu")?`<div>${ringSVG(m.cpu,pct(m.cpu),m.threads?m.threads+" threads":"","cpu","CPU")}</div>`:""}${on("mem")?`<div>${ringSVG(fm,pct(fm),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`:""}
+   ${on("fan")?(f>0?`<div>${ringSVG(Math.min(100,f/30),String(Math.round(f)),"RPM","fan","Fan")}</div>`:t!=null?`<div>${ringSVG(t,temp(t),"CPU","temp","Temp")}</div>`:""):""}</div>${on("graph")?`<div class="dashg">${sparkSVG(m.cpuHist,100,"dspark","#34d399")}</div>`:""}</div>`}},
+ bars:{name:"Minimal bars",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3]],items:[["cpu","CPU"],["mem","Memory"],["gpu","GPU"],["disk","Fullest disk"]],
+  draw:(m,on)=>{const g=(m.sensors||[]).find(s=>s.kind==="load"&&/gpu/i.test(s.hw)&&/core|3d/i.test(s.name)),d=(m.disks||[]).filter(x=>x.total).map(x=>100*(x.total-x.free)/x.total);
+   const row=(l,v,txt,c)=>`<div class="mbar"><div class="row between"><span>${l}</span><span class="num">${txt}</span></div><div class="mtrack"><i style="width:${Math.max(0,Math.min(100,v)).toFixed(1)}%;background:linear-gradient(90deg,${c[0]},${c[1]})"></i></div></div>`;
+   return (on("cpu")?row("CPU",m.cpu,pct(m.cpu),RINGC.cpu):"")+(on("mem")?row("RAM",memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`,RINGC.mem):"")+(on("gpu")&&g?row("GPU",g.value,pct(g.value),RINGC.gpu):"")+(on("disk")&&d.length?row("Disk",Math.max(...d),pct(Math.max(...d)),RINGC.disk):"")}},
+ coreGrid:{name:"CPU core grid",modern:1,widget:1,sizes:[[3,2],[4,3],[2,2]],draw:m=>{const c=m.cores||[];if(!c.length)return '<p class="xs muted">No per-core readings.</p>';
+   return `<div class="cgrid" style="grid-template-columns:repeat(${Math.ceil(Math.sqrt(c.length*1.6))},1fr)">${c.map((v,i)=>`<div title="Core ${i}: ${pct(v)}" style="--v:${Math.max(4,v).toFixed(0)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>`}},
+ cpuRing:{name:"CPU ring",modern:1,widget:1,sizes:[[2,2],[1,1],[3,3]],draw:m=>`<div class="center">${ringSVG(m.cpu,pct(m.cpu),cpuTemp(m)!=null?temp(cpuTemp(m)):"","cpu","CPU")}</div>`},
+ memRing:{name:"Memory ring",modern:1,widget:1,sizes:[[2,2],[1,1],[3,3]],draw:m=>`<div class="center">${ringSVG(memPct(m),pct(memPct(m)),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`},
+ fanRing:{name:"Fan",modern:1,widget:1,sizes:[[2,2],[3,2]],draw:m=>{const f=fanMain(m);if(needDriver(m))return noDriver();return `<div class="center col" style="gap:6px"><span style="color:#22d3ee">${fanSVG(f,56)}</span><b class="big num">${f>0?Math.round(f):"–"}</b><span class="xs muted">RPM</span></div>`}},
  cpuGauge:{name:"CPU gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(m.cpu,"CPU")},
  memGauge:{name:"Memory gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(memPct(m),"Memory")},
  hottest:{name:"Hottest sensor",widget:1,sizes:[[1,1],[2,1]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center"><span class="big ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="xs muted ell">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
@@ -129,9 +141,10 @@ VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))retur
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
  buildGrid();
- every(Math.max(1,+S.prefs.refresh||2)*1000,async()=>{try{const m=await nodeApi("/api/metrics");if(!m||m.cpu===undefined)throw new Error("The device sent no readings.");MG.m=m;MG.err=""}catch(e){MG.err="No metrics from "+nodeName(S.node)+": "+e.message;MG.m=null}if(S.view==="monitor")fillTiles()});
- if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{MG.procs=(await nodeApi("/api/processes")).procs}catch(e){}});
- if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{MG.hist=await nodeApi("/api/history?hours=24");fillTiles()}catch(e){}})};
+ const g0=S.gen,want=S.node;every(Math.max(1,+S.prefs.refresh||2)*1000,async()=>{let m,err="";try{m=await nodeApi("/api/metrics");if(!m||m.cpu===undefined)throw new Error("The device sent no readings.");if(m.node&&m.node!==want)throw new Error(nodeName(m.node)+" answered instead")}catch(e){err="No metrics from "+nodeName(want)+": "+e.message;m=null}
+  if(!liveFor(g0)||S.node!==want||S.phone)return;MG.m=m;MG.err=err;if(S.view==="monitor")fillTiles()});
+ if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0))MG.procs=p}catch(e){}});
+ if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
 
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
 function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
@@ -203,8 +216,11 @@ ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(tileOK),have=new
 // folded groups (temperatures) are remembered with the account, shared with the Android app
 document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.dataset.fold)return;S.prefs.collapsed=S.prefs.collapsed||{};const c=!d.open;if(!!S.prefs.collapsed[d.dataset.fold]===c)return;S.prefs.collapsed[d.dataset.fold]=c;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)},true);
 ACT.monRemove=a=>{const d=$("#dlg");if(d.open)d.close();MG.tiles=MG.tiles.filter(x=>x.id!==a);saveLayout();buildGrid()};
-ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK);
- const r=await dialog({title:"Add a tile",wide:true,body:`<div class="addgrid">${list.map(([k,T])=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}"><span><b>${esc(T.name)}</b><br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>`,ok:"Add"});
+ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK).sort((a,b)=>(b[1].modern||0)-(a[1].modern||0));
+ // 0.7.1: the chosen kind is shown as it will look, at its first size, with this device's readings
+ const r=await dialog({title:"Add a tile",wide:true,body:`<div class="tpick"><div class="addgrid">${list.map(([k,T],i)=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}" ${i===0?"checked":""}><span><b>${esc(T.name)}</b>${T.modern?' <span class="pill acc xs">New</span>':""}<br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>
+  <div class="tprev"><p class="xs muted">Preview</p><div id="tprev"></div></div></div>`,ok:"Add",
+  init:d=>{const show=()=>{const x=d.querySelector('[name="type"]:checked');if(x)monPreview(d.querySelector("#tprev"),x.value)};d.addEventListener("change",show);show()}});
  const k=r&&r.type;if(!k)return;const T=TILES[k];
  const bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);const nt={id:"t"+Date.now().toString(36),type:k,x:0,y:bottom,w:Math.min(T.sizes[0][0],MG.cols),h:T.sizes[0][1],hide:{}};
  // a widget goes into the first gap wide enough, beside the others, rather than on a new row
@@ -234,8 +250,15 @@ async function phoneMonitor(V){const d=(S.site.devices||[]).find(x=>x.id===S.pho
   `<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&TILES[t.type].phone);MG.m=d.metrics||null;MG.err=MG.m?"":"No report from this phone yet. Press Update now: the phone answers within a minute while its app is open, or at once when it listens for alerts (Settings › Notifications in the app).";
  buildGrid();
- const watch=async now=>{try{PH.st=await api("/api/phone/watch","POST",{dev:d.id,now:!!now});if(PH.st.metrics){MG.m=PH.st.metrics;MG.err=""}if(S.view==="monitor"&&S.phone===d.id){fillTiles();phoneTimer()}}catch(e){MG.err=e.message;fillTiles()}};
+ const g0=S.gen;const watch=async now=>{if(!liveFor(g0))return;try{const st=await api("/api/phone/watch","POST",{dev:d.id,now:!!now});if(!liveFor(g0)||S.phone!==d.id)return;PH.st=st;if(PH.st.metrics){MG.m=PH.st.metrics;MG.err=""}if(S.view==="monitor"&&S.phone===d.id){fillTiles();phoneTimer()}}catch(e){if(liveFor(g0)&&S.phone===d.id){MG.err=e.message;fillTiles()}}};
  ACT.phoneNow=()=>watch(true);
  every(60000,()=>watch(false));
  S.timers.push(setInterval(phoneTimer,1000));
- S.timers.push(setInterval(async()=>{try{const st=await api("/api/phone/report?dev="+encodeURIComponent(d.id));const fresh=!PH.st||st.at!==PH.st.at;PH.st=st;if(st.metrics&&fresh){MG.m=st.metrics;MG.err="";fillTiles()}phoneTimer()}catch(e){}},PH.st&&!PH.st.waiting?20000:5000))}
+ S.timers.push(setInterval(async()=>{try{const st=await api("/api/phone/report?dev="+encodeURIComponent(d.id));if(!liveFor(g0)||S.phone!==d.id)return;const fresh=!PH.st||st.at!==PH.st.at;PH.st=st;if(st.metrics&&fresh){MG.m=st.metrics;MG.err="";fillTiles()}phoneTimer()}catch(e){}},PH.st&&!PH.st.waiting?20000:5000))}
+
+// a tile drawn on its own, for the pickers (0.7.1): this device's readings, or made-up ones
+const SAMPLE_M={cpu:34,cores:[12,48,22,71,9,35,64,18,27,52,40,15],cpuHist:[20,24,22,30,45,38,33,36,52,40,34,31,28,35,44,39,34],threads:12,cpuName:"Sample processor",memTotal:16e9,memUsed:8.2e9,mem:{available:7.8e9},
+ sensors:[{kind:"fan",hw:"Board",name:"CPU fan",value:1550},{kind:"temp",hw:"Intel CPU",name:"CPU Package",value:52},{kind:"load",hw:"GPU",name:"GPU Core",value:41}],sensorDriver:true,disks:[{mount:"C:",total:1e12,free:4.2e11}],rx:1.2e6,tx:2e5,adapters:[],uptime:86400*3,os:"windows",sys:{}};
+function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";try{body=T.draw(m,()=>true,{id:"preview",hide:{}})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}
+ const k2=Math.min(1,340/p.width,300/p.height);
+ el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}

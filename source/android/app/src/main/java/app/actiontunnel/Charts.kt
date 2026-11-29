@@ -38,3 +38,28 @@ fun Donut(parts: List<Pair<Double, Color>>, size: Dp = 72.dp, center: String = "
         if (center.isNotEmpty()) Text(center, fontSize = (size.value / 6).sp, fontWeight = FontWeight.Bold)
     }
 }
+
+// 0.7.1: a ring gauge like the web's: the value as a gradient arc, the number in the middle.
+val RING_COLORS = mapOf("cpu" to listOf(Color(0xFF34D399), Color(0xFF22D3EE)), "mem" to listOf(Color(0xFFA78BFA), Color(0xFF60A5FA)),
+    "temp" to listOf(Color(0xFFFBBF24), Color(0xFFF87171)), "fan" to listOf(Color(0xFF22D3EE), Color(0xFF38BDF8)))
+
+@Composable
+fun Ring(pct: Double, big: String, label: String, kind: String, size: Dp = 84.dp) {
+    val cs = RING_COLORS[kind] ?: listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
+    val track = MaterialTheme.colorScheme.outline
+    val p = pct.coerceIn(0.0, 100.0).toFloat()
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val w = this.size.minDimension * 0.08f
+            val inset = w / 2 + 2f
+            val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
+            drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(w))
+            drawArc(androidx.compose.ui.graphics.Brush.sweepGradient(cs + cs.first()), -90f, 360f * p / 100f, false, Offset(inset, inset), arcSize,
+                style = Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        }
+        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label.uppercase(), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(big, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}

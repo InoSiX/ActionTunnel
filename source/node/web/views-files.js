@@ -2,7 +2,11 @@
 // Task Manager, Files, Transfers
 
 // ---------- Task Manager ----------
-const TM={procs:[],svcs:[],start:[],q:"",sort:"cpu",self:0};
+const TM={procs:[],svcs:[],start:[],q:"",sort:"cpu",self:0,dir:{}};
+// 0.7.1: every column can be sorted; a second click reverses it
+const TMS={processes:{k:"cpu",d:-1},services:{k:"display",d:1},startup:{k:"name",d:1}};
+function tmSort(tab,l,get){const s=TMS[tab];return l.sort((a,b)=>{const x=get(a,s.k),y=get(b,s.k);return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:"base"}))*s.d})}
+function tmTh(tab,k,label,cls){const s=TMS[tab],on=s.k===k;return `<th class="sortable ${cls||""}" data-act="tmsort" data-arg="${tab}:${k}" aria-sort="${on?(s.d>0?"ascending":"descending"):"none"}" tabindex="0">${label}<span class="sarr">${on?(s.d>0?"▲":"▼"):""}</span></th>`}
 VIEWS.tasks=V=>{
  const t=S.sub||"processes",n=nodeById(S.node);
  V.innerHTML=head("Task Manager","Processes, services and startup apps",`<input type="search" placeholder="Filter" aria-label="Filter" data-input="tmq" value="${esc(TM.q)}" style="width:220px">`)+
@@ -11,11 +15,11 @@ VIEWS.tasks=V=>{
  if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}every(3000,async()=>{try{const r=await nodeApi("/api/processes");TM.procs=r.procs;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
  else if(t==="services")loadSvcs();else loadStartup()};
 ACT.tmq=v=>{TM.q=v.toLowerCase();const t=S.sub||"processes";t==="processes"?drawProcs():t==="services"?drawSvcs():drawStartup()};
-ACT.tmsort=a=>{TM.sort=a;drawProcs()};
+ACT.tmsort=a=>{const [tab,k]=a.split(":"),s=TMS[tab];if(s.k===k)s.d=-s.d;else{s.k=k;s.d=/^(cpu|mem|disk|enabled)$/.test(k)?-1:1}tab==="processes"?drawProcs():tab==="services"?drawSvcs():drawStartup()};
 function drawProcs(){const q=TM.q,ctl=can("procs.control");
  const l=TM.procs.filter(p=>!q||p.name.toLowerCase().includes(q)||String(p.pid).includes(q)||(p.user||"").toLowerCase().includes(q));
- const k=TM.sort;l.sort((a,b)=>k==="name"?a.name.localeCompare(b.name):k==="mem"?b.mem-a.mem:k==="disk"?b.disk-a.disk:b.cpu-a.cpu);
- $("#tm").innerHTML=`<table><thead><tr><th data-act="tmsort" data-arg="name">Name</th><th>PID</th><th>User</th><th data-act="tmsort" data-arg="cpu" class="r">CPU${k==="cpu"?" ▾":""}</th><th data-act="tmsort" data-arg="mem" class="r">Memory${k==="mem"?" ▾":""}</th><th data-act="tmsort" data-arg="disk" class="r">Disk${k==="disk"?" ▾":""}</th><th></th></tr></thead><tbody>`+
+ tmSort("processes",l,(p,k)=>k==="user"?(p.user||""):p[k]);
+ $("#tm").innerHTML=`<table class="tmt"><thead><tr>${tmTh("processes","name","Name")}${tmTh("processes","pid","PID")}${tmTh("processes","user","User")}${tmTh("processes","cpu","CPU","r")}${tmTh("processes","mem","Memory","r")}${tmTh("processes","disk","Disk","r")}<th></th></tr></thead><tbody>`+
  l.slice(0,400).map(p=>`<tr><td><b>${esc(p.name)}</b>${p.prio&&p.prio!=="normal"?` <span class="pill xs">${esc(p.prio)}</span>`:""}</td><td class="muted">${p.pid}</td><td class="muted small">${esc(p.user||"")}</td><td class="r num ${p.cpu>50?"warn":""}">${p.cpu.toFixed(1)}%</td><td class="r num">${bytes(p.mem)}</td><td class="r small">${p.disk?rate(p.disk):"0"}</td>
  <td class="r" style="white-space:nowrap">${p.pid===TM.self?'<span class="muted small">This app</span>':p.protected?'<span class="muted small">Protected</span>':ctl?`<button class="btn sm" data-act="proc" data-arg="restart" data-pid="${p.pid}" data-name="${esc(p.name)}">Restart</button> <button class="btn sm" data-act="proc" data-arg="kill" data-pid="${p.pid}" data-name="${esc(p.name)}">End task</button> <button class="btn sm ghost" data-act="procmore" data-pid="${p.pid}" data-name="${esc(p.name)}">⋯</button>`:""}</td></tr>`).join("")+`</tbody></table><p class="muted small" style="padding:8px 10px">${TM.procs.length} processes${l.length>400?" · showing 400":""}</p>`}
 ACT.proc=async(a,b)=>{const nm=b.dataset.name,pid=+b.dataset.pid;const verb={kill:"End",tree:"End the whole tree of",restart:"Restart"}[a];
@@ -27,8 +31,8 @@ ACT.procmore=async(a,b)=>{const r=await dialog({title:b.dataset.name+" · PID "+
 async function loadSvcs(){try{const r=await nodeApi("/api/services");TM.svcs=r.services;drawSvcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
 function pins(){S.prefs.pins=S.prefs.pins||{};return S.prefs.pins[S.node]||[]}
 function drawSvcs(){const q=TM.q,ctl=can("services.control"),pn=pins();
- const l=TM.svcs.filter(s=>!q||s.display.toLowerCase().includes(q)||s.name.toLowerCase().includes(q));l.sort((a,b)=>(pn.includes(b.name)-pn.includes(a.name)));
- $("#tm").innerHTML=`<table><thead><tr><th></th><th>Service</th><th>State</th><th>Startup</th><th></th></tr></thead><tbody>`+l.map(s=>`<tr><td><button class="btn sm ghost" data-act="pin" data-arg="${esc(s.name)}" aria-label="Pin" title="Pin">${pn.includes(s.name)?"★":"☆"}</button></td>
+ const l=TM.svcs.filter(s=>!q||s.display.toLowerCase().includes(q)||s.name.toLowerCase().includes(q));tmSort("services",l,(s,k)=>s[k]||"");l.sort((a,b)=>(pn.includes(b.name)-pn.includes(a.name)));
+ $("#tm").innerHTML=`<table class="tmt"><thead><tr><th></th>${tmTh("services","display","Service")}${tmTh("services","state","State")}${tmTh("services","start","Startup")}<th></th></tr></thead><tbody>`+l.map(s=>`<tr><td><button class="btn sm ghost" data-act="pin" data-arg="${esc(s.name)}" aria-label="Pin" title="Pin">${pn.includes(s.name)?"★":"☆"}</button></td>
  <td><b>${esc(s.display)}</b><div class="xs muted">${esc(s.name)}</div></td><td><span class="pill ${s.state==="running"?"good":""}">${esc(cap(s.state))}</span></td>
  <td>${ctl?`<select data-change="svcstart" data-name="${esc(s.name)}" style="min-height:32px;width:auto">${["auto","delayed","manual","disabled"].map(o=>`<option ${o===s.start?"selected":""} value="${o}">${{auto:"Automatic",delayed:"Automatic (delayed)",manual:"Manual",disabled:"Disabled"}[o]}</option>`).join("")}${["boot","system"].includes(s.start)?`<option selected>${s.start}</option>`:""}</select>`:esc(s.start)}</td>
  <td class="r" style="white-space:nowrap">${ctl?(s.state==="running"?`<button class="btn sm" data-act="svc" data-arg="restart" data-name="${esc(s.name)}">Restart</button> <button class="btn sm" data-act="svc" data-arg="stop" data-name="${esc(s.name)}">Stop</button>`:`<button class="btn sm" data-act="svc" data-arg="start" data-name="${esc(s.name)}">Start</button>`):""}</td></tr>`).join("")+`</tbody></table>`}
@@ -36,10 +40,10 @@ ACT.pin=async a=>{const p=pins();const i=p.indexOf(a);i>=0?p.splice(i,1):p.push(
 ACT.svc=async(a,b)=>{if(a!=="start"&&!await confirmDo(`${cap(a)} the service <b>${esc(b.dataset.name)}</b>?`,cap(a)))return;await nodeApi("/api/services/action","POST",{name:b.dataset.name,action:a});toast("Done");loadSvcs()};
 ACT.svcstart=async(v,t)=>{await nodeApi("/api/services/action","POST",{name:t.dataset.name,action:"startType",start:v});toast("Startup type changed")};
 async function loadStartup(){try{const r=await nodeApi("/api/startup");TM.start=r.items;drawStartup()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
-function drawStartup(){const q=TM.q,ctl=can("services.control");const l=TM.start.filter(s=>!q||s.name.toLowerCase().includes(q));
- $("#tm").innerHTML=l.length?`<table><thead><tr><th>Name</th><th>Source</th><th>For</th><th>Enabled</th></tr></thead><tbody>`+l.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="xs muted mono" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.command)}</div></td><td class="small">${esc(s.source)}</td><td class="small muted">${esc(s.scope)}</td>
- <td>${ctl?`<label class="sw"><input type="checkbox" data-change="startup" data-id="${esc(s.id)}" ${s.enabled?"checked":""}><i></i></label>`:s.enabled?"Yes":"No"}</td></tr>`).join("")+`</tbody></table>`:'<p class="empty">No startup apps on this device.</p>'}
-ACT.startup=async(v,t)=>{await nodeApi("/api/startup/action","POST",{id:t.dataset.id,enable:t.checked});toast(t.checked?"Enabled":"Disabled")};
+function drawStartup(){const q=TM.q,ctl=can("services.control");const l=TM.start.filter(s=>!q||s.name.toLowerCase().includes(q));tmSort("startup",l,(s,k)=>k==="enabled"?(s.enabled?1:0):(s[k]||""));
+ $("#tm").innerHTML=l.length?`<table class="tmt"><thead><tr>${tmTh("startup","name","Name")}${tmTh("startup","source","Source")}${tmTh("startup","scope","For")}${tmTh("startup","enabled","Starts with Windows")}</tr></thead><tbody>`+l.map(s=>`<tr><td><b>${esc(s.name)}</b><div class="xs muted mono" style="max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.command)}</div></td><td class="small">${esc(s.source)}</td><td class="small muted">${esc(s.scope)}</td>
+ <td>${ctl?`<label class="swl"><span class="sw"><input type="checkbox" role="switch" data-change="startup" data-id="${esc(s.id)}" ${s.enabled?"checked":""} aria-label="${esc(s.name)} starts with Windows"><i></i></span><span class="small swt">${s.enabled?"On":"Off"}</span></label>`:s.enabled?"On":"Off"}</td></tr>`).join("")+`</tbody></table>`:'<p class="empty">No startup apps on this device.</p>'}
+ACT.startup=async(v,t)=>{const lb=t.closest(".swl"),tx=lb&&lb.querySelector(".swt");try{await nodeApi("/api/startup/action","POST",{id:t.dataset.id,enable:t.checked});const it=TM.start.find(x=>x.id===t.dataset.id);if(it)it.enabled=t.checked;if(tx)tx.textContent=t.checked?"On":"Off";toast(t.checked?"It starts with Windows again":"It no longer starts with Windows")}catch(e){t.checked=!t.checked;toast(e.message,6000)}};
 
 // ---------- Files ----------
 const F={roots:null,panes:[{loc:"",ents:[],sel:new Set(),cached:false},{loc:"",ents:[],sel:new Set(),cached:false}]};
@@ -49,32 +53,39 @@ VIEWS.files=async V=>{
  V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
- for(const i of [0,1]){if(!F.panes[i].loc){const first=i===0?F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length):null;
-  const all=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>all.push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
-  F.panes[i].loc=first?`n/${first.id}/${first.folders[0]}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||"")}
+ for(const i of [0,1]){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
+  // 0.7.1: a folder that is a whole system disk ("/" on a NAS) is never chosen by itself
+  const all=[],roots=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>(isSysRoot(n,f)?roots:all).push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
+  F.panes[i].loc=first?`n/${first.id}/${pickFolder(first)}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||roots[0]||"")}
   loadPane(i)}
  drawQueue()};
+const isSysRoot=(n,f)=>((n&&n.sysRoots)||[]).includes(f);
+const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
  const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
 async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();P.info=null;
  if(P.loc.startsWith("p/"))return phonePane(i);
+ {const p=P.loc.split("/");if(p[0]==="n"&&p.length===2){const n=F.roots.nodes.find(x=>x.id===p[1])||{name:"This device"};
+  el.innerHTML=paneHead(i)+`<div class="empty col" style="gap:10px;align-items:center"><p>${esc(n.name)} has no shared folders yet${p[1]===F.roots.self?" (this is the device you are using)":""}. Share a folder on it to copy files to or from it.</p>${can("devices.config",p[1])?`<button class="btn pri" data-act="paneShareOn" data-arg="${esc(p[1])}">${svg("folder",16)}Share a folder on ${esc(n.name)}</button>`:'<p class="xs muted">An administrator can share one in Settings › Shared folders.</p>'}</div>`;return}}
  if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
  el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.cached=!!r.cached;P.indexAt=r.indexAt;drawPane(i)}
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=P.loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));drawPane(i)}
  catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
 // ---- devices above each pane (0.6.9): icon and name; the list below holds only that device's folders ----
-function paneDevs(){const d=[];F.roots.nodes.filter(n=>n.folders.length).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name,icon:devIcon(nd),off:!n.online})});
+function paneDevs(){const d=[],self=F.roots.self;F.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name+(n.id===self?" (this device)":""),icon:devIcon(nd),off:!n.online,none:!n.folders.length})});
  F.roots.storage.forEach(x=>d.push({key:"s/"+x.id,name:x.name,icon:x.type==="cloud"?"cloud":"nas"}));(F.roots.phones||[]).forEach(x=>d.push({key:"p/"+x.id,name:x.name.split(" (")[0],icon:"android",phone:1}));return d}
 const devKey=loc=>{const p=(loc||"").split("/");return p[0]==="n"?"n/"+p[1]:p.slice(0,2).join("/")};
 function paneHead(i){const P=F.panes[i],p=P.loc.split("/"),base=p.slice(0,p[0]==="n"?3:2),rest=p.slice(base.length);let acc=base.join("/");const dk=devKey(P.loc);
  const fold=p[0]==="n"?(F.roots.nodes.find(n=>n.id===p[1])||{folders:[]}).folders:[];
- return `<div class="fdevs" role="radiogroup" aria-label="Device">${paneDevs().map(d=>`<button class="fdev" role="radio" aria-checked="${d.key===dk}" data-act="paneDev" data-pane="${i}" data-arg="${esc(d.key)}" title="${esc(d.name)}${d.off?" (asleep)":""}">${svg(d.icon,18)}<span class="ell">${esc(d.name)}</span>${d.off?'<i class="dot off"></i>':""}</button>`).join("")}</div>
- ${p[0]==="n"?`<select class="fsel" data-change="paneRoot" data-pane="${i}" aria-label="Folder">${fold.map(f=>`<option value="${esc("n/"+p[1]+"/"+f)}" ${f===p[2]?"selected":""}>${esc(f)}</option>`).join("")}</select>`:`<div class="fsel fsel-static">${esc(locLabel(base.join("/")))}</div>`}
+ return `<div class="fdevs" role="radiogroup" aria-label="Device">${paneDevs().map(d=>`<button class="fdev" role="radio" aria-checked="${d.key===dk}" data-act="paneDev" data-pane="${i}" data-arg="${esc(d.key)}" title="${esc(d.name)}${d.off?" (asleep)":""}">${svg(d.icon,18)}<span class="ell">${esc(d.name)}</span>${d.off?'<i class="dot off"></i>':""}</button>`).join("")}</div><div class="row fbar">
+ ${p[0]==="n"&&!fold.length?`<div class="fsel fsel-static muted">No shared folders</div>`:p[0]==="n"?`<select class="fsel" data-change="paneRoot" data-pane="${i}" aria-label="Folder">${fold.map(f=>`<option value="${esc("n/"+p[1]+"/"+f)}" ${f===p[2]?"selected":""}>${esc(f)}${isSysRoot(F.roots.nodes.find(n=>n.id===p[1]),f)?" (whole disk)":""}</option>`).join("")}</select>`:`<div class="fsel fsel-static">${esc(locLabel(base.join("/")))}</div>`}
  <div class="row ftools" style="gap:4px"><button class="btn icon sm" data-act="paneUp" data-arg="${i}" title="Up" aria-label="Up">${svg("back",16)}</button><button class="btn icon sm" data-act="paneRefresh" data-arg="${i}" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
- <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("plus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button><button class="btn icon sm" data-act="usageFs" data-arg="${esc(P.loc)}" title="Disk usage: what fills this folder" aria-label="Disk usage" ${p[0]==="n"?"":"disabled"}>${svg("pie",16)}</button><button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index" ${p[0]==="n"?"":"disabled"}>${svg("restart",16)}</button></div>
+ <button class="btn icon sm" data-act="paneMkdir" data-arg="${i}" title="New folder" aria-label="New folder">${svg("folderplus",16)}</button><button class="btn icon sm" data-act="paneUpload" data-arg="${i}" title="Upload" aria-label="Upload">${svg("up",16)}</button><button class="btn icon sm" data-act="paneSearch" data-arg="${i}" title="Search" aria-label="Search">${svg("search",16)}</button><button class="btn icon sm" data-act="usageFs" data-arg="${esc(P.loc)}" title="Disk usage: what fills this folder" aria-label="Disk usage" ${p[0]==="n"?"":"disabled"}>${svg("pie",16)}</button><button class="btn icon sm" data-act="paneIndex" data-arg="${i}" title="Update index" aria-label="Update index" ${p[0]==="n"?"":"disabled"}>${svg("restart",16)}</button></div></div>
  <div class="crumbs"><button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(locLabel(acc))}</button>${rest.map(x=>{acc+="/"+x;return `/<button data-act="paneCd" data-pane="${i}" data-arg="${esc(acc)}">${esc(x)}</button>`}).join("")}</div>`}
-ACT.paneDev=(a,b)=>{const i=+b.dataset.pane,P=F.panes[i];if(devKey(P.loc)===a)return;const p=a.split("/");
- if(p[0]==="n"){const n=F.roots.nodes.find(x=>x.id===p[1]);if(!n||!n.folders.length)return;P.loc=`n/${p[1]}/${n.folders[0]}`}else P.loc=a;loadPane(i)};
+ACT.paneDev=(a,b)=>{const i=+b.dataset.pane,P=F.panes[i];if(devKey(P.loc)===a&&P.loc.split("/").length>2)return;const p=a.split("/");
+ if(p[0]==="n"){const n=F.roots.nodes.find(x=>x.id===p[1]);if(!n)return;P.loc=n.folders.length?`n/${p[1]}/${pickFolder(n)}`:`n/${p[1]}`}else P.loc=a;loadPane(i)};
+ACT.paneShareOn=a=>{S.node=a;try{localStorage.setItem("at_node",a)}catch(e){}go("settings/folders")};
+IC.folderplus='<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/>';
 // generic icons by file type (0.6.9)
 IC.video='<rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>';IC.audio='<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>';
 IC.doc='<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/>';IC.code='<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M10 12l-2 2 2 2M14 12l2 2-2 2"/>';
@@ -85,13 +96,18 @@ const fkind=n=>(FKIND.find(k=>k[1].test(n))||["file"])[0];
 const FKCOL={image:"#59b36b",video:"#c0607d",audio:"#b07cd8",archive:"#e0a33a",disk:"#d4805a",sheet:"#3f9b5f",doc:"#6f86d6",code:"#3fb3b0",app:"#8a8fd8",file:"var(--muted)"};
 const ficon=(e,s)=>e.dir?`<span style="color:var(--accent);display:inline-flex">${svg("folder",s)}</span>`:(k=>`<span style="color:${FKCOL[k]};display:inline-flex">${svg(k==="archive"?"archive":k==="file"?"file":k,s)}</span>`)(fkind(e.name));
 const viewable=n=>/^(image|video|audio)$/.test(fkind(n));
+// 0.7.1: the extension has a column of its own; the name shows without it
+const fext=n=>{const m=/\.((tar\.(gz|bz2|xz|zst))|[^./\s]{1,8})$/i.exec(n);return m&&m.index>0?m[1]:""};
+const fstem=n=>{const x=fext(n);return x?n.slice(0,-x.length-1):n};
+// what opens in the media pop-out: pictures, video, music, PDF and text
+const poppable=n=>viewable(n)||/\.pdf$/i.test(n)||(isText(n)&&!/^(archive|app|disk)$/.test(fkind(n)));
 function drawPane(i){const P=F.panes[i],el=$("#pane"+i);
- el.innerHTML=paneHead(i)+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
+ el.innerHTML=paneHead(i)+(P.sysRoot?`<div class="banner crit small"><span class="grow"><b>This is the root of a system disk.</b> Moving, renaming or deleting files here can stop ${esc(locLabel(P.loc.split("/").slice(0,2).join("/"))||"the device")} from working. Share a narrower folder (Settings › Shared folders) for everyday copies.</span></div>`:"")+(P.cached?`<div class="banner warn small"><span class="grow">This device is asleep. Showing the saved index from ${ago(P.indexAt)}. Copies wake it first.</span></div>`:"")+
  `<div class="row" style="margin:6px 0"><input type="search" class="grow" data-pfilter="${i}" value="${esc(P.filter||"")}" placeholder="Filter files, e.g. .mkv or *2024*.jpg (folders stay)" aria-label="Filter files"></div>`+
- `<div class="filelist"><table class="ftable"><colgroup><col style="width:30px"><col><col style="width:${fcol("size")}px"><col style="width:${fcol("mod")}px"></colgroup><thead><tr><th><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name<span class="colrs" data-col="size" title="Drag to resize"></span></th><th class="r">Size<span class="colrs" data-col="mod" title="Drag to resize"></span></th><th class="r">Modified</th></tr></thead><tbody>`+
+ `<div class="filelist"><table class="ftable"><colgroup><col style="width:30px"><col><col style="width:${fcol("ext")}px"><col style="width:${fcol("size")}px"><col style="width:${fcol("mod")}px"></colgroup><thead><tr><th><input type="checkbox" data-change="paneAll" data-pane="${i}" aria-label="Select all"></th><th>Name<span class="colrs" data-col="ext" title="Drag to resize"></span></th><th>Type<span class="colrs" data-col="size" title="Drag to resize"></span></th><th class="r">Size<span class="colrs" data-col="mod" title="Drag to resize"></span></th><th class="r">Modified</th></tr></thead><tbody>`+
  (P.ents.length?P.ents.map((e,k)=>`<tr class="${P.sel.has(e.name)?"sel":""}" draggable="${!P.cached}" data-ent="${esc(e.name)}" data-pane="${i}" ${e.dir?'data-dir="1"':`data-fn="${esc(e.name)}"`} ${!e.dir&&!fileMatch(P.filter,e.name)?'style="display:none"':""}><td><input type="checkbox" data-change="paneSel" data-pane="${i}" data-name="${esc(e.name)}" ${P.sel.has(e.name)?"checked":""} aria-label="Select ${esc(e.name)}"></td>
- <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(e.name)}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" style="flex:none" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
- <td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="4" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
+ <td><div class="fname">${ficon(e,18)}${e.dir?`<a href="#" data-act="paneCd" data-pane="${i}" data-arg="${esc(joinLoc(P.loc,e.name))}"><span>${esc(e.name)}</span></a>`:`<span>${esc(fstem(e.name))}</span>`}${!e.dir&&!P.cached&&viewable(e.name)?`<button class="btn icon ghost sm fplay" style="flex:none" data-act="fview" data-pane="${i}" data-arg="${esc(e.name)}" title="View" aria-label="View ${esc(e.name)}">${svg("play",14)}</button>`:""}</div></td>
+ <td class="small muted ell">${e.dir?"Folder":esc(fext(e.name).toUpperCase())}</td><td class="r small muted">${e.dir?"":bytes(e.size)}</td><td class="r small muted">${day(e.mod)}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">Empty folder</td></tr>`)+`</tbody></table></div>`+
  `<div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;paneActions(i)}
 // the file filter (0.6.2): only files are filtered; folders always show, so you can go into them
 function fileMatch(f,name){f=(f||"").trim().toLowerCase();if(!f)return true;name=name.toLowerCase();
@@ -302,10 +318,10 @@ document.addEventListener("drop",async e=>{if(S.view!=="files")return;const t=dr
 // ---------- Files 0.7.0: columns, names, right-click, text, archives, previews ----------
 // Column widths: Size and Modified keep the width they are given (dragged at the right edge
 // of the column before them), so a long name never pushes them away; the name takes the rest.
-const FCOL_DEF={size:96,mod:108};let FCOLS={};try{FCOLS=JSON.parse(localStorage.getItem("at_fcols")||"{}")}catch(e){}
+const FCOL_DEF={ext:64,size:96,mod:108};let FCOLS={};try{FCOLS=JSON.parse(localStorage.getItem("at_fcols")||"{}")}catch(e){}
 const fcol=k=>Math.max(56,Math.min(420,FCOLS[k]||FCOL_DEF[k]));
 document.addEventListener("pointerdown",e=>{const h=e.target.closest(".ftable .colrs");if(!h)return;e.preventDefault();e.stopPropagation();const k=h.dataset.col,x0=e.clientX,w0=fcol(k);
- const set=w=>{FCOLS[k]=w;document.querySelectorAll(".ftable").forEach(t=>{const c=t.querySelectorAll("col");c[k==="size"?2:3].style.width=fcol(k)+"px"})};
+ const set=w=>{FCOLS[k]=w;document.querySelectorAll(".ftable").forEach(t=>{const c=t.querySelectorAll("col");c[{ext:2,size:3,mod:4}[k]].style.width=fcol(k)+"px"})};
  const mv=ev=>set(Math.max(56,Math.min(420,w0-(ev.clientX-x0))));
  const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);document.body.classList.remove("colresizing");try{localStorage.setItem("at_fcols",JSON.stringify(FCOLS))}catch(_){}};
  document.body.classList.add("colresizing");addEventListener("pointermove",mv);addEventListener("pointerup",up)},true);
@@ -329,7 +345,8 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
   if(k==="video"||k==="audio")add("play","Play",()=>ACT.fview(one.name,{dataset:{pane:i}}));
   if(k==="image")add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
   if(isText(one.name)&&!/^(image|video|audio|archive|app|disk)$/.test(k))add("doc","Open",()=>textView(joinLoc(P.loc,one.name),one));
-  if(/\.pdf$/i.test(one.name))add("doc","Open",()=>open("/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,one.name)),"_blank","noopener"));
+  if(/\.pdf$/i.test(one.name))add("doc","Open",()=>mediaPop(i,one.name));
+  if(poppable(one.name))add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
   if(openablePC(P.loc))add("pc","Open on "+openablePC(P.loc).name,()=>ACT.paneOpenPC(String(i)))}
  if(it.length)it.push(null);
@@ -375,3 +392,7 @@ document.addEventListener("mouseover",e=>{const tr=e.target.closest(".filelist t
   const r=tr.getBoundingClientRect(),place=()=>{const w=b.offsetWidth,h=b.offsetHeight;b.style.left=Math.min(innerWidth-w-8,Math.max(8,r.left+80))+"px";b.style.top=(r.bottom+h+8>innerHeight?Math.max(8,r.top-h-6):r.bottom+6)+"px"};place();
   const img=new Image();img.alt=nm;img.onload=()=>{if(FT.row!==tr){b.remove();return}b.innerHTML="";b.appendChild(img);place()};img.onerror=()=>b.remove();
   img.src="/api/fs/thumb?loc="+encodeURIComponent(joinLoc(P.loc,nm))},450)});
+
+// double-click a file (0.7.1): pictures, video, music, PDF and text open in a window of their own
+document.addEventListener("dblclick",e=>{const tr=e.target.closest(".filelist tr[data-fn]");if(!tr||e.target.closest("input,button,a"))return;const i=+tr.dataset.pane,P=F.panes[i];if(!P||P.cached)return;
+ const nm=tr.dataset.fn;if(poppable(nm)){e.preventDefault();mediaPop(i,nm)}else if(isArchive(nm))archiveOpen(joinLoc(P.loc,nm),F.panes[1-i].loc||P.loc);else toast("This kind of file has no viewer. Right-click it for more.")});

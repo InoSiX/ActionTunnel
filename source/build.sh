@@ -3,7 +3,7 @@
 # Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), NSIS 3 (makensis,
 # the Windows installer), JDK 17+ with the Android SDK (ANDROID_HOME), python3, tar, dpkg-deb.
 set -euo pipefail
-VERSION=0.7.0
+VERSION=0.7.1
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
 export GOTOOLCHAIN=local CGO_ENABLED=0
@@ -44,6 +44,8 @@ cp "$OUT/linux-x64/actiontunnel" "$T/pkg/bin/"
 cp "$SRC/packaging/synology/ui-config" "$T/pkg/ui/config"
 cp "$SRC/packaging/synology/ActionTunnel.sc" "$T/pkg/app/"
 cp "$SRC/packaging/synology/index.cgi" "$T/pkg/ui/" && chmod 755 "$T/pkg/ui/index.cgi"
+cp "$SRC/packaging/synology/main.js" "$T/pkg/ui/"   # the DSM application window (0.7.1)
+cp -r "$SRC/packaging/synology/texts" "$T/pkg/ui/"
 for s in 16 24 32 48 64 72 256; do cp "$SRC/assets/icon-$s.png" "$T/pkg/ui/images/icon_$s.png"; done
 (cd "$T/pkg" && tar czf "$T/spk/package.tgz" .)
 sed "s/@VERSION@/$VERSION/" "$SRC/packaging/synology/INFO.in" > "$T/spk/INFO"

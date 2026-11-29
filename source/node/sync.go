@@ -170,9 +170,12 @@ func (a *App) publishSelfLocked() {
 	if !a.inSite() {
 		return
 	}
-	folders := []string{}
+	folders, roots := []string{}, []string(nil)
 	for _, f := range a.node.Folders {
 		folders = append(folders, f.Name)
+		if p := filepath.Clean(f.Path); p == "/" || (len(p) <= 3 && len(p) >= 2 && p[1] == ':') {
+			roots = append(roots, f.Name)
+		}
 	}
 	a.updateWakeMACs()
 	a.ensureVPNKeyLocked()
@@ -182,6 +185,7 @@ func (a *App) publishSelfLocked() {
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
 	n.Laptop = a.node.Laptop
+	n.SysRoots = roots
 	n.ListenIPs = a.node.ListenIPs
 	n.Holder = a.lastHolder // the settled view only, never the guess of the first seconds
 	n.Updating, _ = updatingNow()

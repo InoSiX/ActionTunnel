@@ -915,6 +915,11 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		v   *ConnView
 		err error
 	}
+	if r.URL.Query().Get("fresh") == "1" { // Refresh: sign in again before asking
+		if rs, ok := rt.c.(interface{ Reset() }); ok {
+			rs.Reset()
+		}
+	}
 	ch := make(chan res, 1)
 	go func() {
 		v, err := rt.c.View()

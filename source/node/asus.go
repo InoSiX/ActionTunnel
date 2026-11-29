@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -46,6 +47,13 @@ func newAsus(s map[string]string) *asusConn {
 	return &asusConn{base: normalizeURL(s["url"]), user: s["user"], pass: s["pass"],
 		cl: &http.Client{Jar: jar, Timeout: 12 * time.Second, Transport: connTransport(s),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// Reset forgets the sign-in, so the next call signs in again (the Refresh button, 0.7.1).
+func (r *asusConn) Reset() {
+	r.mu.Lock()
+	r.token, r.cpuPrev = "", nil
+	r.mu.Unlock()
 }
 
 func (r *asusConn) login() error {
@@ -131,21 +139,74 @@ func (r *asusConn) req(method, p string, form url.Values) ([]byte, error) {
 	return nil, errors.New("the router keeps signing this addon out (is someone signed in to its web page? ASUS routers allow one session at a time)")
 }
 
-// appGet runs the router's "hooks" and returns their answers by name.
+// appGet runs the router's "hooks" and returns their answers by name. Some firmware
+// sends answers that are not valid JSON (unquoted hex numbers, trailing commas, a hook whose
+// answer breaks the whole object): the answer is repaired where it can be, and otherwise each
+// hook is asked on its own so one unreadable answer only loses that item (0.7.1).
 func (r *asusConn) appGet(hooks ...string) (map[string]json.RawMessage, error) {
 	b, err := r.req("GET", "/appGet.cgi?hook="+url.QueryEscape(strings.Join(hooks, ";")), nil)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]json.RawMessage{}
-	if err := json.Unmarshal(b, &out); err != nil {
-		// some firmware leaves a trailing comma before the closing brace
-		fixed := regexp.MustCompile(`,\s*}`).ReplaceAll(b, []byte("}"))
-		if err2 := json.Unmarshal(fixed, &out); err2 != nil {
-			return nil, errors.New("the router's answer could not be read: " + err.Error())
+	out, perr := asusParse(b)
+	if perr == nil || len(hooks) == 1 {
+		if perr != nil {
+			return nil, perr
+		}
+		return out, nil
+	}
+	out = map[string]json.RawMessage{}
+	var bad []string
+	for _, h := range hooks {
+		b, err := r.req("GET", "/appGet.cgi?hook="+url.QueryEscape(h), nil)
+		if err != nil {
+			return nil, err
+		}
+		one, err := asusParse(b)
+		if err != nil {
+			bad = append(bad, h)
+			log.Printf("asus: %s: %v", h, err)
+			continue
+		}
+		for k, v := range one {
+			out[k] = v
 		}
 	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the router's answer could not be read (%s): %v", strings.Join(bad, ", "), perr)
+	}
 	return out, nil
+}
+
+var (
+	asusHex      = regexp.MustCompile(`:\s*(0x[0-9a-fA-F]+)\s*([,}])`)
+	asusTrailing = regexp.MustCompile(`,\s*([}\]])`)
+)
+
+// asusParse reads an appGet answer, repairing the usual firmware mistakes.
+func asusParse(b []byte) (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	err := json.Unmarshal(b, &out)
+	if err == nil {
+		return out, nil
+	}
+	fixed := asusHex.ReplaceAll(b, []byte(`:"$1"$2`))
+	fixed = asusTrailing.ReplaceAll(fixed, []byte("$1"))
+	t := strings.TrimSpace(string(fixed))
+	if !strings.HasPrefix(t, "{") { // a bare `"key":value` list without braces
+		t = "{" + strings.TrimSuffix(t, ",") + "}"
+	}
+	out = map[string]json.RawMessage{}
+	if json.Unmarshal([]byte(t), &out) == nil {
+		return out, nil
+	}
+	msg := err.Error()
+	if se, ok := err.(*json.SyntaxError); ok {
+		lo, hi := int(se.Offset)-40, int(se.Offset)+20
+		lo, hi = max(lo, 0), min(hi, len(b))
+		msg += " near «" + strings.ReplaceAll(string(b[lo:hi]), "\n", " ") + "»"
+	}
+	return nil, errors.New("the router's answer could not be read: " + msg)
 }
 
 func rawStr(m map[string]json.RawMessage, k string) string {

@@ -122,7 +122,11 @@ class MainActivity : FragmentActivity() {
     private val scanner = registerForActivityResult(ScanContract()) { r -> scanResult?.complete(r.contents) }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private var photoResult: CompletableDeferred<String?>? = null
-    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoResult?.complete(uri?.let { decodeQr(it) }) }
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val d = photoResult ?: return@registerForActivityResult
+        if (uri == null) { d.complete(null); return@registerForActivityResult }
+        Thread { d.complete(decodeQr(uri)) }.start() // a large photo takes a moment: not on the screen's thread
+    }
 
     /** Reads a QR code from a photo or screenshot (the phone's own camera app focuses better on some tablets). */
     suspend fun qrFromPhoto(): String? {
@@ -132,14 +136,44 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    /**
+     * 0.7.1: several tries, as a camera scan does. Until 0.7.0 one try on the full picture
+     * failed on many screenshots: very large pictures ran out of memory, light-on-dark codes
+     * and codes shown much larger or smaller than the reader expects were not found.
+     */
     private fun decodeQr(uri: android.net.Uri): String? = try {
-        val bmp = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
-        val px = IntArray(bmp.width * bmp.height)
-        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-        val src = com.google.zxing.RGBLuminanceSource(bmp.width, bmp.height, px)
-        val hints = mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)
-        com.google.zxing.qrcode.QRCodeReader().decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(src)), hints).text
-    } catch (_: Exception) { "" }
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+        var sample = 1
+        while (maxOf(o.outWidth, o.outHeight) / sample > 3000) sample *= 2
+        val full = contentResolver.openInputStream(uri)!!.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 })
+        }!!
+        val sizes = listOf(0, 1600, 1000, 640)
+        var found: String? = null
+        loop@ for (sz in sizes) {
+            val bmp = if (sz == 0 || maxOf(full.width, full.height) <= sz) full else {
+                val k = sz.toFloat() / maxOf(full.width, full.height)
+                android.graphics.Bitmap.createScaledBitmap(full, maxOf(1, (full.width * k).toInt()), maxOf(1, (full.height * k).toInt()), true)
+            }
+            val px = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            val src = com.google.zxing.RGBLuminanceSource(bmp.width, bmp.height, px)
+            for (lum in listOf<com.google.zxing.LuminanceSource>(src, src.invert())) {
+                for (bin in listOf(com.google.zxing.common.HybridBinarizer(lum), com.google.zxing.common.GlobalHistogramBinarizer(lum))) {
+                    try {
+                        val r = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(bin), mapOf(
+                            com.google.zxing.DecodeHintType.TRY_HARDER to true,
+                            com.google.zxing.DecodeHintType.POSSIBLE_FORMATS to listOf(com.google.zxing.BarcodeFormat.QR_CODE)))
+                        found = r.text; break@loop
+                    } catch (_: Exception) { }
+                }
+            }
+            if (bmp !== full) bmp.recycle()
+        }
+        full.recycle()
+        found ?: ""
+    } catch (_: Throwable) { "" }
 
     suspend fun scanQr(): String? {
         val d = CompletableDeferred<String?>()

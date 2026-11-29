@@ -11,8 +11,12 @@ ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),"popup,width=760,height=640");
  if(!w)toast("The browser blocked the window. Allow popups for this address and try again.",6000)};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"]};
+const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"]};
+// plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
+const popPlain=()=>POP&&/^(media|site)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
+ if(POP.kind==="media"){const d=mediaData(POP.arg);return d?d.names[d.k]||"Viewer":"Viewer"}
+ if(POP.kind==="site"){return (POP.title||"Offline website")}
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return "Screen "+((+mon||0)+1)+(n?" · "+n.name:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}
@@ -34,17 +38,19 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
-  ${WV?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
+  ${WV&&!popPlain()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="75" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
   <button data-pw="top" aria-pressed="${!!POP.cfg.top}" title="Keep on top of other windows" aria-label="Keep on top">${svg("pin",16)}</button>`:""}
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
   ${WV?`<button data-pw="min" title="Minimise" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg></button>`:""}
+  ${WV&&popPlain()?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
   <button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
  if(!b.dataset.wired){b.dataset.wired="1";
   b.addEventListener("click",e=>{const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;
    if(k==="close"){if(WV)WV.postMessage("win:close");else window.close()}
    else if(k==="min")WV&&WV.postMessage("win:min");
+   else if(k==="max")WV&&WV.postMessage("win:max");
    else if(k==="top"){POP.cfg.top=!POP.cfg.top;popSave();x.setAttribute("aria-pressed",POP.cfg.top)}
    else if(k==="gear")popSettings()});
   // the sliders show their effect while they move, even with the mouse over the window
@@ -62,7 +68,7 @@ function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1
  ["surface","raised"].forEach(k=>r.style.setProperty("--"+k,mix(v[k],ta)));
  // fully clear tiles lose their outline as well: only the text floats
  if(v.line)r.style.setProperty("--line",mix(v.line,Math.min(1,ta*1.5)))}
-function popApply(){if(!WV)return;const solid=PW.hover&&Date.now()-PW.preview>1500;
+function popApply(){if(!WV)return;if(popPlain()){WV.postMessage("win:opacity:1");return}const solid=PW.hover&&Date.now()-PW.preview>1500;
  if(popBgT()>0||popTileT()>0)WV.postMessage("win:glass:1");
  WV.postMessage("win:opacity:"+(solid?1:1-popFgT()/100));WV.postMessage("win:top:"+(POP.cfg.top?1:0));popGlass();
  // after a slider preview, become solid again if the mouse is still over the window
@@ -98,3 +104,37 @@ function addonBody(el,c,v){
  if(c.type==="qbittorrent"&&v.status==="connected"&&v.raw){qbitView(el,c,v);if(QB.sel[c.id])qbDetail(el,c);return}
  if(c.type==="octoprint"&&v.status==="connected"&&v.raw){octoView(el,c,v);return}
  drawConn(c,v,el);const cb=el.querySelector(".row[style*=border-top]");if(cb)cb.remove()}
+
+// ---------- media pop-out (0.7.1): "#/pop/media/<id>" ----------
+// Files opens a picture, video, music, PDF or text file in a window of its own (double-click,
+// or right-click › Open in a window). The list of files to step through is kept in this
+// browser's storage under the id, so the window route stays short and plain.
+function mediaData(id){try{return JSON.parse(localStorage.getItem("at_media_"+id)||"null")}catch(e){return null}}
+function mediaPop(i,name){const P=F.panes[i],names=P.ents.filter(e=>!e.dir&&poppable(e.name)&&fileMatch(P.filter,e.name)).map(e=>e.name);
+ const k=Math.max(0,names.indexOf(name));const id=Math.random().toString(36).slice(2,12);
+ try{Object.keys(localStorage).filter(x=>x.startsWith("at_media_")).slice(0,-20).forEach(x=>localStorage.removeItem(x));
+  localStorage.setItem("at_media_"+id,JSON.stringify({loc:P.loc,names,k,sizes:Object.fromEntries(P.ents.filter(e=>names.includes(e.name)).map(e=>[e.name,e.size]))}))}catch(e){fviewFallback(i,name);return}
+ ACT.popOut("media/"+id)}
+function fviewFallback(i,name){if(viewable(name))ACT.fview(name,{dataset:{pane:i}});else textView(joinLoc(F.panes[i].loc,name))}
+VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.length){V.innerHTML='<p class="empty">This file list is no longer available. Open the file again from Files.</p>';return}
+ document.body.classList.add("mediapop");
+ const src=n=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(d.loc,n));
+ const show=()=>{const n=d.names[d.k],k=fkind(n),sz=(d.sizes||{})[n];try{localStorage.setItem("at_media_"+id,JSON.stringify(d))}catch(e){}
+  const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}document.title=n+" · Action Tunnel";
+  V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"?`<video src="${src(n)}" controls autoplay playsinline></video>`:k==="audio"?`<div class="col" style="align-items:center;gap:14px"><span style="color:var(--accent)">${svg("audio",64)}</span><b>${esc(fstem(n))}</b><audio src="${src(n)}" controls autoplay></audio></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div>
+   <div class="mpbar"><button class="btn sm ghost" data-mp="p" aria-label="Previous" ${d.names.length>1?"":"disabled"}>${svg("back",16)}</button><span class="ell small grow">${esc(n)} <span class="muted">· ${d.k+1} of ${d.names.length}${sz?" · "+bytes(sz):""}</span></span><a class="btn sm ghost" href="${src(n).replace("preview=1&","")}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a><button class="btn sm ghost" data-mp="n" aria-label="Next" ${d.names.length>1?"":"disabled"} style="transform:scaleX(-1)">${svg("back",16)}</button></div></div>`;
+  const pre=V.querySelector("pre.ftext");if(pre){const big=sz>4<<20;fetch(src(n),{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}}).then(async r=>{if(!r.ok)throw new Error("Could not read it ("+r.status+")");pre.textContent=(await r.text()).slice(0,4<<20)||"(empty)"}).catch(e=>{pre.innerHTML=`<span class="crit">${esc(e.message)}</span>`})}};
+ const step=x=>{d.k=(d.k+x+d.names.length)%d.names.length;show()};
+ V.onclick=e=>{const b=e.target.closest("[data-mp]");if(b)step(b.dataset.mp==="n"?1:-1)};
+ document.onkeydown=e=>{if(e.target.closest("input,textarea,select"))return;if(e.key==="ArrowRight")step(1);else if(e.key==="ArrowLeft")step(-1);else if(e.key===" "){const m=V.querySelector("video,audio");if(m){e.preventDefault();m.paused?m.play():m.pause()}}};
+ show()};
+
+// ---------- a saved website in a pop-out (0.7.1): "#/pop/site/<copy id>" ----------
+// A plain window (minimise, maximise, close and the theme) with the saved copy in it. The copy
+// runs sandboxed: its scripts work, but cannot reach Action Tunnel or the signed-in account.
+VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Opening the saved copy…</p>';document.body.classList.add("mediapop");
+ let t;try{t=await api("/api/webcopies/open","POST",{id})}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ if(POP){POP.title=t.title;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}}
+ V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(t.url)}" title="${esc(t.title)}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
+  <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted">Saved copy · works without the internet. Links to pages that were not saved open nothing.</span></div></div>`;
+ const f=V.querySelector("iframe");V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=t.url;else history.back()}};

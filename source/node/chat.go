@@ -29,13 +29,14 @@ import (
 const ircPort = 6697
 
 type chatMsg struct {
-	Seq  int64  `json:"seq"`
-	T    int64  `json:"t"`
-	Chan string `json:"chan"`
-	Nick string `json:"nick"` // user@device
-	User string `json:"user"` // the account, for its picture
-	Kind string `json:"kind"` // msg, action, join, part, topic, notice
-	Text string `json:"text"`
+	Seq  int64     `json:"seq"`
+	T    int64     `json:"t"`
+	Chan string    `json:"chan"`
+	Nick string    `json:"nick"` // user@device
+	User string    `json:"user"` // the account, for its picture
+	Kind string    `json:"kind"` // msg, action, join, part, topic, notice, file
+	Text string    `json:"text"`
+	File *chatFile `json:"file,omitempty"` // kind file (0.7.1)
 }
 
 type chatMember struct {
@@ -374,6 +375,11 @@ func (ic *ircConn) sendMsg(m chatMsg) {
 		ic.send(":%s PART %s :%s", ic.prefix(m.Nick), m.Chan, m.Text)
 	case "topic":
 		ic.send(":%s TOPIC %s :%s", ic.prefix(m.Nick), m.Chan, m.Text)
+	case "file":
+		if m.File != nil {
+			ic.send(":%s PRIVMSG %s :\x01ACTION shares a file: %s (%s). It is offered to you by DCC.\x01", ic.prefix(m.Nick), m.Chan, m.File.Name, humanBytes(m.File.Size))
+			ic.dccOffer(m)
+		}
 	}
 }
 
@@ -581,6 +587,10 @@ func (a *App) ircServe(c net.Conn) {
 			}
 		case "PRIVMSG", "NOTICE":
 			ch, text := arg(0), trail
+			if cmd == "PRIVMSG" && strings.HasPrefix(text, "\x01DCC SEND ") { // a file, to a channel or a person (0.7.1)
+				ic.dccReceive(ch, strings.Trim(text, "\x01"))
+				continue
+			}
 			if !chatNameRe.MatchString(ch) {
 				ic.send(":%s 401 %s %s :Only channels here (#name)", srv, ic.nick, ch)
 				continue
