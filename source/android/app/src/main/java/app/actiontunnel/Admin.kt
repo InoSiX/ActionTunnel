@@ -319,7 +319,8 @@ fun Swatch(name: String, pal: Pal, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-const val BuildConfigVersion = "0.6.8"
+// From versionName in build.gradle.kts, so the in-app version and update check never drift from the APK.
+const val BuildConfigVersion: String = BuildConfig.VERSION_NAME
 
 @Composable
 fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
