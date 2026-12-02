@@ -277,7 +277,7 @@ func (a *App) hLocalClip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	user, self, name, holder := a.node.ClipUser, a.node.NodeID, a.node.Name, a.relayHolder()
+	user, self, name, holder := a.node.ClipUser, a.node.NodeID, a.node.Name, a.roleHolder("clipboard")
 	a.mu.Unlock()
 	if user == "" {
 		fail(w, 409, "the universal clipboard is off on this PC: choose an account in Settings › General")
@@ -348,7 +348,7 @@ func (a *App) clipFollow() {
 	var since int64 = -1
 	for {
 		a.mu.Lock()
-		user, apply, self, holder, in := a.node.ClipUser, a.node.ClipApply, a.node.NodeID, a.relayHolder(), a.inSite()
+		user, apply, self, holder, in := a.node.ClipUser, a.node.ClipApply, a.node.NodeID, a.roleHolder("clipboard"), a.inSite()
 		a.mu.Unlock()
 		if user == "" || !apply || !in || holder == "" {
 			since = -1

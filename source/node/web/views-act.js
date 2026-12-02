@@ -5,6 +5,8 @@
 IC.activities='<path d="M4 5h16v10H8l-4 4z"/><path d="M8 9h8M8 12h5"/>';
 IC.chat='<path d="M4 5h16v10H8l-4 4z"/>';
 const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
+// 0.7.4: the device that runs a shared service now (the Cluster Master unless the role is moved to the secondary).
+const roleId=r=>((S.site&&S.site.svcRoles||[]).find(x=>x.role===r)||{}).holder||masterId();
 VIEWS.activities=V=>{const t=S.sub||"chat";if(t==="websites"){go("backups/websites");return}
  V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]],t)+`<div id="actv"></div>`;
  if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
@@ -17,7 +19,7 @@ const chatOn=()=>(S.view==="activities"&&(S.sub||"chat")==="chat")||S.view==="ch
 try{CH.joined=JSON.parse(localStorage.getItem("at_chatch")||'["#general"]')}catch(e){CH.joined=["#general"]}
 try{CH.cur=localStorage.getItem("at_chatcur")||"#general"}catch(e){}
 function chatSave(){try{localStorage.setItem("at_chatch",JSON.stringify(CH.joined));localStorage.setItem("at_chatcur",CH.cur)}catch(e){}}
-function chatView(el){const m=nodeById(masterId());CH.loop++;
+function chatView(el){const m=nodeById(roleId("chat"));CH.loop++;
  el.innerHTML=`<section class="card chatc"><div class="chatl"><div class="row between"><b class="small">Channels</b><button class="btn icon ghost sm" data-act="chatJoin" title="Join or create a channel" aria-label="Join a channel">${svg("plus",16)}</button></div><div id="chchans" class="col" style="gap:2px"></div>
   <p class="xs muted" style="margin-top:auto">IRC programs: <span class="mono">${esc(m?((m.nets||[])[0]||{}).ip||m.name:"")}</span>:6697 (TLS). Server password: <i>account:password</i>.</p></div>
   <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><label class="swl" title="Show the lines that say someone joined or left"><span class="sw"><input type="checkbox" id="chjp" data-change="chatJP" role="switch" ${CH.showJP?"checked":""}><i></i></span><span class="xs">Joins/leaves</span></label>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
@@ -25,14 +27,14 @@ function chatView(el){const m=nodeById(masterId());CH.loop++;
    <form id="chform" class="row nowrap" style="padding:8px;border-top:1px solid var(--line);gap:6px" autocomplete="off"><button type="button" class="btn icon ghost" data-act="chatFile" title="Send a file to the channel (IRC programs receive it by DCC)" aria-label="Send a file">${svg("clip",18)}</button><input id="chin" placeholder="Message · /me waves · /join #name · /topic …" maxlength="2000" aria-label="Message"><button class="btn pri">Send</button></form></div>
   <div class="chatu"><b class="small">Here</b><div id="chusers" class="col" style="gap:4px;margin-top:6px"></div></div></section>`;
  $("#chform").onsubmit=async e=>{e.preventDefault();const i=$("#chin"),t=i.value.trim();if(!t)return;i.value="";
-  try{const r=await api("/api/chat","POST",{chan:CH.cur,text:t,device:S.me.node},masterId());if(r.chan){if(!CH.joined.includes(r.chan))CH.joined.push(r.chan);CH.cur=r.chan;chatSave();chatDraw()}if(r.left){CH.joined=CH.joined.filter(x=>x!==r.left);if(!CH.joined.length)CH.joined=["#general"];CH.cur=CH.joined[0];chatSave();chatDraw()}}
+  try{const r=await api("/api/chat","POST",{chan:CH.cur,text:t,device:S.me.node},roleId("chat"));if(r.chan){if(!CH.joined.includes(r.chan))CH.joined.push(r.chan);CH.cur=r.chan;chatSave();chatDraw()}if(r.left){CH.joined=CH.joined.filter(x=>x!==r.left);if(!CH.joined.length)CH.joined=["#general"];CH.cur=CH.joined[0];chatSave();chatDraw()}}
   catch(err){toast(err.message);i.value=t}};
  const lg=$("#chlog");lg.addEventListener("dragover",e=>{if([...e.dataTransfer.types].includes("Files")){e.preventDefault();lg.classList.add("drop")}});lg.addEventListener("dragleave",()=>lg.classList.remove("drop"));
  lg.addEventListener("drop",e=>{e.preventDefault();lg.classList.remove("drop");[...e.dataTransfer.files].forEach(chatUpload)});
  chatDraw();chatPump()}
 async function chatPump(){const id=++CH.loop;let fails=0;
  while(id===CH.loop&&chatOn()){
-  try{const r=await api(`/api/chat?since=${CH.seq}&wait=${CH.seq?1:0}&chans=${encodeURIComponent(CH.joined.join(","))}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,masterId());if(id!==CH.loop)return;fails=0;
+  try{const r=await api(`/api/chat?since=${CH.seq}&wait=${CH.seq?1:0}&chans=${encodeURIComponent(CH.joined.join(","))}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,roleId("chat"));if(id!==CH.loop)return;fails=0;
    const fresh=r.msgs.filter(x=>x.seq>CH.seq);CH.msgs=CH.msgs.concat(fresh).slice(-3000);CH.seq=r.seq;CH.chans=r.channels;CH.me=r.me;Object.assign(CH.avatars,r.avatars||{});
    fresh.forEach(x=>{if(x.chan!==CH.cur&&(x.kind==="msg"||x.kind==="action")&&x.nick!==CH.me)CH.unread[x.chan]=(CH.unread[x.chan]||0)+1});chatDraw(fresh.length>0)}
   catch(e){fails++;const l=$("#chlog");if(l!==NOWHERE&&!CH.msgs.length)l.innerHTML=`<p class="empty">${esc(e.message)}</p>`;await new Promise(r=>setTimeout(r,Math.min(15000,2000*fails)))}}}
@@ -48,7 +50,7 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
  log.innerHTML=l.length?l.map(x=>{const t=new Date(x.t*1000),time=t.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()));
   if((x.kind==="join"||x.kind==="part")&&!CH.showJP)return"";
   if(x.kind==="file"&&x.file){const same=false;last="";const mine=x.nick===CH.me;return `<div class="chmsg${mine?" mine":""}"><span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>
-   <a class="chfile" href="/api/chat/file?id=${esc(x.file.id)}&node=${esc(masterId())}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
+   <a class="chfile" href="/api/chat/file?id=${esc(x.file.id)}&node=${esc(roleId("chat"))}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
   if(x.kind==="join"||x.kind==="part"||x.kind==="topic"){last="";return `<p class="chev xs muted">${time} · <b>${esc(x.nick)}</b> ${x.kind==="topic"?"set the topic: "+esc(x.text):x.kind==="join"?"joined":"left"+(x.text&&x.text!=="left"?" ("+esc(x.text)+")":"")}</p>`}
   const same=last===x.nick&&x.t-lastT<300;last=x.nick;lastT=x.t;const mine=x.nick===CH.me;
   return `<div class="chmsg${same?" cont":""}${mine?" mine":""}">${same?'<span class="chav"></span>':`<span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span>`}<div class="grow" style="min-width:0">${same?"":`<div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>`}
@@ -57,7 +59,7 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
 const chatLinks=t=>esc(t).replace(/https?:\/\/[^\s<]+/g,u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g,"<br>");
 ACT.chatGo=a=>{CH.cur=a;CH.unread[a]=0;if(!CH.joined.includes(a)){CH.joined.push(a);CH.seq=Math.max(0,CH.seq);chatPump()}chatSave();chatDraw(true);$("#chin").focus()};
 ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key:"name",label:"Channel (a new name creates it)",value:"#",required:true}],ok:"Join"});if(!r)return;let n=r.name.trim();if(!n.startsWith("#"))n="#"+n;
- try{await api("/api/chat","POST",{chan:CH.cur,text:"/join "+n,device:S.me.node},masterId());if(!CH.joined.includes(n))CH.joined.push(n);CH.cur=n;chatSave();chatPump()}catch(e){toast(e.message)}};
+ try{await api("/api/chat","POST",{chan:CH.cur,text:"/join "+n,device:S.me.node},roleId("chat"));if(!CH.joined.includes(n))CH.joined.push(n);CH.cur=n;chatSave();chatPump()}catch(e){toast(e.message)}};
 
 // ---------- Website backup ----------
 // 0.7.1: the list refreshes in place while a download runs (no more blinking "Loading…"),
@@ -66,7 +68,7 @@ ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
  try{[r,jobs,copies]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[])])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!el.isConnected)return;S.webcopies=copies;const keep=el.querySelector(".wcgal"),scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
- S.websites=r.websites;const mn=nodeName(r.master||masterId());
+ S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const busy=jobs.some(j=>j.mode==="website"&&!j.finished),wasOpen=(el.querySelector("details.wsrc")||{}).open;
  el.innerHTML=(copies.length?webGallery(copies):`<section class="card"><p class="empty">No saved websites yet. ${canAny("files.transfer")?`Press <b>Add a website</b>: Action Tunnel asks for its address and where to keep the copy, then saves it so it opens and works without the internet.`:""}</p></section>`)+
@@ -84,14 +86,14 @@ ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
 ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
- const x=w||{url:"https://",depth:3,maxPages:500,maxMb:4096,exec:""},mn=nodeName(masterId());let defRoot=x.dst||"";
- if(!defRoot){const m=F.roots.nodes.find(n=>n.id===masterId()&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);defRoot=m?`n/${m.id}/${m.folders[0]}`:""}
+ const x=w||{url:"https://",depth:3,maxPages:500,maxMb:4096,exec:""},mn=nodeName(roleId("websites"));let defRoot=x.dst||"";
+ if(!defRoot){const m=F.roots.nodes.find(n=>n.id===roleId("websites")&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);defRoot=m?`n/${m.id}/${m.folders[0]}`:""}
  const rootOf=l=>l.split("/").slice(0,l.startsWith("n/")?3:2).join("/"),subOf=l=>l.split("/").slice(l.startsWith("n/")?3:2).join("/");
  const r=await dialog({title:a?"Edit website":"Add a website",ok:a?"Save":"Save and download now",
   body:`<p class="small muted">Step 1: the address. Step 2: where the copy goes (by default on ${esc(mn)}, the Cluster Master, which also does the downloading).</p>`,
   fields:[{key:"url",label:"Website address",value:x.url,required:true,placeholder:"https://example.com/"},{key:"name",label:"Name in the list (optional)",value:x.name||""},
    {key:"root",label:"Save on",type:"select",value:rootOf(defRoot),options:[]},{key:"sub",label:"Folder in it",value:defRoot?subOf(defRoot)||"Website backups":"Website backups"},
-   {key:"exec",label:"Download with",type:"select",value:x.exec||"",options:[["",mn+" (Cluster Master)"]].concat(S.site.nodes.filter(n=>n.id!==masterId()).map(n=>[n.id,n.name]))},
+   {key:"exec",label:"Download with",type:"select",value:x.exec||"",options:[["",mn+" (runs website downloads)"]].concat(S.site.nodes.filter(n=>n.id!==roleId("websites")).map(n=>[n.id,n.name]))},
    {key:"depth",label:"Links to follow from the first page (0 = only that page)",type:"number",value:x.depth??3,min:0,max:20},{key:"maxPages",label:"Pages at most",type:"number",value:x.maxPages||500,min:1,max:20000},
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs}],
   init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(rootOf(defRoot)||"")},
@@ -164,7 +166,7 @@ ACT.chatFile=()=>{const i=document.createElement("input");i.type="file";i.multip
 // a file for the channel (0.7.1): uploaded to the Cluster Master, shown to everyone; IRC programs get a DCC offer
 function chatUpload(f){if(f.size>4*1024**3){toast(f.name+" is too large (4 GB at most)");return}
  const x=new XMLHttpRequest(),q=`chan=${encodeURIComponent(CH.cur)}&name=${encodeURIComponent(f.name)}&device=${encodeURIComponent(S.me.node)}`;x.open("POST","/api/chat/file?"+q);x.setRequestHeader("X-AT","1");
- if(masterId()!==S.me.node)x.setRequestHeader("X-AT-Node",masterId());
+ if(roleId("chat")!==S.me.node)x.setRequestHeader("X-AT-Node",roleId("chat"));
  const t=document.createElement("div");t.className="chup small";t.innerHTML=`${svg("up",14)}<span class="ell grow">${esc(f.name)}</span><span class="num">0%</span>`;const log=$("#chlog");if(log!==NOWHERE)log.after(t);
  x.upload.onprogress=e=>{if(e.lengthComputable)t.querySelector(".num").textContent=Math.round(100*e.loaded/e.total)+"%"};
  x.onload=()=>{t.remove();if(x.status>=300){let m="";try{m=JSON.parse(x.responseText).error}catch(e){}toast("Could not send "+f.name+": "+(m||x.status),6000)}};x.onerror=()=>{t.remove();toast("Could not send "+f.name)};x.send(f)}
@@ -180,7 +182,7 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 VIEWS.voice=V=>{document.body.classList.add("mediapop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';mbDraw()};
 function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
-  el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">The Cluster Master, ${esc(nodeName(masterId()))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
+  el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">${esc(nodeName(roleId("voice")))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
    <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Pop out</button>`}</div>
    <p class="xs muted" id="mbinfo"></p>
    <details${c.server?" open":""}><summary class="small">Another Mumble server</summary>
@@ -201,7 +203,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");if(+lg.dataset.n!==MB.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=MB.log.length;if(end)lg.scrollTop=lg.scrollHeight}
   const ci=$("#mbin");if(ci!==NOWHERE)ci.placeholder="Message to "+((MB.chans[cur]||root).name||"the channel");
   [["mbMute",MB.muted,"Unmute","Mute"],["mbDeaf",MB.deaf,"Undeafen","Deafen"]].forEach(([k,on,a,b])=>{const x=document.querySelector(`[data-act="${k}"]`);if(x){x.textContent=on?a:b;x.className="btn sm "+(on?"pri":"ghost");x.setAttribute("aria-pressed",on)}});mbPtt();return}
- el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server||"Cluster voice · "+nodeName(masterId()))}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
+ el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server||"Cluster voice · "+nodeName(roleId("voice")))}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
   <div class="mbm"><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold the space bar when no text box has the focus)">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>

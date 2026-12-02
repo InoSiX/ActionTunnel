@@ -388,7 +388,7 @@ func (a *App) ircLoop() {
 	var ln net.Listener
 	for {
 		a.mu.Lock()
-		master := a.relayHolder() == a.node.NodeID && a.inSite()
+		master := a.roleHolder("chat") == a.node.NodeID && a.inSite()
 		cert := a.cert
 		a.mu.Unlock()
 		if master && ln == nil {

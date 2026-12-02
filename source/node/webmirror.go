@@ -787,7 +787,7 @@ func (a *App) hWebsites(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			out = append(out, map[string]any{"id": rr.ID, "site": x})
 		}
 	}
-	writeJSON(w, 200, map[string]any{"websites": out, "master": a.relayHolder()})
+	writeJSON(w, 200, map[string]any{"websites": out, "master": a.roleHolder("websites")})
 }
 
 func (a *App) hWebsiteSave(w http.ResponseWriter, r *http.Request, c *Ctx) {

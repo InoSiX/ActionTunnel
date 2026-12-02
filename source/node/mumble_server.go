@@ -513,7 +513,7 @@ func (a *App) mumbleLoop() {
 	time.Sleep(45 * time.Second)
 	for {
 		a.mu.Lock()
-		master := a.relayHolder() == a.node.NodeID && a.inSite() && !a.settings().MumbleOff
+		master := a.roleHolder("voice") == a.node.NodeID && a.inSite() && !a.settings().MumbleOff
 		cert := a.cert
 		a.mu.Unlock()
 		if master && ln == nil {
@@ -550,7 +550,7 @@ func (a *App) mumbleLoop() {
 // mumbleTarget: where this device reaches the cluster's Mumble server, and a ticket for the person.
 func (a *App) mumbleTarget(c *Ctx, dev string) (addr, ticket, host string, err error) {
 	a.mu.Lock()
-	master := a.relayHolder()
+	master := a.roleHolder("voice")
 	key := a.node.SiteKey
 	self := a.node.NodeID
 	n := decode[NodeRec](a.recGet("node", master))
@@ -578,7 +578,7 @@ func (a *App) mumbleTarget(c *Ctx, dev string) (addr, ticket, host string, err e
 func (a *App) mumblePins(name string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if n := decode[NodeRec](a.recGet("node", a.relayHolder())); n != nil {
+	if n := decode[NodeRec](a.recGet("node", a.roleHolder("voice"))); n != nil {
 		if n.NextFP != "" {
 			return n.CertFP + "," + n.NextFP
 		}
@@ -590,7 +590,7 @@ func (a *App) mumblePins(name string) string {
 // GET /api/mumble/info: the cluster's voice server, for the apps and for Mumble programs.
 func (a *App) hMumbleInfo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
-	master := a.relayHolder()
+	master := a.roleHolder("voice")
 	off := a.settings().MumbleOff
 	n := decode[NodeRec](a.recGet("node", master))
 	addrs := []string{}

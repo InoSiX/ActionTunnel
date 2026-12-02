@@ -210,6 +210,7 @@ type StorageRec struct {
 
 type SiteSettings struct {
 	RelayOrder  []string          `json:"relayOrder"`
+	SvcRoles    map[string]string `json:"svcRoles,omitempty"` // 0.7.4: service role -> "secondary" (absent: the Cluster Master)
 	WakeOrder   []string          `json:"wakeOrder"`
 	PushKey     string            `json:"pushKey"`
 	PushMode    string            `json:"pushMode"` // off, node, external

@@ -149,7 +149,7 @@ func (a *App) vpnLoop() {
 	for {
 		a.mu.Lock()
 		a.ensureVPNKeyLocked()
-		run := a.inSite() && !a.vpnOff() && a.relayHolder() == a.node.NodeID
+		run := a.inSite() && !a.vpnOff() && a.roleHolder("vpn") == a.node.NodeID
 		priv, upnp := a.node.VPN.Priv, a.node.UPnP
 		peers := a.vpnPeersLocked(true)
 		a.mu.Unlock()
@@ -528,7 +528,7 @@ func (a *App) vpnIPLocked(pub string) string {
 // vpnClientConfigLocked is the WireGuard configuration for a client key, pointing at
 // the current relay holder. Caller holds a.mu.
 func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[string]any, error) {
-	h := a.relayHolder()
+	h := a.roleHolder("vpn")
 	n := decode[NodeRec](a.recGet("node", h))
 	if n == nil || n.VPNPub == "" {
 		return nil, errors.New("the Cluster Master has not started its VPN yet; try again in a minute")
@@ -583,7 +583,7 @@ func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	hs := vpnHandshakes()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	h := a.relayHolder()
+	h := a.roleHolder("vpn")
 	hn := decode[NodeRec](a.recGet("node", h))
 	mine := []map[string]any{}
 	all := c.U.can("users.manage", "*")

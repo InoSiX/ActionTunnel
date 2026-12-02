@@ -669,6 +669,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))
 	m.HandleFunc("GET /api/site/joinqr", site("devices.pair", a.hJoinQR))
+	m.HandleFunc("GET /api/roles", site("", a.hRoles))
 	m.HandleFunc("GET /api/signinqr", site("", a.hSigninQRList))
 	m.HandleFunc("POST /api/signinqr", site("", a.hSigninQRMake))
 	m.HandleFunc("DELETE /api/signinqr", site("", a.hSigninQRDel))

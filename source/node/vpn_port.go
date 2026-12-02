@@ -57,7 +57,7 @@ func vpnEndpoints() map[string][2]string {
 // GET /api/vpn/portcheck (on the relay holder)
 func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
-	holder := a.relayHolder() == a.node.NodeID
+	holder := a.roleHolder("vpn") == a.node.NodeID
 	me := decode[NodeRec](a.recGet("node", a.node.NodeID))
 	dd := ""
 	if me != nil {

@@ -243,7 +243,7 @@ func serveVPNDNS(in net.Conn, client string) {
 func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	hs := vpnHandshakes()
 	a.mu.Lock()
-	h := a.relayHolder()
+	h := a.roleHolder("vpn")
 	me := a.node.NodeID
 	all := c.U.can("users.manage", "*")
 	type pi struct {

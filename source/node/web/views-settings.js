@@ -70,8 +70,16 @@ async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.sett
   if(me.os==="windows")body.fwPrivateOnly=!v.fwPublic;
   if(v.webUiScheme!==undefined)body.webUiScheme=v.webUiScheme;
   await saveNode(body);route()};
+ // 0.7.4: which Cluster Master runs each shared service. Primary = the Cluster Master (the relay, always);
+// secondary = the second device in the relay order, used while it is online, else the Cluster Master.
+function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=nodeName(S.site.relay),sn=S.site.secondary?nodeName(S.site.secondary):"";
+ return `<details class="card" style="padding:10px 12px" ${rs.some(r=>r.on==="secondary")?"open":""}><summary><b class="small">Split services between the Cluster Masters</b> <span class="xs muted">· all on the primary unless you change it</span></summary>
+ <p class="small muted" style="margin:6px 0">The primary Cluster Master (now ${esc(pn)}) keeps the relay. Services moved to the secondary${sn?` (now ${esc(sn)})`:""} run there while it is online and come back to the primary when it is not. The secondary is the fallback chosen above${sn?"":"; none is set or known yet"}.</p>
+ <div class="row end">${rs.map(r=>fieldHTML({key:"role_"+r.role,label:r.name+(r.holder?` · now ${nodeName(r.holder)}`:""),type:"select",value:r.on,options:[["primary","Primary Cluster Master"],["secondary","Secondary Cluster Master"]]})).join("")}</div>
+ <p class="xs muted">VPN on the secondary: the router must forward UDP 47112 to the secondary too, and phones and PCs may need their VPN profile fetched again after it moves.</p></details>`}
  FORMS.fsite=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;
   if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;if(v.mumbleOn!==undefined)ss.mumbleOff=!v.mumbleOn;
+  if((S.site.svcRoles||[]).length){const r={};S.site.svcRoles.forEach(x=>{if(v["role_"+x.role]==="secondary")r[x.role]="secondary"});ss.svcRoles=r}
   await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
  const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
  el.innerHTML=`<section class="card"><h3>How ${esc(n.name)} is reached</h3><p class="small muted">These settings belong to <b>${esc(n.name)}</b> only. Pick another device above to change its own.</p><form class="col" id="fconn">
@@ -92,6 +100,7 @@ async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.sett
   {key:"siteDdnsToken",label:"Duck DNS token"+(st.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"siteDdnsUrl",label:"Custom update address ({ip} is replaced)",value:st.ddnsUrl||"",wide:true},
   {key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
   {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name]))}].map(fieldHTML).join("")}</div>
+ ${roleBox()}
  ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff}):""}
  ${can("users.manage","*")?fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff}):""}
  ${fieldHTML({key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet,adv:true})}

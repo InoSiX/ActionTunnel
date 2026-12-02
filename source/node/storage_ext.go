@@ -204,7 +204,7 @@ func (a *App) storageViaLocked(r *StorageRec) string {
 		return r.Via
 	}
 	if r.Type == "cloud" {
-		return a.relayHolder()
+		return a.roleHolder("storage")
 	}
 	return ""
 }

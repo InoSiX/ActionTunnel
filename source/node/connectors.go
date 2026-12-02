@@ -661,7 +661,7 @@ func (a *App) connectorHost(r ConnRec) string {
 	if r.Host != "" && a.recGet("node", r.Host) != nil {
 		return r.Host
 	}
-	return a.relayHolder()
+	return a.roleHolder("addons")
 }
 
 func (a *App) connectorLoop() {

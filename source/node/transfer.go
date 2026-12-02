@@ -895,7 +895,7 @@ func (a *App) chooseExec(s JobSpec) string {
 	self := a.node.NodeID
 	// a website is downloaded by the Cluster Master (0.7.0) unless the job says which device
 	if s.Mode == "website" {
-		if r := a.relayHolder(); r != "" && (r == self || a.isOnline(r)) {
+		if r := a.roleHolder("websites"); r != "" && (r == self || a.isOnline(r)) {
 			return r
 		}
 		return self

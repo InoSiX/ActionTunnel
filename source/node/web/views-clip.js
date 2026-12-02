@@ -9,7 +9,7 @@
 
 IC.clipboard='<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 9h6M9 13h6M9 17h4"/>';
 const CLIP={items:[],seq:-1,loop:0,auto:false};try{CLIP.auto=localStorage.getItem("at_clipauto")==="1"}catch(e){}
-const clipHost=()=>masterId()||S.me.node;
+const clipHost=()=>roleId("clipboard")||S.me.node;
 
 // one long poll per page: the history, then each change as it happens
 async function clipPoll(){const my=++CLIP.loop;
