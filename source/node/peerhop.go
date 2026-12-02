@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -168,7 +169,37 @@ func (a *App) hPeerHop(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
-	pipe(conn, rw, up)
+	// 0.7.4 (open question 14): the bytes stay end-to-end encrypted, so what passes through is
+	// logged as a connection: which device to which, how much each way, how long. Each request
+	// in it is logged (and audited) by the device that answers it.
+	t0 := time.Now()
+	cu, cd := &hopCountConn{ReadWriteCloser: up}, &hopCountReader{r: rw}
+	logf("hop: %s -> %s opened", a.nodeNameSafe(from), a.nodeNameSafe(target))
+	pipe(conn, cd, cu)
+	logf("hop: %s -> %s closed after %s: %d bytes there, %d back", a.nodeNameSafe(from), a.nodeNameSafe(target),
+		time.Since(t0).Round(time.Second), cd.n.Load(), cu.n.Load())
+}
+
+type hopCountReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *hopCountReader) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+type hopCountConn struct {
+	io.ReadWriteCloser
+	n atomic.Int64
+}
+
+func (c *hopCountConn) Read(b []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(b)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 // hopping: devices reached through the Cluster Master in the last two minutes (for diagnostics).

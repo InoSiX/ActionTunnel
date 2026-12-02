@@ -640,7 +640,7 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
  let r;try{r=await api("/api/webui/ticket","POST",{node:n.id})}catch(e){toast(e.message,6000);return}
  const w=document.createElement("div");w.className="awin dsm";w.dataset.dsm=n.id;w.setAttribute("role","dialog");w.setAttribute("aria-label","DSM · "+n.name);
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});
- w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-act="dsmCert" data-arg="${esc(n.id)}" title="Certificate: ${dsmAnyCert(n.id)?"self-signed and expired accepted":"checked"}">${svg("lock",16)}</button><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
+ w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-act="dsmCert" data-arg="${esc(n.id)}" title="Certificate: ${dsmAnyCert(n.id)?"self-signed and expired accepted":"checked"}">${svg("lock",16)}</button><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="pop" title="Pop out into a window of its own">${svg("popout",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
   <div class="awb"><iframe class="dsmf" src="${esc(r.url)}" title="DSM of ${esc(n.name)}" allow="clipboard-read; clipboard-write; fullscreen" referrerpolicy="no-referrer"></iframe></div>
   <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If DSM stays blank: the browser has not accepted this device's certificate yet (<a href="${esc(r.url.replace(/__at\/open.*$/,""))}" target="_blank" rel="noopener">open it once</a>), or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>.</p>`;
  document.body.appendChild(w);
@@ -652,7 +652,9 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=42});
  w.querySelector("[data-dw=close]").onclick=()=>w.remove();
  w.querySelector("[data-dw=reload]").onclick=async()=>{try{const t=await api("/api/webui/ticket","POST",{node:n.id});w.querySelector("iframe").src=t.url}catch(e){toast(e.message)}};
- w.querySelector("[data-dw=tab]").onclick=()=>{w.remove();ACT.openWebUi(n.id)}}
+ w.querySelector("[data-dw=tab]").onclick=()=>{w.remove();ACT.openWebUi(n.id)};
+ w.querySelector("[data-dw=pop]").onclick=async()=>{const pw=window.open("about:blank","dsm_"+n.id,`popup,width=${w.offsetWidth},height=${w.offsetHeight}`);
+  try{const t=await api("/api/webui/ticket","POST",{node:n.id});if(pw){pw.opener=null;pw.location.href=t.url;w.remove()}else toast("The browser blocked the window: allow pop-ups for this page")}catch(e){if(pw)pw.close();toast(e.message)}}}
 
 ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");
  const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
