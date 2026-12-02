@@ -37,6 +37,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         public bool Agent;
         readonly DeskThread desk = new DeskThread();
+        string clipOut; // the PC's clipboard text, waiting to go to the viewer
         readonly ClientWebSocket ws = new ClientWebSocket();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
@@ -120,6 +121,8 @@ namespace ActionTunnel.Desktop
                         await Note(new Dictionary<string, object> { { "screen", new Dictionary<string, object> { { "w", bounds.Width }, { "h", bounds.Height }, { "monitors", Screen.AllScreens.Length }, { "monitor", monitor } } } });
                         force = true;
                     }
+                    var co = Interlocked.Exchange(ref clipOut, null);
+                    if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     if (enc != null) { var prev = await enc; enc = null; if (prev != null) await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); }
                     if (bmp != null)
@@ -250,6 +253,9 @@ namespace ActionTunnel.Desktop
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
                     force = true; break;
+                // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
+                case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
+                case "clipget": try { clipOut = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { clipOut = ""; } break;
                 case "cad": // Ctrl+Alt+Del: only a service may ask for it, and only where the policy allows (SoftwareSASGeneration)
                     if (Agent) try { SendSAS(false); } catch { }
                     break;
@@ -347,6 +353,7 @@ namespace ActionTunnel.Desktop
         public DeskThread()
         {
             t = new Thread(() => { foreach (var a in q.GetConsumingEnumerable()) { Follow(); try { a(); } catch { } } }) { IsBackground = true, Name = "rtc-desktop" };
+            t.SetApartmentState(ApartmentState.STA); // the clipboard needs a single-threaded apartment (0.7.4)
             t.Start();
         }
 

@@ -325,6 +325,7 @@ body.popwin .awin.popfill .awh{cursor:default}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
 .dbox{min-height:0}.dbox .dout{flex:1;min-height:90px;max-height:none;overflow:auto}.dbox .f.dnum{flex:0 0 104px}div.dout{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
 .shellc .shout{height:min(56vh,520px);max-height:none;background:#0b0d0f;color:#d6dde4;border-color:#1f262c;font-size:12.5px;line-height:1.4}
+.rdgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;align-items:start}.rdtile{padding:14px}.rdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-height:34px;border-top:1px solid var(--line);padding-top:6px}.rdk{display:flex;align-items:center;gap:6px;font-size:13px}
 .rdgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:minmax(124px,auto);gap:10px}.rdt{height:100%}.rdt .prow{margin-top:auto}
 .depgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:minmax(112px,1fr);gap:12px}.depbox{height:100%}
 .fdevs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
@@ -460,6 +461,7 @@ body.mediapop .mainwrap{padding:0!important}
 .tprevbox{position:relative;overflow:hidden;border-radius:12px}
 #hprev{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media (max-width:760px){.tpick{grid-template-columns:1fr}}
+.termbox{height:min(62vh,640px);min-height:260px;border-radius:10px;overflow:hidden;background:#111;border:1px solid var(--line)}.term{height:100%;overflow:auto;padding:6px 8px;outline:none;background:#111;color:#e5e5e5}.term pre{margin:0;padding:0;border:0;border-radius:0;background:transparent;max-height:none;overflow:visible;box-shadow:none;font:13px/1.3 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;color:inherit}.term .tcur{background:#e5e5e5;color:#111}.term:focus{box-shadow:inset 0 0 0 1px var(--accent)}
 button.lnk{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;text-align:left}button.lnk:hover span{text-decoration:underline}
 </style>
 </head>
@@ -523,6 +525,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/core.js"></script>
 <script src="/assets/views-home.js"></script>
 <script src="/assets/views-files.js"></script>
+<script src="/assets/term.js"></script>
 <script src="/assets/views-tools.js"></script>
 <script src="/assets/views-admin.js"></script>
 <script src="/assets/views-settings.js"></script>

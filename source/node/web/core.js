@@ -80,7 +80,33 @@ function fieldHTML(f){
  if(f.type==="select")inp=`<select id="${id}" name="${f.key}">${(f.options||[]).map(o=>{const ov=Array.isArray(o)?o[0]:o,ol=Array.isArray(o)?o[1]:o;return `<option value="${esc(ov)}" ${String(ov)===String(v)?"selected":""}>${esc(ol)}</option>`}).join("")}</select>`;
  else if(f.type==="textarea")inp=`<textarea id="${id}" name="${f.key}" ${f.mono?'class="mono"':""} placeholder="${esc(f.placeholder||"")}">${esc(v)}</textarea>`;
  else inp=`<input id="${id}" type="${f.type||"text"}" name="${f.key}" value="${esc(v)}" placeholder="${esc(f.placeholder||"")}" ${f.required?"required":""} ${f.min!=null?`min="${f.min}"`:""} ${f.max!=null?`max="${f.max}"`:""} autocomplete="${f.autocomplete||"off"}">`;
+ if(f.browse)inp=`<span class="row nowrap" style="gap:6px">${inp}${browseBtn(f.browse)}</span>`;
  return `<label class="f"${adv} style="${f.wide?"flex-basis:100%":""}">${esc(f.label)}${inp}${f.help?`<span class="xs muted">${esc(f.help)}</span>`:""}</label>`}
+// ---------- "Browse…" for every folder field (0.7.4) ----------
+// cfg {abs:1,node}: any folder on that device, as a full path (shared folders, backups).
+// cfg {base:"<id of the select>"} or {loc}: a folder inside a shared folder or storage; the part below it is filled in.
+function browseBtn(cfg){return `<button type="button" class="btn sm" data-browse="${esc(JSON.stringify(cfg))}" title="Pick the folder">${svg("folder",14)} Browse…</button>`}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-browse]");if(!b)return;e.preventDefault();e.stopPropagation();
+ const inp=b.parentElement.querySelector("input")||b.closest("label,form").querySelector("input");if(inp)folderPick(inp,JSON.parse(b.dataset.browse))},true);
+async function folderPick(inp,cfg){const base=cfg.loc||(cfg.base?((document.getElementById(cfg.base)||{}).value||""):"");
+ if(!cfg.abs&&!base){toast("Choose where it goes first");return}
+ const d=document.createElement("dialog");d.className="fpick";document.body.appendChild(d);
+ let cur=cfg.abs?(inp.value||"").trim():(inp.value||"").replace(/^[\\/]+|[\\/]+$/g,""),sep="/",tries=0;
+ const close=()=>{d.close();d.remove()};
+ const show=async()=>{let dirs=[],parent="",roots=false,err="";
+  try{if(cfg.abs){const r=await api("/api/fs/dirs?path="+encodeURIComponent(cur),undefined,undefined,cfg.node);dirs=r.dirs;parent=r.parent||"";roots=!!r.roots;sep=r.sep||"/";cur=r.path}
+   else{const r=await api("/api/fs/list?loc="+encodeURIComponent(cur?base.replace(/\/$/,"")+"/"+cur:base));dirs=(r.entries||[]).filter(x=>x.dir).map(x=>x.name);parent=cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"";}}
+  catch(e){if(tries++<3&&cur){cur=cfg.abs?(cur.replace(/[\\/][^\\/]*$/,"")||""):(cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"");return show()}err=e.message}
+  const where=cfg.abs?(cur||"This device's drives"):((typeof locLabel==="function"?locLabel(base):base)+(cur?" › "+cur.split("/").join(" › "):""));
+  d.innerHTML=`<div class="dh"><h3>Choose a folder</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
+   <div class="db"><div class="row nowrap" style="gap:6px"><button class="btn sm ghost" data-up ${(!cur)?"disabled":""} title="Up">${svg("up",14)}</button><b class="small ell grow" title="${esc(where)}">${esc(where)}</b></div>
+   ${err?`<p class="crit small">${esc(err)}</p>`:""}<div class="col fplist" style="gap:2px">${dirs.length?dirs.map(x=>`<button type="button" class="btn ghost" style="justify-content:flex-start" data-d="${esc(x)}">${svg(roots?"disk":"folder",16)}<span class="ell">${esc(x)}</span></button>`).join(""):'<p class="empty small">No folders in here.</p>'}</div></div>
+   <div class="df"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok ${cfg.abs&&!cur?"disabled":""}>Use ${cur?"this folder":"the top"}</button></div>`;
+  d.querySelectorAll("[data-x]").forEach(b=>b.onclick=close);
+  d.querySelector("[data-up]").onclick=()=>{tries=0;cur=cfg.abs?parent:(cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"");show()};
+  d.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{tries=0;const n=b.dataset.d;cur=cfg.abs?(roots?n:(cur.endsWith(sep)?cur+n:cur+sep+n)):(cur?cur+"/"+n:n);show()});
+  d.querySelector("[data-ok]").onclick=()=>{inp.value=cur;inp.dispatchEvent(new Event("input",{bubbles:true}));inp.dispatchEvent(new Event("change",{bubbles:true}));close()}};
+ d.showModal();d.innerHTML='<div class="db"><p class="empty">Loading…</p></div>';d.addEventListener("cancel",e=>{e.preventDefault();close()});await show()}
 function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>{if(e.type==="radio"){if(e.checked)o[e.name]=e.value;return}o[e.name]=e.type==="checkbox"?e.checked:e.type==="number"?(e.value===""?0:+e.value):e.value});return o}
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){

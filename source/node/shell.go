@@ -7,8 +7,10 @@ package main
 // (SYSTEM on Windows, root on Linux), like saved scripts, so only the master and those who
 // may write scripts can open one. Every line typed is written to the audit log.
 //
-// No terminal emulation: the shell reads lines and the page shows what it prints. Output
-// is kept in a buffer the page reads with a long poll, so it works through the relay.
+// 0.7.4: a terminal (open question 26). The shell runs on a pseudo-terminal (a PTY on Linux,
+// ConPTY on Windows) and the page emulates the screen, so full-screen programs and prompts that
+// wait for a key work. Without one (older Windows), the line mode of 0.6.9 is used. Either way,
+// output is kept in a buffer the page reads with a long poll, so it works through the relay.
 
 import (
 	"errors"
@@ -27,6 +29,8 @@ type shellSess struct {
 	id, user, kind string
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser
+	term           *ptyTerm // nil in line mode
+	typed          []byte   // what was typed since the last Enter, for the audit log (terminal)
 	mu             sync.Mutex
 	buf            []byte // output; base is the offset of buf[0] in the whole output
 	base           int64
@@ -86,10 +90,15 @@ func (a *App) hShellStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "only the master and people who may write scripts can open a shell")
 		return
 	}
-	var in struct{ Kind string }
+	var in struct {
+		Kind       string
+		Term       bool
+		Cols, Rows int
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
+	in.Cols, in.Rows = clampInt(in.Cols, 20, 400, 100), clampInt(in.Rows, 5, 200, 30)
 	n := 0
 	shells.Range(func(_, v any) bool {
 		if !v.(*shellSess).done {
@@ -103,6 +112,14 @@ func (a *App) hShellStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	var cmd *exec.Cmd
 	first := ""
+	if in.Term {
+		if s, err := a.startTermShell(c, in.Kind, in.Cols, in.Rows); err == nil {
+			writeJSON(w, 200, map[string]any{"id": s.id, "kind": s.kind, "os": runtime.GOOS, "term": true})
+			return
+		} else {
+			logf("shell: no terminal (%v); line mode", err)
+		}
+	}
 	switch {
 	case runtime.GOOS == "windows" && in.Kind == "cmd":
 		cmd = exec.Command("cmd.exe", "/Q", "/K", "chcp 65001>nul")
@@ -217,6 +234,35 @@ func (a *App) hShellWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 410, "the shell has ended")
 		return
 	}
+	if s.term != nil { // a terminal: keys as typed; Enter logs the line
+		if len(in.Data) > 64<<10 {
+			fail(w, 400, "too long")
+			return
+		}
+		s.mu.Lock()
+		for _, ch := range []byte(in.Data) {
+			switch {
+			case ch == '\r' || ch == '\n':
+				if line := strings.TrimSpace(string(s.typed)); line != "" {
+					go a.auditLog(c, "shell", s.kind+": "+truncate(line, 300), true)
+				}
+				s.typed = s.typed[:0]
+			case ch == 0x7f || ch == 8:
+				if len(s.typed) > 0 {
+					s.typed = s.typed[:len(s.typed)-1]
+				}
+			case ch >= 32 && len(s.typed) < 4096:
+				s.typed = append(s.typed, ch)
+			}
+		}
+		s.mu.Unlock()
+		if _, err := s.term.Write([]byte(in.Data)); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		okJSON(w)
+		return
+	}
 	if in.Data == "\x03" { // Ctrl+C: pipes carry no signals, so the shell is restarted by the page
 		s.kill()
 		okJSON(w)
@@ -290,6 +336,102 @@ func (a *App) hShellClose(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		go a.auditLog(c, "shell.close", s.kind, true)
 	}
 	okJSON(w)
+}
+
+// POST /api/shell/resize {id, cols, rows}: the page's terminal changed size
+func (a *App) hShellResize(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID         string
+		Cols, Rows int
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s, err := a.shellGet(c, in.ID)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	if s.term != nil {
+		s.term.Resize(clampInt(in.Cols, 20, 400, 100), clampInt(in.Rows, 5, 200, 30))
+	}
+	okJSON(w)
+}
+
+// startTermShell: the shell on a pseudo-terminal (0.7.4).
+func (a *App) startTermShell(c *Ctx, kind string, cols, rows int) (*shellSess, error) {
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "windows" && kind == "cmd":
+		cmd = exec.Command("cmd.exe", "/Q", "/K", "chcp 65001>nul")
+	case runtime.GOOS == "windows":
+		kind = "powershell"
+		cmd = exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass")
+	case kind == "bash":
+		cmd = exec.Command("bash", "-i")
+	default:
+		kind = "sh"
+		cmd = exec.Command("sh", "-i")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		cmd.Dir = home
+	}
+	if runtime.GOOS == "windows" {
+		cmd.Dir = os.Getenv("SystemDrive") + `\`
+	}
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "COLUMNS=", "LINES=")
+	t, err := startPTY(cmd, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	s := &shellSess{id: randHex(8), user: c.Name, kind: kind, cmd: cmd, stdin: t, term: t, wake: make(chan struct{}), used: time.Now()}
+	shells.Store(s.id, s)
+	go func() {
+		b := make([]byte, 32<<10)
+		for {
+			n, err := t.Read(b)
+			if n > 0 {
+				s.add(append([]byte{}, b[:n]...))
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		st, err := cmd.Process.Wait()
+		t.Close()
+		s.mu.Lock()
+		s.done = true
+		s.exit = "the shell ended"
+		if err != nil {
+			s.exit += " (" + err.Error() + ")"
+		} else if st != nil && st.ExitCode() != 0 {
+			s.exit += " (exit code " + strconv.Itoa(st.ExitCode()) + ")"
+		}
+		s.mu.Unlock()
+		s.add(nil)
+		time.AfterFunc(10*time.Minute, func() { shells.Delete(s.id) })
+	}()
+	go func() { // closed after 20 minutes without use
+		for {
+			time.Sleep(time.Minute)
+			s.mu.Lock()
+			idle, done := time.Since(s.used), s.done
+			s.mu.Unlock()
+			if done {
+				return
+			}
+			if idle > 20*time.Minute {
+				s.add([]byte("\r\n[Closed after 20 minutes without use]\r\n"))
+				s.kill()
+				return
+			}
+		}
+	}()
+	a.auditLog(c, "shell.open", kind+" (terminal)", true)
+	logf("shell: %s opened %s in a terminal (%s)", c.Name, kind, s.id)
+	return s, nil
 }
 
 // GET /api/shell/kinds

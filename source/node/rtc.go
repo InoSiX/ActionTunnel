@@ -245,7 +245,8 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			dc.SetBufferedAmountLowThreshold(512 << 10)
 		case "input":
 			dc.OnMessage(func(m webrtc.DataChannelMessage) {
-				if !m.IsString || len(m.Data) > 4096 {
+				// clipboard text (0.7.4) may be longer than an input event
+				if !m.IsString || len(m.Data) > 4096 && !(len(m.Data) <= 64<<10 && strings.HasPrefix(string(m.Data), `{"t":"clip"`)) {
 					return
 				}
 				if string(m.Data) == `{"t":"bye"}` {

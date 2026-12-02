@@ -131,26 +131,30 @@ ACT.vpnDel=async a=>{if(await confirmDo("Remove this device from the VPN? It can
 // (a switch, remembered). A PC with several screens offers each screen on its own; each
 // can pop out into a window of its own, one window per screen.
 S.rdMon=S.rdMon||{};
-VIEWS.remote=async V=>{let by="type";try{by=localStorage.getItem("at_rdgroup")||"type"}catch(e){}
- const ns=S.site.nodes.filter(n=>canRemote(n)&&can("remote.desktop",n.id)),webs=S.site.nodes.filter(n=>n.webUi),
-  rtc=ns.filter(n=>n.online&&n.os==="windows"),phones=(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("remote.desktop")));
- const draw=()=>{const items=[];// [type, device key, device name, icon, html]
-  rtc.forEach(n=>{const m=S.rdMon[n.id]||1;for(let i=0;i<m;i++)items.push(["screen",n.id,n.name,devIcon(n),`<div class="htile rdt"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${svg("pc",16)} ${m>1?"Screen "+(i+1):"Screen"}</b><span class="xs muted">WebRTC · nothing to install</span>
-   <div class="prow"><button class="btn sm pri" data-act="rtcOpen" data-arg="${n.id}/${i}">Open</button><button class="btn sm icon" data-act="popOut" data-arg="screen/${n.id}/${i}" title="Pop out ${m>1?"screen "+(i+1):"the screen"} into a window of its own" aria-label="Pop out">${svg("window",16)}</button></div></div>`])});
-  ns.forEach(n=>items.push(["rdp",n.id,n.name,devIcon(n),`<button class="htile act rdt" data-act="${n.online?"rdp":"wake"}" data-arg="${n.id}"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${n.online?svg("pc",16)+" Remote Desktop / VNC":svg("bolt",16)+" Wake"}</b><span class="xs muted">${n.online?"Windows Remote Desktop or a VNC viewer":"Asleep · "+ago(n.lastSeen)}</span></button>`]));
-  phones.forEach(d=>items.push(["phone","p:"+d.id,d.name.split(" (")[0],"phone",`<button class="htile act rdt" data-act="phoneScreen" data-arg="${esc(d.id)}"><span class="lbl">${svg("phone",14)} ${esc(d.name.split(" (")[0])}</span><b style="font-size:16px">${svg("phone",16)} Screen and control</b><span class="xs muted">${d.online?"Active now":d.lastSeen?"Seen "+ago(d.lastSeen):"Not seen lately"} · the phone confirms once</span></button>`]));
-  webs.forEach(n=>items.push(["web",n.id,n.name,devIcon(n),`<div class="htile rdt"><span class="lbl">${svg(devIcon(n),14)} ${esc(n.name)}</span><b style="font-size:16px">${svg("window",16)} ${isNas(n)?"DSM":"Web page"}</b><span class="xs muted ell" style="max-width:100%">${esc(n.webUi)}</span>
-   <div class="prow"><button class="btn sm pri" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",16)}</a></div></div>`]));
-  const T={screen:"Screens (WebRTC)",rdp:"Remote Desktop and VNC",phone:"Phones",web:"Web interfaces"};
-  const groups=by==="device"?[...new Map(items.map(x=>[x[1],[x[2],x[3]]])).entries()].map(([k,[nm,ic]])=>[`${svg(ic,16)} ${esc(nm)}`,items.filter(x=>x[1]===k)])
-   :Object.keys(T).map(k=>[esc(T[k]),items.filter(x=>x[0]===k)]).filter(g=>g[1].length);
-  $("#rdv").innerHTML=groups.length?groups.map(([t,l])=>`<section class="col" style="gap:8px"><h3 class="row" style="gap:6px">${t}</h3><div class="rdgrid">${l.map(x=>x[4]).join("")}</div></section>`).join("")
+// 0.7.4: one tile per device with everything it offers: its screens (WebRTC, each can pop out),
+// Remote Desktop or VNC, its web page or DSM, the shell; a phone's tile its screen and control.
+VIEWS.remote=async V=>{
+ const ns=S.site.nodes.filter(n=>(canRemote(n)&&can("remote.desktop",n.id))||n.webUi||can("scripts.run",n.id)),
+  phones=(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("remote.desktop")));
+ const draw=()=>{
+  const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;
+   const rows=[];
+   if(rtc&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen</span><span class="row nowrap" style="gap:4px;flex-wrap:wrap">${Array.from({length:m},(_,i)=>`<span class="row nowrap" style="gap:2px"><button class="btn sm pri" data-act="rtcOpen" data-arg="${n.id}/${i}">${m>1?"Screen "+(i+1):"Open"}</button><button class="btn sm ghost icon" data-act="popOut" data-arg="screen/${n.id}/${i}" title="Pop out ${m>1?"screen "+(i+1):"the screen"}" aria-label="Pop out">${svg("popout",14)}</button></span>`).join("")}</span></div>`);
+   if(rd&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("pc",15)} Remote Desktop / VNC</span><span class="row nowrap" style="gap:4px"><button class="btn sm" data-act="rdp" data-arg="${n.id}">Connect</button><button class="btn sm ghost icon" data-act="toolInfo" data-arg="tightvnc" data-on="${esc(n.name)}" title="About VNC on ${esc(n.name)}" aria-label="About VNC">${svg("info",14)}</button></span></div>`);
+   if(n.webUi&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("window",15)} ${isNas(n)?"DSM":"Web page"}</span><span class="row nowrap" style="gap:4px"><button class="btn sm" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a></span></div>`);
+   if(can("scripts.run",n.id)&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("code",15)} Shell</span><button class="btn sm" data-act="rdShell" data-arg="${n.id}">Open</button></div>`);
+   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<button class="btn sm pri" data-act="wake" data-arg="${n.id}">${svg("bolt",14)} Wake</button>`:""}</div>`);
+   return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div></section>`};
+  const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
+   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen and control</span><button class="btn sm pri" data-act="phoneScreen" data-arg="${esc(d.id)}">Open</button></div>
+   <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
+  $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>'};
- V.innerHTML=head("Remote Desktop","Another device's screen or its own web page, through Action Tunnel.",`<div class="chips" role="radiogroup" aria-label="Group"><button class="chip" role="radio" data-act="rdGroup" data-arg="type" aria-pressed="${by==="type"}" aria-checked="${by==="type"}">By type</button><button class="chip" role="radio" data-act="rdGroup" data-arg="device" aria-pressed="${by==="device"}" aria-checked="${by==="device"}">By device</button></div><button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv" class="col" style="gap:18px"></div>`;
+ V.innerHTML=head("Remote Desktop","Each device with everything it offers: its screen, Remote Desktop or VNC, its web page, its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
  // how many screens each PC has (known once it has shared its screen)
- await Promise.all(rtc.map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw()};
-ACT.rdGroup=a=>{try{localStorage.setItem("at_rdgroup",a)}catch(e){}route()};
+ await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw()};
+ACT.rdShell=id=>{S.node=id;location.hash="#/tools/shell"};
 ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;const mine=/Android/i.test(navigator.userAgent)?"android":/Linux/i.test(navigator.userAgent)?"linux":"windows";
  const row=x=>x.url?`<a class="btn" style="justify-content:flex-start" href="${esc(x.url)}" ${x.kind==="download"?"download":'target="_blank" rel="noopener"'}>${svg(x.kind==="download"?"download":"link",16)}${esc(x.label)}</a>`:`<div class="col" style="gap:4px"><b class="small">${esc(x.label)}</b>${copyField("Command",x.cmd,x.cmd)}</div>`;
  await dialog({title:"VNC for your devices",cancel:"Close",wide:true,body:`<p class="small">A VNC server on the PC lets you see its desktop from any VNC viewer, inside Action Tunnel's connection (Remote connections › VNC). Windows Remote Desktop needs no extra software on Windows Pro.</p>

@@ -391,7 +391,7 @@ async function packDialog(i){const P=F.panes[i],sel=[...P.sel];if(!sel.length)re
  const base=sel.length===1?sel[0].replace(/\.[^.]+$/,""):(P.loc.split("/").pop()||"Archive"),dev=locLabel(P.loc.split("/").slice(0,P.loc.startsWith("n/")?3:2).join("/"));
  const r=await dialog({title:"Create compressed archive",ok:"Create",body:`<p class="small muted">${sel.length} item${sel.length>1?"s":""} from ${esc(locLabel(P.loc))}. ${esc(dev)} packs ${sel.length>1?"them":"it"} with libarchive and writes the archive where you choose, even on another device.</p>`,
   fields:[{key:"name",label:"Archive name",value:base,required:true},{key:"format",label:"Format",type:"select",value:"zip",options:[["zip","ZIP (opens everywhere)"],["7z","7z (smallest)"],["tgz","tar.gz"],["txz","tar.xz"],["tbz","tar.bz2"],["tar","tar (not compressed)"],["store","ZIP without compression (fastest)"]]},
-   {key:"root",label:"Save on",type:"select",value:P.loc,options:[]},{key:"sub",label:"Folder in it (empty = its top)",value:P.loc.split("/").slice(P.loc.startsWith("n/")?3:2).join("/")},
+   {key:"root",label:"Save on",type:"select",value:P.loc,options:[]},{key:"sub",label:"Folder in it (empty = its top)",browse:{base:"f_root"},value:P.loc.split("/").slice(P.loc.startsWith("n/")?3:2).join("/")},
    {key:"conflict",label:"If it already exists",type:"select",value:"keepboth",options:[["keepboth","Keep both (add a number)"],["overwrite","Replace it"]]}],
   init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(P.loc)},
   onOk:async v=>{const ext={zip:".zip",store:".zip","7z":".7z",tgz:".tar.gz",txz:".tar.xz",tbz:".tar.bz2",tar:".tar"}[v.format];let nm=v.name.trim().replace(/[\\/]/g,"_");if(!nm.toLowerCase().endsWith(ext))nm+=ext;

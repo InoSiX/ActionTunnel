@@ -226,9 +226,15 @@ ACT.scFloat=a=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a);if(c)o
 const SH={sess:{},hist:[]};try{SH.hist=JSON.parse(localStorage.getItem("at_shhist")||"[]")}catch(e){}
 async function toolsShell(el,n){el.innerHTML='<p class="empty">Loading…</p>';let k;try{k=await nodeApi("/api/shell/kinds")}catch(e){el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!k.allowed){el.innerHTML='<section class="card"><p class="small muted">Only the master and people who may write scripts can open a shell.</p></section>';return}
- const cur=SH.sess[n.id];
+ const cur=SH.sess[n.id];let tm=true;try{tm=localStorage.getItem("at_shterm")!=="0"}catch(e){}
+ // 0.7.4: a terminal (the device runs the shell on a pseudo-terminal); the line mode stays for older devices
+ if(cur&&cur.vt){el.innerHTML=`<section class="card shellc"><div class="row between"><div class="row" style="gap:8px"><h3>Terminal on ${esc(n.name)}</h3><span class="pill" id="shst">${esc(cur.kind)}</span></div>
+  <div class="row" style="gap:6px"><select id="shkind" style="width:auto">${k.kinds.map(x=>`<option value="${x.id}" ${cur.kind===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select><button class="btn sm pri" data-act="shOpen">New</button><button class="btn sm" data-act="shCtrlC" title="Send Ctrl+C">Ctrl+C</button><button class="btn sm ghost danger" data-act="shClose">Close</button></div></div>
+  <div id="shbox" class="termbox"></div><p class="xs muted">Runs as ${k.os==="windows"?"SYSTEM":"root"}. Every line typed is written to the audit log. Ctrl+Shift+V pastes; select text to copy it. Closed after 20 minutes without use.</p></section>`;
+  const box=$("#shbox");box.appendChild(cur.vt.el);cur.vt.fit();cur.vt.draw();cur.vt.el.focus();
+  if(!SH.ro){SH.ro=new ResizeObserver(()=>{const s=SH.sess[S.node];if(s&&s.vt&&s.vt.el.isConnected)s.vt.fit()})}SH.ro.disconnect();SH.ro.observe(box);return}
  el.innerHTML=`<section class="card shellc"><div class="row between"><div class="row" style="gap:8px"><h3>Shell on ${esc(n.name)}</h3><span class="pill" id="shst">${cur?esc(cur.kind):"closed"}</span></div>
-  <div class="row" style="gap:6px"><select id="shkind" style="width:auto">${k.kinds.map(x=>`<option value="${x.id}" ${cur&&cur.kind===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select><button class="btn sm pri" data-act="shOpen">${cur?"New shell":"Open"}</button><button class="btn sm" data-act="shCtrlC" title="Stop the running command (restarts the shell)">Ctrl+C</button><button class="btn sm" data-act="shClear">Clear</button><button class="btn sm ghost danger" data-act="shClose">Close</button></div></div>
+  <div class="row" style="gap:6px"><select id="shkind" style="width:auto">${k.kinds.map(x=>`<option value="${x.id}" ${cur&&cur.kind===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select><label class="chk small" title="A full terminal: full-screen programs and prompts that wait for a key work"><input type="checkbox" id="shtermon" ${tm?"checked":""}><span>Terminal</span></label><button class="btn sm pri" data-act="shOpen">${cur?"New shell":"Open"}</button><button class="btn sm" data-act="shCtrlC" title="Stop the running command (restarts the shell)">Ctrl+C</button><button class="btn sm" data-act="shClear">Clear</button><button class="btn sm ghost danger" data-act="shClose">Close</button></div></div>
   <pre id="shout" class="shout" tabindex="0">${cur?esc(cur.text):`Runs as ${k.os==="windows"?"SYSTEM":"root"} on ${esc(n.name)}. Every line is written to the audit log.\nChoose a shell and press Open.`}</pre>
   <form id="shform" class="row nowrap" autocomplete="off"><span class="mono muted">${k.os==="windows"?"&gt;":"$"}</span><input id="shin" class="mono" placeholder="${cur?"Type a command and press Enter":"Open a shell first"}" ${cur?"":"disabled"} spellcheck="false" autocapitalize="off"><button class="btn sm">Run</button></form>
   <p class="xs muted">Commands that wait for a keypress or open a window do not work here. Ctrl+C restarts the shell. Closed after 20 minutes without use.</p></section>`;
@@ -240,13 +246,20 @@ async function toolsShell(el,n){el.innerHTML='<p class="empty">Loading…</p>';l
  if(cur)inp.focus()}
 function shAppend(nid,t){const s=SH.sess[nid];if(s){s.text=(s.text+t).slice(-200000)}const o=$("#shout");if(o!==NOWHERE&&S.node===nid&&S.sub==="shell"){const end=o.scrollHeight-o.scrollTop-o.clientHeight<40;o.textContent=s?s.text:o.textContent+t;if(end)o.scrollTop=o.scrollHeight}}
 async function shPump(nid,s){let from=0;while(SH.sess[nid]===s){let r;try{r=await api(`/api/shell/read?id=${s.id}&from=${from}`,undefined,undefined,nid)}catch(e){shAppend(nid,"\n["+e.message+"]\n");break}
-  from=r.next;if(r.data)shAppend(nid,r.data.replace(/\r\n/g,"\n"));if(r.done){shAppend(nid,"\n["+(r.exit||"the shell ended")+"]\n");break}}
- if(SH.sess[nid]===s){delete SH.sess[nid];if(S.view==="tools"&&S.sub==="shell"&&S.node===nid){const st=$("#shst");st.textContent="closed";$("#shin").disabled=true}}}
+  from=r.next;if(s.vt){if(r.data)s.vt.write(r.data);if(r.done){s.vt.write("\r\n\x1b[33m["+(r.exit||"the shell ended")+"]\x1b[0m\r\n");break}continue}
+  if(r.data)shAppend(nid,r.data.replace(/\r\n/g,"\n"));if(r.done){shAppend(nid,"\n["+(r.exit||"the shell ended")+"]\n");break}}
+ if(SH.sess[nid]===s){delete SH.sess[nid];if(S.view==="tools"&&S.sub==="shell"&&S.node===nid){const st=$("#shst");st.textContent="closed";const i=$("#shin");if(i!==NOWHERE)i.disabled=true}}}
 ACT.shOpen=async()=>{const nid=S.node,old=SH.sess[nid];if(old){delete SH.sess[nid];api("/api/shell/close","POST",{id:old.id},nid).catch(()=>{})}
- const r=await api("/api/shell/start","POST",{kind:$("#shkind").value},nid);const s=SH.sess[nid]={id:r.id,kind:r.kind,text:""};shPump(nid,s);route()};
+ const tb=$("#shtermon"),want=tb===NOWHERE?(old&&!!old.vt):tb.checked;try{localStorage.setItem("at_shterm",want?"1":"0")}catch(e){}
+ const r=await api("/api/shell/start","POST",{kind:$("#shkind").value,term:want,cols:100,rows:30},nid);const s=SH.sess[nid]={id:r.id,kind:r.kind,text:""};
+ if(r.term){const vt=s.vt=new VT(100,30);let q="",tmr=0;
+  vt.onData=d=>{q+=d;if(!tmr)tmr=setTimeout(async()=>{const x=q;q="";tmr=0;try{await api("/api/shell/write","POST",{id:s.id,data:x},nid)}catch(e){vt.write("\r\n["+e.message+"]\r\n")}},12)};
+  let rt=0;vt.onResize=(c,rw)=>{clearTimeout(rt);rt=setTimeout(()=>api("/api/shell/resize","POST",{id:s.id,cols:c,rows:rw},nid).catch(()=>{}),150)}}
+ else if(want)toast("This device has no terminal: line mode",5000);
+ shPump(nid,s);route()};
 ACT.shClose=async()=>{const nid=S.node,s=SH.sess[nid];if(!s)return;delete SH.sess[nid];await api("/api/shell/close","POST",{id:s.id},nid).catch(()=>{});route()};
 ACT.shClear=()=>{const s=SH.sess[S.node];if(s)s.text="";$("#shout").textContent=""};
-ACT.shCtrlC=async()=>{const nid=S.node,s=SH.sess[nid];if(!s)return;await api("/api/shell/write","POST",{id:s.id,data:"\x03"},nid).catch(()=>{});shAppend(nid,"^C\n");setTimeout(()=>{if(!SH.sess[nid])ACT.shOpen()},800)};
+ACT.shCtrlC=async()=>{const nid=S.node,s=SH.sess[nid];if(!s)return;if(s.vt){s.vt.onData("\x03");s.vt.el.focus();return}await api("/api/shell/write","POST",{id:s.id,data:"\x03"},nid).catch(()=>{});shAppend(nid,"^C\n");setTimeout(()=>{if(!SH.sess[nid])ACT.shOpen()},800)};
 
 // an addon's own web page in a window (0.7.0): the router's, Pi-hole's, OctoPrint's. It
 // passes through the device this page talks to, which reaches the service on the home network.

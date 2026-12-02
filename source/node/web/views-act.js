@@ -92,7 +92,7 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
  const r=await dialog({title:a?"Edit website":"Add a website",ok:a?"Save":"Save and download now",
   body:`<p class="small muted">Step 1: the address. Step 2: where the copy goes (by default on ${esc(mn)}, the Cluster Master, which also does the downloading).</p>`,
   fields:[{key:"url",label:"Website address",value:x.url,required:true,placeholder:"https://example.com/"},{key:"name",label:"Name in the list (optional)",value:x.name||""},
-   {key:"root",label:"Save on",type:"select",value:rootOf(defRoot),options:[]},{key:"sub",label:"Folder in it",value:defRoot?subOf(defRoot)||"Website backups":"Website backups"},
+   {key:"root",label:"Save on",type:"select",value:rootOf(defRoot),options:[]},{key:"sub",label:"Folder in it",browse:{base:"f_root"},value:defRoot?subOf(defRoot)||"Website backups":"Website backups"},
    {key:"exec",label:"Download with",type:"select",value:x.exec||"",options:[["",mn+" (runs website downloads)"]].concat(S.site.nodes.filter(n=>n.id!==roleId("websites")).map(n=>[n.id,n.name]))},
    {key:"depth",label:"Links to follow from the first page (0 = only that page)",type:"number",value:x.depth??3,min:0,max:20},{key:"maxPages",label:"Pages at most",type:"number",value:x.maxPages||500,min:1,max:20000},
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs}],
