@@ -113,6 +113,13 @@ function dialog(o){
   d.onclose=()=>{if(d._res===res)res(null)};
   if(o.init)o.init(d);
   d.showModal()})}
+// 0.7.4: optional programs that are not bundled (their licences are not Apache 2.0): what each
+// adds, and where to get it
+const TOOLS={ffmpeg:{name:"ffmpeg",adds:"Video previews (thumbnails) in Files",lic:"LGPL/GPL",url:"https://ffmpeg.org/download.html",how:"Install it and make sure ffmpeg is on the PATH, or put ffmpeg(.exe) next to Action Tunnel. On Linux: sudo apt install ffmpeg"},
+ tightvnc:{name:"TightVNC",adds:"Remote desktop through a VNC viewer",lic:"GPL",url:"https://www.tightvnc.com/download.php",how:"Run the installer on the PC and set a password; Action Tunnel finds it by itself"},
+ pawnio:{name:"PawnIO",adds:"Temperatures, fan speeds and GPU data on Windows",lic:"GPL",url:"https://pawnio.eu",how:"Monitor › the PC › Install PawnIO, or run the installer from pawnio.eu on the PC"}};
+function missingTool(k,on){const t=TOOLS[k];return `<div class="col" style="gap:4px;max-width:300px"><b class="small">${esc(t.name)} is not installed${on?" on "+esc(on):""}</b><span class="xs">${esc(t.adds)} needs it. ${esc(t.how)}.</span><span class="xs muted">Free, ${esc(t.lic)}; not bundled with Action Tunnel because of its licence.</span><a class="btn sm" href="${t.url}" target="_blank" rel="noopener">${svg("link",14)}Get ${esc(t.name)}</a></div>`}
+ACT.toolInfo=(a,b)=>dialog({title:TOOLS[a].name,cancel:"Close",body:missingTool(a,b&&b.dataset.on)});
 // copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
 function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
 async function copyText(t){try{await navigator.clipboard.writeText(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
@@ -409,7 +416,10 @@ function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
  return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${n.id}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
 // a device that sends signs of life but does not accept connections
 const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
-function nodeState(n){return n.online?"Online":notAnswering(n)?"Seen, but not answering":"Offline"+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
+// 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
+const OFFL={shutdown:"Shut down",sleep:"Asleep",restart:"Restarting",stopped:"Service stopped",unknown:"Status unknown (???)"};
+const offLabel=n=>OFFL[n.off]||OFFL.unknown;
+function nodeState(n){return n.online?"Online":notAnswering(n)?"Seen, but not answering":offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
 // explains "not answering", with what to check on the device
 ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};dialog({title:(n.name||"Device")+" is not answering",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.</p>
  <p class="small"><b>Usual causes</b></p><ul class="small">${n.netWarn?`<li><b>${esc(n.netWarn)}</b></li>`:""}<li>Windows treats the network as <b>Public</b>. Action Tunnel accepts connections on Private and domain networks only. On the PC: Settings › Network &amp; internet › the network › <b>Private</b>.</li><li>It has just woken up and the service is still starting. Wait a minute.</li><li>Another firewall or antivirus blocks TCP port ${esc(n.port||47110)}.</li><li>Its address changed (DHCP) and the old one is still cached. Admin › Devices › its entry › reconnect, or restart the service there.</li></ul>

@@ -36,7 +36,7 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
  const lbl=`<span class="lbl">${esc(def[1].replace(/ graph$/,""))}</span>`;
  switch(k){
   case"wake":return n.online?`<div class="htile">${lbl}<b class="good" style="font-size:16px">${svg("bolt",16)} Online</b></div>`
-   :n.noWake?`<div class="htile"><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
+   :n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
    :`<button class="htile act" data-act="wake" data-arg="${n.id}" ${can("power.wake",n.id)?"":"disabled"}><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`;
   case"power":return `<div class="htile span2"><div class="row between nowrap"><span class="lbl">Power</span><button class="btn sm ghost icon" data-act="power" data-arg="${n.id}" title="More power options (delay, when transfers finish)">${svg("more",16)}</button></div>
    <div class="prow">${powerActs(n).map(a=>`<button class="btn icon${a[4]?" warnb":""}" data-act="pwr" data-arg="${n.id}" data-a="${a[0]}" title="${a[1]}" aria-label="${a[1]}">${svg(a[3],18)}</button>`).join("")}</div></div>`;
@@ -83,7 +83,7 @@ ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset
  if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 3 seconds to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
  await sendPower(a,{action:act[0]});toast(act[1]+": sent to "+n.name)};
 ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
- await dialog({title:n.name,cancel:"Close",body:`${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':"Asleep · seen "+ago(n.lastSeen)}</dd>
+ await dialog({title:n.name,cancel:"Close",body:`${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':esc(offLabel(n))+" · seen "+ago(n.lastSeen)}</dd>
   <dt>Address</dt><dd>${esc((n.nets[0]||{}).ip||"–")}</dd>${m?`<dt>Up for</dt><dd>${dur(m.uptime)}</dd>`:""}<dt>System</dt><dd>${esc(n.os)}</dd><dt>Action Tunnel</dt><dd>${esc(n.version)} <button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></dd><dt>Wake-on-LAN</dt><dd>${n.noWake?"Turned off":wakeLabel(n.wake)}</dd>
   ${n.relay?"<dt>Role</dt><dd>Cluster Master</dd>":n.kind==="agent"?"<dt>Role</dt><dd>Always-on agent</dd>":""}${n.webUi?`<dt>Web interface</dt><dd><a href="#" data-act="openWebUi" data-arg="${n.id}">${esc(n.webUi)}</a></dd>`:""}</dl>
   ${n.staleOf?`<div class="banner warn small"><div class="grow">This looks like an old entry of <b>${esc(nodeName(n.staleOf))}</b>, left when it was set up again.</div>${can("devices.pair")?`<button class="btn sm danger" type="button" data-act="nodeRemove" data-arg="${n.id}">Remove the old entry</button>`:""}</div>`:""}

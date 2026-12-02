@@ -386,11 +386,14 @@ async function packDialog(i){const P=F.panes[i],sel=[...P.sel];if(!sel.length)re
 
 // a picture or video under the mouse shows a small preview after a moment (0.7.0)
 const FT={t:0,row:null};
-document.addEventListener("mouseover",e=>{const tr=e.target.closest(".filelist tr[data-fn]");if(tr===FT.row)return;FT.row=tr;clearTimeout(FT.t);const old=document.getElementById("fthumb");if(old)old.remove();if(!tr)return;
+document.addEventListener("mouseover",e=>{if(e.target.closest("#fthumb.fhelp"))return;const tr=e.target.closest(".filelist tr[data-fn]");if(tr===FT.row)return;FT.row=tr;clearTimeout(FT.t);const old=document.getElementById("fthumb");if(old)old.remove();if(!tr)return;
  const i=+tr.dataset.pane,P=F.panes[i],nm=tr.dataset.fn,k=fkind(nm);if(!P||P.cached||!(k==="image"||k==="video")||!/\.(jpe?g|png|gif|mp4|mkv|avi|mov|wmv|m4v|webm|ts|mpe?g|flv|3gp)$/i.test(nm))return;
  FT.t=setTimeout(()=>{if(FT.row!==tr||document.getElementById("fctx"))return;const b=document.createElement("div");b.id="fthumb";b.innerHTML=`<span class="spin"></span>`;document.body.appendChild(b);
   const r=tr.getBoundingClientRect(),place=()=>{const w=b.offsetWidth,h=b.offsetHeight;b.style.left=Math.min(innerWidth-w-8,Math.max(8,r.left+80))+"px";b.style.top=(r.bottom+h+8>innerHeight?Math.max(8,r.top-h-6):r.bottom+6)+"px"};place();
-  const img=new Image();img.alt=nm;img.onload=()=>{if(FT.row!==tr){b.remove();return}b.innerHTML="";b.appendChild(img);place()};img.onerror=()=>b.remove();
+  const img=new Image();img.alt=nm;img.onload=()=>{if(FT.row!==tr){b.remove();return}b.innerHTML="";b.appendChild(img);place()};img.onerror=async()=>{
+   // 0.7.4: a video without ffmpeg on its device explains why, with where to get it
+   if(k==="video"){try{const r=await fetch(img.src,{credentials:"same-origin"});const t=await r.text();if(/ffmpeg/i.test(t)&&FT.row===tr){b.classList.add("fhelp");b.innerHTML=missingTool("ffmpeg",P.loc.split("/")[0]==="n"?nodeName(P.loc.split("/")[1]):"");place();return}}catch(_){}}
+   b.remove()};
   img.src="/api/fs/thumb?loc="+encodeURIComponent(joinLoc(P.loc,nm))},450)});
 
 // double-click a file (0.7.1): pictures, video, music, PDF and text open in a window of their own

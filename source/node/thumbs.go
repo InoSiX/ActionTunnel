@@ -17,8 +17,10 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +104,15 @@ func makeThumb(st Store, l Loc, size int64) ([]byte, error) {
 			return nil, errors.New("no preview for videos here")
 		}
 		ff, err := exec.LookPath("ffmpeg")
+		if err != nil { // 0.7.4: also next to Action Tunnel
+			if exe, e := os.Executable(); e == nil {
+				for _, n := range []string{"ffmpeg", "ffmpeg.exe"} {
+					if p := filepath.Join(filepath.Dir(exe), n); fileExists(p) {
+						ff, err = p, nil
+					}
+				}
+			}
+		}
 		if err != nil {
 			return nil, errors.New("video previews need ffmpeg on the device that holds the file")
 		}

@@ -305,6 +305,7 @@ type speedTest struct {
 	Up        float64   `json:"up"`
 	Error     string    `json:"error,omitempty"`
 	Target    string    `json:"target"`
+	Route     []hopStep `json:"route,omitempty"` // 0.7.4: the way the bytes take
 	Started   time.Time `json:"-"`
 	phaseFrom time.Time
 }
@@ -374,7 +375,8 @@ func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				best = ms
 			}
 		}
-		set(func() { t.Latency, t.Phase, t.Bytes, t.phaseFrom = best, "download", 0, time.Now() })
+		rt := a.routeTo(in.Target)
+		set(func() { t.Latency, t.Phase, t.Bytes, t.phaseFrom, t.Route = best, "download", 0, time.Now(), rt })
 		resp, err := a.peerDo(in.Target, "GET", fmt.Sprintf("/api/peer/speed?mb=%d", in.MB), nil, "", 5*time.Minute)
 		if err != nil {
 			set(func() { t.Phase, t.Error = "error", err.Error() })
@@ -418,7 +420,7 @@ func (a *App) hSpeedStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := map[string]any{"phase": t.Phase, "latencyMs": t.Latency, "bytes": t.Bytes, "total": t.Total, "mbps": t.Mbps, "down": t.Down, "up": t.Up, "error": t.Error,
-		"seconds": time.Since(t.Started).Seconds()}
+		"seconds": time.Since(t.Started).Seconds(), "route": t.Route, "target": t.Target, "from": a.node.NodeID}
 	writeJSON(w, 200, out)
 }
 
@@ -725,3 +727,50 @@ func (a *App) hAppLog(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 var _ = filepath.Join
+
+// hopStep is one leg of the way between two devices (0.7.4).
+type hopStep struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"` // home network, VPN, internet, through the Cluster Master
+	Addr string `json:"addr,omitempty"`
+}
+
+// routeTo describes how this device reaches another one right now: directly (on the
+// home network, the VPN or the internet), or through the Cluster Master.
+func (a *App) routeTo(id string) []hopStep {
+	a.mu.Lock()
+	self, addr, holder := a.node.Name, a.addrs[id], a.relayHolder()
+	a.mu.Unlock()
+	far := a.nodeNameSafe(id)
+	if t, ok := hopNeed.Load(id); ok && time.Since(t.(time.Time)) < 2*time.Minute {
+		a.mu.Lock()
+		haddr := a.addrs[holder]
+		a.mu.Unlock()
+		hn := a.nodeNameSafe(holder)
+		return []hopStep{{From: self, To: hn + " (Cluster Master)", Kind: addrKind(haddr), Addr: haddr},
+			{From: hn, To: far, Kind: "passed on by the Cluster Master (end-to-end encrypted)"}}
+	}
+	return []hopStep{{From: self, To: far, Kind: "direct, " + addrKind(addr), Addr: addr}}
+}
+
+func addrKind(addr string) string {
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		h = addr
+	}
+	ip := net.ParseIP(h)
+	switch {
+	case ip == nil && h != "":
+		return "internet (" + h + ")"
+	case ip == nil:
+		return "unknown"
+	case ip.IsLoopback():
+		return "this machine"
+	case strings.HasPrefix(h, "100.88."):
+		return "Action Tunnel VPN"
+	case ip.IsPrivate() || ip.IsLinkLocalUnicast():
+		return "home network"
+	}
+	return "internet"
+}

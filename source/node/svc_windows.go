@@ -39,7 +39,15 @@ func (s *service) Execute(args []string, req <-chan svc.ChangeRequest, st chan<-
 				if c.EventType == 7 || c.EventType == 18 {
 					signalResume()
 				}
+				// PBT_APMSUSPEND (4): going to sleep; tell the others first (0.7.4)
+				if c.EventType == 4 {
+					signalDepart("sleep")
+					time.Sleep(1500 * time.Millisecond)
+				}
 			case svc.Stop, svc.Shutdown:
+				if c.Cmd == svc.Shutdown {
+					setStopWhy("shutdown")
+				}
 				st <- svc.Status{State: svc.StopPending}
 				close(stop)
 				select {

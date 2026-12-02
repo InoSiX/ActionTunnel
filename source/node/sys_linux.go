@@ -641,7 +641,21 @@ func runMaybeService(f func(stop chan struct{})) {
 	stop := make(chan struct{})
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	go func() { <-sig; close(stop) }()
+	go func() {
+		<-sig
+		if systemStopping() {
+			setStopWhy("shutdown")
+		}
+		close(stop)
+	}()
+	// SIGUSR1: the system-sleep hook says the machine is about to sleep (0.7.4)
+	usr := make(chan os.Signal, 1)
+	signal.Notify(usr, syscall.SIGUSR1)
+	go func() {
+		for range usr {
+			signalDepart("sleep")
+		}
+	}()
 	f(stop)
 }
 

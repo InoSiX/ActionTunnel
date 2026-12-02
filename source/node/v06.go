@@ -103,6 +103,7 @@ func (a *App) restartKeep() {
 	a.jobs.saveNow()
 	a.met.saveHistory()
 	a.saveSessions()
+	a.announceDeparture("restart", 1500*time.Millisecond)
 	restartSelf()
 }
 

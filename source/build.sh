@@ -67,6 +67,9 @@ for arch in arm64 amd64; do
   cp "$bin" "$T/usr/bin/actiontunnel"
   cp "$SRC/packaging/debian/actiontunnel.service" "$T/lib/systemd/system/"
   cp "$SRC/packaging/debian/postinst" "$SRC/packaging/debian/prerm" "$T/DEBIAN/"
+  # 0.7.4: tells the cluster "going to sleep" before the machine suspends
+  mkdir -p "$T/usr/lib/systemd/system-sleep"
+  install -m 755 "$SRC/packaging/debian/system-sleep" "$T/usr/lib/systemd/system-sleep/actiontunnel"
   cat > "$T/DEBIAN/control" <<EOF
 Package: actiontunnel
 Version: $VERSION

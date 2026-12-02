@@ -231,6 +231,13 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			a.jobs.saveNow()
 			a.met.saveHistory()
 		}
+		switch pp.Action { // tell the others what is coming (0.7.4)
+		case "shutdown", "restart":
+			setStopWhy(pp.Action)
+			a.announceDeparture(pp.Action, 1500*time.Millisecond)
+		case "sleep", "hibernate":
+			a.announceDeparture("sleep", 1500*time.Millisecond)
+		}
 		err = powerAction(pp.Action, warn, pp.Force)
 	}
 	if err != nil {

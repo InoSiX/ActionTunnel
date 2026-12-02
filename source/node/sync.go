@@ -34,6 +34,9 @@ func (a *App) isOnline(id string) bool {
 	// Devices sync every 30 seconds in both directions and send beacons every 5 on the
 	// LAN. 65 seconds rides out a missed sync without flapping; a device that goes away
 	// is marked offline sooner, by the first call to it that fails.
+	if _, gone := a.departedLocked(id); gone {
+		return false // it said it was shutting down or going to sleep (0.7.4)
+	}
 	return ok && time.Since(t) < 65*time.Second && !a.notAnswering(id)
 }
 
@@ -305,7 +308,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {

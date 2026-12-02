@@ -1,0 +1,9 @@
+#!/bin/sh
+# Action Tunnel: before the machine sleeps, the service tells the other devices
+# ("Asleep", not "Status unknown"). Installed to /usr/lib/systemd/system-sleep/.
+case "$1" in
+  pre)
+    systemctl kill -s USR1 actiontunnel.service 2>/dev/null && sleep 2
+    ;;
+esac
+exit 0

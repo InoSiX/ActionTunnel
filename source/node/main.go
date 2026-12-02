@@ -506,8 +506,10 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		fmt.Printf("\nFirst-time setup code: %s\n(also saved in %s)\n\n", a.setupCode, filepath.Join(a.dir, "setup-code.txt"))
 	}
 	srvs := a.listen()
+	go a.departLoop()
 	if stop != nil {
 		<-stop
+		a.announceDeparture(getStopWhy(), 2*time.Second) // 0.7.4: "shut down", not "asleep"
 		for _, s := range srvs {
 			s.Close()
 		}
@@ -589,6 +591,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
+	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
 	m.HandleFunc("POST /api/peer/wipe", a.peer(a.hPeerWipe))
 	m.HandleFunc("GET /api/peer/vpnstate", a.peer(a.hPeerVPNState))
 	m.HandleFunc("POST /api/peer/phonemetrics", a.peer(a.hPeerPhoneMetrics))
