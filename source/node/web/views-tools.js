@@ -213,15 +213,7 @@ ACT.scUnpin=async a=>{S.prefs.shortcuts=(S.prefs.shortcuts||[]).filter(x=>x!==a)
 // the addon in its own window, over the page (actions inside it can still open dialogs on top)
 ACT.scOpen=async a=>{document.body.classList.remove("sc-open");const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a);if(!c)return;
  if(AW[a]){if(AW[a].mode==="dock")openAddonWindow(c);else AW[a].w.style.zIndex=41;return}
- openAddonWindow(c);return;
- let d=document.getElementById("addonDlg");if(!d){d=document.createElement("dialog");d.id="addonDlg";d.className="wide";document.body.appendChild(d)}
- d.innerHTML=`<div class="dh"><h3>${esc(c.name)}</h3><div class="row nowrap"><button class="btn sm ghost" data-goaddon title="Open on the Addons page">Open page</button><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div></div><div class="db" id="adb"><p class="empty">Loading…</p></div>`;
- let tm=0;const stop=()=>{clearInterval(tm);d.close()};
- d.querySelector("[data-close]").onclick=stop;d.querySelector("[data-goaddon]").onclick=()=>{stop();go("connectors/"+c.id)};d.onclose=()=>clearInterval(tm);
- const body=d.querySelector("#adb");
- const draw=async()=>{if(!d.open)return;const h=nodeById(c.host);if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
-  try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);drawConn(c,v,body);const cb=body.querySelector(".row[style*=border-top]");if(cb)cb.remove()}catch(e){body.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
- d.showModal();await draw();tm=setInterval(draw,5000)};
+ openAddonWindow(c)};
 ACT.scFloat=a=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a);if(c)openAddonWindow(c)};
 
 // ---------- Shell (0.6.9) ----------

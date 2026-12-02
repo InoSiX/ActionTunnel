@@ -67,22 +67,31 @@ ACT.qbTrackerAdd=async()=>{const c=S.cview.c;const r=await dialog({title:"Add tr
 // ---------- the floating window and the dock ----------
 // A plain panel, not a modal dialog: the page underneath stays usable.
 const AW={};
+// 0.7.4: standard window buttons (icons only): pop out, minimise (to the dock), maximise, close
+const AWI={min:'<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg>',max:'<svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg>',restore:'<svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="3.5" width="7" height="7" fill="none" stroke="currentColor"/><path d="M3.5 3.5v-2h7v7h-2" fill="none" stroke="currentColor"/></svg>',close:'<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg>'};
+function awBtns(win){return `<button class="awbtn" data-aw="pop" title="Pop out into a window of its own" aria-label="Pop out">${svg("popout",14)}</button>${win?`<button class="awbtn" data-aw="min" title="Minimise to the dock" aria-label="Minimise">${AWI.min}</button><button class="awbtn" data-aw="max" title="Maximise" aria-label="Maximise">${AWI.max}</button>`:`<button class="awbtn" data-aw="expand" title="Restore the window" aria-label="Restore">${AWI.restore}</button>`}<button class="awbtn x" data-aw="close" title="Close" aria-label="Close">${AWI.close}</button>`}
 function awTitle(c){const h=nodeById(c.host);return `${c.name} · addon on ${h?h.name:c.hostName||"the Cluster Master"}`}
 function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")}catch(e){}
  const w=document.createElement("div");w.className="awin";w.setAttribute("role","dialog");w.setAttribute("aria-label",awTitle(c));
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-450))+"px",top:(st.y!=null?st.y:80)+"px",width:(st.w||900)+"px",height:(st.h||Math.min(640,innerHeight-120))+"px"});
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b>${esc(awTitle(c))}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-aw="pop" title="Pop out: a window of its own, outside the page">${svg("popout",15)}Pop out</button>${c.type==="qbittorrent"||c.type==="octoprint"?`<button class="btn sm ghost" data-aw="dock" title="${c.type==="octoprint"?"Dock: the live camera and the print in the corner":"Dock: only what is downloading, in the corner"}">Dock</button>`:""}<button class="btn sm ghost" data-aw="page" title="Open on the Addons page">Open page</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header><div class="awb"><p class="empty">Loading…</p></div>`;
+ w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b class="ell">${esc(awTitle(c))}</b></span><span class="awctl">${awBtns(true)}</span></header><div class="awb"><p class="empty">Loading…</p></div>`;
+ if(st.max)w.classList.add("awmax");
  document.body.appendChild(w);const rec=AW[c.id]={w,c,mode:"win",t:0};
- const save=()=>{try{localStorage.setItem("at_aw_"+c.id,JSON.stringify({x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight}))}catch(e){}};
+ const save=()=>{try{{const m=w.classList.contains("awmax"),o=m?(JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight};o.max=m;localStorage.setItem("at_aw_"+c.id,JSON.stringify(o))}}catch(e){}};
  // move by the title bar
- w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");
+ const hd=w.querySelector(".awh");
+ hd.addEventListener("pointerdown",e=>{if(e.target.closest("button")||e.button>0)return;e.preventDefault();
+  if(w.classList.contains("awmax")){const fx=(e.clientX)/innerWidth;w.classList.remove("awmax");w.style.left=Math.max(0,e.clientX-w.offsetWidth*fx)+"px";w.style.top="0px";save()}
+  const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");try{hd.setPointerCapture(e.pointerId)}catch(_){}
   const mv=ev=>{w.style.left=Math.min(innerWidth-80,Math.max(-w.offsetWidth+120,ev.clientX-x0))+"px";w.style.top=Math.min(innerHeight-40,Math.max(0,ev.clientY-y0))+"px"};
   const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);w.classList.remove("moving");save()};addEventListener("pointermove",mv);addEventListener("pointerup",up)});
  new ResizeObserver(()=>{clearTimeout(rec.rs);rec.rs=setTimeout(save,400)}).observe(w);
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=41});
+ const max=()=>{w.classList.toggle("awmax");save()};
+ hd.addEventListener("dblclick",e=>{if(!e.target.closest("button"))max()});
  w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);
- w.querySelector("[data-aw=page]").onclick=()=>{closeAddonWindow(c.id);go("connectors/"+c.id)};
- const dkb=w.querySelector("[data-aw=dock]");if(dkb)dkb.onclick=()=>openAddonDock(c);
+ w.querySelector("[data-aw=min]").onclick=()=>openAddonDock(c);
+ w.querySelector("[data-aw=max]").onclick=max;
  w.querySelector("[data-aw=pop]").onclick=()=>{closeAddonWindow(c.id);ACT.popOut("addon/"+c.id)};
  const tick=async()=>{if(!AW[c.id]||AW[c.id].w!==w)return;const body=w.querySelector(".awb"),h=nodeById(c.host);
   if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
@@ -92,17 +101,21 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
 function closeAddonWindow(id,keep){const r=AW[id];if(r){clearInterval(r.t);r.w.remove();delete AW[id]}if(!keep)try{localStorage.removeItem("at_awmode_"+id)}catch(e){}}
 // the dock: a small panel in the bottom-right corner, only the active downloads
 function openAddonDock(c){closeAddonWindow(c.id,true);const w=document.createElement("div");w.className="adock"+(c.type==="octoprint"?" opdock":"");w.setAttribute("role","status");w.setAttribute("aria-label",awTitle(c));
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,16)}<b>${esc(c.name)}</b><span class="xs muted ell">· ${esc((nodeById(c.host)||{}).name||c.hostName||"")}</span></span><span class="row nowrap" style="gap:2px"><button class="btn icon ghost sm" data-aw="expand" title="Open the full window" aria-label="Open the full window">${svg("chevup",16)}</button><button class="btn icon ghost sm" data-aw="close" aria-label="Close">${svg("x",14)}</button></span></header><div class="awb"><p class="xs muted">Loading…</p></div>`;
+ w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,16)}<b class="ell">${esc(c.name)}</b><span class="xs muted ell">· ${esc((nodeById(c.host)||{}).name||c.hostName||"")}</span></span><span class="awctl">${awBtns(false)}</span></header><div class="awb"><p class="xs muted">Loading…</p></div>`;
+ w.querySelector(".awh").addEventListener("dblclick",e=>{if(!e.target.closest("button"))openAddonWindow(c)});
  let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}dk.appendChild(w);const rec=AW[c.id]={w,c,mode:"dock",t:0};
- w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);w.querySelector("[data-aw=expand]").onclick=()=>openAddonWindow(c);
+ w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);w.querySelector("[data-aw=expand]").onclick=()=>openAddonWindow(c);w.querySelector("[data-aw=pop]").onclick=()=>{closeAddonWindow(c.id);ACT.popOut("addon/"+c.id)};
  const tick=async()=>{if(!AW[c.id]||AW[c.id].w!==w)return;const b=w.querySelector(".awb");
   try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);if(v.status!=="connected"){b.innerHTML=`<p class="xs ${v.status==="connecting"?"muted":"warn"}">${v.status==="connecting"?'<span class="spin"></span> ':""}${esc(v.error||cap(v.status))}</p>`;return}
    if(c.type==="octoprint"){octoDock(b,c,v);return}
+   if(c.type!=="qbittorrent"){awDockGeneric(b,c,v);return}
    const all=v.items||[],dl=all.filter(i=>i.state==="Downloading"),seed=all.filter(i=>i.state==="Seeding").length;
    b.innerHTML=dl.length?`<p class="xs muted">↓ ${rate((v.raw||{}).dl||0)} · ↑ ${rate((v.raw||{}).ul||0)}</p>`+dl.map(i=>`<div class="col" style="gap:2px;padding:4px 0"><div class="row between nowrap small"><span class="ell" title="${esc(i.cells.name)}">${esc(i.cells.name)}</span><span class="xs">${qbPct(i.raw.progress)}</span></div>${barHTML(100*i.raw.progress,100,101)}<span class="xs muted">${rate(i.raw.dl)} · ${qbEta(i.raw.eta)} left</span></div>`).join("")
     :`<div class="row nowrap" style="gap:8px;padding:6px 0"><span class="good">${svg("check",18)}</span><div><b class="small">${all.length?"All downloads are done":"Nothing is downloading"}</b><p class="xs muted">${seed?"Now seeding "+seed+" torrent"+(seed>1?"s":""):"Idle"}</p></div></div>`}
   catch(e){b.innerHTML=`<p class="xs warn">${esc(e.message)}</p>`}};
  tick();rec.t=setInterval(tick,4000);try{localStorage.setItem("at_awmode_"+c.id,"dock")}catch(e){}}
+// any other addon docked: its first figures, a compact grid (0.7.4)
+function awDockGeneric(b,c,v){const t=(v.tiles||[]).slice(0,6);b.innerHTML=t.length?`<div class="adgrid">${t.map(x=>`<div><span class="xs muted ell">${esc(x.label)}</span><b class="small ell" title="${esc(x.value)}">${esc(x.value)}</b></div>`).join("")}</div>`:`<p class="xs good">${svg("check",14)} Connected</p>`}
 // windows and docks come back after a reload
 async function restoreAddonWindows(){if(!canAny("connectors.view"))return;let l=[];try{l=Object.keys(localStorage).filter(k=>k.startsWith("at_awmode_"))}catch(e){return}if(!l.length)return;
  if(!S.conns2||!S.conns2.connectors){try{S.conns2=await api("/api/connectors");S.conns2.t=Date.now()}catch(e){return}}

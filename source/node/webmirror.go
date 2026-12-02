@@ -937,7 +937,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	b, err := base64.RawURLEncoding.DecodeString(pb)
 	var t webTicket
 	if !ok || err != nil || !hmac.Equal([]byte(mac), []byte(a.webTicketMAC(b))) || json.Unmarshal(b, &t) != nil || time.Now().Unix() > t.E {
-		http.Error(w, "This viewer link has expired. Open the website again from Activities › Website backup.", 403)
+		http.Error(w, "This viewer link has expired. Open the website again from Backups › Websites.", 403)
 		return
 	}
 	a.mu.Lock()

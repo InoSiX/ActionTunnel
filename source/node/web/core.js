@@ -348,9 +348,9 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const MOBILE=["home","monitor","files","cloud"];
-function navVisible(k){switch(k){case"transfers":return false;case"backups":return S.site&&S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+function navVisible(k){switch(k){case"transfers":return false;case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
  $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
@@ -424,6 +424,9 @@ function route(){
  let h=(location.hash||"#/home").slice(2).split("/");
  if(POP){popShell();h=[POP.kind];if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
  S.view=h[0]||"home";S.sub=h.slice(1).join("/");
+ // 0.7.4: opening a tab starts on an online device: this one if it is up, else the first one up
+ if(!POP&&S.view!==S.lastView&&S.site&&S.site.nodes){const cur=nodeById(S.node);if(!cur||!cur.online){const me=nodeById(S.me&&S.me.node),on=me&&me.online?me:S.site.nodes.find(n=>n.online);if(on)S.node=on.id}}
+ S.lastView=S.view;
  S.timers.forEach(clearInterval);S.timers=[];S.gen++;
  const top=S.view==="more"?"more":S.view;
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});

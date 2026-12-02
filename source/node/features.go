@@ -666,7 +666,12 @@ func (a *App) hDeploy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if src.owner != "" {
 		gh = "https://github.com/" + src.owner + "/" + src.repo + "/raw/" + src.ref + "/"
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "source": src.base, "extra": st.Deploy, "ref": src.ref, "github": gh})
+	// 0.7.4: the newest signed release, so the page can warn when GitHub is ahead of the cluster
+	latest := ""
+	if m, _, err := a.fetchManifest(); err == nil {
+		latest = m.Version
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "source": src.base, "extra": st.Deploy, "ref": src.ref, "github": gh, "latest": latest, "running": version})
 }
 
 func deployFile(n string) bool {

@@ -5,9 +5,9 @@
 IC.activities='<path d="M4 5h16v10H8l-4 4z"/><path d="M8 9h8M8 12h5"/>';
 IC.chat='<path d="M4 5h16v10H8l-4 4z"/>';
 const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
-VIEWS.activities=V=>{const t=S.sub||"chat";
- V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"],["websites","Website backup"]],t)+`<div id="actv"></div>`;
- if(t==="websites"){$("#actv").innerHTML='<div id="wcview"></div><div id="wvl"></div>';return websitesView($("#wvl"))}if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
+VIEWS.activities=V=>{const t=S.sub||"chat";if(t==="websites"){go("backups/websites");return}
+ V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]],t)+`<div id="actv"></div>`;
+ if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
 
 // ---------- Chat ----------
 const CH={seq:0,msgs:[],chans:[],me:"",cur:"#general",avatars:{},loop:0,unread:{},showJP:false};
@@ -68,16 +68,18 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  if(!el.isConnected)return;S.webcopies=copies;const keep=el.querySelector(".wcgal"),scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||masterId());
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
- el.innerHTML=`<section class="card"><div class="row between"><div><h3>Saved websites</h3><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p></div>${canAny("files.transfer")?`<button class="btn pri" data-act="webAdd">${svg("plus",16)}Add a website</button>`:""}</div>
+ const busy=jobs.some(j=>j.mode==="website"&&!j.finished),wasOpen=(el.querySelector("details.wsrc")||{}).open;
+ el.innerHTML=(copies.length?webGallery(copies):`<section class="card"><p class="empty">No saved websites yet. ${canAny("files.transfer")?`Press <b>Add a website</b>: Action Tunnel asks for its address and where to keep the copy, then saves it so it opens and works without the internet.`:""}</p></section>`)+
+  `<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??3)?(x.depth??3)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
-   :`<p class="empty">No websites saved yet. Add one: Action Tunnel asks for its address and where to keep the copy.</p>`}</section>`+webGallery(copies);
+   :`<p class="small muted">None yet.</p>`}</details>`;
  if(keep&&el.querySelector(".wcgal"))keepThumbs(keep,el.querySelector(".wcgal"));const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
  // follow running ones
- if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="activities"&&S.sub==="websites")websitesView(el)},3000)}}
+ if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
 ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
@@ -127,7 +129,7 @@ function webGallery(copies){if(!copies.length)return"";const mode=(S.prefs.wcMod
   <div class="seg" role="group" aria-label="Show as"><button class="btn sm ${mode==="tiles"?"pri":"ghost"}" data-act="wcMode" data-arg="tiles" aria-pressed="${mode==="tiles"}">${svg("tiles",14)}Tiles</button><button class="btn sm ${mode==="list"?"pri":"ghost"}" data-act="wcMode" data-arg="list" aria-pressed="${mode==="list"}">${svg("tasks",14)}List</button></div></div>
   <div class="wcgal ${mode}">${l.map(({id,copy:c})=>`<div class="wc" data-wc="${esc(id)}"><button class="wcthumb" data-act="wcView" data-arg="${esc(id)}" title="View ${esc(c.title)}" aria-label="View ${esc(c.title)}"><span class="wcph">${svg("globe",28)}</span></button>
    <div class="wcmeta"><b class="ell" title="${esc(c.title)}">${esc(c.title)}</b><span class="xs muted ell">${esc(c.url)}</span><span class="xs muted">${day(c.saved)} · ${c.files} files · ${bytes(c.bytes)}</span></div>
-   <div class="row nowrap wcbtn" style="gap:4px"><button class="btn sm" data-act="wcView" data-arg="${esc(id)}" title="View it here">${svg("eye",14)}View</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(id)}" title="Pop out" aria-label="Pop out">${svg("popout",14)}</button><button class="btn sm icon ghost" data-act="webOpen" data-arg="${esc(c.loc)}" title="Show in Files" aria-label="Show in Files">${svg("folder",14)}</button>${canAny("files.transfer")?`<button class="btn sm icon ghost danger" data-act="wcDel" data-arg="${esc(id)}" title="Remove from the list (the files stay)" aria-label="Remove">${svg("trash",14)}</button>`:""}</div></div>`).join("")}</div></section>`}
+   <div class="row nowrap wcbtn" style="gap:4px"><button class="btn sm" data-act="wcView" data-arg="${esc(id)}" title="View it here">${svg("eye",14)}View</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(id)}" title="Pop out" aria-label="Pop out">${svg("popout",14)}</button><button class="btn sm icon ghost" data-act="webOpen" data-arg="${esc(c.loc)}" title="Show in Files" aria-label="Show in Files">${svg("folder",14)}</button>${canAny("files.transfer")?`<button class="btn sm icon ghost danger" data-act="wcDel" data-arg="${esc(id)}" title="Delete this copy and its files" aria-label="Delete">${svg("trash",14)}</button>`:""}</div></div>`).join("")}</div></section>`}
 // a live, script-free picture of the saved first page
 async function wcTicket(id){const t=WC.tickets[id];if(t&&t.at>Date.now()-6*3600e3)return t;const r=await api("/api/webcopies/open","POST",{id});WC.tickets[id]={url:r.url,title:r.title,at:Date.now()};return WC.tickets[id]}
 function fillThumbs(root){root.querySelectorAll(".wc").forEach(async w=>{const b=w.querySelector(".wcthumb");if(b.dataset.done)return;b.dataset.done="1";
@@ -148,7 +150,13 @@ ACT.wcView=async a=>{const host=document.getElementById("wcview");if(!host){ACT.
  host.scrollIntoView({block:"start",behavior:"smooth"})};
 ACT.wcNav=a=>{const host=document.getElementById("wcview"),f=host&&host.querySelector("iframe");if(!f)return;if(a==="home"){const t=WC.tickets[host.dataset.id];if(t)f.src=t.url}else history.back()};
 ACT.wcClose=()=>{const host=document.getElementById("wcview");if(host){host.innerHTML="";delete host.dataset.id}};
-ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c||!await confirmDo(`Remove <b>${esc(c.copy.title)}</b> from the saved copies? The files stay in ${esc(locLabel(c.copy.loc))}; delete them in Files.`,"Remove",true))return;await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");route()};
+ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c)return;
+ // 0.7.4: deleting a saved copy deletes its folder on disk too (unless unticked)
+ const r=await dialog({title:"Delete "+c.copy.title,ok:"Delete",okDanger:true,body:`<p class="small">Delete the saved copy of <b>${esc(c.copy.title)}</b> from ${day(c.copy.saved)}?</p>`,
+  fields:[{key:"files",label:`Also delete its files in ${locLabel(c.copy.loc)} (${c.copy.files} files, ${bytes(c.copy.bytes)}). This cannot be undone.`,type:"check",value:true}]});
+ if(!r)return;
+ if(r.files){try{await api("/api/fs/op","POST",{op:"delete",loc:c.copy.loc})}catch(e){if(!/not found|no such|cannot find/i.test(e.message)){toast("The files could not be deleted: "+e.message,8000);return}}}
+ await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");toast(r.files?"Deleted, with its files":"Removed from the list; the files stay");route()};
 
 ACT.chatJP=(v,t)=>{CH.showJP=t&&t.type==="checkbox"?t.checked:!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE)b.checked=CH.showJP;chatDraw()};
 IC.clip='<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>';

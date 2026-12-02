@@ -98,6 +98,7 @@ func (s updSource) open(p string, timeout time.Duration) (*http.Response, error)
 		req, _ = http.NewRequest("GET", s.base+"/"+escapePath(p), nil)
 	}
 	req.Header.Set("User-Agent", "ActionTunnel/"+version)
+	req.Header.Set("Cache-Control", "no-cache") // 0.7.4: Refresh in the update dialog sees a new release at once
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		return nil, err
