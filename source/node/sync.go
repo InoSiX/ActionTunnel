@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -247,10 +246,6 @@ func (a *App) syncLoop() {
 			continue
 		}
 		a.publishSelfLocked()
-		recs := make([]*Record, 0, len(a.db.Recs))
-		for _, r := range a.db.Recs {
-			recs = append(recs, r)
-		}
 		peers := []string{}
 		for _, r := range a.recList("node") {
 			if r.ID != a.node.NodeID {
@@ -258,21 +253,8 @@ func (a *App) syncLoop() {
 			}
 		}
 		a.mu.Unlock()
-		body, _ := json.Marshal(map[string]any{"recs": recs})
 		for _, id := range peers {
-			go func(id string) {
-				resp, err := a.peerDo(id, "POST", "/api/peer/sync", bytes.NewReader(body), "", 20*time.Second)
-				if err != nil {
-					return
-				}
-				defer resp.Body.Close()
-				var out struct{ Recs []*Record }
-				if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&out) == nil {
-					a.mu.Lock()
-					a.merge(out.Recs)
-					a.mu.Unlock()
-				}
-			}(id)
+			go a.syncPeer(id) // 0.7.4: only what differs (sync2.go)
 		}
 	}
 }

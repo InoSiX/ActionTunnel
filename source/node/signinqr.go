@@ -31,10 +31,10 @@ import (
 // settings or saving schedules still needs the account's own password once.
 
 type delegCert struct {
-	U  string `json:"u"`  // the account
-	K  string `json:"k"`  // the delegated public key (base64)
-	E  int64  `json:"e"`  // expires
-	By string `json:"by"` // who vouches
+	U  string `json:"u"`           // the account
+	K  string `json:"k"`           // the delegated public key (base64)
+	E  int64  `json:"e"`           // expires
+	By string `json:"by"`          // who vouches
 	Q  string `json:"q,omitempty"` // the sign-in code behind it: revoking the code ends it
 }
 

@@ -129,6 +129,9 @@ body.framed .awin.awmax{top:40px!important;height:calc(100vh - 40px)!important}
 .awbtn{width:34px;height:28px;border:0;background:none;color:var(--text);display:grid;place-items:center;border-radius:6px;cursor:pointer}
 .awbtn:hover{background:var(--line)}.awbtn.x:hover{background:#c42b1c;color:#fff}
 #fthumb.fhelp{padding:10px;pointer-events:auto}
+.cliplist{display:flex;flex-direction:column;gap:6px}.clipit{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.clipit .ctext{display:block;flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:6.2em;overflow:hidden;font-size:13px}.clipit.open .ctext{max-height:none}
+.clipit .code{font-size:24px;font-weight:700;letter-spacing:.12em;font-variant-numeric:tabular-nums}.clipit.pin{border-color:var(--accent)}
 ol.route{margin:4px 0 0 18px;padding:0;display:flex;flex-direction:column;gap:4px}
 .adgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px 10px;padding:4px 0}.adgrid>div{display:flex;flex-direction:column;min-width:0}
 .awin .awh,.adock .awh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);background:var(--raised);cursor:move;touch-action:none;user-select:none}
@@ -470,6 +473,7 @@ body.mediapop .mainwrap{padding:0!important}
   <a class="btn sm ghost hide" id="fullgui" target="_blank" rel="noopener" title="Open Action Tunnel in its own browser tab, outside DSM">Open full web interface</a>
   <button class="btn sm ghost hdeploy" data-act="go" data-arg="deploy" title="Deployment: install on another device" aria-label="Deployment" id="deploybtn"></button>
   <button class="btn sm warn hide" data-act="updAll" id="updbtn" aria-label="Updates available" title="Updates available"></button>
+  <button class="btn icon ghost" data-act="clipOpen" id="clipbtn" aria-label="Universal clipboard" title="Universal clipboard"></button>
   <button class="btn icon ghost" data-act="go" data-arg="map" id="mapbtn" aria-label="Network map" title="Network map"></button>
   <button class="btn sm actb hide" data-act="activity" id="actbtn" aria-label="Transfers"></button>
   <button class="btn icon ghost" data-act="notes" aria-label="Notifications" id="bell"></button>
@@ -523,6 +527,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-settings.js"></script>
 <script src="/assets/views-monitor.js"></script>
 <script src="/assets/views-extra.js"></script>
+<script src="/assets/views-clip.js"></script>
 <script src="/assets/views-map.js"></script>
 <script src="/assets/views-qbit.js"></script>
 <script src="/assets/views-usage.js"></script>

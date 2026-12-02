@@ -148,6 +148,9 @@ type NodeConf struct {
 	BwLimitKB     int                      `json:"bwLimitKb"`
 	RclonePath    string                   `json:"rclonePath"`
 	AutoUpdate    bool                     `json:"autoUpdate"`
+	ClipUser      string                   `json:"clipUser,omitempty"`  // 0.7.4: whose universal clipboard this PC shares
+	ClipApply     bool                     `json:"clipApply,omitempty"` // put received items on this PC's clipboard
+	ClipAuto      bool                     `json:"clipAuto,omitempty"`  // send what is copied on this PC by itself
 	UpdateChan    string                   `json:"updateChannel"`
 	LogLevel      string                   `json:"logLevel"`
 	NotifyConn    bool                     `json:"notifyConnect"`
@@ -507,6 +510,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	}
 	srvs := a.listen()
 	go a.departLoop()
+	a.clipLoad()
+	go a.clipFollow()
 	if stop != nil {
 		<-stop
 		a.announceDeparture(getStopWhy(), 2*time.Second) // 0.7.4: "shut down", not "asleep"
@@ -588,11 +593,14 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/push/send", a.hPushSend)
 	// node to node
 	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
+	m.HandleFunc("POST /api/peer/sync2", a.peer(a.hPeerSync2))
 	m.HandleFunc("POST /api/peer/sitekey", a.hPeerSiteKey)
 	m.HandleFunc("POST /api/peer/sitekey/fetch", a.hPeerSiteKeyFetch)
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
+	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
+	m.HandleFunc("GET /api/peer/clip", a.peer(a.hPeerClipGet))
 	m.HandleFunc("POST /api/peer/wipe", a.peer(a.hPeerWipe))
 	m.HandleFunc("GET /api/peer/vpnstate", a.peer(a.hPeerVPNState))
 	m.HandleFunc("POST /api/peer/phonemetrics", a.peer(a.hPeerPhoneMetrics))
@@ -608,6 +616,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/jobs", a.peer(a.hPeerJobs))
 	// local session helper (tray app)
 	m.HandleFunc("GET /api/local/helper", a.hHelperPoll)
+	m.HandleFunc("POST /api/local/clip", a.hLocalClip)
 	m.HandleFunc("POST /api/local/helper", a.hHelperResult)
 	m.HandleFunc("GET /api/local/rtc", a.hRTCHelper)
 
@@ -620,6 +629,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/me/prefs", site("", a.hMyPrefs))
 	m.HandleFunc("POST /api/me/avatar", site("", a.hMyAvatar))
 	m.HandleFunc("GET /api/chat", node("", a.hChat))
+	m.HandleFunc("GET /api/clip", node("", a.hClip))
+	m.HandleFunc("POST /api/clip", node("", a.hClipSend))
+	m.HandleFunc("DELETE /api/clip", node("", a.hClipDel))
+	m.HandleFunc("POST /api/clip/pin", node("", a.hClipPin))
 	m.HandleFunc("GET /api/websites", site("", a.hWebsites))
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))

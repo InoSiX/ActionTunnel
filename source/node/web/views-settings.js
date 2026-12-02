@@ -16,12 +16,16 @@ const form=(id,fields,btn)=>`<form class="col" id="${id}"><div class="row end">$
 const FORMS={};ACT.formSave=async(a,b,e)=>{e.preventDefault();const f=$("#"+a);await FORMS[a](formValues(f),f)};
 
 async function setGeneral(el){const c=await nodeCfg(),n=c.node;
+ FORMS.fclip=v=>saveNode({clipUser:v.clipUser||"",clipApply:!!v.clipApply,clipAuto:!!v.clipAuto});
  FORMS.fgen=v=>saveNode({name:v.name,desc:(v.desc||"").trim(),webUi:(v.webUi||"").trim(),notifyConnect:v.notifyConnect,sampleSec:+v.sampleSec||n.sampleSec,historyDays:+v.historyDays||n.historyDays,logLevel:v.logLevel||n.logLevel,kind:v.kind||n.kind});
  el.innerHTML=card("This device",form("fgen",[{key:"name",label:"Device name",value:n.name,required:true},{key:"desc",label:"Description (shown behind ⓘ)",value:n.desc||"",placeholder:"e.g. Office PC under the desk"},{key:"webUi",label:"Web interface address",value:n.webUi||"",placeholder:c.os==="synology"?"Found automatically (DSM)":"e.g. http://192.168.1.10:8080"},
   {key:"notifyConnect",label:"Show a notification on this PC when someone signs in",type:"check",value:n.notifyConnect},
   {key:"kind",label:"Role",type:"select",value:n.kind,options:[["node","Node (PC with power and process control)"],["agent","Always-on agent"]],adv:true},{key:"sampleSec",label:"Sampling every (seconds) while watched",type:"number",value:n.sampleSec,adv:true},{key:"historyDays",label:"Keep metric history (days)",type:"number",value:n.historyDays,adv:true},
   {key:"logLevel",label:"Logging",type:"select",value:n.logLevel||"normal",options:[["normal","Normal"],["debug","Detailed"]],adv:true}]),`Version ${esc(c.version)} · ${esc(c.os)} · data in ${esc(c.dataDir)}`)+(c.os!=="windows"?"":
- card("Start with Windows",`<p class="small">The service starts with the computer, before anyone signs in. The tray app starts at sign-in; change that from the tray icon menu.</p>`))+
+ card("Start with Windows",`<p class="small">The service starts with the computer, before anyone signs in. The tray app starts at sign-in; change that from the tray icon menu.</p>`)+
+ card("Universal clipboard",form("fclip",[{key:"clipUser",label:"Share this PC's clipboard with the account",type:"select",value:n.clipUser||"",options:[["","Off"]].concat(((S.users||{}).users||[{name:S.me.user}]).filter(u=>u.status!=="pending").map(u=>[u.name,u.name]))},
+  {key:"clipApply",label:"Put what arrives on this PC's clipboard",type:"check",value:n.clipApply!==false&&!!n.clipUser||!!n.clipApply},
+  {key:"clipAuto",label:"Send what is copied on this PC by itself (otherwise: Ctrl+Alt+C, or the tray menu)",type:"check",value:!!n.clipAuto}]),"Text copied here appears in that account's clipboard history on every device, and what the account sends arrives here. One-time codes vanish after 60 seconds."))+
  card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other Cluster Nodes pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);diagCard(el,c);if(c.os!=="synology")rdpCard(el)}
 // logs to send for support (0.6.5): one zip per device, from wherever you are
 function diagCard(el,c){if(!can("users.manage","*")&&!S.me.master)return;

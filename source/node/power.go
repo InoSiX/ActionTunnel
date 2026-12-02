@@ -752,7 +752,8 @@ func (a *App) hHelperPoll(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		if len(mine) > 0 || time.Now().After(end) {
 			a.mu.Lock()
-			info := map[string]any{"name": a.node.Name, "port": a.node.Port, "fp": a.certFP, "setup": !a.inSite(), "site": a.node.SiteName}
+			info := map[string]any{"name": a.node.Name, "port": a.node.Port, "fp": a.certFP, "setup": !a.inSite(), "site": a.node.SiteName,
+				"clipUser": a.node.ClipUser, "clipAuto": a.node.ClipUser != "" && a.node.ClipAuto}
 			a.mu.Unlock()
 			writeJSON(w, 200, map[string]any{"cmds": mine, "node": info})
 			return

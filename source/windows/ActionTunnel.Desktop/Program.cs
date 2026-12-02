@@ -131,6 +131,7 @@ namespace ActionTunnel.Desktop
         readonly ToolStripMenuItem status, autostart, minimised;
         MainForm form;
         readonly Helper helper;
+        ClipWindow clip;
         readonly EventWaitHandle showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ActionTunnelDesktopShow");
         public static Icon AppIcon;
         public static TrayContext Current;
@@ -154,6 +155,7 @@ namespace ActionTunnel.Desktop
             var menu = new ContextMenuStrip();
             menu.Items.Add(new ToolStripMenuItem("Open Action Tunnel", null, (o, e) => ShowWindow()) { Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) });
             menu.Items.Add(new ToolStripMenuItem("Open in my browser", null, (o, e) => OpenBrowser()));
+            menu.Items.Add(new ToolStripMenuItem("Send clipboard to my devices (Ctrl+Alt+C)", null, (o, e) => clip.SendNow()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
             menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
             stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
@@ -173,6 +175,7 @@ namespace ActionTunnel.Desktop
             marshal.CreateControl();
             var _ = marshal.Handle;
             helper = new Helper(this);
+            clip = new ClipWindow(helper);
             helper.Start();
             new Thread(() => { while (true) { showEvent.WaitOne(); Ui(ShowWindow); } }) { IsBackground = true }.Start();
             if (!startHidden) ShowWindow();
@@ -1002,6 +1005,8 @@ namespace ActionTunnel.Desktop
                             }
                         }
                         else tray.SetStatus($"{name} · {site} · running", $"Action Tunnel · {name}");
+                        ClipUser = node.TryGetValue("clipUser", out var cu) ? cu?.ToString() ?? "" : "";
+                        ClipAuto = node.TryGetValue("clipAuto", out var ca) && ca is bool cab && cab;
                     }
                     connectedOnce = true;
                     if (r.TryGetValue("cmds", out var cmdsObj) && cmdsObj is System.Collections.ArrayList cmds)
@@ -1016,6 +1021,26 @@ namespace ActionTunnel.Desktop
         }
 
         static string Str(Dictionary<string, object> d, string k) => d.TryGetValue(k, out var v) && v != null ? v.ToString() : "";
+
+        // ---- universal clipboard (0.7.4) ----
+        public volatile string ClipUser = "";
+        public volatile bool ClipAuto;
+        /// <summary>Sends text to the account's clipboard history through the service.</summary>
+        public void SendClip(string text, bool quiet)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var body = json.Serialize(new Dictionary<string, string> { { "text", text } });
+                    var r = await http.PostAsync($"{Base}/api/local/clip", new StringContent(body, Encoding.UTF8, "application/json"));
+                    var s = await r.Content.ReadAsStringAsync();
+                    if (r.IsSuccessStatusCode) { if (!quiet) tray.Toast("Universal clipboard", "Sent to your devices."); }
+                    else if (!quiet) tray.Toast("Universal clipboard", json.Deserialize<Dictionary<string, object>>(s).TryGetValue("error", out var e) ? e?.ToString() : "Not sent.", ToolTipIcon.Warning);
+                }
+                catch (Exception e) { if (!quiet) tray.Toast("Universal clipboard", "Not sent: " + e.Message, ToolTipIcon.Warning); }
+            });
+        }
 
         void Result(string id, string result)
         {
@@ -1032,6 +1057,9 @@ namespace ActionTunnel.Desktop
             var id = Str(c, "id");
             switch (Str(c, "type"))
             {
+                case "clip-set": // 0.7.4: something arrived in the universal clipboard
+                    tray.Ui(() => ClipWindow.Current?.Apply(Str(c, "text")));
+                    return;
                 case "toast":
                     tray.Toast("Action Tunnel", Str(c, "text"));
                     break;
@@ -1218,6 +1246,59 @@ namespace ActionTunnel.Desktop
             }
             catch (Exception e) { return "could not run the script: " + e.Message; }
             finally { try { File.Delete(file); } catch { } }
+        }
+    }
+
+    /// <summary>
+    /// Universal clipboard on this PC (0.7.4): Ctrl+Alt+C sends what is on the clipboard; with
+    /// "send by itself" on, every copy is sent; what arrives is put on the clipboard. A hidden
+    /// message-only window receives the hot key and WM_CLIPBOARDUPDATE.
+    /// </summary>
+    internal sealed class ClipWindow : NativeWindow
+    {
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr h);
+        const int WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
+        public static ClipWindow Current;
+        readonly Helper helper;
+        string applied = "", lastSent = "";
+        DateTime appliedAt;
+
+        public ClipWindow(Helper h)
+        {
+            helper = h; Current = this;
+            CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
+            RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, (uint)Keys.C); // Alt+Ctrl, no repeat
+            AddClipboardFormatListener(Handle);
+        }
+
+        static string Read() { try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { return ""; } }
+
+        public void SendNow()
+        {
+            var t = Read();
+            if (string.IsNullOrWhiteSpace(t)) { TrayContext.Current?.Toast("Universal clipboard", "The clipboard holds no text."); return; }
+            if (helper.ClipUser == "") { TrayContext.Current?.Toast("Universal clipboard", "Turn it on first: Action Tunnel › Settings › General › Universal clipboard."); return; }
+            lastSent = t; helper.SendClip(t, false);
+        }
+
+        public void Apply(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text == Read()) return;
+            try { Clipboard.SetText(text); applied = text; appliedAt = DateTime.UtcNow; } catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_HOTKEY) SendNow();
+            else if (m.Msg == WM_CLIPBOARDUPDATE && helper.ClipAuto && helper.ClipUser != "")
+            {
+                var t = Read();
+                // not what just arrived from another device, not the same text twice, not huge
+                if (!string.IsNullOrWhiteSpace(t) && t != lastSent && !(t == applied && (DateTime.UtcNow - appliedAt).TotalSeconds < 30) && t.Length < 256 * 1024)
+                { lastSent = t; helper.SendClip(t, true); }
+            }
+            base.WndProc(ref m);
         }
     }
 }
