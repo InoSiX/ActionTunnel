@@ -22,8 +22,8 @@ android {
         applicationId = "app.actiontunnel"
         minSdk = 29
         targetSdk = 35
-        versionCode = 72
-        versionName = "0.7.2"
+        versionCode = 73
+        versionName = "0.7.3"
     }
 
     signingConfigs {

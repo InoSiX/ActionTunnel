@@ -1,4 +1,4 @@
-# Action Tunnel 0.7.2
+# Action Tunnel 0.7.3
 
 One-stop-shop network controller, supporting 3rd party orchestration of device-device file
 transfers, administrative controls and power commands housed within an encrypted tunnel.
@@ -11,11 +11,11 @@ can host your own push gateway.
 
 | Folder | What | Install |
 |---|---|---|
-| `windows/ActionTunnel-0.7.2-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
-| `android/ActionTunnel-0.7.2.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
-| `synology/ActionTunnel-0.7.2-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.2_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.2_amd64.deb` |
+| `windows/ActionTunnel-0.7.3-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
+| `android/ActionTunnel-0.7.3.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
+| `synology/ActionTunnel-0.7.3-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.3_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.3_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
@@ -73,6 +73,26 @@ this folder), then commit and push. Devices see it within a day, or at once with
 Some settings need a restart: the connection mode, listening addresses, port and certificate.
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
+
+## New in 0.7.3
+
+- **Sign-in page:** the packages box is now its own card under the sign-in card, called
+  **Deployable Packages**, rolled up until opened (open on Android). The two cards no longer
+  crowd each other, and package buttons wrap their text, so the Windows installer's name no
+  longer runs into its file name.
+- **Website backup, "Links to follow: 0"** now saves only the page the address opens (and
+  what it uses). Before, 0 was taken as "not set" and became 3, which saved most of the site.
+- **Saved copies are listed again.** The device's record of a finished copy was refused, so
+  Saved copies stayed empty. Removing a copy is now a signed request.
+- **Viewer inside Activities › Website backup:** **View** shows the copy in the page (Back,
+  First page, Pop out, Close); the pop-out window is still there. Links to pages that are not
+  in the copy have a red ✕; clicking one explains why and offers the live page.
+- **Network map (web and Android):** "Relay holder" is now **Cluster Master** everywhere. The
+  Cluster Master is always in the middle. When the primary is offline it stays on the left
+  with a red **?** and the device standing in is labelled; the secondary waits on the right
+  while it is not needed. The arrows show the paths as before.
+- **Android** version 0.7.3 (build 73).
+- Mumla on Android and six proposed features are evaluated in `PROPOSALS-0.7.3.md`.
 
 ## New in 0.7.2
 
