@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -75,13 +76,15 @@ fun MoreScreen() {
         "deploy" -> Sub("Deployment") { DeployScreen() }
         "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         "activities" -> Sub("Activities") { ActivitiesScreen() }
-        "voice" -> Sub("Voice chat") { WebFullScreen("activities/voice") }
+        "voice" -> Sub("Voice chat") { VoiceScreen() }
+        "backup" -> Sub("Phone backup") { PhoneBackupScreen() }
         "full" -> Sub("Full interface") { WebFullScreen() }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
+                Triple("backup", "Phone backup", Icons.Outlined.PhotoLibrary) to AppState.canAny("files.write"),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,

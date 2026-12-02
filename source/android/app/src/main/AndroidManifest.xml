@@ -21,8 +21,15 @@
     <!-- Files › This phone: browse and save anywhere on the phone, once the user allows it -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- 0.7.4: voice chat hands off to Mumla when it is installed -->
+    <queries>
+        <package android:name="se.lublin.mumla" />
+    </queries>
 
     <application
         android:name=".App"
@@ -144,5 +151,21 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- 0.7.4: phone backup, run by Android's job scheduler -->
+        <service android:name=".PhoneBackupJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- 0.7.4: "Send to Action Tunnel" puts shared text on the universal clipboard -->
+        <activity
+            android:name=".ClipShareActivity"
+            android:exported="true"
+            android:label="Clipboard of my devices"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -105,12 +106,23 @@ object Metrics {
     fun fan(m: JSONObject?): Double? = sensors(m, "fan").let { f -> (f.firstOrNull { it.d("value") > 0 } ?: f.firstOrNull())?.d("value") }
     fun memPct(m: JSONObject?) = if (m == null || m.d("memTotal") == 0.0) 0.0 else 100 * m.d("memUsed") / m.d("memTotal")
     fun diskPct(m: JSONObject?) = m?.a("disks")?.objs()?.maxOfOrNull { if (it.d("total") > 0) 100 * (it.d("total") - it.d("free")) / it.d("total") else 0.0 }
+    /** 0.7.4: each device's drives as last seen, kept on the phone so its tile still shows storage while it is off. */
+    private val diskSaved = mutableMapOf<String, Long>()
+    fun keepDisks(id: String, m: JSONObject) {
+        val now = System.currentTimeMillis()
+        if (now - (diskSaved[id] ?: 0) < 60_000) return
+        diskSaved[id] = now
+        val d = JSONArray(m.a("disks").objs().filter { it.d("total") > 0 }.map { jobj("name" to it.s("name"), "label" to it.s("label"), "total" to it.d("total"), "free" to it.d("free")) })
+        if (d.length() > 0) Store.putStr("disks.$id", jobj("t" to now, "disks" to d).toString())
+    }
+    fun lastDisks(id: String): JSONObject? = Store.str("disks.$id").takeIf { it.isNotEmpty() }?.let { try { JSONObject(it) } catch (_: Exception) { null } }
     suspend fun fetch(ids: List<String>) = coroutineScope {
         ids.map { id ->
             async {
                 try {
                     val m = AppState.api("GET", "/api/metrics", null, id)
                     cache[id] = m
+                    keepDisks(id, m)
                     hist[id] = ((hist[id] ?: emptyList()) + Sample(m.d("cpu"), memPct(m), m.d("rx") + m.d("tx"), cpuTemp(m) ?: 0.0)).takeLast(60)
                 } catch (_: Exception) {}
             }
@@ -212,6 +224,9 @@ fun HomeScreen() {
                 .filter { k -> tileKinds(n).any { it.kind == k } || AppState.nodes().isEmpty() }
                 .filter { k -> n.b("online") || k == "wake" }
             item(key = "h$id", span = { GridItemSpan(maxLineSpan) }) { DeviceHeader(n) { info = n } }
+            if (!n.b("online")) Metrics.lastDisks(id)?.let { ld ->
+                item(key = "sd$id", span = { GridItemSpan(maxLineSpan) }) { OfflineDisks(ld) }
+            }
             mine.forEach { k ->
                 val def = TILE_KINDS.find { it.kind == k } ?: return@forEach
                 item(key = "$id:$k", span = { GridItemSpan(if (def.span > 1) maxLineSpan else 1) }) {
@@ -264,6 +279,20 @@ fun HomeScreen() {
         AppDialog(onDismissRequest = { info = null }, confirmButton = { TextButton({ info = null }) { Text("Close") } }, title = { Text(n.s("name")) }, text = { DeviceInfo(n) }) }
     detail?.let { (id, k) -> TileDetail(id, k) { detail = null } }
     if (layout) HomeLayoutDialog(nodes) { layout = false }
+}
+
+/** Storage as last seen, for a device that is off or asleep (0.7.4). */
+@Composable
+fun OfflineDisks(ld: JSONObject) = TileBox {
+    TileLabel("Storage · last seen ${ago(ld.l("t") / 1000)}")
+    ld.a("disks").objs().take(6).forEach { d ->
+        val used = d.d("total") - d.d("free")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(d.s("label").ifEmpty { d.s("name") }, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${bytes(used)} of ${bytes(d.d("total"))}", fontSize = 12.sp, color = muted())
+        }
+        Bar(used / d.d("total"))
+    }
 }
 
 @Composable
@@ -543,9 +572,11 @@ fun MonitorScreen() {
     var layout by remember { mutableStateOf(false) }
     var check by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+    // 0.7.4: the phone is an entry of its own, like the other devices, and is picked first
+    var self by remember { mutableStateOf(true) }
     val refresh = Store.long("refresh", 2).coerceAtLeast(1)
-    Every(refresh * 1000, AppState.node) { try { m = AppState.nodeApi("GET", "/api/metrics"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
-    Every(60_000, AppState.node to hours) { if (AppState.can("metrics.history")) hist = AppState.nodeApi("GET", "/api/history?hours=$hours").a("points").objs() }
+    Every(refresh * 1000, AppState.node to self) { if (self) return@Every; try { m = AppState.nodeApi("GET", "/api/metrics"); err = "" } catch (e: Exception) { err = e.message ?: "" } }
+    Every(60_000, Triple(AppState.node, hours, self)) { if (!self && AppState.can("metrics.history")) hist = AppState.nodeApi("GET", "/api/history?hours=$hours").a("points").objs() }
     val sec = { k: String -> !AppState.hidden("mon.$k") }
     val node = AppState.node
     var pawn by remember { mutableStateOf<JSONObject?>(null) }
@@ -553,13 +584,19 @@ fun MonitorScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { NodeChips { AppState.can("metrics.view", it.s("id")) && it.b("online") } }
-                IconButton({ check = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.HealthAndSafety, "Check metrics", Modifier.size(20.dp), tint = if (err.isNotEmpty()) warnC() else muted()) }
-                IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = self, onClick = { self = true }, label = { Text("This phone") }, leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(16.dp)) })
+                    AppState.nodes().filter { AppState.can("metrics.view", it.s("id")) && it.b("online") }.forEach { n ->
+                        FilterChip(selected = !self && n.s("id") == AppState.node, onClick = { self = false; AppState.node = n.s("id") },
+                            label = { Text(n.s("name")) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
+                    }
+                }
+                if (!self) IconButton({ check = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.HealthAndSafety, "Check metrics", Modifier.size(20.dp), tint = if (err.isNotEmpty()) warnC() else muted()) }
+                if (!self) IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
             }
         }
+        if (self) { item { PhoneCard() }; return@LazyColumn }
         item { PawnBanner { pawn = it } }
-        if (sec("phone")) item { PhoneCard() }
         if (err.isNotEmpty()) item { Banner("No metrics from ${AppState.nodeName(node)}: $err", crit()) { androidx.compose.material3.TextButton({ check = true }) { Text("Check") } } }
         val x = m ?: return@LazyColumn
         if (sec("cpu")) item {

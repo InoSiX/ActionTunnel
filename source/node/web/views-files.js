@@ -257,11 +257,26 @@ async function archiveOpen(loc,dstDefault){const name=loc.split("/").pop(),stem=
 // A phone is a destination: what is copied to it waits on the site, and the phone downloads
 // it into Downloads/Action Tunnel the next time its app is open. Its own files are opened
 // in the app on the phone (Files › This phone), so as a source it lists what waits for it.
+// 0.7.4: the phone's own files too, when its owner allowed browsing (read only, the app must be open)
+const phoneTabs=(i,cur)=>`<div class="row" style="gap:6px;margin:6px 0">${[["files","Files on the phone"],["inbox","Waiting for the phone"]].map(([k,l])=>`<button class="btn sm ${cur===k?"pri":"ghost"}" data-act="phoneTab" data-arg="${k}" data-pane="${i}">${l}</button>`).join("")}</div>`;
+ACT.phoneTab=(k,b)=>{const P=F.panes[+b.dataset.pane];P.ptab=k;P.ppath="";phonePane(+b.dataset.pane)};
+ACT.phoneGo=(p,b)=>{const P=F.panes[+b.dataset.pane];P.ppath=p;phonePane(+b.dataset.pane)};
+async function phoneFiles(i,dev,ph){const P=F.panes[i],el=$("#pane"+i),path=P.ppath||"";
+ el.innerHTML=paneHead(i)+phoneTabs(i,"files")+`<div class="filelist"><p class="empty"><span class="spin"></span> Asking ${esc(ph.name.split(" (")[0])}… the Action Tunnel app must be open on the phone.</p></div>`;
+ let r;try{r=await api(`/api/phonefs?dev=${encodeURIComponent(dev)}&op=list&path=${encodeURIComponent(path)}`)}catch(e){if(P.ppath!==path)return;el.querySelector(".filelist").innerHTML=`<div class="banner warn small">${svg("warn",16)}<span class="grow">${esc(e.message)}</span><button class="btn sm" data-act="phoneGo" data-arg="${esc(path)}" data-pane="${i}">Try again</button></div>`;return}
+ if((P.ppath||"")!==path||P.ptab!=="files")return;
+ const up=path.includes("/")?path.slice(0,path.lastIndexOf("/")):"",parts=path?path.split("/"):[];
+ const rows=!path?(r.roots||[]).map(x=>`<tr><td><button class="lnk fname" data-act="phoneGo" data-arg="${esc(x.key)}" data-pane="${i}">${svg("folder",18)}<span>${esc(x.name)}</span></button></td><td></td><td></td></tr>`):
+  (r.entries||[]).map(e=>{const p=path+"/"+e.name;return e.dir?`<tr><td><button class="lnk fname" data-act="phoneGo" data-arg="${esc(p)}" data-pane="${i}">${svg("folder",18)}<span>${esc(e.name)}</span></button></td><td></td><td class="r small muted">${e.mod?ago(e.mod):""}</td></tr>`
+   :`<tr><td><a class="fname" href="/api/phonefs?dev=${encodeURIComponent(dev)}&op=read&path=${encodeURIComponent(p)}" download="${esc(e.name)}" title="Download from the phone">${ficon(e,18)}<span>${esc(e.name)}</span></a></td><td class="r small">${bytes(e.size)}</td><td class="r small muted">${e.mod?ago(e.mod):""}</td></tr>`});
+ const crumb=path?`<div class="row small" style="gap:4px;margin:4px 0"><button class="btn sm ghost" data-act="phoneGo" data-arg="${esc(up)}" data-pane="${i}" title="Up">${svg("up",14)}</button><span class="muted ell">${esc(ph.name.split(" (")[0])} › ${parts.map((x,k)=>k===0?esc(((r.roots||[]).find(o=>o.key===x)||{}).name||x):esc(x)).join(" › ")}</span></div>`:"";
+ el.querySelector(".filelist").outerHTML=crumb+`<div class="filelist"><table><thead><tr><th>Name</th><th class="r">Size</th><th class="r">Changed</th></tr></thead><tbody>${rows.length?rows.join(""):`<tr><td colspan="3" class="empty">${path?"Empty folder":"Nothing shared on the phone yet. On the phone, pick folders in Files › This phone, or turn on all-files access."}</td></tr>`}</tbody></table></div><p class="xs muted">Read only. Click a file to download it from the phone.</p>`}
 async function phonePane(i){const P=F.panes[i],el=$("#pane"+i),dev=P.loc.split("/")[1],ph=(F.roots.phones||[]).find(x=>x.id===dev)||{name:"Phone"};
+ if(P.ptab==="files")return phoneFiles(i,dev,ph);
  el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;P.ents=[];
  let r;try{r=await api("/api/inbox?device="+encodeURIComponent(dev))}catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  const items=(r.items||[]).flatMap(x=>x.items.map(it=>({it,by:x.by,at:x.created,id:x.id})));
- el.querySelector(".filelist").outerHTML=`<div class="banner small"><span class="grow">Copy files here and <b>${esc(ph.name)}</b> downloads them into Downloads/Action Tunnel the next time its app is open. To send files from the phone, use Files › This phone in the app.</span></div>
+ el.querySelector(".filelist").outerHTML=phoneTabs(i,"inbox")+`<div class="banner small"><span class="grow">Copy files here and <b>${esc(ph.name)}</b> downloads them into Downloads/Action Tunnel the next time its app is open. To send files from the phone, use Files › This phone in the app.</span></div>
   <div class="filelist fdrop" data-pane="${i}"><table><thead><tr><th>Waiting for the phone</th><th class="r">Sent</th></tr></thead><tbody>${items.length?items.map(x=>`<tr><td><div class="fname">${ficon({name:x.it},18)}<span title="${esc(locLabel(x.it))}">${esc(x.it.split("/").pop())}</span></div></td><td class="r small muted">${ago(x.at)}</td></tr>`).join(""):'<tr><td colspan="2" class="empty">Nothing waiting. Copy or drag files here.</td></tr>'}</tbody></table></div><div class="row small" id="pact${i}"></div><div id="pinfo${i}"></div>`;
  paneActions(i)}
 async function sendToPhone(sp){const dev=sp.dst.split("/")[1];if(!await confirmDo(`Send ${sp.src.length} item(s) from <b>${esc(sp.srcLabel)}</b> to <b>${esc(sp.dstLabel)}</b>? The phone downloads them the next time its app is open.`,"Send"))return;

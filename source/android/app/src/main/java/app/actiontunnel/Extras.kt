@@ -230,8 +230,10 @@ object AppUpdate {
     fun install(ctx: Context, f: File) {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             pending = f
-            AppState.toast("Allow Action Tunnel to install apps, then come back: the update continues by itself.")
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            AppState.scope.launchSafe {
+                if (Explain.ask("Installing updates", Explain.INSTALL, "Open the setting"))
+                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             return
         }
         pending = null

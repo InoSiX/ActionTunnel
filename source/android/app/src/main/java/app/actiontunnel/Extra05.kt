@@ -144,8 +144,12 @@ object PhoneFolders {
     fun allAccess(ctx: Context): Boolean = if (android.os.Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
         else androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    /** Opens Android's page where the user allows it (the app cannot switch it on by itself). */
-    fun askAllAccess(ctx: Context) {
+    /** Explains, then opens Android's page where the user allows it (the app cannot switch it on by itself). */
+    fun askAllAccess(ctx: Context) = AppState.scope.launchSafe {
+        if (android.os.Build.VERSION.SDK_INT >= 30) { if (Explain.ask("Access to this phone's files", Explain.ALL_FILES, "Open the setting")) askAllAccessNow(ctx) }
+        else askAllAccessNow(ctx)
+    }
+    fun askAllAccessNow(ctx: Context) {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val i = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))
             try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {

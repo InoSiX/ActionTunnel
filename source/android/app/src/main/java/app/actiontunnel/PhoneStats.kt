@@ -103,6 +103,7 @@ object PhoneStats {
     suspend fun maybeReport() {
         val want = try { AppState.api("GET", "/api/phone/want") } catch (_: Exception) { return }
         ScreenShare.onWant(AppState.ctx, want)
+        PhoneFs.onWant(AppState.ctx, want, AppState.conn)
         if (want.optBoolean("send")) report()
     }
 
@@ -117,6 +118,7 @@ object PhoneStats {
             val t0 = System.currentTimeMillis()
             val want = try { AppState.api("GET", "/api/phone/want?wait=1") } catch (_: Exception) { kotlinx.coroutines.delay(10_000); continue }
             ScreenShare.onWant(AppState.ctx, want)
+            PhoneFs.onWant(AppState.ctx, want, AppState.conn)
             if (want.optBoolean("send")) try { report() } catch (_: Exception) {}
             // a device older than 0.7.0 answers at once: do not ask in a tight loop
             val took = System.currentTimeMillis() - t0
@@ -129,6 +131,7 @@ object PhoneStats {
         try {
             val want = conn.call("GET", "/api/phone/want")
             ScreenShare.onWant(c, want)
+            PhoneFs.onWant(c, want, conn)
             if (!want.optBoolean("send")) return
             val s = sample(c); last = s
             conn.call("POST", "/api/phone/metrics", s)

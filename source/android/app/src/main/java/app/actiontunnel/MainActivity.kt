@@ -120,7 +120,9 @@ class BootReceiver : BroadcastReceiver() {
 class MainActivity : FragmentActivity() {
     private var scanResult: CompletableDeferred<String?>? = null
     private val scanner = registerForActivityResult(ScanContract()) { r -> scanResult?.complete(r.contents) }
-    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var notifDone: CompletableDeferred<Boolean>? = null
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { notifDone?.complete(it) }
+    suspend fun notifyPermission(): Boolean { val d = CompletableDeferred<Boolean>(); notifDone = d; notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS); return d.await() }
     private var photoResult: CompletableDeferred<String?>? = null
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val d = photoResult ?: return@registerForActivityResult
@@ -190,7 +192,18 @@ class MainActivity : FragmentActivity() {
     suspend fun storagePermission(): Boolean {
         val d = CompletableDeferred<Boolean>()
         storagePerm = d
+        if (!Explain.ask("Access to this phone's files", Explain.ALL_FILES_10)) return false
         storageLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        return d.await()
+    }
+
+    private var mediaPerm: CompletableDeferred<Boolean>? = null
+    private val mediaLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> mediaPerm?.complete(r.values.all { it }) }
+    /** Photos and videos, for phone backup (0.7.4). */
+    suspend fun mediaPermission(): Boolean {
+        if (!Explain.ask("Photos and videos", Explain.MEDIA)) return false
+        val d = CompletableDeferred<Boolean>(); mediaPerm = d
+        mediaLauncher.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
         return d.await()
     }
 
@@ -199,6 +212,7 @@ class MainActivity : FragmentActivity() {
     /** The microphone, for voice chat in the full interface (0.7.2). */
     suspend fun micPermission(): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+        if (!Explain.ask("Microphone", Explain.MIC)) return false
         val d = CompletableDeferred<Boolean>(); micPerm = d; micLauncher.launch(Manifest.permission.RECORD_AUDIO); return d.await()
     }
 
@@ -208,6 +222,7 @@ class MainActivity : FragmentActivity() {
     /** Asks Android once for permission to set up a VPN (the system shows its own dialog). */
     suspend fun vpnPermission(): Boolean {
         val i = android.net.VpnService.prepare(this) ?: return true
+        if (!Explain.ask("VPN connection", Explain.VPN)) return false
         val d = CompletableDeferred<Boolean>()
         vpnPerm = d
         vpnLauncher.launch(i)
@@ -223,8 +238,8 @@ class MainActivity : FragmentActivity() {
         Act.mic = { micPermission() }
         Act.storage = { storagePermission() }
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        Act.media = { mediaPermission() }
+        Act.notify = { notifyPermission() } // asked after sign-in, explained first (0.7.4)
         AppState.biometric = { what -> biometric(what) }
         Act.scan = { scanQr() }
         Act.photo = { qrFromPhoto() }
@@ -249,6 +264,8 @@ object Act {
     var vpn: (suspend () -> Boolean)? = null
     var mic: (suspend () -> Boolean)? = null
     var storage: (suspend () -> Boolean)? = null
+    var notify: (suspend () -> Boolean)? = null
+    var media: (suspend () -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
 }
@@ -264,6 +281,7 @@ fun Root() {
             Screen.Main -> MainScaffold()
         }
         CrashLog.pending?.let { f -> CrashDialog(f) { CrashLog.seen(f) } }
+        ExplainDialog()
     }
 }
 
@@ -398,6 +416,7 @@ fun MainScaffold() {
     Every(30_000) { if (AppState.foreground) Inbox.poll(AppState.ctx) }
     // this phone's own numbers for Monitor on other devices: only while someone looks (0.6.9)
     LaunchedEffect(Unit) { PhoneStats.watchLoop() }
+    LaunchedEffect(Unit) { firstRunPermissions(AppState.ctx) }
     UpdateOffer()
     Notes.popup?.let { n ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { Notes.popup = null }, title = { Text(n.s("title")) },

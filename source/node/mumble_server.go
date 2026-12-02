@@ -145,9 +145,43 @@ func mumbleTicket(key []byte, user, dev string) string {
 	return "at1:" + user + ":" + dev + ":" + ts + ":" + hex.EncodeToString(m.Sum(nil))
 }
 
+// mumlaTicket (0.7.4): a ticket for the Mumla app on a phone. It lasts 12 hours, so Mumla can
+// reconnect after a drop, and is bound to the phone's device record: revoking the phone ends it.
+func mumlaTicket(key []byte, user, dev string, exp int64) string {
+	es := strconv.FormatInt(exp, 10)
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "mumla|%s|%s|%s", user, dev, es)
+	return "at2:" + user + ":" + dev + ":" + es + ":" + hex.EncodeToString(m.Sum(nil))
+}
+
 // authenticate checks a ticket from a cluster device, or an account password.
 func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display string, err error) {
 	a := ms.a
+	if strings.HasPrefix(pass, "at2:") {
+		p := strings.Split(pass, ":")
+		if len(p) != 5 {
+			return "", "", errors.New("bad ticket")
+		}
+		exp, _ := strconv.ParseInt(p[3], 10, 64)
+		if time.Now().Unix() > exp || exp-time.Now().Unix() > 13*3600 {
+			return "", "", errors.New("the link expired: open voice from the Action Tunnel app again")
+		}
+		a.mu.Lock()
+		key := a.node.SiteKey
+		u := a.userRec(strings.ToLower(p[1]))
+		d := decode[DeviceRec](a.recGet("device", p[2]))
+		a.mu.Unlock()
+		m := hmac.New(sha256.New, key)
+		fmt.Fprintf(m, "mumla|%s|%s|%s", p[1], p[2], p[3])
+		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || u.Status != "active" || d == nil || d.Revoked || !strings.EqualFold(d.Owner, u.Name) {
+			return "", "", errors.New("not signed in")
+		}
+		disp := strings.TrimSpace(name)
+		if disp == "" {
+			disp = u.Name
+		}
+		return u.Name, disp, nil
+	}
 	if strings.HasPrefix(pass, "at1:") {
 		p := strings.Split(pass, ":")
 		if len(p) != 5 {
@@ -585,6 +619,36 @@ func (a *App) mumblePins(name string) string {
 		return n.CertFP
 	}
 	return ""
+}
+
+// GET /api/mumble/mumla (0.7.4): what the Android app hands to Mumla: the voice server's
+// addresses to try (home network first, then the VPN) and a 12-hour ticket for this phone.
+func (a *App) hMumla(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if c.Dev == "" {
+		fail(w, 400, "only the Action Tunnel app on a phone can open Mumla")
+		return
+	}
+	a.mu.Lock()
+	master := a.roleHolder("voice")
+	off := a.settings().MumbleOff
+	key := a.node.SiteKey
+	n := decode[NodeRec](a.recGet("node", master))
+	vpnHere := a.roleHolder("vpn") == master && !a.vpnOff()
+	a.mu.Unlock()
+	if off || n == nil {
+		fail(w, 409, "the cluster's voice server is switched off (Settings › Connection on the Cluster Master)")
+		return
+	}
+	hosts := []string{}
+	for _, x := range n.Nets {
+		hosts = append(hosts, x.IP)
+	}
+	if vpnHere {
+		hosts = append(hosts, vpnServer)
+	}
+	exp := time.Now().Add(12 * time.Hour).Unix()
+	writeJSON(w, 200, map[string]any{"hosts": hosts, "port": mumblePort, "user": c.Name, "ticket": mumlaTicket(key, c.Name, c.Dev, exp),
+		"exp": exp, "server": n.Name, "vpn": vpnHere})
 }
 
 // GET /api/mumble/info: the cluster's voice server, for the apps and for Mumble programs.

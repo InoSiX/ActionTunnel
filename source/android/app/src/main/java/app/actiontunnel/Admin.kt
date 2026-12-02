@@ -234,7 +234,17 @@ fun SettingsScreen() {
     // collapsed each time Settings opens: only the chosen theme and an arrow
     var themeOpen by remember { mutableStateOf(false) }
     var tileNode by remember { mutableStateOf(Store.str("tile.node")) }
+    var browse by remember { mutableStateOf(PhoneFs.allowed) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 0.7.4: the account's other devices may browse and download this phone's files (read only)
+        item {
+            Card(padding = 12) {
+                Text("This phone", fontWeight = FontWeight.SemiBold)
+                Toggle("Let my devices browse this phone's files", browse) { browse = it; PhoneFs.allowed = it }
+                Text("Read only, and only while the app is open or listening for alerts. They see the folders picked in Files › This phone" +
+                    (if (PhoneFolders.allAccess(ctx)) ", and the whole phone storage (all-files access is on)." else "."), color = muted(), fontSize = 12.sp)
+            }
+        }
         item {
             Card(padding = 12) {
                 val cur = palette(Theme.pal, Theme.dark)

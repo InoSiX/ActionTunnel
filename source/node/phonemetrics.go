@@ -204,7 +204,7 @@ func (a *App) hPhoneWant(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// question shows on the phone at once instead of up to a minute later
 	if r.URL.Query().Get("wait") == "1" {
 		end := time.Now().Add(15 * time.Second)
-		for time.Now().Before(end) && pendingScreen(c.Dev) == nil {
+		for time.Now().Before(end) && pendingScreen(c.Dev) == nil && !phoneFsPending(c.Dev) {
 			select {
 			case <-r.Context().Done():
 				return
@@ -221,6 +221,9 @@ func (a *App) hPhoneWant(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := map[string]any{"send": send, "every": phoneEvery}
 	if q := pendingScreen(c.Dev); q != nil { // someone asks for the screen (0.6.9)
 		out["screen"] = q
+	}
+	if fs := phoneFsTake(c.Dev); len(fs) > 0 { // someone browses the phone's files (0.7.4)
+		out["fs"] = fs
 	}
 	writeJSON(w, 200, out)
 }
