@@ -734,6 +734,10 @@ func (a *App) hDeployLink(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		iv := &invite{User: u.Name, Exp: time.Unix(exp, 0), By: c.Name}
 		if strings.EqualFold(u.Name, c.Name) && c.Sess != nil {
 			iv.Priv = c.Sess.Priv // your own account: the new session can act on every device
+		} else if c.Sess != nil && c.Sess.Priv != nil {
+			// 0.7.4: another account: a key of its own, vouched for by you, so the session
+			// works on every device too (open question 34)
+			iv.DPriv, iv.DCert = newDelegation(u.Name, c.Name, c.Sess.Priv, time.Now().AddDate(0, 0, 30), "")
 		}
 		inv = randHex(24)
 		invites.Lock()
@@ -917,6 +921,9 @@ type invite struct {
 	By   string
 	Exp  time.Time
 	Priv ed25519.PrivateKey
+	// 0.7.4: for another account, a delegated key and its certificate
+	DPriv ed25519.PrivateKey
+	DCert string
 }
 
 var invites = struct {
@@ -956,8 +963,11 @@ func (a *App) hLoginInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := a.newSession(u, "web", "", iv.Priv, r)
+	if iv.Priv == nil && iv.DPriv != nil {
+		s.DPriv, s.DCert = iv.DPriv, iv.DCert
+	}
 	a.mu.Unlock()
 	setCookie(w, s)
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip}, "login", "sign-in link from "+iv.By, true)
-	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "full": iv.Priv != nil})
+	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "full": iv.Priv != nil || iv.DPriv != nil})
 }

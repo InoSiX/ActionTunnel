@@ -207,6 +207,11 @@ type Session struct {
 	IP      string
 	Created time.Time
 	Agent   string
+	// 0.7.4: a session made from a sign-in link or QR code for another account has no
+	// account key. It gets a key of its own, vouched for by the person who made the
+	// link (DCert), so every device of the cluster accepts its requests.
+	DPriv ed25519.PrivateKey `json:",omitempty"`
+	DCert string             `json:",omitempty"`
 }
 
 type Ctx struct {
@@ -235,6 +240,7 @@ type assertion struct {
 	D  string   `json:"d,omitempty"`
 	J  string   `json:"j,omitempty"`
 	Sc []string `json:"sc,omitempty"`
+	Dl string   `json:"dl,omitempty"` // 0.7.4: a delegation: signed by its key, not the account's
 }
 
 func signAssertion(key ed25519.PrivateKey, as assertion) string {
@@ -260,6 +266,16 @@ func (a *App) verifyAssertion(tok, method, path string) (*assertion, *UserRec, e
 		return nil, nil, errors.New("unknown or disabled user")
 	}
 	pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
+	if as.Dl != "" {
+		if as.M == "*" {
+			return nil, nil, errors.New("a delegated key cannot make long-lived grants")
+		}
+		dk, err := a.verifyDelegation(as.Dl, u.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		pk = dk
+	}
 	if len(pk) != ed25519.PublicKeySize || !ed25519.Verify(pk, []byte(tok[:i]), sig) {
 		return nil, nil, errors.New("assertion signature does not match the user")
 	}
@@ -374,6 +390,13 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		}
 	} else if ck, err := r.Cookie("at_session"); err == nil {
 		s = a.sessions[ck.Value]
+		// 0.7.4: a session from a sign-in code ends when the code is revoked or expires
+		if s != nil && s.DCert != "" && s.Priv == nil {
+			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
+				delete(a.sessions, s.Token)
+				return nil, 401, err.Error()
+			}
+		}
 		if s != nil && r.Method != http.MethodGet && r.Header.Get("X-AT") != "1" {
 			return nil, 403, "missing request header"
 		}
@@ -1526,6 +1549,9 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 }
 
 func (a *App) userAssert(c *Ctx, target, method, path string) (string, error) {
+	if c.Sess != nil && c.Sess.Priv == nil && c.Sess.DPriv != nil && c.Sess.DCert != "" {
+		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Dl: c.Sess.DCert}), nil
+	}
 	if c.Sess == nil || c.Sess.Priv == nil {
 		return "", errors.New("this session cannot act on other Cluster Nodes; sign in again")
 	}

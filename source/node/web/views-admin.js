@@ -1,20 +1,44 @@
 "use strict";
 // Admin: users, devices, storage, schedules, alerts, audit
 
-VIEWS.admin=V=>{const all=[["users","Users",null,canAny("users.manage")||canAny("users.approve")],["devices","Devices",null,canAny("devices.pair")||canAny("devices.config")],["storage","Storage",null,canAny("nas.edit")],
+const canVouch=()=>S.me.master||canAny("users.manage")||canAny("devices.pair");
+VIEWS.admin=V=>{const all=[["users","Users",null,canAny("users.manage")||canAny("users.approve")||canVouch()],["devices","Devices",null,canAny("devices.pair")||canAny("devices.config")],["storage","Storage",null,canAny("nas.edit")],
  ["schedules","Schedules",null,canAny("sched.view")],["alerts","Alert rules",null,canAny("sched.view")],["audit","Audit log",null,canAny("logs.audit")]].filter(t=>t[3]);
  const t=S.sub&&all.some(x=>x[0]===S.sub)?S.sub:(all[0]||[""])[0];
  V.innerHTML=head("Admin","Users, devices, storage, schedules, alerts and the audit log")+tabs(all,t)+`<div id="av" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
  const f={users:adminUsers,devices:adminDevices,storage:adminStorage,schedules:adminSchedules,alerts:adminAlerts,audit:adminAudit}[t];if(f)f($("#av"))};
 
 // ---------- users ----------
-async function adminUsers(el){const r=await api("/api/users");S.users=r;const pend=r.users.filter(u=>u.status==="pending");
+async function adminUsers(el){let r;try{r=await api("/api/users")}catch(e){if(!canVouch())throw e;r={users:[]}}S.users=r;const pend=r.users.filter(u=>u.status==="pending");
  const scope=u=>{if(u.master)return"All devices";const ns=new Set();Object.values(u.perms||{}).forEach(l=>l.forEach(x=>ns.add(x)));return ns.has("*")?"All devices":[...ns].map(nodeName).join(", ")||"Nothing"};
  el.innerHTML=pend.map(u=>`<div class="banner"><div class="grow"><b>Account request.</b> ${esc(u.name)} asked for an account ${u.requested?"from "+esc(u.requested):""} ${ago(u.created)}.${u.note?` “${esc(u.note)}”`:""}</div>${can("users.approve")?`<button class="btn pri sm" data-act="userApprove" data-arg="${esc(u.name)}">Review and approve</button><button class="btn sm" data-act="userDecline" data-arg="${esc(u.name)}">Decline</button>`:""}</div>`).join("")+
  `<section class="card"><div class="row between"><h3>Users</h3>${can("users.manage")?`<button class="btn" data-act="userEdit">${svg("plus",16)}Add user</button>`:""}</div><div class="scroll"><table><thead><tr><th>User</th><th>Role</th><th>Scope</th><th>Two-factor</th><th>Status</th><th></th></tr></thead><tbody>
  ${r.users.filter(u=>u.status!=="pending").map(u=>`<tr><td><div class="row nowrap" style="gap:8px">${avatarHTML(u.name,u.avatar,28)}<b>${esc(u.name)}</b></div></td><td>${u.master?"Master":esc(cap(u.role||"custom"))}</td><td class="small">${esc(scope(u))}</td><td>${u.totp?'<span class="good">On</span>':"Off"}</td><td>${u.status==="active"?"Active":'<span class="warn">Disabled</span>'}</td>
- <td class="r">${u.master?'<span class="muted small">Owner</span>':can("users.manage")?`<button class="btn sm" data-act="userEdit" data-arg="${esc(u.name)}">Edit</button>`:""}</td></tr>`).join("")}</tbody></table></div>
- <p class="small muted">Roles: Viewer (metrics and file browsing), Operator (adds power, transfers and process control), Admin (everything except changing the master). Permissions can also be set one by one, for all devices or one device.</p></section>`}
+ <td class="r nowrap">${canVouch()&&u.status==="active"&&(!u.master||S.me.master)?`<button class="btn sm ghost icon" data-act="sqMake" data-arg="${esc(u.name)}" title="Make a sign-in QR code for ${esc(u.name)}" aria-label="Sign-in QR code for ${esc(u.name)}">${svg("qr",16)}</button>`:""}${u.master?'<span class="muted small">Owner</span>':can("users.manage")?`<button class="btn sm" data-act="userEdit" data-arg="${esc(u.name)}">Edit</button>`:""}</td></tr>`).join("")}</tbody></table></div>
+ <p class="small muted">Roles: Viewer (metrics and file browsing), Operator (adds power, transfers and process control), Admin (everything except changing the master). Permissions can also be set one by one, for all devices or one device.</p></section>`;
+ if(canVouch())sqCard(el)}
+
+// ---------- sign-in QR codes (0.7.4) ----------
+// A code for one account that signs in on any device's sign-in screen (camera, picture or
+// link), until it expires or is revoked here. Made by the master, user managers and anyone
+// allowed to pair devices.
+async function sqCard(el){const box=document.createElement("section");box.className="card";box.id="sqcard";el.appendChild(box);
+ let l=[];try{l=(await api("/api/signinqr")).codes}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ l.sort((a,b)=>b.created-a.created);
+ box.innerHTML=`<div class="row between"><div><h3>Sign-in QR codes</h3><p class="small muted">Shown to the camera on any device's sign-in screen, a code signs in as its account. It works on every device until it expires or is revoked. Treat it like a password.</p></div><button class="btn" data-act="sqMake">${svg("qr",16)}New code</button></div>
+  ${l.length?`<div class="scroll"><table><thead><tr><th>Account</th><th>Label</th><th>Made by</th><th>Expires</th><th></th></tr></thead><tbody>${l.map(c=>`<tr><td><b>${esc(c.user)}</b></td><td class="small">${esc(c.label||"–")}</td><td class="small">${esc(c.by)} · ${ago(c.created)}</td><td class="small ${c.expired?"crit":""}">${c.expired?"Expired":day(c.exp)}</td><td class="r"><button class="btn sm ghost danger" data-act="sqDel" data-arg="${esc(c.id)}">${c.expired?"Remove":"Revoke"}</button></td></tr>`).join("")}</tbody></table></div>`:'<p class="small muted">No codes yet.</p>'}`}
+ACT.sqMake=async a=>{const users=((S.users||{}).users||[]).filter(u=>u.status==="active"&&(!u.master||S.me.master)).map(u=>u.name);
+ const r=await dialog({title:"New sign-in QR code",ok:"Make the code",body:'<p class="small">The code signs in as the account below on any device of the cluster. Changing settings or saving schedules still asks for that account\'s password once.</p>',
+  fields:[users.length?{key:"user",label:"Account",type:"select",value:a||users[0],options:users.map(u=>[u,u])}:{key:"user",label:"Account",value:a||"",required:true},
+   {key:"label",label:"Label (optional, e.g. kitchen tablet)",value:""},{key:"days",label:"Valid for",type:"select",value:"30",options:[["1","1 day"],["7","1 week"],["30","30 days"],["90","90 days"],["365","1 year"]]}],
+  onOk:async v=>await api("/api/signinqr","POST",{user:v.user,label:v.label,days:+v.days})});
+ if(!r)return;
+ await dialog({title:"Sign-in code for "+(r.user||""),cancel:"Done",wide:true,body:`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap"><button class="qrbtn" type="button" data-act="qrZoom" data-arg="${r.qr}" title="Enlarge"><img src="${r.qr}" width="220" height="220" alt="Sign-in QR code"></button>
+  <div class="col grow" style="gap:8px;min-width:220px"><p class="small">On the sign-in screen of any Action Tunnel device, press <b>Sign in with a QR code</b> and show this code to the camera, or open a picture of it. It works until <b>${day(r.exp)}</b> or until it is revoked under Admin › Users.</p>
+  ${(r.links||[]).slice(0,2).map((x,i)=>copyField(i?"Or":"Link",x,x)).join("")}<div class="row"><button class="btn sm pri" type="button" data-act="qrZoom" data-arg="${r.qr}">Enlarge</button><button class="btn sm" type="button" id="sqprint">${svg("download",14)}Print</button></div></div></div>`,
+  init:d=>{d.querySelector("#sqprint").onclick=()=>{const w=window.open("","_blank","width=480,height=640");if(!w)return;w.document.write(`<title>Sign-in code</title><body style="font-family:sans-serif;text-align:center;padding:24px"><h2>Action Tunnel sign-in</h2><img src="${r.qr}" style="width:320px;height:320px;image-rendering:pixelated"><p>Valid until ${esc(day(r.exp))}</p></body>`);w.document.close();w.focus();w.print()}}});
+ if(S.view==="admin")route()};
+ACT.sqDel=async a=>{if(!await confirmDo("Revoke this sign-in code? Browsers already signed in with it stop working on other devices at once.","Revoke",true))return;await api("/api/signinqr?id="+encodeURIComponent(a),"DELETE");route()};
 function permEditor(u,roles){const groups={};permDefs().forEach(p=>(groups[p.Group]=groups[p.Group]||[]).push(p));const nodes=S.site.nodes;
  const val=k=>{const l=(u.perms||{})[k];if(!l||!l.length)return"";if(l.includes("*"))return"*";return l.length===1?l[0]:"custom:"+l.join(",")};
  return `<div class="row end">${fieldHTML({key:"role",label:"Start from a role",type:"select",value:u.role||"viewer",options:[["viewer","Viewer"],["operator","Operator"]].concat(S.me.master?[["admin","Admin"]]:[]).concat([["custom","Custom"]])})}<button class="btn sm" type="button" id="applyRole">Apply role</button></div>

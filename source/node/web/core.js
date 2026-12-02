@@ -124,7 +124,10 @@ ACT.toolInfo=(a,b)=>dialog({title:TOOLS[a].name,cancel:"Close",body:missingTool(
 function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
 async function copyText(t){try{await navigator.clipboard.writeText(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
 ACT.copy=a=>copyText(a);
-ACT.qrZoom=a=>{const o=document.createElement("div");o.className="qrzoom";o.innerHTML=`<img src="${a}" alt="Pairing QR code, enlarged"><p>Tap anywhere to close</p>`;o.onclick=()=>o.remove();document.body.appendChild(o)};
+// 0.7.4: the enlarged code is a modal <dialog> of its own, so it sits on the browser's top
+// layer, above any open dialog, window or bar, and nothing can cover it
+ACT.qrZoom=a=>{const o=document.createElement("dialog");o.className="qrzoom";o.innerHTML=`<img src="${a}" alt="QR code, enlarged"><p>Tap anywhere or press Esc to close</p>`;
+ o.onclick=()=>o.close();o.onclose=()=>o.remove();document.body.appendChild(o);o.showModal()};
 document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){const r=document.createRange();r.selectNodeContents(s);const g=getSelection();g.removeAllRanges();g.addRange(r)}});
 async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
 
@@ -165,6 +168,9 @@ async function boot1(){
   try{const r=await api("/api/login/invite","POST",{token:inv[1]});msg=`Signed in as ${r.user}.`}catch(e){msg=e.message}
   if(inv[2]){const dl=decodeURIComponent(inv[2]);if(dl.startsWith("/api/deploy/dl?")){const l=document.createElement("a");l.href=dl;l.download="";document.body.appendChild(l);l.click();l.remove();msg+=" The download has started."}}
   setTimeout(()=>toast(msg,9000),1500)}
+ // 0.7.4: a sign-in QR code opened as a link
+ const sq=/^#\/qrlogin\/(sq-[0-9a-f]+\.[0-9a-f]+)$/.exec(location.hash);
+ if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
  if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
@@ -185,11 +191,14 @@ function loginScreen(a,st,msg){
  <label class="f">User name<input type="text" name="user" autocomplete="username" required></label>
  <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
- <button class="btn pri">Sign in</button><p class="crit small" id="aerr"></p>
+ <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in with a QR code</button><p class="crit small" id="aerr"></p>
  <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.</p></form><div id="pubpk"></div>`;
  pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
+// 0.7.4: a sign-in QR code made by an administrator: camera, picture or pasted screenshot
+ACT.qrLogin=async()=>{const t=await scanQR("Sign in with a QR code","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
+ try{const r=await api("/api/login/qr","POST",{code:t});toast("Signed in as "+r.user);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
 // 0.7.1: Action Tunnel for this device, without signing in (home network only)
 async function pubPackages(){const el=document.getElementById("pubpk");if(!el)return;let r;try{r=await fetch("/api/public/packages").then(x=>x.ok?x.json():null)}catch(e){return}
  if(!r||!r.packages||!r.packages.length||!el.isConnected)return;const ua=navigator.userAgent,mine=/Android/i.test(ua)?"android":/Windows/i.test(ua)?"windows":/aarch64|arm64/i.test(ua)&&/Linux/i.test(ua)?"raspberry-pi-arm64":/Linux/i.test(ua)?"linux-x64":"";

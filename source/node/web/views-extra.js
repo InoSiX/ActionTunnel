@@ -92,7 +92,7 @@ ACT.deployShare=async(a,b)=>{const name=b&&b.dataset.name||a,admin=S.me.master||
   ${navigator.share?`<button class="btn sm" type="button" data-act="deployNative" data-arg="${esc(r.links[0])}">${svg("share",14)}Share…</button>`:""}</div></div>`;
  const opts=admin?`<div class="row" style="gap:10px;margin-bottom:10px;flex-wrap:wrap"><label class="f">The link<select id="dmode"><option value="">Downloads only</option><option value="as">Downloads and signs in</option></select></label>
   <label class="f hide" id="duserl">As the account<select id="duser">${users.filter(u=>u.status==="active"||!u.status).map(u=>`<option value="${esc(u.name)}"${u.name===S.me.user?" selected":""}>${esc(u.name)}${u.name===S.me.user?" (you)":""}</option>`).join("")}</select></label></div>
-  <p class="xs muted hide" id="dnote">A sign-in link signs in once. Made for your own account, it can use every device; for another account it works on the device that made it until that person signs in with their password.</p>`:"";
+  <p class="xs muted hide" id="dnote">A sign-in link signs in once and works on every device of the cluster. For another account, changing settings or saving schedules still asks for that account\'s password once.</p>`:"";
  const get=as=>api("/api/deploy/link?path="+encodeURIComponent(a)+(as?"&as="+encodeURIComponent(as):""));
  let r=await get("");
  await dialog({title:"Share "+name,cancel:"Done",wide:true,body:opts+`<div id="dshare">${body(r)}</div>`,init:d=>{const m=d.querySelector("#dmode");if(!m)return;

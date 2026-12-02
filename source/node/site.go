@@ -432,7 +432,7 @@ func (a *App) settings() *SiteSettings {
 // so a node holding the site key cannot inject scripts, storage, connectors or settings.
 var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
 	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
-	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer"}
+	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer", "signinqr": "devices.pair"}
 
 func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
 
@@ -523,6 +523,11 @@ func (a *App) validKind(r, prev *Record) error {
 		return err
 	}
 	switch r.Kind {
+	case "signinqr": // 0.7.4: sign-in QR codes, made by the master, user managers or device pairers
+		if su.Master || canSome(su, "users.manage") || canSome(su, "devices.pair") {
+			return nil
+		}
+		return errors.New("signer may not make sign-in codes")
 	case "vpnpeer":
 		return a.vpnPeerRule(r, prev, su)
 	case "inbox":
