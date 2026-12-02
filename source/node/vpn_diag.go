@@ -276,7 +276,7 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		out["holderAddrs"] = nets
 	}
 	if h != me {
-		out["note"] = "This device does not hold the relay; ask " + out["holderName"].(string) + " for its view."
+		out["note"] = "This device is not the Cluster Master; ask " + out["holderName"].(string) + " for its view."
 		writeJSON(w, 200, out)
 		return
 	}

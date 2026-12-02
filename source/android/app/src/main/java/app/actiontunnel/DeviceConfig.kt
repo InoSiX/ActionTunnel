@@ -536,7 +536,7 @@ private fun SiteCard() {
     val opts = nodes.map { it.s("id") to it.s("name") }
     Card(padding = 12) {
         Text("Cluster", fontWeight = FontWeight.SemiBold)
-        Text("One internet name for the home, used by every device and phone away from home. Whichever device holds the relay keeps it up to date.", color = muted(), fontSize = 12.sp)
+        Text("One internet name for the home, used by every device and phone away from home. Whichever device is the Cluster Master keeps it up to date.", color = muted(), fontSize = 12.sp)
         OutlinedTextField(ddns, { ddns = it.trim() }, label = { Text("Cluster's internet name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service", "duckdns" to "Action Tunnel, Duck DNS", "url" to "Action Tunnel, update address")) { prov = it }
         if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (st.s("ddnsToken") == "set") "Duck DNS token (saved; type to replace)" else "Duck DNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())

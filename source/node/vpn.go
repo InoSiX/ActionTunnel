@@ -222,7 +222,7 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 			return
 		}
 		s.dev, s.tun, s.peers, s.err, s.since = d, t, "", "", time.Now()
-		logf("VPN: listening on UDP %d (this device holds the relay)", vpnPort)
+		logf("VPN: listening on UDP %d (this device is the Cluster Master)", vpnPort)
 	}
 	if pc != s.peers {
 		if err := s.dev.IpcSet(pc); err != nil {
@@ -251,7 +251,7 @@ func vpnDown() {
 	}
 	s.dev.Close()
 	s.dev, s.tun, s.peers = nil, nil, ""
-	logf("VPN: stopped (another device holds the relay)")
+	logf("VPN: stopped (another device is the Cluster Master)")
 }
 
 // vpnHandshakes returns the time of each peer's last handshake, by public key.

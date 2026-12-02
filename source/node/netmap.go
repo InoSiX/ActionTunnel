@@ -372,13 +372,35 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		nodes = append(nodes, m)
 		links = append(links, vpnLink(m.ID, holder, p, vv, vok, vpnOff))
 	}
+	// 0.7.3: the first two in the relay order, so the map can keep the primary beside the
+	// Cluster Master while it is offline and the secondary in its place while it waits
+	ranked := []string{}
+	seenRank := map[string]bool{}
+	for _, id := range a.relayOrderFull() {
+		if seenRank[id] || a.recGet("node", id) == nil {
+			continue
+		}
+		seenRank[id] = true
+		ranked = append(ranked, id)
+		if len(ranked) == 2 {
+			break
+		}
+	}
+	primary, secondary := "", ""
+	if len(ranked) > 0 {
+		primary = ranked[0]
+	}
+	if len(ranked) > 1 {
+		secondary = ranked[1]
+	}
 	writeJSON(w, 200, map[string]any{"nodes": nodes, "links": links, "holder": holder, "holderName": hname, "site": site, "entry": entryAddr,
+		"primary": primary, "secondary": secondary,
 		"conflicts": a.conflictsLocked(), "vpn": map[string]any{"off": vpnOff, "running": vv.Running, "known": vok, "err": vv.Err, "net": vpnNet, "server": vpnServer, "port": vpnPort, "clients": len(peers)}})
 }
 
 // vpnLink: a client's WireGuard tunnel to the relay holder.
 func vpnLink(from, holder string, p VPNPeerRec, vv vpnView, vok, off bool) mapLink {
-	l := mapLink{From: from, To: holder, Kind: "vpn", Label: p.IP, Tunnel: true, Text: "WireGuard tunnel to the Cluster Master. It gave this device the address " + p.IP + "; everything inside goes on from the holder."}
+	l := mapLink{From: from, To: holder, Kind: "vpn", Label: p.IP, Tunnel: true, Text: "WireGuard tunnel to the Cluster Master. It gave this device the address " + p.IP + "; everything inside goes on from the Cluster Master."}
 	hs := vv.Handshakes[p.Pub]
 	switch {
 	case off:

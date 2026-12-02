@@ -1,10 +1,10 @@
 "use strict";
 // Network map (0.6.5): the site's encrypted network. Apps away from home come in at the site
-// address; the router passes the ports to the relay holder, which passes commands on to the
-// devices at home, unless a device has its own open port (direct). The relay holder also serves
+// address; the router passes the ports to the Cluster Master, which passes commands on to the
+// devices at home, unless a device has its own open port (direct). The Cluster Master also serves
 // the VPN and hands out 100.88.x.x addresses. Pick a device to see the path a command takes to it,
 // from away and from home; every link with a problem says what is wrong and how to fix it.
-const MAP={data:null,sel:null,z:{k:1,x:0,y:0}};
+const MAP={data:null,sel:null,z:{k:1,x:0,y:0},role:{}};
 VIEWS.map=async V=>{
  V.innerHTML=head("Network map","How commands travel through your cluster's encrypted network")+`<section class="card"><div id="mapsvg" style="overflow-x:auto"><p class="empty">Loading…</p></div><div id="maplegend"></div></section><div id="mapinfo" class="col" style="gap:12px"></div>`;
  await mapLoad();every(15000,async()=>{if(S.view==="map")await mapLoad(true)})};
@@ -16,9 +16,16 @@ function mapSelPath(){const d=MAP.data,s=MAP.sel;if(!d||!s||!s.node)return null;
 function mapDraw(){const d=MAP.data,box=$("#mapsvg");if(!d||box===NOWHERE)return;
  const W=Math.max(680,Math.min(1160,box.clientWidth||900)),pos={};
  const row=(l,y,x0,x1)=>l.forEach((n,i)=>pos[n.id]={x:x0+(x1-x0)*(i+1)/(l.length+1),y});
- const away=d.nodes.filter(n=>n.group==="away"),homeDev=d.nodes.filter(n=>n.group==="home"&&n.id!==d.holder);
+ // 0.7.3: the Cluster Master is always in the middle. The primary keeps its place on its left
+ // while another device stands in for it (offline: a red "?"), and the secondary waits on its
+ // right until it is needed; then it moves to the middle and the primary shows on its left.
+ const M=d.holder,lId=d.primary&&d.primary!==M?d.primary:"",rId=d.secondary&&d.secondary!==M&&d.secondary!==lId?d.secondary:"";
+ MAP.role={};MAP.role[M]="master";if(lId)MAP.role[lId]="primary";if(rId)MAP.role[rId]="secondary";
+ const inRow=id=>id===M||id===lId||id===rId;
+ const away=d.nodes.filter(n=>n.group==="away"&&!inRow(n.id)),homeDev=d.nodes.filter(n=>n.group==="home"&&!inRow(n.id));
  row(away,70,0,W);pos.entry={x:W/2,y:200};
- pos[d.holder]={x:W/2,y:340};
+ const gap=Math.max(170,Math.min(300,W*0.26));
+ pos[M]={x:W/2,y:340};if(lId)pos[lId]={x:W/2-gap,y:340};if(rId)pos[rId]={x:W/2+gap,y:340};
  const per=Math.max(3,Math.floor(W/170));for(let r=0;r*per<homeDev.length;r++)row(homeDev.slice(r*per,r*per+per),490+r*130,0,W);
  const H=490+Math.max(1,Math.ceil(homeDev.length/per))*130-40;
  const paths=mapSelPath()||[],hot=new Set();paths.forEach(p=>{for(let i=0;i+1<p.hops.length;i++){hot.add(p.hops[i]+">"+p.hops[i+1]);hot.add(p.hops[i+1]+">"+p.hops[i])}});
@@ -39,14 +46,18 @@ function mapDraw(){const d=MAP.data,box=$("#mapsvg");if(!d||box===NOWHERE)return
   const dx=Q.x-P.x,dy=Q.y-P.y,len=Math.hypot(dx,dy)||1;extra+=`<path d="M ${P.x+dx/len*30} ${P.y+dy/len*30} L ${Q.x-dx/len*30} ${Q.y-dy/len*30}" stroke="var(--accent)" stroke-width="4" stroke-dasharray="8 4" fill="none" marker-end="url(#ar-acc)"/>`}});
  const reachTxt={holder:"Cluster Master",relay:"via Cluster Master",direct:"own open port",own:"own address",none:"not reachable from away"};
  const nodes=d.nodes.map(n=>{const p=pos[n.id];if(!p)return"";const iss=(n.issues||[]).length,isH=n.id===d.holder,sel=MAP.sel&&MAP.sel.node===n.id,onP=paths.some(x=>x.hops.includes(n.id)),R=isH?32:24;
-  const sub=n.kind==="entry"?(n.addr||"no address"):isH?"RELAY HOLDER":n.vpnIp&&n.kind!=="node"&&n.kind!=="agent"?"VPN "+n.vpnIp:reachTxt[n.reach]||(n.addr||"");
+  const role=MAP.role[n.id]||"",lost=role==="primary"&&!n.online,back=role==="primary"&&n.online;
+  const roleSub=isH?(d.primary&&d.primary!==n.id?"CLUSTER MASTER (STAND-IN)":"CLUSTER MASTER"):lost?"PRIMARY · OFFLINE":back?"PRIMARY · RETURNING":role==="secondary"?"SECONDARY · STANDBY":"";
+  const roleCol=isH?"var(--accent)":lost?"var(--crit)":back?"var(--warn)":"currentColor";
+  const sub=n.kind==="entry"?(n.addr||"no address"):roleSub?roleSub:n.vpnIp&&n.kind!=="node"&&n.kind!=="agent"?"VPN "+n.vpnIp:reachTxt[n.reach]||(n.addr||"");
   return `<g class="mnode" data-ni="${esc(n.id)}" style="cursor:pointer">${isH?`<circle cx="${p.x}" cy="${p.y}" r="${R+8}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 4" opacity=".7"/>`:""}
-  <circle cx="${p.x}" cy="${p.y}" r="${R}" fill="var(--surface)" stroke="${sel||onP?"var(--accent)":iss?"var(--warn)":n.online?"var(--good)":"var(--line)"}" stroke-width="${sel?4:onP?3:2}"/>
+  <circle cx="${p.x}" cy="${p.y}" r="${R}" fill="var(--surface)" stroke="${sel||onP?"var(--accent)":lost?"var(--crit)":iss?"var(--warn)":n.online?"var(--good)":"var(--line)"}" stroke-width="${sel?4:onP?3:2}" ${lost?'stroke-dasharray="5 4"':""}/>
   <svg x="${p.x-12}" y="${p.y-12}" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="${n.online||n.seen?1:.45}">${IC[isH?"hub":MICON[n.kind]||"pc"]||""}</svg>
   <text x="${p.x}" y="${p.y+R+16}" font-size="12" text-anchor="middle" fill="currentColor" font-weight="600">${esc(n.name.split(" (")[0].slice(0,24))}</text>
-  ${sub?`<text x="${p.x}" y="${p.y+R+30}" font-size="10" text-anchor="middle" fill="${isH?"var(--accent)":"currentColor"}" opacity="${isH?1:.65}" font-weight="${isH?700:400}" letter-spacing="${isH?1:0}">${esc(sub)}</text>`:""}
+  ${sub?`<text x="${p.x}" y="${p.y+R+30}" font-size="10" text-anchor="middle" fill="${roleSub?roleCol:"currentColor"}" opacity="${roleSub&&role!=="secondary"?1:.65}" font-weight="${roleSub?700:400}" letter-spacing="${roleSub?1:0}">${esc(sub)}</text>`:""}
   ${isH&&!(d.vpn||{}).off?`<text x="${p.x}" y="${p.y+R+44}" font-size="10" text-anchor="middle" fill="currentColor" opacity=".65">VPN ${esc(d.vpn.server)} · hands out 100.88.x.x</text>`:""}
-  ${iss?`<circle cx="${p.x+R-6}" cy="${p.y-R+6}" r="8" fill="var(--warn)"/><text x="${p.x+R-6}" y="${p.y-R+10}" font-size="11" text-anchor="middle" fill="#fff" font-weight="700" class="bd">!</text>`:""}</g>`}).join("");
+  ${lost?`<circle cx="${p.x+R-4}" cy="${p.y-R+4}" r="10" fill="var(--crit)"/><text x="${p.x+R-4}" y="${p.y-R+9}" font-size="14" text-anchor="middle" fill="#fff" font-weight="800" class="bd">?</text><title>The primary Cluster Master is offline; ${esc(d.holderName)} stands in until it is back.</title>`
+   :iss?`<circle cx="${p.x+R-6}" cy="${p.y-R+6}" r="8" fill="var(--warn)"/><text x="${p.x+R-6}" y="${p.y-R+10}" font-size="11" text-anchor="middle" fill="#fff" font-weight="700" class="bd">!</text>`:""}</g>`}).join("");
  const boxes=`<rect x="8" y="12" width="${W-16}" height="120" rx="14" fill="none" stroke="var(--line)" stroke-dasharray="4 4"/><text x="20" y="30" font-size="11" fill="currentColor" opacity=".6" letter-spacing="1">AWAY FROM HOME</text>
   <text x="${W/2+40}" y="196" font-size="11" fill="currentColor" opacity=".6" letter-spacing="1">INTERNET · CLUSTER ADDRESS</text>
   <rect x="8" y="270" width="${W-16}" height="${H-250}" rx="14" fill="none" stroke="var(--line)"/><text x="20" y="290" font-size="11" fill="currentColor" opacity=".6" letter-spacing="1">AT HOME (BEHIND THE ROUTER)</text>`;
@@ -76,9 +87,9 @@ function mapInfo(){const d=MAP.data,el=$("#mapinfo");if(!d||el===NOWHERE)return;
  const vpn=d.vpn||{};
  h+=`<section class="card"><h3>How commands reach each device</h3><div class="scroll"><table class="small"><thead><tr><th>Device</th><th>From away</th><th>From home</th></tr></thead><tbody>${devs.map(n=>{const a=n.paths.find(p=>p.from==="away"),o=n.paths.find(p=>p.from==="home");
    const cell=p=>p?`<span class="${stc(p.state)==="good"?"":stc(p.state)}">${p.hops.length<2&&p.from==="home"?"Straight to it on the home network":(p.from==="away"?"App → ":"")+p.hops.map(nm).map(x=>esc(x.split(" (")[0])).join(" → ")}</span>`:'<span class="muted">—</span>';
-   return `<tr style="cursor:pointer" data-mpick="${esc(n.id)}"><td><b>${esc(n.name)}</b>${n.id===d.holder?' <span class="pill acc">Cluster Master</span>':""}</td><td>${cell(a)}</td><td>${cell(o)}</td></tr>`}).join("")}</tbody></table></div>
-  <dl class="kv" style="margin-top:10px"><dt>Cluster address</dt><dd>${d.entry?esc(d.entry):'<span class="crit">none</span>'}</dd><dt>Cluster Master</dt><dd>${esc(d.holderName)}</dd>
-  <dt>VPN</dt><dd>${vpn.off?"Turned off for the cluster":vpn.running?`<span class="good">Running on ${esc(d.holderName)}</span>, UDP ${vpn.port}. It hands out addresses in ${esc(vpn.net)} (${vpn.clients} registered); ${esc(vpn.server)} is the holder itself.`:vpn.known?`<span class="crit">Not running</span>${vpn.err?": "+esc(vpn.err):""}`:"Unknown (the Cluster Master did not answer)"}</dd></dl></section>`;
+   return `<tr style="cursor:pointer" data-mpick="${esc(n.id)}"><td><b>${esc(n.name)}</b>${n.id===d.holder?' <span class="pill acc">Cluster Master</span>':""}${n.id===d.primary&&n.id!==d.holder?(n.online?' <span class="pill warn">Primary · returning</span>':' <span class="pill crit">Primary · offline</span>'):""}${n.id===d.secondary&&n.id!==d.holder?' <span class="pill">Secondary</span>':""}</td><td>${cell(a)}</td><td>${cell(o)}</td></tr>`}).join("")}</tbody></table></div>
+  <dl class="kv" style="margin-top:10px"><dt>Cluster address</dt><dd>${d.entry?esc(d.entry):'<span class="crit">none</span>'}</dd><dt>Cluster Master</dt><dd>${esc(d.holderName)}${d.primary&&d.primary!==d.holder?` <span class="crit small">(standing in: the primary, ${esc(nm(d.primary))}, is ${(d.nodes.find(n=>n.id===d.primary)||{}).online?"back and takes over within a minute":"offline"})</span>`:""}</dd>${d.secondary?`<dt>Secondary</dt><dd>${esc(nm(d.secondary))}${d.secondary===d.holder?" (in use)":" (stands by)"}</dd>`:""}
+  <dt>VPN</dt><dd>${vpn.off?"Turned off for the cluster":vpn.running?`<span class="good">Running on ${esc(d.holderName)}</span>, UDP ${vpn.port}. It hands out addresses in ${esc(vpn.net)} (${vpn.clients} registered); ${esc(vpn.server)} is the Cluster Master itself.`:vpn.known?`<span class="crit">Not running</span>${vpn.err?": "+esc(vpn.err):""}`:"Unknown (the Cluster Master did not answer)"}</dd></dl></section>`;
  const seen=new Set(),all=[].concat(...d.nodes.map(n=>(n.issues||[]).map(x=>[n.name,x])),d.links.filter(l=>l.issue).map(l=>[nm(l.from)+" → "+nm(l.to),l.issue+(l.fix?" Fix: "+l.fix:"")])).filter(([w,x])=>{const k=x.split(" Fix:")[0];if(seen.has(k))return false;seen.add(k);return true});
  const cf=d.conflicts||[];if(cf.length)h+=`<section class="card"><h3>Clashing configurations (${cf.length})</h3>${cf.map(c=>`<div class="banner ${c.level==="bad"?"crit":"warn"}">${svg("warn",18)}<span class="grow small"><b>${esc(c.text)}</b>${c.fix?"<br>Fix: "+esc(c.fix):""}</span></div>`).join("")}</section>`;
  h+=`<section class="card">${all.length?`<h3>Problems (${all.length})</h3>${all.map(([w,x])=>`<p class="small"><b>${esc(w)}:</b> ${esc(x)}</p>`).join("")}`:'<p class="small good">No problems found.</p>'}</section>`;

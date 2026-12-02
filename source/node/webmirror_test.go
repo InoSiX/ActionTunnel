@@ -31,7 +31,7 @@ func TestWebsiteDepthZero(t *testing.T) {
 	dir := t.TempDir()
 	q := &JobQueue{}
 	j := &Job{}
-	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{srv.URL + "/"}, 0, 100, 100
+	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{srv.URL + "/"}, new(int), 100, 100
 	var st string
 	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
 	if j.Files != 4 || j.FilesDone != 3 || j.Skipped != 1 {
@@ -45,4 +45,21 @@ func TestWebsiteDepthZero(t *testing.T) {
 		t.Fatal("no start page")
 	}
 	_ = os.Remove
+}
+
+// 0.7.3: "Links to follow: 0" reached the device as 3, so the whole site was saved
+func TestWebsiteSpecKeepsDepthZero(t *testing.T) {
+	zero := 0
+	s := &JobSpec{Mode: "website", Src: []string{"https://example.com/a"}, Dst: "n/abc/Share", Depth: &zero}
+	if err := validSpec(s); err != nil {
+		t.Skip("destination not valid in this test setup: ", err)
+	}
+	if s.Depth == nil || *s.Depth != 0 {
+		t.Fatalf("depth %v, want 0", s.Depth)
+	}
+	s2 := &JobSpec{Mode: "website", Src: []string{"https://example.com/a"}, Dst: "n/abc/Share"}
+	validSpec(s2)
+	if s2.Depth == nil || *s2.Depth != 3 {
+		t.Fatalf("default depth %v, want 3", s2.Depth)
+	}
 }

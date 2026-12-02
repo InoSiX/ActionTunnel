@@ -187,8 +187,11 @@ function loginScreen(a,st,msg){
 async function pubPackages(){const el=document.getElementById("pubpk");if(!el)return;let r;try{r=await fetch("/api/public/packages").then(x=>x.ok?x.json():null)}catch(e){return}
  if(!r||!r.packages||!r.packages.length||!el.isConnected)return;const ua=navigator.userAgent,mine=/Android/i.test(ua)?"android":/Windows/i.test(ua)?"windows":/aarch64|arm64/i.test(ua)&&/Linux/i.test(ua)?"raspberry-pi-arm64":/Linux/i.test(ua)?"linux-x64":"";
  const l=r.packages.slice().sort((a,b)=>(b.platform===mine)-(a.platform===mine));
- el.innerHTML=`<section class="card" style="margin-top:14px"><h3 style="font-size:16px">Install Action Tunnel ${esc(r.version||"")}</h3><p class="small muted">Download it for this or another device. No account is needed for this.</p>
-  <div class="col" style="gap:6px;margin-top:8px">${l.map(p=>`<a class="btn ${p.platform===mine?"pri":""}" style="justify-content:flex-start" href="${esc(p.url)}" download>${svg("download",16)}<span class="grow" style="text-align:left">${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></a>`).join("")}</div></section>`}
+ // 0.7.3: a separate box under the sign-in card, rolled up by default except on Android
+ // (where the app itself is what the visitor came for). Each button wraps its text, so long
+ // names such as the Windows installer no longer run into the file size.
+ el.innerHTML=`<details class="card fold pubpk"${mine==="android"?" open":""}><summary><span class="ico">${svg("download",16)}</span><span class="grow"><b>Deployable Packages</b><span class="xs muted" style="display:block">Action Tunnel ${esc(r.version||"")} · no account needed</span></span>${svg("chev",16).replace("<svg",'<svg class="chev"')}</summary>
+  <div class="col" style="gap:6px;margin-top:10px">${l.map(p=>`<a class="btn pk ${p.platform===mine?"pri":""}" href="${esc(p.url)}" download>${svg("download",16)}<span class="pkt"><span>${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></span></a>`).join("")}</div></details>`}
 function requestScreen(a,st){
  a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
  <p class="muted small">Your request goes to the master of ${esc(st.site||"this cluster")}, who chooses what you can do.</p>

@@ -42,7 +42,7 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	siteName := a.node.SiteName
 	a.mu.Unlock()
 	if holder != self {
-		fail(w, 409, "this device does not hold the relay; run Destroy cluster from the Cluster Master")
+		fail(w, 409, "this device is not the Cluster Master; run Destroy cluster from the Cluster Master")
 		return
 	}
 	switch in.Step {

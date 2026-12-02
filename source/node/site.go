@@ -491,6 +491,29 @@ func (a *App) validKind(r, prev *Record) error {
 		}
 		return nil
 	}
+	if r.Kind == "webcopy" {
+		// 0.7.3: a saved website copy is written by the device that downloaded it, when the
+		// job ends (no one is signed in to sign it). Before 0.7.3 these were refused as an
+		// unknown kind, so finished backups never appeared under Saved copies. The device
+		// may write and remove its own; anyone else removes one with a signed request.
+		if r.Sig == "" {
+			if prev != nil && !prev.Del && prev.Origin != r.Origin {
+				return errors.New("only the device that saved this copy may change it unsigned")
+			}
+			if a.recGet("node", r.Origin) == nil && r.Origin != a.node.NodeID {
+				return errors.New("unknown device")
+			}
+			return nil
+		}
+		su, err := a.signerOf(r)
+		if err != nil {
+			return err
+		}
+		if !r.Del || !canSome(su, "files.transfer") {
+			return errors.New("signer may only remove saved copies")
+		}
+		return nil
+	}
 	perm, ok := kindPerm[r.Kind]
 	if !ok {
 		return errors.New("unknown record kind")

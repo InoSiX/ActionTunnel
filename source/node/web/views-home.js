@@ -79,7 +79,7 @@ VIEWS.home=V=>{
  S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
 
 ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
- const why=act[0]==="shutdown"?` It turns off completely${n.wake==="ready"?"; you can wake it again from here":"; someone may need to press its power button to turn it back on"}.${n.relay?" It holds the relay right now: phones away from home lose their connection until another device takes over.":""}`:"";
+ const why=act[0]==="shutdown"?` It turns off completely${n.wake==="ready"?"; you can wake it again from here":"; someone may need to press its power button to turn it back on"}.${n.relay?" It is the Cluster Master right now: phones away from home lose their connection until another device takes over.":""}`:"";
  if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 3 seconds to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
  await sendPower(a,{action:act[0]});toast(act[1]+": sent to "+n.name)};
 ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];

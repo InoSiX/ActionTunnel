@@ -35,7 +35,9 @@ type JobSpec struct {
 	Entries    []string `json:"entries,omitempty"` // mode extract: what to take out of the archive (none = all) (0.6.6)
 	Format     string   `json:"format,omitempty"`  // mode compress: zip, tgz, txz, 7z, tar, tbz, store (0.7.0)
 	// mode website (0.7.0): Src[0] is the web address; links followed, pages and size at most
-	Depth    int    `json:"depth,omitempty"`
+	// 0.7.3: a pointer, so "0" (only the page the address opens) is no longer taken as
+	// "not given" and replaced by 3 (which saved far more of the site than asked)
+	Depth    *int   `json:"depth,omitempty"`
 	MaxPages int    `json:"maxPages,omitempty"`
 	MaxMB    int    `json:"maxMb,omitempty"`
 	Subs     bool   `json:"subs,omitempty"`
@@ -816,8 +818,9 @@ func validSpec(s *JobSpec) error {
 		if s.Name == "" {
 			s.Name = "Website " + u.Host
 		}
-		if s.Depth == 0 {
-			s.Depth = 3
+		if s.Depth == nil {
+			d := 3
+			s.Depth = &d
 		}
 		if s.MaxPages == 0 {
 			s.MaxPages = 500

@@ -103,7 +103,7 @@ ACT.deployOn=async()=>{let r=S.deploy;if(!r)try{r=S.deploy=await api("/api/deplo
  await dialog({title:"Deploy On…",cancel:"Close",body:`<p class="small">Choose the device to install on. You get a link (and QR code) to open on it, valid for 24 hours.${S.me.master||can("users.manage","*")?" You can also make the link sign the new device in, as an account you choose.":""}</p><div class="col" style="gap:8px">${it.map(x=>`<button class="btn" style="justify-content:flex-start;min-height:52px" type="button" data-act="deployShare" data-arg="${esc(x.package||x.file||x.path)}" data-name="${esc(x.label)}">${svg(DEPLOY_IC[x.icon]||"file",20)}<span class="grow" style="text-align:left">${esc(x.label)}</span>${svg("share",16)}</button>`).join("")||'<p class="small muted">No packages found.</p>'}</div>`})};
 
 // ---------- VPN ----------
-VIEWS.vpn=async V=>{V.innerHTML=head("VPN","Reach your home network from anywhere, through the device that holds the relay.")+`<div id="vpnv"><section class="card"><p class="empty">Loading…</p></section></div>`;
+VIEWS.vpn=async V=>{V.innerHTML=head("VPN","Reach your home network from anywhere, through the Cluster Master.")+`<div id="vpnv"><section class="card"><p class="empty">Loading…</p></section></div>`;
  let r;try{r=await api("/api/vpn")}catch(e){$("#vpnv").innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;return}
  const mgr=can("users.manage","*");
  $("#vpnv").innerHTML=`${r.siteOff?'<div class="banner warn">The VPN is turned off for this cluster (Settings › Connection).</div>':!r.allowed?'<div class="banner warn">The VPN is turned off for your account. Ask the master.</div>':""}
@@ -118,7 +118,7 @@ ACT.vpnAdd=async()=>{const v=await dialog({title:"Add a device to the VPN",field
   <div class="col grow" style="gap:8px"><p class="small">Install the free <b>WireGuard</b> app (wireguard.com/install), then <b>Import tunnel from file</b>, or scan the code with the WireGuard app on a phone.</p><a class="btn pri" download="${esc(v.name.replace(/[^\w-]+/g,"_"))}.conf" href="${url}" style="align-self:flex-start">${svg("download",16)}Download the file</a>
   <p class="xs warn">The file holds this device's private key: keep it to yourself. It is shown only now.</p><p class="xs muted">Address ${esc(r.address)} · server ${esc(r.holderName)} ${esc(r.endpoint)}. If the relay moves to another device, download a new file.</p></div></div>`});route()};
 // is the relay holder's VPN port open from the internet? (0.6.9)
-ACT.vpnPort=async()=>{const h=S.site.nodes.find(n=>n.relay),el=$("#vpnport");if(!h){toast("No device holds the relay");return}el.innerHTML='<p class="small"><span class="spin"></span> Checking…</p>';
+ACT.vpnPort=async()=>{const h=S.site.nodes.find(n=>n.relay),el=$("#vpnport");if(!h){toast("No device is the Cluster Master right now");return}el.innerHTML='<p class="small"><span class="spin"></span> Checking…</p>';
  let r;try{r=await api("/api/vpn/portcheck",undefined,undefined,h.id)}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const ic={ok:`<span class="good">${svg("check",16)}</span>`,warn:`<span class="warn">${svg("warn",16)}</span>`,bad:`<span class="crit">${svg("x",16)}</span>`};
  el.innerHTML=`<div class="banner ${r.verdict==="open"?"good":r.verdict==="closed"?"crit":"warn"}"><span class="grow small"><b>${esc(r.text)}</b></span></div>${(r.steps||[]).map(s=>`<div class="check">${ic[s.state]||""}<div class="grow"><b class="small">${esc(s.name)}</b><p class="xs muted">${esc(s.detail)}</p></div></div>`).join("")}`};

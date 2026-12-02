@@ -199,6 +199,13 @@ func rel(from, to string) string {
 	return (&url.URL{Path: out}).EscapedPath()
 }
 
+func derefInt(p *int, def int) int {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
 // inScope: a page of the site (followed), not only something a page uses.
 func (m *mirror) inScope(u *url.URL) bool {
 	h, r := strings.ToLower(u.Hostname()), strings.ToLower(m.root.Hostname())
@@ -392,7 +399,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		return
 	}
 	jar, _ := cookiejar.New(nil)
-	m := &mirror{q: q, j: j, root: root, subs: j.Subs, depth: max(0, min(20, j.Depth)), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
+	m := &mirror{q: q, j: j, root: root, subs: j.Subs, depth: max(0, min(20, derefInt(j.Depth, 3))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
 		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
@@ -601,7 +608,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		files, _ := func() (int, int) { q.mu.Lock(); defer q.mu.Unlock(); return j.FilesDone, 0 }()
 		wc := WebCopy{Website: j.Website, Title: title, URL: root.String(), Loc: dst.Root() + "/" + m.base, Start: start, Saved: time.Now().Unix(), Files: files, Bytes: total, Node: j.Node}
 		a.mu.Lock()
-		a.recPut("webcopy", j.ID, wc, false, "", nil)
+		if err := a.recPut("webcopy", j.ID, wc, false, "", nil); err != nil {
+			q.set(j, func() { j.logf("the saved copy could not be listed: %v", err) })
+		}
 		a.mu.Unlock()
 	}
 	finish("done", "")
@@ -860,10 +869,15 @@ func (a *App) hWebCopyDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 	}
+	var err error
 	if x != nil {
-		a.recPut("webcopy", id, struct{}{}, true, "", nil)
+		err = a.sput(c, "webcopy", id, struct{}{}, true)
 	}
 	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
 	okJSON(w)
 }
 
@@ -1009,14 +1023,23 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
+	var body io.Reader = rd
+	size := e.Size
+	// 0.7.3: links to pages that are not in the copy get a red ✕ (and do not leave the copy)
+	if strings.HasPrefix(ct, "text/html") && e.Size < 16<<20 && r.Header.Get("Range") == "" {
+		if raw, err := io.ReadAll(rd); err == nil {
+			raw = markMissingLinks(raw, cleanRel(rel), dirLister(st, cleanRel(l.Path)))
+			body, size = bytes.NewReader(raw), int64(len(raw))
+		}
+	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user
 	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	io.CopyBuffer(w, rd, make([]byte, 256<<10))
+	io.CopyBuffer(w, body, make([]byte, 256<<10))
 }
 
 // writeHint explains a write failure in words, with the usual fix for a NAS package.
