@@ -434,7 +434,7 @@ func (a *App) settings() *SiteSettings {
 // so a node holding the site key cannot inject scripts, storage, connectors or settings.
 var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
 	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
-	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer", "signinqr": "devices.pair"}
+	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer", "signinqr": "devices.pair", "foldersync": "files.transfer"}
 
 func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
 
@@ -556,6 +556,18 @@ func (a *App) validKind(r, prev *Record) error {
 			return nil
 		}
 		return errors.New("signer may not change this device")
+	case "foldersync": // 0.7.5: like a saved job, only its owner (or the master) changes it
+		owner := ""
+		for _, x := range []*Record{prev, r} {
+			if s := decode[FolderSyncRec](x); x != nil && s != nil && s.Owner != "" {
+				owner = s.Owner
+				break
+			}
+		}
+		if su.Master || (owner == r.By && canSome(su, perm)) {
+			return nil
+		}
+		return errors.New("only the owner can change a folder sync")
 	case "savedjob":
 		owner := ""
 		for _, x := range []*Record{prev, r} {

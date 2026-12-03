@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -97,6 +98,7 @@ object Footer {
             FooterApp("settings", "Settings", Icons.Outlined.Settings, more("settings")),
         )
         if (AppState.canAny("files.write")) l += FooterApp("backup", "Phone backup", Icons.Outlined.PhotoLibrary, more("backup"))
+        if (AppState.canAny("files.transfer")) l += FooterApp("fsync", "Folder sync", Icons.Outlined.Sync, more("fsync"))
         if (AppState.canAny("remote.desktop")) l += FooterApp("remote", "Remote", Icons.Outlined.DesktopWindows, more("remote"))
         if (AppState.canAny("devices.config")) l += FooterApp("devices", "Devices", Icons.Outlined.Tune, more("devices"))
         if (AppState.canAny("procs.view") || AppState.canAny("services.view")) l += FooterApp("tasks", "Tasks", Icons.AutoMirrored.Outlined.ViewList, more("tasks"))

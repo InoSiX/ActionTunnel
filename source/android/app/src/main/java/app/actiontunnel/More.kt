@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Sync
 import org.json.JSONObject
 
 @Composable
@@ -79,12 +80,14 @@ fun MoreScreen() {
         "voice" -> Sub("Voice chat") { VoiceScreen() }
         "backup" -> Sub("Phone backup") { PhoneBackupScreen() }
         "clip" -> Sub("Universal clipboard") { ClipboardScreen() }
+        "fsync" -> Sub("Folder sync") { FolderSyncScreen() }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
                 Triple("backup", "Phone backup", Icons.Outlined.PhotoLibrary) to AppState.canAny("files.write"),
+                Triple("fsync", "Folder sync", Icons.Outlined.Sync) to AppState.canAny("files.transfer"),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,

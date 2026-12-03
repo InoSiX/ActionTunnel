@@ -165,9 +165,45 @@ ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;c
 // Backups (0.6.9): a section of its own for Windows PCs. The backup goes to any device of the
 // site, a cloud account or remote storage (SMB, FTP, SFTP, WebDAV), never to a phone.
 // 0.7.4: two tabs, Windows PCs and Websites (moved here from Activities)
-VIEWS.backups=V=>{const pcs=S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id)),t=S.sub==="websites"||!pcs?"websites":"pcs";
- if(t==="websites"){V.innerHTML=head("Backups","Websites saved so they open and work without the internet.",canAny("files.transfer")?`<button class="btn pri" data-act="webAdd">${svg("plus",16)}Add a website</button>`:"")+(pcs?tabs([["pcs","Windows PCs"],["websites","Websites"]],t):"")+'<div id="wcview"></div><div id="wvl" class="col" style="gap:16px"></div>';return websitesView($("#wvl"))}
- V.innerHTML=head("Backups","Back up Windows PCs to another device, a cloud account or remote storage, on a schedule.",`<button class="btn pri" data-act="backupNew">${svg("plus",16)}Back up a Windows PC</button>`)+tabs([["pcs","Windows PCs"],["websites","Websites"]],t)+`<section class="card" id="jl"><p class="empty">Loading…</p></section>`;drawBackups()};
+VIEWS.backups=V=>{const pcs=S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id)),t=S.sub==="websites"||S.sub==="sync"?S.sub:!pcs?"websites":"pcs";
+ const tl=tabs((pcs?[["pcs","Windows PCs"]]:[]).concat([["websites","Websites"],["sync","Folder sync"]]),t);
+ if(t==="sync"){V.innerHTML=head("Backups","Folders on different devices kept the same, both ways. The newest change wins.",canAny("files.transfer")?`<button class="btn pri" data-act="fsyncAdd">${svg("plus",16)}Sync folders</button>`:"")+tl+'<div id="fsl" class="col" style="gap:12px"><p class="empty">Loading…</p></div>';return fsyncView($("#fsl"))}
+ if(t==="websites"){V.innerHTML=head("Backups","Websites saved so they open and work without the internet.",canAny("files.transfer")?`<button class="btn pri" data-act="webAdd">${svg("plus",16)}Add a website</button>`:"")+tl+'<div id="wcview"></div><div id="wvl" class="col" style="gap:16px"></div>';return websitesView($("#wvl"))}
+ V.innerHTML=head("Backups","Back up Windows PCs to another device, a cloud account or remote storage, on a schedule.",`<button class="btn pri" data-act="backupNew">${svg("plus",16)}Back up a Windows PC</button>`)+tl+`<section class="card" id="jl"><p class="empty">Loading…</p></section>`;drawBackups()};
+
+// ---------- Folder sync (0.7.5) ----------
+// Two or more folders on different devices (or storages) kept the same, both ways. The newest
+// change wins; replaced and deleted files are kept in each folder's .at-sync-trash. The rounds
+// run on the device that holds the "storage" role (the Cluster Master unless split).
+async function fsyncView(el){let r;const runner=roleId("storage");
+ try{r=await api("/api/foldersync",undefined,undefined,runner)}catch(e){el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ if(!el.isConnected)return;S.fsyncs=r.syncs;
+ el.innerHTML=(r.syncs.length?r.syncs.map(x=>{const st=x.status||{},err=st.error;
+  return `<section class="card"><div class="row between"><div class="col" style="gap:2px;min-width:0"><h3 class="ell">${svg("refresh",16)} ${esc(x.name)}</h3>
+   <p class="small muted">Every ${x.every<60?x.every+" min":Math.round(x.every/60)+" h"} · ${x.deletes?"deletions mirrored":"deletions not mirrored"}${x.paused?' · <b class="warn">paused</b>':""} · runs on ${esc(nodeName(r.runner))}</p></div>
+   <span class="row nowrap" style="gap:4px">${st.running?`<span class="pill">${esc(st.current||"Running…")}</span>`:`<button class="btn sm" data-act="fsyncRun" data-arg="${esc(x.id)}">${svg("play",14)}Sync now</button>`}
+   <button class="btn sm icon ghost" data-act="fsyncAdd" data-arg="${esc(x.id)}" title="Edit" aria-label="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="fsyncDel" data-arg="${esc(x.id)}" title="Remove the sync (the files stay)" aria-label="Remove">${svg("trash",14)}</button></span></div>
+   <div class="col" style="gap:4px">${x.locs.map((l,i)=>`<div class="row nowrap small" style="gap:6px">${i?`<span class="muted">⇄</span>`:`<span class="muted" style="visibility:hidden">⇄</span>`}${svg("folder",14)}<span class="ell">${esc(locLabel(l))}</span></div>`).join("")}</div>
+   <p class="small ${err?"crit":"muted"}">${err?esc(err):st.last?`Last round ${ago(st.last)}: ${st.copied||0} copied${st.bytes?" ("+bytes(st.bytes)+")":""}, ${st.deleted||0} removed${st.conflicts?`, <b class="warn">${st.conflicts} changed in several places (newest kept)</b>`:""} · ${st.files||0} files in sync · took ${(st.took||0).toFixed(1)} s`:"Not run yet"}</p>
+   ${(st.log||[]).length?`<details><summary class="small">What happened</summary><pre class="small" style="max-height:220px;overflow:auto">${esc(st.log.join("\n"))}</pre></details>`:""}</section>`}).join("")
+  :`<section class="card"><p class="empty">No folders are synced yet. ${canAny("files.transfer")?"Press <b>Sync folders</b>, choose two or more folders on your devices, and Action Tunnel keeps them the same.":""}</p></section>`)+
+  `<p class="xs muted">Last modified wins: when a file changes in several places between two rounds, the newest change is kept everywhere and the others are moved to <b>.at-sync-trash</b> in their folder, by date. Deleted files go there too, so nothing is lost by a sync.</p>`;
+ clearTimeout(S.fsyncT);if(r.syncs.some(x=>x.status&&x.status.running))S.fsyncT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="sync")fsyncView(el)},2000)}
+ACT.fsyncRun=async a=>{await api("/api/foldersync/run?id="+encodeURIComponent(a),"POST",{},roleId("storage"));toast("Syncing…");setTimeout(()=>{const el=$("#fsl");if(el!==NOWHERE)fsyncView(el)},800)};
+ACT.fsyncDel=async a=>{const x=(S.fsyncs||[]).find(y=>y.id===a);if(!x||!await confirmDo(`Stop syncing <b>${esc(x.name)}</b>? The folders and their files stay as they are.`,"Remove",true))return;await api("/api/foldersync?id="+encodeURIComponent(a),"DELETE");route()};
+ACT.fsyncAdd=async a=>{const x=a?(S.fsyncs||[]).find(y=>y.id===a):null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
+ const rootOf=l=>l?l.split("/").slice(0,l.startsWith("n/")?3:2).join("/"):"",subOf=l=>l?l.split("/").slice(l.startsWith("n/")?3:2).join("/"):"";
+ const locs=(x?x.locs:[]).concat(["","","",""]).slice(0,4);
+ const fields=[{key:"name",label:"Name",value:x?x.name:"",placeholder:"Documents",wide:1}];
+ locs.forEach((l,i)=>{fields.push({key:"r"+i,label:"Folder "+(i+1)+(i<2?": device and shared folder":" (optional)"),type:"select",value:rootOf(l),options:[]},{key:"s"+i,label:"Folder "+(i+1)+": subfolder in it",browse:{base:"f_r"+i},value:subOf(l)})});
+ fields.push({key:"every",label:"Check every (minutes)",type:"number",value:x?x.every:15,min:1,max:10080},{key:"deletes",label:"Mirror deletions (a file deleted in one folder is removed from the others, into .at-sync-trash)",type:"check",value:x?x.deletes:true},{key:"paused",label:"Paused",type:"check",value:x?!!x.paused:false});
+ await dialog({title:x?"Edit folder sync":"Sync folders",ok:x?"Save":"Start syncing",
+  body:'<p class="small muted">Choose two or more folders. Action Tunnel keeps them the same both ways; when a file changed in several places, the newest change wins. The first round copies what is missing everywhere; nothing is deleted in it.</p>',
+  fields,init:d=>{locs.forEach((l,i)=>{const s=d.querySelector(`[name="r${i}"]`);s.innerHTML=(i>=2?'<option value="">(none)</option>':"")+rootOptions(rootOf(l)||(i>=2?"":""));if(i>=2&&!l)s.value=""})},
+  onOk:async v=>{const L=[0,1,2,3].map(i=>v["r"+i]?[v["r"+i],(v["s"+i]||"").trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/"):"").filter(Boolean);
+   if(L.length<2)throw new Error("Choose at least two folders");
+   await api("/api/foldersync","POST",{id:x?x.id:"",name:v.name,locs:L,every:+v.every||15,deletes:!!v.deletes,paused:!!v.paused});toast(x?"Saved":"Syncing started")}});
+ if(S.view==="backups")route()};
 ACT.backupNew=async()=>{const pcs=S.site.nodes.filter(n=>can("devices.config",n.id)&&n.os==="windows");
  if(!pcs.length){toast("No PC you may configure");return}
  const roots=await api("/api/fs/roots");const dsts=[];roots.nodes.forEach(n=>n.folders.filter(f=>!/^Backup · /.test(f)).forEach(f=>dsts.push([`n/${n.id}/${f}`,`Device · ${n.name} / ${f}`])));roots.storage.filter(s=>s.rw).forEach(s=>dsts.push([`s/${s.id}`,(s.type==="cloud"?"Cloud · ":"Remote storage · ")+s.name+(s.type==="cloud"?"":" ("+s.type.toUpperCase()+")")]));

@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859311775,
+  "expires": 1859369779,
   "files": {
     "linux-amd64": {
-      "sha256": "a1c7aa0ed16b67dcd74f11ba03503cc1bec384cbe75b707940987980d2b1252b",
-      "size": "20226232",
+      "sha256": "40fe44a9db6a6ecebbcaa85c7c1c7e8c3d8ff763c0035c494191b2a04f7b4510",
+      "size": "20304056",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "7ce5053a8fbd0cabad4d34277c38c260e4d60d4094ed1db0d848515825b7514a",
+      "sha256": "68f566f5bee9562b64ab3cc4c6fe5688308a316e41ddbedc580e2a4ed686005c",
       "size": "19267768",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "6561bacc9f30af1400838d658b19af49a6420e4264bea2214094c49cfe43a04a",
-      "size": "16453506",
-      "url": "android/ActionTunnel-0.7.4.apk"
+      "sha256": "b773542748b652250a51fd0cc954acb60600ad717e4b3e12566950fb506c52f8",
+      "size": "16568222",
+      "url": "android/ActionTunnel-0.7.5.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "af701cbb9195900cafeb6b80882b0910f5af8b73ce6ea53e1d5ec7b58daf78ab",
-      "size": "6566618",
-      "url": "linux-x64/actiontunnel_0.7.4_amd64.deb"
+      "sha256": "bdac993d59fb6ba30a336580a33d9c279784e70abaed3826af8e0e8571a937a8",
+      "size": "6588544",
+      "url": "linux-x64/actiontunnel_0.7.5_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "b86c60bcec938bb255ab62dd57a7fb0804b96ccb21b5fe0a3d87f2ceb9df1884",
-      "size": "5966654",
-      "url": "raspberry-pi-arm64/actiontunnel_0.7.4_arm64.deb"
+      "sha256": "035040621f9226fc3afe22021ed7756fd48bf5bfa7230547b361e5a4700f95a6",
+      "size": "5986074",
+      "url": "raspberry-pi-arm64/actiontunnel_0.7.5_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "ba3d252b7c60ae6da3a445c4ec441a1ee6e2f29efcc6ee1396ad7f8d094a13f5",
-      "size": "8304640",
-      "url": "synology/ActionTunnel-0.7.4-x86_64.spk"
+      "sha256": "e30c7d81450c7eefa1398aadc8c2bab27445d7c87a69e2ae066831ae7b743e10",
+      "size": "8335360",
+      "url": "synology/ActionTunnel-0.7.5-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "ac4fe746e8afd178a1fc70775e2f531cb18b7556104474c35bbbe0b1692d249c",
-      "size": "8384149",
-      "url": "windows/ActionTunnel-0.7.4-Setup.exe"
+      "sha256": "33215c4d3fe7462b5bd01f9208baa98d55a8e042bcde2a1172864ecb1c39936a",
+      "size": "8407831",
+      "url": "windows/ActionTunnel-0.7.5-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "ac4fe746e8afd178a1fc70775e2f531cb18b7556104474c35bbbe0b1692d249c",
-      "size": "8384149",
-      "url": "windows/ActionTunnel-0.7.4-Setup.exe"
+      "sha256": "33215c4d3fe7462b5bd01f9208baa98d55a8e042bcde2a1172864ecb1c39936a",
+      "size": "8407831",
+      "url": "windows/ActionTunnel-0.7.5-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "cc76991f7ccaf2a0149f7fb7c0968b5da775411284e1aaa75ae6eb2126c3c4cf",
-      "size": "20906496",
+      "sha256": "4d583fa947956629aa631bd573ca0bf81740aef0e81a03f054292969675c7dd5",
+      "size": "20987392",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "4add3af7a39da4ddd20c9c9785bbb4ee16675983cc964a488d854c2a53597eed",
-      "size": "468992",
+      "sha256": "16c2a77bfd4cc23e975d34817ff5435168399d4a012d49c7df81a047f3dddb3c",
+      "size": "469504",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "f36a4c565d60e4cc7b42624db90183892f3e1d47543cd6b6c60b2fdc3fe8fb81",
+      "sha256": "bd447850da5ee949aa62113f155e6859bf5fd8f929944f73685e724c28af6646",
       "size": "199168",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Action Tunnel 0.7.4: split Cluster Master roles, Universal Clipboard, phone backup and browsing, remote desktop per device with clipboard, terminal shell, DSM and OctoPrint windows. See NOTES-0.7.4.md.",
-  "sig": "ngHhwpSnaRjCS2CJ4zeywd0xDG6inI12NVHPYDJPVBFprmtpe5wUlPCI2onyGRLfMlzPwERUzNOssyvaODRlCw==",
-  "version": "0.7.4"
+  "notes": "Action Tunnel 0.7.5: folder sync between devices, VPN reconnects after a network change, Android clipboard, download notifications, phone backup frees verified space, apps footer. See NOTES-0.7.5.md.",
+  "sig": "rVGwGO5oCYeSwDvWVhqw6Vk/UYBaWurXbMY72noMLZLvXeQCCfvRarh5d0aQRUU9AmWLxMRYYACEN4oXesTMBA==",
+  "version": "0.7.5"
 }

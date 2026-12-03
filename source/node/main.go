@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.4"
+	version       = "0.7.5"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -485,6 +485,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.indexLoop()
 	go a.netLoop()
 	go a.netChangeLoop()
+	go a.folderSyncLoop()
 	go a.holderWatch()
 	go a.updateLoop()
 	go a.checkUpdateResult()
@@ -727,6 +728,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/fs/read", site("", a.hFsRead))
 	m.HandleFunc("GET /api/fs/thumb", site("", a.hFsThumb))
 	m.HandleFunc("GET /api/fs/hash", site("", a.hFsHash))
+	m.HandleFunc("GET /api/foldersync", node("", a.hFolderSyncs))
+	m.HandleFunc("POST /api/foldersync", site("files.transfer", a.hFolderSyncSave))
+	m.HandleFunc("DELETE /api/foldersync", site("files.transfer", a.hFolderSyncDel))
+	m.HandleFunc("POST /api/foldersync/run", node("files.transfer", a.hFolderSyncRun))
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
