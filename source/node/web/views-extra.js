@@ -274,11 +274,10 @@ ACT.devUpdate=async a=>{const n=nodeById(a);
    extra:ok&&verNewer(S.site.latest,n.version)?`<button class="btn pri" type="button" id="wi1">Wake › Install</button>${win?`<button class="btn" type="button" id="wi2">Wake › Install › Sleep</button>`:""}`:"",
    init:d=>{const b1=d.querySelector("#wi1"),b2=d.querySelector("#wi2");if(b1)b1.onclick=e=>{e.preventDefault();d.close();wakeInstall(a,false).catch(x=>toast(x.message))};if(b2)b2.onclick=e=>{e.preventDefault();d.close();wakeInstall(a,true).catch(x=>toast(x.message))}}});return}
  let u;try{u=await api("/api/update/check","GET",undefined,a)}catch(e){toast(e.message);return}
- const cmd=n.os==="windows"?`Run ActionTunnel-Setup.exe on the PC (download it from Deployment)`:/synology/.test(n.os)?"Package Center › Manual Install › choose the .spk":n.arch==="arm64"||n.os==="raspberrypi"?`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_arm64.deb`:`sudo apt install ./actiontunnel_${u.latest||"x.y.z"}_amd64.deb`;
  const inst=u.installing||n.updating||"";
  await dialog({title:"Update "+n.name,cancel:"Close",ok:!inst&&u.available&&u.canApply&&can("devices.config",a)?"Update now":"",onOk:()=>{setTimeout(()=>followUpdate(a),50);return true},
   body:`${inst?`<div class="banner"><span class="grow">Installing <b>${esc(inst)}</b> on ${esc(n.name)} right now. It restarts by itself; nothing to do until it is back.</span></div>`:""}<dl class="kv"><dt>Installed</dt><dd>${esc(u.current)}</dd><dt>Latest</dt><dd>${esc(u.latest||"–")}${u.available?' <span class="pill acc">update available</span>':u.latest?' <span class="pill good">up to date</span>':""}</dd></dl>${u.error?`<p class="small crit">${esc(u.error)}</p>`:""}
-  <p class="small"><b>Update command</b> (by hand on the device):</p>${copyField("Command",cmd,cmd)}<p class="xs muted">Or press Update now: the device downloads the signed release and restarts.</p>`,
+  ${u.available&&u.canApply?'<p class="xs muted">Update now: the device downloads the signed release and restarts.</p>':""}`,
   extra:`<button class="btn" type="button" id="updref" title="Ask GitHub again for the released packages">${svg("refresh",16)}Refresh</button>`,init:d=>{d.querySelector("#updref").onclick=e=>{e.preventDefault();d.close();ACT.devUpdate(a)}}})};
 
 IC.wol='<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/><path d="M15 2l-2 4h3l-2 4"/>';

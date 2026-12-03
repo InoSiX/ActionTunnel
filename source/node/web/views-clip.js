@@ -8,7 +8,7 @@
 // be popped out into a window of its own, or shrunk to the dock.
 
 IC.clipboard='<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 9h6M9 13h6M9 17h4"/>';
-const CLIP={items:[],seq:-1,loop:0,auto:false};try{CLIP.auto=localStorage.getItem("at_clipauto")==="1"}catch(e){}
+const CLIP={items:[],seq:-1,loop:0,auto:false,dev:""};try{CLIP.auto=localStorage.getItem("at_clipauto")==="1"}catch(e){}
 const clipHost=()=>roleId("clipboard")||S.me.node;
 
 // one long poll per page: the history, then each change as it happens
@@ -29,11 +29,18 @@ function clipView(el){el.innerHTML=`<div class="clipview col" style="gap:10px">
   <div class="col" style="gap:6px"><textarea id="clipin" rows="2" placeholder="Type or paste here, then Send (Ctrl+Enter)" aria-label="Text to send" style="resize:vertical;min-height:44px"></textarea>
   <div class="row" style="gap:6px"><button class="btn sm pri" data-act="clipSend">${svg("up",14)}Send</button><button class="btn sm" data-act="clipSendCb" title="Reads this device's clipboard and sends it">${svg("clipboard",14)}Send my clipboard</button><span class="grow"></span>
   <label class="chk xs" title="When something arrives from another device and this page has the focus, copy it here"><input type="checkbox" data-change="clipAuto" ${CLIP.auto?"checked":""}><span>Copy what arrives</span></label><button class="btn sm ghost" data-act="clipClear" title="Remove everything that is not pinned">Clear</button></div></div>
+  <div class="row" style="gap:6px"><label class="xs muted" for="clipdev">From</label><select id="clipdev" data-change="clipDev" style="max-width:220px;padding:4px 8px;font-size:12px"><option value="">Every device</option></select><span class="grow"></span><span class="xs muted" title="Pictures and files are not shared; send files with Files instead">Text only</span></div>
+  ${WV&&can("devices.config",S.me.node)?`<label class="chk xs" id="clipautow" title="Every time you copy text on this PC (Ctrl+C or Copy in any program), it is sent to your devices. Copies that password managers mark as private are never sent."><input type="checkbox" data-change="clipSendAuto" disabled><span>Send every copy from this PC by itself</span></label>`:""}
   <div class="cliplist" id="cliplist"><p class="empty">Loading…</p></div><p class="xs muted" id="clipcount"></p></div>`;
  const t=el.querySelector("#clipin");t.addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();ACT.clipSend()}});
- CLIP.seq=-1;clipDraw();clipPoll()}
+ CLIP.seq=-1;clipDraw();clipPoll();
+ // 0.7.6: the Windows app sends every copy by itself when this is on (Settings › General › Universal clipboard)
+ const aw=el.querySelector("#clipautow input");if(aw)nodeApi("/api/node/settings","GET",undefined,S.me.node).then(c=>{const n=c.node||c;aw.checked=!!(n.clipUser&&n.clipAuto);aw.disabled=false},()=>{})}
 function clipDraw(){const L=$("#cliplist");if(L===NOWHERE)return;const now=Date.now()/1000;
- const l=CLIP.items.filter(i=>!i.exp||i.exp>now).slice().sort((a,b)=>(b.pin-a.pin)||(b.seq-a.seq));
+ const all=CLIP.items.filter(i=>!i.exp||i.exp>now);
+ // 0.7.6: filter by the device it came from
+ const dv=$("#clipdev");if(dv!==NOWHERE){const devs=[...new Set(all.map(i=>i.from||"").filter(Boolean))].sort();const key=devs.join("\n");if(dv.dataset.k!==key){dv.dataset.k=key;dv.innerHTML='<option value="">Every device</option>'+devs.map(d=>`<option value="${esc(d)}" ${d===CLIP.dev?"selected":""}>${esc(d)}</option>`).join("")}}
+ const l=all.filter(i=>!CLIP.dev||i.from===CLIP.dev).slice().sort((a,b)=>(b.pin-a.pin)||(b.seq-a.seq));
  L.innerHTML=l.length?l.map(i=>`<div class="clipit ${i.pin?"pin":""}" data-cid="${esc(i.id)}"><span class="acc" style="margin-top:2px">${svg(i.kind==="link"?"link":i.kind==="code"?"lock":"file",16)}</span>
   <div class="grow" style="min-width:0">${i.kind==="code"?`<div class="code">${esc(i.text.trim())}</div><span class="xs warn">Disappears in ${Math.max(0,Math.round(i.exp-now))} s</span>`:i.kind==="link"?`<a class="ctext" href="${esc(i.text.trim())}" target="_blank" rel="noopener noreferrer">${esc(i.text)}</a>`:`<div class="ctext">${esc(i.text)}</div>`}
   <span class="xs muted">${esc(i.from||"")} · ${ago(i.t)}${i.text.length>300?` · <a href="#" data-act="clipMore" data-arg="${esc(i.id)}">more</a>`:""}</span></div>
@@ -52,6 +59,10 @@ ACT.clipPin=async a=>{const i=clipItem(a);if(!i)return;i.pin=!i.pin;clipDraw();a
 ACT.clipDel=async a=>{CLIP.items=CLIP.items.filter(i=>i.id!==a);clipDraw();await api("/api/clip?id="+encodeURIComponent(a),"DELETE",undefined,clipHost())};
 ACT.clipClear=async()=>{if(!await confirmDo("Remove every item that is not pinned, on all your devices?","Clear",true))return;await api("/api/clip?all=1","DELETE",undefined,clipHost());CLIP.items=CLIP.items.filter(i=>i.pin);clipDraw()};
 ACT.clipMore=(a,b)=>{const r=b.closest(".clipit");if(r)r.classList.toggle("open")};
+ACT.clipDev=v=>{CLIP.dev=v;clipDraw()};
+ACT.clipSendAuto=async(v,t)=>{const on=t.checked;t.disabled=true;try{const c=await nodeApi("/api/node/settings","GET",undefined,S.me.node),n=c.node||c;
+ await api("/api/node/settings","POST",{clipUser:n.clipUser||S.me.user,clipApply:n.clipUser?n.clipApply!==false:true,clipAuto:on},S.me.node);toast(on?"Every copy on this PC now goes to your devices":"Copies are sent only with Ctrl+Alt+C")}
+ catch(e){t.checked=!on;toast(e.message,6000)}finally{t.disabled=false}};
 ACT.clipAuto=(v,t)=>{CLIP.auto=t.checked;try{localStorage.setItem("at_clipauto",CLIP.auto?"1":"0")}catch(e){}};
 
 // the page, and the pop-out window ("#/pop/clip")
@@ -59,10 +70,13 @@ VIEWS.clip=V=>{if(!POP)V.innerHTML=head("Universal clipboard","Your last 100 ite
  const pb=$("#popbar");if(POP&&pb!==NOWHERE){pb.dataset.t="";popShell()}clipView($("#clipc"))};
 
 // the window over any page: the same title bar as addon windows (pop out, minimise, maximise, close)
-ACT.clipOpen=()=>{let w=document.getElementById("clipwin");if(w){w.remove();CLIP.loop++;return}
+ACT.clipOpen=(a,btn)=>{let w=document.getElementById("clipwin");if(w){w.remove();CLIP.loop++;return}
  let st={};try{st=JSON.parse(localStorage.getItem("at_clipwin")||"{}")}catch(e){}
  w=document.createElement("div");w.id="clipwin";w.className="awin"+(st.max?" awmax":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Universal clipboard");
- Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth-470))+"px",top:(st.y!=null?st.y:70)+"px",width:(st.w||440)+"px",height:(st.h||Math.min(620,innerHeight-100))+"px"});
+ // 0.7.6: it opens just below the button that called it (its size is remembered)
+ const ww=Math.min(st.w||440,innerWidth-16);let x=st.x!=null?st.x:Math.max(16,innerWidth-470),y=st.y!=null?st.y:70;
+ const br=btn&&btn.getBoundingClientRect?btn.getBoundingClientRect():null;if(br&&br.width){x=Math.max(8,Math.min(innerWidth-ww-8,br.left+br.width/2-ww/2));y=br.bottom+6}
+ Object.assign(w.style,{left:x+"px",top:y+"px",width:ww+"px",height:Math.min(st.h||620,innerHeight-y-12)+"px"});
  w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("clipboard",18)}</span><b class="ell">Universal clipboard</b></span><span class="awctl">${awBtns(true)}</span></header><div class="awb"></div>`;
  document.body.appendChild(w);const save=()=>{try{const m=w.classList.contains("awmax"),o=m?Object.assign(st,{max:true}):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight,max:false};localStorage.setItem("at_clipwin",JSON.stringify(o))}catch(e){}};
  const hd=w.querySelector(".awh");hd.addEventListener("pointerdown",e=>{if(e.target.closest("button")||e.button>0)return;e.preventDefault();if(w.classList.contains("awmax")){w.classList.remove("awmax");w.style.top="0px"}

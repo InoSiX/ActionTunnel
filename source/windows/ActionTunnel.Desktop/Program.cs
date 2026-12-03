@@ -327,6 +327,35 @@ namespace ActionTunnel.Desktop
             Controls.Add(web);
         }
 
+        static bool IsOwnPage(string uri)
+        {
+            try { var u = new Uri(uri); return (u.Host == "localhost" || u.Host == "127.0.0.1") && u.Port == Program.Port; } catch { return false; }
+        }
+
+        // 0.7.6: push to talk anywhere. While voice is connected the page names its key; the key's
+        // state is read every 30 ms and changes are posted back ("ptt:1" / "ptt:0").
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+        System.Windows.Forms.Timer pttTimer;
+        int pttVk; bool pttDown;
+        void WatchPtt(int vk)
+        {
+            pttVk = vk;
+            if (vk <= 0) { pttTimer?.Stop(); if (pttDown) { pttDown = false; try { web.CoreWebView2?.PostWebMessageAsString("ptt:0"); } catch { } } return; }
+            if (pttTimer == null)
+            {
+                pttTimer = new System.Windows.Forms.Timer { Interval = 30 };
+                pttTimer.Tick += (s, e) =>
+                {
+                    if (pttVk <= 0) return;
+                    bool down = (GetAsyncKeyState(pttVk) & 0x8000) != 0;
+                    if (down == pttDown) return;
+                    pttDown = down;
+                    try { web.CoreWebView2?.PostWebMessageAsString(down ? "ptt:1" : "ptt:0"); } catch { }
+                };
+            }
+            pttTimer.Start();
+        }
+
         int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
         /// <summary>The resize strip along the top, inside the window: 6 px at 100 %.</summary>
         protected int TopEdge => Math.Max(4, (int)Math.Round(6 * Dpi / 96.0));
@@ -456,6 +485,8 @@ namespace ActionTunnel.Desktop
             web.CoreWebView2.PermissionRequested += (s, e) =>
             {
                 if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
+                // 0.7.6: voice chat in our own pages uses the microphone without asking every time
+                if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && IsOwnPage(e.Uri)) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
         }
@@ -634,6 +665,8 @@ namespace ActionTunnel.Desktop
                 catch { }
                 return true;
             }
+            // 0.7.6: push to talk in every program while voice is connected (0 = stop watching)
+            if (msg.StartsWith("win:ptt:")) { int.TryParse(msg.Substring(8), out var vk); WatchPtt(vk); return true; }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
             return false;
         }
@@ -1326,6 +1359,21 @@ namespace ActionTunnel.Desktop
 
         static string Read() { try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { return ""; } }
 
+        // 0.7.6: password managers mark what they copy as private; such copies are never sent by themselves
+        static bool Private()
+        {
+            try
+            {
+                var d = Clipboard.GetDataObject();
+                if (d == null) return false;
+                if (d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || d.GetDataPresent("Clipboard Viewer Ignore")) return true;
+                foreach (var f in new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+                    if (d.GetDataPresent(f) && d.GetData(f) is System.IO.MemoryStream ms && ms.Length >= 4) { var b = ms.ToArray(); if (BitConverter.ToInt32(b, 0) == 0) return true; }
+            }
+            catch { }
+            return false;
+        }
+
         public void SendNow()
         {
             var t = Read();
@@ -1347,7 +1395,7 @@ namespace ActionTunnel.Desktop
             {
                 var t = Read();
                 // not what just arrived from another device, not the same text twice, not huge
-                if (!string.IsNullOrWhiteSpace(t) && t != lastSent && !(t == applied && (DateTime.UtcNow - appliedAt).TotalSeconds < 30) && t.Length < 256 * 1024)
+                if (!string.IsNullOrWhiteSpace(t) && t != lastSent && !(t == applied && (DateTime.UtcNow - appliedAt).TotalSeconds < 30) && t.Length < 256 * 1024 && !Private())
                 { lastSent = t; helper.SendClip(t, true); }
             }
             base.WndProc(ref m);
