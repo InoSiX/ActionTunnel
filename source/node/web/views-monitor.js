@@ -24,7 +24,8 @@ const TILES={
   draw:(m,on)=>{if(needDriver(m))return noDriver();return sensorsOf(m,"fan").filter(s=>on(s.hw+"|"+s.name)).map(s=>`<div class="li"><span class="ell" title="${esc(s.name)}">${esc(fanName(S.node,s.name))}</span><span class="num ${s.value===0?"muted":""}">${Math.round(s.value)} rpm</span></div>`).join("")||'<p class="xs muted">No fans reported.</p>'}},
  gpu:{name:"GPU",sizes:[[2,2],[3,2],[3,3]],items:m=>gpuOf(m).map(s=>[s.kind+"|"+s.name,s.name+" ("+s.kind+")"]),
   draw:(m,on)=>{const g=gpuOf(m).filter(s=>on(s.kind+"|"+s.name));if(!gpuOf(m).length)return '<p class="xs muted">No GPU sensors.</p>';
-   return `<p class="xs muted ell">${esc(gpuOf(m)[0].hw)}</p>`+g.map(s=>s.kind==="load"?`<div><div class="li small"><span>${esc(s.name)}</span><span>${pct(s.value)}</span></div>${barHTML(s.value)}</div>`:`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.kind==="temp"?temp(s.value):s.value.toFixed(1)}</span></div>`).join("")}},
+   const ct=gpuTemp(m),cl=gpuLoad(m);
+   return `<p class="xs muted ell">${esc(gpuOf(m)[0].hw)}</p><div class="row nowrap" style="gap:14px;align-items:baseline">${ct!=null?`<span><span class="big ${ct>85?"crit":ct>75?"warn":""}">${temp(ct)}</span> <span class="xs muted">core</span></span>`:""}${cl!=null?`<span><span class="big">${pct(cl)}</span> <span class="xs muted">use</span></span>`:""}</div>${cl!=null?barHTML(cl):""}`+g.filter(s=>!(/^gpu core$/i.test(s.name)&&(s.kind==="load"||s.kind==="temp"))).map(s=>s.kind==="load"?`<div><div class="li small"><span>${esc(s.name)}</span><span>${pct(s.value)}</span></div>${barHTML(s.value)}</div>`:`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.kind==="temp"?temp(s.value):s.value.toFixed(1)}</span></div>`).join("")}},
  disks:{name:"Disks",sizes:[[3,2],[3,3],[4,3],[4,4]],items:m=>(m.disks||[]).map(d=>["d:"+d.name,"Volume "+d.name]).concat((m.physDisks||[]).map(p=>["p:"+p.name,"Drive "+p.name]),[["io","Read and write speed"]]),
   draw:(m,on)=>(m.disks||[]).filter(d=>on("d:"+d.name)).map(d=>{const u=d.total?100*(d.total-d.free)/d.total:0;return `<div class="col" style="gap:2px"><div class="li small"><span class="ell"><b>${esc(d.name)}</b> <span class="muted">${esc(d.label||"")}</span></span><span class="row nowrap" style="gap:4px"><span class="muted xs" title="${mb(d.total-d.free)} used of ${mb(d.total)}">${mb(d.free)} free</span>${can("users.manage","*")?`<button class="btn icon ghost sm" data-act="usageDisk" data-arg="${esc(m.os==="windows"?d.name+"\\":d.name)}" data-node="${esc(S.node)}" title="What fills ${esc(d.name)}" aria-label="Disk usage of ${esc(d.name)}">${svg("pie",14)}</button>`:""}</span></div>${barHTML(u)}${on("io")&&(d.read||d.write)?`<span class="xs muted">read ${rate(d.read)} · write ${rate(d.write)}</span>`:""}</div>`}).join("")+
    (m.physDisks||[]).filter(p=>on("p:"+p.name)).map(p=>`<div class="li small"><span class="row nowrap" style="gap:6px;min-width:0"><span class="ell">${esc(p.name)}</span><span class="pill ${p.health==="healthy"?"good":p.health==="unknown"?"":"crit"}" title="SMART status">${esc(p.health==="healthy"?"SMART OK":p.health)}</span></span>${p.temp?`<span class="num ${p.temp>60?"warn":""}">${temp(p.temp)}</span>`:""}</div>`).join("")},
@@ -40,10 +41,10 @@ const TILES={
   draw:(m,on)=>(m.sensors||[]).filter(s=>(s.kind==="volt"||s.kind==="power")&&on(s.hw+"|"+s.name)).map(s=>`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.value.toFixed(s.kind==="volt"?3:1)} ${s.kind==="volt"?"V":"W"}</span></div>`).join("")||'<p class="xs muted">No readings.</p>'},
  // ---- widgets ----
  dash:{name:"Performance dashboard",modern:1,widget:1,sizes:[[5,3],[4,3],[6,3]],items:[["cpu","CPU"],["mem","Memory"],["fan","Fan or temperature"],["graph","Usage graph"]],
-  draw:(m,on)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash"><div class="dashr">${on("cpu")?`<div>${ringSVG(m.cpu,pct(m.cpu),m.threads?m.threads+" threads":"","cpu","CPU")}</div>`:""}${on("mem")?`<div>${ringSVG(fm,pct(fm),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`:""}
-   ${on("fan")?(f>0?`<div>${ringSVG(Math.min(100,f/30),String(Math.round(f)),"RPM","fan","Fan")}</div>`:t!=null?`<div>${ringSVG(t,temp(t),"CPU","temp","Temp")}</div>`:""):""}</div>${on("graph")?`<div class="dashg">${sparkSVG(m.cpuHist,100,"dspark","#34d399")}</div>`:""}</div>`}},
+  draw:(m,on,tile)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash"><div class="dashr">${on("cpu")?`<div>${ringSVG(m.cpu,pct(m.cpu),m.threads?m.threads+" threads":"","cpu","CPU")}</div>`:""}${on("mem")?`<div>${ringSVG(fm,pct(fm),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`:""}
+   ${on("fan")?(f>0?`<div>${ringSVG(Math.min(100,f/30),String(Math.round(f)),"RPM","fan","Fan")}</div>`:t!=null?`<div>${ringSVG(t,temp(t),"CPU","temp","Temp")}</div>`:""):""}</div>${on("graph")?dashStack(m,tile):""}</div>`}},
  bars:{name:"Minimal bars",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3]],items:[["cpu","CPU"],["mem","Memory"],["gpu","GPU"],["disk","Fullest disk"]],
-  draw:(m,on)=>{const g=(m.sensors||[]).find(s=>s.kind==="load"&&/gpu/i.test(s.hw)&&/core|3d/i.test(s.name)),d=(m.disks||[]).filter(x=>x.total).map(x=>100*(x.total-x.free)/x.total);
+  draw:(m,on)=>{const gl=gpuLoad(m),g=gl==null?null:{value:gl},d=(m.disks||[]).filter(x=>x.total).map(x=>100*(x.total-x.free)/x.total);
    const row=(l,v,txt,c)=>`<div class="mbar"><div class="row between"><span>${l}</span><span class="num">${txt}</span></div><div class="mtrack"><i style="width:${Math.max(0,Math.min(100,v)).toFixed(1)}%;background:linear-gradient(90deg,${c[0]},${c[1]})"></i></div></div>`;
    return (on("cpu")?row("CPU",m.cpu,pct(m.cpu),RINGC.cpu):"")+(on("mem")?row("RAM",memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`,RINGC.mem):"")+(on("gpu")&&g?row("GPU",g.value,pct(g.value),RINGC.gpu):"")+(on("disk")&&d.length?row("Disk",Math.max(...d),pct(Math.max(...d)),RINGC.disk):"")}},
  coreGrid:{name:"CPU core grid",modern:1,widget:1,sizes:[[3,2],[4,3],[2,2]],draw:m=>{const c=m.cores||[];if(!c.length)return '<p class="xs muted">No per-core readings.</p>';
@@ -53,7 +54,7 @@ const TILES={
  fanRing:{name:"Fan",modern:1,widget:1,sizes:[[2,2],[3,2]],draw:m=>{const f=fanMain(m);if(needDriver(m))return noDriver();return `<div class="center col" style="gap:6px"><span style="color:#22d3ee">${fanSVG(f,56)}</span><b class="big num">${f>0?Math.round(f):"–"}</b><span class="xs muted">RPM</span></div>`}},
  cpuGauge:{name:"CPU gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(m.cpu,"CPU")},
  memGauge:{name:"Memory gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(memPct(m),"Memory")},
- hottest:{name:"Hottest sensor",widget:1,sizes:[[1,1],[2,1]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center"><span class="big ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="xs muted ell">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
+ hottest:{name:"Hottest sensor",widget:1,sizes:[[1,1],[2,1]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
  sensor:{name:"Single sensor",widget:1,sizes:[[1,1],[2,1]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
   draw:(m,on,t)=>{const s=(m.sensors||[]).find(s=>t.pick===s.hw+"|"+s.name+"|"+s.kind);if(!s)return '<p class="xs muted">Choose a sensor from the tile menu.</p>';
    const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center"><span class="big">${v}</span><span class="xs muted ell">${esc(s.name)}</span></div>`}},
@@ -66,6 +67,7 @@ const TILES={
   draw:(m,on,t)=>{const k=t.pick||"cpu",f={cpu:pct,mem:pct,temp,rx:fmtRate}[k];return MG.hist?`<p class="xs muted">${{cpu:"CPU",mem:"Memory",temp:"Hottest sensor",rx:"Network in"}[k]} · last 24 h</p>`+lineChart(MG.hist.points,k,f,k==="cpu"||k==="mem"?100:0):'<p class="xs muted">Loading…</p>'}},
  actions:{name:"Quick actions",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const id=S.node;return `<div class="row" style="gap:6px;height:100%;align-items:center">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
  note:{name:"Note",widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
+ todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[3,3],[3,2]],draw:(m,on,t)=>todoHTML(t)},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
  pbattery:{name:"Battery",phone:1,sizes:[[2,2],[3,2],[2,1]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
   draw:(m,on)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${b.percent}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
@@ -108,7 +110,7 @@ ACT.pawnInfo=async a=>{const n=nodeById(a)||{name:"this PC"};const canInst=can("
    const t0=Date.now(),tm=setInterval(async()=>{if(!d.open||Date.now()-t0>600000){clearInterval(tm);return}await refreshSite();const m=nodeById(a);
     if(m&&m.pawnio==="ok"){clearInterval(tm);x.innerHTML=`<span class="good">PawnIO is installed on ${esc(n.name)}. Temperatures and fans appear within a minute.</span>`;b.remove()}},5000)}
   catch(e){const x=d.querySelector("#derr");x.textContent=e.message;x.classList.remove("hide");b.disabled=false}}}})};
-const gpuOf=m=>(m.sensors||[]).filter(s=>/gpu|nvidia|radeon|amd.*graphics/i.test(s.hw));
+const gpuOf=m=>gpuSensors(m);
 const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;return `<div class="center"><svg viewBox="0 0 100 80" style="width:100%;max-height:80%"><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="${p>90?"var(--crit)":p>75?"var(--warn)":"var(--accent)"}" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${p*0.75*1.333} 200"/><text x="50" y="58" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${Math.round(p)}%</text></svg><span class="xs muted">${l}</span></div>`};
 
 const MG={tiles:[],cols:6,m:null,drag:null,edit:false};
@@ -121,7 +123,7 @@ function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._p
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
-let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title})=>({id,type,x,y,w,h,hide,pick,text,title}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title,todo})=>({id,type,x,y,w,h,hide,pick,text,title,todo}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
 // Place tiles: the anchored tile keeps its square; every other tile keeps its column and
 // rises as high as it can without overlapping (tiles below are pushed down).
@@ -137,7 +139,7 @@ function packTiles(tiles,cols,anchor){
 
 VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))return phoneMonitor(V);S.phone=null;const n=nodeById(S.node);
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
-  :`<button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own">${svg("popout",18)}Pop out</button>`}`;
+  :`<button class="btn ghost" data-act="sysInfo" data-arg="${esc(S.node)}" title="System information: OS, model, firmware, processor, graphics, disks">${svg("info",16)}System info</button><button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own">${svg("popout",18)}Pop out</button>`}`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${S.prefs.refresh||2} s`,tools)+pawnBanner()+monChips()+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${n.id}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${n.id}">Wake</button>`:""}</div>`;return}
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
@@ -160,7 +162,10 @@ function placeAll(skip){const g=$("#mgrid");let rows=0;
  g.style.height=(rows*(CELL+GAP))+"px"}
 function fillTiles(){const m=MG.m,g=$("#mgrid");
  if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p><button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
- MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];try{el.innerHTML=TILES[t.type].draw(m,on,t)}catch(e){el.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`}})}
+ MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${t.id}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];let html;try{html=TILES[t.type].draw(m,on,t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
+  // 0.7.6: unchanged tiles are left alone (a to-do being typed, a list scrolled), and a tile
+  // that scrolls gets room between its scroll bar and its values
+  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}tileFit(el)})}
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
@@ -267,3 +272,50 @@ const SAMPLE_M={cpu:34,cores:[12,48,22,71,9,35,64,18,27,52,40,15],cpuHist:[20,24
 function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";try{body=T.draw(m,()=>true,{id:"preview",hide:{}})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}
  const k2=Math.min(1,340/p.width,300/p.height);
  el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
+
+// ---------- 0.7.6 ----------
+// scroll bars: a tile whose content scrolls keeps a gap between the bar and its values;
+// a to-do item too long for its row scrolls its text
+function tileFit(el){el.classList.toggle("sc",el.scrollHeight>el.clientHeight+1);
+ el.querySelectorAll(".tdx").forEach(x=>{const i=x.firstElementChild;if(!i)return;const over=i.scrollWidth-x.clientWidth;x.classList.toggle("ov",over>2);if(over>2){x.style.setProperty("--ov",-over+"px");x.style.setProperty("--ovs",Math.max(4,over/22)+"s")}})}
+// Performance dashboard: the readings as stacked graphs, one under the other (CPU, memory,
+// GPU or temperature), over the last minutes this page has seen
+const DASHH={};
+function dashStack(m,t){const id=(t&&t.id)||"x",h=DASHH[id]=DASHH[id]||{mem:[],third:[],at:0};
+ const gl=gpuLoad(m),ct=cpuTemp(m),third=gl!=null?["GPU",gl,100,"#f59e0b",pct(gl)]:ct!=null?["Temp",ct,100,"#f97316",temp(ct)]:null;
+ if(Date.now()-h.at>900){h.at=Date.now();h.mem.push(memPct(m));if(third)h.third.push(third[1]);if(h.mem.length>90)h.mem.shift();if(h.third.length>90)h.third.shift()}
+ const row=(lbl,vals,max,col,val)=>`<div class="dstk"><span class="xs muted">${lbl}</span><div class="dstkg">${sparkSVG(vals,max,"dspark",col)}</div><span class="xs num">${val}</span></div>`;
+ return `<div class="dashg dstack">${row("CPU",m.cpuHist||[],100,"#34d399",pct(m.cpu))}${row("RAM",h.mem,100,"#60a5fa",pct(memPct(m)))}${third?row(third[0],h.third,third[2],third[3],third[4]):""}</div>`}
+// To-do list: tick items off, add with Enter, remove with ×. Saved with the layout.
+function todoHTML(t){const l=t.todo||[];
+ return `<div class="todo" data-todo-tile="${esc(t.id)}">${l.length?l.map((x,i)=>`<div class="tdr${x.d?" done":""}"><label class="chk"><input type="checkbox" data-todo-i="${i}" ${x.d?"checked":""}></label><div class="tdx" title="${esc(x.t)}"><span>${esc(x.t)}</span></div><button class="tdrm" data-todo-rm="${i}" aria-label="Remove" title="Remove">×</button></div>`).join(""):'<p class="xs muted">Nothing to do.</p>'}
+  <input class="tdadd" data-todo-add placeholder="Add an item and press Enter" maxlength="300"></div>`}
+function todoTile(el){const w=el.closest("[data-todo-tile]");return w&&MG.tiles.find(x=>x.id===w.dataset.todoTile)}
+function todoRedraw(t){const el=document.querySelector(`[data-tile="${t.id}"] .tb2`);if(el){el.innerHTML=el._h=todoHTML(t);tileFit(el)}saveLayout()}
+document.addEventListener("change",e=>{const c=e.target.closest&&e.target.closest("[data-todo-i]");if(!c)return;const t=todoTile(c);if(!t)return;const it=(t.todo||[])[+c.dataset.todoI];if(it){it.d=c.checked;todoRedraw(t)}});
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-todo-rm]");if(!b)return;const t=todoTile(b);if(!t)return;t.todo.splice(+b.dataset.todoRm,1);todoRedraw(t)});
+document.addEventListener("keydown",e=>{const i=e.target.closest&&e.target.closest("[data-todo-add]");if(!i||e.key!=="Enter")return;e.preventDefault();const v=i.value.trim();if(!v)return;const t=todoTile(i);if(!t)return;
+ (t.todo=t.todo||[]).push({t:v,d:false});i.value="";todoRedraw(t);const n=document.querySelector(`[data-tile="${t.id}"] [data-todo-add]`);if(n)n.focus()});
+// double-click a tile for more about it. Storage tiles open the treemap of what fills the disk.
+document.addEventListener("dblclick",e=>{const tile=e.target.closest&&e.target.closest(".mgrid .tile[data-tile]");if(!tile||MG.edit||e.target.closest("input,button,a,label,textarea"))return;
+ const t=MG.tiles.find(x=>x.id===tile.dataset.tile);if(!t)return;e.preventDefault();tileDetail(t)});
+async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(!m||!T)return;const nm=(n?n.name:"")+" · "+(t.title||T.name);
+ const disks=(m.disks||[]).filter(d=>d.total);
+ if(/^(disks|pstorage|pstoreGauge)$/.test(t.type)||(t.type==="bars"&&disks.length)){
+  if(S.phone||!disks.length){toast("No disks to show");return}
+  if(!can("users.manage","*")){await dialog({title:nm,cancel:"Close",body:disks.map(d=>`<div class="li"><span><b>${esc(d.name)}</b> ${esc(d.label||"")}</span><span class="small">${bytes(d.total-d.free)} of ${bytes(d.total)}</span></div>${barHTML(100*(d.total-d.free)/d.total)}`).join("")});return}
+  const pick=disks.length===1?disks[0]:await new Promise(res=>{dialog({title:"Which disk? · "+nm,cancel:"Close",body:`<p class="small muted">The treemap shows what fills it: each box is as big as the space it takes.</p><div class="col" style="gap:6px">${disks.map((d,i)=>`<button class="btn" type="button" data-dpick="${i}" style="justify-content:space-between"><span><b>${esc(d.name)}</b> ${esc(d.label||"")}</span><span class="small muted">${bytes(d.total-d.free)} used of ${bytes(d.total)}</span></button>`).join("")}</div>`,
+   init:d=>d.addEventListener("click",ev=>{const b=ev.target.closest("[data-dpick]");if(b){ev.preventDefault();res(disks[+b.dataset.dpick])}})}).then(()=>res(null))});
+  if(pick)usageOpen({kind:"disk",node:S.node,path:m.os==="windows"?pick.name+"\\":pick.name});return}
+ let body="";
+ const kv=l=>`<dl class="kv">${l.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+ if(/^(cpu|cpuRing|cpuGauge|coreGrid)$/.test(t.type))body=`<div class="big">${pct(m.cpu)}</div>${sparkSVG(m.cpuHist,100,"chart")}<p class="small muted">${esc(m.cpuName||"")}${m.threads?" · "+m.threads+" threads":""}</p><div class="cores">${(m.cores||[]).map((c,i)=>`<div class="bar" title="Thread ${i+1}: ${pct(c)}"><i style="width:${c}%"></i></div>`).join("")}</div>`;
+ else if(/^(mem|memRing|memGauge)$/.test(t.type))body=`<div class="big">${bytes(m.memUsed)} <span class="small muted">of ${bytes(m.memTotal)}</span></div>${barHTML(memPct(m))}${kv([["In use",pct(memPct(m))],["Free",bytes(m.memTotal-m.memUsed)]].concat(m.swapTotal?[["Page file / swap",bytes(m.swapUsed||0)+" of "+bytes(m.swapTotal)]]:[]))}`;
+ else if(/^(temps|hottest|sensor)$/.test(t.type))body=kv(sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value).map(s=>[s.name+" · "+s.hw,`<span class="${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span>`]));
+ else if(/^(fans|fanRing)$/.test(t.type))body=kv(sensorsOf(m,"fan").map(s=>[s.name+" · "+s.hw,Math.round(s.value)+" rpm"]));
+ else if(t.type==="gpu")body=`<div class="big">${[gpuTemp(m)!=null?temp(gpuTemp(m)):"",gpuLoad(m)!=null?pct(gpuLoad(m)):""].filter(Boolean).join(" · ")||"–"}</div>`+kv(gpuSensors(m).map(s=>[s.name+" ("+s.kind+")",s.kind==="temp"?temp(s.value):s.kind==="load"?pct(s.value):s.value.toFixed(1)]));
+ else if(/^(net|speed)$/.test(t.type))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>`+kv((m.adapters||[]).map(x=>[x.name,(x.up?`↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}`:'<span class="muted">down</span>')+(x.ip?` · ${esc(x.ip)}`:"")]));
+ else if(t.type==="procs")body=kv((m.procs||m.top||[]).slice(0,25).map(p=>[p.name,`${pct(p.cpu||0)} · ${bytes(p.mem||0)}`]));
+ else if(t.type==="todo"){const l=t.todo||[];body=`<p class="small">${l.filter(x=>x.d).length} of ${l.length} done</p>`+l.map(x=>`<p class="small" style="${x.d?"text-decoration:line-through;opacity:.6":""}">${x.d?"☑":"☐"} ${esc(x.t)}</p>`).join("")}
+ else{ACT.sysInfo&&ACT.sysInfo(S.node);return}
+ await dialog({title:nm,wide:true,cancel:"Close",body:`<div class="col">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`})}

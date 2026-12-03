@@ -330,7 +330,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         when (n.optJSONObject("waking")?.s("state")) {
             "waking" -> { Spacer(Modifier.width(6.dp)); Pill("Waking…", warnC()) }
             "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
-            else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else "Offline", crit()) }
+            else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else offLabel(n), if (notAnswering(n)) crit() else offColor(n)) }
         }
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))

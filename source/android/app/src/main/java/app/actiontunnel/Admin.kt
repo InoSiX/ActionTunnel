@@ -81,7 +81,7 @@ fun ConnectorsScreen() {
             if (list.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
             // 0.7.5: the host is offline, so this is the last picture, not live numbers: say so plainly
             if (stale) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Banner("OFFLINE · ${qhost!!.s("name")} is asleep or off. These are the last numbers, from ${ago(at)}; nothing here changes until it is back.", crit()) {
+                Banner("${offLabel(qhost!!).uppercase()} · ${qhost!!.s("name")} is ${offLabel(qhost!!).lowercase()}. These are the last numbers, from ${ago(at)}; nothing here changes until it is back.", crit()) {
                     if (AppState.can("power.wake", qhost.s("id"))) TextButton({ wakeNow(qhost.s("id"), qhost.s("name")) }) { Text("Wake") }
                 }
             }

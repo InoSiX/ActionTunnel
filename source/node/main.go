@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.5"
+	version       = "0.7.6"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -673,6 +673,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
 	m.HandleFunc("POST /api/webui/resolve", site("", a.hWebUIResolve))
+	m.HandleFunc("GET /api/sysinfo", node("metrics.view", a.hSysInfo))
 	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
 	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))

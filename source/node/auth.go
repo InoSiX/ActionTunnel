@@ -971,7 +971,7 @@ func (a *App) hMe(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // ---------- profile pictures (0.7.0) ----------
 
-const avatarMax = 2 << 20 // the picture itself; animated GIFs are often a megabyte or more
+const avatarMax = 5 << 20 // the picture itself; animated GIFs up to 5 MB (0.7.6; 2 MB before)
 
 // avatarTag: a short tag that changes with the picture ("" = none), for image addresses that cache.
 func avatarTag(u *UserRec) string {
@@ -1006,7 +1006,7 @@ func (a *App) hMyAvatar(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		if len(raw) > avatarMax {
-			fail(w, 413, "the picture is larger than 2 MB")
+			fail(w, 413, "the picture is larger than 5 MB")
 			return
 		}
 		// the file must really be what it says (its first bytes)

@@ -214,12 +214,25 @@ fun NodeChips(filter: (JSONObject) -> Boolean = { true }) {
     }
 }
 
-/** A device's name, with "Offline" beside it whenever it is not online (0.7.5: always shown, never hidden). */
+/** Why a device is not online, as it said before leaving (0.7.6): a sleeping PC is "Asleep", not "Offline". */
+fun offLabel(n: JSONObject): String = when (n.s("off")) {
+    "sleep" -> "Asleep"
+    "shutdown" -> "Shut down"
+    "restart" -> "Restarting"
+    "stopped" -> "Service stopped"
+    else -> if (n.s("wake") == "ready" || n.s("wake") == "sleep-only") "Asleep" else "Offline"
+}
+
+/** Asleep is expected and wakes with a tap; the others are worth a warning colour. */
+@Composable
+fun offColor(n: JSONObject): Color = if (offLabel(n) == "Asleep" || offLabel(n) == "Restarting") warnC() else crit()
+
+/** A device's name, with why it is not online beside it whenever it is not (0.7.5: always shown, never hidden). */
 @Composable
 fun NodeLabel(n: JSONObject) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(n.s("name"), maxLines = 1)
-        if (!n.b("online")) Text(if (notAnswering(n)) "  Not answering" else "  Offline", color = crit(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (!n.b("online")) Text(if (notAnswering(n)) "  Not answering" else "  " + offLabel(n), color = if (notAnswering(n)) crit() else offColor(n), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

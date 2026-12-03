@@ -2,13 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"crypto/ed25519"
-	"encoding/base64"
-	"encoding/json"
 	"testing"
 	"time"
 )

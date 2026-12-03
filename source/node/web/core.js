@@ -167,6 +167,12 @@ async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm"
 // ---------- charts ----------
 // 0.7.1: graphs with a soft gradient under the line (each graph has its own gradient id)
 let _gid=0;
+// 0.7.6: the GPU's sensors. LibreHardwareMonitor names the hardware after the card
+// ("NVIDIA GeForce RTX 3080", "AMD Radeon RX 6800"), not "GPU", so the Home tile showed "–".
+const GPU_HW=/gpu|nvidia|geforce|quadro|rtx|radeon|amd.*graphics|intel.*(arc|graphics|iris|uhd)/i;
+function gpuSensors(m){return ((m&&m.sensors)||[]).filter(s=>GPU_HW.test(s.hw)||/^gpu\b/i.test(s.name))}
+function gpuLoad(m){const l=gpuSensors(m).filter(s=>s.kind==="load");const g=l.find(s=>/^gpu core$/i.test(s.name))||l.find(s=>/d3d 3d|3d|core/i.test(s.name))||l[0];return g?g.value:null}
+function gpuTemp(m){const l=gpuSensors(m).filter(s=>s.kind==="temp"&&s.value>0&&s.value<150);const g=l.find(s=>/^gpu core$/i.test(s.name))||l.find(s=>/core/i.test(s.name))||l[0];return g?g.value:null}
 function sparkSVG(vals,max,cls,color){vals=vals||[];if(!vals.length)return`<svg class="${cls||"spark"}"></svg>`;max=max||Math.max(1,...vals);const c=color||"var(--accent)",id="sg"+(++_gid);
  const w=300,h=60,pts=vals.map((v,i)=>`${(i/Math.max(vals.length-1,1)*w).toFixed(1)},${(h-2-(Math.min(v,max)/max)*(h-4)).toFixed(1)}`).join(" ");
  return `<svg class="${cls||"spark"}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="trend"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".38"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs><polyline points="0,${h} ${pts} ${w},${h}" fill="url(#${id})" stroke="none"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`}
@@ -460,7 +466,7 @@ function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
 const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
 // 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
 const OFFL={shutdown:"Shut down",sleep:"Asleep",restart:"Restarting",stopped:"Service stopped",unknown:"Status unknown (???)"};
-const offLabel=n=>OFFL[n.off]||OFFL.unknown;
+const offLabel=n=>(n.off&&n.off!=="unknown"&&OFFL[n.off])||(n.wake==="ready"||n.wake==="sleep-only"?"Asleep":OFFL.unknown); // 0.7.6: a quiet PC that can be woken is called asleep
 function nodeState(n){return n.online?"Online":notAnswering(n)?"Seen, but not answering":offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
 // explains "not answering", with what to check on the device
 ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};dialog({title:(n.name||"Device")+" is not answering",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.</p>

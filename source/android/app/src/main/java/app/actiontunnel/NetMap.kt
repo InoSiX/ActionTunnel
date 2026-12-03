@@ -1,6 +1,13 @@
 package app.actiontunnel
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -117,7 +124,8 @@ fun NetMapScreen() {
                         drawCircle(surface, 10 * px, m); drawCircle(accent, 10 * px, m, style = Stroke(1.5f * px))
                         val lk = tm.measure("🔒", TextStyle(fontSize = 10.sp)); drawText(lk, topLeft = Offset(m.x - lk.size.width / 2, m.y - lk.size.height / 2))
                     }
-                    if (l.s("issue").isNotEmpty()) drawCircle(if (st == "bad") bad else warn, 7 * px, Offset((a.x + b.x) / 2, (a.y + b.y) / 2))
+                    if (l.s("issue").isNotEmpty()) { val mo = Offset((a.x + b.x) / 2, (a.y + b.y) / 2); drawCircle(if (st == "bad") bad else warn, 8 * px, mo)
+                        val ex = tm.measure("!", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = androidx.compose.ui.graphics.Color.White)); drawText(ex, topLeft = Offset(mo.x - ex.size.width / 2, mo.y - ex.size.height / 2)) }
                 }
                 // path legs that are not links (an app on the home Wi-Fi straight to a device)
                 selNode?.a("paths")?.objs()?.forEach { p -> p.a("hops").strs().zipWithNext().forEach { (a, b) ->
@@ -214,6 +222,29 @@ fun NetMapScreen() {
             Card(padding = 12) {
                 Text("Clashing configurations (${cf.size})", fontWeight = FontWeight.SemiBold)
                 cf.forEach { c -> Text(c.s("text"), color = if (c.s("level") == "bad") bad else warn, fontSize = 13.sp); if (c.s("fix").isNotEmpty()) Text("Fix: ${c.s("fix")}", color = mut, fontSize = 12.sp) }
+            }
+        }
+        // 0.7.6: what the lines, colours and "!" marks mean (the Android map had no legend)
+        if (d != null) item {
+            Card(padding = 12) {
+                Text("Legend", fontWeight = FontWeight.SemiBold)
+                @Composable fun lg(c: Color, dash: FloatArray?, w: Float, label: String) = Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                    Canvas(Modifier.size(34.dp, 12.dp)) { drawLine(c, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), w * density, pathEffect = dash?.let { PathEffect.dashPathEffect(it) }) }
+                    Spacer(Modifier.width(8.dp)); Text(label, fontSize = 12.sp) }
+                lg(good, null, 4f, "Cluster address: the way in from outside")
+                lg(good, null, 3f, "Relayed through the Cluster Master")
+                lg(good, floatArrayOf(20f, 10f), 3f, "Direct: the device's own open port")
+                lg(accent, floatArrayOf(4f, 10f), 2.5f, "Action Tunnel VPN")
+                lg(good, null, 1.5f, "Home network")
+                lg(good, null, 3f, "Green: working")
+                lg(warn, null, 3f, "Amber: needs attention")
+                lg(bad, null, 3f, "Red: not working")
+                lg(line, floatArrayOf(10f, 10f), 3f, "Grey dashed: off / not connected")
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                    Box(Modifier.size(16.dp).background(bad, CircleShape), contentAlignment = Alignment.Center) { Text("!", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold) }
+                    Spacer(Modifier.width(8.dp)); Text("A problem on that line. Tap the line to see what is wrong and how to fix it; all of them are listed below.", fontSize = 12.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                    Box(Modifier.size(12.dp).background(warn, CircleShape)); Spacer(Modifier.width(12.dp)); Text("Amber dot on a device: it has a problem (tap it)", fontSize = 12.sp) }
             }
         }
         if (d != null) item {
