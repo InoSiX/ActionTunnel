@@ -423,7 +423,7 @@ fun MainScaffold() {
             text = { Text(n.s("body")) }, confirmButton = { androidx.compose.material3.TextButton({ Notes.popup = null }) { Text("OK") } })
     }
     // the VPN follows the relay holder, and comes back on after the app was restarted
-    Every(30_000) { if (Vpn.state == "on") Vpn.watch() else if (VpnPrefs.wanted && Vpn.state == "off" && AppState.me.length() > 0) Vpn.connect() }
+    // (0.7.5: Vpn.startLoop() in AppState.init does this with or without a screen)
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }

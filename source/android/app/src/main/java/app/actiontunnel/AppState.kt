@@ -72,12 +72,14 @@ object AppState {
             if (s.token.isNotEmpty()) scope.launch { refresh() }
         }
         watchNetwork()
+        Vpn.startLoop()
     }
 
     /** Wi-Fi to mobile data or back: find the best address again (LAN at home, the DNS name away). */
     private fun watchNetwork() {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         var lastLocal: Boolean? = null
+        var lastNet: android.net.Network? = null
         try {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(n: android.net.Network, caps: NetworkCapabilities) {
@@ -85,8 +87,14 @@ object AppState {
                     if (lastLocal != null && lastLocal != local) scope.launch {
                         conn?.let { c -> c.addr = ""; c.onResume(Long.MAX_VALUE) }
                         if (screen == Screen.Main) { kotlinx.coroutines.delay(1500); refresh() }
+                        Vpn.onNetworkChanged()
                     }
                     lastLocal = local
+                }
+                // another Wi-Fi, or mobile data after Wi-Fi was lost: a different network, same kind
+                override fun onAvailable(n: android.net.Network) {
+                    if (lastNet != null && lastNet != n && lastLocal != null) scope.launch { Vpn.onNetworkChanged() }
+                    lastNet = n
                 }
             })
         } catch (_: Exception) {}

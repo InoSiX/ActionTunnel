@@ -15,6 +15,12 @@ const MARK='<span class="mark img" aria-hidden="true"><img src="/assets/icon-64.
 const POP=(()=>{const h=(location.hash||"").slice(2).split("/");if(h[0]!=="pop"||!h[1])return null;const key=h.slice(1).join("/");
  let cfg={};try{cfg=JSON.parse(localStorage.getItem("at_pop_"+key)||"{}")}catch(e){}return {kind:h[1],arg:h.slice(2).join("/"),key,cfg}})();
 const WV=window.chrome&&window.chrome.webview;
+// 0.7.5: in the Windows app the clipboard is read and written by the app itself. WebView2's own
+// permission prompt takes the focus from the page, and the read that asked for it then fails
+// ("Document is not focused"), leaving only Ctrl+V.
+const WVCLIP={n:0,w:{}};if(WV)WV.addEventListener("message",e=>{const d=e.data;if(typeof d==="string"&&d.startsWith("clip:")){const i=d.indexOf(":",5),id=d.slice(5,i),f=WVCLIP.w[id];if(f){delete WVCLIP.w[id];f(d.slice(i+1))}}});
+function clipRead(){if(WV)return new Promise((ok,no)=>{const id=String(++WVCLIP.n);WVCLIP.w[id]=ok;WV.postMessage("win:clipread:"+id);setTimeout(()=>{if(WVCLIP.w[id]){delete WVCLIP.w[id];no(new Error("no answer"))}},4000)});return navigator.clipboard.readText()}
+function clipWrite(t){if(WV){WV.postMessage("win:clipwrite:"+t);return Promise.resolve()}return navigator.clipboard.writeText(t)}
 // ---------- theme ----------
 let theme={mode:"system",pal:"Glacier",sync:true};
 try{const t=JSON.parse(localStorage.getItem("at_theme"));if(t&&t.pal)theme=Object.assign(theme,t)}catch(e){}
@@ -148,7 +154,7 @@ function missingTool(k,on){const t=TOOLS[k];return `<div class="col" style="gap:
 ACT.toolInfo=(a,b)=>dialog({title:TOOLS[a].name,cancel:"Close",body:missingTool(a,b&&b.dataset.on)});
 // copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
 function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
-async function copyText(t){try{await navigator.clipboard.writeText(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
+async function copyText(t){try{await clipWrite(t);toast("Copied")}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("Copied")}catch(_){toast("Select the text and press Ctrl+C")}a.remove()}}
 ACT.copy=a=>copyText(a);
 // 0.7.4: the enlarged code is a modal <dialog> of its own, so it sits on the browser's top
 // layer, above any open dialog, window or bar, and nothing can cover it

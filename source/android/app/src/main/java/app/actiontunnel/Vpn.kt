@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -152,6 +153,59 @@ object Vpn {
         VpnQuick.refresh(AppState.ctx)
     }
 
+    /** A handshake older than this means the path is gone. WireGuard renews it every 2 minutes
+     *  while traffic or keepalives flow, so an older one is from before the network changed (0.7.5). */
+    private const val STALE_MS = 180_000L
+    private fun fresh() = handshake > 0 && System.currentTimeMillis() - handshake < STALE_MS
+    private var retryAt = 0L
+    private var failures = 0
+    @Volatile private var changedAt = 0L
+    private var loop: kotlinx.coroutines.Job? = null
+
+    /**
+     * Runs for as long as the VPN is wanted, in the app's own scope, so it keeps working with no
+     * screen open (0.7.5). Before, the watch ran only on the VPN screen or the main window, and a
+     * failed connect ("error") was never retried: after Wi-Fi to mobile data the tunnel stayed
+     * pointed at the home address.
+     */
+    fun startLoop() {
+        if (loop?.isActive == true) return
+        loop = AppState.scope.launch {
+            while (true) {
+                try {
+                    when {
+                        !VpnPrefs.wanted -> {}
+                        state == "on" -> watch()
+                        (state == "off" || state == "error") && Store.site()?.token?.isNotEmpty() == true &&
+                            System.currentTimeMillis() >= retryAt -> {
+                            connect()
+                            if (state == "error") { failures++; retryAt = System.currentTimeMillis() + minOf(300_000L, 10_000L shl minOf(failures, 5)) }
+                            else { failures = 0; retryAt = 0 }
+                        }
+                    }
+                } catch (_: Exception) {}
+                kotlinx.coroutines.delay(10_000)
+            }
+        }
+    }
+
+    /** The phone moved to another network: take the best address for the new one at once. */
+    suspend fun onNetworkChanged() {
+        if (!VpnPrefs.wanted) return
+        val now = System.currentTimeMillis()
+        if (now - changedAt < 5_000) return // the kind and the network change together: once is enough
+        changedAt = now
+        failures = 0; retryAt = 0
+        if (state != "on") { if (state == "error") connect(); return }
+        kotlinx.coroutines.delay(2000) // let the new network settle
+        lock.withLock {
+            tried.clear()
+            val best = candidates(info).firstOrNull() ?: return@withLock
+            detail = "The network changed. Reconnecting to ${info.s("holderName").ifEmpty { "the Cluster Master" }} at $best…"
+            try { up(best) } catch (e: Exception) { detail = e.message ?: "" }
+        }
+    }
+
     /** Applies a changed option: a quick reconnect when on. */
     suspend fun reapply() { if (state == "on" || state == "connecting") connect() }
 
@@ -170,7 +224,7 @@ object Vpn {
         val holderName = info.s("holderName").ifEmpty { "the Cluster Master" }
         if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
-        if (handshake == 0L && waited > 15_000) {
+        if (!fresh() && waited > 15_000) {
             val next = candidates(info).firstOrNull { it !in tried }
             val holder = info.s("holderName").ifEmpty { "the Cluster Master" }
             val port = info.i("port", 47112)
@@ -188,7 +242,7 @@ object Vpn {
                     try { up(first); detail = "Trying $holder at $first again…" } catch (e: Exception) { detail = e.message ?: "" }
                 }
             }
-        } else if (handshake > 0) { warning = ""; detail = "Connected through $holderName ($endpoint)"; VpnQuick.refresh(AppState.ctx) }
+        } else if (fresh()) { warning = ""; detail = "Connected through $holderName ($endpoint)"; VpnQuick.refresh(AppState.ctx) }
         try {
             val v = AppState.api("GET", "/api/vpn")
             if (v.s("holder").isNotEmpty() && info.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) {

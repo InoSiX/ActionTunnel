@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -749,6 +750,35 @@ var netState struct {
 	checkedAt time.Time
 	resetAt   time.Time
 	doubleNAT bool // the router's internet side has a private address (0.6.3)
+}
+
+// netChangeLoop (0.7.5): a PC that moves to another network (a phone's hotspot, another
+// Wi-Fi) tells the cluster at once. Before, its record kept the home addresses and home's
+// public address for up to 10 minutes, and the map drew it at home.
+func (a *App) netChangeLoop() {
+	sig := func() string {
+		var b strings.Builder
+		for _, n := range localNets() {
+			b.WriteString(n.IP + "/" + strconv.Itoa(n.Mask) + " ")
+		}
+		return b.String()
+	}
+	last := sig()
+	for range time.Tick(15 * time.Second) {
+		now := sig()
+		if now == last {
+			continue
+		}
+		last = now
+		log.Printf("network changed: %s", strings.TrimSpace(now))
+		a.mu.Lock()
+		a.publishSelfLocked()
+		a.mu.Unlock()
+		select {
+		case a.netKick <- true: // forget the old public address and look again
+		default:
+		}
+	}
 }
 
 func (a *App) netLoop() {

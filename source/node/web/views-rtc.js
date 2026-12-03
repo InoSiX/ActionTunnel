@@ -68,7 +68,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};{const pth=w.querySelector(".rtcpath");if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")}}fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
  w.querySelectorAll("[data-rw=g]").forEach(b=>b.onclick=()=>{send({t:"g",a:b.dataset.g});cv.focus()});
  // 0.7.4: clipboard both ways. Text goes to the PC's clipboard (then Ctrl+V there); "Get" asks for the PC's and copies it here.
- const clb=w.querySelector("[data-rw=clip]");if(clb)clb.onclick=async()=>{let mine="";try{mine=await navigator.clipboard.readText()}catch(e){}
+ const clb=w.querySelector("[data-rw=clip]");if(clb)clb.onclick=async()=>{let mine="";try{mine=await clipRead()}catch(e){}
   let get=false;const pr=dialog({title:"Clipboard · "+n.name,fields:[{key:"text",label:"Text for "+n.name+"'s clipboard",type:"textarea",value:mine}],body:'<p class="xs muted">Send puts the text on the PC\'s clipboard: paste it there with Ctrl+V. Get copies the PC\'s clipboard to this device.</p>',ok:"Send",extra:`<button class="btn" type="button" id="rtcclipget">${svg("download",14)} Get the PC's clipboard</button>`});
   const gb=$("#rtcclipget");if(gb!==NOWHERE)gb.onclick=()=>{get=true;$("#dlg").querySelector("[data-close]").click()};
   const k=await pr;if(get){R.wantClip=true;send({t:"clipget"});toast("Asking "+n.name+" for its clipboard…");return}if(!k)return;
@@ -88,7 +88,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   const len=parts.reduce((s,p)=>s+p.length,0),all=new Uint8Array(len);let o=0;parts.forEach(p=>{all.set(p,o);o+=p.length});parts=[];
   if(all[0]===123){note(new TextDecoder().decode(all));return}frames++;draw(all)};
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
-  if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;(navigator.clipboard?navigator.clipboard.writeText(c):Promise.reject()).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
+  if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
   if(j.asking){say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}

@@ -484,6 +484,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.mumbleLoop()
 	go a.indexLoop()
 	go a.netLoop()
+	go a.netChangeLoop()
 	go a.holderWatch()
 	go a.updateLoop()
 	go a.checkUpdateResult()

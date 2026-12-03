@@ -144,20 +144,21 @@ func (a *App) atHomeLocked(n *NodeRec) bool {
 	if h == nil || h == n {
 		return true
 	}
-	if n.PublicIP != "" && h.PublicIP != "" {
-		if n.PublicIP == h.PublicIP {
-			return true
-		}
-		if n.Laptop {
-			return false
-		}
-	}
+	// 0.7.5: the home network decides first. Before, a PC that is not marked as a laptop was
+	// drawn at home whatever its addresses said, so a desktop on a phone's hotspot showed
+	// "On the home network".
 	for _, x := range n.Nets {
 		for _, y := range h.Nets {
 			if sameSubnet(x, y) {
 				return true
 			}
 		}
+	}
+	if n.PublicIP != "" && h.PublicIP != "" {
+		return n.PublicIP == h.PublicIP
+	}
+	if len(n.Nets) > 0 && len(h.Nets) > 0 {
+		return false // both have addresses and none of them share a network
 	}
 	return !n.Laptop
 }

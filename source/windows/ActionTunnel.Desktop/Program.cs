@@ -432,6 +432,11 @@ namespace ActionTunnel.Desktop
             web.CoreWebView2.WebMessageReceived += (s, e) => { string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { } OnPageMessage(msg); };
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
             web.CoreWebView2.ContextMenuRequested += OnContextMenu;
+            // our own pages may use the clipboard without WebView2 asking (0.7.5)
+            web.CoreWebView2.PermissionRequested += (s, e) =>
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
+            };
             return true;
         }
 
@@ -583,6 +588,14 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:top:")) { TopMost = msg.EndsWith("1"); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
+            // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
+            if (msg.StartsWith("win:clipread:"))
+            {
+                string t = ""; try { t = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { }
+                try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(13) + ":" + t); } catch { }
+                return true;
+            }
+            if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
             return false;
         }
     }
