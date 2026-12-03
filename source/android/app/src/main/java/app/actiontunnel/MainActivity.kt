@@ -124,6 +124,18 @@ class MainActivity : FragmentActivity() {
     private var notifDone: CompletableDeferred<Boolean>? = null
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { notifDone?.complete(it) }
     suspend fun notifyPermission(): Boolean { val d = CompletableDeferred<Boolean>(); notifDone = d; notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS); return d.await() }
+    // 0.7.5: Android asks the person before an app removes photos it did not take
+    private var delDone: CompletableDeferred<Boolean>? = null
+    private val delReq = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { delDone?.complete(it.resultCode == RESULT_OK) }
+    suspend fun deleteMedia(uris: List<android.net.Uri>): Boolean {
+        if (uris.isEmpty()) return true
+        if (android.os.Build.VERSION.SDK_INT < 30) // Android 10: no system request; works with all-files access
+            return uris.count { u -> try { contentResolver.delete(u, null, null) > 0 } catch (_: Exception) { false } } > 0
+        val d = CompletableDeferred<Boolean>(); delDone = d
+        val pi = android.provider.MediaStore.createDeleteRequest(contentResolver, uris)
+        delReq.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+        return d.await()
+    }
     private var photoResult: CompletableDeferred<String?>? = null
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val d = photoResult ?: return@registerForActivityResult
@@ -243,6 +255,7 @@ class MainActivity : FragmentActivity() {
         Act.notify = { notifyPermission() } // asked after sign-in, explained first (0.7.4)
         AppState.biometric = { what -> biometric(what) }
         Act.scan = { scanQr() }
+        Act.deleteMedia = { deleteMedia(it) }
         Act.photo = { qrFromPhoto() }
         setContent { AppTheme { Root() } }
         openFrom(intent)
@@ -271,6 +284,7 @@ class MainActivity : FragmentActivity() {
 }
 
 object Act {
+    var deleteMedia: (suspend (List<android.net.Uri>) -> Boolean)? = null
     var vpn: (suspend () -> Boolean)? = null
     var mic: (suspend () -> Boolean)? = null
     var storage: (suspend () -> Boolean)? = null
@@ -491,9 +505,12 @@ fun MainScaffold() {
             // The bar's own height (64 dp) plus the system navigation area below it. A fixed
             // height of 72 dp used to include the gesture or button area, so on phones with
             // three-button navigation the icons were squeezed and hard to press.
-            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-                modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
-                NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
+            if (!wide) Column {
+                AppFooter() // 0.7.5: the apps the person chose, above the navigation
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
+                    NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
+                }
             }
         }
     ) { pad ->
@@ -516,6 +533,7 @@ fun MainScaffold() {
                 // shortcuts to addons, behind a tab on the right edge (0.6.5)
                 ShortcutEdge(Modifier.align(Alignment.CenterEnd))
                 }
+                if (wide) AppFooter()
             }
         }
     }

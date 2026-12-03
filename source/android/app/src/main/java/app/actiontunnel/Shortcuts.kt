@@ -46,6 +46,10 @@ import org.json.JSONObject
 object Shortcuts {
     /** the addon to show when the Addons page opens from a shortcut */
     var focus by mutableStateOf("")
+    /** the cluster's addons, as last fetched (0.7.5: the apps footer offers each one) */
+    var list by mutableStateOf<List<JSONObject>>(emptyList())
+    fun addons() = list
+    suspend fun fetch() { try { list = AppState.api("GET", "/api/connectors").a("connectors").objs() } catch (_: Exception) {} }
     fun pinned(): List<String> = AppState.prefs.optJSONArray("shortcuts")?.strs() ?: emptyList()
     fun save(l: List<String>) {
         AppState.prefs = JSONObject(AppState.prefs.put("shortcuts", JSONArray(l)).toString())

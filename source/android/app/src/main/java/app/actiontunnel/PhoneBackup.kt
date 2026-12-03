@@ -31,6 +31,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -187,6 +200,41 @@ object PhoneBackup {
         } ?: throw Exception("cannot read $loc")
     }
 
+    /**
+     * 0.7.5 "Free up space": the photos and videos that are safely on the destination. Each one is
+     * checked there, byte for byte: the device that keeps it computes its SHA-256, and only a file
+     * whose hash matches the phone's is offered for removal. Files newer than [keepDays] stay.
+     */
+    suspend fun freeable(ctx: Context, keepDays: Int, onProgress: (String) -> Unit): List<Pair<Uri, Long>> = withContext(Dispatchers.IO) {
+        val idx = loadIndex(ctx)
+        val done = idx.optJSONObject("done") ?: return@withContext emptyList()
+        val hashes = idx.optJSONObject("hashes") ?: return@withContext emptyList()
+        val ok = idx.optJSONObject("verified") ?: JSONObject().also { idx.put("verified", it) }
+        val cutoff = System.currentTimeMillis() - keepDays * 86_400_000L
+        val items = scan(ctx, true).filter { done.has(it.key) && it.taken < cutoff }
+        val out = mutableListOf<Pair<Uri, Long>>()
+        for ((i, it) in items.withIndex()) {
+            val h = done.optString(it.key); val loc = hashes.optString(h)
+            if (h.isEmpty() || loc.isEmpty()) continue
+            withContext(Dispatchers.Main) { onProgress("Checking ${i + 1} of ${items.size} on the destination: ${it.name}") }
+            val good = ok.optString(h) == loc || try {
+                val r = AppState.api("GET", "/api/fs/hash?loc=${enc(loc)}")
+                (r.s("sha256") == h && r.l("size") == it.size).also { m -> if (m) ok.put(h, loc) }
+            } catch (_: Exception) { false }
+            if (good) out += it.uri to it.size
+        }
+        saveIndex(ctx, idx)
+        out
+    }
+
+    /** After the phone removed them: forget their entries, so a later scan does not look for them. */
+    fun forget(ctx: Context, uris: List<Uri>) {
+        val idx = loadIndex(ctx); val done = idx.optJSONObject("done") ?: return
+        val ids = uris.map { it.lastPathSegment }.toSet()
+        done.keys().asSequence().toList().filter { k -> k.split(":").getOrNull(1) in ids }.forEach { done.remove(it) }
+        saveIndex(ctx, idx)
+    }
+
     /** Forget what was sent (the next pass checks every photo again; nothing is sent twice that is still on the destination). */
     fun reset(ctx: Context) { indexFile(ctx).delete(); update("total" to 0) }
 }
@@ -209,18 +257,25 @@ fun PhoneBackupScreen() {
     var perm by remember { mutableStateOf(PhoneBackup.mediaPermission(ctx)) }
     var roots by remember { mutableStateOf(JSONObject()) }
     var pick by remember { mutableStateOf(false) }
+    var browse by remember { mutableStateOf(false) }
+    var offer by remember { mutableStateOf<List<Pair<Uri, Long>>?>(null) }
+    var checking by remember { mutableStateOf("") }
+    var keep by remember { mutableStateOf(PhoneBackup.cfg.optInt("keepDays", 30)) }
     LaunchedEffect(Unit) { try { roots = AppState.api("GET", "/api/fs/roots") } catch (_: Exception) {} }
     Every(2000) { perm = PhoneBackup.mediaPermission(ctx) }
     fun save(vararg p: Pair<String, Any?>) { PhoneBackup.update(*p); c = PhoneBackup.cfg; PhoneBackup.schedule(ctx) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Copies this phone's photos and videos to a folder in your cluster, sorted by year and month. Each file is sent once; nothing on the phone is changed or deleted.", fontSize = 14.sp)
+        Text("Copies this phone's photos and videos to a folder in your cluster, sorted by year and month. Each file is sent once. Nothing on the phone is changed or removed unless you choose Free up space below.", fontSize = 14.sp)
         if (!perm) Banner("Action Tunnel needs to read photos and videos for this.", warnC()) {
             androidx.compose.material3.TextButton({ AppState.scope.launchSafe { Act.media?.invoke(); perm = PhoneBackup.mediaPermission(ctx) } }) { Text("Allow") }
         }
         Card(padding = 12) {
             Text("Back up to", fontWeight = FontWeight.SemiBold)
             Text(if (c.s("dst").isEmpty()) "Not chosen yet" else locLabel(c.s("dst")), color = if (c.s("dst").isEmpty()) warnC() else muted(), fontSize = 13.sp)
-            OutlinedButton({ pick = true }) { Text(if (c.s("dst").isEmpty()) "Choose a folder" else "Change") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ pick = true }) { Text(if (c.s("dst").isEmpty()) "Choose a folder" else "Change") }
+                if (c.s("dst").isNotEmpty()) OutlinedButton({ browse = true }) { Text("View backed-up photos") }
+            }
         }
         Card(padding = 12) {
             CheckRow("Back up automatically", c.b("on")) { if (c.s("dst").isEmpty()) pick = true else save("on" to !c.b("on")) }
@@ -239,8 +294,133 @@ fun PhoneBackupScreen() {
             Button({ AppState.scope.launchSafe { PhoneBackup.run(ctx); c = PhoneBackup.cfg } }, Modifier.fillMaxWidth().height(48.dp),
                 enabled = !PhoneBackup.running && perm && c.s("dst").isNotEmpty()) { Text(if (PhoneBackup.running) "Backing up…" else "Back up now") }
         }
+        // 0.7.5: remove from the phone what is safely in the cluster, after checking each copy there
+        if (c.s("dst").isNotEmpty() && c.l("total") > 0) Card(padding = 12) {
+            Text("Free up space", fontWeight = FontWeight.SemiBold)
+            Text("Removes photos and videos from this phone once their copy in the cluster is confirmed: the device that keeps it checks every file byte for byte (SHA-256) before anything is offered. You confirm the list, then Android asks once more.",
+                color = muted(), fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep the newest", fontSize = 13.sp)
+                listOf(0 to "none", 30 to "30 days", 90 to "90 days").forEach { (d, l) ->
+                    androidx.compose.material3.FilterChip(keep == d, { keep = d; PhoneBackup.update("keepDays" to d) }, { Text(l, fontSize = 12.sp) })
+                }
+            }
+            if (checking.isNotEmpty()) Text(checking, color = muted(), fontSize = 12.sp)
+            OutlinedButton({
+                AppState.scope.launchSafe {
+                    checking = "Checking…"
+                    try { offer = PhoneBackup.freeable(ctx, keep) { checking = it } } finally { checking = "" }
+                }
+            }, Modifier.fillMaxWidth(), enabled = checking.isEmpty() && !PhoneBackup.running) { Text("Check and free up space") }
+        }
     }
     if (pick) BackupFolderDialog(roots, c.s("dst")) { loc -> pick = false; if (loc != null) save("dst" to loc, "on" to true) }
+    if (browse) BackupBrowser(c.s("dst")) { browse = false }
+    offer?.let { list ->
+        val total = list.sumOf { it.second }
+        AppDialog({ offer = null }, title = { Text("Free up space") },
+            text = {
+                Text(if (list.isEmpty()) "Nothing to remove: no photo or video older than ${keep} days is confirmed on ${locLabel(c.s("dst"))} yet."
+                    else "${list.size} photos and videos (${bytes(total.toDouble())}) are on ${locLabel(c.s("dst"))}, and each one was checked there: " +
+                        "the copy has exactly the same bytes as the one on this phone.\n\nRemove them from this phone? Android asks you once more. The copies in the cluster stay.")
+            },
+            confirmButton = {
+                if (list.isNotEmpty()) androidx.compose.material3.TextButton({
+                    offer = null
+                    AppState.scope.launchSafe {
+                        val ok = Act.deleteMedia?.invoke(list.map { it.first }) ?: false
+                        if (ok) { PhoneBackup.forget(ctx, list.map { it.first }); AppState.toast("Removed ${list.size} files · ${bytes(total.toDouble())} free") }
+                        else AppState.toast("Nothing was removed")
+                    }
+                }) { Text("Remove from phone", color = crit()) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton({ offer = null }) { Text(if (list.isEmpty()) "OK" else "Keep them") } })
+    }
+}
+
+/** The backup's destination, folder by folder, with pictures of the photos (0.7.5). */
+@Composable
+fun BackupBrowser(root: String, onDone: () -> Unit) {
+    var path by remember { mutableStateOf(root) }
+    var entries by remember { mutableStateOf(listOf<JSONObject>()) }
+    var err by remember { mutableStateOf("") }
+    var view by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(path) {
+        entries = emptyList(); err = ""
+        try { entries = AppState.api("GET", "/api/fs/list?loc=${enc(path)}").a("entries").objs()
+            .sortedWith(compareByDescending<JSONObject> { it.b("dir") }.thenByDescending { it.s("name") }) }
+        catch (e: Exception) { err = e.message ?: "" }
+    }
+    androidx.compose.ui.window.Dialog(onDone, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.activity.compose.BackHandler { if (view != null) view = null else if (path != root) path = path.substringBeforeLast('/') else onDone() }
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (path != root) androidx.compose.material3.IconButton({ path = path.substringBeforeLast('/') }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Up") }
+                Column(Modifier.weight(1f)) {
+                    Text("Backed-up photos", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(locLabel(path), color = muted(), fontSize = 12.sp, maxLines = 1)
+                }
+                androidx.compose.material3.IconButton(onDone) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Close") }
+            }
+            if (err.isNotEmpty()) Banner(err, crit())
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(104.dp), Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(entries.size, key = { entries[it].s("name") }) { i ->
+                    val e = entries[i]; val loc = path + "/" + e.s("name")
+                    Column(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { if (e.b("dir")) path = loc else if (isPicture(e.s("name"))) view = loc else Downloads.add(ctx = AppState.ctx, loc = loc, name = e.s("name"), size = e.l("size")) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                            if (e.b("dir")) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Folder, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                            else RemoteThumb(loc, Modifier.fillMaxSize())
+                        }
+                        Text(e.s("name"), fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(4.dp))
+                    }
+                }
+            }
+            if (entries.isEmpty() && err.isEmpty()) Text("Nothing here yet.", color = muted())
+        }
+        view?.let { loc ->
+            androidx.compose.ui.window.Dialog({ view = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clickable { view = null }, contentAlignment = Alignment.Center) {
+                    RemoteThumb(loc, Modifier.fillMaxSize(), full = true)
+                }
+            }
+        }
+    }
+}
+
+fun isPicture(n: String) = n.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp")
+
+/** A picture of a file in the cluster: the device's thumbnail, or the photo itself for [full]. Kept in memory while the app runs. */
+object RemoteImages {
+    val cache = android.util.LruCache<String, android.graphics.Bitmap>(48)
+    suspend fun load(loc: String, full: Boolean): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+        val key = (if (full) "f:" else "t:") + loc
+        cache.get(key) ?: try {
+            val c = AppState.conn ?: return@withContext null
+            c.rawGet(if (full) "/api/fs/read?preview=1&loc=${enc(loc)}" else "/api/fs/thumb?loc=${enc(loc)}").use { r ->
+                if (!r.isSuccessful) return@use null
+                val bytes = r.body?.bytes() ?: return@use null
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                var s = 1; val want = if (full) 2048 else 320
+                while (maxOf(o.outWidth, o.outHeight) / s > want) s *= 2
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+            }?.also { cache.put(key, it) }
+        } catch (_: Exception) { null }
+    }
+}
+
+@Composable
+fun RemoteThumb(loc: String, modifier: Modifier, full: Boolean = false) {
+    var bmp by remember(loc, full) { mutableStateOf(RemoteImages.cache.get((if (full) "f:" else "t:") + loc)) }
+    var tried by remember(loc, full) { mutableStateOf(false) }
+    LaunchedEffect(loc, full) { if (bmp == null) { bmp = RemoteImages.load(loc, full); tried = true } }
+    val b = bmp
+    if (b != null) androidx.compose.foundation.Image(b.asImageBitmap(), null, modifier,
+        contentScale = if (full) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
+    else if (tried) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Movie, null, Modifier.size(32.dp), tint = muted())
+    else androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
 }
 
 /** A published folder on a device, or a storage, plus a subfolder ("Phone backup/<this phone>" by default). */
