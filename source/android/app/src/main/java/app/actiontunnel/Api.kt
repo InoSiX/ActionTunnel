@@ -26,15 +26,73 @@ class ApiError(val code: Int, msg: String, val data: JSONObject = JSONObject()) 
 
 fun sha256Hex(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-/** Accepts a server only if its certificate's SHA-256 is one of the site's pinned device fingerprints. */
-class PinnedTrust(private val pins: () -> Set<String>, private val tofu: ((String) -> Unit)? = null) : X509TrustManager {
+/**
+ * What the app accepts besides the pinned device certificates (0.7.6). Normally every device's
+ * fingerprint is obtained automatically from the cluster and nothing else is trusted. When the
+ * internet name ends at something else (a router or reverse proxy with its own certificate,
+ * or an imported certificate that ran out), these let the VPN and the app connect anyway.
+ */
+object CertPolicy {
+    /** A certificate signed by a public authority (Let's Encrypt and so on) for the name dialled. */
+    var publicCa: Boolean get() = Store.bool("certPublic", true); set(v) = Store.putBool("certPublic", v)
+    /** A self-signed certificate that is not one of the cluster's: learned the first time (trust on first use). */
+    var selfSigned: Boolean get() = Store.bool("certSelf", false); set(v) = Store.putBool("certSelf", v)
+    /** A certificate past its end date. */
+    var expired: Boolean get() = Store.bool("certExpired", false); set(v) = Store.putBool("certExpired", v)
+    /** Whatever the server sends (remembered, so a later change is noticed in the list). */
+    var any: Boolean get() = Store.bool("certAny", false); set(v) = Store.putBool("certAny", v)
+    /** Fingerprints accepted under these options, shown in the VPN screen (and removable). */
+    var learned: Set<String> get() = Store.str("certLearned", "").split(",").filter { it.isNotBlank() }.toSet()
+        set(v) = Store.putStr("certLearned", v.joinToString(","))
+    fun learn(fp: String) { if (fp !in learned) learned = learned + fp }
+
+    private val system: X509TrustManager by lazy {
+        val f = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+        f.init(null as java.security.KeyStore?); f.trustManagers.filterIsInstance<X509TrustManager>().first()
+    }
+
+    /** null when accepted, else why not. */
+    fun judge(chain: Array<out X509Certificate>, authType: String?, host: String?): String? {
+        val leaf = chain[0]; val fp = sha256Hex(leaf.encoded)
+        if (fp in learned) return null
+        if (any) { learn(fp); return null }
+        val expiredNow = try { leaf.checkValidity(); false } catch (_: java.security.cert.CertificateExpiredException) { true } catch (_: java.security.cert.CertificateNotYetValidException) { true }
+        if (expiredNow && !expired) return "the server's certificate has expired"
+        if (publicCa && host != null && !isIpLiteral("$host:0")) {
+            val ok = try { system.checkServerTrusted(chain, authType ?: "RSA"); true }
+                catch (e: java.security.cert.CertificateException) { expiredNow && expired && (e.cause is java.security.cert.CertificateExpiredException || e.message?.contains("expired", true) == true) }
+            if (ok && hostMatches(leaf, host)) return null
+        }
+        val selfSignedCert = chain.size == 1 && leaf.subjectX500Principal == leaf.issuerX500Principal
+        if (selfSignedCert && selfSigned) { learn(fp); return null }
+        return "certificate does not match the cluster (pinned fingerprint)"
+    }
+
+    private fun hostMatches(c: X509Certificate, host: String): Boolean {
+        val names = (c.subjectAlternativeNames ?: emptyList()).filter { it[0] == 2 }.map { it[1].toString().lowercase() }
+        val h = host.lowercase()
+        return names.any { n -> n == h || (n.startsWith("*.") && h.endsWith(n.substring(1)) && h.count { it == '.' } == n.count { it == '.' }) }
+    }
+}
+
+/** Accepts a server if its certificate's SHA-256 is one of the site's pinned device fingerprints (or CertPolicy allows it). */
+class PinnedTrust(private val pins: () -> Set<String>, private val tofu: ((String) -> Unit)? = null) : javax.net.ssl.X509ExtendedTrustManager() {
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: java.net.Socket?) {}
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: javax.net.ssl.SSLEngine?) {}
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) = check(chain, authType, null)
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?, socket: java.net.Socket?) =
+        check(chain, authType, (socket as? javax.net.ssl.SSLSocket)?.handshakeSession?.peerHost)
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?, engine: javax.net.ssl.SSLEngine?) =
+        check(chain, authType, engine?.peerHost)
+    private fun check(chain: Array<out X509Certificate>, authType: String?, host: String?) {
         if (chain.isEmpty()) throw java.security.cert.CertificateException("no certificate")
         val fp = sha256Hex(chain[0].encoded)
         val p = pins()
         if (p.isEmpty() && tofu != null) { tofu.invoke(fp); return }
-        if (fp !in p) throw java.security.cert.CertificateException("certificate does not match the cluster (pinned fingerprint)")
+        if (fp in p) return
+        // 0.7.6: what the person allowed (public, self-signed, expired, or anything)
+        CertPolicy.judge(chain, authType, host)?.let { throw java.security.cert.CertificateException(it) }
     }
     override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
 }

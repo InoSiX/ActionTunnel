@@ -26,6 +26,16 @@ var roleNames = map[string]string{
 	"addons":    "Addons without a chosen device",
 }
 
+// primaryLocked: the first device in the relay order (the Primary Cluster Master, 0.7.6). Caller holds a.mu.
+func (a *App) primaryLocked() string {
+	for _, id := range a.relayOrderFull() {
+		if a.recGet("node", id) != nil {
+			return id
+		}
+	}
+	return ""
+}
+
 // secondaryLocked: the second device in the relay order. Caller holds a.mu.
 func (a *App) secondaryLocked() string {
 	seen := map[string]bool{}

@@ -119,11 +119,15 @@ func vpnNote(ip, proto, dst, result string) {
 // dnsUpstreams: the holder's own name servers, when it has a resolv.conf (Linux,
 // Synology, Pi). Elsewhere (Windows) lookups go through the system resolver.
 func dnsUpstreams() []string {
+	out := []string{}
+	// 0.7.6: the site's own Pi-hole first, so VPN clients are filtered as at home
+	if ph, _ := piholeUpstream.Load().(string); ph != "" {
+		out = append(out, ph)
+	}
 	b, err := os.ReadFile("/etc/resolv.conf")
 	if err != nil {
-		return nil
+		return out
 	}
-	out := []string{}
 	for _, ln := range strings.Split(string(b), "\n") {
 		f := strings.Fields(ln)
 		if len(f) >= 2 && f[0] == "nameserver" {

@@ -390,9 +390,42 @@ fun VpnScreen() {
         item {
             IconLabelButton(Icons.Outlined.Shield, "Diagnostics: copy or share what the phone and $holder see") { diag = true }
         }
+        item { CertPolicyCard() }
         item {
             Text("The VPN uses WireGuard to $holder on UDP ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +
                 "If your router doesn't open the port by itself (UPnP), forward UDP ${status.i("port", 47112)} to $holder.", color = muted(), fontSize = 12.sp)
+        }
+    }
+}
+
+
+/**
+ * Certificates (0.7.6): what the VPN and the app accept when the cluster's address answers with
+ * a certificate that is not one of its devices' own (fingerprints are obtained from the cluster
+ * automatically, and those always work).
+ */
+@Composable
+fun CertPolicyCard() {
+    var pub by remember { mutableStateOf(CertPolicy.publicCa) }
+    var self by remember { mutableStateOf(CertPolicy.selfSigned) }
+    var exp by remember { mutableStateOf(CertPolicy.expired) }
+    var any by remember { mutableStateOf(CertPolicy.any) }
+    var learned by remember { mutableStateOf(CertPolicy.learned) }
+    Card(padding = 16) {
+        Text("Certificates", fontWeight = FontWeight.SemiBold)
+        Text("Your devices' own certificates are obtained from the cluster automatically and always work. These are for an internet name that ends somewhere else first (a router or a reverse proxy) or a certificate that ran out.", color = muted(), fontSize = 12.sp)
+        @Composable fun opt(v: Boolean, label: String, set: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(v, { set(it) }); Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f)) }
+        opt(pub, "Accept a certificate from a public authority (such as Let's Encrypt) for the name") { pub = it; CertPolicy.publicCa = it }
+        opt(self, "Accept a self-signed certificate (remembered the first time)") { self = it; CertPolicy.selfSigned = it }
+        opt(exp, "Accept an expired certificate") { exp = it; CertPolicy.expired = it }
+        opt(any, "Accept whatever certificate the server sends (remembered)") { any = it; CertPolicy.any = it }
+        if (self || exp || any) Text("The connection stays encrypted, but the app can no longer tell for sure that it reaches your own cluster. Use these only for a server you control.", color = warnC(), fontSize = 12.sp)
+        if (learned.isNotEmpty()) {
+            Text("Accepted so far", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            learned.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(f.take(16) + "…" + f.takeLast(8), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton({ CertPolicy.learned = CertPolicy.learned - f; learned = CertPolicy.learned }) { Text("Forget", fontSize = 12.sp) } } }
         }
     }
 }

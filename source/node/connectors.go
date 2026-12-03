@@ -59,6 +59,7 @@ type ConnView struct {
 	ItemActions []map[string]any `json:"itemActions"`
 	Events      []string         `json:"events,omitempty"`
 	Raw         map[string]any   `json:"raw,omitempty"` // the numbers behind the tiles, for screens made for this connector
+	Stale       string           `json:"stale,omitempty"` // 0.7.6: the last good view, shown while this refresh failed
 }
 
 type Connector interface {
@@ -83,8 +84,13 @@ type connRuntime struct {
 	err     string
 	started time.Time // when this device began talking to the service
 	everOK  bool      // the service has answered at least once
+	lastOK  time.Time // 0.7.6: when it last answered
 	mu      sync.Mutex
 }
+
+// connGrace: a service that answered within this long and fails one refresh keeps showing
+// its last view (marked stale) instead of "Establishing connection" or an error (0.7.6).
+const connGrace = 90 * time.Second
 
 // connWarmup: for this long after an addon is added (or changed, or this device started),
 // a failed answer is shown as "Establishing connection" rather than as an error, since
@@ -644,6 +650,9 @@ func makeConnector(r ConnRec) (Connector, error) {
 		}
 		return newAsus(r.Settings), nil
 	case "pihole":
+		if r.Settings["hosted"] == "1" { // 0.7.6: a Pi-hole of its own on the chosen device
+			return newPiholeHosted(r.Settings), nil
+		}
 		if r.Settings["url"] == "" {
 			return nil, errors.New("enter the Pi-hole address")
 		}
@@ -666,17 +675,23 @@ func (a *App) connectorHost(r ConnRec) string {
 
 func (a *App) connectorLoop() {
 	spaceWarned := map[string]time.Time{}
+	hostedDir = a.dir
 	for {
 		a.mu.Lock()
 		self := a.node.NodeID
+		piholeUpstream.Store(a.piholeDNSLocked())
 		want := map[string]ConnRec{}
 		for _, rr := range a.recList("connector") {
 			if c := decode[ConnRec](rr); c != nil && a.connectorHost(*c) == self {
 				want[rr.ID] = *c
 			}
 		}
+		prevRT := map[string]*connRuntime{}
 		for id, rt := range a.conns {
 			if w, ok := want[id]; !ok || !equalJSON(w, rt.rec) {
+				if ok && w.Type == rt.rec.Type {
+					prevRT[id] = rt
+				}
 				delete(a.conns, id)
 			}
 		}
@@ -684,6 +699,12 @@ func (a *App) connectorLoop() {
 			if a.conns[id] == nil {
 				c, err := makeConnector(rec)
 				rt := &connRuntime{id: id, rec: rec, c: c, started: time.Now()}
+				// 0.7.6: a changed rule or name does not make the screen start over
+				if p := prevRT[id]; p != nil && equalJSON(p.rec.Settings, rec.Settings) {
+					p.mu.Lock()
+					rt.last, rt.everOK, rt.lastOK = p.last, p.everOK, p.lastOK
+					p.mu.Unlock()
+				}
 				if err != nil {
 					rt.err = err.Error()
 				}
@@ -836,9 +857,10 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for i := range in.Rules { // grants and owners are never taken from the client
 		in.Rules[i].Grant, in.Rules[i].Owner = "", ""
 	}
+	var old *ConnRec
 	if in.ID == "" {
 		in.ID = "cn-" + randHex(6)
-	} else if old := decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
+	} else if old = decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
 		for _, k := range []string{"pass", "password", "token", "apikey"} {
 			if in.Settings[k] == "" && old.Settings[k] != "" {
 				in.Settings[k] = old.Settings[k]
@@ -849,6 +871,23 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				in.Rules[i].Grant, in.Rules[i].Owner = old.Rules[i].Grant, old.Rules[i].Owner
 			}
 		}
+	}
+	// 0.7.6: a Pi-hole run by Action Tunnel lives on the Primary or the Secondary Cluster
+	// Master (always on, the devices everyone else already relies on), with a password made here
+	if in.Type == "pihole" && in.Settings["hosted"] == "1" {
+		p, sec := a.primaryLocked(), a.secondaryLocked()
+		if in.Host == "" {
+			in.Host = p
+		}
+		if in.Host != p && in.Host != sec {
+			fail(w, 400, "Pi-hole runs on the Primary or the Secondary Cluster Master")
+			return
+		}
+		if in.Settings["pass"] == "" {
+			in.Settings["pass"] = randHex(12)
+		}
+		// its web interface, on the device that runs it (for "Open web interface")
+		in.Settings["url"] = fmt.Sprintf("http://localhost:%d/admin/", piholeWebPort)
 	}
 	for i := range in.Rules {
 		ru := &in.Rules[i]
@@ -919,10 +958,11 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	ch := make(chan res, 1)
 	go func() {
 		v, err := rt.c.View()
-		if err == nil {
+		if err == nil && v != nil && v.Status != "connecting" {
 			rt.mu.Lock()
 			rt.last = v
 			rt.everOK = true
+			rt.lastOK = time.Now()
 			rt.mu.Unlock()
 		}
 		ch <- res{v, err}
@@ -935,6 +975,15 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	select {
 	case x := <-ch:
 		if x.err != nil {
+			rt.mu.Lock()
+			last, ok := rt.last, time.Since(rt.lastOK) < connGrace
+			rt.mu.Unlock()
+			if last != nil && ok {
+				st := *last
+				st.Stale = x.err.Error()
+				writeJSON(w, 200, &st)
+				return
+			}
 			if warming() {
 				writeJSON(w, 200, connecting(x.err.Error()))
 				return
