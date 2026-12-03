@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -199,7 +200,18 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	sortEntries(ents)
-	out := map[string]any{"entries": ents, "path": "/" + l.Path}
+	// 0.7.6: a fingerprint of this one folder (not its subfolders): a pane showing it asks for
+	// only this every few seconds and reloads when it changes
+	hs := sha256.New()
+	for _, e := range ents {
+		fmt.Fprintf(hs, "%s|%d|%d|%v\n", e.Name, e.Size, e.Mod, e.Dir)
+	}
+	stamp := hex.EncodeToString(hs.Sum(nil))[:16]
+	if r.URL.Query().Get("stamp") == "1" {
+		writeJSON(w, 200, map[string]any{"stamp": stamp})
+		return
+	}
+	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
 	if l.Kind == "n" && a.folderIsSysRoot(l.Folder) {
 		out["sysRoot"] = true // the whole system disk: the page warns before changes (0.7.1)
 	}

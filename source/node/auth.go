@@ -222,7 +222,10 @@ type Ctx struct {
 	IP      string
 	Proxied bool
 	Scope   []string
-	Target  string
+	// Grant (0.7.6): a transfer grant signed by the device that forwarded the request, which
+	// holds the session's key. The device that runs the job has none of its own.
+	Grant  string
+	Target string
 }
 
 type ctxHandler func(http.ResponseWriter, *http.Request, *Ctx)
@@ -267,9 +270,8 @@ func (a *App) verifyAssertion(tok, method, path string) (*assertion, *UserRec, e
 	}
 	pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
 	if as.Dl != "" {
-		if as.M == "*" {
-			return nil, nil, errors.New("a delegated key cannot make long-lived grants")
-		}
+		// 0.7.6: a delegated key (a sign-in link's session) may make transfer grants too; they
+		// stop working with the delegation, which is checked on every use
 		dk, err := a.verifyDelegation(as.Dl, u.Name)
 		if err != nil {
 			return nil, nil, err
@@ -377,7 +379,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if err != nil {
 			return nil, 401, err.Error()
 		}
-		return &Ctx{U: u, Name: as.U, Dev: as.D, IP: r.Header.Get("X-AT-Client"), Proxied: true, Scope: as.Sc}, 0, ""
+		return &Ctx{U: u, Name: as.U, Dev: as.D, IP: r.Header.Get("X-AT-Client"), Proxied: true, Scope: as.Sc, Grant: r.Header.Get("X-AT-Grant")}, 0, ""
 	}
 	var s *Session
 	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
@@ -1581,6 +1583,9 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		}
 	}
 	req.ContentLength = r.ContentLength
+	if g := a.forwardGrant(c, r, req); g != "" {
+		req.Header.Set("X-AT-Grant", g)
+	}
 	req.Header.Del("X-AT-Node")
 	q := req.URL.Query()
 	q.Del("node")

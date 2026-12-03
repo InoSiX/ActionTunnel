@@ -58,7 +58,13 @@ VIEWS.files=async V=>{
   const all=[],roots=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>(isSysRoot(n,f)?roots:all).push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
   F.panes[i].loc=first?`n/${first.id}/${pickFolder(first)}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||roots[0]||"")}
   loadPane(i)}
- drawQueue()};
+ drawQueue();
+ // 0.7.6: each pane watches the folder it shows (that folder only, not below it) and reloads
+ // when something there changes; the selection is kept
+ S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;[0,1].forEach(watchPane)},4000))};
+async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc;P.watching=true;
+ try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
+  await loadPane(i);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
 const isSysRoot=(n,f)=>((n&&n.sysRoots)||[]).includes(f);
 const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
@@ -69,7 +75,9 @@ async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)re
   el.innerHTML=paneHead(i)+`<div class="empty col" style="gap:10px;align-items:center"><p>${esc(n.name)} has no shared folders yet${p[1]===F.roots.self?" (this is the device you are using)":""}. Share a folder on it to copy files to or from it.</p>${can("devices.config",p[1])?`<button class="btn pri" data-act="paneShareOn" data-arg="${esc(p[1])}">${svg("folder",16)}Share a folder on ${esc(n.name)}</button>`:'<p class="xs muted">An administrator can share one in Settings › Shared folders.</p>'}</div>`;return}}
  if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
  el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=P.loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));drawPane(i)}
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=P.loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
+  // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
+  if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
  catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
 // ---- devices above each pane (0.6.9): icon and name; the list below holds only that device's folders ----
 function paneDevs(){const d=[],self=F.roots.self;F.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name,self:n.id===self,icon:devIcon(nd),off:!n.online,none:!n.folders.length})});
@@ -153,12 +161,19 @@ ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+lo
   d.querySelector("#sres")?.remove();d.querySelector(".db").insertAdjacentHTML("beforeend",`<div id="sres" class="filelist"><table><tbody>${r.results.map(x=>`<tr><td>${svg(x.dir?"folder":"file",16)} <a href="#" data-act="paneJump" data-pane="${a}" data-arg="${esc(joinLoc(P.loc,(x.path||"").replace(/^\//,"").split("/").slice(0,-1).join("/")))}">${esc(x.path)}</a></td><td class="r small muted">${x.dir?"":bytes(x.size)}</td></tr>`).join("")||'<tr><td class="empty">No matches</td></tr>'}</tbody></table></div>`);return false}})};
 ACT.paneJump=(a,b)=>{$("#dlg").close();F.panes[+b.dataset.pane].loc=a.replace(/\/$/,"");loadPane(+b.dataset.pane)};
 ACT.paneUpload=a=>{const inp=document.createElement("input");inp.type="file";inp.multiple=true;inp.onchange=()=>uploadFiles(+a,[...inp.files]);inp.click()};
+// 0.7.6: every transfer prompt has its buttons in the same order, at the right: Cancel, Move, Copy
+function moveCopyDialog(title,body,noMove){return dialog({title,body,ok:"Copy",
+ mid:`<button class="btn" type="button" id="fdmove" ${noMove?'disabled title="A browser cannot remove the originals from this computer; use Copy"':""}>Move</button>`,
+ init:d=>{const m=d.querySelector("#fdmove");if(m)m.onclick=ev=>{ev.preventDefault();d.dataset.mode="move";d.querySelector("#dok").click()}},onOk:(v,d)=>({mode:d.dataset.mode||"copy"})})}
+// the Windows app knows where dropped files are on the computer (WebView2 hands them over)
+function wvFilePaths(files){return new Promise(ok=>{if(!WV||!WV.postMessageWithAdditionalObjects){ok(null);return}const id=String(++WVCLIP.n);WVCLIP.w[id]=t=>{try{ok(JSON.parse(t))}catch(e){ok(null)}};
+ try{WV.postMessageWithAdditionalObjects("win:paths:"+id,files)}catch(e){delete WVCLIP.w[id];ok(null);return}setTimeout(()=>{if(WVCLIP.w[id]){delete WVCLIP.w[id];ok(null)}},3000)})}
 async function uploadFiles(i,files){const P=F.panes[i];for(const f of files){const loc=joinLoc(P.loc,f.name);let off=0;const chunk=8<<20;
  while(off<f.size||(off===0&&f.size===0)){const blob=f.slice(off,Math.min(off+chunk,f.size));
   const r=await fetch("/api/fs/write?loc="+encodeURIComponent(loc)+"&off="+off,{method:"PUT",headers:{"X-AT":"1"},body:blob,credentials:"same-origin"});
-  if(r.status===409){const j=await r.json();off=j.size;continue}if(!r.ok){const j=await r.json().catch(()=>({}));toast("Upload failed: "+(j.error||r.status),6000);return}
+  if(r.status===409){const j=await r.json();off=j.size;continue}if(!r.ok){const j=await r.json().catch(()=>({}));toast("Upload failed: "+(j.error||r.status),6000);return false}
   off+=blob.size;toast(`Uploading ${f.name}: ${Math.round(100*off/Math.max(1,f.size))}%`,2000);if(f.size===0)break}}
- toast("Upload finished");loadPane(i)}
+ toast("Upload finished");loadPane(i);return true}
 function copySpec(){const s=F.panes[0].sel.size?0:1,P=F.panes[s],D=F.panes[1-s];return {src:[...P.sel].map(n=>joinLoc(P.loc,n)),dst:D.loc,srcLabel:locLabel(P.loc),dstLabel:locLabel(D.loc),side:s}}
 const jobFields=(v)=>[{key:"mode",label:"Mode",type:"select",value:v.mode||"copy",options:[["copy","Copy"],["move","Move (delete the original after a verified copy)"],["sync","One-way sync (copy new and changed files)"]]},
  {key:"conflict",label:"If a file already exists",type:"select",value:v.conflict||"skip",options:[["skip","Skip it"],["overwrite","Overwrite"],["keepboth","Keep both"],["newer","Keep the newer one"]]},
@@ -166,11 +181,12 @@ const jobFields=(v)=>[{key:"mode",label:"Mode",type:"select",value:v.mode||"copy
  {key:"sleepAfter",label:"Put devices I woke back to sleep when done",type:"check",value:!!v.sleepAfter},{key:"bwKb",label:"Bandwidth limit (KB/s, 0 = none)",type:"number",value:v.bwKb||0,adv:true}];
 ACT.copyto=async()=>{const sp=copySpec();if(!sp.src.length)return;
  if(sp.dst.startsWith("p/"))return sendToPhone(sp);if(sp.src[0].startsWith("p/")){toast("A phone's own files are opened in the Action Tunnel app on the phone",6000);return}const asleep=[F.panes[0].cached,F.panes[1].cached].some(Boolean);
- await dialog({title:"Copy "+sp.src.length+" item(s)",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b><br>to <b>${esc(sp.dstLabel)}</b></p>${asleep?'<div class="banner warn small">A device here is asleep. It is woken first, then the job checks the paths still exist.</div>':""}<p class="small muted">The devices move the data directly; this browser can be closed while it runs.</p>`,
- fields:jobFields({sleepAfter:asleep}).filter(f=>!asleep||(f.key!=="wake"&&f.key!=="sleepAfter")),ok:asleep?"Wake › Transfer › Sleep":"Start",
- extra:asleep?`<button class="btn" type="button" id="wakexfer">Wake › Transfer</button>`:"",
- init:d=>{const b=d.querySelector("#wakexfer");if(b)b.onclick=async e=>{e.preventDefault();const v=formValues(d.querySelector("#dform"));v.wake=true;v.sleepAfter=false;try{const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Waking, then transferring on "+(j.nodeName||""));d.close();F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}}},
- onOk:async v=>{if(asleep){v.wake=true;v.sleepAfter=true}const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast((asleep?"Waking, then transferring on ":"Transfer started on ")+(j.nodeName||"")+(asleep?"; back to sleep when done":""));F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}})};
+ await dialog({title:"Transfer "+sp.src.length+" item(s)",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b><br>to <b>${esc(sp.dstLabel)}</b></p>${asleep?'<div class="banner warn small">A device here is asleep. It is woken first, then the job checks the paths still exist.</div>':""}<p class="small muted">The devices move the data directly; this browser can be closed while it runs.</p>`,
+ fields:jobFields({sleepAfter:asleep}).filter(f=>f.key!=="mode"&&(!asleep||(f.key!=="wake"&&f.key!=="sleepAfter"))).concat([{key:"sync",label:"One-way sync: copy only new and changed files",type:"check",value:false,adv:true}]),ok:"Copy",
+ mid:`<button class="btn" type="button" id="xfmove" title="Delete the originals after a verified copy">Move</button>`,
+ extra:asleep?`<button class="btn" type="button" id="wakexfer" title="Wake the device, transfer, and leave it awake">Wake › Copy, stay awake</button>`:"",
+ init:d=>{d.querySelector("#xfmove").onclick=ev=>{ev.preventDefault();d.dataset.mode="move";d.querySelector("#dok").click()};const b=d.querySelector("#wakexfer");if(b)b.onclick=async e=>{e.preventDefault();const v=formValues(d.querySelector("#dform"));v.wake=true;v.sleepAfter=false;v.mode=v.sync?"sync":"copy";delete v.sync;try{const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Waking, then transferring on "+(j.nodeName||""));d.close();F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}}},
+ onOk:async(v,d)=>{v.mode=d.dataset.mode||(v.sync?"sync":"copy");delete v.sync;if(asleep){v.wake=true;v.sleepAfter=true}const j=await api("/api/jobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast((asleep?"Waking, then transferring on ":"Transfer started on ")+(j.nodeName||"")+(asleep?"; back to sleep when done":""));F.panes[sp.side].sel.clear();drawPane(sp.side);drawQueue()}})};
 ACT.savejob=async()=>{const sp=copySpec();if(!sp.src.length){toast("Select files or folders first");return}
  await dialog({title:"Save as job",body:`<p class="small">From <b>${esc(sp.srcLabel)}</b> to <b>${esc(sp.dstLabel)}</b>. Saved jobs run on demand or from a schedule (Admin › Schedules).</p>`,
  fields:[{key:"name",label:"Job name",required:true,value:"Copy to "+sp.dstLabel}].concat(jobFields({mode:"sync"})),ok:"Save",onOk:async v=>{await api("/api/savedjobs","POST",Object.assign({src:sp.src,dst:sp.dst},v));toast("Saved")}})};
@@ -184,7 +200,7 @@ function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
  const acts=j.finished?`<button class="btn sm" data-act="jobact" data-arg="rerun" data-id="${j.id}" data-node="${j.node}">Run again</button><button class="btn sm ghost" data-act="jobact" data-arg="remove" data-id="${j.id}" data-node="${j.node}">Remove</button>`
   :`${st==="paused"?`<button class="btn sm" data-act="jobact" data-arg="resume" data-id="${j.id}" data-node="${j.node}">${svg("play",14)}Resume</button>`:`<button class="btn sm" data-act="jobact" data-arg="pause" data-id="${j.id}" data-node="${j.node}">${svg("pause",14)}Pause</button>`}${st==="queued"?`<button class="btn sm ghost" data-act="jobact" data-arg="up" data-id="${j.id}" data-node="${j.node}" aria-label="Move up">↑</button>`:""}<button class="btn sm danger" data-act="jobact" data-arg="cancel" data-id="${j.id}" data-node="${j.node}">Cancel</button>`;
  const pill={running:"acc",done:"good",failed:"crit",attention:"warn",canceled:"",queued:"",waiting:"acc",paused:"warn"}[st]||"";
- return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow"><b>${esc(j.name)}</b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p></div><span class="pill ${pill}">${esc(cap(st))}</span></div>
+ return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow"><b>${esc(j.name)}</b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p>${j.path?`<p class="xs muted" title="How the data travels">${svg("hub",12)} ${esc(j.path)}</p>`:""}</div><span class="pill ${pill}">${esc(cap(st))}</span></div>
  ${!j.finished||st==="done"?barHTML(p,100,101):""}<div class="row between small muted"><span>${!j.finished&&!j.total&&!j.files?esc(j.current||(st==="queued"?"Waiting for its turn (two transfers run at a time on a device)":"Getting ready…")):`${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.skipped?` · ${j.skipped} skipped`:""}${j.resumed?" · resumed from partial file":""}`}</span><span>${j.phase==="verifying"&&!j.finished?`<span class="spin"></span> Checking the copy of ${esc(j.current||"")} on the destination`:st==="running"&&j.speed?rate(j.speed)+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):j.finished?when(j.finished):esc(j.current||"")}</span></div>
  ${j.error?`<p class="small crit">${esc(j.error)}</p>`:""}<div class="row" style="gap:6px">${acts}<button class="btn sm ghost" data-act="joblog" data-id="${j.id}">Details</button></div></div>`}
 S.jobs=[];
@@ -321,13 +337,17 @@ document.addEventListener("dragleave",e=>{if(!e.relatedTarget)dragTip("")});
 document.addEventListener("dragend",()=>{FD.src=null;dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"))});
 document.addEventListener("drop",async e=>{if(S.view!=="files")return;const t=dropTarget(e);dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||t.self)return;
  if(!FD.src){const fl=[...(e.dataTransfer.files||[])];if(!fl.length)return;e.preventDefault();if(t.loc.startsWith("p/")){toast("Copy files to the phone from a device or storage");return}
-  const P=F.panes[t.i],keep=P.loc;P.loc=t.loc;await uploadFiles(t.i,fl);if(t.tr){P.loc=keep;loadPane(t.i)}return}
+  // 0.7.6: files from the computer ask too. Move is offered in the Windows app, which can put
+  // the originals in the Recycle Bin once every upload has finished; a browser cannot.
+  const paths=WV?await wvFilePaths(fl):null;
+  const r=await moveCopyDialog(`Upload to ${t.label}`,`<p class="small">${fl.length>1?fl.length+" files":`<b>${esc(fl[0].name)}</b>`} from this computer<br>into <b>${esc(locLabel(t.loc))}</b></p>${paths?'<p class="xs muted">Move puts the originals in the Recycle Bin once the upload has finished.</p>':""}`,!paths);
+  if(!r)return;const P=F.panes[t.i],keep=P.loc;P.loc=t.loc;const ok=await uploadFiles(t.i,fl);if(t.tr){P.loc=keep;loadPane(t.i)}
+  if(ok&&r.mode==="move"&&paths&&paths.length===fl.length){WV.postMessage("win:recycle:"+JSON.stringify(paths));toast("Uploaded; the originals are in the Recycle Bin",5000)}return}
  e.preventDefault();const src=FD.src;FD.src=null;if(t.loc===src.loc)return;
  const items=src.names.map(n=>joinLoc(src.loc,n));
  if(t.loc.startsWith("p/")){await sendToPhone({src:items,dst:t.loc,srcLabel:locLabel(src.loc),dstLabel:locLabel(t.loc),side:src.pane});return}
  if(src.loc.startsWith("p/"))return;
- const r=await dialog({title:`Place in ${t.label}`,body:`<p class="small">${src.names.length>1?src.names.length+" items":`<b>${esc(src.names[0])}</b>`} from <b>${esc(locLabel(src.loc))}</b><br>into <b>${esc(locLabel(t.loc))}</b></p>`,
-  extra:`<button class="btn" type="button" id="fdcopy">Copy</button>`,ok:"Move",init:d=>{d.querySelector("#fdcopy").onclick=ev=>{ev.preventDefault();d.dataset.mode="copy";d.querySelector("#dok").click()}},onOk:(v,d)=>({mode:d.dataset.mode||"move"})});
+ const r=await moveCopyDialog(`Place in ${t.label}`,`<p class="small">${src.names.length>1?src.names.length+" items":`<b>${esc(src.names[0])}</b>`} from <b>${esc(locLabel(src.loc))}</b><br>into <b>${esc(locLabel(t.loc))}</b></p>`);
  if(!r)return;try{const j=await api("/api/jobs","POST",{src:items,dst:t.loc,mode:r.mode,conflict:"keepboth",verify:true,wake:true});toast((r.mode==="move"?"Moving":"Copying")+" on "+(j.nodeName||"")+". Follow it in Transfers.",5000);F.panes[src.pane].sel.clear();drawQueue();setTimeout(()=>{loadPane(0);loadPane(1)},2500)}catch(err){toast(err.message,6000)}});
 
 // ---------- Files 0.7.0: columns, names, right-click, text, archives, previews ----------

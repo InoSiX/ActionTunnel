@@ -15,10 +15,36 @@ async function pollActivity(){try{const r=await api("/api/activity");S.activity=
  nb.classList.toggle("hide",!r.count);$("#navactn").textContent=r.count;nb.title=r.active.length?`${r.active.length} running, ${r.scheduled.length} scheduled`:`${r.scheduled.length} scheduled`;
  b.classList.toggle("hide",!r.count);b.innerHTML=`${svg("transfers",18)}<span class="small">${r.active.length?r.active.length+" running":r.scheduled.length+" scheduled"}</span>`;
  b.title=r.active.length?`${r.active.length} transfer${r.active.length===1?"":"s"} running`:`${r.scheduled.length} transfer${r.scheduled.length===1?"":"s"} scheduled`}catch(e){}}
-ACT.activity=async()=>{const r=S.activity;
- await dialog({title:"Transfers",wide:true,cancel:"Close",extra:`<button class="btn" type="button" data-act="actAll">All transfers</button>`,body:
-  `<h4 class="lbl">Running and queued</h4>${r.active.length?r.active.map(jobRow).join(""):'<p class="small muted">Nothing is running.</p>'}
-   <h4 class="lbl" style="margin-top:12px">Scheduled (next 7 days)</h4>${r.scheduled.length?r.scheduled.map(s=>`<div class="li" style="padding:6px 0;border-top:1px solid var(--line)"><span>${s.backup?svg("backup",16):svg("transfers",16)} <b>${esc(s.name)}</b><br><span class="xs muted">${esc(s.jobs.join(", "))}</span></span><span class="small">${when(s.next)}</span></div>`).join(""):'<p class="small muted">Nothing scheduled.</p>'}`})};
+// 0.7.6: the Transfers window updates itself every 5 seconds while it is open (it was a
+// snapshot before: the Windows app showed nothing new until it was closed and opened again).
+// It can be minimised to a dock along the bottom, or popped out into a window of its own.
+function actBody(r){return `<h4 class="lbl">Running and queued</h4>${r.active.length?r.active.map(jobRow).join(""):'<p class="small muted">Nothing is running.</p>'}
+   <h4 class="lbl" style="margin-top:12px">Scheduled (next 7 days)</h4>${r.scheduled.length?r.scheduled.map(s=>`<div class="li" style="padding:6px 0;border-top:1px solid var(--line)"><span>${s.backup?svg("backup",16):svg("transfers",16)} <b>${esc(s.name)}</b><br><span class="xs muted">${esc(s.jobs.join(", "))}</span></span><span class="small">${when(s.next)}</span></div>`).join(""):'<p class="small muted">Nothing scheduled.</p>'}`}
+ACT.activity=async()=>{const r=S.activity;const x=$("#xferdock");if(x!==NOWHERE)x.remove();
+ const p=dialog({title:"Transfers",wide:true,cancel:"Close",extra:`<button class="btn" type="button" data-act="xferMin" title="Minimise to the bottom of the window">${AWI.min} Minimise</button><button class="btn" type="button" data-act="popOut" data-arg="transfers">${svg("popout",16)}Pop out</button><button class="btn" type="button" data-act="actAll">All transfers</button>`,body:`<div id="actlive">${actBody(r)}</div>`});
+ const t=setInterval(async()=>{const d=$("#dlg"),el=d.querySelector("#actlive");if(!d.open||!el){clearInterval(t);return}
+  await pollActivity();if(!document.activeElement||!el.contains(document.activeElement))el.innerHTML=actBody(S.activity)},5000);
+ await p;clearInterval(t)};
+ACT.xferMin=()=>{const d=$("#dlg");if(d.open){if(d._res){const r=d._res;d._res=null;r(null)}d.close()}xferDock()};
+// the dock: one line per running transfer, with its bar, speed and path
+function xferDockRow(j){const p=j.total?100*j.done/j.total:0;
+ return `<div class="col" style="gap:3px;padding:6px 0;border-top:1px solid var(--line)"><div class="row between nowrap small"><b class="ell">${esc(j.name)}</b><span class="muted">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
+  <span class="xs muted ell">${j.total?pct(p)+" · "+j.filesDone+"/"+j.files+" files":esc(j.current||"Getting ready…")}${j.path?" · "+esc(j.path):""}</span></div>`}
+function xferDock(){if(POP)return;let w=$("#xferdock");
+ if(w===NOWHERE){let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}
+  w=document.createElement("div");w.className="adock";w.id="xferdock";
+  w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("transfers",16)}</span><b class="ell">Transfers</b></span><span class="awctl">${awBtns(false)}</span></header><div class="awb" id="xferdockb"><p class="small muted">Loading…</p></div>`;
+  dk.appendChild(w);
+  const end=()=>{clearInterval(w._t);w.remove()};
+  w.querySelector("[data-aw=close]").onclick=end;
+  w.querySelector("[data-aw=expand]").onclick=()=>{end();ACT.activity()};
+  w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
+  let idle=0;const draw=async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}await pollActivity();const a=S.activity.active||[];
+   $("#xferdockb").innerHTML=a.length?a.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';
+   if(a.length)idle=0;else if(++idle>=6)end()}; // closes itself 30 seconds after the last one ends
+  w._t=setInterval(draw,5000);draw()}}
+// shown by itself as soon as a transfer is started from this window
+window.xferStarted=()=>{if(!POP&&!$("#dlg").open)setTimeout(xferDock,600)};
 ACT.actAll=()=>{$("#dlg").close();go("transfers")};
 
 // ---------- About ----------

@@ -853,10 +853,6 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for i := range in.Rules {
 		ru := &in.Rules[i]
 		if ru.Action == "transfer" && ru.Grant == "" {
-			if c.Sess == nil || c.Sess.Priv == nil {
-				fail(w, 400, "sign in again on this device to save transfer rules")
-				return
-			}
 			spec := JobSpec{Src: []string{ru.SrcLoc}, Dst: ru.Dst}
 			a.mu.Unlock()
 			g, err := a.makeGrant(c, spec, 365, "connector:"+in.ID)

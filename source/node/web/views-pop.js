@@ -11,13 +11,14 @@ ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),"popup,width=760,height=640");
  if(!w)toast("The browser blocked the window. Allow popups for this address and try again.",6000)};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"]};
+const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
  if(POP.kind==="media"){const d=mediaData(POP.arg);return d?d.names[d.k]||"Viewer":"Viewer"}
  if(POP.kind==="site"){return (POP.title||"Offline website")}
  if(POP.kind==="clip")return "Universal clipboard";
+ if(POP.kind==="transfers")return "Transfers";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return "Screen "+((+mon||0)+1)+(n?" · "+n.name:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}

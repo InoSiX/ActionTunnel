@@ -509,7 +509,7 @@ fun DestBar(onDone: () -> Unit) {
         Text("${st.sel.size} → ${subPath(st.dst.loc).substringAfterLast(" / ")}", Modifier.weight(1f).padding(horizontal = 6.dp), fontSize = 12.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         val ctx = LocalContext.current
         val allowed = AppState.canAny("files.transfer") || isPhoneLoc(st.src.loc) || st.dst.loc == PHONE_KEY
-        fun go(sleepAfter: Boolean) {
+        fun go(sleepAfter: Boolean, move: Boolean = false) {
             AppState.scope.launchSafe {
                 val names = st.sel.toList()
                 val srcs = names.map { st.src.loc.trimEnd('/') + "/" + it }
@@ -533,13 +533,20 @@ fun DestBar(onDone: () -> Unit) {
                         AppState.toast("Sent to ${r.s("phone")}: it downloads them when its app is open"); st.sel.clear(); onDone()
                     }
                     else -> {
-                        val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(srcs), "dst" to st.dst.loc,
+                        val j = AppState.api("POST", "/api/jobs", jobj("src" to AppState.jsonArr(srcs), "dst" to st.dst.loc, "mode" to if (move) "move" else "copy",
                             "verify" to true, "wake" to true, "sleepAfter" to sleepAfter, "topOnly" to !st.withSub))
-                        AppState.toast(if (asleep) "Waking, then copying on ${j.s("nodeName")}${if (sleepAfter) "; it goes back to sleep when done" else ""}" else "Copying on ${j.s("nodeName")}")
+                        if (move) AppState.toast("Moving on ${j.s("nodeName")}: the originals are removed after each verified copy") else AppState.toast(if (asleep) "Waking, then copying on ${j.s("nodeName")}${if (sleepAfter) "; it goes back to sleep when done" else ""}" else "Copying on ${j.s("nodeName")}")
                         st.sel.clear(); onDone()
                     }
                 }
             }
+        }
+        // 0.7.6: the same order as everywhere else, at the right: Cancel, Move, Copy
+        val canMove = allowed && !isPhoneLoc(st.src.loc) && !isPhoneLoc(st.dst.loc) && st.dst.loc != PHONE_KEY && !isInbox(st.dst.loc)
+        TextButton({ st.sel.clear(); onDone() }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", fontSize = 12.sp) }
+        if (canMove) {
+            OutlinedButton({ go(asleep, move = true) }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Move", fontSize = 12.sp) }
+            Spacer(Modifier.width(6.dp))
         }
         // a sleeping device is involved (0.6.3): wake it and copy, or wake, copy and put it back to sleep
         if (allowed && asleep) {
@@ -551,7 +558,7 @@ fun DestBar(onDone: () -> Unit) {
                 Text("Wake › Copy › Sleep", fontSize = 12.sp)
             }
         } else if (allowed) Button({ go(false) }, Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
-            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Copy here", fontSize = 13.sp)
+            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Copy", fontSize = 13.sp)
         }
     }
 }

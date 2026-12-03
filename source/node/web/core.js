@@ -44,6 +44,7 @@ async function api(path,method,body,node){
  const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node),routed=!node&&r.headers.get("X-AT-Via");if(who&&want&&who!==want&&!routed){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
  if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
+ if(r.ok&&o.method==="POST"&&/^\/api\/(jobs|savedjobs\/run|foldersync\/run)$/.test(path)&&window.xferStarted)window.xferStarted();
  if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
  return j}
 const nodeApi=(path,method,body)=>api(path,method,body,S.node);
@@ -122,7 +123,7 @@ function dialog(o){
  if(d._res){const r=d._res;d._res=null;r(null)}
  d.innerHTML=`<div class="dh"><h3>${esc(o.title)}</h3><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div>
  <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row end">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
- <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
+ <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.mid||""}${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
  return new Promise(res=>{
   let done=false;const res1=res;res=v=>{if(done)return;done=true;if(d._res===res)d._res=null;res1(v)};d._res=res;
   const close=v=>{res(v);if(d.open)d.close()};

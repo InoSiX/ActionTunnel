@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -79,6 +83,7 @@ type Job struct {
 	Source    string         `json:"source,omitempty"` // phone, schedule, connector
 	Node      string         `json:"node"`
 	NodeName  string         `json:"nodeName"`
+	Path      string         `json:"path,omitempty"` // how the data travels (0.7.6), filled in when listed
 
 	pause, cancel bool
 	answer        chan [2]string
@@ -365,10 +370,14 @@ func (q *JobQueue) exec(j *Job) {
 		q.execCompress(j, open, srcs, dst, dstStore, finish)
 		return
 	}
-	// check sources and build the file list
+	// check that every source is there (a missing one pauses and asks)
 	q.set(j, func() { j.Current = "Counting the files…" })
-	items := []jobItem{}
-	var total int64
+	type topSrc struct {
+		l   Loc
+		dir bool
+		e   Entry
+	}
+	tops := []topSrc{}
 	for i := 0; i < len(srcs); i++ {
 		l := srcs[i]
 		if contains(j.Skip, l.String()) {
@@ -376,16 +385,10 @@ func (q *JobQueue) exec(j *Job) {
 		}
 		st, err := open(l)
 		if err == nil {
-			// a separate connection for listing, because some protocols cannot list during a transfer
 			var e Entry
 			e, err = st.Stat(l.Path)
 			if err == nil {
-				if e.Dir {
-					walkStore(st, l, l.Base(), &items, &total, j.TopOnly)
-				} else {
-					items = append(items, jobItem{src: l, rel: l.Base(), size: e.Size, mod: e.Mod})
-					total += e.Size
-				}
+				tops = append(tops, topSrc{l, e.Dir, e})
 				continue
 			}
 		}
@@ -413,7 +416,62 @@ func (q *JobQueue) exec(j *Job) {
 			return
 		}
 	}
-	if total > 0 {
+	// 0.7.6: the folders are listed in the background, on connections of their own, while
+	// the copy starts with the first files found. Before, nothing moved until every folder
+	// had been counted.
+	var lmu sync.Mutex
+	items := []jobItem{}
+	var total int64
+	walking := false
+	add := func(it jobItem) {
+		lmu.Lock()
+		items = append(items, it)
+		total += it.size
+		n, t := len(items), total
+		lmu.Unlock()
+		q.set(j, func() { j.Total, j.Files = t, n })
+	}
+	dirs := []topSrc{}
+	for _, t := range tops {
+		if t.dir {
+			dirs = append(dirs, t)
+		} else {
+			add(jobItem{src: t.l, rel: t.l.Base(), size: t.e.Size, mod: t.e.Mod})
+		}
+	}
+	if len(dirs) > 0 {
+		// each folder gets a listing connection of its own; a server that allows only one
+		// login is listed on the job's connection first, before anything is copied from it
+		type walkSrc struct {
+			t  topSrc
+			st Store
+		}
+		bg := []walkSrc{}
+		for _, t := range dirs {
+			if ws, err := a.openStore(t.l, auth); err == nil {
+				bg = append(bg, walkSrc{t, ws})
+			} else if st, err := open(t.l); err == nil {
+				walkStoreFn(st, t.l, t.l.Base(), j.TopOnly, add)
+			}
+		}
+		walking = true
+		go func() {
+			for _, w := range bg {
+				walkStoreFn(w.st, w.t.l, w.t.l.Base(), j.TopOnly, add)
+				w.st.Close()
+			}
+			lmu.Lock()
+			walking = false
+			n, tt := len(items), total
+			lmu.Unlock()
+			q.set(j, func() { j.logf("%d files, %s", n, humanBytes(tt)) })
+			if free, ok := a.freeAt(dst); ok && tt > 0 && free < uint64(tt) {
+				q.set(j, func() {
+					j.logf("warning: %s to copy but only %s free at the destination", humanBytes(tt), humanBytes(int64(free)))
+				})
+			}
+		}()
+	} else if total > 0 {
 		if free, ok := a.freeAt(dst); ok && free < uint64(total) {
 			q.set(j, func() {
 				j.Status = "attention"
@@ -427,47 +485,210 @@ func (q *JobQueue) exec(j *Job) {
 			q.set(j, func() { j.Attention = nil })
 		}
 	}
+	lmu.Lock()
+	w0, n0, t0 := walking, len(items), total
+	lmu.Unlock()
 	q.set(j, func() {
-		j.Status, j.Total, j.Files, j.Current = "running", total, len(items), ""
-		j.logf("%d files, %s", len(items), humanBytes(total))
+		j.Status, j.Current = "running", ""
+		if !w0 {
+			j.logf("%d files, %s", n0, humanBytes(t0))
+		}
 	})
-	var doneBefore int64
-	for _, it := range items {
-		if j.cancel {
-			finish("canceled", "")
-			return
+
+	// 0.7.6: the hash check of a copied file runs on a connection of its own while the next
+	// file is copied. A file whose check fails is copied again in the next round.
+	var fmu sync.Mutex
+	failed := []jobItem{}
+	failMsg := map[string]string{}
+	fail := func(it jobItem, err error) {
+		fmu.Lock()
+		failed = append(failed, it)
+		failMsg[it.rel] = err.Error()
+		fmu.Unlock()
+		q.set(j, func() { j.logf("%s: %v (will be tried again)", it.rel, err) })
+	}
+	type verifyTask struct {
+		it          jobItem
+		part, final string
+		want        []byte
+		srcStore    Store
+	}
+	var doneBefore int64 // bytes copied, also lowered by the checker when a copy fails its check
+	var vq chan verifyTask
+	var vwg sync.WaitGroup
+	moved := make(chan verifyTask, 64) // verified moves: the source is removed by the copy loop
+	pendingVerify := int32(0)
+	var pvmu sync.Mutex
+	if j.Verify {
+		if vs, err := a.openStore(dst, auth); err == nil {
+			vq = make(chan verifyTask, 4)
+			vwg.Add(1)
+			go func() {
+				defer vwg.Done()
+				defer vs.Close()
+				buf := make([]byte, 1<<20)
+				for t := range vq {
+					err := verifyPart(vs, t.part, t.want, buf)
+					if err == nil {
+						if _, e := vs.Stat(t.final); e == nil {
+							vs.Remove(t.final)
+						}
+						err = vs.Rename(t.part, t.final)
+					} else {
+						vs.Remove(t.part)
+					}
+					if err != nil {
+						atomic.AddInt64(&doneBefore, -t.it.size) // counted again when the retry copies it
+						q.set(j, func() { j.FilesDone-- })
+						fail(t.it, err)
+					} else if j.Mode == "move" {
+						moved <- t
+					}
+					pvmu.Lock()
+					pendingVerify--
+					pvmu.Unlock()
+				}
+			}()
 		}
-		for j.pause && !j.cancel {
-			q.set(j, func() { j.Status, j.Speed = "paused", 0 })
-			time.Sleep(time.Second)
-		}
-		q.set(j, func() { j.Status, j.Current = "running", it.rel })
-		srcStore, err := open(it.src)
-		if err != nil {
-			finish("failed", err.Error())
-			return
-		}
-		dl := dst.Join(it.rel)
-		skipped, err := q.copyOne(j, srcStore, it, dstStore, dl, doneBefore)
-		doneBefore += it.size
-		if err != nil {
-			if j.cancel {
-				finish("canceled", "")
+	}
+	drainMoved := func() {
+		for {
+			select {
+			case t := <-moved:
+				t.srcStore.Remove(t.it.src.Path)
+			default:
 				return
 			}
-			finish("failed", it.rel+": "+err.Error())
-			return
 		}
-		q.set(j, func() {
-			j.Done = doneBefore
-			j.FilesDone++
-			if skipped {
-				j.Skipped++
+	}
+	copyPass := func(list func(i int) (jobItem, bool)) bool {
+		for i := 0; ; i++ {
+			it, ok := list(i)
+			if !ok {
+				return true
 			}
-		})
-		if j.Mode == "move" && !skipped {
-			srcStore.Remove(it.src.Path)
+			if j.cancel {
+				return false
+			}
+			for j.pause && !j.cancel {
+				q.set(j, func() { j.Status, j.Speed = "paused", 0 })
+				time.Sleep(time.Second)
+			}
+			drainMoved()
+			q.set(j, func() { j.Status, j.Current = "running", it.rel })
+			srcStore, err := open(it.src)
+			if err != nil {
+				fail(it, err)
+				continue
+			}
+			dl := dst.Join(it.rel)
+			var later func(part, final string, want []byte)
+			if vq != nil {
+				later = func(part, final string, want []byte) {
+					pvmu.Lock()
+					pendingVerify++
+					pvmu.Unlock()
+					vq <- verifyTask{it: it, part: part, final: final, want: want, srcStore: srcStore}
+				}
+			}
+			skipped, err := q.copyOne(j, srcStore, it, dstStore, dl, atomic.LoadInt64(&doneBefore), later)
+			if err != nil {
+				if j.cancel {
+					return false
+				}
+				d := atomic.LoadInt64(&doneBefore)
+				q.set(j, func() { j.Done = d })
+				fail(it, err)
+				continue
+			}
+			d := atomic.AddInt64(&doneBefore, it.size)
+			q.set(j, func() {
+				j.Done = d
+				j.FilesDone++
+				if skipped {
+					j.Skipped++
+				}
+			})
+			if j.Mode == "move" && !skipped && later == nil {
+				srcStore.Remove(it.src.Path)
+			}
 		}
+	}
+	// the first round follows the listing as it grows
+	ok := copyPass(func(i int) (jobItem, bool) {
+		for {
+			lmu.Lock()
+			if i < len(items) {
+				it := items[i]
+				lmu.Unlock()
+				return it, true
+			}
+			w := walking
+			lmu.Unlock()
+			if !w || j.cancel {
+				return jobItem{}, false
+			}
+			q.set(j, func() { j.Current = "Listing the files…" })
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+	waitVerify := func() {
+		for {
+			pvmu.Lock()
+			n := pendingVerify
+			pvmu.Unlock()
+			if n <= 0 || j.cancel {
+				break
+			}
+			q.set(j, func() { j.Phase, j.Current, j.Speed = "verifying", fmt.Sprintf("Checking %d copied file(s)…", n), 0 })
+			time.Sleep(300 * time.Millisecond)
+		}
+		q.set(j, func() { j.Phase = "" })
+		drainMoved()
+	}
+	waitVerify()
+	// then up to two more rounds for the files that failed
+	for round := 1; ok && round <= 2; round++ {
+		fmu.Lock()
+		again := failed
+		failed = nil
+		fmu.Unlock()
+		if len(again) == 0 {
+			break
+		}
+		q.set(j, func() { j.logf("round %d: trying %d file(s) again", round+1, len(again)) })
+		time.Sleep(time.Duration(round) * 3 * time.Second)
+		ok = copyPass(func(i int) (jobItem, bool) {
+			if i < len(again) {
+				return again[i], true
+			}
+			return jobItem{}, false
+		})
+		waitVerify()
+	}
+	if vq != nil {
+		close(vq)
+		vwg.Wait()
+		drainMoved()
+	}
+	if !ok || j.cancel {
+		finish("canceled", "")
+		return
+	}
+	fmu.Lock()
+	left := append([]jobItem{}, failed...)
+	fmu.Unlock()
+	if len(left) > 0 {
+		names := []string{}
+		for i, it := range left {
+			if i == 5 {
+				names = append(names, fmt.Sprintf("and %d more", len(left)-5))
+				break
+			}
+			names = append(names, it.rel+" ("+failMsg[it.rel]+")")
+		}
+		finish("failed", fmt.Sprintf("%d of %d files could not be copied after 3 tries: %s", len(left), len(items), strings.Join(names, "; ")))
+		return
 	}
 	if j.Mode == "move" {
 		for _, l := range srcs {
@@ -480,6 +701,49 @@ func (q *JobQueue) exec(j *Job) {
 	}
 	indexDirty.Store(true)
 	finish("done", "")
+}
+
+// walkStoreFn lists a folder and hands each file over as it is found (0.7.6).
+func walkStoreFn(st Store, l Loc, rel string, topOnly bool, add func(jobItem)) {
+	ents, err := st.List(l.Path)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		cl := l.Join(e.Name)
+		if e.Dir {
+			if !topOnly {
+				walkStoreFn(st, cl, rel+"/"+e.Name, false, add)
+			}
+		} else if !strings.HasSuffix(e.Name, ".atpart") {
+			add(jobItem{src: cl, rel: rel + "/" + e.Name, size: e.Size, mod: e.Mod})
+		}
+	}
+}
+
+// verifyPart: the hash of a copied part, read back by the store that holds it.
+func verifyPart(dst Store, part string, want []byte, buf []byte) error {
+	var sum []byte
+	if hs, ok := dst.(Hasher); ok {
+		sum, _ = hs.Hash(part)
+	}
+	if sum == nil {
+		vr, err := dst.Open(part, 0)
+		if err != nil {
+			return err
+		}
+		vh := sha256.New()
+		_, cerr := io.CopyBuffer(vh, vr, buf)
+		vr.Close()
+		if cerr != nil {
+			return cerr
+		}
+		sum = vh.Sum(nil)
+	}
+	if !bytes.Equal(sum, want) {
+		return errors.New("the copy does not match the original (hash check failed); it was removed")
+	}
+	return nil
 }
 
 func walkStore(st Store, l Loc, rel string, items *[]jobItem, total *int64, topOnly bool) {
@@ -518,7 +782,7 @@ func removeEmptyDirs(st Store, p string) bool {
 }
 
 // copyOne copies a file with resume, conflict handling and an optional hash check.
-func (q *JobQueue) copyOne(j *Job, src Store, it jobItem, dst Store, dl Loc, before int64) (bool, error) {
+func (q *JobQueue) copyOne(j *Job, src Store, it jobItem, dst Store, dl Loc, before int64, verifyLater func(part, final string, want []byte)) (bool, error) {
 	final := dl.Path
 	if e, err := dst.Stat(final); err == nil && !e.Dir {
 		switch j.Conflict {
@@ -609,6 +873,10 @@ func (q *JobQueue) copyOne(j *Job, src Store, it jobItem, dst Store, dl Loc, bef
 	}
 	if err := w.Close(); err != nil {
 		return false, err
+	}
+	if j.Verify && verifyLater != nil {
+		verifyLater(part, final, h.Sum(nil)) // checked and renamed while the next file copies (0.7.6)
+		return false, nil
 	}
 	if j.Verify {
 		// 0.7.0: the device holding the copy reads it back itself and sends only the hash;
@@ -786,9 +1054,24 @@ func (a *App) afterJob(j *Job) {
 // ---------- creating jobs ----------
 
 func (a *App) makeGrant(c *Ctx, spec JobSpec, days int, bind string) (string, error) {
-	if c.Sess == nil || c.Sess.Priv == nil {
-		return "", errors.New("sign in again on this device to start transfers")
+	sc := grantScope(spec)
+	if c.Sess != nil && c.Sess.Priv == nil && c.Sess.DPriv != nil && c.Sess.DCert != "" {
+		// 0.7.6: a sign-in link's session signs with its delegated key
+		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: "*", E: time.Now().AddDate(0, 0, days).Unix(), M: "*", P: "*", D: c.Dev, J: bind, Sc: sc, Dl: c.Sess.DCert}), nil
 	}
+	if c.Sess == nil || c.Sess.Priv == nil {
+		// 0.7.6: forwarded from the device the app talks to, which signed the grant for it.
+		// Before, this failed with "sign in again on this device to start transfers".
+		if c.Proxied && c.Grant != "" {
+			return a.checkForwardedGrant(c, sc, bind)
+		}
+		return "", errors.New("this device cannot sign transfers for your session: open Action Tunnel on the device you signed in to, or sign in here")
+	}
+	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: "*", E: time.Now().AddDate(0, 0, days).Unix(), M: "*", P: "*", D: c.Dev, J: bind, Sc: sc}), nil
+}
+
+// grantScope: what a transfer grant opens: every location, and waking their devices.
+func grantScope(spec JobSpec) []string {
 	sc := []string{"fs:" + spec.Dst}
 	nodes := map[string]bool{}
 	for _, s := range append(append([]string{}, spec.Src...), spec.Dst) {
@@ -797,10 +1080,115 @@ func (a *App) makeGrant(c *Ctx, spec JobSpec, days int, bind string) (string, er
 			nodes[l.ID] = true
 		}
 	}
+	ns := []string{}
 	for n := range nodes {
+		ns = append(ns, n)
+	}
+	sort.Strings(ns)
+	for _, n := range ns {
 		sc = append(sc, "power:"+n)
 	}
-	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: "*", E: time.Now().AddDate(0, 0, days).Unix(), M: "*", P: "*", D: c.Dev, J: bind, Sc: sc}), nil
+	return sc
+}
+
+// checkForwardedGrant accepts a grant signed elsewhere when it is the person's own, made
+// for this job and covering every location in it (0.7.6).
+func (a *App) checkForwardedGrant(c *Ctx, want []string, bind string) (string, error) {
+	i := strings.IndexByte(c.Grant, '.')
+	if i < 0 {
+		return "", errors.New("bad forwarded grant")
+	}
+	pb, err := base64.RawURLEncoding.DecodeString(c.Grant[:i])
+	var as assertion
+	if err != nil || json.Unmarshal(pb, &as) != nil {
+		return "", errors.New("bad forwarded grant")
+	}
+	if !strings.EqualFold(as.U, c.Name) || as.M != "*" || (as.J != bind && !(bind != "job" && as.J == "job")) {
+		return "", errors.New("the forwarded grant is not for this transfer")
+	}
+	have := map[string]bool{}
+	for _, x := range as.Sc {
+		have[x] = true
+	}
+	for _, x := range want {
+		if !have[x] {
+			return "", errors.New("the forwarded grant does not cover " + strings.TrimPrefix(x, "fs:"))
+		}
+	}
+	// the signature itself (the account's key or a delegation)
+	a.mu.Lock()
+	u := a.userRec(as.U)
+	a.mu.Unlock()
+	if u == nil {
+		return "", errors.New("unknown user")
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(c.Grant[i+1:])
+	pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
+	if as.Dl != "" {
+		a.mu.Lock()
+		dk, err := a.verifyDelegation(as.Dl, u.Name)
+		a.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		pk = dk
+	}
+	if len(pk) != ed25519.PublicKeySize || !ed25519.Verify(pk, []byte(c.Grant[:i]), sig) {
+		return "", errors.New("the forwarded grant's signature does not match")
+	}
+	return c.Grant, nil
+}
+
+// forwardGrant: on the device that holds the session's key, a transfer grant for a job
+// that another device will create (POST /api/jobs and /api/savedjobs through X-AT-Node).
+// The body is read and put back unchanged, apart from a saved job's new id.
+func (a *App) forwardGrant(c *Ctx, r *http.Request, req *http.Request) string {
+	if r.Method != "POST" || (r.URL.Path != "/api/jobs" && r.URL.Path != "/api/savedjobs") || c.Sess == nil || (c.Sess.Priv == nil && c.Sess.DPriv == nil) {
+		return ""
+	}
+	if r.ContentLength > 4<<20 {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		return ""
+	}
+	var in struct {
+		ID string `json:"id"`
+		JobSpec
+	}
+	setBody := func(nb []byte) {
+		req.Body = io.NopCloser(bytes.NewReader(nb))
+		req.ContentLength = int64(len(nb))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(nb)), nil }
+	}
+	setBody(b)
+	if json.Unmarshal(b, &in) != nil {
+		return ""
+	}
+	bind, days := "job", 30
+	if r.URL.Path == "/api/savedjobs" {
+		if in.ID == "" {
+			// the id is chosen here, so the grant can be bound to it
+			in.ID = "sj-" + randHex(6)
+			var m map[string]any
+			if json.Unmarshal(b, &m) == nil {
+				m["id"] = in.ID
+				if nb, err := json.Marshal(m); err == nil {
+					setBody(nb)
+				}
+			}
+		}
+		bind, days = "savedjob:"+in.ID, 365
+	}
+	if validSpec(&in.JobSpec) != nil {
+		return ""
+	}
+	g, err := a.makeGrant(c, in.JobSpec, days, bind)
+	if err != nil {
+		return ""
+	}
+	return g
 }
 
 func validSpec(s *JobSpec) error {
@@ -1081,7 +1469,89 @@ func (a *App) hJobCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, j)
 }
 
+func (j *Job) isFinished() bool { return j.Finished > 0 }
+
+// jobPath (0.7.6): how a job's data travels, as seen from the device that runs it: on the
+// device itself, straight to another device (home network, VPN or internet), through the
+// Cluster Master when the direct path failed, or to a storage server.
+func (a *App) jobPath(j *Job) string {
+	parts := []string{}
+	seen := map[string]bool{}
+	for _, x := range append(append([]string{}, j.Src...), j.Dst) {
+		l, err := parseLoc(x)
+		if err != nil {
+			continue
+		}
+		key := l.Kind + "/" + l.ID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		switch {
+		case l.Kind == "n" && l.ID == j.Node:
+			continue
+		case l.Kind == "n":
+			parts = append(parts, a.peerPath(l.ID))
+		default:
+			a.mu.Lock()
+			rec := decode[StorageRec](a.recGet("storage", l.ID))
+			via := ""
+			if rec != nil {
+				via = a.storageViaLocked(rec)
+			}
+			a.mu.Unlock()
+			if rec != nil {
+				t := strings.ToUpper(rec.Type)
+				if rec.Type == "cloud" {
+					t = "cloud"
+				}
+				d := t + " to " + orDefault(rec.Host, rec.Name)
+				if via != "" && via != a.node.NodeID {
+					d += " via " + a.nodeNameSafe(via)
+				}
+				parts = append(parts, d)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return "On " + j.NodeName + " itself"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// peerPath: how this device reaches another one right now.
+func (a *App) peerPath(id string) string {
+	name := a.nodeNameSafe(id)
+	if t, ok := hopNeed.Load(id); ok && time.Since(t.(time.Time)) < 2*time.Minute {
+		return "Through the Cluster Master to " + name + " (relay)"
+	}
+	a.mu.Lock()
+	addr := a.addrs[id]
+	a.mu.Unlock()
+	h, _, _ := net.SplitHostPort(addr)
+	switch {
+	case h == "":
+		return "Direct to " + name
+	case strings.HasPrefix(h, "100.88."):
+		return "Direct to " + name + " (VPN)"
+	case privateIP(h):
+		return "Direct to " + name + " (home network)"
+	default:
+		return "Direct to " + name + " (internet)"
+	}
+}
+
 func (a *App) jobView(c *Ctx) []*Job {
+	out := a.jobViewLocked(c)
+	for _, j := range out {
+		if !j.isFinished() {
+			j.Path = a.jobPath(j) // outside the queue's lock: it takes a.mu
+		}
+	}
+	return out
+}
+
+func (a *App) jobViewLocked(c *Ctx) []*Job {
 	a.jobs.mu.Lock()
 	defer a.jobs.mu.Unlock()
 	out := []*Job{}
@@ -1089,6 +1559,7 @@ func (a *App) jobView(c *Ctx) []*Job {
 		if c == nil || j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*") {
 			cp := *j
 			cp.Log = append([]string{}, j.Log...)
+
 			out = append(out, &cp)
 		}
 	}

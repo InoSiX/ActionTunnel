@@ -432,7 +432,24 @@ namespace ActionTunnel.Desktop
             try { if (frameless) st.IsNonClientRegionSupportEnabled = true; } catch { }
             web.CoreWebView2.ServerCertificateErrorDetected += OnCertError;
             web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; OnNewWindow(e.Uri); };
-            web.CoreWebView2.WebMessageReceived += (s, e) => { string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { } OnPageMessage(msg); };
+            web.CoreWebView2.WebMessageReceived += (s, e) =>
+            {
+                string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { }
+                // 0.7.6: files dropped on Files: where they are on this computer (for Move)
+                if (msg != null && msg.StartsWith("win:paths:"))
+                {
+                    var paths = new List<string>();
+                    try
+                    {
+                        if (e.AdditionalObjects != null)
+                            foreach (var o in e.AdditionalObjects) if (o is Microsoft.Web.WebView2.Core.CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+                    }
+                    catch { }
+                    try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(10) + ":" + new JavaScriptSerializer().Serialize(paths)); } catch { }
+                    return;
+                }
+                OnPageMessage(msg);
+            };
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
             web.CoreWebView2.ContextMenuRequested += OnContextMenu;
             // our own pages may use the clipboard without WebView2 asking (0.7.5)
@@ -596,6 +613,25 @@ namespace ActionTunnel.Desktop
             {
                 string t = ""; try { t = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { }
                 try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(13) + ":" + t); } catch { }
+                return true;
+            }
+            // 0.7.6: Move from this computer: the originals go to the Recycle Bin after the upload
+            if (msg.StartsWith("win:recycle:"))
+            {
+                try
+                {
+                    var list = new JavaScriptSerializer().Deserialize<List<string>>(msg.Substring(12));
+                    foreach (var p in list ?? new List<string>())
+                    {
+                        try
+                        {
+                            if (File.Exists(p)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                            else if (Directory.Exists(p)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
                 return true;
             }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
