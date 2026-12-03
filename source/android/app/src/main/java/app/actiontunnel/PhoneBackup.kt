@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -229,14 +230,14 @@ fun PhoneBackupScreen() {
             Text("Android runs it about every ${c.l("hours", 6)} hours when these conditions are met, and never when the battery is low.", color = muted(), fontSize = 12.sp)
         }
         Card(padding = 12) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (PhoneBackup.running) PhoneBackup.progress else if (c.l("lastRun") > 0) "Last run ${ago(c.l("lastRun"))}" else "Not run yet", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    if (!PhoneBackup.running && c.s("lastResult").isNotEmpty()) Text(c.s("lastResult"), color = muted(), fontSize = 12.sp)
-                    if (c.l("total") > 0) Text("${c.l("total")} files backed up from this phone", color = muted(), fontSize = 12.sp)
-                }
-                Button({ AppState.scope.launchSafe { PhoneBackup.run(ctx); c = PhoneBackup.cfg } }, enabled = !PhoneBackup.running && perm && c.s("dst").isNotEmpty()) { Text("Back up now") }
+            Column {
+                Text(if (PhoneBackup.running) PhoneBackup.progress else if (c.l("lastRun") > 0) "Last run ${ago(c.l("lastRun"))}" else "Not run yet", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                if (!PhoneBackup.running && c.s("lastResult").isNotEmpty()) Text(c.s("lastResult"), color = muted(), fontSize = 12.sp)
+                if (c.l("total") > 0) Text("${c.l("total")} files backed up from this phone", color = muted(), fontSize = 12.sp)
             }
+            // 0.7.5: across the whole box, at its bottom
+            Button({ AppState.scope.launchSafe { PhoneBackup.run(ctx); c = PhoneBackup.cfg } }, Modifier.fillMaxWidth().height(48.dp),
+                enabled = !PhoneBackup.running && perm && c.s("dst").isNotEmpty()) { Text(if (PhoneBackup.running) "Backing up…" else "Back up now") }
         }
     }
     if (pick) BackupFolderDialog(roots, c.s("dst")) { loc -> pick = false; if (loc != null) save("dst" to loc, "on" to true) }
@@ -247,7 +248,8 @@ fun PhoneBackupScreen() {
 fun BackupFolderDialog(roots: JSONObject, cur: String, onDone: (String?) -> Unit) {
     val choices = roots.a("nodes").objs().flatMap { n -> n.a("folders").strs().map { f -> "n/${n.s("id")}/$f" to "${n.s("name")} › $f" } } +
         roots.a("storage").objs().filter { it.b("rw") }.map { s -> "s/${s.s("id")}" to s.s("name") }
-    val phone = (AppState.me.s("deviceName").ifEmpty { Build.MODEL }).replace('/', '-')
+    // 0.7.5: the phone's own name (Settings › About phone), not only its model number
+    val phone = phoneName().ifEmpty { AppState.me.s("deviceName").ifEmpty { Build.MODEL } }.replace('/', '-')
     var base by remember { mutableStateOf(choices.firstOrNull { cur.startsWith(it.first + "/") }?.first ?: choices.firstOrNull()?.first ?: "") }
     var sub by remember { mutableStateOf(choices.firstOrNull { cur.startsWith(it.first + "/") }?.let { cur.removePrefix(it.first + "/") } ?: "Phone backup/$phone") }
     AppDialog(onDismissRequest = { onDone(null) }, title = { Text("Back up to") },

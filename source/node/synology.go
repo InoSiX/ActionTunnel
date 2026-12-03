@@ -237,7 +237,7 @@ func (s *synoConn) View() (*ConnView, error) {
 		Columns: []map[string]any{{"key": "name", "label": "Name"}, {"key": "kind", "label": "Kind"}, {"key": "state", "label": "State"},
 			{"key": "usage", "label": "Used", "bar": "usageValue"}, {"key": "detail", "label": "Detail"}},
 		Items: items,
-		Actions: []map[string]any{{"id": "reboot", "label": "Restart the NAS", "confirm": "Restart the Synology NAS now?", "danger": true},
+		Actions: []map[string]any{{"id": "webui", "label": "Open DSM"}, {"id": "reboot", "label": "Restart the NAS", "confirm": "Restart the Synology NAS now?", "danger": true},
 			{"id": "shutdown", "label": "Shut down the NAS", "confirm": "Shut the Synology NAS down? It can be started again with Wake-on-LAN if that is enabled in DSM.", "danger": true}},
 		ItemActions: []map[string]any{{"id": "pkgStart", "label": "Start"}, {"id": "pkgStop", "label": "Stop", "confirm": "Stop this package?"}},
 	}, nil

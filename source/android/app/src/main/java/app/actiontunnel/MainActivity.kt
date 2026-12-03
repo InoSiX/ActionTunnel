@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Hub
@@ -429,6 +430,7 @@ fun MainScaffold() {
     var menu by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
     CriticalPopup()
+    WebPageHost()
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -450,6 +452,8 @@ fun MainScaffold() {
                     if (Updates.pending().isNotEmpty()) IconButton({ showUpdates = true }) {
                         BadgedBox(badge = { Badge { Text("${Updates.pending().size}") } }) { Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC()) }
                     }
+                    // universal clipboard (0.7.5)
+                    IconButton({ AppState.go("more", "clip") }) { Icon(Icons.Outlined.ContentPaste, "Universal clipboard") }
                     // the site's network map (0.6.3)
                     IconButton({ AppState.go("more", "map") }) { Icon(Icons.Outlined.AccountTree, "Network map") }
                     // Transfers: only while a device is copying or a transfer is scheduled

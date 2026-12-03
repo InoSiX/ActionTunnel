@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -131,7 +134,9 @@ fun ChatScreen() {
             Text("Joins/leaves", fontSize = 12.sp, color = muted()); Switch(showJP, { showJP = it; Store.putBool("chatJP", it) })
         }
         if (err.isNotEmpty() && msgs.isEmpty()) Text(err, color = crit(), fontSize = 13.sp)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+        // 0.7.5: the conversation sits in a frame, and every message in a box of its own
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.background), state = list, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(8.dp)) {
             items(shown, key = { it.l("seq") }) { m ->
                 val time = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(m.l("t") * 1000))
                 when (m.s("kind")) {
@@ -140,7 +145,7 @@ fun ChatScreen() {
                         val f = m.optJSONObject("file") ?: JSONObject()
                         Column {
                             Text("${m.s("nick")}  ·  $time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).clickable { scope.launch { saveChatFile(ctx, master, f) } }.padding(10.dp),
+                            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)).clickable { scope.launch { saveChatFile(ctx, master, f) } }.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.InsertDriveFile, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.padding(horizontal = 8.dp)) { Text(f.s("name"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(bytesText(f.l("size")) + " · tap to save", fontSize = 12.sp, color = muted()) }
@@ -148,7 +153,10 @@ fun ChatScreen() {
                             }
                         }
                     }
-                    else -> Column {
+                    else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(if (m.s("nick") == me) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface)
+                        .border(1.dp, if (m.s("nick") == me) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Text("${m.s("nick")}${if (m.s("nick") == me) " (you)" else ""}  ·  $time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (m.s("nick") == me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         Text((if (m.s("kind") == "action") "* ${m.s("nick")} " else "") + m.s("text"), fontSize = 15.sp)
                     }
@@ -251,11 +259,33 @@ fun WebsitesScreen() {
             item { Text("Saved copies", style = MaterialTheme.typography.titleMedium) }
             items(copies, key = { it.s("id") }) { c ->
                 val x = c.optJSONObject("copy") ?: JSONObject()
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(12.dp)) {
-                    Text(x.s("title"), fontWeight = FontWeight.SemiBold); Text(x.s("url"), fontSize = 12.sp, color = muted(), maxLines = 1)
-                    Text("${x.optInt("files")} files · ${bytesText(x.l("bytes"))} · open it in the web interface or the Windows app", fontSize = 12.sp, color = muted())
+                // 0.7.5: a picture of the saved first page, and the copy opens here, in the app
+                var link by remember(c.s("id")) { mutableStateOf(WebCopies.links[c.s("id")] ?: "") }
+                LaunchedEffect(c.s("id")) { if (link.isEmpty()) link = WebCopies.link(c.s("id")) }
+                fun open() = scope.launch {
+                    val u = link.ifEmpty { WebCopies.link(c.s("id")) }
+                    if (u.isEmpty()) AppState.toast("${x.s("title")} could not be opened") else WebPage.show(x.s("title"), u)
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).clickable { open() }) {
+                    Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                        if (link.isNotEmpty()) WebThumb(link, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().clickable { open() }) // the picture is not interactive: a tap opens the copy
+                    }
+                    Column(Modifier.padding(12.dp)) {
+                        Text(x.s("title"), fontWeight = FontWeight.SemiBold, maxLines = 2); Text(x.s("url"), fontSize = 12.sp, color = muted(), maxLines = 1)
+                        Text("${x.optInt("files")} files · ${bytesText(x.l("bytes"))} · tap to open", fontSize = 12.sp, color = muted())
+                    }
                 }
             }
         }
     }
+}
+
+/** Viewer links for saved websites, asked once per session (they last 12 hours). */
+object WebCopies {
+    val links = mutableMapOf<String, String>()
+    suspend fun link(id: String): String = links[id] ?: try {
+        AppState.api("POST", "/api/webcopies/open", jobj("id" to id)).s("url").also { if (it.isNotEmpty()) links[id] = it }
+    } catch (_: Exception) { "" }
 }

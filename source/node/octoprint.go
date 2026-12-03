@@ -357,7 +357,7 @@ func (o *octo) View() (*ConnView, error) {
 				"port": firstNE(o.port, conn2.Options.PortPref), "baud": firstNE(o.baud, strconv.Itoa(conn2.Options.BaudPref)), "profile": firstNE(o.profile, conn2.Options.ProfPref)}},
 		Columns: []map[string]any{{"key": "name", "label": "File"}, {"key": "size", "label": "Size"}, {"key": "date", "label": "Uploaded"}},
 		Items:   items,
-		Actions: []map[string]any{{"id": "pause", "label": "Pause"}, {"id": "resume", "label": "Resume"}, {"id": "cancel", "label": "Cancel print", "confirm": "Cancel the print in progress?", "danger": true},
+		Actions: []map[string]any{{"id": "webui", "label": "Open OctoPrint"}, {"id": "pause", "label": "Pause"}, {"id": "resume", "label": "Resume"}, {"id": "cancel", "label": "Cancel print", "confirm": "Cancel the print in progress?", "danger": true},
 			{"id": "preheat", "label": "Preheat", "fields": []map[string]any{{"key": "tool", "label": "Hotend (°C)", "type": "number"}, {"key": "bed", "label": "Bed (°C)", "type": "number"}}},
 			{"id": "cool", "label": "Cool down"}, {"id": "home", "label": "Home axes"}, {"id": "connect", "label": "Connect printer"}, {"id": "psuOn", "label": "Printer power on"}, {"id": "psuOff", "label": "Printer power off", "confirm": "Turn the printer's power off?", "danger": true}, {"id": "disconnect", "label": "Disconnect printer"},
 			{"id": "upload", "label": "Upload G-code", "fields": []map[string]any{{"key": "file", "label": ".gcode file", "type": "file"}}}},

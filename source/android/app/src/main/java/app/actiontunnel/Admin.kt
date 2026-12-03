@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,12 +71,21 @@ fun ConnectorsScreen() {
         AppState.api("DELETE", "/api/connectors?id=" + enc(d.s("id"))); AppState.toast("${d.s("name")} removed"); delConn = null; cur = ""; reload++
     } }
     val c = list.find { it.s("id") == cur }
-    Every(3000, cur) { if (c != null && AppState.nodeObj(c.s("host"))?.b("online") != false) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
+    var at by remember { mutableStateOf(0L) } // when the shown numbers were fetched
+    Every(3000, cur) { if (c != null && AppState.nodeObj(c.s("host"))?.b("online") != false) view = try { AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")).also { at = System.currentTimeMillis() / 1000 } } catch (e: Exception) { jobj("status" to "error", "error" to e.message) } }
     // qBittorrent gets a screen of its own, like its Web UI
     if (c != null && c.s("type") == "qbittorrent" && view.s("status") == "connected" && view.has("raw")) {
+        val qhost = AppState.nodeObj(c.s("host"))
+        val stale = qhost != null && !qhost.b("online")
         Column(Modifier.fillMaxSize()) {
             if (list.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
-            QbitScreen(c, view) { AppState.scope.launchSafe { kotlinx.coroutines.delay(400); view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } }
+            // 0.7.5: the host is offline, so this is the last picture, not live numbers: say so plainly
+            if (stale) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Banner("OFFLINE · ${qhost!!.s("name")} is asleep or off. These are the last numbers, from ${ago(at)}; nothing here changes until it is back.", crit()) {
+                    if (AppState.can("power.wake", qhost.s("id"))) TextButton({ wakeNow(qhost.s("id"), qhost.s("name")) }) { Text("Wake") }
+                }
+            }
+            Box(Modifier.weight(1f).then(if (stale) Modifier.alpha(0.45f) else Modifier)) { QbitScreen(c, view) { AppState.scope.launchSafe { kotlinx.coroutines.delay(400); view = AppState.api("GET", "/api/connector?id=$cur", null, c.s("host")) } } }
         }
         return
     }
@@ -98,7 +108,7 @@ fun ConnectorsScreen() {
                 if (view.s("error").isNotEmpty()) Text(view.s("error"), color = crit(), fontSize = 13.sp)
                 view.a("tiles").objs().chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { Tile(it.s("label"), it.s("value"), Modifier.weight(1f)) } } }
                 if (AppState.can("connectors.control", c.s("host")) && view.s("status") == "connected") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    view.a("actions").objs().forEach { a -> OutlinedButton({ action = a to null }) { Text(a.s("label")) } }
+                    view.a("actions").objs().forEach { a -> OutlinedButton({ if (a.s("id") == "webui") WebPage.addon(c) else action = a to null }) { Text(a.s("label")) } }
                 }
                 // a connector that cannot connect (wrong address or password) can always be removed (0.6.2)
                 if (AppState.can("connectors.config")) Row(verticalAlignment = Alignment.CenterVertically) {

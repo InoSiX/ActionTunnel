@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -127,11 +128,21 @@ fun Card(modifier: Modifier = Modifier, padding: Int = 16, content: @Composable 
     }
 }
 
+/** One line that gets smaller instead of being cut off (0.7.5: a router's address in a tile). */
+@Composable
+fun FitText(text: String, maxSp: Float, color: Color = Color.Unspecified, weight: FontWeight = FontWeight.SemiBold, minSp: Float = 9f) {
+    var size by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableFloatStateOf(maxSp) }
+    var ready by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+    Text(text, fontSize = size.sp, fontWeight = weight, color = color, maxLines = 1, softWrap = false,
+        modifier = Modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { r -> if (r.hasVisualOverflow && size > minSp) size = maxOf(minSp, size * 0.9f) else ready = true })
+}
+
 @Composable
 fun Tile(label: String, value: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 10.dp)) {
         Text(label, color = muted(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        FitText(value, 22f, color)
     }
 }
 
@@ -198,8 +209,17 @@ fun NodeChips(filter: (JSONObject) -> Boolean = { true }) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AppState.nodes().filter(filter).forEach { n ->
             FilterChip(selected = n.s("id") == AppState.node, onClick = { AppState.node = n.s("id") },
-                label = { Text(n.s("name")) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
+                label = { NodeLabel(n) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
         }
+    }
+}
+
+/** A device's name, with "Offline" beside it whenever it is not online (0.7.5: always shown, never hidden). */
+@Composable
+fun NodeLabel(n: JSONObject) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(n.s("name"), maxLines = 1)
+        if (!n.b("online")) Text(if (notAnswering(n)) "  Not answering" else "  Offline", color = crit(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

@@ -330,6 +330,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         when (n.optJSONObject("waking")?.s("state")) {
             "waking" -> { Spacer(Modifier.width(6.dp)); Pill("Waking…", warnC()) }
             "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
+            else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else "Offline", crit()) }
         }
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
@@ -586,9 +587,9 @@ fun MonitorScreen() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = self, onClick = { self = true }, label = { Text("This phone") }, leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(16.dp)) })
-                    AppState.nodes().filter { AppState.can("metrics.view", it.s("id")) && it.b("online") }.forEach { n ->
+                    AppState.nodes().filter { AppState.can("metrics.view", it.s("id")) }.sortedByDescending { it.b("online") }.forEach { n ->
                         FilterChip(selected = !self && n.s("id") == AppState.node, onClick = { self = false; AppState.node = n.s("id") },
-                            label = { Text(n.s("name")) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
+                            label = { NodeLabel(n) }, leadingIcon = { if (notAnswering(n)) WarnIcon() else Dot(n.b("online")) })
                     }
                 }
                 if (!self) IconButton({ check = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.HealthAndSafety, "Check metrics", Modifier.size(20.dp), tint = if (err.isNotEmpty()) warnC() else muted()) }

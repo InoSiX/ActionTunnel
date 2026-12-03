@@ -726,6 +726,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/fs/list", site("", a.hFsList))
 	m.HandleFunc("GET /api/fs/read", site("", a.hFsRead))
 	m.HandleFunc("GET /api/fs/thumb", site("", a.hFsThumb))
+	m.HandleFunc("GET /api/fs/hash", site("", a.hFsHash))
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))

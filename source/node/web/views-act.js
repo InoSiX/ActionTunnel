@@ -137,7 +137,7 @@ async function wcTicket(id){const t=WC.tickets[id];if(t&&t.at>Date.now()-6*3600e
 function fillThumbs(root){root.querySelectorAll(".wc").forEach(async w=>{const b=w.querySelector(".wcthumb");if(b.dataset.done)return;b.dataset.done="1";
  try{const t=await wcTicket(w.dataset.wc);const f=document.createElement("iframe");f.setAttribute("sandbox","");f.setAttribute("loading","lazy");f.setAttribute("tabindex","-1");f.setAttribute("aria-hidden","true");f.src=t.url;f.onload=()=>b.classList.add("loaded");b.appendChild(f)}catch(e){}})}
 function keepThumbs(from,to){from.querySelectorAll(".wc").forEach(w=>{const n=to.querySelector(`.wc[data-wc="${CSS.escape(w.dataset.wc)}"] .wcthumb`),o=w.querySelector(".wcthumb");if(n&&o&&o.dataset.done)n.replaceWith(o)})}
-const _wvObs=new MutationObserver(()=>{if(S.view!=="activities")return;const g=document.querySelector(".wcgal");if(g)fillThumbs(g)});_wvObs.observe(document.body,{childList:true,subtree:true});
+const _wvObs=new MutationObserver(()=>{if(S.view!=="backups"&&S.view!=="activities")return;const g=document.querySelector(".wcgal");if(g)fillThumbs(g)});_wvObs.observe(document.body,{childList:true,subtree:true});
 ACT.wcMode=async a=>{S.prefs.wcMode=a;const g=document.querySelector(".wcgal");if(g){g.classList.toggle("tiles",a==="tiles");g.classList.toggle("list",a==="list");document.querySelectorAll('[data-act="wcMode"]').forEach(b=>{const on=b.dataset.arg===a;b.className="btn sm "+(on?"pri":"ghost");b.setAttribute("aria-pressed",on)})}savePrefs()};
 ACT.wcOpen=a=>{ACT.wcClose();ACT.popOut("site/"+a)};
 // 0.7.3: the copy inside this page (in a frame), with the same buttons as the pop-out

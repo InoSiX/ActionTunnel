@@ -78,7 +78,7 @@ fun MoreScreen() {
         "activities" -> Sub("Activities") { ActivitiesScreen() }
         "voice" -> Sub("Voice chat") { VoiceScreen() }
         "backup" -> Sub("Phone backup") { PhoneBackupScreen() }
-        "full" -> Sub("Full interface") { WebFullScreen() }
+        "clip" -> Sub("Universal clipboard") { ClipboardScreen() }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
@@ -95,8 +95,6 @@ fun MoreScreen() {
                 Triple("admin", "Admin", Icons.Outlined.AdminPanelSettings) to (AppState.canAny("users.manage") || AppState.canAny("users.approve") || AppState.canAny("devices.pair") || AppState.canAny("sched.view") || AppState.canAny("logs.audit")),
                 Triple("notes", "Alerts", Icons.Outlined.Notifications) to true,
                 Triple("settings", "Settings", Icons.Outlined.Settings) to true,
-                // everything the web interface offers, inside the app (0.7.2)
-                Triple("full", "Full interface", Icons.Outlined.Language) to true,
             ).filter { it.second }.map { it.first }
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +222,7 @@ fun ToolsScreen() {
     var run by remember { mutableStateOf<JSONObject?>(null) }
     fun go(block: suspend () -> String) = AppState.scope.launchSafe { out = "Running…"; out = try { block() } catch (e: Exception) { e.message ?: "" } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { NodeChips { it.b("online") } }
+        item { NodeChips() }
         val caps = AppState.nodeObj()?.a("caps")?.strs() ?: emptyList()
         item { Tabs(listOf("diag" to "Diagnostics", "lan" to "LAN scan", "scripts" to "Scripts", "logs" to "Logs").filter { it.first != "logs" || "eventlog" in caps || "updates" in caps }, tab) { tab = it; out = "" } }
         when (tab) {
