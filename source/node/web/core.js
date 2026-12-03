@@ -633,12 +633,15 @@ ACT.dsmCert=async a=>{const n=nodeById(a);if(!n)return;const on=dsmAnyCert(a);
  const r=await dialog({title:(isNas(n)?"DSM":"Web interface")+" window · "+n.name,ok:"Save",fields:[{key:"any",label:"Accept its certificate when it is self-signed or expired",type:"check",value:on,help:"The connection stays encrypted, but Action Tunnel no longer checks that it really is "+n.name+". Use it for a device on your own network that has no certificate from a public authority (a Synology does not, by default). Otherwise the Windows app asks each time."}]});
  if(!r)return;S.prefs.dsmAnyCert=Object.assign({},S.prefs.dsmAnyCert||{},{[a]:!!r.any});if(!r.any)delete S.prefs.dsmAnyCert[a];await savePrefs();toast(r.any?"Its certificate is accepted from now on":"Its certificate is checked again")};
 ACT.dsmWindow=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;
- if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id,insecure:dsmAnyCert(n.id)}));return}
+ if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:await webUiUrl(n),title:(isNas(n)?"DSM":"Web interface")+" · "+n.name,node:n.id,key:"dsm:"+n.id,insecure:dsmAnyCert(n.id)}));return}
  openDsmFrame(n)};
 // the address of a device's web interface from here: at home its own; away the site's
 // internet name if that answers, else a one-time link through the relay
+// 0.7.6: HTTPS or HTTP, whichever the page answers on; the cluster remembers it for every app
+async function webResolve(q,fallback){try{return (await api("/api/webui/resolve","POST",q)).url||fallback}catch(e){return fallback}}
 async function webUiUrl(n){const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
- if(local)return n.webUi;const u=new URL(n.webUi),dd=n.ddns||(S.site.settings||{}).ddns||"";
+ const base=await webResolve({node:n.id},n.webUi);
+ if(local)return base;const u=new URL(base),dd=n.ddns||(S.site.settings||{}).ddns||"";
  if(dd){const t=`${u.protocol}//${dd}:${u.port||(u.protocol==="https:"?443:80)}${u.pathname}`;try{const c=new AbortController();setTimeout(()=>c.abort(),4000);await fetch(t,{mode:"no-cors",signal:c.signal});return t}catch(e){}}
  return (await api("/api/webui/ticket","POST",{node:n.id})).url}
 async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+key)||"{}")}catch(e){}
@@ -665,8 +668,9 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
 ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");
  const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
  const go=u=>{if(w)w.location=u;else location.href=u};
- if(local){go(n.webUi);return}
- const u=new URL(n.webUi),dd=n.ddns||(S.site.settings||{}).ddns||"";
+ const base=await webResolve({node:n.id},n.webUi);
+ if(local){go(base);return}
+ const u=new URL(base),dd=n.ddns||(S.site.settings||{}).ddns||"";
  if(dd){const t=`${u.protocol}//${dd}:${u.port||(u.protocol==="https:"?443:80)}${u.pathname}`;
   try{const c=new AbortController();setTimeout(()=>c.abort(),4000);await fetch(t,{mode:"no-cors",signal:c.signal});go(t);return}catch(e){}}
  try{const r=await api("/api/webui/ticket","POST",{node:id});toast((dd?dd+" does not answer on that port (the router does not forward it). ":"")+r.warning,9000);go(r.url)}catch(e){if(w)w.close();toast(e.message)}};

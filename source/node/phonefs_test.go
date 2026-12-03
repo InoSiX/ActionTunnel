@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -70,8 +71,20 @@ func TestMumlaTicket(t *testing.T) {
 	if u, _, err := ms.authenticate("", tk, "127.0.0.1"); err != nil || u != "six" {
 		t.Fatalf("valid ticket refused: %v", err)
 	}
-	if _, _, err := ms.authenticate("", strings.Replace(tk, ":ph1:", ":ph2:", 1), "127.0.0.1"); err == nil {
+	for _, r := range tk {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
+			t.Fatalf("Mumla cuts the password at punctuation; ticket has %q", r)
+		}
+	}
+	moved := strings.Replace(tk, hex.EncodeToString([]byte("|ph1|")), hex.EncodeToString([]byte("|ph2|")), 1)
+	if moved == tk {
+		t.Fatal("test did not move the ticket")
+	}
+	if _, _, err := ms.authenticate("", moved, "127.0.0.1"); err == nil {
 		t.Fatal("a ticket moved to another phone must fail")
+	}
+	if u, _, err := ms.authenticate("", mumlaTicketV2(a.node.SiteKey, "six", "ph1", time.Now().Add(12*time.Hour).Unix()), "127.0.0.1"); err != nil || u != "six" {
+		t.Fatalf("0.7.5 ticket refused: %v", err)
 	}
 	if _, _, err := ms.authenticate("", mumlaTicket(a.node.SiteKey, "six", "ph1", time.Now().Add(-time.Minute).Unix()), "127.0.0.1"); err == nil {
 		t.Fatal("an expired ticket must fail")

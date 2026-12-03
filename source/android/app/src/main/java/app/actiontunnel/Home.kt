@@ -783,8 +783,10 @@ fun MonitorLayoutDialog(node: String, m: JSONObject?, onDismiss: () -> Unit) {
  * (the router does not forward the port), the device the app talks to relays it, and says so.
  */
 fun openWebUI(n: JSONObject) = AppState.scope.launchSafe {
-    val lan = n.s("webUi"); if (lan.isEmpty()) return@launchSafe
-    val local = AppState.onWifi() && AppState.path == "LAN"
+    if (n.s("webUi").isEmpty()) return@launchSafe
+    // 0.7.6: HTTPS or HTTP, whichever answers (the cluster remembers it for every app)
+    val lan = try { AppState.api("POST", "/api/webui/resolve", jobj("node" to n.s("id"))).s("url").ifEmpty { n.s("webUi") } } catch (_: Exception) { n.s("webUi") }
+    val local = AppState.atHome() && AppState.path == "LAN"
     if (local) { openUrl(lan); return@launchSafe }
     val u = android.net.Uri.parse(lan)
     val ddns = n.s("ddns").ifEmpty { AppState.site.optJSONObject("settings")?.s("ddns") ?: "" }

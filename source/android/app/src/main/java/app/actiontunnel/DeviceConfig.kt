@@ -332,8 +332,14 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
     var scheme by remember(key) { mutableStateOf(node.s("webUiScheme")) }
     Card(padding = 12) {
         Text("Connection", fontWeight = FontWeight.SemiBold)
-        SelectField("How phones reach it from outside", mode, listOf("direct" to "Direct, with port mapping", "relay" to "Through the always-on agent",
+        SelectField("How other devices reach it away from home", mode, listOf("direct" to "Direct, with port mapping", "relay" to "Through the Cluster Master",
             "vpn" to "VPN only", "lan" to "Home network only")) { mode = it }
+        Text(when (mode) {
+            "direct" -> "Phones and PCs away from home connect straight to this device: the router passes its port to it (opened by UPnP or forwarded by hand)."
+            "relay" -> "Away from home, connections arrive at the Cluster Master, which passes them on over the home network. This device opens nothing to the internet."
+            "vpn" -> "This device answers only on the Action Tunnel VPN (and the adapters you pick): turn on the VPN to reach it from outside."
+            else -> "Only devices on the same network connect directly. Away from home they still reach it through the Cluster Master, if there is one."
+        }, color = muted(), fontSize = 12.sp)
         Toggle("Open the port on the router automatically (UPnP)", upnp) { upnp = it }
         Toggle("This is a laptop: often away from home, reached at its own address", laptop) { laptop = it }
         if (AppState.nodeObj(key)?.s("os") == "synology" || node.s("webUiScheme").isNotEmpty() || isNasNode(key))
@@ -343,7 +349,7 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
         OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Its own name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (node.s("ddnsToken") == "set") "DuckDNS token (saved; type to replace)" else "DuckDNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Text("Changing how phones connect takes effect after a restart; you'll be asked.", color = muted(), fontSize = 12.sp)
+        Text("Changing how devices connect takes effect after a restart; you'll be asked.", color = muted(), fontSize = 12.sp)
         Button({
             save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
         }, Modifier.fillMaxWidth()) { Text("Save connection settings") }
@@ -533,6 +539,10 @@ private fun SiteCard() {
     var pref by remember { mutableStateOf(order.getOrNull(0) ?: "") }
     var fb by remember { mutableStateOf(order.getOrNull(1) ?: "") }
     var busy by remember { mutableStateOf(false) }
+    val op = st.optJSONObject("outPorts") ?: JSONObject()
+    var outVoice by remember { mutableStateOf(op.optInt("voice").takeIf { it > 0 }?.toString() ?: "") }
+    var outVpn by remember { mutableStateOf(op.optInt("vpn").takeIf { it > 0 }?.toString() ?: "") }
+    var outTurn by remember { mutableStateOf(op.optInt("turn").takeIf { it > 0 }?.toString() ?: "") }
     val opts = nodes.map { it.s("id") to it.s("name") }
     Card(padding = 12) {
         Text("Cluster", fontWeight = FontWeight.SemiBold)
@@ -543,12 +553,18 @@ private fun SiteCard() {
         if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SelectField("Preferred Cluster Master", pref, listOf("" to "Automatic (agent first)") + opts) { pref = it }
         SelectField("Fallback Cluster Master", fb, listOf("" to "Automatic") + opts) { fb = it }
+        Text("Outside ports: only when you forwarded a port on the router to a different number. Away from home, devices use the internet name with these numbers. Empty = the same number.", color = muted(), fontSize = 12.sp)
+        val num = { v: String -> v.filter { it.isDigit() }.take(5) }
+        OutlinedTextField(outVoice, { outVoice = num(it) }, label = { Text("Voice, TCP (inside 64738)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(outVpn, { outVpn = num(it) }, label = { Text("VPN, UDP (inside 47112)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(outTurn, { outTurn = num(it) }, label = { Text("Remote screen relay, UDP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button({
             busy = true
             AppState.scope.launchSafe {
                 try {
                     val body = jobj("ddns" to ddns, "ddnsProvider" to prov, "ddnsUrl" to url, "relayOrder" to org.json.JSONArray(listOf(pref, fb).filter { it.isNotEmpty() }.distinct()))
                     if (token.isNotEmpty()) body.put("ddnsToken", token)
+                    body.put("outPorts", jobj("voice" to (outVoice.toIntOrNull() ?: 0), "vpn" to (outVpn.toIntOrNull() ?: 0), "turn" to (outTurn.toIntOrNull() ?: 0)))
                     AppState.api("POST", "/api/site/settings", body); AppState.toast("Cluster settings saved"); AppState.refresh()
                 } finally { busy = false }
             }

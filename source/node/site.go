@@ -243,6 +243,18 @@ type SiteSettings struct {
 	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", duckdns, url
 	DDNSToken string `json:"ddnsToken,omitempty"`
 	DDNSURL   string `json:"ddnsUrl,omitempty"`
+	// OutPorts (0.7.6): the router's outside ports, when they were forwarded by hand to
+	// different numbers: "voice" (TCP, to 64738), "vpn" (UDP, to 47112), "turn" (UDP, remote
+	// screens). Absent or 0: the same number outside as inside.
+	OutPorts map[string]int `json:"outPorts,omitempty"`
+}
+
+// outPort: the outside port for a service, as forwarded on the router (0.7.6).
+func (s *SiteSettings) outPort(kind string, def int) int {
+	if p := s.OutPorts[kind]; p > 0 && p < 65536 {
+		return p
+	}
+	return def
 }
 
 // ---------- permissions ----------
@@ -492,6 +504,21 @@ func (a *App) validKind(r, prev *Record) error {
 			return errors.New("signer may not remove devices")
 		}
 		return nil
+	}
+	if r.Kind == "webscheme" {
+		// 0.7.6: which scheme (http or https) a web page answered on, written unsigned by
+		// the device that probed it, so the whole site tries the right one first
+		if r.Sig == "" {
+			if a.recGet("node", r.Origin) == nil && r.Origin != a.node.NodeID {
+				return errors.New("unknown device")
+			}
+			if ws := decode[webSchemeRec](r); !r.Del && (ws == nil || (ws.Scheme != "http" && ws.Scheme != "https")) {
+				return errors.New("bad web scheme")
+			}
+			return nil
+		}
+		_, err := a.signerOf(r)
+		return err
 	}
 	if r.Kind == "webcopy" {
 		// 0.7.3: a saved website copy is written by the device that downloaded it, when the

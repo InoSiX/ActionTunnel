@@ -124,6 +124,7 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "your account may not open that device's web interface")
 		return
 	}
+	n.WebUI = a.webSchemeProbe(n.WebUI, false) // 0.7.6: HTTPS or HTTP, whichever answers
 	t := randHex(16)
 	wui.Lock()
 	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start}

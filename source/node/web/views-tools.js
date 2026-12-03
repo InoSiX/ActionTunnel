@@ -273,7 +273,7 @@ async function openAddonFrame(c,tab){const key="aw_web_"+c.id;let st={};try{st=J
  if(!WV&&tab===undefined)tab=window.open("about:blank","_blank");
  const old=document.querySelector(`.awin[data-web="${CSS.escape(c.id)}"]`);if(old&&!tab){old.style.zIndex=42;return}
  let r;try{r=await api("/api/webui/ticket","POST",{connector:c.id})}catch(e){if(tab)tab.close();toast(e.message,6000);return}
- if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:r.url,title:c.name,node:c.host,insecure:true}));return}
+ if(WV){WV.postMessage("win:dsm:"+JSON.stringify({url:r.url,title:c.name,node:c.host,key:"addon:"+c.id,insecure:true}));return}
  if(tab){try{tab.opener=null;tab.location.href=r.url;toast(`${c.name} opened in a new tab. The first time, the browser asks to accept ${nodeName(S.me.node)}'s certificate.`,7000);return}catch(e){}}
  const w=document.createElement("div");w.className="awin dsm";w.dataset.web=c.id;w.setAttribute("role","dialog");w.setAttribute("aria-label",c.name);
  Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});

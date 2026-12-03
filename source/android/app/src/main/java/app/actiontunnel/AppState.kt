@@ -93,7 +93,11 @@ object AppState {
                 }
                 // another Wi-Fi, or mobile data after Wi-Fi was lost: a different network, same kind
                 override fun onAvailable(n: android.net.Network) {
-                    if (lastNet != null && lastNet != n && lastLocal != null) scope.launch { Vpn.onNetworkChanged() }
+                    if (lastNet != null && lastNet != n && lastLocal != null) scope.launch {
+                        // 0.7.6: home Wi-Fi to another Wi-Fi is a change too: pick the address again
+                        conn?.let { c -> c.addr = ""; c.onResume(Long.MAX_VALUE) }
+                        Vpn.onNetworkChanged()
+                    }
                     lastNet = n
                 }
             })
@@ -261,6 +265,29 @@ object AppState {
     fun hidden(k: String) = prefs.o("hidden").b(k)
 
     fun savePrefs() = scope.launch { try { api("POST", "/api/me/prefs", jobj("layout" to prefs)) } catch (_: Exception) {} }
+
+    /**
+     * On the home network (0.7.6): Wi-Fi or Ethernet *and* in the same subnet as one of the
+     * cluster's devices. Another Wi-Fi (a café, a friend's) counts as away, so the app goes
+     * straight to the internet name instead of waiting for home addresses that cannot answer.
+     */
+    fun atHome(): Boolean {
+        if (!onWifi()) return false
+        val nodes = Store.site()?.nodes ?: return true
+        val lan = nodes.flatMap { it.addrs }.mapNotNull { a -> try { java.net.InetAddress.getByName(a.substringBeforeLast(":").trim('[', ']')) } catch (_: Exception) { null } }
+            .filterIsInstance<java.net.Inet4Address>()
+        if (lan.isEmpty()) return true
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return true
+        val mine = lp.linkAddresses.filter { it.address is java.net.Inet4Address }
+        if (mine.isEmpty()) return true
+        fun toInt(a: java.net.InetAddress) = a.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
+        return mine.any { la ->
+            val bits = la.prefixLength.coerceIn(8, 32)
+            val mask = if (bits == 32) -1 else ((-1) shl (32 - bits))
+            lan.any { (toInt(it) and mask) == (toInt(la.address) and mask) }
+        }
+    }
 
     fun onWifi(): Boolean {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)

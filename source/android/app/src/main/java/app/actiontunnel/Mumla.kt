@@ -47,11 +47,17 @@ object Mumla {
     /** Asks the cluster for a ticket, finds an address that answers, and opens Mumla. Returns an error to show, or "". */
     suspend fun connect(ctx: Context): String {
         val j = try { AppState.api("GET", "/api/mumble/mumla") } catch (e: Exception) { return e.message ?: "The cluster did not answer." }
-        val port = j.i("port", 64738)
-        val host = withContext(Dispatchers.IO) {
-            j.a("hosts").strs().firstOrNull { h -> try { Socket().use { it.connect(InetSocketAddress(h, port), 1500) }; true } catch (_: Exception) { false } }
-        } ?: return if (j.b("vpn")) "The voice server on ${j.s("server")} is reachable only on the home network or with the Action Tunnel VPN on. Turn on the VPN (More › VPN) and try again, or use voice in the app."
-            else "The voice server on ${j.s("server")} is reachable only on the home network. Away from home, use voice in the app."
+        // 0.7.6: each target has its own port; the internet name uses the router's outside port
+        val targets = j.a("targets").objs().map { it.s("host") to it.i("port", 64738) }
+            .ifEmpty { j.a("hosts").strs().map { it to j.i("port", 64738) } }
+        val (host, port) = withContext(Dispatchers.IO) {
+            val local = AppState.atHome()
+            // away from home the LAN addresses cannot answer: try the internet name first
+            targets.sortedBy { (h, _) -> if (local == isPrivate(h)) 0 else 1 }
+                .firstOrNull { (h, p) -> try { Socket().use { it.connect(InetSocketAddress(h, p), 2500) }; true } catch (_: Exception) { false } }
+        } ?: return if (j.s("ddns").isNotEmpty()) "The voice server on ${j.s("server")} did not answer at home, on the VPN or at ${j.s("ddns")}. If you forwarded the voice port to a different outside number, set it in Settings › Connection › Outside ports."
+            else if (j.b("vpn")) "The voice server on ${j.s("server")} is reachable only on the home network or with the Action Tunnel VPN on, because the cluster has no internet name. Turn on the VPN (More › VPN) and try again, or use voice in the app."
+            else "The voice server on ${j.s("server")} is reachable only on the home network. Set the cluster's internet name (Settings › Connection) to use it from outside."
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
         val url = "mumble://${enc(j.s("user"))}:${enc(j.s("ticket"))}@$host:$port/?version=1.2.0&title=${enc(j.s("server"))}"
         return try {

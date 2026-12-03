@@ -183,8 +183,11 @@ func ensureFirewall(exe string, port int, privateOnly bool) {
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(discoveryPort), "program="+exe, "profile="+prof, "remoteip=localsubnet")
 	// replies to wake-on-LAN checks and the VPN port
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(vpnPort), "program="+exe, "profile="+prof)
-	// the chat (IRC) and voice (Mumble) servers of a Cluster Master (0.7.2): home network and VPN only
-	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(ircPort)+","+strconv.Itoa(mumblePort), "program="+exe, "profile="+prof, "remoteip=localsubnet,100.88.0.0/16")
+	// the chat (IRC) server of a Cluster Master (0.7.2): home network and VPN only
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(ircPort), "program="+exe, "profile="+prof, "remoteip=localsubnet,100.88.0.0/16")
+	// voice (Mumble), 0.7.6: also from the internet, so Mumla reaches it by the site's
+	// internet name. Every connection signs in with a ticket or a password (with lockout).
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(mumblePort), "program="+exe, "profile="+prof)
 }
 
 // firewallAtStart keeps the rules in step with the settings and the program's

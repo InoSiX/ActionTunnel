@@ -137,6 +137,7 @@ func (a *App) rtcICE() []map[string]any {
 	if holder != nil && holder.Port > 0 {
 		port = holder.Port + 4
 	}
+	outside := st.outPort("turn", port) // 0.7.6
 	a.mu.Unlock()
 	out := []map[string]any{{"urls": []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}}}
 	if holder != nil {
@@ -150,7 +151,7 @@ func (a *App) rtcICE() []map[string]any {
 			}
 		}
 		if ddns != "" {
-			urls = append(urls, fmt.Sprintf("turn:%s:%d?transport=udp", ddns, port))
+			urls = append(urls, fmt.Sprintf("turn:%s:%d?transport=udp", ddns, outside))
 		}
 		if len(urls) > 0 {
 			out = append(out, map[string]any{"urls": urls, "username": user, "credential": pass})

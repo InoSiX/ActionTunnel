@@ -99,8 +99,9 @@ class SiteConn(val site: SiteEntry) {
         // they cannot answer, so they are skipped (unless the VPN is on, which reaches the
         // home network), and the dynamic DNS name is used, then the public address.
         // The app keeps out of its own VPN (0.6.2), so the VPN no longer makes LAN addresses reachable to it.
-        val local = AppState.onWifi()
-        val lanOk = local
+        // 0.7.6: "local" means the home network itself, not any Wi-Fi: elsewhere the internet name goes first
+        val local = AppState.atHome()
+        val lanOk = local || (AppState.onWifi() && site.nodes.none { it.pub.isNotEmpty() })
         val byRelay = site.nodes.sortedBy { if (it.relay) 0 else 1 }
         val lan = byRelay.flatMap { n -> n.addrs.map { it to n.id } }.filter { lanOk }
         // Away from home a device is reached by its dynamic DNS name; its public IP is used only

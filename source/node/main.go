@@ -672,6 +672,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PUT /api/phonefs/data", node("", a.hPhoneFsData))
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
+	m.HandleFunc("POST /api/webui/resolve", site("", a.hWebUIResolve))
 	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
 	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
 	m.HandleFunc("POST /api/site/settings", site("devices.config", a.hSiteSettings))

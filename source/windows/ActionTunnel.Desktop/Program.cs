@@ -210,8 +210,11 @@ namespace ActionTunnel.Desktop
                 var url = d.TryGetValue("url", out var u) ? u?.ToString() ?? "" : "";
                 var title = d.TryGetValue("title", out var t) ? t?.ToString() ?? "DSM" : "DSM";
                 var node = d.TryGetValue("node", out var n) ? n?.ToString() ?? "dsm" : "dsm";
+                // 0.7.6: one window per page, not per device. An addon (the ASUS router) hosted on the
+                // NAS had the NAS's key, so opening DSM brought the router's window to the front.
+                var key = d.TryGetValue("key", out var k) && !string.IsNullOrEmpty(k?.ToString()) ? k.ToString() : node + "|" + url;
                 var insecure = d.TryGetValue("insecure", out var ins) && ins is bool b && b;
-                OpenDsmUrl(url, title, node, insecure);
+                OpenDsmUrl(url, title, key, insecure);
             }
             catch { }
         }

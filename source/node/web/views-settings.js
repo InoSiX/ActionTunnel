@@ -78,7 +78,7 @@ function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=
  <div class="row end">${rs.map(r=>fieldHTML({key:"role_"+r.role,label:r.name+(r.holder?` · now ${nodeName(r.holder)}`:""),type:"select",value:r.on,options:[["primary","Primary Cluster Master"],["secondary","Secondary Cluster Master"]]})).join("")}</div>
  <p class="xs muted">VPN on the secondary: the router must forward UDP 47112 to the secondary too, and phones and PCs may need their VPN profile fetched again after it moves.</p></details>`}
  FORMS.fsite=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;
-  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;if(v.mumbleOn!==undefined)ss.mumbleOff=!v.mumbleOn;
+  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.outVoice!==undefined)ss.outPorts={voice:+v.outVoice||0,vpn:+v.outVpn||0,turn:+v.outTurn||0};if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;if(v.mumbleOn!==undefined)ss.mumbleOff=!v.mumbleOn;
   if((S.site.svcRoles||[]).length){const r={};S.site.svcRoles.forEach(x=>{if(v["role_"+x.role]==="secondary")r[x.role]="secondary"});ss.svcRoles=r}
   await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
  const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
@@ -100,6 +100,9 @@ function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=
   {key:"siteDdnsToken",label:"Duck DNS token"+(st.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"siteDdnsUrl",label:"Custom update address ({ip} is replaced)",value:st.ddnsUrl||"",wide:true},
   {key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name]))},
   {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name]))}].map(fieldHTML).join("")}</div>
+<details class="col" ${Object.values(st.outPorts||{}).some(x=>x)?"open":""}><summary class="small"><b>Outside ports</b> (only when you forwarded a port on the router to a different number)</summary>
+ <p class="xs muted">Away from home, devices use the cluster's internet name with these port numbers. Leave a box empty when the router passes the same number through. Each device's own command port is under “How … is reached” above.</p>
+ <div class="row end">${[{key:"outVoice",label:"Voice (TCP, inside 64738)",type:"number",value:(st.outPorts||{}).voice||"",min:1,max:65535},{key:"outVpn",label:"VPN (UDP, inside 47112)",type:"number",value:(st.outPorts||{}).vpn||"",min:1,max:65535},{key:"outTurn",label:"Remote screen relay (UDP, inside "+((holder.port||47110)+4)+")",type:"number",value:(st.outPorts||{}).turn||"",min:1,max:65535}].map(fieldHTML).join("")}</div></details>
  ${roleBox()}
  ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff}):""}
  ${can("users.manage","*")?fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff}):""}

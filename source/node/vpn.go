@@ -534,11 +534,16 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 		return nil, errors.New("the Cluster Master has not started its VPN yet; try again in a minute")
 	}
 	eps := []string{}
-	if n.DDNS != "" {
-		eps = append(eps, net.JoinHostPort(n.DDNS, strconv.Itoa(vpnPort)))
+	op := a.settings().outPort("vpn", vpnPort) // 0.7.6: a hand-forwarded outside port
+	dn := a.ddnsForLocked(n)
+	if dn == "" {
+		dn = a.settings().DDNS
 	}
-	if n.PublicIP != "" && n.DDNS == "" { // away from home the name is used, not the address (0.6.2)
-		eps = append(eps, net.JoinHostPort(n.PublicIP, strconv.Itoa(vpnPort)))
+	if dn != "" {
+		eps = append(eps, net.JoinHostPort(dn, strconv.Itoa(op)))
+	}
+	if n.PublicIP != "" && dn == "" { // away from home the name is used, not the address (0.6.2)
+		eps = append(eps, net.JoinHostPort(n.PublicIP, strconv.Itoa(op)))
 	}
 	lan := []string{}
 	nets := []string{vpnNet}

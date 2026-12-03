@@ -145,9 +145,19 @@ func mumbleTicket(key []byte, user, dev string) string {
 	return "at1:" + user + ":" + dev + ":" + ts + ":" + hex.EncodeToString(m.Sum(nil))
 }
 
-// mumlaTicket (0.7.4): a ticket for the Mumla app on a phone. It lasts 12 hours, so Mumla can
-// reconnect after a drop, and is bound to the phone's device record: revoking the phone ends it.
+// mumlaTicket (0.7.4): 0.7.6 makes it "at3" + hex(user|dev|exp) + "x" + hmac: only letters
+// and digits. Mumla takes the password from the link's "user:password" part and cut the old
+// ticket at its first colon, so the server saw "at2" and refused it as a wrong password.
 func mumlaTicket(key []byte, user, dev string, exp int64) string {
+	es := strconv.FormatInt(exp, 10)
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "mumla|%s|%s|%s", user, dev, es)
+	return "at3" + hex.EncodeToString([]byte(user+"|"+dev+"|"+es)) + "x" + hex.EncodeToString(m.Sum(nil))
+}
+
+// mumlaTicketV2 (0.7.4): a ticket for the Mumla app on a phone. It lasts 12 hours, so Mumla can
+// reconnect after a drop, and is bound to the phone's device record: revoking the phone ends it.
+func mumlaTicketV2(key []byte, user, dev string, exp int64) string {
 	es := strconv.FormatInt(exp, 10)
 	m := hmac.New(sha256.New, key)
 	fmt.Fprintf(m, "mumla|%s|%s|%s", user, dev, es)
@@ -157,6 +167,15 @@ func mumlaTicket(key []byte, user, dev string, exp int64) string {
 // authenticate checks a ticket from a cluster device, or an account password.
 func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display string, err error) {
 	a := ms.a
+	if strings.HasPrefix(pass, "at3") {
+		// at3<hex user|dev|exp>x<hex mac>: rewritten into the at2 form and checked below
+		body, mac, ok := strings.Cut(strings.TrimPrefix(pass, "at3"), "x")
+		raw, err := hex.DecodeString(body)
+		if !ok || err != nil || strings.Count(string(raw), "|") != 2 {
+			return "", "", errors.New("bad ticket")
+		}
+		pass = "at2:" + strings.ReplaceAll(string(raw), "|", ":") + ":" + mac
+	}
 	if strings.HasPrefix(pass, "at2:") {
 		p := strings.Split(pass, ":")
 		if len(p) != 5 {
@@ -542,6 +561,7 @@ func (ms *mumbleServer) count() int {
 // mumbleLoop runs the server on the Cluster Master only; it starts and stops as the role moves.
 func (a *App) mumbleLoop() {
 	var ln net.Listener
+	mapped := false // 0.7.6: the router passes the voice port (UPnP), so Mumla works by the internet name
 	// right after start every device briefly sees itself as the only one online: wait until
 	// the others have been heard from, so only the real Cluster Master opens the port
 	time.Sleep(45 * time.Second)
@@ -549,7 +569,14 @@ func (a *App) mumbleLoop() {
 		a.mu.Lock()
 		master := a.roleHolder("voice") == a.node.NodeID && a.inSite() && !a.settings().MumbleOff
 		cert := a.cert
+		upnp := a.node.UPnP && a.settings().outPort("voice", mumblePort) == mumblePort
 		a.mu.Unlock()
+		if master && upnp && !mapped {
+			mapped = upnpMap(mumblePort, "TCP", "Action Tunnel voice") == nil
+		} else if !master && mapped {
+			go upnpUnmap(mumblePort, "TCP")
+			mapped = false
+		}
 		if master && ln == nil {
 			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", mumblePort), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 			if err == nil {
@@ -634,21 +661,37 @@ func (a *App) hMumla(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	key := a.node.SiteKey
 	n := decode[NodeRec](a.recGet("node", master))
 	vpnHere := a.roleHolder("vpn") == master && !a.vpnOff()
+	dn := ""
+	if n != nil {
+		dn = a.ddnsForLocked(n)
+	}
+	if dn == "" {
+		dn = a.settings().DDNS
+	}
+	outside := a.settings().outPort("voice", mumblePort)
 	a.mu.Unlock()
 	if off || n == nil {
 		fail(w, 409, "the cluster's voice server is switched off (Settings › Connection on the Cluster Master)")
 		return
 	}
+	// 0.7.6: each target carries its port; away from home the internet name is tried with
+	// the router's outside port (Settings › Connection › Outside ports).
 	hosts := []string{}
+	targets := []map[string]any{}
 	for _, x := range n.Nets {
 		hosts = append(hosts, x.IP)
+		targets = append(targets, map[string]any{"host": x.IP, "port": mumblePort, "kind": "lan"})
 	}
 	if vpnHere {
 		hosts = append(hosts, vpnServer)
+		targets = append(targets, map[string]any{"host": vpnServer, "port": mumblePort, "kind": "vpn"})
+	}
+	if dn != "" {
+		targets = append(targets, map[string]any{"host": dn, "port": outside, "kind": "ddns"})
 	}
 	exp := time.Now().Add(12 * time.Hour).Unix()
-	writeJSON(w, 200, map[string]any{"hosts": hosts, "port": mumblePort, "user": c.Name, "ticket": mumlaTicket(key, c.Name, c.Dev, exp),
-		"exp": exp, "server": n.Name, "vpn": vpnHere})
+	writeJSON(w, 200, map[string]any{"hosts": hosts, "targets": targets, "port": mumblePort, "user": c.Name, "ticket": mumlaTicket(key, c.Name, c.Dev, exp),
+		"exp": exp, "server": n.Name, "vpn": vpnHere, "ddns": dn})
 }
 
 // GET /api/mumble/info: the cluster's voice server, for the apps and for Mumble programs.
@@ -663,7 +706,7 @@ func (a *App) hMumbleInfo(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			addrs = append(addrs, net.JoinHostPort(x.IP, strconv.Itoa(mumblePort)))
 		}
 		if dn := a.ddnsForLocked(n); dn != "" {
-			addrs = append(addrs, net.JoinHostPort(dn, strconv.Itoa(mumblePort)))
+			addrs = append(addrs, net.JoinHostPort(dn, strconv.Itoa(a.settings().outPort("voice", mumblePort))))
 		}
 	}
 	self := master == a.node.NodeID
