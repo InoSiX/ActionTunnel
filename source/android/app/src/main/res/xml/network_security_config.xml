@@ -5,4 +5,9 @@
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors><certificates src="system" /></trust-anchors>
     </base-config>
+    <!-- 0.7.6: only the in-app media player's relay on this phone itself (MediaPlay.kt); it
+         passes each request on to the cluster over the pinned TLS connection -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
 </network-security-config>

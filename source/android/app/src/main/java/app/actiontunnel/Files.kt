@@ -77,6 +77,7 @@ import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Upload
@@ -491,6 +492,9 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
                         RemoteOpen.last = r.put("pc", pc.s("id")).put("pcName", pc.s("name"))
                     }
                 }
+            // 0.7.6: videos and music play in the app (ComposeMediaPlayer)
+            if (one != null && !one.b("dir") && MediaPlay.playable(one.s("name")) && AppState.canAny("files.download"))
+                SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name")) }
             if (one != null && !one.b("dir") && isArchive(one.s("name"))) SmallIcon(Icons.Outlined.Inventory2, "Open archive") { FilesState.archive = st.src.loc.trimEnd('/') + "/" + one.s("name") }
             if (st.sel.size == 1) SmallIcon(Icons.Outlined.Edit, "Rename", onClick = onRename)
             SmallIcon(Icons.Outlined.Delete, "Delete", crit(), onDelete)

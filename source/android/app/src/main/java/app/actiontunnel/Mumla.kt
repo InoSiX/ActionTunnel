@@ -14,6 +14,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,12 +76,15 @@ fun VoiceScreen() {
     var busy by remember { mutableStateOf(false) }
     val ctx = AppState.ctx
     val go = { AppState.scope.launchSafe { busy = true; err = Mumla.connect(ctx); busy = false } }
-    if (inApp) { WebFullScreen("activities/voice"); return }
+    // 0.7.6: voice sounds from the phone, the speaker or Bluetooth (by default Bluetooth when connected, else the speaker)
+    DisposableEffect(Unit) { VoiceAudio.apply(ctx, false); onDispose { } }
+    if (inApp) { DisposableEffect("inApp") { VoiceAudio.apply(ctx, true); onDispose { VoiceAudio.release(ctx) } }; Column(Modifier.fillMaxSize()) { Box(Modifier.padding(horizontal = 12.dp)) { VoiceOutputPicker() }; Box(Modifier.weight(1f)) { WebFullScreen("activities/voice") } }; return }
     // installed: straight to Mumla. Not installed: explain, and wait for the person to come back with it
     LaunchedEffect(Unit) { if (Mumla.installed(ctx)) go() else ask = true }
     if (ask) LaunchedEffect("wait") { while (!Mumla.installed(ctx)) delay(1500); ask = false; go() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Voice chat opens in Mumla, a Mumble app for Android, connected to your cluster's voice server. Your account signs in by itself; the link lasts 12 hours.", fontSize = 14.sp)
+        VoiceOutputPicker()
         if (busy) Text("Connecting…", color = muted())
         if (err.isNotEmpty()) Banner(err, warnC())
         Button({ if (Mumla.installed(ctx)) go() else ask = true }) { Text(if (Mumla.installed(ctx)) "Open Mumla" else "Get Mumla") }

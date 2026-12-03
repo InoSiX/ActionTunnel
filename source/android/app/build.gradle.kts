@@ -72,4 +72,6 @@ dependencies {
     // WireGuard tunnel library (Apache 2.0), the VPN to the relay holder
     implementation("com.wireguard.android:tunnel:1.0.20230706")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // 0.7.6: videos and music from Files play inside the app
+    implementation("io.github.kdroidfilter:composemediaplayer:0.7.10")
 }

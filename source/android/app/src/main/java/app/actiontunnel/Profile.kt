@@ -1,0 +1,166 @@
+package app.actiontunnel
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * The profile (0.7.6): the account's picture in the top bar (the app showed only the first
+ * letter), and the QR codes that open the site, sign in as this account or pair a device.
+ */
+object Profile {
+    private val cache = HashMap<String, ImageBitmap?>()
+
+    /** The account's picture, or null (none, or it could not be loaded). Cached by its tag. */
+    suspend fun avatar(user: String, tag: String): ImageBitmap? {
+        if (user.isEmpty() || tag.isEmpty()) return null
+        val k = "$user|$tag"
+        cache[k]?.let { return it }
+        val c = AppState.conn ?: return null
+        val bmp = withContext(Dispatchers.IO) {
+            try {
+                c.rawGet("/api/avatar?user=" + java.net.URLEncoder.encode(user, "UTF-8") + "&v=" + java.net.URLEncoder.encode(tag, "UTF-8")).use { r ->
+                    if (!r.isSuccessful) null else r.body?.bytes()?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }
+                }
+            } catch (_: Exception) { null }
+        }
+        if (bmp != null) cache[k] = bmp
+        return bmp
+    }
+
+    /** A QR code drawn on the phone (black on white so every camera reads it). */
+    fun qr(text: String, px: Int = 600): ImageBitmap? = try {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, px, px,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 2))
+        val w = m.width; val h = m.height
+        val px2 = IntArray(w * h) { i -> if (m.get(i % w, i / w)) -0x1000000 else -0x1 }
+        Bitmap.createBitmap(px2, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+    } catch (_: Exception) { null }
+
+    fun dataUrl(s: String): ImageBitmap? = try {
+        val b = android.util.Base64.decode(s.substringAfter(","), android.util.Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
+    } catch (_: Exception) { null }
+
+    /** The addresses the site opens at in a browser: the internet name first, then the home address in use. */
+    fun siteAddresses(): List<String> {
+        val out = mutableListOf<String>()
+        AppState.nodes().sortedByDescending { it.b("relay") }.forEach { n ->
+            val port = n.i("port", 47110)
+            val outside = n.i("pubPort", port).takeIf { it > 0 } ?: port
+            if (n.s("ddns").isNotEmpty()) out += "https://${n.s("ddns")}:$outside"
+        }
+        AppState.conn?.addr?.takeIf { it.isNotEmpty() }?.let { out += if (it.startsWith("http")) it else "https://$it" }
+        return out.distinct()
+    }
+}
+
+/** The account's picture in a circle, or its first letter. */
+@Composable
+fun AvatarCircle(user: String, tag: String, size: Int = 38, onClick: (() -> Unit)? = null) {
+    var img by remember(user, tag) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(user, tag) { img = Profile.avatar(user, tag) }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier), contentAlignment = Alignment.Center) {
+        val i = img
+        if (i != null) Image(i, null, Modifier.size(size.dp), contentScale = ContentScale.Crop)
+        else Text(user.ifEmpty { "?" }.take(1).uppercase(), fontWeight = FontWeight.Bold, fontSize = (size * 0.42f).sp)
+    }
+}
+
+@Composable
+private fun QrBlock(title: String, img: ImageBitmap?, note: String, text: String = "") {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        if (img != null) Image(img, title, Modifier.padding(top = 6.dp).size(220.dp).clip(RoundedCornerShape(8.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)), filterQuality = FilterQuality.None)
+        Text(note, color = muted(), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        if (text.isNotEmpty()) TextButton({
+            ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Action Tunnel", text)); AppState.toast("Copied")
+        }) { Text(if (text.length > 48) "Copy the link" else text, fontSize = 12.sp) }
+    }
+}
+
+/** The profile's QR codes: the site address, signing in as this account, pairing a device. */
+@Composable
+fun ProfileQrDialog(start: String, onDone: () -> Unit) {
+    var tab by remember { mutableStateOf(start) }
+    val addrs = remember { Profile.siteAddresses() }
+    var site by remember { mutableStateOf(addrs.firstOrNull() ?: "") }
+    var signin by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var pair by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val canPair = AppState.canAny("devices.pair")
+    val tabs = buildList { add("site" to "Site address"); add("login" to "Sign in"); if (canPair) add("pair" to "Pair a device") }
+    LaunchedEffect(tab) {
+        err = ""
+        if (tab == "pair" && pair == null && canPair) try { pair = AppState.api("GET", "/api/site/joinqr") } catch (e: Exception) { err = e.message ?: "" }
+    }
+    AppDialog(onDone, title = { Text("QR codes") }, text = {
+        Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tabs(tabs, tab) { tab = it }
+            when (tab) {
+                "site" -> if (site.isEmpty()) Text("No address for the site is known yet.", color = muted(), fontSize = 13.sp) else {
+                    QrBlock("Open the site", remember(site) { Profile.qr(site) }, "Scan with any phone's camera to open the web interface. It still asks to sign in.", site)
+                    if (addrs.size > 1) addrs.forEach { a -> TextButton({ site = a }) { Text((if (a == site) "● " else "○ ") + a, fontSize = 12.sp) } }
+                }
+                "login" -> {
+                    val s = signin
+                    if (s == null) {
+                        Text("Makes a code that signs in as ${AppState.me.s("user")} on another device: on its sign-in screen press Sign in with a QR code and show it this. It works for 7 days or until revoked under Admin › Users. Treat it like a password.", fontSize = 13.sp)
+                        OutlinedButton({
+                            busy = true
+                            AppState.scope.launchSafe {
+                                try { signin = AppState.api("POST", "/api/signinqr", jobj("user" to AppState.me.s("user"), "label" to "Made on ${android.os.Build.MODEL}", "days" to 7)) }
+                                catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
+                            }
+                        }, enabled = !busy) { Text(if (busy) "Making the code…" else "Make a sign-in code") }
+                    } else QrBlock("Sign in as ${s.s("user")}", Profile.dataUrl(s.s("qr")), "Valid for 7 days.", s.a("links").strs().firstOrNull() ?: "")
+                }
+                "pair" -> pair?.let { p -> QrBlock("Pair a device", Profile.dataUrl(p.s("png")),
+                    "On a new phone or PC with Action Tunnel, choose Pair with a cluster and scan this. The new device still has to be approved.") }
+                    ?: if (err.isEmpty()) Text("Loading…", color = muted()) else Unit
+            }
+            if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
+        }
+    }, confirmButton = { TextButton(onDone) { Text("Done") } })
+}

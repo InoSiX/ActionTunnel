@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- voice chat (Mumble) in the full interface, asked only when someone joins voice -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 0.7.6: voice picks the phone, the speaker or a Bluetooth headset -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Files › This phone: browse and save anywhere on the phone, once the user allows it -->

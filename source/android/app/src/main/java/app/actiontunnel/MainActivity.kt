@@ -451,9 +451,12 @@ fun MainScaffold() {
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     androidx.activity.compose.BackHandler(enabled = AppState.history.isNotEmpty()) { AppState.back() }
     var menu by remember { mutableStateOf(false) }
+    var qrDlg by remember { mutableStateOf("") }
+    if (qrDlg.isNotEmpty()) ProfileQrDialog(qrDlg) { qrDlg = "" }
     var showUpdates by remember { mutableStateOf(false) }
     CriticalPopup()
     WebPageHost()
+    MediaPlayerHost()
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -487,12 +490,13 @@ fun MainScaffold() {
                         BadgedBox(badge = { if (AppState.notesUnseen > 0) Badge { Text("${AppState.notesUnseen}") } }) { Icon(Icons.Outlined.Notifications, "Notifications") }
                     }
                     Box {
-                        Box(Modifier.padding(end = 12.dp).size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { menu = true }, contentAlignment = Alignment.Center) {
-                            Text(AppState.me.s("user", "?").take(1).uppercase(), fontWeight = FontWeight.Bold)
-                        }
+                        Box(Modifier.padding(end = 12.dp)) { AvatarCircle(AppState.me.s("user", "?"), AppState.me.s("avatar")) { menu = true } }
                         DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
                             DropdownMenuItem(text = { Text("Signed in as ${AppState.me.s("user")}") }, onClick = {}, enabled = false)
+                            // 0.7.6: QR codes for the site address, signing in and pairing, under the profile
+                            DropdownMenuItem(text = { Text("Site address QR code") }, onClick = { menu = false; qrDlg = "site" })
+                            DropdownMenuItem(text = { Text("Sign-in QR code") }, onClick = { menu = false; qrDlg = "login" })
+                            if (AppState.canAny("devices.pair")) DropdownMenuItem(text = { Text("Pair a device (QR code)") }, onClick = { menu = false; qrDlg = "pair" })
                             Store.sites.filter { it.id != Store.current }.forEach { s -> DropdownMenuItem(text = { Text("Switch to ${s.name}") }, onClick = { menu = false; AppState.selectSite(s) }) }
                             DropdownMenuItem(text = { Text("Pair with another cluster") }, onClick = { menu = false; AppState.screen = Screen.Pair })
                             DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; AppState.scope.launch { AppState.logout() } })

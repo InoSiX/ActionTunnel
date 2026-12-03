@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,16 +79,15 @@ fun MoreScreen() {
         "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         "activities" -> Sub("Activities") { ActivitiesScreen() }
         "voice" -> Sub("Voice chat") { VoiceScreen() }
-        "backup" -> Sub("Phone backup") { PhoneBackupScreen() }
+        "backup", "backups" -> Sub("Backups") { BackupsScreen("phone") }
         "clip" -> Sub("Universal clipboard") { ClipboardScreen() }
-        "fsync" -> Sub("Folder sync") { FolderSyncScreen() }
+        "fsync" -> Sub("Backups") { BackupsScreen("sync") }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
-                Triple("backup", "Phone backup", Icons.Outlined.PhotoLibrary) to AppState.canAny("files.write"),
-                Triple("fsync", "Folder sync", Icons.Outlined.Sync) to AppState.canAny("files.transfer"),
+                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.canAny("files.write") || AppState.canAny("files.transfer")),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
@@ -227,8 +227,9 @@ fun ToolsScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { NodeChips() }
         val caps = AppState.nodeObj()?.a("caps")?.strs() ?: emptyList()
-        item { Tabs(listOf("diag" to "Diagnostics", "lan" to "LAN scan", "scripts" to "Scripts", "logs" to "Logs").filter { it.first != "logs" || "eventlog" in caps || "updates" in caps }, tab) { tab = it; out = "" } }
+        item { Tabs(listOf("diag" to "Diagnostics", "speed" to "Speed test", "lan" to "LAN scan", "scripts" to "Scripts", "logs" to "Logs").filter { it.first != "logs" || "eventlog" in caps || "updates" in caps }, tab) { tab = it; out = "" } }
         when (tab) {
+            "speed" -> item { SpeedTestPanel() }
             "diag" -> {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -375,5 +376,20 @@ fun NotesScreen() {
             }
         }
         if (Notes.list.isEmpty()) item { Empty("Nothing new.") }
+    }
+}
+
+
+/** Backups (0.7.6): phone backup and folder sync side by side, as the Backups section on the web. */
+@Composable
+fun BackupsScreen(start: String) {
+    val tabs = buildList {
+        if (AppState.canAny("files.write")) add("phone" to "Phone backup")
+        if (AppState.canAny("files.transfer")) add("sync" to "Folder sync")
+    }
+    var tab by remember { mutableStateOf(start.takeIf { s -> tabs.any { it.first == s } } ?: tabs.firstOrNull()?.first ?: "phone") }
+    Column(Modifier.fillMaxSize()) {
+        if (tabs.size > 1) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(tabs, tab) { tab = it } }
+        Box(Modifier.weight(1f)) { if (tab == "sync") FolderSyncScreen() else PhoneBackupScreen() }
     }
 }

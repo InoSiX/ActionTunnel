@@ -31,7 +31,10 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
@@ -97,7 +100,7 @@ object Footer {
             FooterApp("deploy", "Deployment", Icons.Outlined.Download, more("deploy")),
             FooterApp("settings", "Settings", Icons.Outlined.Settings, more("settings")),
         )
-        if (AppState.canAny("files.write")) l += FooterApp("backup", "Phone backup", Icons.Outlined.PhotoLibrary, more("backup"))
+        if (AppState.canAny("files.write")) l += FooterApp("backup", "Backups", Icons.Outlined.PhotoLibrary, more("backups"))
         if (AppState.canAny("files.transfer")) l += FooterApp("fsync", "Folder sync", Icons.Outlined.Sync, more("fsync"))
         if (AppState.canAny("remote.desktop")) l += FooterApp("remote", "Remote", Icons.Outlined.DesktopWindows, more("remote"))
         if (AppState.canAny("devices.config")) l += FooterApp("devices", "Devices", Icons.Outlined.Tune, more("devices"))
@@ -118,17 +121,25 @@ fun AppFooter() {
     androidx.compose.runtime.LaunchedEffect(AppState.site.s("siteId")) { if (AppState.canAny("connectors.view")) Shortcuts.fetch() }
     val all = Footer.catalog()
     val chosen = Footer.keys.mapNotNull { k -> all.find { it.key == k } }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+    val edge = MaterialTheme.colorScheme.outline
+    // 0.7.6: a border along the top and bottom of the bar; the edit button is three dots at the far right of the Apps title
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).drawBehind {
+        val w = 1.dp.toPx()
+        drawLine(edge, androidx.compose.ui.geometry.Offset(0f, w / 2), androidx.compose.ui.geometry.Offset(size.width, w / 2), w)
+        drawLine(edge, androidx.compose.ui.geometry.Offset(0f, size.height - w / 2), androidx.compose.ui.geometry.Offset(size.width, size.height - w / 2), w)
+    }) {
         // the handle: always there, a tap opens or closes the footer
-        Row(Modifier.fillMaxWidth().clickable { Footer.toggle() }.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center) {
-            Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (Footer.open) "Hide apps" else "Show apps", Modifier.size(18.dp), tint = muted())
-            Text("Apps", fontSize = 11.sp, color = muted())
+        Box(Modifier.fillMaxWidth().height(28.dp)) {
+            Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(8.dp)).clickable { Footer.toggle() }.padding(horizontal = 24.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (Footer.open) "Hide apps" else "Show apps", Modifier.size(18.dp), tint = muted())
+                Text("Apps", fontSize = 11.sp, color = muted())
+            }
+            IconButton({ edit = true }, Modifier.align(Alignment.CenterEnd).size(36.dp)) { Icon(Icons.Outlined.MoreHoriz, "Choose the apps", Modifier.size(20.dp), tint = muted()) }
         }
         AnimatedVisibility(Footer.open) {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (chosen.isEmpty()) Text("No apps chosen. Tap the pencil to add some.", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                    if (chosen.isEmpty()) Text("No apps chosen. Tap the three dots to add some.", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp))
                     chosen.forEach { a ->
                         Column(Modifier.width(68.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                             .clickable { a.open() }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -137,7 +148,6 @@ fun AppFooter() {
                         }
                     }
                 }
-                IconButton({ edit = true }) { Icon(Icons.Outlined.Edit, "Choose the apps") }
             }
         }
     }
