@@ -563,28 +563,7 @@ fun IconToggle(icon: ImageVector, desc: String, on: Boolean, onChange: (Boolean)
         Icon(icon, desc, Modifier.size(18.dp), tint = if (on) MaterialTheme.colorScheme.primary else muted())
     }
 
-suspend fun uploadUri(ctx: Context, uri: Uri, folder: String) = withContext(Dispatchers.IO) {
-    val c = AppState.conn ?: return@withContext
-    var name = "upload"; var size = -1L
-    ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
-        if (cur.moveToFirst()) { name = cur.getString(cur.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)); size = cur.getLong(cur.getColumnIndexOrThrow(OpenableColumns.SIZE)) }
-    }
-    val loc = folder.trimEnd('/') + "/" + name
-    ctx.contentResolver.openInputStream(uri)?.use { inp ->
-        var off = 0L
-        val buf = ByteArray(8 shl 20)
-        while (true) {
-            val n = inp.readNBytesCompat(buf)
-            if (n <= 0 && off > 0) break
-            val body = buf.copyOf(maxOf(n, 0)).toRequestBody("application/octet-stream".toMediaType())
-            c.rawPut("/api/fs/write?loc=${enc(loc)}&off=$off", body).use { r -> if (!r.isSuccessful) throw ApiError(r.code, "Upload failed: " + (r.body?.string() ?: "")) }
-            off += n
-            withContext(Dispatchers.Main) { AppState.toast("Uploading $name: ${if (size > 0) (100 * off / size) else off / 1048576}${if (size > 0) "%" else " MB"}") }
-            if (n < buf.size) break
-        }
-    }
-    withContext(Dispatchers.Main) { AppState.toast("Uploaded $name") }
-}
+// uploadUri: in Transfers.kt since 0.7.5 (followed in the notification, keeps the app alive)
 
 fun java.io.InputStream.readNBytesCompat(buf: ByteArray): Int {
     var total = 0
@@ -597,8 +576,15 @@ fun java.io.InputStream.readNBytesCompat(buf: ByteArray): Int {
 /** [dest]: a phone folder ("p/local/<n>/<path>") to save into; empty means Downloads › Action Tunnel. */
 class Dl(val id: Long, val siteId: String, val loc: String, val name: String, val size: Long, val dest: String = "") {
     var done by mutableStateOf(0L)
-    var status by mutableStateOf("queued") // queued, running, waiting, done, failed
+    var status by mutableStateOf("queued") // queued, running, waiting, done, failed, cancelled
     var error by mutableStateOf("")
+    // 0.7.5: what the notification and the Transfers screen show
+    var rate by mutableStateOf(0.0) // bytes per second, smoothed
+    var started = 0L; var ended = 0L; var sent = 0L // bytes moved in this session (not the resumed part)
+    @Volatile var cancel = false
+    var fileUri: Uri? = null; var folderUri: Uri? = null
+    val active get() = status == "queued" || status == "running" || status == "waiting"
+    val note get() = 3000 + (id % 100_000).toInt()
 }
 
 object Downloads {
@@ -609,31 +595,101 @@ object Downloads {
     }
     /** A download from an API address instead of a file location (Deployment packages). */
     fun addRaw(ctx: Context, apiPath: String, name: String) = add(ctx, apiPath, name, 0)
+    fun cancel(ctx: Context, id: Long) {
+        val d = list.find { it.id == id } ?: return
+        d.cancel = true
+        if (d.status == "queued" || d.status == "waiting") { d.status = "cancelled"; d.error = "" }
+        ctx.startService(Intent(ctx, DownloadService::class.java).setAction("cancel").putExtra("id", id))
+    }
 }
+
+/** "1.2 MB/s", "3 min left": the words the notifications and the Transfers screen share. */
+fun rateText(bps: Double) = if (bps <= 0) "" else bytes(bps) + "/s"
+fun leftText(left: Long, bps: Double): String {
+    if (bps <= 0 || left <= 0) return ""
+    val s = (left / bps).toLong()
+    return when { s < 60 -> "$s s left"; s < 3600 -> "${s / 60} min left"; else -> "${s / 3600} h ${s % 3600 / 60} min left" }
+}
+fun tookText(ms: Long): String { val s = maxOf(1, ms / 1000); return when { s < 60 -> "$s s"; s < 3600 -> "${s / 60} min ${s % 60} s"; else -> "${s / 3600} h ${s % 3600 / 60} min" } }
 
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var running = false
+    @Volatile private var running = false
     override fun onBind(i: Intent?): IBinder? = null
+    private val nm get() = getSystemService(android.app.NotificationManager::class.java)
 
-    private fun note(text: String, progress: Int = -1): Notification = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat)
-        .setContentTitle("Action Tunnel download").setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
-        .apply { if (progress >= 0) setProgress(100, progress, false) }.build()
+    private fun pi(i: Intent, code: Int) = android.app.PendingIntent.getService(this, code, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun appPi(code: Int) = android.app.PendingIntent.getActivity(this, code,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("open", "transfers"), android.app.PendingIntent.FLAG_IMMUTABLE)
+
+    /** While it runs: the file, how far, how fast, how long still, and Cancel. */
+    private fun progressNote(d: Dl?): Notification {
+        val b = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentIntent(appPi(1)).setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        if (d == null) return b.setContentTitle("Action Tunnel download").setContentText("Starting…").build()
+        val pct = if (d.size > 0) (100 * d.done / d.size).toInt() else -1
+        val more = Downloads.list.count { it.active } - 1
+        val line = listOf(if (pct >= 0) "$pct%" else "", "${bytes(d.done)}${if (d.size > 0) " of ${bytes(d.size)}" else ""}", rateText(d.rate),
+            if (d.size > 0) leftText(d.size - d.done, d.rate) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        b.setContentTitle(if (d.status == "waiting") "Waiting for the network · ${d.name}" else "Downloading ${d.name}").setContentText(line)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(line + (if (d.status == "waiting") "\n" + d.error else "") + "\nFrom ${locLabel(d.loc)}"))
+            .setProgress(100, maxOf(pct, 0), pct < 0)
+            .addAction(0, "Cancel", pi(Intent(this, DownloadService::class.java).setAction("cancel").putExtra("id", d.id), d.note))
+        if (more > 0) b.setSubText("$more more waiting")
+        return b.build()
+    }
+
+    /** When it ends: stays until swiped away. Open folder, the average speed and how long it took. */
+    private fun endNote(d: Dl) {
+        val took = maxOf(1L, d.ended - d.started)
+        val b = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat).setOngoing(false).setAutoCancel(false)
+        when (d.status) {
+            "done" -> {
+                val avg = d.sent * 1000.0 / took
+                b.setContentTitle("Downloaded ${d.name}")
+                    .setContentText("${bytes(d.done)} in ${tookText(took)} · average ${rateText(avg)}")
+                    .setStyle(NotificationCompat.BigTextStyle().bigText("${bytes(d.done)} in ${tookText(took)} · average ${rateText(avg)}\nFrom ${locLabel(d.loc)}\nSaved in ${if (d.dest.isEmpty()) "Downloads › Action Tunnel" else locLabel(d.dest)}"))
+                folderIntent(d)?.let { b.addAction(0, "Open folder", android.app.PendingIntent.getActivity(this, d.note, it, android.app.PendingIntent.FLAG_IMMUTABLE)) }
+                fileIntent(d)?.let { val p = android.app.PendingIntent.getActivity(this, d.note + 1, it, android.app.PendingIntent.FLAG_IMMUTABLE); b.addAction(0, "Open", p); b.setContentIntent(p) }
+            }
+            "failed" -> b.setContentTitle("Download failed · ${d.name}").setContentText(d.error).setContentIntent(appPi(2))
+            else -> { nm.cancel(d.note); return }
+        }
+        nm.notify(d.note, b.build())
+    }
+
+    private fun folderIntent(d: Dl): Intent? = (if (d.folderUri != null)
+        Intent(Intent.ACTION_VIEW).setDataAndType(d.folderUri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .takeIf { it.resolveActivity(packageManager) != null } ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun fileIntent(d: Dl): Intent? = d.fileUri?.let { u ->
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+        Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(2, note("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        if (!running) { running = true; scope.launch { work(); stopSelf() } }
+        startForeground(2, progressNote(Downloads.list.firstOrNull { it.status == "running" }), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (intent?.action == "cancel") {
+            val id = intent.getLongExtra("id", 0)
+            Downloads.list.find { it.id == id }?.let { d -> d.cancel = true; if (d.status != "running") { d.status = "cancelled"; nm.cancel(d.note) } }
+        }
+        if (!running) { running = true; scope.launch { try { work() } finally { running = false; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } } }
         return START_NOT_STICKY
     }
 
+    private class Cancelled : Exception("cancelled")
+
     private suspend fun work() {
         while (true) {
-            val d = Downloads.list.firstOrNull { it.status == "queued" || it.status == "waiting" } ?: break
+            val d = Downloads.list.firstOrNull { (it.status == "queued" || it.status == "waiting") && !it.cancel } ?: break
             val site = Store.sites.find { it.id == d.siteId } ?: run { d.status = "failed"; d.error = "cluster removed"; null } ?: continue
             val conn = if (AppState.conn?.site?.id == site.id) AppState.conn!! else SiteConn(site)
             val part = File(getExternalFilesDir("partial"), sha256Hex(d.loc.toByteArray()).take(24))
             var attempts = 0
-            while (d.status != "done" && d.status != "failed") {
+            if (d.started == 0L) d.started = System.currentTimeMillis()
+            while (d.active) {
                 try {
                     d.status = "running"
                     if (conn.addr.isEmpty()) conn.connect()
@@ -644,35 +700,42 @@ class DownloadService : Service() {
                         FileOutputStream(part, append).use { out ->
                             val inp = r.body!!.byteStream(); val buf = ByteArray(256 shl 10)
                             var have = if (append) from else 0L
-                            var last = 0L
+                            var last = 0L; var lastHave = have
                             while (true) {
+                                if (d.cancel) throw Cancelled()
                                 val n = inp.read(buf); if (n < 0) break
-                                out.write(buf, 0, n); have += n; d.done = have
-                                if (System.currentTimeMillis() - last > 1000) {
-                                    last = System.currentTimeMillis()
-                                    getSystemService(android.app.NotificationManager::class.java).notify(2, note("${d.name} · ${bytes(have)} of ${bytes(d.size)}", if (d.size > 0) (100 * have / d.size).toInt() else 0))
+                                out.write(buf, 0, n); have += n; d.done = have; d.sent += n
+                                val now = System.currentTimeMillis()
+                                if (now - last >= 1000) {
+                                    if (last > 0) { val inst = (have - lastHave) * 1000.0 / (now - last); d.rate = if (d.rate <= 0) inst else d.rate * 0.7 + inst * 0.3 }
+                                    last = now; lastHave = have
+                                    nm.notify(2, progressNote(d))
                                 }
                             }
                         }
                     }
-                    if (d.dest.isNotEmpty()) saveTo(part, d) else publish(part, d.name)
+                    if (d.dest.isNotEmpty()) saveTo(part, d) else publish(part, d)
                     part.delete()
                     d.status = "done"
+                } catch (e: Cancelled) {
+                    part.delete(); d.status = "cancelled"; d.error = ""
                 } catch (e: ApiError) {
                     if (e.code in 400..499) { d.status = "failed"; d.error = e.message ?: "" } else retry(d, ++attempts, e)
                 } catch (e: IOException) {
                     // network lost: keep the partial file and continue from it
                     conn.addr = ""
-                    retry(d, ++attempts, e)
+                    if (d.cancel) { part.delete(); d.status = "cancelled" } else retry(d, ++attempts, e)
                 }
             }
+            d.ended = System.currentTimeMillis(); d.rate = 0.0
+            endNote(d)
         }
-        running = false
     }
 
     private suspend fun retry(d: Dl, attempts: Int, e: Exception) {
         if (attempts > 30) { d.status = "failed"; d.error = e.message ?: "network"; return }
         d.status = "waiting"; d.error = "Waiting for the network… (${e.message})"
+        nm.notify(2, progressNote(d))
         delay(minOf(60_000L, 2000L * attempts))
     }
 
@@ -684,11 +747,12 @@ class DownloadService : Service() {
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
         val out = dir.createFile(mime, d.name) ?: throw IOException("cannot create ${d.name} in that folder")
         contentResolver.openOutputStream(out.uri)?.use { o -> f.inputStream().use { it.copyTo(o, 1 shl 20) } }
+        d.fileUri = out.uri; d.folderUri = dir.uri
     }
 
-    private fun publish(f: File, name: String) {
+    private fun publish(f: File, d: Dl) {
         val cv = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.DISPLAY_NAME, d.name)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Action Tunnel")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -696,6 +760,7 @@ class DownloadService : Service() {
         contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out, 1 shl 20) } }
         cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0)
         contentResolver.update(uri, cv, null, null)
+        d.fileUri = uri
     }
 
     override fun onDestroy() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
@@ -718,15 +783,33 @@ fun TransfersScreen() {
             Tabs(listOf("active" to "Active · ${jobs.count { it.l("finished") == 0L }}${if (att > 0) " · $att !" else ""}", "done" to "Done · ${jobs.count { it.l("finished") > 0 }}", "phone" to "Phone"), tab) { tab = it }
         }
         if (tab == "phone") {
-            items(Downloads.list.reversed(), key = { it.id }) { d ->
+            items(Uploads.list.reversed(), key = { "u" + it.id }) { u ->
                 Card(padding = 14) {
-                    Text(d.name, fontWeight = FontWeight.SemiBold)
-                    Text("${locLabel(d.loc)} → this phone", color = muted(), fontSize = 12.sp)
-                    Bar(if (d.size > 0) d.done.toDouble() / d.size else 0.0, 2.0)
-                    Text("${cap(d.status)} · ${bytes(d.done)} of ${bytes(d.size)}${if (d.error.isNotEmpty()) " · " + d.error else ""}", color = muted(), fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(u.name, fontWeight = FontWeight.SemiBold)
+                            Text("This phone → ${locLabel(u.dest)}", color = muted(), fontSize = 12.sp)
+                        }
+                        if (u.status == "running") TextButton({ u.cancel = true }) { Text("Cancel", color = crit()) }
+                    }
+                    Bar(if (u.size > 0) u.done.toDouble() / u.size else 0.0, 2.0)
+                    Text(transferLine(u.status, u.done, u.size, u.rate, u.started, u.ended, u.error), color = muted(), fontSize = 12.sp)
                 }
             }
-            if (Downloads.list.isEmpty()) item { Empty("Downloads to this phone appear here. They resume from the partial file after a dropped connection and are saved in Downloads › Action Tunnel.") }
+            items(Downloads.list.reversed(), key = { it.id }) { d ->
+                Card(padding = 14) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(d.name, fontWeight = FontWeight.SemiBold)
+                            Text("${locLabel(d.loc)} → this phone", color = muted(), fontSize = 12.sp)
+                        }
+                        if (d.active) TextButton({ Downloads.cancel(AppState.ctx, d.id) }) { Text("Cancel", color = crit()) }
+                    }
+                    Bar(if (d.size > 0) d.done.toDouble() / d.size else 0.0, 2.0)
+                    Text(transferLine(d.status, d.done, d.size, d.rate, d.started, d.ended, d.error, d.sent), color = muted(), fontSize = 12.sp)
+                }
+            }
+            if (Downloads.list.isEmpty() && Uploads.list.isEmpty()) item { Empty("Downloads to this phone appear here. They resume from the partial file after a dropped connection and are saved in Downloads › Action Tunnel.") }
         } else {
             items(list, key = { it.s("id") }) { j -> JobCard(j) { choose = j } }
             if (list.isEmpty()) item { Empty(if (tab == "done") "Finished copies will show up here." else "Nothing is copying right now. Start a copy from Files.") }
@@ -820,4 +903,12 @@ fun refreshIndex(id: String, wake: Boolean, sleepAfter: Boolean, done: () -> Uni
     AppState.toast("$name indexed: ${r.i("entries", 0)} items" + if (sleepAfter) "; going back to sleep" else "")
     done()
     if (sleepAfter) { kotlinx.coroutines.delay(3000); AppState.api("POST", "/api/power", jobj("action" to "sleep"), id) }
+}
+
+/** One line about a transfer: how far and how fast while it runs, the average and the time once it ended. */
+fun transferLine(status: String, done: Long, size: Long, rate: Double, started: Long, ended: Long, error: String, sent: Long = done): String = when (status) {
+    "done" -> "Done · ${bytes(done)} in ${tookText(ended - started)} · average ${rateText(sent * 1000.0 / maxOf(1, ended - started))}"
+    "running" -> listOf("${bytes(done)}${if (size > 0) " of ${bytes(size)}" else ""}", rateText(rate), if (size > 0) leftText(size - done, rate) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+    "cancelled" -> "Cancelled"
+    else -> cap(status) + (if (error.isNotEmpty()) " · $error" else "")
 }

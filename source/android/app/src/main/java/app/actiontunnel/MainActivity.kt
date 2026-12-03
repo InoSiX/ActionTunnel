@@ -245,6 +245,15 @@ class MainActivity : FragmentActivity() {
         Act.scan = { scanQr() }
         Act.photo = { qrFromPhoto() }
         setContent { AppTheme { Root() } }
+        openFrom(intent)
+    }
+
+    /** A notification that names a screen ("transfers") opens it (0.7.5). */
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openFrom(intent) }
+    private fun openFrom(i: Intent?) {
+        when (i?.getStringExtra("open")) {
+            "transfers" -> AppState.go("transfers")
+        }
     }
 
     private suspend fun biometric(what: String): Boolean {
@@ -494,6 +503,7 @@ fun MainScaffold() {
             }
             Column(Modifier.weight(1f).fillMaxSize()) {
                 Box(Modifier.padding(horizontal = 12.dp)) { RelayBanner() }
+                if (AppState.tab != "transfers") Box(Modifier.padding(horizontal = 12.dp)) { TransferStrip() }
                 Box(Modifier.weight(1f).fillMaxSize()) {
                 when (AppState.tab) {
                     "home" -> HomeScreen()

@@ -124,9 +124,9 @@ object PhoneBackup {
 
     /** One pass. Returns a summary for the screen and the notification. */
     suspend fun run(ctx: Context): String = lock.withLock {
-        withContext(Dispatchers.Main) { running = true; progress = "Looking for new photos…" }
+        withContext(Dispatchers.Main) { running = true; progress = "Looking for new photos…"; KeepAlive.hold(ctx) }
         try { withContext(Dispatchers.IO) { pass(ctx) } } catch (e: Exception) { e.message ?: "failed" }
-            .also { msg -> update("lastRun" to System.currentTimeMillis() / 1000, "lastResult" to msg); withContext(Dispatchers.Main) { running = false; progress = "" } }
+            .also { msg -> update("lastRun" to System.currentTimeMillis() / 1000, "lastResult" to msg); KeepAlive.release(); withContext(Dispatchers.Main) { running = false; progress = ""; KeepAlive.backup = "" } }
     }
 
     private suspend fun pass(ctx: Context): String {
@@ -145,7 +145,7 @@ object PhoneBackup {
         val listed = mutableMapOf<String, Map<String, Long>>()
         var sent = 0; var same = 0; var bytesSent = 0L; var failed = 0; var lastErr = ""
         for ((i, it) in todo.withIndex()) {
-            withContext(Dispatchers.Main) { progress = "Checking ${i + 1} of ${todo.size}: ${it.name}" }
+            withContext(Dispatchers.Main) { progress = "Checking ${i + 1} of ${todo.size}: ${it.name}"; KeepAlive.backup = progress }
             val h = sha256(ctx, it.uri) ?: continue
             if (hashes.has(h)) { done.put(it.key, h); same++; continue }
             val folder = "$dst/${fmt.format(Date(it.taken))}"
@@ -157,7 +157,7 @@ object PhoneBackup {
             if (there[name] == it.size) { done.put(it.key, h); hashes.put(h, "$folder/$name"); same++; continue }
             if (there.containsKey(name)) name = name.substringBeforeLast('.') + "-" + h.take(8) + (if ('.' in name) "." + name.substringAfterLast('.') else "")
             try {
-                withContext(Dispatchers.Main) { progress = "Sending ${i + 1} of ${todo.size}: ${it.name}" }
+                withContext(Dispatchers.Main) { progress = "Sending ${i + 1} of ${todo.size}: ${it.name}"; KeepAlive.backup = progress }
                 upload(ctx, conn, it.uri, "$folder/$name")
                 done.put(it.key, h); hashes.put(h, "$folder/$name"); sent++; bytesSent += it.size
                 listed[folder] = there + (name to it.size)

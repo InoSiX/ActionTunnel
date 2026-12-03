@@ -65,6 +65,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- keeps uploads and phone backup going with the app in the background (0.7.5) -->
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <service
             android:name=".PushService"
             android:exported="false"
