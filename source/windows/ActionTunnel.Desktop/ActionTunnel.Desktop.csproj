@@ -20,6 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
+    <!-- 0.7.6: game controllers of the remote-screen viewer appear on the PC as Xbox controllers (needs the ViGEmBus driver there) -->
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />

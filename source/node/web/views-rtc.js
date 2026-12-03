@@ -37,12 +37,14 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
-   :`<button class="btn sm ghost" data-rw="keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button>`}
+   :`<button class="btn sm ghost" data-rw="game" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button>`}
   ${pop||phone?"":`<button class="btn sm ghost icon" data-rw="pop" title="Pop out this screen into a window of its own" aria-label="Pop out">${svg("window",16)}</button>`}
   <button class="btn sm ghost icon" data-rw="full" title="Full screen" aria-label="Full screen">${svg("popout",16)}</button>
   ${pop?"":`<button class="btn icon ghost sm" data-rw="close" aria-label="Close">${svg("x",16)}</button>`}</span></header>
   <div class="awb rtcb" style="padding:0;display:flex;align-items:center;justify-content:center;background:#000;position:relative;overflow:hidden">
    <canvas tabindex="0" style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none"></canvas>
+   <video tabindex="0" autoplay muted playsinline disablepictureinpicture style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none;background:#000"></video>
+   <div class="rtclock hide" style="position:absolute;top:8px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;padding:4px 10px;border-radius:8px;font-size:12px;pointer-events:none">Game mode: the mouse moves the game. Press Esc to get the pointer back.</div>
    <div class="rtcmsg" style="position:absolute;color:#ccc;text-align:center;padding:16px"><span class="spin"></span><p class="small">Connecting to ${esc(n.name)}…</p></div></div>`;
  document.body.appendChild(w);
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
@@ -53,7 +55,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open")R.inp.send(JSON.stringify(o))}catch(e){}};
- const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+ const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);R.cleanup&&R.cleanup();w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>send({t:"bye"}));
  const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct}))}catch(e){}};
  // moving and front-most, like the other windows
@@ -82,7 +84,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
   try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();
-   if(cv.style.display==="none"){cv.style.display="";msg.style.display="none";cv.focus()}}catch(e){}
+   if(cv.style.display==="none"&&!R.video){cv.style.display="";msg.style.display="none";cv.focus()}}catch(e){}
   drawing=false;if(pending){const p=pending;pending=null;draw(p)}};
  const onData=e=>{if(typeof e.data==="string"){note(e.data);return}const a=new Uint8Array(e.data);bytesIn+=a.length;parts.push(a.subarray(1));if(a[0]===1)return;
   const len=parts.reduce((s,p)=>s+p.length,0),all=new Uint8Array(len);let o=0;parts.forEach(p=>{all.set(p,o);o+=p.length});parts=[];
@@ -90,19 +92,52 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
+  if(j.video==="h264"){R.video=true;return}
+  if(j.video==="jpeg"){R.video=false;vid.style.display="none";if(j.why)toast(j.why,6000);return}
+  if(j.padError){toast(j.padError,10000);return}
   if(j.asking){say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
   if(j.screen){const m=j.screen.monitors||1;if(fixed==null&&mon.options.length!==m+(m>1?1:0)){mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(j.screen.monitor||0)}if(fixed==null)mon.style.display=m>1?"":"none"}};
- // input: positions are 0…1 across the picture
- const pos=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}};let lastMove=0;
- cv.addEventListener("pointermove",e=>{const t=Date.now();if(t-lastMove<30)return;lastMove=t;send(Object.assign({t:"m"},pos(e)))});
- cv.addEventListener("pointerdown",e=>{cv.focus();cv.setPointerCapture(e.pointerId);e.preventDefault();send(Object.assign({t:"d",b:e.button},pos(e)))});
- cv.addEventListener("pointerup",e=>{e.preventDefault();send(Object.assign({t:"u",b:e.button},pos(e)))});
- cv.addEventListener("contextmenu",e=>e.preventDefault());
- cv.addEventListener("wheel",e=>{e.preventDefault();send({t:"w",dy:Math.sign(e.deltaY)*120,dx:Math.sign(e.deltaX)*120})},{passive:false});
- const key=down=>e=>{e.preventDefault();e.stopPropagation();send({t:"k",code:e.code,key:e.key,down})};
- cv.addEventListener("keydown",key(true));cv.addEventListener("keyup",key(false));
- cv.addEventListener("blur",()=>["ShiftLeft","ShiftRight","ControlLeft","ControlRight","AltLeft","AltRight","MetaLeft"].forEach(c=>send({t:"k",code:c,key:"",down:false})));
+ // input: positions are 0…1 across the picture (the canvas for pictures, the video for H.264)
+ const vid=w.querySelector("video"),lockMsg=w.querySelector(".rtclock");R.vid=vid;
+ const surf=()=>vid.style.display!=="none"?vid:cv;
+ const pos=e=>{const r=e.currentTarget.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}};let lastMove=0;
+ const locked=()=>document.pointerLockElement===cv||document.pointerLockElement===vid;
+ let rdx=0,rdy=0,rT=0;const flushRel=()=>{rT=0;if(rdx||rdy){send({t:"r",dx:rdx,dy:rdy});rdx=rdy=0}};
+ const bind=el=>{
+  el.addEventListener("pointermove",e=>{if(locked()){rdx+=e.movementX;rdy+=e.movementY;if(!rT)rT=setTimeout(flushRel,8);return}const t=Date.now();if(t-lastMove<16)return;lastMove=t;send(Object.assign({t:"m"},pos(e)))});
+  el.addEventListener("pointerdown",e=>{el.focus();R.active=true;if(!locked())try{el.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault();send(Object.assign({t:"d",b:e.button},locked()?{rel:1}:pos(e)))});
+  el.addEventListener("pointerup",e=>{e.preventDefault();send(Object.assign({t:"u",b:e.button},locked()?{rel:1}:pos(e)))});
+  el.addEventListener("contextmenu",e=>e.preventDefault());
+  el.addEventListener("wheel",e=>{e.preventDefault();send({t:"w",dy:Math.sign(e.deltaY)*120,dx:Math.sign(e.deltaX)*120})},{passive:false})};
+ bind(cv);bind(vid);
+ // 0.7.6: keys go to the PC whenever this window is the one in front (the last one clicked), not
+ // only while the picture has the focus; in full screen the browser also gives up its own
+ // shortcuts (Keyboard Lock), so Esc, Alt+Tab and the Windows key reach the PC as well
+ R.active=true;document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
+ const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
+ const held=new Set();
+ const key=down=>e=>{if(closed||!R.active)return;if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
+  const t=e.target;if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t))return;
+  e.preventDefault();e.stopPropagation();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})};
+ const kd=key(true),ku=key(false);document.addEventListener("keydown",kd,true);document.addEventListener("keyup",ku,true);
+ const releaseAll=()=>{held.forEach(c=>send({t:"k",code:c,key:"",down:false}));held.clear();["ShiftLeft","ShiftRight","ControlLeft","ControlRight","AltLeft","AltRight","MetaLeft"].forEach(c=>send({t:"k",code:c,key:"",down:false}))};
+ addEventListener("blur",releaseAll);
+ const gm=w.querySelector("[data-rw=game]");if(gm)gm.onclick=()=>{const el=surf();R.active=true;try{const p=el.requestPointerLock({unadjustedMovement:true});if(p&&p.catch)p.catch(()=>el.requestPointerLock())}catch(_){el.requestPointerLock()}};
+ const plc=()=>{lockMsg.classList.toggle("hide",!locked());if(gm)gm.classList.toggle("pri",locked())};document.addEventListener("pointerlockchange",plc);
+ const kl=()=>{try{if(document.fullscreenElement===w&&navigator.keyboard&&navigator.keyboard.lock)navigator.keyboard.lock();else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}};document.addEventListener("fullscreenchange",kl);
+ // 0.7.6: game controllers: their state goes to the PC, where each appears as an Xbox controller
+ const padLast={};let padRaf=0,padSeen=new Set();
+ const padLoop=()=>{padRaf=requestAnimationFrame(padLoop);if(closed||!R.active||!navigator.getGamepads)return;const now=new Set();
+  for(const g of navigator.getGamepads()){if(!g||!g.connected)continue;now.add(g.index);
+   const st={t:"pad",i:g.index,b:g.buttons.map(x=>Math.round(x.value*100)/100),a:g.axes.slice(0,4).map(v=>Math.abs(v)<0.08?0:Math.round(v*1000)/1000)},js=JSON.stringify(st);
+   if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}
+   if(!padSeen.has(g.index)){padSeen.add(g.index);toast(`Controller ${g.index+1} goes to ${n.name}`)}}
+  padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];send({t:"pad",i,gone:true})}})};
+ if(!phone)padLoop();
+ R.cleanup=()=>{cancelAnimationFrame(padRaf);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
+ // the H.264 picture
+ vid.addEventListener("resize",()=>{if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});
  // connect
  (async()=>{try{
   // 0.7.1: "Direct only" leaves out the Cluster Master's relay, so the picture never goes through it
@@ -110,6 +145,10 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   const pc=R.pc=new RTCPeerConnection({iceServers:ice});
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
+  // 0.7.6: the picture as H.264 video when the PC can encode it (JPEG pictures stay as the fallback)
+  if(!phone&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
+   if(caps&&tr.setCodecPreferences){const h=caps.codecs.filter(c=>/h264/i.test(c.mimeType)),o=caps.codecs.filter(c=>!/h264/i.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
+   pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
   pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"){say(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`,true);stEl.textContent="Failed"}
    else if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   await pc.setLocalDescription(await pc.createOffer());
@@ -119,5 +158,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
   R.t=setInterval(async()=>{if(closed)return;if(R.place)R.place();const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
    try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the Cluster Master":"direct"}})}catch(e){}
-   if(pc.connectionState==="connected")stEl.textContent=`${via?via+" · ":""}${Math.round(frames/dt)} fps · ${bytes(bytesIn/dt)}/s`;frames=0;bytesIn=0},2000);
+   let vfps=null,vb=0;if(R.video){try{const s2=await pc.getStats();s2.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video"){vfps=r.framesPerSecond||0;vb=r.bytesReceived||0}})}catch(e){}}
+   if(vfps!=null){const d=vb-(R.vb||0);R.vb=vb;bytesIn+=Math.max(0,d)}
+   if(pc.connectionState==="connected")stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${Math.round(vfps!=null?vfps:frames/dt)} fps · ${bytes(bytesIn/dt)}/s`;frames=0;bytesIn=0},2000);
  }catch(e){say(esc(e.message),true);stEl.textContent="Failed"}})()}

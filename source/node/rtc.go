@@ -36,8 +36,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/turn/v4"
 	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 	"golang.org/x/net/websocket"
 )
 
@@ -56,6 +58,9 @@ type rtcSession struct {
 	frames  int
 	bytes   int64
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
+	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
+	video *webrtc.TrackLocalStaticSample
+	lastV time.Time
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -279,6 +284,34 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "the viewer's offer was not understood: "+err.Error())
 		return
 	}
+	// 0.7.6: a viewer that asks for video gets the picture as H.264 (Media Foundation on the
+	// PC); the JPEG frames on the "screen" channel stay as the fallback
+	if strings.Contains(in.SDP, "m=video") && strings.Contains(strings.ToUpper(in.SDP), "H264") {
+		tr, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
+			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, "video", "screen")
+		if err == nil {
+			if snd, err := pc.AddTrack(tr); err == nil {
+				s.video = tr
+				go func() { // the viewer asks for a fresh key frame after a loss (PLI/FIR)
+					for {
+						pkts, _, err := snd.ReadRTCP()
+						if err != nil {
+							return
+						}
+						for _, p := range pkts {
+							switch p.(type) {
+							case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+								select {
+								case s.input <- `{"t":"kf"}`:
+								default:
+								}
+							}
+						}
+					}
+				}()
+			}
+		}
+	}
 	ans, err := pc.CreateAnswer(nil)
 	if err != nil {
 		pc.Close()
@@ -297,8 +330,12 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
-	opts, _ := json.Marshal(map[string]int{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
-		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor})
+	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
+		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor}
+	if s.video != nil {
+		ov["codec"] = "h264"
+	}
+	opts, _ := json.Marshal(ov)
 	a.mu.Lock()
 	port := a.node.Port
 	a.mu.Unlock()
@@ -431,6 +468,20 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			var msg []byte
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
 				break
+			}
+			// 0.7.6: H.264 (Annex B, one frame per message, after an "H") goes on the video track
+			if len(msg) > 1 && msg[0] == 'H' && s.video != nil {
+				now := time.Now()
+				d := now.Sub(s.lastV)
+				if s.lastV.IsZero() || d > time.Second {
+					d = 33 * time.Millisecond
+				}
+				s.lastV = now
+				if s.video.WriteSample(media.Sample{Data: msg[1:], Duration: d}) == nil {
+					s.frames++
+					s.bytes += int64(len(msg))
+				}
+				continue
 			}
 			s.mu.Lock()
 			dc := s.screen

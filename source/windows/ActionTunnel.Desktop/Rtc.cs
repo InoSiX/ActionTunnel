@@ -42,6 +42,13 @@ namespace ActionTunnel.Desktop
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
         Rectangle bounds;
+        // 0.7.6: H.264 on a WebRTC video track when the viewer takes it; JPEG otherwise
+        bool h264;
+        volatile bool reinit = true;
+        H264Encoder enc264;
+        readonly RemotePads pads = new RemotePads();
+        bool padTold;
+        string padNote;
 
         public RtcStreamer(string sid, int port, string opts, string viewer)
         {
@@ -52,6 +59,7 @@ namespace ActionTunnel.Desktop
             width = Math.Max(640, Math.Min(3840, I("width", 1600)));
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
+            h264 = o.TryGetValue("codec", out var cv) && cv?.ToString() == "h264";
         }
 
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
@@ -77,6 +85,8 @@ namespace ActionTunnel.Desktop
             {
                 try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
                 Active.TryRemove(sid, out _);
+                try { enc264?.Dispose(); } catch { }
+                desk.Post(() => pads.Dispose());
                 tray?.RtcChanged();
                 tray?.Toast("Action Tunnel", "Screen sharing has ended.");
                 desk.Dispose();
@@ -123,8 +133,43 @@ namespace ActionTunnel.Desktop
                     }
                     var co = Interlocked.Exchange(ref clipOut, null);
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
+                    var pn = Interlocked.Exchange(ref padNote, null);
+                    if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     if (enc != null) { var prev = await enc; enc = null; if (prev != null) await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); }
+                    if (bmp != null && h264)
+                    {
+                        force = false;
+                        List<byte[]> outs = null; string fail = null;
+                        try
+                        {
+                            if (reinit || enc264 == null || enc264.Width != (bmp.Width & ~1) || enc264.Height != (bmp.Height & ~1))
+                            {
+                                bool first = enc264 == null;
+                                enc264?.Dispose(); enc264 = null; reinit = false;
+                                // about 0.03-0.15 bits a pixel per frame, by the quality chosen
+                                double bpp = 0.03 + quality / 100.0 * 0.12;
+                                int rate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
+                                enc264 = new H264Encoder(bmp.Width, bmp.Height, fps, rate);
+                                if (first) await Note(new Dictionary<string, object> { { "video", "h264" } });
+                            }
+                            var b2 = bmp;
+                            outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
+                        }
+                        catch (Exception e) { fail = e.Message; try { bmp.Dispose(); } catch { } }
+                        if (fail != null)
+                        {
+                            // no H.264 here (or it broke): JPEG frames from now on, as before 0.7.6
+                            h264 = false; try { enc264?.Dispose(); } catch { } enc264 = null; force = true;
+                            await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.264 is not available on this PC (" + fail + "); sending pictures instead." } });
+                        }
+                        else foreach (var f in outs)
+                        {
+                            var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
+                            await ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token);
+                        }
+                        bmp = null;
+                    }
                     if (bmp != null)
                     {
                         force = false;
@@ -170,6 +215,7 @@ namespace ActionTunnel.Desktop
                 var b = bounds = PickScreen();
                 double k = Math.Min(1.0, (double)width / b.Width);
                 int w = Math.Max(1, (int)(b.Width * k)), h = Math.Max(1, (int)(b.Height * k));
+                if (h264) { w = Math.Max(2, w & ~1); h = Math.Max(2, h & ~1); } // the encoder takes even sizes
                 small = new Bitmap(w, h, PixelFormat.Format32bppRgb);
                 using (var g = Graphics.FromImage(small))
                 {
@@ -241,18 +287,37 @@ namespace ActionTunnel.Desktop
                 case "m": Move(D(m, "x"), D(m, "y")); break;
                 case "d":
                 case "u":
-                    Move(D(m, "x"), D(m, "y"));
+                    if (D(m, "rel") == 0) Move(D(m, "x"), D(m, "y")); // 0.7.6: with the pointer locked (games) the click stays where the game put it
                     int b = (int)D(m, "b"); bool down = Str(m, "t") == "d";
                     Mouse(b == 2 ? (down ? 0x0008u : 0x0010u) : b == 1 ? (down ? 0x0020u : 0x0040u) : (down ? 0x0002u : 0x0004u), 0);
                     break;
                 case "w": Mouse(0x0800, (int)(-D(m, "dy"))); if (D(m, "dx") != 0) Mouse(0x01000, (int)D(m, "dx")); break;
                 case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
                 case "mon": monitor = (int)D(m, "i"); force = true; break;
+                // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
+                // with the pointer locked), and game controllers
+                case "kf": enc264?.KeyFrame(); force = true; break;
+                case "r":
+                    {
+                        var i = new INPUT { type = 0 };
+                        i.u.mi = new MOUSEINPUT { dx = (int)Math.Round(D(m, "dx")), dy = (int)Math.Round(D(m, "dy")), dwFlags = 0x0001 }; // MOVE, relative
+                        SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
+                        break;
+                    }
+                case "pad":
+                    {
+                        double[] Arr(string k) => m.TryGetValue(k, out var v) && v is System.Collections.IEnumerable al && !(v is string) ? al.Cast<object>().Select(x => Convert.ToDouble(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray() : new double[0];
+                        int idx = (int)D(m, "i");
+                        if (Str(m, "gone") == "True") { pads.Remove(idx); break; }
+                        if (!pads.Set(idx, Arr("b"), Arr("a")) && !padTold && pads.Error != "")
+                        { padTold = true; padNote = pads.Error; } // sent by the capture loop (one sender at a time)
+                        break;
+                    }
                 case "q":
                     if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
-                    force = true; break;
+                    force = true; reinit = true; break;
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
                 case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
                 case "clipget": try { clipOut = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { clipOut = ""; } break;
