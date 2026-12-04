@@ -11,7 +11,7 @@ ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),"popup,width=760,height=640");
  if(!w)toast("The browser blocked the window. Allow popups for this address and try again.",6000)};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"]};
+const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],watch:["Watch together","play"],rooms:["Media player","play"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -19,6 +19,8 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="site"){return (POP.title||"Offline website")}
  if(POP.kind==="clip")return "Universal clipboard";
  if(POP.kind==="transfers")return "Transfers";
+ if(POP.kind==="usage")return "Disk usage";
+ if(POP.kind==="watch")return WT.w&&WT.w.room?WT.w.room.name+" · watch together":"Watch together";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return "Screen "+((+mon||0)+1)+(n?" · "+n.name:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}
@@ -129,7 +131,7 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
  const show=()=>{const n=d.names[d.k],k=fkind(n),sz=(d.sizes||{})[n];try{localStorage.setItem("at_media_"+id,JSON.stringify(d))}catch(e){}
   const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}document.title=n+" · Action Tunnel";
   V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"?`<video src="${src(n)}" controls autoplay playsinline></video>`:k==="audio"?`<div class="col" style="align-items:center;gap:14px"><span style="color:var(--accent)">${svg("audio",64)}</span><b>${esc(fstem(n))}</b><audio src="${src(n)}" controls autoplay></audio></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div>
-   <div class="mpbar"><button class="btn sm ghost" data-mp="p" aria-label="Previous" ${d.names.length>1?"":"disabled"}>${svg("back",16)}</button><span class="ell small grow">${esc(n)} <span class="muted">· ${d.k+1} of ${d.names.length}${sz?" · "+bytes(sz):""}</span></span><a class="btn sm ghost" href="${src(n).replace("preview=1&","")}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a><button class="btn sm ghost" data-mp="n" aria-label="Next" ${d.names.length>1?"":"disabled"} style="transform:scaleX(-1)">${svg("back",16)}</button></div></div>`;
+   <div class="mpbar"><button class="btn sm ghost" data-mp="p" aria-label="Previous" ${d.names.length>1?"":"disabled"}>${svg("back",16)}</button><span class="ell small grow">${esc(n)} <span class="muted">· ${d.k+1} of ${d.names.length}${sz?" · "+bytes(sz):""}</span></span>${(k==="video"||k==="audio")&&d.loc.startsWith("n/")?`<button class="btn sm ghost" data-act="watchFile" data-arg="${esc(joinLoc(d.loc,n))}" title="Create a room where others watch or listen with you, in step">${svg("play",14)}Watch together</button>`:""}<a class="btn sm ghost" href="${src(n).replace("preview=1&","")}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a><button class="btn sm ghost" data-mp="n" aria-label="Next" ${d.names.length>1?"":"disabled"} style="transform:scaleX(-1)">${svg("back",16)}</button></div></div>`;
   const pre=V.querySelector("pre.ftext");if(pre){const big=sz>4<<20;fetch(src(n),{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}}).then(async r=>{if(!r.ok)throw new Error("Could not read it ("+r.status+")");pre.textContent=(await r.text()).slice(0,4<<20)||"(empty)"}).catch(e=>{pre.innerHTML=`<span class="crit">${esc(e.message)}</span>`})}};
  const step=x=>{d.k=(d.k+x+d.names.length)%d.names.length;show()};
  V.onclick=e=>{const b=e.target.closest("[data-mp]");if(b)step(b.dataset.mp==="n"?1:-1)};

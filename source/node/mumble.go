@@ -544,6 +544,7 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				Text     string `json:"text"`
 				Channel  uint32 `json:"channel"`
 				On       bool   `json:"on"`
+				Name     string `json:"name"` // mkchan (0.7.9)
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -600,6 +601,10 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			case "join":
 				if mc != nil {
 					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).uint(5, uint64(in.Channel)))
+				}
+			case "mkchan": // 0.7.9: a temporary channel under Root (a watch room's); the server moves us in
+				if n := strings.TrimSpace(in.Name); mc != nil && n != "" && len(n) <= 64 {
+					mc.send(mChannelState, pbuf{}.uint(2, 0).str(3, n).boolean(8, true))
 				}
 			case "mute":
 				if mc != nil {

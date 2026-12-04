@@ -628,9 +628,12 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port});
  const wv=window.chrome&&window.chrome.webview;
  if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}
+ // 0.7.9: VNC connects by itself where a VNC viewer is installed (the Windows app finds it)
+ if(wv&&o.port&&r.port==="5900"){const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("vnc:"+rid+":"+o.address);setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},6000)});
+  if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);return}}
  const url=URL.createObjectURL(new Blob([o.rdp],{type:"application/x-rdp"}));
  await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
-  ${r.port==="3389"?`<a class="btn pri" download="${esc(n.name)}.rdp" href="${url}" style="align-self:flex-start">Download the connection file</a>`:""}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`})};
+  ${r.port==="3389"?`<a class="btn pri" download="${esc(n.name)}.rdp" href="${url}" style="align-self:flex-start">Download the connection file</a>`:`<a class="btn pri" href="vnc://${esc(o.address)}" style="align-self:flex-start">Open in my VNC viewer</a><p class="xs muted">No VNC viewer was found on this PC. TightVNC Viewer, TigerVNC, RealVNC Viewer and UltraVNC open by themselves once installed.</p>`}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`})};
 ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast(r.message,8000)};
 
 // a device's own web interface (DSM), 0.6.3: at home its home address; away, the site's internet

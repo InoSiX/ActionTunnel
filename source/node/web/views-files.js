@@ -160,7 +160,10 @@ new MutationObserver(()=>document.querySelectorAll("input[data-mixed]").forEach(
 ACT.paneMkdir=async a=>{const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;await api("/api/fs/op","POST",{op:"mkdir",loc:F.panes[+a].loc,name:r.name});loadPane(+a)};
 ACT.paneRename=async a=>{const P=F.panes[+a],nm=[...P.sel][0];const r=await dialog({title:"Rename",fields:[{key:"name",label:"New name",value:nm,required:true}],ok:"Rename"});if(!r||r.name===nm)return;await api("/api/fs/op","POST",{op:"rename",loc:joinLoc(P.loc,nm),name:r.name});loadPane(+a)};
 ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel.size} item(s) from ${esc(locLabel(P.loc))}? This cannot be undone.`,"Delete",true))return;
- for(const nm of P.sel)await api("/api/fs/op","POST",{op:"delete",loc:joinLoc(P.loc,nm)});toast("Deleted");loadPane(+a)};
+ // 0.7.9: every item is tried; what could not be deleted is listed with the reason
+ const bad=[];let done=0;for(const nm of P.sel){try{await api("/api/fs/op","POST",{op:"delete",loc:joinLoc(P.loc,nm)});done++}catch(e){bad.push([nm,e.message])}}
+ loadPane(+a);if(!bad.length){toast("Deleted");return}
+ dialog({title:bad.length===1&&!done?esc(bad[0][0])+" was not deleted":`${bad.length} of ${bad.length+done} not deleted`,cancel:"Close",body:`<p class="small">${done?done+" deleted. ":""}These could not be deleted:</p><ul class="small" style="margin:6px 0 8px 18px">${bad.map(([n,m])=>`<li><b>${esc(n)}</b>: ${esc(m)}</li>`).join("")}</ul><p class="xs muted">${esc(delHint(bad[0][1]))}</p>`})};
 ACT.paneDownload=a=>{const P=F.panes[+a];P.ents.filter(e=>P.sel.has(e.name)&&!e.dir).forEach((e,k)=>setTimeout(()=>{const l=document.createElement("a");l.href="/api/fs/read?loc="+encodeURIComponent(joinLoc(P.loc,e.name));l.download=e.name;document.body.appendChild(l);l.click();l.remove()},k*400))};
 ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];open("/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,nm)),"_blank","noopener")};
 ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+locLabel(P.loc),wide:true,fields:[{key:"q",label:"Name contains",required:true}],ok:"Search",

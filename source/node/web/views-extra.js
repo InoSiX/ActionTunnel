@@ -28,12 +28,13 @@ function xferWindow(){if(POP)return;const x=$("#xferdock");if(x!==NOWHERE){clear
  let w=document.getElementById("xferwin");if(w){w.style.zIndex=41;return}
  let st={};try{st=JSON.parse(localStorage.getItem("at_xferwin")||"{}")}catch(e){}
  w=document.createElement("div");w.className="awin";w.id="xferwin";w.setAttribute("role","dialog");w.setAttribute("aria-label","Transfers");
- Object.assign(w.style,{left:(st.x!=null?Math.min(st.x,innerWidth-200):Math.max(16,innerWidth/2-380))+"px",top:(st.y!=null?Math.min(st.y,innerHeight-120):80)+"px",width:(st.w||760)+"px",height:(st.h||Math.min(600,innerHeight-120))+"px"});
+ Object.assign(w.style,{left:(st.x!=null?Math.min(st.x,innerWidth-200):Math.max(16,innerWidth/2-380))+"px",top:(st.y!=null?Math.min(st.y,innerHeight-120):80)+"px",width:(st.w||760)+"px",maxHeight:(innerHeight-100)+"px"});if(st.h&&st.hs)w.style.height=st.h+"px"; // 0.7.9: as tall as its transfers unless resized by hand
+ w.classList.add("awfit");
  if(st.max)w.classList.add("awmax");
  w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("transfers",18)}</span><b class="ell">Transfers</b></span><span class="awctl">${awBtns(true)}</span></header>
   <div class="awb"><div class="row" style="justify-content:flex-end;margin-bottom:4px"><button class="btn sm" type="button" data-act="actAll">All transfers</button></div><div id="actlive">${actBody(S.activity)}</div></div>`;
  document.body.appendChild(w);
- const save=()=>{try{const m=w.classList.contains("awmax"),o=m?JSON.parse(localStorage.getItem("at_xferwin")||"{}"):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight};o.max=m;localStorage.setItem("at_xferwin",JSON.stringify(o))}catch(e){}};
+ const save=()=>{try{const m=w.classList.contains("awmax"),o=m?JSON.parse(localStorage.getItem("at_xferwin")||"{}"):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight,hs:!!w.style.height};o.max=m;localStorage.setItem("at_xferwin",JSON.stringify(o))}catch(e){}};
  const hd=w.querySelector(".awh");
  hd.addEventListener("pointerdown",e=>{if(e.target.closest("button")||e.button>0)return;e.preventDefault();if(w.classList.contains("awmax"))return;
   const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");
@@ -60,7 +61,8 @@ function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
 function xferDockRow(j){const p=j.total?100*j.done/j.total:0;
  return `<div class="col xdr" style="gap:3px;padding:6px 0;border-top:1px solid var(--line)"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
   <span class="xs mq"><span>${j.phase==="verifying"?'<span class="spin"></span> ':""}${esc(xferNow(j))}</span></span>
-  <span class="xs muted ell">${j.total?pct(p)+" · "+bytes(j.done)+" of "+bytes(j.total)+" · "+j.filesDone+"/"+j.files+" files"+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):""}${j.path?(j.total?" · ":"")+esc(j.path):""}</span></div>`}
+  <span class="xs muted ell">${j.total?pct(p)+" · "+bytes(j.done)+" of "+bytes(j.total)+" · "+j.filesDone+"/"+j.files+" files"+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):""}</span>
+  ${j.path?`<span class="xs muted mq" title="${esc(j.path)}"><span>${esc(j.path)}</span></span>`:""}</div>`}
 // text cut by its box scrolls back and forth (0.7.8)
 function marquee(root){requestAnimationFrame(()=>(root||document).querySelectorAll(".mq").forEach(m=>{const i=m.firstElementChild;if(!i)return;const d=i.scrollWidth-m.clientWidth;
  if(d>4){const t=Math.max(4,d/25);m.classList.add("run");m.style.setProperty("--mqd",-d+"px");m.style.setProperty("--mqt",t+"s");

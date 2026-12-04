@@ -118,7 +118,17 @@ fun DnsFixDialog(node: String? = null, onDone: () -> Unit) {
         }
     }
     AppDialog(onDone, title = { Text("DNS troubleshooter") }, confirmButton = { TextButton({ run() }, enabled = !busy) { Text(if (busy) "Checking…" else "Check") } },
-        dismissButton = { TextButton(onDone) { Text("Close") } }, text = {
+        dismissButton = {
+            Row {
+                // 0.7.9: the whole result as text, for a message or a support request
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                if (res != null && !busy) TextButton({
+                    val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cb.setPrimaryClip(android.content.ClipData.newPlainText("DNS troubleshooter", dnsFixText(res!!, phone))); AppState.toast("Copied")
+                }) { Text("Copy") }
+                TextButton(onDone) { Text("Close") }
+            }
+        }, text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Finds why a name does not lead where it should: an out-of-date DDNS record, a DNS that blocks it, an address that does not answer, or a certificate that does not fit.", fontSize = 12.sp, color = muted())
                 Row {
@@ -157,4 +167,25 @@ fun DnsFixDialog(node: String? = null, onDone: () -> Unit) {
                 }
             }
         })
+}
+
+/** The troubleshooter's result as plain text (Copy). */
+private fun dnsFixText(r: JSONObject, phone: Pair<List<String>, List<String>>?): String = buildString {
+    appendLine("DNS troubleshooter: ${r.s("name")} port ${r.optInt("port")}" + (if (r.s("publicIp").isNotEmpty()) " (site address ${r.s("publicIp")})" else ""))
+    appendLine(); appendLine("Findings")
+    (r.a("advice").strs() + (phone?.second ?: emptyList()).map { "This phone: $it" }).forEach { appendLine("- $it") }
+    appendLine(); appendLine("DNS servers, asked by ${r.s("device")}")
+    r.a("resolvers").objs().forEach { x -> appendLine("  ${x.s("label")}: " + if (x.s("error").isNotEmpty()) x.s("error") else x.a("answers").strs().joinToString(", ") + " (${x.optLong("ms")} ms)") }
+    if (r.a("connect").length() > 0) {
+        appendLine(); appendLine("Connecting, from ${r.s("device")}")
+        r.a("connect").objs().forEach { c -> appendLine("  ${c.s("addr")}: " + if (c.b("ok")) "answers in ${c.optLong("ms")} ms" else c.s("error")) }
+    }
+    r.optJSONObject("https")?.let { h ->
+        appendLine(); appendLine("Certificate, seen by ${r.s("device")}")
+        h.a("chain").objs().firstOrNull()?.let { l ->
+            appendLine("  ${l.s("subject")}"); appendLine("  issued by ${l.s("issuer")}")
+            appendLine("  ${l.optInt("daysLeft")} days left, name ${if (h.b("nameMatch")) "matches" else "differs"}, " + if (h.b("trusted")) "trusted" else if (l.b("selfSigned")) "self-signed" else "not trusted")
+        } ?: appendLine("  " + h.s("trustError").ifEmpty { "No certificate read" })
+    }
+    phone?.let { p -> appendLine(); appendLine("This phone"); p.first.forEach { appendLine("  $it") } }
 }

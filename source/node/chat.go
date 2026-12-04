@@ -87,12 +87,18 @@ func (h *chatHub) loop() {
 		h.mu.Lock()
 		for ch, m := range h.members {
 			for n, mb := range m {
-				if mb.irc == nil && time.Since(mb.seen) > 75*time.Second {
+				// 0.7.9: a watch room's channel lets go sooner (its window asks every few seconds)
+				idle := 75 * time.Second
+				if strings.HasPrefix(ch, "#watch-") {
+					idle = 30 * time.Second
+				}
+				if mb.irc == nil && time.Since(mb.seen) > idle {
 					delete(m, n)
 					h.addLocked(chatMsg{Chan: ch, Nick: n, User: mb.user, Kind: "part", Text: "left"})
 				}
 			}
 		}
+		h.dropEmptyLocked()
 		var save any
 		if h.dirty {
 			h.dirty = false
@@ -127,6 +133,26 @@ func (h *chatHub) addLocked(m chatMsg) chatMsg {
 		}
 	}
 	return m
+}
+
+// dropEmptyLocked (0.7.9): a watch room's channel exists only while someone is in it; when
+// the last one leaves, it goes, with its lines.
+func (h *chatHub) dropEmptyLocked() {
+	for ch, m := range h.members {
+		if !strings.HasPrefix(ch, "#watch-") || len(m) > 0 {
+			continue
+		}
+		delete(h.members, ch)
+		delete(h.topics, ch)
+		keep := h.msgs[:0]
+		for _, x := range h.msgs {
+			if x.Chan != ch {
+				keep = append(keep, x)
+			}
+		}
+		h.msgs = keep
+		h.dirty = true
+	}
 }
 
 // join adds a member to a channel (creating it); true when they were not in it yet.
@@ -201,12 +227,13 @@ func (a *App) hChat(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	nick := a.chatNick(c, q.Get("device"))
 	since, _ := strconv.ParseInt(q.Get("since"), 10, 64)
 	joined := strings.Split(q.Get("chans"), ",")
+	open := watchChans() // before h.mu: the watch rooms lock is taken first elsewhere
 	h.mu.Lock()
 	if len(joined) == 1 && joined[0] == "" {
 		joined = []string{"#general"}
 	}
 	for _, ch := range joined {
-		if chatNameRe.MatchString(ch) {
+		if chatNameRe.MatchString(ch) && (!strings.HasPrefix(ch, "#watch-") || open[ch]) {
 			h.joinLocked(ch, nick, c.Name, nil)
 		}
 	}
@@ -301,6 +328,7 @@ func (a *App) hChatSend(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				delete(m, nick)
 				h.addLocked(chatMsg{Chan: in.Chan, Nick: nick, User: c.Name, Kind: "part", Text: "left"})
 			}
+			h.dropEmptyLocked()
 			writeJSON(w, 200, map[string]any{"ok": true, "left": in.Chan})
 			return
 		case "/topic":

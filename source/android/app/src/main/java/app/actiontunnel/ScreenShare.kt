@@ -87,6 +87,23 @@ object ScreenShare {
         } catch (_: Exception) {}
     }
 
+    /**
+     * 0.7.9: control is on by default where Android lets an app turn it on: with the
+     * WRITE_SECURE_SETTINGS permission (granted once over adb, or on managed phones) the
+     * accessibility service is switched on here; otherwise the request offers it first.
+     */
+    fun ensureControl(c: Context): Boolean {
+        if (controlEnabled(c)) return true
+        if (c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+        return try {
+            val want = ComponentName(c, ControlService::class.java).flattenToString()
+            val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            Settings.Secure.putString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, if (on.isBlank()) want else "$on:$want")
+            Settings.Secure.putString(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+            true
+        } catch (_: Exception) { false }
+    }
+
     fun controlEnabled(c: Context): Boolean {
         val want = ComponentName(c, ControlService::class.java).flattenToString()
         val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
@@ -104,18 +121,19 @@ class ScreenAskActivity : Activity() {
         sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
         val user = intent.getStringExtra("user") ?: "Someone"
         getSystemService(NotificationManager::class.java).cancel(7001)
-        val control = ControlService.instance != null
+        ScreenShare.ensureControl(this)
+        val control = ControlService.instance != null || ScreenShare.controlEnabled(this)
         AlertDialog.Builder(this)
             .setTitle("Share this phone's screen?")
             .setMessage("$user asks to see this phone's screen through Action Tunnel" +
-                (if (control) " and to control it (taps, swipes and typing)." else ". They can only watch: to let them control it, turn on Action Tunnel in Android's accessibility settings.") +
+                (if (control) " and to control it (taps, swipes and typing)." else " and to control it. Control needs Action Tunnel turned on in Android's accessibility settings (once): Turn on control opens them; Watch only shares the screen without it.") +
                 "\n\nYou can stop at any time from the notification.")
-            .setPositiveButton("Allow") { _, _ ->
+            .setPositiveButton(if (control) "Allow" else "Watch only") { _, _ ->
                 val mpm = getSystemService(MediaProjectionManager::class.java)
                 @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
             }
             .setNegativeButton("Decline") { _, _ -> decline("The person on the phone declined.") }
-            .apply { if (!control) setNeutralButton("Accessibility settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); decline("Not now: the phone is turning on control first. Ask again in a moment.") } }
+            .apply { if (!control) setNeutralButton("Turn on control") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); decline("Not now: the phone is turning on control first. Ask again in a moment.") } }
             .setOnCancelListener { decline("The person on the phone declined.") }
             .show()
     }

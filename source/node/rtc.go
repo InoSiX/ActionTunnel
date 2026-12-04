@@ -85,9 +85,16 @@ func (s *rtcSession) close(why string) {
 	}
 	s.closed = true
 	h := s.helper
+	dc := s.screen
 	s.mu.Unlock()
 	if h != nil {
 		h.Close()
+	}
+	// 0.7.9: the viewer is told why, instead of a bare "disconnected"
+	if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen && !strings.Contains(why, "viewer") {
+		b, _ := json.Marshal(map[string]string{"error": "The screen sharing ended: " + why + "."})
+		dc.SendText(string(b))
+		time.Sleep(300 * time.Millisecond)
 	}
 	if s.pc != nil {
 		s.pc.Close()
@@ -343,23 +350,36 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// 0.7.0: the SYSTEM agent in the console session first (it reaches programs run as
 	// administrator and the sign-in screen); the tray app when the agent cannot start
 	if as := a.rtcAgentSession(); as >= 0 {
+		s.mu.Lock()
+		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
+		s.mu.Unlock()
 		if stop, err := a.rtcStartAgent(s.id, port, opts, c.Name, as); err == nil {
-			s.session, s.stopAgt = as, stop
+			s.mu.Lock()
+			s.stopAgt = stop
+			s.mu.Unlock()
 			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Body: c.Name, Session: as})
 		} else {
 			logf("remote screen: the agent did not start (%v); using the tray app", err)
 		}
 	}
-	if s.stopAgt == nil {
+	s.mu.Lock()
+	noAgent := s.stopAgt == nil
+	s.mu.Unlock()
+	if noAgent {
 		sess := activeSession()
+		s.mu.Lock()
 		s.session = sess
+		s.mu.Unlock()
 		a.helper.add(HelperCmd{Type: "rtc-start", Text: s.id, Cmd: string(opts), Session: sess, Action: strconv.Itoa(port),
 			Body: c.Name})
 	}
 	a.auditLog(c, "remote screen", "WebRTC session "+s.id, true)
 	logf("remote screen: %s opened session %s", c.Name, s.id)
 	go func() { // the helper did not come: tell the viewer and end it
-		if s.stopAgt != nil { // the agent did not connect: the tray app instead (0.7.0)
+		s.mu.Lock()
+		agt := s.stopAgt != nil
+		s.mu.Unlock()
+		if agt { // the agent did not connect: the tray app instead (0.7.0)
 			select {
 			case <-s.ready:
 				return
@@ -369,7 +389,9 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			stop := s.stopAgt
 			s.stopAgt = nil
 			s.mu.Unlock()
-			stop()
+			if stop != nil {
+				stop()
+			}
 			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Action: "end", Session: s.session})
 			if a.helper.connected() {
 				logf("remote screen: the agent did not connect; using the tray app")
@@ -435,7 +457,11 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := v.(*rtcSession)
-	if sess, err := helperSession(r); err != nil || (runtime.GOOS == "windows" && sess != s.session) {
+	s.mu.Lock()
+	want := s.session
+	s.mu.Unlock()
+	if sess, err := helperSession(r); err != nil || (runtime.GOOS == "windows" && sess != want) {
+		logf("remote screen: session %s refused a capture helper from Windows session %d (wants %d): %v", s.id, sess, want, err)
 		fail(w, 403, "this session belongs to another desktop")
 		return
 	}

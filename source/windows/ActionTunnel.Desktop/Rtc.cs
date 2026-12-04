@@ -70,6 +70,7 @@ namespace ActionTunnel.Desktop
 
         public async Task RunAsync(TrayContext tray)
         {
+            string why = null;
             Active[sid] = this;
             tray?.RtcChanged();
             tray?.Toast("Action Tunnel", $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
@@ -80,15 +81,17 @@ namespace ActionTunnel.Desktop
                 await CaptureLoop();
                 await Task.WhenAny(recv, Task.Delay(1000));
             }
-            catch (Exception) { }
+            catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
             finally
             {
+                // 0.7.9: say why it ended, on the PC and to the viewer (it used to end in silence)
+                if (why != null) try { if (ws.State == WebSocketState.Open) await Note(new Dictionary<string, object> { { "error", "The PC stopped sharing: " + why } }); } catch { }
                 try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
                 Active.TryRemove(sid, out _);
                 try { enc264?.Dispose(); } catch { }
                 desk.Post(() => pads.Dispose());
                 tray?.RtcChanged();
-                tray?.Toast("Action Tunnel", "Screen sharing has ended.");
+                tray?.Toast("Action Tunnel", why == null ? "Screen sharing has ended." : "Screen sharing has ended: " + why);
                 desk.Dispose();
             }
         }

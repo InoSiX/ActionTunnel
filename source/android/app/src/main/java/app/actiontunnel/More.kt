@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Sync
 import org.json.JSONObject
@@ -70,7 +71,13 @@ fun MoreScreen() {
         Sub("Screen · " + AppState.nodeName(p.substringBefore('/'))) { WebFullScreen("pop/screen/$p") }
         return
     }
+    // 0.7.9: watch together, the room's window (video, chat and voice behind a "<" tab) from the web interface
+    if (AppState.sub.startsWith("watch/")) {
+        Sub("Watch together") { WebFullScreen("pop/watch/" + AppState.sub.removePrefix("watch/")) }
+        return
+    }
     when (AppState.sub) {
+        "watch" -> Sub("Media player") { WebFullScreen("pop/rooms") }
         "tasks" -> Sub("Task Manager") { TasksScreen() }
         "tools" -> Sub("Tools") { ToolsScreen() }
         "connectors" -> Sub("Addons") { ConnectorsScreen() }
@@ -93,6 +100,7 @@ fun MoreScreen() {
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
+                Triple("watch", "Media player", Icons.Outlined.PlayCircle) to AppState.canAny("files.read"),
                 Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.canAny("files.write") || AppState.canAny("files.transfer")),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,

@@ -2,6 +2,7 @@ package app.actiontunnel
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -389,10 +391,13 @@ fun VpnScreen() {
         if (status.b("siteOff")) item { Banner("The VPN is off for this cluster (Settings › Connection).", warnC()) }
         else if (status.has("allowed") && !status.b("allowed")) item { Banner("The VPN is off for your account. Ask the master to turn it on.", warnC()) }
         if (status.has("reachable") && !status.b("reachable")) item { Banner("$holder doesn't have an internet name yet, so the VPN only connects at home. Set it up in Settings › Connection on $holder.", warnC()) }
+        // 0.7.9: the two checks side by side, one size, short names
         item {
-            IconLabelButton(Icons.Outlined.Shield, "Diagnostics: copy or share what the phone and $holder see") { diag = true }
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconLabelButton(Icons.Outlined.Shield, "Diagnostics", Modifier.weight(1f)) { diag = true }
+                IconLabelButton(Icons.Outlined.Dns, "DNS & certificate", Modifier.weight(1f)) { dnsFix = true }
+            }
         }
-        item { IconLabelButton(Icons.Outlined.Shield, "DNS and certificate troubleshooter") { dnsFix = true } }
         item { CertPolicyCard() }
         item {
             Text("The VPN uses WireGuard to $holder on UDP ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +

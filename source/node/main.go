@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.8"
+	version       = "0.7.9"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -640,6 +640,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
 	m.HandleFunc("DELETE /api/chat", node("", a.hChatDelete)) // 0.7.7
+	m.HandleFunc("GET /api/watch", node("", a.hWatch))        // 0.7.9: watch together
+	m.HandleFunc("POST /api/watch", node("files.read", a.hWatch))
+	m.HandleFunc("GET /api/watch/room", node("", a.hWatchRoom))
+	m.HandleFunc("POST /api/watch/ctl", node("", a.hWatchCtl))
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
 	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
 	m.HandleFunc("GET /api/mumble/info", site("", a.hMumbleInfo))

@@ -519,6 +519,35 @@ namespace ActionTunnel.Desktop
             "emoji", "spellCheck", "spellCheckSuggestion", "spellCheckAddToDictionary", "spellCheckIgnore", "spellCheckLanguage", "other"
         };
 
+        protected static bool OpenVnc(string addr)
+        {
+            var host = addr.Split(':')[0]; var port = addr.Split(':')[1];
+            var pf = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) };
+            var known = new (string path, string args)[]
+            {
+                (@"TightVNC\tvnviewer.exe", host + "::" + port),
+                (@"TigerVNC\vncviewer.exe", host + "::" + port),
+                (@"RealVNC\VNC Viewer\vncviewer.exe", host + ":" + port),
+                (@"uvnc bvba\UltraVNC\vncviewer.exe", host + ":" + port),
+                (@"UltraVNC\vncviewer.exe", host + ":" + port),
+            };
+            foreach (var dir in pf.Where(d => !string.IsNullOrEmpty(d)).Distinct())
+                foreach (var k in known)
+                {
+                    var exe = Path.Combine(dir, k.path);
+                    if (!File.Exists(exe)) continue;
+                    try { Process.Start(new ProcessStartInfo(exe, k.args) { UseShellExecute = false }); return true; } catch { }
+                }
+            // a viewer registered for vnc:// links
+            try
+            {
+                using (var key = Registry.ClassesRoot.OpenSubKey(@"vnc\shell\open\command"))
+                    if (key != null) { Process.Start(new ProcessStartInfo("vnc://" + addr) { UseShellExecute = true }); return true; }
+            }
+            catch { }
+            return false;
+        }
+
         void OnContextMenu(object s, CoreWebView2ContextMenuRequestedEventArgs e)
         {
             try
@@ -850,6 +879,19 @@ namespace ActionTunnel.Desktop
         protected override async void OnPageMessage(string msg)
         {
             if (msg != null && msg.StartsWith("win:")) { WindowCommand(msg); return; }
+            // 0.7.9: VNC opens in a VNC viewer found on this PC (TightVNC, TigerVNC, RealVNC,
+            // UltraVNC), else in whatever handles vnc:// links; "none" when neither is there
+            if (msg != null && msg.StartsWith("vnc:"))
+            {
+                var parts = msg.Split(new[] { ':' }, 3);
+                if (parts.Length == 3 && System.Text.RegularExpressions.Regex.IsMatch(parts[2], @"^127\.0\.0\.1:\d{1,5}$"))
+                {
+                    var rid = parts[1]; var vaddr = parts[2];
+                    var ok = await Task.Run(() => OpenVnc(vaddr));
+                    try { web.CoreWebView2.PostWebMessageAsString("clip:" + rid + ":" + (ok ? "ok" : "none")); } catch { }
+                }
+                return;
+            }
             if (msg != null && msg.StartsWith("rdp:"))
             {
                 // only local tunnel addresses opened by the service
