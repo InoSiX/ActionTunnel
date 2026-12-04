@@ -38,8 +38,10 @@ type FolderSyncRec struct {
 	Every   int      `json:"every"`   // minutes between rounds
 	Deletes bool     `json:"deletes"` // mirror deletions
 	Paused  bool     `json:"paused,omitempty"`
-	Owner   string   `json:"owner"`
-	Grant   string   `json:"grant"`
+	// 0.7.8: only the files directly in the folders, not their subfolders (off: subfolders too)
+	Flat  bool   `json:"flat,omitempty"`
+	Owner string `json:"owner"`
+	Grant string `json:"grant"`
 }
 
 type fsyncSeen struct {
@@ -93,7 +95,7 @@ func (a *App) hFolderSyncs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if !ok {
 			continue
 		}
-		out = append(out, map[string]any{"id": rr.ID, "name": s.Name, "locs": s.Locs, "every": s.Every, "deletes": s.Deletes, "paused": s.Paused, "owner": s.Owner})
+		out = append(out, map[string]any{"id": rr.ID, "name": s.Name, "locs": s.Locs, "every": s.Every, "deletes": s.Deletes, "paused": s.Paused, "subfolders": !s.Flat, "owner": s.Owner})
 	}
 	runner := a.roleHolder("storage")
 	a.mu.Unlock()
@@ -167,12 +169,17 @@ func (a *App) hFolderSyncSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
-	rec := FolderSyncRec{Name: in.Name, Locs: locs, Every: in.Every, Deletes: in.Deletes, Paused: in.Paused, Owner: c.Name, Grant: grant}
+	rec := FolderSyncRec{Name: in.Name, Locs: locs, Every: in.Every, Deletes: in.Deletes, Flat: in.Flat, Owner: c.Name, Grant: grant}
 	a.mu.Lock()
-	if old := decode[FolderSyncRec](a.recGet("foldersync", in.ID)); old != nil && old.Owner != c.Name && !c.U.Master {
+	old := decode[FolderSyncRec](a.recGet("foldersync", in.ID))
+	if old != nil && old.Owner != c.Name && !c.U.Master {
 		a.mu.Unlock()
 		fail(w, 403, "only "+old.Owner+" or the master may change this sync")
 		return
+	}
+	// 0.7.8: pausing has its own button (POST /api/foldersync/pause); editing keeps it
+	if old != nil {
+		rec.Paused = old.Paused
 	}
 	err = a.sput(c, "foldersync", in.ID, rec, false)
 	a.mu.Unlock()
@@ -205,6 +212,31 @@ func (a *App) hFolderSyncDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	os.Remove(a.fsyncStateFile(id))
 	a.auditLog(c, "folder sync removed", s.Name, true)
+	okJSON(w)
+}
+
+// POST /api/foldersync/pause?id=&on=1|0 (0.7.8): pause or resume a sync from its row.
+func (a *App) hFolderSyncPause(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id, on := r.URL.Query().Get("id"), r.URL.Query().Get("on") == "1"
+	a.mu.Lock()
+	s := decode[FolderSyncRec](a.recGet("foldersync", id))
+	if s == nil || (s.Owner != c.Name && !c.U.Master) {
+		a.mu.Unlock()
+		fail(w, 403, "only its owner or the master may pause this sync")
+		return
+	}
+	s.Paused = on
+	err := a.sput(c, "foldersync", id, *s, false)
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	act := "folder sync resumed"
+	if on {
+		act = "folder sync paused"
+	}
+	a.auditLog(c, act, s.Name, true)
 	okJSON(w)
 }
 
@@ -345,7 +377,11 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 		}
 		p := &fsyncPlace{loc: x, st: st, files: map[string]Entry{}, name: a.locName(x)}
 		places = append(places, p)
-		if e := fsyncWalk(st, l.Path, "", p.files, 0); e != nil {
+		depth := 0
+		if s.Flat {
+			depth = fsyncFlat
+		}
+		if e := fsyncWalk(st, l.Path, "", p.files, depth); e != nil {
 			err = fmt.Errorf("%s: %v", p.name, e)
 			return
 		}
@@ -354,6 +390,14 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 	prev := map[string]map[string]fsyncSeen{}
 	if b, e := os.ReadFile(a.fsyncStateFile(id)); e == nil {
 		json.Unmarshal(b, &prev)
+	}
+	if s.Flat {
+		// files in subfolders are not looked at, so they must not count as deleted either
+		for k := range prev {
+			if strings.Contains(k, "/") {
+				delete(prev, k)
+			}
+		}
 	}
 	next, r2 := fsyncReconcile(places, prev, s.Deletes, func(m string) { a.fsyncSet(id, func(st *fsyncStatus) { st.Current = m }) }, logf)
 	res = r2
@@ -511,8 +555,14 @@ func fsyncFull(p *fsyncPlace, rel string) string {
 }
 
 // fsyncWalk lists every file below dir (paths relative to the sync's folder).
+// fsyncFlat as the starting depth: the walk reads the folder itself and none below it
+const fsyncFlat = 1000
+
 func fsyncWalk(st Store, base, rel string, out map[string]Entry, depth int) error {
-	if depth > 64 {
+	if depth > fsyncFlat {
+		return nil
+	}
+	if depth > 64 && depth < fsyncFlat {
 		return nil
 	}
 	l, err := st.List(strings.TrimPrefix(path.Join(base, rel), "/"))

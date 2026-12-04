@@ -117,7 +117,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  R.active=true;document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
  const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
- const key=down=>e=>{if(closed||!R.active)return;if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
+ const key=down=>e=>{if(closed||!R.active||!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
+if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
   const t=e.target;if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable=true]")&&!w.querySelector(".rtcb").contains(t))return;
   e.preventDefault();e.stopPropagation();if(down)held.add(e.code);else held.delete(e.code);send({t:"k",code:e.code,key:e.key,down})};
  const kd=key(true),ku=key(false);document.addEventListener("keydown",kd,true);document.addEventListener("keyup",ku,true);
@@ -149,11 +150,19 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   if(!phone&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
    if(caps&&tr.setCodecPreferences){const h=caps.codecs.filter(c=>/h264/i.test(c.mimeType)),o=caps.codecs.filter(c=>!/h264/i.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
    pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
-  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="failed"){say(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`,true);stEl.textContent="Failed"}
-   else if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
+  // 0.7.8: a connection that does not come up in 25 s is given up, and the keyboard and mouse
+  // are given back to the app (it looked frozen while WebRTC kept trying)
+  const giveUp=why=>{if(R.up||closed)return;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
+   try{pc.close()}catch(_){}stEl.textContent="Failed";say(why+(phone?"":` <button class="btn sm" type="button" data-rtcalt="${esc(n.id)}">Use Remote Desktop or VNC instead</button>`),true);
+   const b=w.querySelector("[data-rtcalt]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}};
+  R.giveUp=setTimeout(()=>giveUp(`The screen of ${esc(n.name)} did not connect within 25 seconds.`),25000);
+  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;clearTimeout(R.giveUp)}
+   if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
+   if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
-  const a=phone?await api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):await api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct},QF()),n.id);R.id=a.id;
+  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct},QF()),n.id);
+  const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
   if(phone)setTimeout(()=>send(Object.assign({t:"q"},QF())),1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
   R.t=setInterval(async()=>{if(closed)return;if(R.place)R.place();const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
@@ -161,4 +170,5 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
    let vfps=null,vb=0;if(R.video){try{const s2=await pc.getStats();s2.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video"){vfps=r.framesPerSecond||0;vb=r.bytesReceived||0}})}catch(e){}}
    if(vfps!=null){const d=vb-(R.vb||0);R.vb=vb;bytesIn+=Math.max(0,d)}
    if(pc.connectionState==="connected")stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${Math.round(vfps!=null?vfps:frames/dt)} fps · ${bytes(bytesIn/dt)}/s`;frames=0;bytesIn=0},2000);
- }catch(e){say(esc(e.message),true);stEl.textContent="Failed"}})()}
+ }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
+  const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}

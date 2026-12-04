@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.7"
+	version       = "0.7.8"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -674,7 +674,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
 	m.HandleFunc("POST /api/webui/resolve", site("", a.hWebUIResolve))
-	m.HandleFunc("POST /api/webui/diag", site("", a.hWebUIDiag)) // 0.7.7: HTTP/HTTPS and certificate check
+	m.HandleFunc("POST /api/webui/diag", node("", a.hWebUIDiag)) // 0.7.7: HTTP/HTTPS and certificate check; 0.7.8: run by the device it is sent to (the addon's host)
 	m.HandleFunc("GET /api/sysinfo", node("metrics.view", a.hSysInfo))
 	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
 	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
@@ -736,6 +736,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/foldersync", site("files.transfer", a.hFolderSyncSave))
 	m.HandleFunc("DELETE /api/foldersync", site("files.transfer", a.hFolderSyncDel))
 	m.HandleFunc("POST /api/foldersync/run", node("files.transfer", a.hFolderSyncRun))
+	m.HandleFunc("POST /api/foldersync/pause", site("files.transfer", a.hFolderSyncPause)) // 0.7.8
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
@@ -777,6 +778,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/tools/ping", node("net.diag", a.hPing))
 	m.HandleFunc("POST /api/tools/trace", node("net.diag", a.hTrace))
 	m.HandleFunc("POST /api/tools/dns", node("net.diag", a.hDNS))
+	m.HandleFunc("POST /api/tools/dnsfix", node("net.diag", a.hDNSFix)) // 0.7.8: DNS troubleshooter
 	m.HandleFunc("POST /api/tools/port", node("net.diag", a.hPort))
 	m.HandleFunc("POST /api/tools/scan", node("net.diag", a.hPortScan))
 	m.HandleFunc("POST /api/tools/lanscan", node("net.diag", a.hLanScan))

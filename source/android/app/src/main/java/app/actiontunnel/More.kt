@@ -64,6 +64,12 @@ import org.json.JSONObject
 
 @Composable
 fun MoreScreen() {
+    // 0.7.8: a PC's screen over WebRTC, inside the app (the same screen as the web interface's)
+    if (AppState.sub.startsWith("rtc/")) {
+        val p = AppState.sub.removePrefix("rtc/")
+        Sub("Screen · " + AppState.nodeName(p.substringBefore('/'))) { WebFullScreen("pop/screen/$p") }
+        return
+    }
     when (AppState.sub) {
         "tasks" -> Sub("Task Manager") { TasksScreen() }
         "tools" -> Sub("Tools") { ToolsScreen() }

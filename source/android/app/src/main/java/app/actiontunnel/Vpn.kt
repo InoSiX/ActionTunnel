@@ -326,6 +326,8 @@ fun VpnScreen() {
     var up by remember { mutableStateOf(false) }
     Every(5000) { Vpn.watch(); up = Vpn.isUp(); try { status = AppState.api("GET", "/api/vpn") } catch (_: Exception) {} }
     if (diag) VpnDiagDialog { diag = false }
+    var dnsFix by remember { mutableStateOf(false) }
+    if (dnsFix) DnsFixDialog { dnsFix = false }
     val holder = status.s("holderName").ifEmpty { Vpn.info.s("holderName").ifEmpty { "the Cluster Master" } }
     fun apply() = AppState.scope.launchSafe { Vpn.reapply() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -390,6 +392,7 @@ fun VpnScreen() {
         item {
             IconLabelButton(Icons.Outlined.Shield, "Diagnostics: copy or share what the phone and $holder see") { diag = true }
         }
+        item { IconLabelButton(Icons.Outlined.Shield, "DNS and certificate troubleshooter") { dnsFix = true } }
         item { CertPolicyCard() }
         item {
             Text("The VPN uses WireGuard to $holder on UDP ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +

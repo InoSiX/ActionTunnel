@@ -18,27 +18,49 @@ function qbFree(v){const r=v.raw||{},free=r.free||0,tot=r.diskTotal||0;
  if(tot>free)return `<div class="row nowrap" style="gap:10px;align-items:center">${pieSVG([{v:tot-free,color:"var(--accent)",label:"Used"},{v:free,color:"var(--line)",label:"Free"}],76,Math.round(100*free/tot)+"%")}<div class="col" style="gap:0"><span class="lbl">Free space</span><b>${bytes(free)}</b><span class="xs muted">of ${bytes(tot)} · ${bytes(tot-free)} used</span></div></div>`;
  return `<div class="row nowrap" style="gap:10px;align-items:center">${pieSVG([{v:1,color:"var(--accent)",label:"Free"}],76,"")}<div class="col" style="gap:0"><span class="lbl">Free space</span><b>${bytes(free)}</b><span class="xs muted" title="qBittorrent runs on another computer, so the disk's total size is not known">disk size unknown</span></div></div>`}
 
+// 0.7.8: every drive of the device that hosts the addon, each a ring with its letter, % full
+// and used of total. The host's metrics are asked at most every 30 s, only while this is shown.
+function driveSVG(d,size){const used=d.total-d.free,p=d.total?used/d.total:0,r=size/2-7,C=2*Math.PI*r,l=C*p;
+ const col=p>0.95?"var(--crit)":p>0.85?"var(--warn)":"var(--accent)",nm=String(d.name||"").replace(/\\$/,"").slice(0,12),cx=size/2;
+ return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(nm)}: ${Math.round(100*p)}% full, ${esc(bytes(used))} of ${esc(bytes(d.total))}"><title>${esc(nm+(d.label?" "+d.label:""))}: ${bytes(d.free)} free</title>
+ <circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${col}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${l} ${C-l}" transform="rotate(-90 ${cx} ${cx})"/>
+ <text x="50%" y="${cx-22}" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">${esc(nm)}</text>
+ <text x="50%" y="${cx+1}" text-anchor="middle" font-size="17" font-weight="700" fill="${col}">${Math.round(100*p)}%</text>
+ <text x="50%" y="${cx+18}" text-anchor="middle" font-size="10.5" fill="currentColor">${esc(bytes(used))}</text>
+ <text x="50%" y="${cx+31}" text-anchor="middle" font-size="10" fill="var(--muted)">of ${esc(bytes(d.total))}</text></svg>`}
+const QBD={};
+function qbDrives(c,el){const h=c.host,x=QBD[h];
+ if((!x||Date.now()-x.t>30000)&&!(x&&x.busy)){QBD[h]=Object.assign(x||{disks:[]},{busy:true});
+  api("/api/metrics",undefined,undefined,h).then(m=>{QBD[h]={t:Date.now(),disks:((m&&m.disks)||[]).filter(d=>d.total>0)};const b=el&&el.querySelector(".qbdisks");if(b)b.innerHTML=qbDisksHTML(c)}).catch(()=>{QBD[h]={t:Date.now(),disks:[]}})}
+ return QBD[h]&&QBD[h].disks||[]}
+function qbDisksHTML(c,v){const l=(QBD[c.host]&&QBD[c.host].disks)||[];
+ return l.length?`<div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">${l.map(d=>driveSVG(d,116)).join("")}</div>`:(v?qbFree(v):"")}
+
 // the whole screen into el; c is the addon record, v its view
 function qbitView(el,c,v){S.cview={c,v};const id=c.id,ctl=can("connectors.control",c.host),r=v.raw||{},items=v.items||[];
  const sel=QB.sel[id]&&items.find(i=>i.id===QB.sel[id]);if(QB.sel[id]&&!sel)QB.sel[id]="";
  const cnt=k=>items.filter(i=>i.state===k).length;
  const so=QB.sort[id]||"progress";const sorted=items.slice().sort((a,b)=>so==="name"?String(a.cells.name).localeCompare(b.cells.name):so==="size"?b.raw.size-a.raw.size:so==="down"?b.raw.dl-a.raw.dl:a.raw.progress-b.raw.progress);
  if(!el.querySelector(".qbw")){el.innerHTML=`<div class="qbw col" style="gap:12px"><div class="qbhead"></div><div class="qbacts row"></div><div class="qblist scroll"></div><div class="qbdet"></div></div>`;
-  el.addEventListener("click",e=>{const tr=e.target.closest("[data-qbsel]");if(tr&&!e.target.closest("button")){QB.sel[id]=QB.sel[id]===tr.dataset.qbsel?"":tr.dataset.qbsel;QB.tab[id]=QB.tab[id]||"general";qbitView(el,c,S.cview.v);qbDetail(el,c)}
+  el.addEventListener("click",e=>{const tr=e.target.closest("[data-qbsel]");if(tr&&!e.target.closest("button,select")){QB.sel[id]=QB.sel[id]===tr.dataset.qbsel?"":tr.dataset.qbsel;QB.tab[id]=QB.tab[id]||"general";qbitView(el,c,S.cview.v);qbDetail(el,c)}
    const tb=e.target.closest("[data-qbtab]");if(tb){QB.tab[id]=tb.dataset.qbtab;qbDetail(el,c)}
    const sh=e.target.closest("[data-qbsort]");if(sh){QB.sort[id]=sh.dataset.qbsort;qbitView(el,c,S.cview.v)}
-   const fp=e.target.closest("[data-qbprio]");if(fp)qbPrio(el,c,fp)})}
+   const fp=e.target.closest("[data-qbprio]");if(fp)qbPrio(el,c,fp)});
+  // 0.7.8: the category of a torrent, changed in its row
+  el.addEventListener("change",async e=>{const s=e.target.closest("[data-qbcat]");if(!s)return;s.disabled=true;
+   try{await api("/api/connector/action","POST",{id:c.id,action:"category",items:[s.dataset.qbcat],args:{category:s.value}},c.host);toast(s.value?"Category: "+s.value:"Category removed")}catch(er){toast(er.message)}finally{s.disabled=false}})}
  el.querySelector(".qbhead").innerHTML=`<div class="row between" style="align-items:center;gap:14px"><div class="grid" style="flex:1;grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">
    <div class="tile"><span class="lbl">Down</span><b>${rate(r.dl||0)}</b></div><div class="tile"><span class="lbl">Up</span><b>${rate(r.ul||0)}</b></div>
    <div class="tile"><span class="lbl">Downloading</span><b>${cnt("Downloading")}</b></div><div class="tile"><span class="lbl">Seeding</span><b>${cnt("Seeding")}</b></div>
-   <div class="tile"><span class="lbl">Alternative speed</span><b>${r.altSpeed?"On":"Off"}</b></div></div>${qbFree(v)}</div>`;
+   <div class="tile"><span class="lbl">Alternative speed</span><b>${r.altSpeed?"On":"Off"}</b></div></div><div class="qbdisks">${(qbDrives(c,el),qbDisksHTML(c,v))}</div></div>`;
  el.querySelector(".qbacts").innerHTML=ctl?(v.actions||[]).filter(a=>a.id!=="addFile").map(a=>a.id==="add"?`<button class="btn sm pri" data-act="qbAdd" data-arg="${esc(id)}">${svg("plus",14)}Add torrents</button>`:`<button class="btn sm" data-act="connAct" data-arg="${esc(a.id)}">${esc(a.label)}</button>`).join(""):"";
  const th=(k,l)=>`<th style="cursor:pointer" data-qbsort="${k}">${l}${so===k?" ▾":""}</th>`;
- el.querySelector(".qblist").innerHTML=`<table class="small"><thead><tr>${th("name","Name")}${th("size","Size")}${th("progress","Progress")}<th>State</th>${th("down","Down")}<th>Up</th><th>ETA</th><th>Ratio</th><th></th></tr></thead><tbody>
+ const ae=document.activeElement;if(!(ae&&ae.matches&&ae.matches(".qbcat")&&el.contains(ae)))el.querySelector(".qblist").innerHTML=`<table class="small"><thead><tr>${th("name","Name")}${th("size","Size")}${th("progress","Progress")}<th>State</th>${th("down","Down")}<th>Up</th><th>ETA</th><th>Ratio</th><th>Category</th><th></th></tr></thead><tbody>
   ${sorted.map(i=>{const x=i.raw;return `<tr data-qbsel="${esc(i.id)}" style="cursor:pointer;${i.id===QB.sel[id]?"background:var(--raised);outline:2px solid var(--accent);outline-offset:-2px":""}"><td class="ell" style="max-width:320px" title="${esc(i.cells.name)}">${esc(i.cells.name)}</td><td>${bytes(x.size)}</td>
    <td style="min-width:110px"><div class="col" style="gap:2px"><span class="xs">${qbPct(x.progress)}</span>${barHTML(100*x.progress,100,101)}</div></td><td><span class="pill ${i.state==="Error"?"crit":i.state==="Downloading"?"acc":i.state==="Seeding"?"good":""}">${esc(i.state)}</span></td>
    <td>${rate(x.dl)}</td><td>${rate(x.ul)}</td><td>${x.progress>=1?"–":qbEta(x.eta)}</td><td>${(x.ratio||0).toFixed(2)}</td>
-   <td class="r" style="white-space:nowrap">${ctl?`<button class="btn sm" data-act="connItem" data-arg="${i.state==="Paused"?"resume":"pause"}" data-item="${esc(i.id)}">${i.state==="Paused"?"Resume":"Pause"}</button> <button class="btn sm ghost" data-act="connItemMore" data-item="${esc(i.id)}" aria-label="More">⋯</button>`:""}</td></tr>`}).join("")||'<tr><td colspan="9" class="empty">No torrents</td></tr>'}</tbody></table>`;
+   <td>${ctl?`<select class="qbcat" data-qbcat="${esc(i.id)}" aria-label="Category" title="Category">${["",...new Set([...(r.categories||[]),x.category||""].filter(Boolean))].map(k=>`<option value="${esc(k)}" ${k===(x.category||"")?"selected":""}>${esc(k||"(none)")}</option>`).join("")}</select>`:esc(x.category||"")}</td>
+   <td class="r" style="white-space:nowrap">${ctl?`<button class="btn sm" data-act="connItem" data-arg="${i.state==="Paused"?"resume":"pause"}" data-item="${esc(i.id)}">${i.state==="Paused"?"Resume":"Pause"}</button> <button class="btn sm ghost" data-act="connItemMore" data-item="${esc(i.id)}" aria-label="More">⋯</button>`:""}</td></tr>`}).join("")||'<tr><td colspan="10" class="empty">No torrents</td></tr>'}</tbody></table>`;
  if(!QB.sel[id])el.querySelector(".qbdet").innerHTML='<p class="xs muted">Select a torrent for its details: General, Trackers, Peers, Content and HTTP sources.</p>'}
 
 const QBTABS=[["general","General"],["trackers","Trackers"],["peers","Peers"],["content","Content"],["http","HTTP sources"]];

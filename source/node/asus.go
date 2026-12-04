@@ -60,14 +60,26 @@ func (r *asusConn) login() error {
 	if r.user == "" || r.pass == "" {
 		return errors.New("enter the router's user name and password in the addon's settings")
 	}
-	form := url.Values{"login_authorization": {base64.StdEncoding.EncodeToString([]byte(r.user + ":" + r.pass))}}
-	req, _ := http.NewRequest("POST", r.base+"/login.cgi", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", asusUA)
-	req.Header.Set("Referer", r.base+"/Main_Login.asp")
-	resp, err := r.cl.Do(req)
+	t, err := asusLogin(r.cl, r.base, r.user, r.pass, asusUA)
 	if err != nil {
-		return explainNetErr(err, "the router")
+		return err
+	}
+	r.token = t
+	return nil
+}
+
+// asusLogin signs in to an ASUS router's web interface and returns its session token
+// (asus_token). ua is the User-Agent: the app's for the addon, the browser's own when the
+// router page is opened signed in (0.7.8), so the router sees an ordinary web sign-in.
+func asusLogin(cl *http.Client, base, user, pass, ua string) (string, error) {
+	form := url.Values{"login_authorization": {base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))}}
+	req, _ := http.NewRequest("POST", base+"/login.cgi", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Referer", base+"/Main_Login.asp")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return "", explainNetErr(err, "the router")
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -86,17 +98,16 @@ func (r *asusConn) login() error {
 	if j.Token == "" {
 		switch j.Status {
 		case "3":
-			return errors.New("the router refused the user name or password")
+			return "", errors.New("the router refused the user name or password")
 		case "7", "10":
-			return errors.New("the router locked sign-in after too many tries; wait a few minutes")
+			return "", errors.New("the router locked sign-in after too many tries; wait a few minutes")
 		}
 		if resp.StatusCode == 404 {
-			return errors.New("this address does not look like an ASUS router's web interface")
+			return "", errors.New("this address does not look like an ASUS router's web interface")
 		}
-		return fmt.Errorf("the router did not accept the sign-in (answer %d)", resp.StatusCode)
+		return "", fmt.Errorf("the router did not accept the sign-in (answer %d)", resp.StatusCode)
 	}
-	r.token = j.Token
-	return nil
+	return j.Token, nil
 }
 
 func (r *asusConn) req(method, p string, form url.Values) ([]byte, error) {

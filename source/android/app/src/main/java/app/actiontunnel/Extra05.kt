@@ -489,10 +489,20 @@ fun RemoteScreen() {
             }
         }
     }
+    // 0.7.8: one button per way in, all the same size: WebRTC (the screen inside the app,
+    // nothing to install), Windows Remote Desktop, VNC
     pick?.let { n ->
-        AppDialog(onDismissRequest = { pick = null }, title = { Text(n.s("name")) }, text = { Text("Use Microsoft's Remote Desktop app, or VNC if the PC runs a VNC server.") },
-            confirmButton = { Button({ pick = null; remote(n, 3389) }) { Text("Remote Desktop") } },
-            dismissButton = { TextButton({ pick = null; remote(n, 5900) }) { Text("VNC") } })
+        val win = n.s("os") == "windows"
+        AppDialog(onDismissRequest = { pick = null }, title = { Text(n.s("name")) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (win) {
+                    Button({ pick = null; openRtc(n.s("id")) }, Modifier.fillMaxWidth()) { Text("WebRTC · the screen in this app") }
+                    OutlinedButton({ pick = null; remote(n, 3389) }, Modifier.fillMaxWidth()) { Text("Remote Desktop (Microsoft's app)") }
+                }
+                OutlinedButton({ pick = null; remote(n, 5900) }, Modifier.fillMaxWidth()) { Text("VNC (a VNC viewer app)") }
+                Text(if (win) "WebRTC needs nothing installed. Remote Desktop needs Windows Pro on the PC; VNC needs a VNC server on it." else "VNC needs a VNC server on the device.", fontSize = 12.sp, color = muted())
+            }
+        }, confirmButton = { TextButton({ pick = null }) { Text("Cancel") } })
     }
 }
 

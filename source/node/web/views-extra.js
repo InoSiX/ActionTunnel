@@ -14,38 +14,81 @@ S.activity={count:0,active:[],scheduled:[]};
 async function pollActivity(){try{const r=await api("/api/activity");S.activity=r;const b=$("#actbtn"),nb=$("#navact");
  nb.classList.toggle("hide",!r.count);$("#navactn").textContent=r.count;nb.title=r.active.length?`${r.active.length} running, ${r.scheduled.length} scheduled`:`${r.scheduled.length} scheduled`;
  b.classList.toggle("hide",!r.count);b.innerHTML=`${svg("transfers",18)}<span class="small">${r.active.length?r.active.length+" running":r.scheduled.length+" scheduled"}</span>`;
- b.title=r.active.length?`${r.active.length} transfer${r.active.length===1?"":"s"} running`:`${r.scheduled.length} transfer${r.scheduled.length===1?"":"s"} scheduled`}catch(e){}}
+ b.title=r.active.length?`${r.active.length} transfer${r.active.length===1?"":"s"} running`:`${r.scheduled.length} transfer${r.scheduled.length===1?"":"s"} scheduled`;xferAuto()}catch(e){}}
 // 0.7.6: the Transfers window updates itself every 5 seconds while it is open (it was a
 // snapshot before: the Windows app showed nothing new until it was closed and opened again).
 // It can be minimised to a dock along the bottom, or popped out into a window of its own.
 function actBody(r){return `<h4 class="lbl">Running and queued</h4>${r.active.length?r.active.map(jobRow).join(""):'<p class="small muted">Nothing is running.</p>'}
    <h4 class="lbl" style="margin-top:12px">Scheduled (next 7 days)</h4>${r.scheduled.length?r.scheduled.map(s=>`<div class="li" style="padding:6px 0;border-top:1px solid var(--line)"><span>${s.backup?svg("backup",16):svg("transfers",16)} <b>${esc(s.name)}</b><br><span class="xs muted">${esc(s.jobs.join(", "))}</span></span><span class="small">${when(s.next)}</span></div>`).join(""):'<p class="small muted">Nothing scheduled.</p>'}`}
-ACT.activity=async()=>{const r=S.activity;const x=$("#xferdock");if(x!==NOWHERE)x.remove();
- const p=dialog({title:"Transfers",wide:true,cancel:"Close",extra:`<button class="btn" type="button" data-act="xferMin" title="Minimise to the bottom of the window">${AWI.min} Minimise</button><button class="btn" type="button" data-act="popOut" data-arg="transfers">${svg("popout",16)}Pop out</button><button class="btn" type="button" data-act="actAll">All transfers</button>`,body:`<div id="actlive">${actBody(r)}</div>`});
- const t=setInterval(async()=>{const d=$("#dlg"),el=d.querySelector("#actlive");if(!d.open||!el){clearInterval(t);return}
-  await pollActivity();if(!document.activeElement||!el.contains(document.activeElement))el.innerHTML=actBody(S.activity)},5000);
- await p;clearInterval(t)};
-ACT.xferMin=()=>{const d=$("#dlg");if(d.open){if(d._res){const r=d._res;d._res=null;r(null)}d.close()}xferDock()};
-// the dock: one line per running transfer, with its bar, speed and path
+// 0.7.8: the Transfers window is a window like the addons' (move it by its title bar; pop out,
+// minimise to the dock, maximise and close are in the title bar), not a dialog. It opens docked
+// by itself as soon as a transfer runs, and the dock shows what each one is doing right now.
+ACT.activity=()=>xferWindow();
+function xferWindow(){if(POP)return;const x=$("#xferdock");if(x!==NOWHERE){clearInterval(x._t);x.remove()}
+ let w=document.getElementById("xferwin");if(w){w.style.zIndex=41;return}
+ let st={};try{st=JSON.parse(localStorage.getItem("at_xferwin")||"{}")}catch(e){}
+ w=document.createElement("div");w.className="awin";w.id="xferwin";w.setAttribute("role","dialog");w.setAttribute("aria-label","Transfers");
+ Object.assign(w.style,{left:(st.x!=null?Math.min(st.x,innerWidth-200):Math.max(16,innerWidth/2-380))+"px",top:(st.y!=null?Math.min(st.y,innerHeight-120):80)+"px",width:(st.w||760)+"px",height:(st.h||Math.min(600,innerHeight-120))+"px"});
+ if(st.max)w.classList.add("awmax");
+ w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("transfers",18)}</span><b class="ell">Transfers</b></span><span class="awctl">${awBtns(true)}</span></header>
+  <div class="awb"><div class="row" style="justify-content:flex-end;margin-bottom:4px"><button class="btn sm" type="button" data-act="actAll">All transfers</button></div><div id="actlive">${actBody(S.activity)}</div></div>`;
+ document.body.appendChild(w);
+ const save=()=>{try{const m=w.classList.contains("awmax"),o=m?JSON.parse(localStorage.getItem("at_xferwin")||"{}"):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight};o.max=m;localStorage.setItem("at_xferwin",JSON.stringify(o))}catch(e){}};
+ const hd=w.querySelector(".awh");
+ hd.addEventListener("pointerdown",e=>{if(e.target.closest("button")||e.button>0)return;e.preventDefault();if(w.classList.contains("awmax"))return;
+  const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");
+  const mv=ev=>{w.style.left=Math.min(innerWidth-80,Math.max(-w.offsetWidth+120,ev.clientX-x0))+"px";w.style.top=Math.min(innerHeight-40,Math.max(0,ev.clientY-y0))+"px"};
+  const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);w.classList.remove("moving");save()};addEventListener("pointermove",mv);addEventListener("pointerup",up)});
+ const max=()=>{w.classList.toggle("awmax");save()};hd.addEventListener("dblclick",e=>{if(!e.target.closest("button"))max()});
+ new ResizeObserver(()=>{clearTimeout(w._rs);w._rs=setTimeout(save,400)}).observe(w);
+ const end=()=>{clearInterval(w._t);w.remove()};
+ w.querySelector("[data-aw=close]").onclick=()=>{end();XFER.closed=xferIds()};
+ w.querySelector("[data-aw=min]").onclick=()=>{end();xferDock()};
+ w.querySelector("[data-aw=max]").onclick=max;
+ w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
+ w._t=setInterval(async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}const el=w.querySelector("#actlive");
+  await pollActivity();if(!document.activeElement||!el.contains(document.activeElement)){el.innerHTML=actBody(S.activity);marquee(el)}},3000);
+ marquee(w)}
+ACT.xferMin=()=>{const w=document.getElementById("xferwin");if(w){clearInterval(w._t);w.remove()}xferDock()};
+// what a transfer is doing right now, in a few words (the dock had only the bar and the path)
+function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
+ if(j.phase==="verifying")return (/^Checking/.test(j.current||"")?j.current.replace(/…$/,""):"Checking the copy"+(j.current?" of "+j.current:""))+(j.mode==="move"?" before deleting the original":"")+"…";
+ if(j.phase==="deleting")return "Deleting the originals"+(j.current?": "+j.current:"");
+ if(j.status==="queued")return "Waiting for its turn";if(j.status==="waiting")return j.current||"Waiting for the device";if(j.status==="paused")return "Paused";
+ return j.current?(j.status==="running"?"Copying "+j.current:j.current):"Getting ready…"}
+// the dock: one block per running transfer: name (scrolling when cut), speed, bar, what it does now
 function xferDockRow(j){const p=j.total?100*j.done/j.total:0;
- return `<div class="col" style="gap:3px;padding:6px 0;border-top:1px solid var(--line)"><div class="row between nowrap small"><b class="ell">${esc(j.name)}</b><span class="muted">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
-  <span class="xs muted ell">${j.total?pct(p)+" · "+j.filesDone+"/"+j.files+" files":esc(j.current||"Getting ready…")}${j.path?" · "+esc(j.path):""}</span></div>`}
+ return `<div class="col xdr" style="gap:3px;padding:6px 0;border-top:1px solid var(--line)"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
+  <span class="xs mq"><span>${j.phase==="verifying"?'<span class="spin"></span> ':""}${esc(xferNow(j))}</span></span>
+  <span class="xs muted ell">${j.total?pct(p)+" · "+bytes(j.done)+" of "+bytes(j.total)+" · "+j.filesDone+"/"+j.files+" files"+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):""}${j.path?(j.total?" · ":"")+esc(j.path):""}</span></div>`}
+// text cut by its box scrolls back and forth (0.7.8)
+function marquee(root){requestAnimationFrame(()=>(root||document).querySelectorAll(".mq").forEach(m=>{const i=m.firstElementChild;if(!i)return;const d=i.scrollWidth-m.clientWidth;
+ if(d>4){const t=Math.max(4,d/25);m.classList.add("run");m.style.setProperty("--mqd",-d+"px");m.style.setProperty("--mqt",t+"s");
+  // the phase follows the clock, so a list redrawn every few seconds keeps scrolling smoothly
+  i.style.animationDelay=-((performance.now()/1000)%(2*t))+"s"}else m.classList.remove("run")}))}
+const XFER={closed:null};
+const xferIds=()=>(S.activity.active||[]).map(j=>j.id).sort().join(",");
 function xferDock(){if(POP)return;let w=$("#xferdock");
- if(w===NOWHERE){let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}
-  w=document.createElement("div");w.className="adock";w.id="xferdock";
+ if(w===NOWHERE){if(document.getElementById("xferwin"))return;let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}
+  w=document.createElement("div");w.className="adock xdock";w.id="xferdock";
   w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("transfers",16)}</span><b class="ell">Transfers</b></span><span class="awctl">${awBtns(false)}</span></header><div class="awb" id="xferdockb"><p class="small muted">Loading…</p></div>`;
   dk.appendChild(w);
   const end=()=>{clearInterval(w._t);w.remove()};
-  w.querySelector("[data-aw=close]").onclick=end;
-  w.querySelector("[data-aw=expand]").onclick=()=>{end();ACT.activity()};
+  w.querySelector("[data-aw=close]").onclick=()=>{end();XFER.closed=xferIds()};
+  w.querySelector("[data-aw=expand]").onclick=()=>{end();xferWindow()};
   w.querySelector("[data-aw=pop]").onclick=()=>{end();ACT.popOut("transfers")};
   let idle=0;const draw=async()=>{if(!document.body.contains(w)){clearInterval(w._t);return}await pollActivity();const a=S.activity.active||[];
-   $("#xferdockb").innerHTML=a.length?a.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';
-   if(a.length)idle=0;else if(++idle>=6)end()}; // closes itself 30 seconds after the last one ends
-  w._t=setInterval(draw,5000);draw()}}
-// shown by itself as soon as a transfer is started from this window
-window.xferStarted=()=>{if(!POP&&!$("#dlg").open)setTimeout(xferDock,600)};
-ACT.actAll=()=>{$("#dlg").close();go("transfers")};
+   const b=$("#xferdockb");b.innerHTML=a.length?a.map(xferDockRow).join(""):'<p class="small muted">All transfers have finished.</p>';marquee(b);
+   if(a.length)idle=0;else if(++idle>=10)end()}; // closes itself 30 seconds after the last one ends
+  w._t=setInterval(draw,3000);draw()}}
+// shown by itself as soon as a transfer is started from this window, or found running (0.7.8)
+window.xferStarted=()=>{if(!POP)setTimeout(xferDock,600)};
+function xferAuto(){if(POP||!S.me)return;const a=S.activity.active||[];if(!a.length){XFER.closed=null;return}
+ if(document.getElementById("xferwin")||$("#xferdock")!==NOWHERE)return;
+ // closed by hand: it comes back only for a transfer that was not running then
+ if(XFER.closed!==null){const was=new Set(XFER.closed.split(","));if(a.every(j=>was.has(j.id)))return;XFER.closed=null}
+ xferDock()}
+ACT.actAll=()=>{const w=document.getElementById("xferwin");if(w){clearInterval(w._t);w.remove()}go("transfers")};
 
 // ---------- About ----------
 ACT.about=async()=>{const vs={};(S.site.nodes||[]).forEach(n=>{(vs[n.version||"?"]=vs[n.version||"?"]||[]).push(n.name)});
@@ -165,18 +208,22 @@ VIEWS.remote=async V=>{
  const draw=()=>{
   const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;
    const rows=[];
-   if(rtc&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen</span><span class="row nowrap" style="gap:4px;flex-wrap:wrap">${Array.from({length:m},(_,i)=>`<span class="row nowrap" style="gap:2px"><button class="btn sm pri" data-act="rtcOpen" data-arg="${n.id}/${i}">${m>1?"Screen "+(i+1):"Open"}</button><button class="btn sm ghost icon" data-act="popOut" data-arg="screen/${n.id}/${i}" title="Pop out ${m>1?"screen "+(i+1):"the screen"}" aria-label="Pop out">${svg("popout",14)}</button></span>`).join("")}</span></div>`);
-   if(rd&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("pc",15)} Remote Desktop / VNC</span><span class="row nowrap" style="gap:4px"><button class="btn sm" data-act="rdp" data-arg="${n.id}">Connect</button><button class="btn sm ghost icon" data-act="toolInfo" data-arg="tightvnc" data-on="${esc(n.name)}" title="About VNC on ${esc(n.name)}" aria-label="About VNC">${svg("info",14)}</button></span></div>`);
-   if(n.webUi&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("window",15)} ${isNas(n)?"DSM":"Web page"}</span><span class="row nowrap" style="gap:4px"><button class="btn sm" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a></span></div>`);
-   if(can("scripts.run",n.id)&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("code",15)} Shell</span><button class="btn sm" data-act="rdShell" data-arg="${n.id}">Open</button></div>`);
-   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<button class="btn sm pri" data-act="wake" data-arg="${n.id}">${svg("bolt",14)} Wake</button>`:""}</div>`);
+   // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
+   // called "Screen"), Windows Remote Desktop, VNC; the buttons are one size, on the right
+   const rr=(k,ic,btns,hint)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs">${btns}</span></div>`;
+   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${n.id}/${i}" title="The screen inside Action Tunnel, nothing to install">${m>1?"Screen "+(i+1):"Open"}</button><button class="btn sm ghost icon" data-act="popOut" data-arg="screen/${n.id}/${i}" title="Pop out ${m>1?"screen "+(i+1):"the screen"}" aria-label="Pop out">${svg("popout",14)}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
+   if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="3389">Connect</button><span class="rdsp"></span>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
+   if(rd&&on)rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="5900">Connect</button><button class="btn sm ghost icon" data-act="toolInfo" data-arg="tightvnc" data-on="${esc(n.name)}" title="About VNC on ${esc(n.name)}" aria-label="About VNC">${svg("info",14)}</button>`,"A VNC viewer, through Action Tunnel"));
+   if(n.webUi&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("window",15)} ${isNas(n)?"DSM":"Web page"}</span><span class="rdbs"><button class="btn sm rdb" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a></span></div>`);
+   if(can("scripts.run",n.id)&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("code",15)} Shell</span><span class="rdbs"><button class="btn sm rdb" data-act="rdShell" data-arg="${n.id}">Open</button><span class="rdsp"></span></span></div>`);
+   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><button class="btn sm pri rdb" data-act="wake" data-arg="${n.id}">${svg("bolt",14)} Wake</button><span class="rdsp"></span></span>`:""}</div>`);
    return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div></section>`};
   const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
-   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen and control</span><button class="btn sm pri" data-act="phoneScreen" data-arg="${esc(d.id)}">Open</button></div>
+   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen and control</span><span class="rdbs"><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}">Open</button><span class="rdsp"></span></span></div>
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
   $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>'};
- V.innerHTML=head("Remote Desktop","Each device with everything it offers: its screen, Remote Desktop or VNC, its web page, its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
+ V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
  // how many screens each PC has (known once it has shared its screen)
  await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw()};
@@ -206,9 +253,9 @@ async function fsyncView(el){let r;const runner=roleId("storage");
  if(!el.isConnected)return;S.fsyncs=r.syncs;
  el.innerHTML=(r.syncs.length?r.syncs.map(x=>{const st=x.status||{},err=st.error;
   return `<section class="card"><div class="row between"><div class="col" style="gap:2px;min-width:0"><h3 class="ell">${svg("refresh",16)} ${esc(x.name)}</h3>
-   <p class="small muted">Every ${x.every<60?x.every+" min":Math.round(x.every/60)+" h"} · ${x.deletes?"deletions mirrored":"deletions not mirrored"}${x.paused?' · <b class="warn">paused</b>':""} · runs on ${esc(nodeName(r.runner))}</p></div>
+   <p class="small muted">Every ${x.every<60?x.every+" min":Math.round(x.every/60)+" h"} · ${x.deletes?"deletions mirrored":"deletions not mirrored"}${x.subfolders===false?" · this folder only, no subfolders":""}${x.paused?' · <b class="warn">paused</b>':""} · runs on ${esc(nodeName(r.runner))}</p></div>
    <span class="row nowrap" style="gap:4px">${st.running?`<span class="pill">${esc(st.current||"Running…")}</span>`:`<button class="btn sm" data-act="fsyncRun" data-arg="${esc(x.id)}">${svg("play",14)}Sync now</button>`}
-   <button class="btn sm icon ghost" data-act="fsyncAdd" data-arg="${esc(x.id)}" title="Edit" aria-label="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="fsyncDel" data-arg="${esc(x.id)}" title="Remove the sync (the files stay)" aria-label="Remove">${svg("trash",14)}</button></span></div>
+   <button class="btn sm icon ghost" data-act="fsyncPause" data-arg="${esc(x.id)}" title="${x.paused?"Resume":"Pause"}" aria-label="${x.paused?"Resume":"Pause"}">${svg(x.paused?"play":"pause",14)}</button><button class="btn sm icon ghost" data-act="fsyncAdd" data-arg="${esc(x.id)}" title="Edit" aria-label="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="fsyncDel" data-arg="${esc(x.id)}" title="Remove the sync (the files stay)" aria-label="Remove">${svg("trash",14)}</button></span></div>
    <div class="col" style="gap:4px">${x.locs.map((l,i)=>`<div class="row nowrap small" style="gap:6px">${i?`<span class="muted">⇄</span>`:`<span class="muted" style="visibility:hidden">⇄</span>`}${svg("folder",14)}<span class="ell">${esc(locLabel(l))}</span></div>`).join("")}</div>
    <p class="small ${err?"crit":"muted"}">${err?esc(err):st.last?`Last round ${ago(st.last)}: ${st.copied||0} copied${st.bytes?" ("+bytes(st.bytes)+")":""}, ${st.deleted||0} removed${st.conflicts?`, <b class="warn">${st.conflicts} changed in several places (newest kept)</b>`:""} · ${st.files||0} files in sync · took ${(st.took||0).toFixed(1)} s`:"Not run yet"}</p>
    ${(st.log||[]).length?`<details><summary class="small">What happened</summary><pre class="small" style="max-height:220px;overflow:auto">${esc(st.log.join("\n"))}</pre></details>`:""}</section>`}).join("")
@@ -216,19 +263,20 @@ async function fsyncView(el){let r;const runner=roleId("storage");
   `<p class="xs muted">Last modified wins: when a file changes in several places between two rounds, the newest change is kept everywhere and the others are moved to <b>.at-sync-trash</b> in their folder, by date. Deleted files go there too, so nothing is lost by a sync.</p>`;
  clearTimeout(S.fsyncT);if(r.syncs.some(x=>x.status&&x.status.running))S.fsyncT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="sync")fsyncView(el)},2000)}
 ACT.fsyncRun=async a=>{await api("/api/foldersync/run?id="+encodeURIComponent(a),"POST",{},roleId("storage"));toast("Syncing…");setTimeout(()=>{const el=$("#fsl");if(el!==NOWHERE)fsyncView(el)},800)};
+ACT.fsyncPause=async a=>{const x=(S.fsyncs||[]).find(y=>y.id===a);if(!x)return;await api("/api/foldersync/pause?id="+encodeURIComponent(a)+"&on="+(x.paused?0:1),"POST",{});toast(x.paused?"Resumed":"Paused");const el=$("#fsl");if(el!==NOWHERE)fsyncView(el)};
 ACT.fsyncDel=async a=>{const x=(S.fsyncs||[]).find(y=>y.id===a);if(!x||!await confirmDo(`Stop syncing <b>${esc(x.name)}</b>? The folders and their files stay as they are.`,"Remove",true))return;await api("/api/foldersync?id="+encodeURIComponent(a),"DELETE");route()};
 ACT.fsyncAdd=async a=>{const x=a?(S.fsyncs||[]).find(y=>y.id===a):null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
  const rootOf=l=>l?l.split("/").slice(0,l.startsWith("n/")?3:2).join("/"):"",subOf=l=>l?l.split("/").slice(l.startsWith("n/")?3:2).join("/"):"";
  const locs=(x?x.locs:[]).concat(["","","",""]).slice(0,4);
  const fields=[{key:"name",label:"Name",value:x?x.name:"",placeholder:"Documents",wide:1}];
  locs.forEach((l,i)=>{fields.push({key:"r"+i,label:"Folder "+(i+1)+(i<2?": device and shared folder":" (optional)"),type:"select",value:rootOf(l),options:[]},{key:"s"+i,label:"Folder "+(i+1)+": subfolder in it",browse:{base:"f_r"+i},value:subOf(l)})});
- fields.push({key:"every",label:"Check every (minutes)",type:"number",value:x?x.every:15,min:1,max:10080},{key:"deletes",label:"Mirror deletions (a file deleted in one folder is removed from the others, into .at-sync-trash)",type:"check",value:x?x.deletes:true},{key:"paused",label:"Paused",type:"check",value:x?!!x.paused:false});
+ fields.push({key:"every",label:"Check every (minutes)",type:"number",value:x?x.every:15,min:1,max:10080},{key:"deletes",label:"Mirror deletions (a file deleted in one folder is removed from the others, into .at-sync-trash)",type:"check",value:x?x.deletes:true},{key:"subfolders",label:"Include subfolders",type:"check",value:x?x.subfolders!==false:true});
  await dialog({title:x?"Edit folder sync":"Sync folders",ok:x?"Save":"Start syncing",
   body:'<p class="small muted">Choose two or more folders. Action Tunnel keeps them the same both ways; when a file changed in several places, the newest change wins. The first round copies what is missing everywhere; nothing is deleted in it.</p>',
   fields,init:d=>{locs.forEach((l,i)=>{const s=d.querySelector(`[name="r${i}"]`);s.innerHTML=(i>=2?'<option value="">(none)</option>':"")+rootOptions(rootOf(l)||(i>=2?"":""));if(i>=2&&!l)s.value=""})},
   onOk:async v=>{const L=[0,1,2,3].map(i=>v["r"+i]?[v["r"+i],(v["s"+i]||"").trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/"):"").filter(Boolean);
    if(L.length<2)throw new Error("Choose at least two folders");
-   await api("/api/foldersync","POST",{id:x?x.id:"",name:v.name,locs:L,every:+v.every||15,deletes:!!v.deletes,paused:!!v.paused});toast(x?"Saved":"Syncing started")}});
+   await api("/api/foldersync","POST",{id:x?x.id:"",name:v.name,locs:L,every:+v.every||15,deletes:!!v.deletes,flat:!v.subfolders});toast(x?"Saved":"Syncing started")}});
  if(S.view==="backups")route()};
 ACT.backupNew=async()=>{const pcs=S.site.nodes.filter(n=>can("devices.config",n.id)&&n.os==="windows");
  if(!pcs.length){toast("No PC you may configure");return}

@@ -64,21 +64,23 @@ VIEWS.files=async V=>{
  S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;[0,1].forEach(watchPane)},4000))};
 async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
-  await loadPane(i);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
+  await loadPane(i,true);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
 const isSysRoot=(n,f)=>((n&&n.sysRoots)||[]).includes(f);
 const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
  const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
-async function loadPane(i){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();P.info=null;
+async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;P.sel=new Set();P.info=null;
  if(P.loc.startsWith("p/"))return phonePane(i);
  {const p=P.loc.split("/");if(p[0]==="n"&&p.length===2){const n=F.roots.nodes.find(x=>x.id===p[1])||{name:"This device"};
   el.innerHTML=paneHead(i)+`<div class="empty col" style="gap:10px;align-items:center"><p>${esc(n.name)} has no shared folders yet${p[1]===F.roots.self?" (this is the device you are using)":""}. Share a folder on it to copy files to or from it.</p>${can("devices.config",p[1])?`<button class="btn pri" data-act="paneShareOn" data-arg="${esc(p[1])}">${svg("folder",16)}Share a folder on ${esc(n.name)}</button>`:'<p class="xs muted">An administrator can share one in Settings › Shared folders.</p>'}</div>`;return}}
  if(!P.loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
- el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
+ // 0.7.8: a refresh because the folder changed (a transfer writing into it) keeps the list on
+ // screen until the new one is ready: it used to blank to "Loading…" every few seconds
+ if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(P.loc));P.ents=r.entries;P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=P.loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
   if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
- catch(e){el.querySelector(".filelist").innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
+ catch(e){if(quiet)return;const fl=el.querySelector(".filelist");if(fl)fl.innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
 // ---- devices above each pane (0.6.9): icon and name; the list below holds only that device's folders ----
 function paneDevs(){const d=[],self=F.roots.self;F.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).forEach(n=>{const nd=nodeById(n.id)||n;d.push({key:"n/"+n.id,name:n.name,self:n.id===self,icon:devIcon(nd),off:!n.online,none:!n.folders.length})});
  F.roots.storage.forEach(x=>d.push({key:"s/"+x.id,name:x.name,icon:x.type==="cloud"?"cloud":"nas"}));(F.roots.phones||[]).forEach(x=>d.push({key:"p/"+x.id,name:x.name.split(" (")[0],icon:"android",phone:1}));return d}
@@ -205,7 +207,7 @@ function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
  const acts=j.finished?`<button class="btn sm" data-act="jobact" data-arg="rerun" data-id="${j.id}" data-node="${j.node}">Run again</button><button class="btn sm ghost" data-act="jobact" data-arg="remove" data-id="${j.id}" data-node="${j.node}">Remove</button>`
   :`${st==="paused"?`<button class="btn sm" data-act="jobact" data-arg="resume" data-id="${j.id}" data-node="${j.node}">${svg("play",14)}Resume</button>`:`<button class="btn sm" data-act="jobact" data-arg="pause" data-id="${j.id}" data-node="${j.node}">${svg("pause",14)}Pause</button>`}${st==="queued"?`<button class="btn sm ghost" data-act="jobact" data-arg="up" data-id="${j.id}" data-node="${j.node}" aria-label="Move up">↑</button>`:""}<button class="btn sm danger" data-act="jobact" data-arg="cancel" data-id="${j.id}" data-node="${j.node}">Cancel</button>`;
  const pill={running:"acc",done:"good",failed:"crit",attention:"warn",canceled:"",queued:"",waiting:"acc",paused:"warn"}[st]||"";
- return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow"><b>${esc(j.name)}</b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p>${j.path?`<p class="xs muted" title="How the data travels">${svg("hub",12)} ${esc(j.path)}</p>`:""}</div><span class="pill ${pill}">${esc(cap(st))}</span></div>
+ return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">${att}<div class="row between nowrap"><div class="grow" style="min-width:0"><b class="mq"><span>${esc(j.name)}</span></b><p class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${route} · on ${esc(j.nodeName)}</p>${j.path?`<p class="xs muted" title="How the data travels">${svg("hub",12)} ${esc(j.path)}</p>`:""}</div><span class="pill ${pill}">${esc(cap(st))}</span></div>
  ${!j.finished||st==="done"?barHTML(p,100,101):""}<div class="row between small muted"><span>${!j.finished&&!j.total&&!j.files?esc(j.current||(st==="queued"?"Waiting for its turn (two transfers run at a time on a device)":"Getting ready…")):`${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.skipped?` · ${j.skipped} skipped`:""}${j.resumed?" · resumed from partial file":""}`}</span><span>${j.phase==="verifying"&&!j.finished?`<span class="spin"></span> Checking the copy of ${esc(j.current||"")} on the destination`:st==="running"&&j.speed?rate(j.speed)+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):j.finished?when(j.finished):esc(j.current||"")}</span></div>
  ${j.error?`<p class="small crit">${esc(j.error)}</p>`:""}<div class="row" style="gap:6px">${acts}<button class="btn sm ghost" data-act="joblog" data-id="${j.id}">Details</button></div></div>`}
 S.jobs=[];
@@ -214,7 +216,7 @@ VIEWS.transfers=V=>{const t=S.sub||"active";
  if(t==="scheduled")return drawSaved();
  if(t==="backups")return drawBackups();
  every(3000,async()=>{try{const r=await api("/api/jobs");S.jobs=r.jobs;if(S.view!=="transfers")return;const l=r.jobs.filter(j=>t==="done"?!!j.finished:!j.finished);
-  const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":"Nothing running. Start a copy from Files."}</p>`)}catch(e){}})};
+  const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":"Nothing running. Start a copy from Files."}</p>`);if(window.marquee)marquee($("#jl"))}catch(e){}})};
 ACT.jobact=async(a,b)=>{if(a==="cancel"&&!await confirmDo("Cancel this transfer? Files already copied stay where they are.","Cancel transfer",true))return;await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a});toast("Done");drawQueue()};
 ACT.jobans=async(a,b)=>{let path="";if(a==="choose"){const r=await dialog({title:"Choose the new path",body:`<p class="small">The item <span class="mono">${esc(b.dataset.item)}</span> is missing. Enter its new location (same folder or storage, a path inside it).</p>`,fields:[{key:"path",label:"New location",value:b.dataset.item,wide:true}],ok:"Use this path"});if(!r)return;path=r.path}
  await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a,path});toast("Sent")};

@@ -53,8 +53,8 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.AcUnit
-import androidx.compose.material.icons.outlined.Toys
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -451,6 +451,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         "remote" -> TileBox(onClick = { remote(n, 3389) }) {
             TileLabel("Remote desktop")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (n.s("os") == "windows") Text("WebRTC", Modifier.clickable { openRtc(n.s("id")) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 if (n.s("os") == "windows") Text("RDP", Modifier.clickable { remote(n, 3389) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Text("VNC", Modifier.clickable { remote(n, 5900) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
@@ -486,7 +487,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             val ms = if (rpm > 0) (1800.0 / rpm * 1000).coerceIn(250.0, 3000.0).toInt() else 0
             val angle by turn.animateFloat(0f, if (ms > 0) 360f else 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(maxOf(ms, 250), easing = androidx.compose.animation.core.LinearEasing)), label = "a")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Toys, null, Modifier.size(26.dp).graphicsLayer { rotationZ = angle }, tint = Color(0xFF22D3EE))
+                FanGlyph(Modifier.size(26.dp).graphicsLayer { rotationZ = angle }, Color(0xFF22D3EE))
                 Spacer(Modifier.width(8.dp)); Text(if (rpm > 0) "${rpm.toInt()} rpm" else "–", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -498,6 +499,9 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         }
     }
 }
+
+/** 0.7.8: a PC's screen over WebRTC inside the app (More › the screen page). */
+fun openRtc(id: String, monitor: Int = 0) = AppState.go("more", "rtc/$id/$monitor")
 
 fun remote(n: JSONObject, port: Int) = AppState.scope.launchSafe {
     val c = AppState.conn ?: throw ApiError(0, "Not connected")
@@ -915,4 +919,25 @@ fun MetricsCheckDialog(node: String, onDismiss: () -> Unit) {
             }
         }
     }, confirmButton = { androidx.compose.material3.TextButton(onDismiss) { Text("Close") } })
+}
+
+/** 0.7.8: a fan drawn by hand (Material's "Toys" icon became a car): a hub, four curved blades, a ring. */
+@Composable
+fun FanGlyph(modifier: Modifier, tint: Color) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val c = center; val r = size.minDimension / 2
+        drawCircle(tint, r * 0.94f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.1f))
+        repeat(4) { i ->
+            rotate(i * 90f, c) {
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(c.x, c.y - r * 0.16f)
+                    cubicTo(c.x + r * 0.05f, c.y - r * 0.55f, c.x + r * 0.45f, c.y - r * 0.8f, c.x + r * 0.58f, c.y - r * 0.5f)
+                    cubicTo(c.x + r * 0.62f, c.y - r * 0.32f, c.x + r * 0.42f, c.y - r * 0.12f, c.x + r * 0.16f, c.y)
+                    close()
+                }
+                drawPath(p, tint)
+            }
+        }
+        drawCircle(tint, r * 0.2f, c)
+    }
 }

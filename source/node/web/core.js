@@ -143,7 +143,10 @@ function dialog(o){
    okb.onkeyup=()=>{if(t){stop()}};
   }else if(okb)okb.onclick=go;
   d.querySelector("#dform").onsubmit=o.hold?(e=>e.preventDefault()):go;
-  d.onclose=()=>{if(d._res===res)res(null)};
+  // 0.7.8: the close event of the dialog this one replaced arrives after this one is shown;
+  // it must not cancel it (a confirmation opened from a menu answered "no" by itself, so
+  // qBittorrent's Remove and Set category did nothing)
+  d.onclose=()=>{if(d._res===res&&!d.open)res(null)};
   if(o.init)o.init(d);
   d.showModal()})}
 // 0.7.4: optional programs that are not bundled (their licences are not Apache 2.0): what each
@@ -614,8 +617,10 @@ ACT.pendApply=a=>applyPending(a);
 ACT.pendDiscard=async a=>{if(!await confirmDo("Discard the staged changes? The current values stay.","Discard"))return;await api("/api/node/apply","POST",{discard:true},a);await refreshSite();toast("Changes discarded");route()};
 
 // ---------- remote desktop ----------
-ACT.rdp=async id=>{const n=nodeById(id);
- const r=await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:n.os==="windows"?"rtc":"3389",options:(n.os==="windows"?[["rtc","Screen in this window (WebRTC, nothing to install)"]]:[]).concat([["3389","Windows Remote Desktop"],["5900","VNC"]])}],
+// 0.7.8: straight to one way in, from its own button (port 3389: Remote Desktop, 5900: VNC)
+ACT.rdpKind=(a,b)=>ACT.rdp(a,b&&b.dataset.port);
+ACT.rdp=async(id,kind)=>{const n=nodeById(id);
+ const r=kind?{port:String(kind)}:await dialog({title:"Remote desktop · "+n.name,fields:[{key:"port",label:"Connect with",type:"select",value:n.os==="windows"?"rtc":"3389",options:(n.os==="windows"?[["rtc","Screen in this window (WebRTC, nothing to install)"]]:[]).concat([["3389","Windows Remote Desktop"],["5900","VNC"]])}],
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}

@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -62,8 +65,12 @@ fun FolderSyncScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(x.s("name"), fontWeight = FontWeight.SemiBold)
-                        Text("Every ${x.optInt("every")} min · ${if (x.b("deletes")) "deletions mirrored" else "deletions not mirrored"}${if (x.b("paused")) " · paused" else ""}", color = muted(), fontSize = 12.sp)
+                        Text("Every ${x.optInt("every")} min · ${if (x.b("deletes")) "deletions mirrored" else "deletions not mirrored"}${if (x.optBoolean("subfolders", true)) "" else " · no subfolders"}${if (x.b("paused")) " · paused" else ""}", color = muted(), fontSize = 12.sp)
                     }
+                    // 0.7.8: pause or resume from the row
+                    if (x.s("owner") == AppState.me.s("user") || AppState.me.b("master")) androidx.compose.material3.IconButton({
+                        AppState.scope.launchSafe { AppState.api("POST", "/api/foldersync/pause?id=" + enc(x.s("id")) + "&on=" + (if (x.b("paused")) 0 else 1), JSONObject()); AppState.toast(if (x.b("paused")) "Resumed" else "Paused") }
+                    }) { androidx.compose.material3.Icon(if (x.b("paused")) androidx.compose.material.icons.Icons.Outlined.PlayArrow else androidx.compose.material.icons.Icons.Outlined.Pause, if (x.b("paused")) "Resume" else "Pause") }
                     if (st.b("running")) Pill(st.s("current", "Running…"))
                     else OutlinedButton({ AppState.scope.launchSafe { AppState.api("POST", "/api/foldersync/run?id=" + enc(x.s("id")), JSONObject(), syncRunner()); AppState.toast("Syncing…") } }) { Text("Sync now") }
                 }
@@ -93,6 +100,7 @@ fun FolderSyncAddDialog(onDone: () -> Unit) {
     var sub by remember { mutableStateOf(listOf("", "")) }
     var every by remember { mutableStateOf("15") }
     var deletes by remember { mutableStateOf(true) }
+    var subs by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf("") }
     AppDialog(onDone, title = { Text("Sync folders") },
         text = {
@@ -110,6 +118,7 @@ fun FolderSyncAddDialog(onDone: () -> Unit) {
                 if (base.size < 4) TextButton({ base = base + ""; sub = sub + "" }) { Text("Add another folder") }
                 OutlinedTextField(every, { every = it.filter { c -> c.isDigit() } }, Modifier.fillMaxWidth(), label = { Text("Check every (minutes)") }, singleLine = true)
                 CheckRow("Mirror deletions (into .at-sync-trash)", deletes) { deletes = !deletes }
+                CheckRow("Include subfolders", subs) { subs = !subs }
                 if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
             }
         },
@@ -119,7 +128,7 @@ fun FolderSyncAddDialog(onDone: () -> Unit) {
                 if (locs.size < 2) { err = "Choose at least two folders"; return@TextButton }
                 AppState.scope.launchSafe {
                     try {
-                        AppState.api("POST", "/api/foldersync", jobj("name" to name, "locs" to JSONArray(locs), "every" to (every.toIntOrNull() ?: 15), "deletes" to deletes))
+                        AppState.api("POST", "/api/foldersync", jobj("name" to name, "locs" to JSONArray(locs), "every" to (every.toIntOrNull() ?: 15), "deletes" to deletes, "flat" to !subs))
                         AppState.toast("Syncing started"); onDone()
                     } catch (e: Exception) { err = e.message ?: "" }
                 }

@@ -58,7 +58,15 @@ import org.json.JSONObject
 // summary and squares sized by what each item holds. Tap a folder to go into it, tap a file
 // for its properties; a long press stands in for right-click: open, properties, delete.
 
-fun mb(n: Double): String { val v = n / 1048576.0; return if (v >= 100) "%,d MB".format(v.toLong()) else "%.1f MB".format(v) }
+/** 0.7.8: MB below 1 GB, GB below 1000 GB, TB above */
+fun mb(n: Double): String {
+    val g = 1073741824.0
+    return when {
+        n < g -> { val v = n / 1048576.0; if (v >= 100) "%,d MB".format(v.toLong()) else "%.1f MB".format(v) }
+        n < 1000 * g -> { val v = n / g; if (v >= 100) "%.1f GB".format(v) else "%.2f GB".format(v) }
+        else -> "%.2f TB".format(n / (1024 * g))
+    }
+}
 
 private data class TRect(val i: Int, val x: Float, val y: Float, val w: Float, val h: Float)
 

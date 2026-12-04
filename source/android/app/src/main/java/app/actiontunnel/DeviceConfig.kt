@@ -368,6 +368,8 @@ private fun ReachCard(id: String, n: JSONObject) {
     LaunchedEffect(id) { try { r = AppState.api("GET", "/api/tools/reach", node = id); err = "" } catch (e: Exception) { err = e.message ?: "" } }
     if (diag) NodeDiagDialog(id) { diag = false }
     if (sdiag) SiteDiagDialog(id) { sdiag = false }
+    var dnsFix by remember { mutableStateOf(false) }
+    if (dnsFix) DnsFixDialog(id) { dnsFix = false }
     Card(padding = 12) {
         Text("Reachability", fontWeight = FontWeight.SemiBold)
         r?.let { x ->
@@ -387,6 +389,7 @@ private fun ReachCard(id: String, n: JSONObject) {
                 Text(if (busy) "Checking…" else "Check again")
             }
         }
+        if (AppState.can("net.diag", id)) OutlinedButton({ dnsFix = true }) { Text("DNS and certificate troubleshooter") }
     }
 }
 

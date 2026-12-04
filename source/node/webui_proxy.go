@@ -14,6 +14,7 @@ package main
 import (
 	"crypto/tls"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -28,6 +29,9 @@ type wuiTicket struct {
 	target  string // the device's web interface, e.g. https://192.168.24.101:5001
 	expires time.Time
 	start   string // the page opened first ("/admin/" for Pi-hole); "/" when empty
+	// 0.7.8: sign in for the user: an ASUS router addon with its user name and password
+	// signs in to the router when the page opens, so its sign-in page is skipped
+	kind, user, pass string
 }
 
 var wui = struct {
@@ -99,12 +103,16 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	n := decode[NodeRec](a.recGet("node", in.Node))
 	ok := c.U.can("devices.config", in.Node) || c.U.can("nas.use", in.Node)
 	start := ""
+	autoKind, autoUser, autoPass := "", "", ""
 	// an addon's own web page (0.7.0): the router's, Pi-hole's or OctoPrint's, through this device
 	if in.Connector != "" {
 		n, ok = nil, false
 		if cr := decode[ConnRec](a.recGet("connector", in.Connector)); cr != nil && cr.Settings["url"] != "" && cr.Type != "exec" {
 			ok = c.U.can("connectors.control", a.connectorHost(*cr))
 			n = &NodeRec{Name: cr.Name, WebUI: normalizeURL(cr.Settings["url"])}
+			if cr.Type == "asus" && cr.Settings["user"] != "" && cr.Settings["pass"] != "" && cr.Settings["autologin"] != "0" {
+				autoKind, autoUser, autoPass = "asus", cr.Settings["user"], cr.Settings["pass"]
+			}
 			if u, err := url.Parse(n.WebUI); err == nil {
 				start = strings.TrimSuffix(u.Path, "/") + "/"
 				u.Path, u.RawQuery = "", ""
@@ -127,7 +135,7 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	n.WebUI = a.webSchemeProbe(n.WebUI, false) // 0.7.6: HTTPS or HTTP, whichever answers
 	t := randHex(16)
 	wui.Lock()
-	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start}
+	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start, kind: autoKind, user: autoUser, pass: autoPass}
 	port, mapped, err := wui.port, wui.mapped, wui.err
 	wui.Unlock()
 	host := r.Host
@@ -159,6 +167,24 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 		to := "/"
 		if strings.HasPrefix(tk.start, "/") && !strings.HasPrefix(tk.start, "//") {
 			to = tk.start
+		}
+		// 0.7.8: the router's sign-in, done here with the addon's credentials; the browser gets
+		// only the session cookie. On failure the router's own sign-in page shows as before.
+		if tk.kind == "asus" {
+			cl := &http.Client{Transport: wuiTransport, Timeout: 10 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			ua := r.UserAgent()
+			if ua == "" {
+				ua = "Mozilla/5.0"
+			}
+			if tok, err := asusLogin(cl, strings.TrimRight(tk.target, "/"), tk.user, tk.pass, ua); err == nil {
+				http.SetCookie(w, &http.Cookie{Name: "asus_token", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+				if to == "/" {
+					to = "/index.asp"
+				}
+			} else {
+				log.Printf("webui: signing in to %s for the user failed: %v", tk.target, err)
+			}
 		}
 		http.Redirect(w, r, to, http.StatusFound)
 		return

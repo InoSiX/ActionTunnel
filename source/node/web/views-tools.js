@@ -2,10 +2,10 @@
 // Tools, Connectors
 
 VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);
- const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+ const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["usage","Disk usage"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
- ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
+ ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,usage:toolsUsage,dnsfix:toolsDnsFix,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
 function toolsNet(el,n){const others=S.site.nodes.filter(x=>x.id!==n.id&&x.online);
  // four boxes of one size (0.6.9): same height, the form on top, the buttons in one row, the result filling the rest
  el.innerHTML=`<div class="dgrid">
@@ -136,7 +136,7 @@ function httpsDiagHTML(d){const dt=t=>t?new Date(t*1000).toLocaleDateString():""
  <tr><td class="muted">Key</td><td colspan="2">${esc(leaf.key)} · SHA-256 <code style="word-break:break-all">${esc(leaf.sha256)}</code></td></tr>
  ${(d.chain||[]).length>1?`<tr><td class="muted">Chain</td><td colspan="2">${d.chain.slice(1).map(c=>esc(c.subject)).join("<br>")}</td></tr>`:""}`:""}
  </tbody></table>`}
-ACT.connHttps=async id=>{const c=(S.cview&&S.cview.c&&S.cview.c.id===id)?S.cview.c:null;toast("Checking HTTP and HTTPS…");
+ACT.connHttps=async id=>{const c=(S.cview&&S.cview.c&&S.cview.c.id===id)?S.cview.c:((S.conns2||{}).connectors||[]).find(x=>x.id===id)||null;toast("Checking HTTP and HTTPS…");
  try{const d=await api("/api/webui/diag","POST",{connector:id},c?c.host:undefined);
   await dialog({title:"HTTPS check"+(c?" · "+c.name:""),wide:true,cancel:"Close",body:httpsDiagHTML(d)})}
  catch(e){toast(e.message)}};
@@ -153,13 +153,20 @@ async function actionForm(a){if(!a.fields||!a.fields.length)return {};const r=aw
 ACT.connAct=async a=>{const {c,v}=S.cview;if(a==="webui"){openAddonFrame(c,!WV&&!ADDON_IN_WINDOW.includes(c.type)&&window.open("about:blank","_blank"));return}const act=v.actions.find(x=>x.id===a);if(act.confirm&&!await confirmDo(esc(act.confirm),act.label,act.danger))return;const args=await actionForm(act);if(args===null)return;await api("/api/connector/action","POST",{id:c.id,action:a,args},c.host);toast("Done")};
 ACT.connItem=async(a,b)=>{const {c,v}=S.cview;const act=(v.itemActions||[]).find(x=>x.id===a)||{id:a,label:a};if(act.confirm&&!await confirmDo(esc(act.confirm),act.label,act.danger))return;const args=await actionForm(act);if(args===null)return;
  await api("/api/connector/action","POST",{id:c.id,action:a,items:[b.dataset.item],args},c.host);toast("Done")};
-ACT.connItemMore=async(a,b)=>{const {v}=S.cview;const it=v.items.find(x=>x.id===b.dataset.item);const r=await dialog({title:it.cells.name||it.id,fields:[{key:"a",label:"Action",type:"select",options:(it.actions||[]).map(x=>[x,((v.itemActions||[]).find(y=>y.id===x)||{label:x}).label])}],ok:"Continue"});if(r)ACT.connItem(r.a,b)};
+// 0.7.8: a small menu at the ⋯ button, as wide as its longest item (was a dialog with a list)
+ACT.connItemMore=async(a,b)=>{const {v}=S.cview;const it=v.items.find(x=>x.id===b.dataset.item);if(!it)return;
+ document.querySelectorAll(".imenu").forEach(m=>m.remove());const m=document.createElement("div");m.className="umenu imenu";m.setAttribute("role","menu");
+ m.innerHTML=(it.actions||[]).map(x=>{const d=(v.itemActions||[]).find(y=>y.id===x)||{label:x};return `<button type="button" role="menuitem" data-ia="${esc(x)}" class="${d.danger?"crit":""}">${esc(d.label)}</button>`}).join("");
+ document.body.appendChild(m);const r=b.getBoundingClientRect();m.style.position="fixed";m.style.zIndex=60;m.style.minWidth="0";m.style.width="max-content";
+ m.style.left=Math.max(8,Math.min(innerWidth-m.offsetWidth-8,r.right-m.offsetWidth))+"px";m.style.top=(r.bottom+m.offsetHeight+8>innerHeight?Math.max(8,r.top-m.offsetHeight-4):r.bottom+4)+"px";
+ const off=e=>{if(!m.contains(e.target)){m.remove();removeEventListener("pointerdown",off,true)}};setTimeout(()=>addEventListener("pointerdown",off,true));
+ m.addEventListener("click",e=>{const x=e.target.closest("[data-ia]");if(!x)return;m.remove();removeEventListener("pointerdown",off,true);ACT.connItem(x.dataset.ia,b)})};
 // which settings each service uses (0.7.0): the others are hidden, so a qBittorrent addon
 // is not asked for a DSM 2-step code or an OctoPrint API key
 const CONN_FIELDS={qbittorrent:{f:["url","user","pass","insecure"],name:"qBittorrent",url:"http://localhost:8080",urlLabel:"qBittorrent Web UI address",passLabel:"Password (leave user and password empty if qBittorrent bypasses sign-in for this address)"},
  synology:{f:["url","user","pass","otp","insecure"],name:"Synology NAS",url:"https://192.168.1.10:5001",urlLabel:"DSM address",passLabel:"Password"},
  octoprint:{f:["url","apikey","camurl","insecure"],name:"OctoPrint",url:"http://octopi.local",urlLabel:"OctoPrint address"},
- asus:{f:["url","user","pass","insecure"],name:"ASUS router",url:"http://192.168.1.1",urlLabel:"Router address (the web interface, such as http://router.asus.com or http://192.168.50.1)",passLabel:"Router password"},
+ asus:{f:["url","user","pass","autologin","insecure"],name:"ASUS router",url:"http://192.168.1.1",urlLabel:"Router address (the web interface, such as http://router.asus.com or http://192.168.50.1)",passLabel:"Router password"},
  // 0.7.6: Action Tunnel runs its own Pi-hole on the Primary or Secondary Cluster Master; nothing to enter
  pihole:{f:[],name:"Pi-hole",hosted:true},
  piholeOld:{f:["url","pass","apikey","insecure"],name:"Pi-hole",url:"http://localhost",urlLabel:"Pi-hole address",passLabel:"Pi-hole web password or app password (Pi-hole 6)",apiLabel:"API token (Pi-hole 5 only: Settings › API › Show API token)"},
@@ -173,6 +180,7 @@ ACT.connEdit=async a=>{const c=a?S.conns2.connectors.find(x=>x.id===a):{type:"qb
  {key:"host",label:"Runs on",type:"select",value:c.host||"",options:hostAll},
  {key:"url",label:cf.urlLabel||"Address",value:c.settings.url||cf.url||"",placeholder:"http://192.168.1.40:8080"},{key:"user",label:"User name",value:c.settings.user||"admin"},{key:"pass",label:cf.passLabel||"Password",type:"password",placeholder:a?"(unchanged)":""},{key:"otp",label:"DSM 2-step code (only if the account uses one)",value:""},{key:"apikey",label:cf.apiLabel||"API key (OctoPrint: Settings › Application Keys, or Settings › API)",type:"password",placeholder:a&&c.settings.apikey?"(unchanged)":""},
  {key:"camurl",label:"Webcam stream address (optional: found from OctoPrint when empty; a 127.0.0.1 address is changed to the printer's)",value:c.settings.camurl||"",placeholder:"http://octopi.local/webcam/?action=stream"},
+ {key:"autologin",label:"Sign in to the router page by itself (with the user name and password above)",type:"check",value:c.settings.autologin!=="0",help:"Open router page skips the router's sign-in. The password stays on the Action Tunnel device; the browser only gets the router's session."},
  {key:"insecure",label:"Accept an invalid certificate (expired or self-signed)",type:"check",value:c.settings.insecure==="1",help:"Warning: the connection stays encrypted, but Action Tunnel can no longer tell whether it is really talking to your server. Use only for a server you control."},
  {key:"command",label:"Program path",value:c.settings.command||""}],ok:"Save",
  init:d=>{const ts=d.querySelector('[name="type"]'),nm=d.querySelector('[name="name"]'),url=d.querySelector('[name="url"]');let prev=c.type;
@@ -183,12 +191,12 @@ ACT.connEdit=async a=>{const c=a?S.conns2.connectors.find(x=>x.id===a):{type:"qb
    // Pi-hole: only the Primary or the Secondary Cluster Master
    const want=f.hosted?hostPh:hostAll,cur=hs0.value;if(hs0.options.length!==want.length||[...hs0.options].some((o,i)=>o.value!==want[i][0])){hs0.innerHTML=want.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join("");hs0.value=want.some(w=>w[0]===cur)?cur:want[0][0]}
    phNote.classList.toggle("hide",!f.hosted);
-   ["url","user","pass","otp","apikey","camurl","insecure","command"].forEach(k=>{const l=lab(k);if(l){l.classList.toggle("hide",!f.f.includes(k));const h=l.nextElementSibling;if(h&&h.tagName==="P")h.classList.toggle("hide",!f.f.includes(k))}});
+   ["url","user","pass","otp","apikey","camurl","autologin","insecure","command"].forEach(k=>{const l=lab(k);if(l){l.classList.toggle("hide",!f.f.includes(k));const h=l.nextElementSibling;if(h&&h.tagName==="P")h.classList.toggle("hide",!f.f.includes(k))}});
    setText("url",f.urlLabel||"Address");setText("pass",f.passLabel||"Password");setText("apikey",f.apiLabel||"API key (OctoPrint: Settings › Application Keys, or Settings › API)");
    const pf=CONN_FIELDS[prev]||{};if(!a&&(!nm.value||nm.value===pf.name))nm.value=f.name;if(!a&&(!url.value||url.value===pf.url))url.value=f.url||"";
    prev=t};
   ts.addEventListener("change",sync);sync()},
- onOk:async v=>{const f=FT(v.type),s=Object.assign({},v.type===c.type?c.settings:{},{insecure:v.insecure&&f.f.includes("insecure")?"1":""});f.f.forEach(k=>{if(k!=="insecure")s[k]=v[k]||""});if(f.hosted)s.hosted="1";
+ onOk:async v=>{const f=FT(v.type),s=Object.assign({},v.type===c.type?c.settings:{},{insecure:v.insecure&&f.f.includes("insecure")?"1":""});f.f.forEach(k=>{if(k!=="insecure"&&k!=="autologin")s[k]=v[k]||""});if(f.f.includes("autologin"))s.autologin=v.autologin?"1":"0";if(f.hosted)s.hosted="1";
   const r=await api("/api/connectors","POST",{id:a||"",name:v.name,type:v.type,host:v.host,settings:s,rules:c.rules||[]});CONN_NEW[r.id||a]=Date.now();
   toast("Saved · establishing the connection…");if(!a&&r.id)go("connectors/"+r.id);else route()}})};
 // addons saved a moment ago: "not running on this device" only means the host has not started it yet
@@ -324,3 +332,18 @@ async function openAddonFrame(c,tab){const key="aw_web_"+c.id;let st={};try{st=J
  w.querySelector("[data-dw=pop]").onclick=async()=>{const pw=window.open("about:blank","aw_"+c.id,`popup,width=${w.offsetWidth},height=${w.offsetHeight}`);
   try{const t=await api("/api/webui/ticket","POST",{connector:c.id});if(pw){pw.opener=null;pw.location.href=t.url;w.remove()}else toast("The browser blocked the window: allow pop-ups for this page")}catch(e){if(pw)pw.close();toast(e.message)}};
  w.querySelector("[data-dw=reload]").onclick=async()=>{try{const t=await api("/api/webui/ticket","POST",{connector:c.id});w.querySelector("iframe").src=t.url}catch(e){toast(e.message)}}}
+// 0.7.8: DNS troubleshooter: the name (the site's internet name by default) asked of this
+// device's DNS, the local DNS and public resolvers, the addresses tried on the port, and the
+// certificate served under the name; each problem found comes with advice.
+function toolsDnsFix(el,n){const site=(S.site.settings||{}).ddns||"";
+ el.innerHTML=`<section class="card"><h3>DNS troubleshooter</h3><p class="small muted">Finds why a name does not lead where it should: an out-of-date DDNS record, a local DNS that blocks or overrides it, an IPv6 address that does not answer, a port that is not forwarded, or a certificate that does not fit the name. Runs on ${esc(n.name)}.</p>
+ <form class="row end" id="fdnsfix" onsubmit="return false"><label class="f grow">Name<input name="name" placeholder="${esc(site||"home.example.com")}" value=""></label><label class="f dnum">Port<input name="port" type="number" min="1" max="65535" placeholder="site's"></label><button class="btn pri" data-act="dnsFix">Check</button></form>
+ <div id="odnsfix" class="small muted" style="margin-top:10px">${site?"Leave the name empty to check the site's internet name, "+esc(site)+".":"Enter a name to check."}</div></section>`}
+ACT.dnsFix=async()=>{const d=formValues($("#fdnsfix")),o=$("#odnsfix");o.innerHTML='<span class="spin"></span> Asking the resolvers, trying the addresses and the certificate… (up to 20 s)';
+ let r;try{r=await nodeApi("/api/tools/dnsfix","POST",{name:d.name||"",port:+d.port||0})}catch(e){o.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;return}
+ o.innerHTML=dnsFixHTML(r)};
+function dnsFixHTML(r){return `<p><b>${esc(r.name)}</b> port ${r.port}${r.isSite?' <span class="pill">the site\'s internet name</span>':""}${r.publicIp?` · the site's internet address is ${esc(r.publicIp)}`:""}</p>
+ <h4 style="margin:10px 0 4px">Findings</h4><ul style="margin:0;padding-left:18px">${(r.advice||[]).map(a=>`<li>${esc(a)}</li>`).join("")}</ul>
+ <h4 style="margin:12px 0 4px">What each DNS server says</h4><div class="scroll"><table class="small"><thead><tr><th>Server</th><th>Answer</th><th class="r">Time</th></tr></thead><tbody>${(r.resolvers||[]).map(x=>`<tr><td>${esc(x.label)}</td><td>${x.error?`<span class="${x.nx?"warn":"crit"}">${esc(x.error)}</span>`:esc(x.answers.join(", "))+(x.cname?` <span class="muted">(via ${esc(x.cname)})</span>`:"")}</td><td class="r num">${x.ms} ms</td></tr>`).join("")}</tbody></table></div>
+ ${(r.connect||[]).length?`<h4 style="margin:12px 0 4px">Connecting to each address</h4><div class="scroll"><table class="small"><tbody>${r.connect.map(c=>`<tr><td>${esc(c.addr)}</td><td>${c.ok?`<span class="good">answers</span> in ${c.ms} ms`:`<span class="crit">${esc(c.error||"no answer")}</span>`}</td></tr>`).join("")}</tbody></table></div>`:""}
+ ${r.https?`<h4 style="margin:12px 0 4px">Certificate under this name</h4>${httpsDiagHTML(r.https)}`:""}`}

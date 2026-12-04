@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,9 +116,8 @@ object Footer {
     }
 }
 
-/** Where the bar's top edge runs under the tab, and the tab's width (0.7.7). */
-private val TAB_LINE = 18.dp
-private val TAB_W = 76.dp
+/** Where the bar's top edge runs under the tab (0.7.7); 0.7.8: tall enough for "Apps" uncut. */
+private val TAB_LINE = 24.dp
 
 @Composable
 fun AppFooter() {
@@ -134,10 +134,13 @@ fun AppFooter() {
         drawRect(face, androidx.compose.ui.geometry.Offset(0f, TAB_LINE.toPx()), androidx.compose.ui.geometry.Size(size.width, size.height - TAB_LINE.toPx()))
         drawLine(edge, androidx.compose.ui.geometry.Offset(0f, size.height - w / 2), androidx.compose.ui.geometry.Offset(size.width, size.height - w / 2), w)
     }) {
-        // the handle: always there, a tap on the tab opens or closes the footer
-        Box(Modifier.fillMaxWidth().height(30.dp).drawBehind {
+        // the handle: always there. 0.7.8: only the tab itself opens or closes the footer (not the
+        // line out to the screen's edges); it widens when open to hold the three dots that
+        // choose the apps, which show only then
+        val tabW by androidx.compose.animation.core.animateDpAsState(if (Footer.open) 132.dp else 92.dp, label = "tabW")
+        Box(Modifier.fillMaxWidth().height(TAB_LINE + 2.dp).drawBehind {
             val w = 1.dp.toPx(); val line = TAB_LINE.toPx() - w / 2; val top = w / 2
-            val half = TAB_W.toPx() / 2; val slant = 14.dp.toPx(); val cx = size.width / 2
+            val half = tabW.toPx() / 2; val slant = 14.dp.toPx(); val cx = size.width / 2
             val x0 = cx - half - slant; val x1 = cx - half; val x2 = cx + half; val x3 = cx + half + slant
             val tab = androidx.compose.ui.graphics.Path().apply {
                 moveTo(x0, line)
@@ -149,17 +152,22 @@ fun AppFooter() {
             val outline = androidx.compose.ui.graphics.Path().apply { moveTo(0f, line); lineTo(x0, line); addPath(tab); lineTo(size.width, line) }
             drawPath(outline, edge, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
         }) {
-            Row(Modifier.align(Alignment.TopCenter).width(TAB_W).height(TAB_LINE).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).clickable { Footer.toggle() },
+            Row(Modifier.align(Alignment.TopCenter).width(tabW).height(TAB_LINE).clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (Footer.open) "Hide apps" else "Show apps", Modifier.size(16.dp), tint = muted())
-                Text("Apps", fontSize = 11.sp, color = muted())
+                Row(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = if (Footer.open) "Hide apps" else "Show apps") { Footer.toggle() },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null, Modifier.size(16.dp), tint = muted())
+                    Text("Apps", fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false, color = muted(), modifier = Modifier.padding(start = 2.dp))
+                }
+                if (Footer.open) Box(Modifier.size(width = 34.dp, height = TAB_LINE).clickable(onClickLabel = "Choose the apps") { edit = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.MoreHoriz, "Choose the apps", Modifier.size(18.dp), tint = muted())
+                }
             }
-            IconButton({ edit = true }, Modifier.align(Alignment.BottomEnd).size(30.dp)) { Icon(Icons.Outlined.MoreHoriz, "Choose the apps", Modifier.size(20.dp), tint = muted()) }
         }
         AnimatedVisibility(Footer.open) {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (chosen.isEmpty()) Text("No apps chosen. Tap the three dots to add some.", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                    if (chosen.isEmpty()) Text("No apps chosen. Tap the three dots on the tab to add some.", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp))
                     chosen.forEach { a ->
                         Column(Modifier.width(68.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                             .clickable { a.open() }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

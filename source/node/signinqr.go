@@ -111,6 +111,8 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		User  string
 		Label string
 		Days  int
+		// 0.7.8: shorter codes (10 minutes to 8 hours); Days is used when this is 0
+		Minutes int
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -140,6 +142,11 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	id, secret := "sq-"+randHex(6), randHex(20)
 	exp := time.Now().AddDate(0, 0, in.Days)
+	valid := strconv.Itoa(in.Days) + " days"
+	if in.Minutes > 0 && in.Minutes < 365*24*60 {
+		exp = time.Now().Add(time.Duration(in.Minutes) * time.Minute)
+		valid = (time.Duration(in.Minutes) * time.Minute).String()
+	}
 	dpriv, cert := newDelegation(u.Name, c.Name, c.Sess.Priv, exp, id)
 	rec := SigninQRRec{User: u.Name, Label: strings.TrimSpace(in.Label), By: c.Name, Created: time.Now().Unix(), Exp: exp.Unix(),
 		Hash: sqHash(id, secret), Cert: cert, Sealed: base64.StdEncoding.EncodeToString(seal(sqKey(id, secret), dpriv))}
@@ -161,7 +168,7 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for _, b := range addrs {
 		links = append(links, b+"/#/qrlogin/"+id+"."+secret)
 	}
-	go a.auditLog(c, "signinqr.make", "sign-in code for "+u.Name+" ("+strconv.Itoa(in.Days)+" days)", true)
+	go a.auditLog(c, "signinqr.make", "sign-in code for "+u.Name+" ("+valid+")", true)
 	writeJSON(w, 200, map[string]any{"id": id, "user": u.Name, "code": code, "links": links, "exp": exp.Unix(),
 		"qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(code, 360))})
 }
