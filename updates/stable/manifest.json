@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859448019,
+  "expires": 1859453849,
   "files": {
     "linux-amd64": {
-      "sha256": "7d0a21d3a6844105b1d78209342ad2e913378c198e57ddc98f74e0bb5ac79618",
-      "size": "20668600",
+      "sha256": "b6d51d3c4c4221ff03797b72c10a7570d3a6c648d41399922b6018b03506c76e",
+      "size": "20746424",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "96243e37ed4aaf24009ab87525ff271137654bf9d04ab5ecaea5f5b316312844",
-      "size": "19660984",
+      "sha256": "50ac0d1e5d1ebd0875b0f0264edd857a14772ff571dabb8376f964da540b62be",
+      "size": "19726520",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "f6ebc17cdbf0793d9f139ac045ebef826542eaa66e83ebe8b9e42fc1b932e4b5",
-      "size": "18112166",
-      "url": "android/ActionTunnel-0.7.8.apk"
+      "sha256": "1ac4be2cbfd6b5fa2777febf1835c87b93bc352ad444f34568a288651dd62a85",
+      "size": "18128574",
+      "url": "android/ActionTunnel-0.7.9.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "8e5cf4433ca7f2af8ea968690a8ac2cc4ed5d3444e24fc6fabef136384f088c2",
-      "size": "6710806",
-      "url": "linux-x64/actiontunnel_0.7.8_amd64.deb"
+      "sha256": "682f47f0b8cfaa1a84f1a97d400378cae4a3a3decba877d694016203267927fd",
+      "size": "6730058",
+      "url": "linux-x64/actiontunnel_0.7.9_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "8cfadf080c621cd43d6a886113c20fe0030d913ddcd1394e9472982b1c3d2e53",
-      "size": "6100230",
-      "url": "raspberry-pi-arm64/actiontunnel_0.7.8_arm64.deb"
+      "sha256": "4e943430061acbba52f2ad146cdc27bedaca74f32d91493d09c595bd51675df9",
+      "size": "6116824",
+      "url": "raspberry-pi-arm64/actiontunnel_0.7.9_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "bc597d14dbbefe9816496d0f849e4828f2b62784237249da5dc46f0a557377f6",
-      "size": "8478720",
-      "url": "synology/ActionTunnel-0.7.8-x86_64.spk"
+      "sha256": "e5cad3b05a6ad2ece945228b121232972edc6492f97cb66f8652fdc803541c73",
+      "size": "8509440",
+      "url": "synology/ActionTunnel-0.7.9-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "8115480303896b555f36b0845e6fb1104c233ae20b24a8b9b53d372dc5132912",
-      "size": "8617779",
-      "url": "windows/ActionTunnel-0.7.8-Setup.exe"
+      "sha256": "38236e719c8ba4d00a79f9a286ca323934afad0ad4218f41102416063f80914b",
+      "size": "8637557",
+      "url": "windows/ActionTunnel-0.7.9-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "8115480303896b555f36b0845e6fb1104c233ae20b24a8b9b53d372dc5132912",
-      "size": "8617779",
-      "url": "windows/ActionTunnel-0.7.8-Setup.exe"
+      "sha256": "38236e719c8ba4d00a79f9a286ca323934afad0ad4218f41102416063f80914b",
+      "size": "8637557",
+      "url": "windows/ActionTunnel-0.7.9-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "f7ef5bdad84db61d1a0ce5e9377e42613772fd035988244385b49cfa4bcc8bb6",
-      "size": "21360640",
+      "sha256": "e3da29289bd3709e37caf678105aa536591c6676ecb4a41638c8eaf1ac40c94e",
+      "size": "21441536",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "cf869fbb004f890163c86bb84ff47255a4eaae309740a38fb8622043429ad61e",
-      "size": "488960",
+      "sha256": "619aef2e6c63ecd36a9a58e3e3651226a9488a208cfba89ceefa067023540129",
+      "size": "491008",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "8137766242a5be52b5d16d6ba13f7cbc3b3acc6d1da3da5f6cf4da49c286f707",
+      "sha256": "e8fe9d45aee47da5165e471f86abfddca84a4f80d59048d24ad20a0f8dbf1129",
       "size": "199168",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Action Tunnel 0.7.8: ASUS router page signs in by itself, DNS troubleshooter with certificate checks (also on Android), disk usage treemap in Tools, Transfers as a real window with a live dock, qBittorrent drives, category and fixed Remove, WebRTC on Android and no more freezes while it connects, shorter sign-in codes, folder sync subfolders and pause button. See NOTES-0.7.8.md.",
-  "sig": "N1S8EahO4SWJjYJssPk0qh//lm+XMe/4RJtAqcOuFcFJE6LyzKcaPCIzVCtnu0oFYNgmunkfP0GTO+xygS5XDQ==",
-  "version": "0.7.8"
+  "notes": "Watch together rooms (Tools › Media player), Disk usage as a window with Move to, WebRTC fixes, VNC opens by itself. See NOTES-0.7.9.md.",
+  "sig": "4DOUNWVjSY+CDXMC3l7E4BPg1SLntGPfr0g/TjE50sMHYM4fPpmsCbutlaqrQMYvbjBUkBiYFaxe4bTyKitrAw==",
+  "version": "0.7.9"
 }
