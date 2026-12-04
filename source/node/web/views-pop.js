@@ -9,9 +9,10 @@ ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  if(WV){WV.postMessage("win:pop:"+a);return}
  const base=location.href.split("#")[0];
  const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),"popup,width=760,height=640");
- if(!w)toast("The browser blocked the window. Allow popups for this address and try again.",6000)};
+ if(!w){toast("The browser blocked the window. Allow popups for this address and try again.",6000);return}
+ try{w.focus()}catch(e){}};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],watch:["Watch together","play"],rooms:["Media player","play"]};
+const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],watch:["Media player","play"],rooms:["Media player","play"],phone:["Screen","phone"],shell:["Shell","code"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -20,9 +21,11 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="clip")return "Universal clipboard";
  if(POP.kind==="transfers")return "Transfers";
  if(POP.kind==="usage")return "Disk usage";
- if(POP.kind==="watch")return WT.w&&WT.w.room?WT.w.room.name+" · watch together":"Watch together";
+ if(POP.kind==="watch")return WT.w&&WT.w.room?(WT.w.room.name||"Nothing chosen yet")+" · media player":"Media player";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
- if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return "Screen "+((+mon||0)+1)+(n?" · "+n.name:"")}
+ if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}
+ if(POP.kind==="shell"){const n=nodeById(POP.arg);return "Shell"+(n?" · "+n.name:"")}
+ if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return (+mon===-1?"All screens":"Screen "+((+mon||0)+1))+(n?" · "+n.name:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}
 
 // Transparency (0.6.9): two sliders in the title bar. "Background" makes the window's
@@ -48,7 +51,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   <button data-pw="top" aria-pressed="${!!POP.cfg.top}" title="Keep on top of other windows" aria-label="Keep on top">${svg("pin",16)}</button>`:""}
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
   ${WV?`<button data-pw="min" title="Minimise" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg></button>`:""}
-  ${WV&&popPlain()?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
+  ${WV?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
   <button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
  if(!b.dataset.wired){b.dataset.wired="1";
   b.addEventListener("click",e=>{const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;

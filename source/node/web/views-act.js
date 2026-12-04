@@ -8,8 +8,9 @@ const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
 // 0.7.4: the device that runs a shared service now (the Cluster Master unless the role is moved to the secondary).
 const roleId=r=>((S.site&&S.site.svcRoles||[]).find(x=>x.role===r)||{}).holder||masterId();
 VIEWS.activities=V=>{const t=S.sub||"chat";if(t==="websites"){go("backups/websites");return}
- V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]],t)+`<div id="actv"></div>`;
- if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
+ // 0.8.0: the media player (watch together) is here, with chat and voice
+ V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]].concat(canAny("files.read")?[["media","Media player"]]:[]),t)+`<div id="actv"></div>`;
+ if(t==="media")return toolsWatch($("#actv"));if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
 
 // ---------- Chat ----------
 const CH={seq:0,msgs:[],chans:[],me:"",cur:"#general",avatars:{},loop:0,unread:{},showJP:false};
@@ -262,7 +263,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
  const ws=MB.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/mumble");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}));
  ws.onmessage=e=>{if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
-  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);if(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
+  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the startif(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
@@ -303,7 +304,7 @@ async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}
 const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
 function mbPtt(){const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("audio",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
  const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("audio",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
-ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
+ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
 // 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls
 ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press a key or mouse button…";
  const done=c=>{removeEventListener("keydown",kd,true);removeEventListener("mousedown",md,true);if(c){MBDEV.ptt=c;mbDevSave();if(MB.me)mbGlobalPtt(true);toast("Push to talk: "+keyName(c))}sp.textContent=keyName(MBDEV.ptt)};
@@ -342,7 +343,8 @@ ACT.mbAudio=async()=>{
  const defIn=(devs.find(d=>d.kind==="audioinput"&&d.deviceId==="default")||{}).label||"",defOut=(devs.find(d=>d.kind==="audiooutput"&&d.deviceId==="default")||{}).label||"";
  const opt=(l,cur,def)=>`<option value="">${esc("In use now"+(def?": "+def.replace(/^Default - /,""):" (the system's choice)"))}</option>`+l.map((d,i)=>`<option value="${esc(d.deviceId)}" ${d.deviceId===cur?"selected":""}>${esc(d.label||"Device "+(i+1))}</option>`).join("");
  let ptt=MBDEV.ptt,stopTest=()=>{};
- const r=await dialog({title:"Voice: microphone, speakers and push to talk",ok:"Save",body:`<div class="col" style="gap:12px">
+ const r=await dialog({title:"Voice settings",ok:"Save",body:`<div class="col" style="gap:12px">
+  <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk: only while you hold the key or button</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation): whenever you speak</option></select></label>
   <label class="fld"><span>Microphone</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
   <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level"></b></div></div>
   <label class="fld"><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
@@ -367,9 +369,11 @@ ACT.mbAudio=async()=>{
    const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")ptt=ev.code;fin()},m=ev=>{const c=mbMouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();ptt=c;fin()};
    setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
   const vad=d.querySelector("#mdvad"),mark=d.querySelector("#mdmark"),vv=d.querySelector("#mdvadv");const sv=()=>{mark.style.left=((+vad.value+70)/60*100)+"%";vv.textContent=vad.value+" dB"};vad.oninput=sv;sv();
- },onOk:(v,d)=>{MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;return true}});
+ },onOk:(v,d)=>{d._mode=d.querySelector("#mdmode").value;MBDEV.mode=d._mode;MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;return true}});
  stopTest();
  if(!r)return;mbDevSave();mbSink();
+ // 0.8.0: push to talk or open microphone is chosen here as well (one settings dialog)
+ {const on=MBDEV.mode==="open";if(MB.open!==on){MB.open=on;MB.held=false;MB.vadOn=false;MB.hang=0;if(MB.me){await mbTalk(on,"open");if(!on){MB.stopAfter=2;MB.tx=false}}if(typeof wtVoiceDraw==="function")wtVoiceDraw();mbDraw()}}
  // a new microphone takes effect at once
  if(MB.enc){const was=MB.tx;mbMicOff();if(was||MB.open)mbTalk(true,MB.open?"open":undefined)}
  if(MB.me)mbGlobalPtt(true);toast("Saved. Push to talk: "+keyName(MBDEV.ptt))};

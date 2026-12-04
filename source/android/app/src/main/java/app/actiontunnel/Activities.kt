@@ -79,8 +79,10 @@ fun ActivitiesScreen() {
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(tab == "chat", { tab = "chat" }, { Text("Chat") })
             FilterChip(tab == "web", { tab = "web" }, { Text("Website backup") })
+            // 0.8.0: the media player (watch together) lives with the other things done together
+            if (AppState.canAny("files.read")) FilterChip(tab == "media", { tab = "media" }, { Text("Media player") })
         }
-        if (tab == "chat") ChatScreen() else WebsitesScreen()
+        when (tab) { "chat" -> ChatScreen(); "media" -> Box(Modifier.weight(1f).fillMaxWidth()) { WebFullScreen("pop/rooms") }; else -> WebsitesScreen() }
     }
 }
 

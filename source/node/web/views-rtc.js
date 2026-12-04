@@ -6,13 +6,13 @@
 
 const RTC={};
 // "id" or "id/monitor" (0.6.9): one window per screen of the PC
+// 0.8.0: always in a window of its own (never inside the app's page); one window per screen:
+// asking again for a screen that is open brings its window to the front
 ACT.rtcOpen=async a=>{const [id,m]=String(a).split("/"),n=nodeById(id);if(!n)return;$("#dlg").open&&$("#dlg").close();
- const key=id+"/"+(m==null?"x":m);if(RTC[key]){RTC[key].w.style.zIndex=43;return}
- const cfg=await api("/api/rtc/config",undefined,undefined,id);
- if(!cfg.ok){toast(cfg.why||"This PC cannot share its screen.",7000);return}
- rtcWindow(n,cfg,m==null?null:+m)};
+ ACT.popOut("screen/"+id+"/"+(m==null||m===""?0:+m))};
 // a screen in a pop-out of its own (0.6.9): "#/pop/screen/<device>/<monitor>"
 VIEWS.screen=async V=>{const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
+ if(!POP){ACT.rtcOpen(id+"/"+(+m||0));location.hash="#/remote";return}
  if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
  let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!cfg.ok){V.innerHTML=`<p class="empty">${esc(cfg.why||"This PC cannot share its screen.")}</p>`;return}
@@ -20,27 +20,34 @@ VIEWS.screen=async V=>{const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id
 
 // a phone's screen (0.6.9): the same window; the phone asks its owner first
 ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(!d)return;$("#dlg").open&&$("#dlg").close();
+ if(!POP){ // 0.8.0: in a window of its own
+  const pn=esc(d.name.split(" (")[0]);
+  if(!d.online&&!await confirmDo(`<b>The Action Tunnel app must be open on ${pn}.</b><br><span class="small">Android only lets the app share its screen while it is in front. ${pn} was ${d.lastSeen?"last active "+ago(d.lastSeen):"not seen lately"}. Ask whoever has the phone to open Action Tunnel, then try.</span>`,"Try anyway"))return;
+  ACT.popOut("phone/"+dev);return}
  if(RTC["p:"+dev+"/x"]){RTC["p:"+dev+"/x"].w.style.zIndex=43;return}
  // 0.7.4: the phone answers only while the Action Tunnel app is open on it
  const pn=esc(d.name.split(" (")[0]);
- if(!d.online&&!await confirmDo(`<b>The Action Tunnel app must be open on ${pn}.</b><br><span class="small">Android only lets the app share its screen while it is in front. ${pn} was ${d.lastSeen?"last active "+ago(d.lastSeen):"not seen lately"}. Ask whoever has the phone to open Action Tunnel, then try. If notifications are on, the phone also shows the request; tapping it opens the app.</span>`,"Try anyway"))return;
+};
+VIEWS.phone=async V=>{const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
+ if(!d){V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
- rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,false,dev)};
+ rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
 function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
  if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
  Object.assign(w.style,{left:Math.max(8,innerWidth/2-620)+"px",top:"56px",width:Math.min(1240,innerWidth-16)+"px",height:Math.min(820,innerHeight-70)+"px",zIndex:43});
  w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b><span class="xs muted rtcst">Connecting…</span></span>
-  <span class="row nowrap" style="gap:4px"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
+  <span class="row nowrap" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?"":`<select class="rtccodec" title="Picture: video (H.264) is smoother; pictures (JPEG) work everywhere. Auto uses pictures in the Windows app, where some graphics drivers stall on video." style="min-height:28px;width:auto;font-size:12px"><option value="">Auto picture</option><option value="v" ${st.codec==="v"?"selected":""}>Video (H.264)</option><option value="p" ${st.codec==="p"?"selected":""}>Pictures (JPEG)</option></select>`}
-  ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}
+  ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}</span>
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
    :`<button class="btn sm ghost" data-rw="game" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button>`}
   ${pop||phone?"":`<button class="btn sm ghost icon" data-rw="pop" title="Pop out this screen into a window of its own" aria-label="Pop out">${svg("window",16)}</button>`}
   <button class="btn sm ghost icon" data-rw="full" title="Full screen" aria-label="Full screen">${svg("popout",16)}</button>
+  <button class="btn sm ghost icon" data-rw="set" title="Connection settings" aria-label="Connection settings" aria-expanded="false">${svg("settings",16)}</button>
   ${pop?"":`<button class="btn icon ghost sm" data-rw="close" aria-label="Close">${svg("x",16)}</button>`}</span></header>
   <div class="awb rtcb" style="padding:0;display:flex;align-items:center;justify-content:center;background:#000;position:relative;overflow:hidden">
    <canvas tabindex="0" style="max-width:100%;max-height:100%;outline:none;cursor:default;display:none"></canvas>
@@ -51,12 +58,31 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
  const QF=()=>Object.assign({},Q[qs.value],fp.value?{fps:Math.min(60,+fp.value)}:{});
- const R=RTC[rkey]={w,pc:null,inp:null};let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
+ const R=RTC[rkey]={w,pc:null,inp:null};
+ // 0.8.0: the connection settings drop down from the gear in the title bar
+ const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
+ const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
+ lab("Quality",qs);lab("Frames per second",fp);lab("Picture",w.querySelector(".rtccodec"));lab("Path",w.querySelector(".rtcpath"));
+ if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Takes effect after Action Tunnel restarts.";
+  l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(after a restart)</span>`;
+  l.querySelector("input").onchange=e=>{try{localStorage.setItem("at_hwdec",e.target.checked?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(e.target.checked?1:0));toast("Applies the next time Action Tunnel starts")};drop.appendChild(l)}
+ {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
+ const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
+ document.body.appendChild(drop);
+ const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
+ setBtn.onclick=e=>{e.stopPropagation();drop.hidden=!drop.hidden;setBtn.setAttribute("aria-expanded",!drop.hidden);if(!drop.hidden)dropAt()};
+ const dropOff=e=>{if(!drop.hidden&&!drop.contains(e.target)&&e.target!==setBtn&&!setBtn.contains(e.target)){drop.hidden=true;setBtn.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",dropOff,true);
+ // 0.8.0: a PC with several screens: a button for each in the title bar; one window per screen
+ const scr=w.querySelector(".rtcscr");
+ const drawScreens=m=>{if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
+  scr.innerHTML=Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}">${i+1}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`;
+  scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
+ drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open")R.inp.send(JSON.stringify(o))}catch(e){}};
- const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);R.cleanup&&R.cleanup();w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+ const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>send({t:"bye"}));
  const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
@@ -80,7 +106,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   const K={win:["MetaLeft"],alttab:["AltLeft","Tab"],tm:["ControlLeft","ShiftLeft","Escape"],lock:["MetaLeft","KeyL"],desk:["MetaLeft","KeyD"]}[k.k];K.forEach(c=>send({t:"k",code:c,key:"",down:true}));K.slice().reverse().forEach(c=>send({t:"k",code:c,key:"",down:false}));cv.focus()};
  // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
  if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
-  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){pb.insertBefore(stx,g);pb.insertBefore(ctl,g)}};
+  const place=()=>{const pb=$("#popbar");if(pb===NOWHERE)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){pb.insertBefore(stx,g);pb.insertBefore(ctl,g)}if(g)g.style.display="none"};
   hd.remove();w.classList.add("nohead");place();R.place=place}
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
@@ -98,6 +124,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   if(j.padError){toast(j.padError,10000);return}
   if(j.asking){say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
+  if(j.perf){R.perf=j.perf;return}
+  if(j.screen&&!phone)drawScreens(j.screen.monitors||1);
   if(j.screen){const m=j.screen.monitors||1;if(fixed==null&&mon.options.length!==m+(m>1?1:0)){mon.innerHTML=Array.from({length:m},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")+(m>1?'<option value="-1">All screens</option>':"");mon.value=String(j.screen.monitor||0)}if(fixed==null)mon.style.display=m>1?"":"none"}};
  // input: positions are 0…1 across the picture (the canvas for pictures, the video for H.264)
  const vid=w.querySelector("video"),lockMsg=w.querySelector(".rtclock");R.vid=vid;
@@ -181,6 +209,14 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the Cluster Master":"direct"}})}catch(e){}
    let vfps=null,vb=0;if(R.video){try{const s2=await pc.getStats();s2.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video"){vfps=r.framesPerSecond||0;vb=r.bytesReceived||0}})}catch(e){}}
    if(vfps!=null){const d=vb-(R.vb||0);R.vb=vb;bytesIn+=Math.max(0,d)}
-   if(pc.connectionState==="connected")stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${Math.round(vfps!=null?vfps:frames/dt)} fps · ${bytes(bytesIn/dt)}/s`;frames=0;bytesIn=0},2000);
+   const shown=Math.round(vfps!=null?vfps:frames/dt);
+   if(pc.connectionState==="connected"){const P=R.perf;let tip="",lim="";
+    // 0.8.0: where the frames are lost: the PC (capture, encoding), the path, or this device
+    if(P){const want=+P.want||0,sent=+P.sent||0,per=Math.max(+P.cap||0,R.video?(+P.enc||0):(+P.enc||0)/Math.max(1,Math.min(3,4)));
+     if(want&&sent<want*0.8)lim=(+P.cap||0)>900/want?"held back by the PC's screen capture":(+P.enc||0)>2700/want?"held back by the PC's encoding":(+P.drop||0)>0?"held back by the network path":"the screen changed less often";
+     else if(+P.drop>0)lim="held back by the network path";else if(sent&&shown<sent*0.75)lim="held back by this device's drawing";
+     tip=`Capture: ${P.via==="dxgi"?"Desktop Duplication":"GDI"+(P.why?" ("+P.why+")":"")}, ${P.cap} ms a picture\nEncoding (${P.codec==="h264"?"H.264":"JPEG"}): ${P.enc} ms a picture\nSent ${P.sent} of ${want} a second, shown here ${shown}${+P.drop?"\nSkipped "+P.drop+" (the path was full)":""}`}
+    stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
+   frames=0;bytesIn=0},2000);
  }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}

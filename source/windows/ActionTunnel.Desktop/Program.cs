@@ -107,7 +107,12 @@ namespace ActionTunnel.Desktop
             if (env == null)
             {
                 var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
-                env = CoreWebView2Environment.CreateAsync(null, data);
+                // 0.8.0: the graphics card does not decode video in the app's browser unless chosen
+                // (remote screen › settings). With some drivers its H.264 decoder hung the whole
+                // app on the remote screen's video; the processor decodes 1080p60 with ease.
+                var hw = WinStore.Get("app", "hwdecode") == "1";
+                var opts = new CoreWebView2EnvironmentOptions(hw ? "" : "--disable-accelerated-video-decode");
+                env = CoreWebView2Environment.CreateAsync(null, data, opts);
             }
             return env;
         }
@@ -199,7 +204,7 @@ namespace ActionTunnel.Desktop
         }
 
         public void PopClosed(string route) { pops.Remove(route); SavePops(); }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/")))); // viewers are not reopened at the next start
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/")))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -714,6 +719,7 @@ namespace ActionTunnel.Desktop
             }
             // 0.7.6: push to talk in every program while voice is connected (0 = stop watching)
             if (msg.StartsWith("win:ptt:")) { int.TryParse(msg.Substring(8), out var vk); WatchPtt(vk); return true; }
+            if (msg.StartsWith("win:hwdecode:")) { WinStore.Set("app", "hwdecode", msg.EndsWith("1") ? "1" : "0"); return true; }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
             return false;
         }

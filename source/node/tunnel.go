@@ -67,7 +67,7 @@ func (a *App) hTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "a tunnel request needs Upgrade: at-tunnel")
 		return
 	}
-	d, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 4*time.Second)
+	d, err := dialDesktopPort(port)
 	if err != nil {
 		fail(w, 502, tunnelPorts[port]+" is not accepting connections on "+a.node.Name+". Turn it on from Tools › Remote desktop.")
 		return
@@ -292,4 +292,45 @@ func (a *App) hRDPStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		out[strconv.Itoa(p)] = map[string]any{"name": name, "open": err == nil}
 	}
 	writeJSON(w, 200, map[string]any{"ports": out, "os": runtime.GOOS})
+}
+
+// dialDesktopPort connects to this device's own Remote Desktop or VNC server. 0.8.0: VNC is
+// reached through the device's own network address, not 127.0.0.1: TightVNC (and others)
+// refuse loopback connections unless told otherwise ("Sorry, loopback connections are not
+// enabled"), and the tunnel's end is this device itself.
+func dialDesktopPort(port int) (net.Conn, error) {
+	ps := strconv.Itoa(port)
+	if port == 5900 {
+		for _, ip := range ownIPv4s() {
+			if d, err := net.DialTimeout("tcp", net.JoinHostPort(ip, ps), 2*time.Second); err == nil {
+				return d, nil
+			}
+		}
+	}
+	return net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", ps), 4*time.Second)
+}
+
+// ownIPv4s: this device's IPv4 addresses on interfaces that are up, not loopback; private
+// (home network) addresses first.
+func ownIPv4s() []string {
+	var priv, other []string
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			n, ok := a.(*net.IPNet)
+			if !ok || n.IP.To4() == nil || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast() {
+				continue
+			}
+			if n.IP.IsPrivate() {
+				priv = append(priv, n.IP.String())
+			} else {
+				other = append(other, n.IP.String())
+			}
+		}
+	}
+	return append(priv, other...)
 }

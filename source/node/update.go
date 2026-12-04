@@ -172,10 +172,17 @@ func latestVersion() string { v, _ := latestKnown.Load().(string); return v }
 func (a *App) latestLoop() {
 	time.Sleep(time.Minute)
 	for {
+		wait := 6 * time.Hour
 		if a.inSite() {
-			a.fetchManifest()
+			// 0.8.0: a failed check is tried again in 10 minutes, not 6 hours (the update button
+			// stayed away all day when the first check, a minute after start, found no network)
+			if _, _, err := a.fetchManifest(); err != nil {
+				wait = 10 * time.Minute
+			}
+		} else {
+			wait = 5 * time.Minute
 		}
-		time.Sleep(6 * time.Hour)
+		time.Sleep(wait)
 	}
 }
 

@@ -445,10 +445,13 @@ function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").
 async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts()}catch(e){}}
 // the update button in the title bar (0.6.3): only while a device is behind the newest release
 function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
-function updPending(){const l=S.site&&S.site.latest;if(!l)return[];return S.site.nodes.filter(n=>n.version&&verNewer(l,n.version)&&can("devices.config",n.id))}
+// 0.8.0: the newest version is also the newest any device of the cluster runs, so a device left
+// behind shows the button even when this one has not read the release list yet
+function siteLatest(){if(!S.site)return"";let l=S.site.latest||"";(S.site.nodes||[]).forEach(n=>{if(n.version&&verNewer(n.version,l))l=n.version});return l}
+function updPending(){const l=siteLatest();if(!l)return[];return S.site.nodes.filter(n=>n.version&&verNewer(l,n.version)&&can("devices.config",n.id))}
 function renderUpd(){const b=$("#updbtn");if(!b||!S.site)return;const p=updPending();b.classList.toggle("hide",!p.length);b.innerHTML=svg("down",16)+`<span>Update${p.length>1?" ("+p.length+")":""}</span>`}
-ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+S.site.latest+" is available",cancel:"Close",
- body:p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(S.site.latest)}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></div>`).join("")||'<p class="good">Everything is up to date.</p>'})};
+ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+siteLatest()+" is available",cancel:"Close",
+ body:p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(siteLatest())}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></div>`).join("")||'<p class="good">Everything is up to date.</p>'})};
 // The relay holder changed: phones and PCs outside the home reconnect through the new one.
 function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
  if(!c||c.time<=seen){b.classList.add("hide");return}

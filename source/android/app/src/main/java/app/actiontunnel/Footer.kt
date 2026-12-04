@@ -117,7 +117,7 @@ object Footer {
 }
 
 /** Where the bar's top edge runs under the tab (0.7.7); 0.7.8: tall enough for "Apps" uncut. */
-private val TAB_LINE = 24.dp
+internal val TAB_LINE = 24.dp
 
 @Composable
 fun AppFooter() {

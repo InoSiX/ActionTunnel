@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	version       = "0.7.9"
+	version       = "0.8.0"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -644,6 +644,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/watch", node("files.read", a.hWatch))
 	m.HandleFunc("GET /api/watch/room", node("", a.hWatchRoom))
 	m.HandleFunc("POST /api/watch/ctl", node("", a.hWatchCtl))
+	m.HandleFunc("GET /api/watch/marks", site("", a.hWatchMarks)) // 0.8.0: a video's bookmarks
+	m.HandleFunc("POST /api/watch/marks", site("", a.hWatchMarks))
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
 	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
 	m.HandleFunc("GET /api/mumble/info", site("", a.hMumbleInfo))

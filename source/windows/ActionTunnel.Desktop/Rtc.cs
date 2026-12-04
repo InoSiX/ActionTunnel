@@ -37,6 +37,10 @@ namespace ActionTunnel.Desktop
         /// </summary>
         public bool Agent;
         readonly DeskThread desk = new DeskThread();
+        // 0.8.0: DXGI Desktop Duplication first (fast, sees the lock screen); GDI when it cannot
+        readonly DxgiCapture dx = new DxgiCapture();
+        string capVia = "";
+        double capMs, encMs; int sentFrames;
         string clipOut; // the PC's clipboard text, waiting to go to the viewer
         readonly ClientWebSocket ws = new ClientWebSocket();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
@@ -90,6 +94,7 @@ namespace ActionTunnel.Desktop
                 Active.TryRemove(sid, out _);
                 try { enc264?.Dispose(); } catch { }
                 desk.Post(() => pads.Dispose());
+                desk.Post(() => dx.Dispose());
                 tray?.RtcChanged();
                 tray?.Toast("Action Tunnel", why == null ? "Screen sharing has ended." : "Screen sharing has ended: " + why);
                 desk.Dispose();
@@ -120,7 +125,11 @@ namespace ActionTunnel.Desktop
         {
             var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
             long lastSum = 0; var lastSent = DateTime.MinValue; Rectangle noted = Rectangle.Empty;
-            Task<byte[]> enc = null;
+            // 0.8.0: up to three pictures are encoded at once (in order), so the encoder is not
+            // what holds the rate down on a PC with cores to spare
+            var encq = new Queue<Task<byte[]>>();
+            int maxq = Math.Max(1, Math.Min(3, Environment.ProcessorCount / 2));
+            var perfAt = DateTime.UtcNow;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             long next = 0;
             try
@@ -138,8 +147,22 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                    var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
-                    if (enc != null) { var prev = await enc; enc = null; if (prev != null) await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); }
+                    capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
+                    // send what is encoded, oldest first; wait only when the queue is full
+                    while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
+                    {
+                        var prev = await encq.Dequeue();
+                        if (prev != null) { await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); sentFrames++; }
+                    }
+                    if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
+                    {
+                        // 0.8.0: where the time goes, for the viewer's status line
+                        double secs = (DateTime.UtcNow - perfAt).TotalSeconds; perfAt = DateTime.UtcNow;
+                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? "h264" : "jpeg" }, { "why", dx.Error } } } });
+                        sentFrames = 0;
+                    }
                     if (bmp != null && h264)
                     {
                         force = false;
@@ -156,8 +179,10 @@ namespace ActionTunnel.Desktop
                                 enc264 = new H264Encoder(bmp.Width, bmp.Height, fps, rate);
                                 if (first) await Note(new Dictionary<string, object> { { "video", "h264" } });
                             }
-                            var b2 = bmp;
+                            var b2 = bmp; var te = clock.Elapsed.TotalMilliseconds;
                             outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
+                            encMs = encMs * 0.9 + (clock.Elapsed.TotalMilliseconds - te) * 0.1;
+                            sentFrames++;
                         }
                         catch (Exception e) { fail = e.Message; try { bmp.Dispose(); } catch { } }
                         if (fail != null)
@@ -176,8 +201,12 @@ namespace ActionTunnel.Desktop
                     if (bmp != null)
                     {
                         force = false;
-                        int q = quality;
-                        enc = Task.Run(() => { using (bmp) return Encode(bmp, codec, q); });
+                        int q = quality; var b3 = bmp;
+                        encq.Enqueue(Task.Run(() =>
+                        {
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            using (b3) { var r = Encode(b3, codec, q); encMs = encMs * 0.9 + sw.Elapsed.TotalMilliseconds * 0.1; return r; }
+                        }));
                     }
                     next += 1000 / Math.Max(1, fps);
                     var wait = next - clock.ElapsedMilliseconds;
@@ -187,7 +216,7 @@ namespace ActionTunnel.Desktop
             }
             finally
             {
-                if (enc != null) try { var last = await enc; if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
+                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
             }
         }
 
@@ -209,6 +238,7 @@ namespace ActionTunnel.Desktop
         [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
         [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr old);
 
+        Point lastCursor;
         /// <summary>One picture of the screen at the size sent, on the desktop thread; null when nothing changed.</summary>
         Bitmap Grab(ref long lastSum, ref DateTime lastSent)
         {
@@ -219,6 +249,26 @@ namespace ActionTunnel.Desktop
                 double k = Math.Min(1.0, (double)width / b.Width);
                 int w = Math.Max(1, (int)(b.Width * k)), h = Math.Max(1, (int)(b.Height * k));
                 if (h264) { w = Math.Max(2, w & ~1); h = Math.Max(2, h & ~1); } // the encoder takes even sizes
+                // 0.8.0: Desktop Duplication says itself whether the picture changed
+                if (monitor >= 0)
+                {
+                    int got = dx.Acquire(b);
+                    var cp0 = Cursor.Position;
+                    bool moved = cp0 != lastCursor; lastCursor = cp0;
+                    if (got >= 0)
+                    {
+                        capVia = "dxgi";
+                        if (got == 0 && !moved && !force && (DateTime.UtcNow - lastSent).TotalSeconds <= 3) return null;
+                        var bm = dx.Read(w, h);
+                        if (bm != null)
+                        {
+                            if (b.Contains(cp0)) try { using (var g2 = Graphics.FromImage(bm)) { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g2, new Rectangle((int)((cp0.X - b.X) * k), (int)((cp0.Y - b.Y) * k), cs, cs)); } } catch { }
+                            lastSent = DateTime.UtcNow;
+                            return bm;
+                        }
+                    }
+                }
+                capVia = "gdi";
                 small = new Bitmap(w, h, PixelFormat.Format32bppRgb);
                 using (var g = Graphics.FromImage(small))
                 {
@@ -228,7 +278,7 @@ namespace ActionTunnel.Desktop
                     {
                         const int SRCCOPY = 0x00CC0020, HALFTONE = 4;
                         if (k >= 1.0) BitBlt(dst, 0, 0, w, h, src, b.X, b.Y, SRCCOPY);
-                        else { SetStretchBltMode(dst, HALFTONE); SetBrushOrgEx(dst, 0, 0, IntPtr.Zero); StretchBlt(dst, 0, 0, w, h, src, b.X, b.Y, b.Width, b.Height, SRCCOPY); }
+                        else { SetStretchBltMode(dst, fps > 20 ? 3 : HALFTONE); SetBrushOrgEx(dst, 0, 0, IntPtr.Zero); StretchBlt(dst, 0, 0, w, h, src, b.X, b.Y, b.Width, b.Height, SRCCOPY); }
                     }
                     finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
                     var cp = Cursor.Position;

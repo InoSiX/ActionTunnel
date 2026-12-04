@@ -88,6 +88,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -517,7 +519,12 @@ fun MainScaffold() {
                 }
             }
         }
-    ) { pad ->
+    ) { pad0 ->
+        // 0.8.0: the page runs on under the footer's tab strip, so only the tab itself is solid and
+        // the strip to its left and right shows the page (the bar is drawn on top of the page)
+        val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val pad = if (wide) pad0 else androidx.compose.foundation.layout.PaddingValues(start = pad0.calculateStartPadding(dir), top = pad0.calculateTopPadding(),
+            end = pad0.calculateEndPadding(dir), bottom = (pad0.calculateBottomPadding() - TAB_LINE).coerceAtLeast(0.dp))
         Row(Modifier.padding(pad).fillMaxSize()) {
             if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                 NAV.forEach { n -> NavigationRailItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, null) }, label = { Text(n.label) }) }

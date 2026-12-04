@@ -57,6 +57,7 @@ type rtcSession struct {
 	started time.Time
 	frames  int
 	bytes   int64
+	drops   int    // 0.8.0: pictures skipped because the viewer's path was full
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
 	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
 	video *webrtc.TrackLocalStaticSample
@@ -521,6 +522,20 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 						Monitors int `json:"monitors"`
 					} `json:"screen"`
 				}
+				// 0.8.0: the helper's timings go out with what this end skipped
+				if len(msg) > 8 && string(msg[:8]) == `{"perf":` {
+					var m map[string]any
+					if json.Unmarshal(msg, &m) == nil {
+						if p, ok := m["perf"].(map[string]any); ok {
+							p["drop"] = s.drops
+							p["buf"] = dc.BufferedAmount()
+							s.drops = 0
+							if b, err := json.Marshal(m); err == nil {
+								msg = b
+							}
+						}
+					}
+				}
 				if json.Unmarshal(msg, &note) == nil && note.Screen.Monitors > 0 {
 					rtcMonitors.Lock()
 					rtcMonitors.n = note.Screen.Monitors
@@ -530,6 +545,7 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if dc.BufferedAmount() > 4<<20 {
+				s.drops++
 				continue // the viewer's path is slower than the screen changes: skip a frame
 			}
 			if sendChunked(dc, msg) == nil {

@@ -1,8 +1,8 @@
 "use strict";
 // Tools, Connectors
 
-VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);
- const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["usage","Disk usage"],["dnsfix","DNS troubleshooter"],["watch","Media player"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}
+ const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["usage","Disk usage"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
  ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,usage:toolsUsage,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};

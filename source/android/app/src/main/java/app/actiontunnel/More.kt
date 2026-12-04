@@ -100,7 +100,6 @@ fun MoreScreen() {
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
-                Triple("watch", "Media player", Icons.Outlined.PlayCircle) to AppState.canAny("files.read"),
                 Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.canAny("files.write") || AppState.canAny("files.transfer")),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,

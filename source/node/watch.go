@@ -168,17 +168,22 @@ func (a *App) hWatch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	in.Loc = strings.Trim(strings.TrimSpace(in.Loc), "/")
 	name := path.Base(in.Loc)
-	if in.Loc == "" || strings.Contains(in.Loc, "..") || !watchMedia.MatchString(name) {
+	// 0.8.0: a room may open before its host has chosen what to play
+	if in.Loc != "" && (strings.Contains(in.Loc, "..") || !watchMedia.MatchString(name)) {
 		fail(w, 400, "choose a video or music file")
 		return
 	}
 	nick := a.chatNick(c, in.Device)
+	chanName := name
+	if in.Loc == "" {
+		name, chanName = "", c.Name
+	}
 	b := make([]byte, 6)
 	rand.Read(b)
 	h := a.chat()
 	watchHub.Lock()
 	h.mu.Lock()
-	ch := watchChan(name, func(s string) bool {
+	ch := watchChan(chanName, func(s string) bool {
 		if h.members[s] != nil {
 			return true
 		}
@@ -189,9 +194,9 @@ func (a *App) hWatch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		return false
 	})
-	h.topics[ch] = "Watching " + name + " together"
+	h.topics[ch] = "Watching " + map[bool]string{true: name, false: "with " + c.Name}[name != ""] + " together"
 	h.mu.Unlock()
-	voice := "Watch: " + strings.TrimSuffix(name, path.Ext(name))
+	voice := "Watch: " + strings.TrimSuffix(chanName, path.Ext(chanName))
 	if rr := []rune(voice); len(rr) > 60 {
 		voice = string(rr[:60])
 	}
@@ -201,7 +206,7 @@ func (a *App) hWatch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	watchHub.rooms[rm.ID] = rm
 	v := rm.view(nick)
 	watchHub.Unlock()
-	a.auditLog(c, "watch together", "room for "+in.Loc, true)
+	a.auditLog(c, "watch together", "room for "+map[bool]string{true: in.Loc, false: "(nothing chosen yet)"}[in.Loc != ""], true)
 	writeJSON(w, 200, v)
 }
 
@@ -256,6 +261,8 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		ID, Device, Op string
 		Pos            float64
+		Loc            string  // op media (0.8.0)
+		Rate           float64 // op rate (0.8.0)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -277,7 +284,7 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		watchWakeLocked(rm)
 		okJSON(w)
 		return
-	case "play", "pause", "seek", "end":
+	case "play", "pause", "seek", "end", "media", "rate":
 	default:
 		fail(w, 400, "unknown op")
 		return
@@ -291,6 +298,25 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		watchWakeLocked(rm)
 		okJSON(w)
 		return
+	}
+	// 0.8.0: the host changes what plays (from the published folders), or the speed
+	if in.Op == "media" {
+		loc := strings.Trim(strings.TrimSpace(in.Loc), "/")
+		name := path.Base(loc)
+		if loc == "" || strings.Contains(loc, "..") || !watchMedia.MatchString(name) {
+			fail(w, 400, "choose a video or music file")
+			return
+		}
+		rm.Loc, rm.Name, rm.Pos, rm.Playing, rm.At, rm.Rate = loc, name, 0, false, time.Now().UnixMilli(), 1
+		watchWakeLocked(rm)
+		writeJSON(w, 200, rm.view(nick))
+		return
+	}
+	if in.Op == "rate" {
+		rm.Rate = max(0.25, min(4, in.Rate))
+		if in.Rate == 0 {
+			rm.Rate = 1
+		}
 	}
 	if in.Pos < 0 {
 		in.Pos = 0

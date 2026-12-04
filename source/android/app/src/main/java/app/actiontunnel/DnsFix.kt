@@ -86,9 +86,18 @@ private suspend fun phoneDnsView(name: String, port: Int): Pair<List<String>, Li
             lines += "  SHA-256 ${fp.take(32)}…"
             val self = leaf.subjectX500Principal == leaf.issuerX500Principal
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); tmf.init(null as java.security.KeyStore?)
-            val trusted = try { (tmf.trustManagers.first { it is X509TrustManager } as X509TrustManager).checkServerTrusted(chain, "ECDHE_RSA"); true } catch (e: Exception) { lines += "  not trusted by Android: ${e.message}"; false }
+            // 0.8.0: the hostname-aware check (the plain one throws "Domain specific configurations
+            // require that hostname aware checkServerTrusted… is used" on this app's network config)
+            val tm = tmf.trustManagers.first { it is X509TrustManager } as X509TrustManager
+            val trusted = try { android.net.http.X509TrustManagerExtensions(tm).checkServerTrusted(chain, "ECDHE_RSA", name); true }
+                catch (e: Exception) { if (!self) lines += "  not trusted by Android: ${e.message}"; false }
             val nameOk = HttpsURLConnection.getDefaultHostnameVerifier().verify(name, s.session)
+            // the app itself does not go by Android's trust: it pins the cluster's own certificates
+            val pinned = try { fp in WebPage.pins() } catch (_: Exception) { false }
             lines += "  name ${if (nameOk) "matches" else "does not match"} $name · ${if (trusted) "trusted" else if (self) "self-signed" else "not trusted"}"
+            lines += if (pinned) "  pinned: this is the cluster's own certificate, so the Action Tunnel app trusts it (browsers do not)"
+                else "  NOT one of the cluster's pinned certificates: the Action Tunnel app will refuse it (another device answers on this port, or the certificate changed)"
+            if (!pinned) adv += "The certificate on $name:$port is not one this app knows for the cluster. Check that the router forwards port $port to the Cluster Master, not to another device."
             if (days < 0) adv += "The certificate under $name has expired."
             else if (days < 14) adv += "The certificate under $name expires in $days days."
             if (!nameOk && !self) adv += "The certificate is not made for $name: browsers warn about the name."

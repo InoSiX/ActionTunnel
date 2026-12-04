@@ -205,15 +205,18 @@ S.rdMon=S.rdMon||{};
 // 0.7.4: one tile per device with everything it offers: its screens (WebRTC, each can pop out),
 // Remote Desktop or VNC, its web page or DSM, the shell; a phone's tile its screen and control.
 VIEWS.remote=async V=>{
- const ns=S.site.nodes.filter(n=>(canRemote(n)&&can("remote.desktop",n.id))||n.webUi||can("scripts.run",n.id)),
-  phones=(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("remote.desktop")));
- const draw=()=>{
+ // 0.8.0: the devices are read again on every draw, and the page redraws whenever one wakes,
+ // sleeps or changes (it kept showing "asleep" until you left the page and came back)
+ const list=()=>({ns:S.site.nodes.filter(n=>(canRemote(n)&&can("remote.desktop",n.id))||n.webUi||can("scripts.run",n.id)),
+  phones:(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("remote.desktop")))});
+ let {ns,phones}=list(),sig="";
+ const draw=()=>{({ns,phones}=list());
   const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;
    const rows=[];
    // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
    // called "Screen"), Windows Remote Desktop, VNC; the buttons are one size, on the right
    const rr=(k,ic,btns,hint)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs">${btns}</span></div>`;
-   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${n.id}/${i}" title="The screen inside Action Tunnel, nothing to install">${m>1?"Screen "+(i+1):"Open"}</button><button class="btn sm ghost icon" data-act="popOut" data-arg="screen/${n.id}/${i}" title="Pop out ${m>1?"screen "+(i+1):"the screen"}" aria-label="Pop out">${svg("popout",14)}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
+   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${n.id}/${i}" title="Opens in a window of its own (or brings it to the front), nothing to install">${m>1?"Screen "+(i+1):"Open"}</button><span class="rdsp"></span>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="3389">Connect</button><span class="rdsp"></span>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    if(rd&&on)rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="5900">Connect</button><button class="btn sm ghost icon" data-act="toolInfo" data-arg="tightvnc" data-on="${esc(n.name)}" title="About VNC on ${esc(n.name)}" aria-label="About VNC">${svg("info",14)}</button>`,"A VNC viewer, through Action Tunnel"));
    if(n.webUi&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("window",15)} ${isNas(n)?"DSM":"Web page"}</span><span class="rdbs"><button class="btn sm rdb" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a></span></div>`);
@@ -224,12 +227,18 @@ VIEWS.remote=async V=>{
    <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen and control</span><span class="rdbs"><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}">Open</button><span class="rdsp"></span></span></div>
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
   $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
-   :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>'};
+   :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
+ const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,S.rdMon[n.id]||1]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
  V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
  // how many screens each PC has (known once it has shared its screen)
- await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw()};
-ACT.rdShell=id=>{S.node=id;location.hash="#/tools/shell"};
+ await Promise.all(ns.filter(n=>n.online&&n.os==="windows"&&canRemote(n)).map(async n=>{try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}));if(S.view==="remote")draw();
+ const mons=async()=>{for(const n of S.site.nodes.filter(n=>n.online&&n.os==="windows"&&canRemote(n)&&!S.rdMon[n.id])){try{const c=await api("/api/rtc/config",undefined,undefined,n.id);if(c.monitors>0)S.rdMon[n.id]=c.monitors}catch(e){}}};
+ S.timers.push(setInterval(async()=>{if(S.view!=="remote"||!$("#rdv").isConnected)return;await refreshSite();if(rdSig()!==sig){await mons();draw()}},5000))};
+// 0.8.0: the shell opens in a window of its own as well (one per device)
+ACT.rdShell=id=>ACT.popOut("shell/"+id);
+VIEWS.shell=async V=>{const id=POP?POP.arg:S.sub,n=nodeById(id);if(!POP){ACT.rdShell(id);location.hash="#/remote";return}
+ if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}S.node=id;V.innerHTML='<div id="tv" class="col" style="gap:16px;height:100%"></div>';toolsShell($("#tv"),n)};
 ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;const mine=/Android/i.test(navigator.userAgent)?"android":/Linux/i.test(navigator.userAgent)?"linux":"windows";
  const row=x=>x.url?`<a class="btn" style="justify-content:flex-start" href="${esc(x.url)}" ${x.kind==="download"?"download":'target="_blank" rel="noopener"'}>${svg(x.kind==="download"?"download":"link",16)}${esc(x.label)}</a>`:`<div class="col" style="gap:4px"><b class="small">${esc(x.label)}</b>${copyField("Command",x.cmd,x.cmd)}</div>`;
  await dialog({title:"VNC for your devices",cancel:"Close",wide:true,body:`<p class="small">A VNC server on the PC lets you see its desktop from any VNC viewer, inside Action Tunnel's connection (Remote connections › VNC). Windows Remote Desktop needs no extra software on Windows Pro.</p>

@@ -217,6 +217,9 @@ func (s *localStore) List(p string) ([]Entry, error) {
 		if len(s.exclude) > 0 && excludedPath(s.exclude, path.Join(cleanRel(p), e.Name())) {
 			continue
 		}
+		if !fi.IsDir() && isMarksFile(e.Name()) {
+			continue // 0.8.0: a video's bookmarks (watch together) stay out of sight
+		}
 		if fi.IsDir() && (e.Name() == "@eaDir" || e.Name() == "#recycle" || e.Name() == "#snapshot") {
 			continue // Synology housekeeping folders
 		}
