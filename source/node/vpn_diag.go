@@ -245,7 +245,7 @@ func serveVPNDNS(in net.Conn, client string) {
 
 // hVPNDiag: what the holder sees, for the VPN screen's Diagnostics (and for support).
 func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	hs := vpnHandshakes()
+	hs, eps := vpnPeerState()
 	a.mu.Lock()
 	h := a.roleHolder("vpn")
 	me := a.node.NodeID
@@ -254,6 +254,8 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Name, IP, User string
 		Handshake      int64
 		Allowed        bool
+		// where the peer's packets came from, and so where the answers go (0.7.7)
+		From string `json:",omitempty"`
 	}
 	peers := []pi{}
 	ips := map[string]bool{}
@@ -261,7 +263,7 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if p.User != c.Name && !all {
 			continue
 		}
-		peers = append(peers, pi{p.Name, p.IP, p.User, hs[p.Pub], vpnAllowed(a.userRec(p.User))})
+		peers = append(peers, pi{p.Name, p.IP, p.User, hs[p.Pub], vpnAllowed(a.userRec(p.User)), eps[p.Pub]})
 		ips[p.IP] = true
 	}
 	var hn *NodeRec
@@ -342,6 +344,11 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		adv = append(adv, "Handshakes arrive but are not answered: the phone's key is not accepted. Switch the VPN off and on in the app to register it again.")
 	} else {
 		adv = append(adv, fmt.Sprintf("%d handshakes arrived and %d were answered: if the phone still shows none, the answers are lost on the way back (a router or firewall that passes UDP in but not out).", inits, resp))
+		for _, p := range peers {
+			if p.From != "" && p.Handshake == 0 {
+				adv = append(adv, vpnFromAdvice(p.Name, p.From))
+			}
+		}
 	}
 	out["advice"] = adv
 	// can the holder itself reach the internet and resolve names?
@@ -364,6 +371,29 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	out["holderTest"] = test
 	writeJSON(w, 200, out)
+}
+
+// vpnFromAdvice explains the address a peer's handshakes came from when none completes:
+// a private sender means the packets were rewritten on the way in (the router or another
+// box in front of the holder), so the answers go back to that box, not to the phone.
+func vpnFromAdvice(name, from string) string {
+	ap, err := netip.ParseAddrPort(from)
+	if err != nil {
+		return fmt.Sprintf("%s's handshakes come from %s.", name, from)
+	}
+	ip := ap.Addr().Unmap()
+	cgnat := netip.MustParsePrefix("100.64.0.0/10")
+	switch {
+	case ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast():
+		return fmt.Sprintf("%s's handshakes reach this device from %s, a home-network address, not the phone's internet address. "+
+			"Something in front of it rewrites the sender (the router's NAT loopback or 'masquerade' on the forwarding rule, a second router, a proxy or a UDP relay), "+
+			"and the answers go back to %s, which drops them. Forward UDP %d straight to this device without rewriting the sender.", name, from, from, vpnPort)
+	case cgnat.Contains(ip):
+		return fmt.Sprintf("%s's handshakes come from %s, a carrier-grade NAT address: they did not arrive over the internet the usual way, so the answers cannot find their way back.", name, from)
+	}
+	return fmt.Sprintf("%s's handshakes come from %s and the answers are sent there. If that is not the phone's mobile network (compare its public address, e.g. on a what-is-my-IP page with the VPN off), "+
+		"the packets are relayed or rewritten on the way in. If it is, the answers leave this device and are dropped by the router on the way out, "+
+		"or by the mobile network (try the phone on another Wi-Fi to tell which).", name, from)
 }
 
 func asInt64(v any) int64 {

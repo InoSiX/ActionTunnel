@@ -256,17 +256,24 @@ func vpnDown() {
 
 // vpnHandshakes returns the time of each peer's last handshake, by public key.
 func vpnHandshakes() map[string]int64 {
+	hs, _ := vpnPeerState()
+	return hs
+}
+
+// vpnPeerState returns each peer's last handshake time and the address (ip:port) its
+// packets last came from, which is where WireGuard sends its answers, by public key.
+func vpnPeerState() (map[string]int64, map[string]string) {
 	s := &vpnSrv
 	s.mu.Lock()
 	d := s.dev
 	s.mu.Unlock()
-	out := map[string]int64{}
+	out, eps := map[string]int64{}, map[string]string{}
 	if d == nil {
-		return out
+		return out, eps
 	}
 	txt, err := d.IpcGet()
 	if err != nil {
-		return out
+		return out, eps
 	}
 	cur := ""
 	for _, ln := range strings.Split(txt, "\n") {
@@ -280,9 +287,13 @@ func vpnHandshakes() map[string]int64 {
 			if n, _ := strconv.ParseInt(v, 10, 64); n > 0 && cur != "" {
 				out[cur] = n
 			}
+		case "endpoint":
+			if cur != "" {
+				eps[cur] = v
+			}
 		}
 	}
-	return out
+	return out, eps
 }
 
 // ---------- user-space network: every flow is dialled again from the holder ----------
