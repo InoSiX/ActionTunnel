@@ -67,6 +67,11 @@ const TILES={
   draw:(m,on,t)=>{const k=t.pick||"cpu",f={cpu:pct,mem:pct,temp,rx:fmtRate}[k];return MG.hist?`<p class="xs muted">${{cpu:"CPU",mem:"Memory",temp:"Hottest sensor",rx:"Network in"}[k]} · last 24 h</p>`+lineChart(MG.hist.points,k,f,k==="cpu"||k==="mem"?100:0):'<p class="xs muted">Loading…</p>'}},
  actions:{name:"Quick actions",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const id=S.node;return `<div class="row" style="gap:6px;height:100%;align-items:center">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
  note:{name:"Note",widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
+ // 0.7.7: the busiest apps, measured on the device only while one of these tiles is shown
+ topCpu:{name:"Top CPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("cpu",MG.top)},
+ topGpu:{name:"Top GPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("gpu",MG.top)},
+ topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3]],perm:"procs.view",draw:()=>topRows("net",MG.top)},
+ topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("disk",MG.top)},
  todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[3,3],[3,2]],draw:(m,on,t)=>todoHTML(t)},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
  pbattery:{name:"Battery",phone:1,sizes:[[2,2],[3,2],[2,1]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
@@ -123,7 +128,7 @@ function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._p
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
-let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title,todo})=>({id,type,x,y,w,h,hide,pick,text,title,todo}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title,todo,todoTitle})=>({id,type,x,y,w,h,hide,pick,text,title,todo,todoTitle}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
 // Place tiles: the anchored tile keeps its square; every other tile keeps its column and
 // rises as high as it can without overlapping (tiles below are pushed down).
@@ -146,6 +151,8 @@ VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))retur
  buildGrid();
  const g0=S.gen,want=S.node;every(Math.max(1,+S.prefs.refresh||2)*1000,async()=>{let m,err="";try{m=await nodeApi("/api/metrics");if(!m||m.cpu===undefined)throw new Error("The device sent no readings.");if(m.node&&m.node!==want)throw new Error(nodeName(m.node)+" answered instead")}catch(e){err="No metrics from "+nodeName(want)+": "+e.message;m=null}
   if(!liveFor(g0)||S.node!==want||S.phone)return;MG.m=m;MG.err=err;if(S.view==="monitor")fillTiles()});
+ {const tk=[...new Set(MG.tiles.map(t=>({topCpu:"cpu",topGpu:"gpu",topNet:"net",topDisk:"disk"})[t.type]).filter(Boolean))];MG.top=null;
+  if(tk.length)every(Math.max(3,+S.prefs.refresh||2)*1000,async()=>{let r;try{r=await nodeApi("/api/top?n=5&k="+tk.join(","))}catch(e){r={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}if(!liveFor(g0)||S.node!==want)return;MG.top=r;if(S.view==="monitor"&&MG.m)fillTiles()})}
  if(MG.tiles.some(t=>t.type==="procs"))every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0))MG.procs=p}catch(e){}});
  if(MG.tiles.some(t=>t.type==="history"))every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
 
@@ -218,7 +225,9 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  buildGrid();saveLayout()};
 // every tile with a checkbox: unchecked ones leave the grid, checked ones are added at the bottom
 ACT.monLayout=async()=>{const list=Object.entries(TILES).filter(tileOK),have=new Set(MG.tiles.map(t=>t.type));
- await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><div class="chkgrid">${list.map(([k,T])=>`<label class="chk"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
+ await dialog({title:"Monitor layout",wide:true,body:`<p class="xs muted">Saved with your account, on every device. Press Edit on Monitor to drag tiles around and resize them.</p><p class="xs muted">Point at a tile for a preview.</p><div class="chkgrid" id="mpick">${list.map(([k,T])=>`<label class="chk" data-mprev="${k}"><input type="checkbox" data-mt="${k}" ${have.has(k)?"checked":""}><span>${esc(T.name)}</span></label>`).join("")}</div>`,ok:"Save",
+  // 0.7.7: Monitor's layout gets the same floating preview as Home's
+  init:d=>hoverPreview(d.querySelector("#mpick"),"[data-mprev]",l=>l.dataset.mprev,k=>{const box=document.createElement("div");monPreview(box,k);return box.innerHTML}),
   onOk:async(v,d)=>{const want=new Set([...d.querySelectorAll("[data-mt]")].filter(x=>x.checked).map(x=>x.dataset.mt));
    MG.tiles=MG.tiles.filter(t=>want.has(t.type));let bottom=MG.tiles.reduce((a,t)=>Math.max(a,t.y+t.h),0);
    want.forEach(k=>{if(!MG.tiles.some(t=>t.type===k)){const T=TILES[k];MG.tiles.push({id:"t"+Date.now().toString(36)+k,type:k,x:0,y:bottom,w:T.sizes[0][0],h:T.sizes[0][1],hide:{}});bottom+=T.sizes[0][1]}});
@@ -269,7 +278,11 @@ async function phoneMonitor(V){const d=(S.site.devices||[]).find(x=>x.id===S.pho
 // a tile drawn on its own, for the pickers (0.7.1): this device's readings, or made-up ones
 const SAMPLE_M={cpu:34,cores:[12,48,22,71,9,35,64,18,27,52,40,15],cpuHist:[20,24,22,30,45,38,33,36,52,40,34,31,28,35,44,39,34],threads:12,cpuName:"Sample processor",memTotal:16e9,memUsed:8.2e9,mem:{available:7.8e9},
  sensors:[{kind:"fan",hw:"Board",name:"CPU fan",value:1550},{kind:"temp",hw:"Intel CPU",name:"CPU Package",value:52},{kind:"load",hw:"GPU",name:"GPU Core",value:41}],sensorDriver:true,disks:[{mount:"C:",total:1e12,free:4.2e11}],rx:1.2e6,tx:2e5,adapters:[],uptime:86400*3,os:"windows",sys:{}};
-function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";try{body=T.draw(m,()=>true,{id:"preview",hide:{}})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}
+const SAMPLE_TOP={cpu:[{name:"chrome",count:9,pct:12.4},{name:"Code",count:4,pct:6.1},{name:"dwm",count:1,pct:2.3},{name:"explorer",count:1,pct:1.2},{name:"Discord",count:5,pct:0.8}],
+ gpu:[{name:"Game",count:1,pct:64},{name:"dwm",count:1,pct:7.5},{name:"chrome",count:2,pct:3.1}],
+ net:[{name:"qbittorrent",count:1,pct:71,rate:9.1e6,rx:8.6e6,tx:5e5},{name:"chrome",count:9,pct:22,rate:2.8e6,rx:2.7e6,tx:1e5},{name:"OneDrive",count:1,pct:7,rate:9e5,rx:1e5,tx:8e5}],
+ disk:[{name:"MsMpEng",count:1,pct:48,rate:4.2e7},{name:"chrome",count:9,pct:30,rate:2.6e7},{name:"System",count:1,pct:22,rate:1.9e7}]};
+function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";const mt=MG.top;if(/^top/.test(k)&&!MG.top)MG.top=SAMPLE_TOP;try{body=T.draw(m,()=>true,{id:"preview",hide:{}})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}MG.top=mt;
  const k2=Math.min(1,340/p.width,300/p.height);
  el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
 
@@ -287,13 +300,22 @@ function dashStack(m,t){const id=(t&&t.id)||"x",h=DASHH[id]=DASHH[id]||{mem:[],t
  const row=(lbl,vals,max,col,val)=>`<div class="dstk"><span class="xs muted">${lbl}</span><div class="dstkg">${sparkSVG(vals,max,"dspark",col)}</div><span class="xs num">${val}</span></div>`;
  return `<div class="dashg dstack">${row("CPU",m.cpuHist||[],100,"#34d399",pct(m.cpu))}${row("RAM",h.mem,100,"#60a5fa",pct(memPct(m)))}${third?row(third[0],h.third,third[2],third[3],third[4]):""}</div>`}
 // To-do list: tick items off, add with Enter, remove with ×. Saved with the layout.
+// 0.7.7: the list has a title of its own (click it to edit), and each item can carry a note,
+// opened by double-clicking or right-clicking the item's text (a mark shows which have one)
 function todoHTML(t){const l=t.todo||[];
- return `<div class="todo" data-todo-tile="${esc(t.id)}">${l.length?l.map((x,i)=>`<div class="tdr${x.d?" done":""}"><label class="chk"><input type="checkbox" data-todo-i="${i}" ${x.d?"checked":""}></label><div class="tdx" title="${esc(x.t)}"><span>${esc(x.t)}</span></div><button class="tdrm" data-todo-rm="${i}" aria-label="Remove" title="Remove">×</button></div>`).join(""):'<p class="xs muted">Nothing to do.</p>'}
+ return `<div class="todo" data-todo-tile="${esc(t.id)}"><input class="tdtitle" data-todo-title value="${esc(t.todoTitle||"")}" placeholder="Title" maxlength="80" aria-label="List title">${l.length?l.map((x,i)=>`<div class="tdr${x.d?" done":""}"><label class="chk"><input type="checkbox" data-todo-i="${i}" ${x.d?"checked":""}></label><div class="tdx" data-todo-note="${i}" title="${esc(x.t)}${x.n?"\n\n"+esc(x.n):""}\n(double-click or right-click: note)"><span>${esc(x.t)}</span></div>${x.n?`<span class="tdn" data-todo-note="${i}" title="Has a note">${svg("note",12)}</span>`:"<span></span>"}<button class="tdrm" data-todo-rm="${i}" aria-label="Remove" title="Remove">×</button></div>`).join(""):'<p class="xs muted">Nothing to do.</p>'}
   <input class="tdadd" data-todo-add placeholder="Add an item and press Enter" maxlength="300"></div>`}
 function todoTile(el){const w=el.closest("[data-todo-tile]");return w&&MG.tiles.find(x=>x.id===w.dataset.todoTile)}
 function todoRedraw(t){const el=document.querySelector(`[data-tile="${t.id}"] .tb2`);if(el){el.innerHTML=el._h=todoHTML(t);tileFit(el)}saveLayout()}
+async function todoNote(t,i){const it=(t.todo||[])[i];if(!it)return;
+ const r=await dialog({title:"Note · "+it.t.slice(0,60),body:`<p class="small" style="${it.d?"text-decoration:line-through;opacity:.6":""}">${esc(it.t)}</p>`,fields:[{key:"t",label:"Item",value:it.t,wide:true},{key:"n",label:"Note",type:"textarea",value:it.n||"",wide:true}],ok:"Save"});
+ if(!r)return;const tt=(r.t||"").trim();if(tt)it.t=tt.slice(0,300);const n=(r.n||"").trim();if(n)it.n=n.slice(0,4000);else delete it.n;todoRedraw(t)}
 document.addEventListener("change",e=>{const c=e.target.closest&&e.target.closest("[data-todo-i]");if(!c)return;const t=todoTile(c);if(!t)return;const it=(t.todo||[])[+c.dataset.todoI];if(it){it.d=c.checked;todoRedraw(t)}});
+document.addEventListener("change",e=>{const c=e.target.closest&&e.target.closest("[data-todo-title]");if(!c)return;const t=todoTile(c);if(!t)return;const v=c.value.trim().slice(0,80);if(v)t.todoTitle=v;else delete t.todoTitle;saveLayout()});
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-todo-rm]");if(!b)return;const t=todoTile(b);if(!t)return;t.todo.splice(+b.dataset.todoRm,1);todoRedraw(t)});
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".tdn[data-todo-note]");if(!b)return;const t=todoTile(b);if(t)todoNote(t,+b.dataset.todoNote)});
+for(const ev of["dblclick","contextmenu"])document.addEventListener(ev,e=>{const x=e.target.closest&&e.target.closest(".tdx[data-todo-note]");if(!x||MG.edit)return;const t=todoTile(x);if(!t)return;e.preventDefault();e.stopPropagation();todoNote(t,+x.dataset.todoNote)},true);
+document.addEventListener("keydown",e=>{const i=e.target.closest&&e.target.closest("[data-todo-title]");if(i&&e.key==="Enter"){e.preventDefault();i.blur()}});
 document.addEventListener("keydown",e=>{const i=e.target.closest&&e.target.closest("[data-todo-add]");if(!i||e.key!=="Enter")return;e.preventDefault();const v=i.value.trim();if(!v)return;const t=todoTile(i);if(!t)return;
  (t.todo=t.todo||[]).push({t:v,d:false});i.value="";todoRedraw(t);const n=document.querySelector(`[data-tile="${t.id}"] [data-todo-add]`);if(n)n.focus()});
 // double-click a tile for more about it. Storage tiles open the treemap of what fills the disk.
@@ -316,6 +338,6 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
  else if(t.type==="gpu")body=`<div class="big">${[gpuTemp(m)!=null?temp(gpuTemp(m)):"",gpuLoad(m)!=null?pct(gpuLoad(m)):""].filter(Boolean).join(" · ")||"–"}</div>`+kv(gpuSensors(m).map(s=>[s.name+" ("+s.kind+")",s.kind==="temp"?temp(s.value):s.kind==="load"?pct(s.value):s.value.toFixed(1)]));
  else if(/^(net|speed)$/.test(t.type))body=`<div class="big">↓ ${fmtRate(m.rx)} ↑ ${fmtRate(m.tx)}</div>`+kv((m.adapters||[]).map(x=>[x.name,(x.up?`↓ ${fmtRate(x.rx)} ↑ ${fmtRate(x.tx)}`:'<span class="muted">down</span>')+(x.ip?` · ${esc(x.ip)}`:"")]));
  else if(t.type==="procs")body=kv((m.procs||m.top||[]).slice(0,25).map(p=>[p.name,`${pct(p.cpu||0)} · ${bytes(p.mem||0)}`]));
- else if(t.type==="todo"){const l=t.todo||[];body=`<p class="small">${l.filter(x=>x.d).length} of ${l.length} done</p>`+l.map(x=>`<p class="small" style="${x.d?"text-decoration:line-through;opacity:.6":""}">${x.d?"☑":"☐"} ${esc(x.t)}</p>`).join("")}
+ else if(t.type==="todo"){const l=t.todo||[];body=`${t.todoTitle?`<h3>${esc(t.todoTitle)}</h3>`:""}<p class="small">${l.filter(x=>x.d).length} of ${l.length} done</p>`+l.map(x=>`<div><p class="small" style="${x.d?"text-decoration:line-through;opacity:.6":""}">${x.d?"☑":"☐"} ${esc(x.t)}</p>${x.n?`<p class="xs muted" style="white-space:pre-wrap;margin-left:22px">${esc(x.n)}</p>`:""}</div>`).join("")}
  else{ACT.sysInfo&&ACT.sysInfo(S.node);return}
  await dialog({title:nm,wide:true,cancel:"Close",body:`<div class="col">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`})}

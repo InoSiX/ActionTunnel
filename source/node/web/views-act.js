@@ -35,7 +35,9 @@ function chatView(el){const m=nodeById(roleId("chat"));CH.loop++;
 async function chatPump(){const id=++CH.loop;let fails=0;
  while(id===CH.loop&&chatOn()){
   try{const r=await api(`/api/chat?since=${CH.seq}&wait=${CH.seq?1:0}&chans=${encodeURIComponent(CH.joined.join(","))}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,roleId("chat"));if(id!==CH.loop)return;fails=0;
-   const fresh=r.msgs.filter(x=>x.seq>CH.seq);CH.msgs=CH.msgs.concat(fresh).slice(-3000);CH.seq=r.seq;CH.chans=r.channels;CH.me=r.me;Object.assign(CH.avatars,r.avatars||{});
+   const fresh0=r.msgs.filter(x=>x.seq>CH.seq),gone=new Set(fresh0.filter(x=>x.kind==="delete").map(x=>+x.text)),fresh=fresh0.filter(x=>x.kind!=="delete"&&!gone.has(x.seq));
+   // 0.7.7: a line deleted by the master goes from everyone's view
+   CH.msgs=CH.msgs.filter(x=>!gone.has(x.seq)).concat(fresh).slice(-3000);CH.seq=r.seq;CH.chans=r.channels;CH.me=r.me;Object.assign(CH.avatars,r.avatars||{});
    fresh.forEach(x=>{if(x.chan!==CH.cur&&(x.kind==="msg"||x.kind==="action")&&x.nick!==CH.me)CH.unread[x.chan]=(CH.unread[x.chan]||0)+1});chatDraw(fresh.length>0)}
   catch(e){fails++;const l=$("#chlog");if(l!==NOWHERE&&!CH.msgs.length)l.innerHTML=`<p class="empty">${esc(e.message)}</p>`;await new Promise(r=>setTimeout(r,Math.min(15000,2000*fails)))}}}
 function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
@@ -49,14 +51,20 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
  let last="",lastT=0;
  log.innerHTML=l.length?l.map(x=>{const t=new Date(x.t*1000),time=t.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()));
   if((x.kind==="join"||x.kind==="part")&&!CH.showJP)return"";
-  if(x.kind==="file"&&x.file){const same=false;last="";const mine=x.nick===CH.me;return `<div class="chmsg${mine?" mine":""}"><span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>
+  const del=chatCanDelete()?`<button class="chdel" data-act="chatDel" data-arg="${x.seq}" title="Delete this message for everyone" aria-label="Delete message">${svg("trash",13)}</button>`:"";
+  if(x.kind==="file"&&x.file){const same=false;last="";const mine=x.nick===CH.me;return `<div class="chmsg${mine?" mine":""}"><span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span>${del}</div>
    <a class="chfile" href="/api/chat/file?id=${esc(x.file.id)}&node=${esc(roleId("chat"))}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
   if(x.kind==="join"||x.kind==="part"||x.kind==="topic"){last="";return `<p class="chev xs muted">${time} · <b>${esc(x.nick)}</b> ${x.kind==="topic"?"set the topic: "+esc(x.text):x.kind==="join"?"joined":"left"+(x.text&&x.text!=="left"?" ("+esc(x.text)+")":"")}</p>`}
   const same=last===x.nick&&x.t-lastT<300;last=x.nick;lastT=x.t;const mine=x.nick===CH.me;
   return `<div class="chmsg${same?" cont":""}${mine?" mine":""}">${same?'<span class="chav"></span>':`<span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span>`}<div class="grow" style="min-width:0">${same?"":`<div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>`}
-   <div class="chtext${x.kind==="action"?" act":""}">${x.kind==="action"?"* "+esc(x.nick)+" ":""}${chatLinks(x.text)}</div></div></div>`}).join(""):`<p class="empty">No messages in ${esc(CH.cur)} yet. Say hello.</p>`;
+   <div class="chtext${x.kind==="action"?" act":""}">${x.kind==="action"?"* "+esc(x.nick)+" ":""}${chatLinks(x.text)}${del}</div></div></div>`}).join(""):`<p class="empty">No messages in ${esc(CH.cur)} yet. Say hello.</p>`;
  if(scroll===undefined||atEnd||scroll===true&&atEnd)log.scrollTop=log.scrollHeight}
 const chatLinks=t=>esc(t).replace(/https?:\/\/[^\s<]+/g,u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g,"<br>");
+// 0.7.7: the master (or an account that manages users) can delete any message
+const chatCanDelete=()=>!!(S.me.master||can("users.manage","*"));
+ACT.chatDel=async a=>{const m=CH.msgs.find(x=>x.seq===+a);if(!m)return;
+ if(!await confirmDo(`Delete ${esc(m.nick)}'s message for everyone?${m.text?`<br><span class="small muted">${esc(m.text.slice(0,140))}</span>`:m.file?`<br><span class="small muted">${esc(m.file.name)} (the file is deleted too)</span>`:""}`,"Delete",true))return;
+ try{await api("/api/chat?seq="+encodeURIComponent(a)+"&device="+encodeURIComponent(S.me.node),"DELETE",undefined,roleId("chat"));CH.msgs=CH.msgs.filter(x=>x.seq!==+a);chatDraw(false)}catch(e){toast(e.message)}};
 ACT.chatGo=a=>{CH.cur=a;CH.unread[a]=0;if(!CH.joined.includes(a)){CH.joined.push(a);CH.seq=Math.max(0,CH.seq);chatPump()}chatSave();chatDraw(true);$("#chin").focus()};
 ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key:"name",label:"Channel (a new name creates it)",value:"#",required:true}],ok:"Join"});if(!r)return;let n=r.name.trim();if(!n.startsWith("#"))n="#"+n;
  try{await api("/api/chat","POST",{chan:CH.cur,text:"/join "+n,device:S.me.node},roleId("chat"));if(!CH.joined.includes(n))CH.joined.push(n);CH.cur=n;chatSave();chatPump()}catch(e){toast(e.message)}};
@@ -179,11 +187,32 @@ VIEWS.chat=V=>{document.body.classList.add("mediapop");V.innerHTML='<div id="act
 const MB={ws:null,users:{},chans:{},me:0,log:[],talk:{},dec:{},next:{},ctx:null,enc:null,mic:null,tx:false,open:false,last:false,ts:0,muted:false,deaf:false,cfg:{}};
 try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}")}catch(e){}
 function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></section>`;mbDraw()}
-VIEWS.voice=V=>{document.body.classList.add("mediapop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';mbDraw()};
+VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';
+ // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
+ const h=mbHandTake();if(h&&!MB.me)mbConnect(h.v,h);mbDraw();mbFit();
+ S.timers.push(setInterval(()=>{try{localStorage.setItem("at_mbpop",String(Date.now()))}catch(e){}},2000));
+ addEventListener("pagehide",()=>{if(MB.me){mbHandGive(true);try{MB.ws.close()}catch(e){}}try{localStorage.removeItem("at_mbpop")}catch(e){}})};
+// ---- 0.7.7: one voice session, wherever it is shown ----
+// Popping out moves the session: the main window leaves and the window joins with the same
+// server, name and channel (and mute, deafen and open microphone). Closing the window hands it
+// back. The two windows are one browser profile, so they talk through local storage.
+MB.lastV=null;
+function mbHandGive(back){const me=MB.users[MB.me]||{};const h={v:MB.lastV||{server:""},channel:me.channel||0,open:MB.open,muted:MB.muted,deaf:MB.deaf,back:!!back,at:Date.now()};
+ try{localStorage.setItem("at_mbhand",JSON.stringify(h))}catch(e){}}
+function mbHandTake(){let h=null;try{h=JSON.parse(localStorage.getItem("at_mbhand")||"null");localStorage.removeItem("at_mbhand")}catch(e){}return h&&Date.now()-h.at<30000?h:null}
+const mbPopOpen=()=>{try{return Date.now()-(+localStorage.getItem("at_mbpop")||0)<6000}catch(e){return false}};
+ACT.mbPop=()=>{if(MB.me){mbHandGive(false);mbSend({t:"bye"});MB.handed=true;try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false)}ACT.popOut("voice/x");setTimeout(mbDraw,300)};
+addEventListener("storage",e=>{if(POP||e.key!=="at_mbhand"||!e.newValue)return;let h;try{h=JSON.parse(e.newValue)}catch(_){return}
+ if(h&&h.back&&Date.now()-h.at<30000){mbHandTake();MB.handed=false;mbConnect(h.v,h);toast("Voice is back in this window")}});
+// the window asks to be as big as its controls need, so nothing scrolls (Windows app)
+function mbFit(){if(!WV||!POP)return;setTimeout(()=>{const ctl=document.querySelector(".mbctl"),frm=$("#mbt"),bar=$("#popbar");
+ const w=Math.max(720,260+(ctl?ctl.scrollWidth:440)+24),h=Math.max(520,(bar!==NOWHERE?bar.offsetHeight:40)+360+(frm!==NOWHERE?frm.offsetHeight:52)+(ctl?ctl.offsetHeight:52)+16);
+ try{WV.postMessage("win:fit:"+Math.round(w)+":"+Math.round(h))}catch(e){}},400)}
 function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
+ if(!POP&&MB.handed&&(!MB.ws||!MB.me)&&mbPopOpen()){el.innerHTML=`<div class="col" style="gap:10px;padding:16px"><h3>Voice is in its own window</h3><p class="small muted">Close that window to bring voice back here.</p><div><button class="btn" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Show the window</button></div></div>`;setTimeout(()=>{if($("#mbc")!==NOWHERE&&!mbPopOpen()){MB.handed=false;mbDraw()}},6500);return}
  if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
   el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">${esc(nodeName(roleId("voice")))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
-   <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Pop out</button>`}</div>
+   <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="mbPop">${svg("popout",16)}Pop out</button>`}</div>
    <p class="xs muted" id="mbinfo"></p>
    <details${c.server?" open":""}><summary class="small">Another Mumble server</summary>
    ${typeof AudioEncoder==="undefined"?'<div class="banner warn small">This browser cannot send or play voice (it lacks WebCodecs). Text works; use the Windows app, Chrome or Edge for voice.</div>':""}
@@ -207,20 +236,34 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
   <div class="mbm"><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold ${esc(keyName(MBDEV.ptt))})">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
-   <label class="swl"><span class="sw"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""} role="switch"><i></i></span><span class="small">Open microphone</span></label><span class="grow"></span>
-   <button class="btn sm ghost icon" data-act="mbAudio" title="Microphone, speakers and push-to-talk key" aria-label="Audio settings">${svg("settings",16)}</button><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="voice/x" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button>`}</div></div>`;
+   <label class="swl" title="Sends whenever you speak louder than the voice activation level (Audio settings)"><span class="sw"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""} role="switch"><i></i></span><span class="small">Open microphone</span></label>
+   <button class="btn sm ghost" data-act="mbKey" title="The key or mouse button to hold while talking">${svg("keyboard",14)}<span id="mbkey">${esc(keyName(MBDEV.ptt))}</span></button><span class="grow"></span>
+   <button class="btn sm ghost icon" data-act="mbAudio" title="Microphone, speakers and push-to-talk key" aria-label="Audio settings">${svg("settings",16)}</button><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="mbPop" title="Pop out: voice moves to a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</div></div>`;
  const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;
  $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
- const b=$("#mbptt");const dn=e=>{e.preventDefault();mbTalk(true)},up=()=>mbTalk(false);b.addEventListener("pointerdown",dn);b.addEventListener("pointerup",up);b.addEventListener("pointerleave",()=>{if(MB.tx&&!MB.open)up()})}
-// Mumble messages are HTML: only text and line breaks are kept
-const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");return esc(d.body.innerText||d.body.textContent||"").replace(/\n/g,"<br>")};
+ const b=$("#mbptt");const dn=e=>{e.preventDefault();mbTalk(true)},up=()=>mbTalk(false);b.addEventListener("pointerdown",dn);b.addEventListener("pointerup",up);b.addEventListener("pointerleave",()=>{if(MB.held)up()})}
+// Mumble messages are HTML: only text, line breaks, links and pictures are kept. 0.7.7: pictures
+// (an <img> with a data: URL, as Mumla on Android and Mumble send them) show; before, only
+// the text was kept, so a picture from a phone arrived as an empty line.
+const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");let out="";
+ const walk=n=>{for(const c of n.childNodes){if(c.nodeType===3){out+=esc(c.textContent);continue}if(c.nodeType!==1)continue;const t=c.tagName;
+  if(t==="BR"){out+="<br>";continue}
+  if(t==="IMG"){const src=c.getAttribute("src")||"";if(/^data:image\/(png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(src))out+=`<img class="mbimg" src="${esc(src.replace(/\s+/g,""))}" alt="Picture" data-act="mbImg" title="Open the picture">`;else out+="[picture]";continue}
+  if(t==="A"){const href=c.getAttribute("href")||"";if(/^https?:\/\//i.test(href)){out+=`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">`;walk(c);out+="</a>"}else walk(c);continue}
+  if(/^(P|DIV|LI|TR)$/.test(t)&&out&&!out.endsWith("<br>"))out+="<br>";
+  if(/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|SVG|MATH)$/.test(t))continue;walk(c)}};
+ walk(d.body);return out.replace(/^(<br>)+|(<br>)+$/g,"")};
+// a picture in the messages opens bigger
+ACT.mbImg=(a,b)=>{const src=b.getAttribute("src");if(!src)return;dialog({title:"Picture",wide:true,cancel:"Close",body:`<img src="${esc(src)}" alt="Picture" style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:8px">`,
+ extra:`<a class="btn" href="${esc(src)}" download="mumble-picture.${(/^data:image\/(\w+)/.exec(src)||[,"png"])[1].replace("jpeg","jpg")}">${svg("download",16)}Save</a>`})};
 function mbSend(o){if(MB.ws&&MB.ws.readyState===1)MB.ws.send(JSON.stringify(o))}
-function mbConnect(v){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];
+function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];MB.lastV=v;MB.handed=false;
  try{MB.ctx=MB.ctx||new AudioContext({sampleRate:48000})}catch(e){}if(MB.ctx&&MB.ctx.state==="suspended")MB.ctx.resume();mbSink();
  const ws=MB.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/mumble");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}));
  ws.onmessage=e=>{if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
-  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
+  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);
+   if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
    case"userGone":{const u=MB.users[m.session];if(u)MB.log.push({sys:1,text:u.name+" left"});delete MB.users[m.session];break}
@@ -244,14 +287,27 @@ async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefin
  try{const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await c.resume();
   MB.stream=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn()});
   await c.audioWorklet.addModule("/assets/mumble-worklet.js");const src=c.createMediaStreamSource(MB.stream),node=new AudioWorkletNode(c,"mic-capture");src.connect(node);MB.mic={src,node};
-  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1)MB.ws.send(d);if(MB.last){MB.last=false;MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
+  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1)MB.ws.send(d);if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
   MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
-  let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();if(MB.stopAfter&&--MB.stopAfter===0){MB.last=true}};return true}
+  let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;
+   // 0.7.7: open microphone sends only while the voice is over the activation level (plus 0.4 s)
+   if(MB.open&&!MB.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);MB.lvl=db;
+    if(db>=(+MBDEV.vad||-50))MB.hang=20;else if(MB.hang>0)MB.hang--;
+    const on=MB.hang>0;if(on!==MB.vadOn){MB.vadOn=on;mbPtt();if(!on){MB.last=true;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();return}}
+    if(!on)return}const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});MB.enc.encode(a);a.close();if(MB.stopAfter&&--MB.stopAfter===0){MB.last=true}};return true}
  catch(e){toast("The microphone could not be used: "+e.message,6000);mbMicOff();return false}}
 function mbMicOff(){MB.sending=false;MB.tx=false;try{MB.mic&&MB.mic.src.disconnect()}catch(e){}try{MB.enc&&MB.enc.close()}catch(e){}try{MB.stream&&MB.stream.getTracks().forEach(t=>t.stop())}catch(e){}MB.mic=MB.enc=MB.stream=null}
-async function mbTalk(on){if(on){if(MB.muted){toast("You are muted");return}if(!await mbMicOn())return;MB.stopAfter=0;MB.last=false;MB.sending=true;MB.tx=true}else if(!MB.open){MB.stopAfter=2;MB.tx=false}mbPtt()}
-function mbPtt(){const b=$("#mbptt");if(b===NOWHERE)return;b.classList.toggle("on",MB.tx);b.innerHTML=svg("audio",16)+(MB.tx?"Talking…":"Hold to talk")}
-ACT.mbOpen=async(v,t)=>{MB.open=t.checked;await mbTalk(MB.open);if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
+// src "open": the open microphone switched on (sends by voice level); otherwise a key or button is held
+async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}if(!await mbMicOn())return;MB.stopAfter=0;MB.last=false;MB.sending=true;MB.tx=true;MB.held=src!=="open"}
+ else{const was=MB.held;MB.held=false;if(!MB.open){MB.stopAfter=2;MB.tx=false}else if(was)MB.vadOn=true /* the level decides again, and ends the speech when quiet */}mbPtt()}
+function mbPtt(){const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("audio",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
+ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
+// 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls
+ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press a key or mouse button…";
+ const done=c=>{removeEventListener("keydown",kd,true);removeEventListener("mousedown",md,true);if(c){MBDEV.ptt=c;mbDevSave();if(MB.me)mbGlobalPtt(true);toast("Push to talk: "+keyName(c))}sp.textContent=keyName(MBDEV.ptt)};
+ const kd=ev=>{ev.preventDefault();ev.stopPropagation();done(ev.code==="Escape"?"":ev.code)},md=ev=>{const c=mbMouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();done(c)};
+ setTimeout(()=>{addEventListener("keydown",kd,true);addEventListener("mousedown",md,true)},50)};
+const mbMouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
 ACT.mbJoin=a=>mbSend({t:"join",channel:+a});
 ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
 ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
@@ -261,19 +317,21 @@ ACT.mbCluster=()=>{MB.cfg=Object.assign(MB.cfg,{server:""});try{localStorage.set
 // (0.7.6: or the key chosen under Audio settings; a key with Ctrl/Alt or a function key also works while typing)
 const mbKeyOk=e=>e.code===MBDEV.ptt&&(MBDEV.ptt!=="Space"||!e.target.closest("input,textarea,select,button"))&&(!e.target.closest("input,textarea")||/^F\d+$|^Pause$|^ScrollLock$/.test(MBDEV.ptt));
 addEventListener("keydown",e=>{if(e.repeat||!MB.me||$("#mbc")===NOWHERE||!mbKeyOk(e))return;e.preventDefault();mbTalk(true)});
-addEventListener("keyup",e=>{if(e.code!==MBDEV.ptt||!MB.me||!MB.tx||MB.open)return;mbTalk(false)});
+addEventListener("keyup",e=>{if(e.code!==MBDEV.ptt||!MB.me||!MB.tx||MB.open&&!MB.held)return;mbTalk(false)});
+addEventListener("mousedown",e=>{if(!MB.me||$("#mbc")===NOWHERE||mbMouseCode(e.button)!==MBDEV.ptt||!MBDEV.ptt.startsWith("Mouse"))return;e.preventDefault();if(!MB.tx||MB.open)mbTalk(true)});
+addEventListener("mouseup",e=>{if(!MB.me||mbMouseCode(e.button)!==MBDEV.ptt||!MBDEV.ptt.startsWith("Mouse"))return;e.preventDefault();if(MB.tx||MB.held)mbTalk(false)});
 
 // ---- 0.7.6: the microphone and speakers to use, a test for each, and the push-to-talk key ----
-const MBDEV={in:"",out:"",ptt:"Space"};try{Object.assign(MBDEV,JSON.parse(localStorage.getItem("at_mbdev")||"{}"))}catch(e){}
+const MBDEV={in:"",out:"",ptt:"Space",vad:-50};try{Object.assign(MBDEV,JSON.parse(localStorage.getItem("at_mbdev")||"{}"))}catch(e){}
 const mbDevSave=()=>{try{localStorage.setItem("at_mbdev",JSON.stringify(MBDEV))}catch(e){}};
 function mbAudioIn(id){const a={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};const d=id!==undefined?id:MBDEV.in;if(d)a.deviceId={exact:d};return a}
 // the Windows app watches the push-to-talk key in every program, not only while this window has the focus
 const mbVk=c=>{let m;if(c==="Space")return 32;if((m=/^Key([A-Z])$/.exec(c)))return m[1].charCodeAt(0);if((m=/^Digit(\d)$/.exec(c)))return 48+ +m[1];if((m=/^F(\d+)$/.exec(c)))return 111+ +m[1];
- return {ControlLeft:162,ControlRight:163,AltLeft:164,AltRight:165,ShiftLeft:160,ShiftRight:161,CapsLock:20,Pause:19,ScrollLock:145,Backquote:192,Insert:45,Home:36,End:35,PageUp:33,PageDown:34,Numpad0:96,NumpadAdd:107,NumpadSubtract:109,NumpadMultiply:106,NumpadDivide:111}[c]||0};
+ return {MouseMiddle:4,Mouse4:5,Mouse5:6,ControlLeft:162,ControlRight:163,AltLeft:164,AltRight:165,ShiftLeft:160,ShiftRight:161,CapsLock:20,Pause:19,ScrollLock:145,Backquote:192,Insert:45,Home:36,End:35,PageUp:33,PageDown:34,Numpad0:96,NumpadAdd:107,NumpadSubtract:109,NumpadMultiply:106,NumpadDivide:111}[c]||0};
 function mbGlobalPtt(on){if(!WV)return;try{WV.postMessage("win:ptt:"+(on?mbVk(MBDEV.ptt):0))}catch(e){}}
-if(WV)WV.addEventListener("message",e=>{if(e.data==="ptt:1"&&MB.me&&!MB.tx&&!document.hasFocus())mbTalk(true);else if(e.data==="ptt:0"&&MB.tx&&!MB.open)mbTalk(false)});
+if(WV)WV.addEventListener("message",e=>{if(e.data==="ptt:1"&&MB.me&&(!MB.tx||MB.open)&&!document.hasFocus())mbTalk(true);else if(e.data==="ptt:0"&&(MB.tx||MB.held)&&(!MB.open||MB.held))mbTalk(false)});
 function mbSink(){if(MB.ctx&&MB.ctx.setSinkId&&MBDEV.out!==undefined)MB.ctx.setSinkId(MBDEV.out||"").catch(()=>{})}
-const keyName=c=>({Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||c.replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
+const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4 (back)",Mouse5:"Mouse button 5 (forward)",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||c.replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
 ACT.mbAudio=async()=>{
  // labels are only given once the page may use a microphone
  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){}
@@ -284,7 +342,8 @@ ACT.mbAudio=async()=>{
  let ptt=MBDEV.ptt,stopTest=()=>{};
  const r=await dialog({title:"Voice: microphone, speakers and push to talk",ok:"Save",body:`<div class="col" style="gap:12px">
   <label class="fld"><span>Microphone</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
-  <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow" style="height:10px"><i id="mdlvl" style="width:0%;transition:width .08s"></i></div></div>
+  <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level"></b></div></div>
+  <label class="fld"><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
   <p class="xs muted" id="mdtinh">Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.</p>
   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
   <div><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Play a test sound</button></div>
@@ -296,15 +355,19 @@ ACT.mbAudio=async()=>{
    try{const s=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn(d.querySelector("#mdin").value)}),c=new AudioContext();if(c.setSinkId)await c.setSinkId(d.querySelector("#mdout").value||"").catch(()=>{});
     const src=c.createMediaStreamSource(s),an=c.createAnalyser();an.fftSize=1024;src.connect(an);const dl=c.createDelay(1);dl.delayTime.value=0.25;src.connect(dl);dl.connect(c.destination);
     bin._s=s;bin._c=c;bin.innerHTML=svg("x",14)+"Stop the test";const buf=new Float32Array(an.fftSize);
-    const tick=()=>{an.getFloatTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v));lvl.style.width=Math.min(100,m*140)+"%";bin._r=requestAnimationFrame(tick)};tick();
+    const tick=()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;const db=20*Math.log10(Math.sqrt(q/buf.length)+1e-9);lvl.style.width=Math.max(0,Math.min(100,(db+70)/60*100))+"%";lvl.style.background=db>=+d.querySelector("#mdvad").value?"var(--good)":"var(--muted)";bin._r=requestAnimationFrame(tick)};tick();
     setTimeout(stopTest,15000)}catch(x){toast("The microphone could not be used: "+x.message,6000)}};
   d.querySelector("#mdin").onchange=()=>{if(bin._s){stopTest();bin.click()}};
   d.querySelector("#mdtout").onclick=async e=>{e.preventDefault();const c=new AudioContext();try{if(c.setSinkId)await c.setSinkId(d.querySelector("#mdout").value||"")}catch(x){toast(x.message)}
    const o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);[523.25,659.25,783.99].forEach((f,i)=>o.frequency.setValueAtTime(f,c.currentTime+i*0.25));g.gain.setValueAtTime(0.2,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+0.9);o.start();o.stop(c.currentTime+0.95);setTimeout(()=>c.close().catch(()=>{}),1200)};
-  const kb=d.querySelector("#mdptt");kb.onclick=e=>{e.preventDefault();kb.textContent="Press a key…";const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")ptt=ev.code;kb.textContent=keyName(ptt);removeEventListener("keydown",h,true)};addEventListener("keydown",h,true)};
- },onOk:(v,d)=>{MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;return true}});
+  const kb=d.querySelector("#mdptt");kb.onclick=e=>{e.preventDefault();kb.textContent="Press a key or mouse button…";
+   const fin=()=>{kb.textContent=keyName(ptt);removeEventListener("keydown",h,true);removeEventListener("mousedown",m,true)};
+   const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")ptt=ev.code;fin()},m=ev=>{const c=mbMouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();ptt=c;fin()};
+   setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
+  const vad=d.querySelector("#mdvad"),mark=d.querySelector("#mdmark"),vv=d.querySelector("#mdvadv");const sv=()=>{mark.style.left=((+vad.value+70)/60*100)+"%";vv.textContent=vad.value+" dB"};vad.oninput=sv;sv();
+ },onOk:(v,d)=>{MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;return true}});
  stopTest();
  if(!r)return;mbDevSave();mbSink();
  // a new microphone takes effect at once
- if(MB.enc){const was=MB.tx;mbMicOff();if(was||MB.open)mbTalk(true)}
+ if(MB.enc){const was=MB.tx;mbMicOff();if(was||MB.open)mbTalk(true,MB.open?"open":undefined)}
  if(MB.me)mbGlobalPtt(true);toast("Saved. Push to talk: "+keyName(MBDEV.ptt))};

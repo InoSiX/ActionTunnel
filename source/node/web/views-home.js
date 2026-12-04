@@ -18,12 +18,12 @@ function tileVal(k,m){if(!m)return"–";switch(k){case"cpu":return pct(m.cpu);ca
  case"net":return fmtRate(m.rx+m.tx);case"gpu":{const t=gpuTemp(m),l=gpuLoad(m);return t==null&&l==null?"–":[t!=null?temp(t):"",l!=null?pct(l):""].filter(Boolean).join(" · ")}}return"–"}
 
 // Home is tiles the user picks per device (same choice as the Android app: it is saved with the account).
-const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"],["cpuRing","CPU ring"],["memRing","Memory ring"],["fanSpin","Fan (spinning)"],["rings","Performance rings",2]];
+const TILE_KINDS=[["cpu","CPU"],["temp","CPU temp"],["cpuGraph","CPU graph"],["mem","Memory"],["memGraph","Memory graph"],["fan","Fan"],["disk","Fullest disk"],["net","Network"],["netGraph","Network graph"],["tempGraph","Temp graph"],["gpu","GPU"],["power","Power buttons",2],["wake","Wake"],["remote","Remote desktop"],["web","Web interface"],["cpuRing","CPU ring"],["memRing","Memory ring"],["fanSpin","Fan (spinning)"],["rings","Performance rings",2],["topCpu","Top CPU apps",2],["topGpu","Top GPU apps",2],["topNet","Top network apps",2],["topDisk","Top disk apps",2]];
 const DEFAULT_TILES=["cpu","temp","cpuGraph","mem","power","wake","web"];
 const isNas=n=>n&&n.os==="synology";
 const canRemote=n=>n&&!isNas(n)&&(hasCap(n,"remote")||n.os==="windows");
 function devIcon(n){return n.os==="synology"?"nas":n.os==="raspberrypi"?"pi":n.os==="android"?"phone":"pc"}
-function tileKinds(n){return TILE_KINDS.filter(t=>t[0]==="power"?hasCap(n,"power"):t[0]==="remote"?canRemote(n):t[0]==="web"?!!n.webUi:t[0]==="gpu"?n.os==="windows":true)}
+function tileKinds(n){return TILE_KINDS.filter(t=>/^top/.test(t[0])?can("procs.view",n.id):t[0]==="power"?hasCap(n,"power"):t[0]==="remote"?canRemote(n):t[0]==="web"?!!n.webUi:t[0]==="gpu"?n.os==="windows":true)}
 function homeTiles(){if(Array.isArray(S.prefs.homeTiles))return S.prefs.homeTiles;
  return S.site.nodes.flatMap(n=>tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>n.id+":"+t[0])).concat((S.site.wakeDevices||[]).map(d=>"wake:"+d.id))}
 const wakeLabel=w=>({ready:"Wakes from sleep and off","sleep-only":"Wakes from sleep only","not-ready":"Wake-on-LAN off"}[w]||"Wake untested");
@@ -31,6 +31,21 @@ S.hist=S.hist||{};
 function pushHist(id,m){const h=S.hist[id]||(S.hist[id]=[]);h.push({cpu:m.cpu,mem:memPct(m),net:(m.rx||0)+(m.tx||0),temp:cpuTemp(m)||0});if(h.length>60)h.shift()}
 const POWER_ACTS=[["sleep","Sleep","power.sleep","moon"],["hibernate","Hibernate","power.sleep","snow"],["restart","Restart","power.restart","restart",1],["shutdown","Shut down","power.restart","power",1],["lock","Lock","power.lock","lock"],["displayoff","Display off","power.lock","screenoff"]];
 function powerActs(n,all){const h=(S.prefs.powerHidden||{}),hid=(h[n.id]||[]).concat(h["*"]||[]);return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0]))&&(all||!hid.includes(a[0])))}
+
+// ---------- the busiest apps (0.7.7) ----------
+// Asked for only while a tile shows them: /api/top measures just the kinds requested.
+const TOPK={topCpu:["cpu","CPU"],topGpu:["gpu","GPU"],topNet:["net","Network"],topDisk:["disk","Disk"]};
+S.top=S.top||{};
+function topRows(kind,r,max){const l=(r&&r[kind])||[],err=r&&r[kind+"Error"];
+ if(!r)return '<p class="xs muted"><span class="spin"></span> Measuring…</p>';
+ if(!l.length)return `<p class="xs muted">${esc(err||(kind==="gpu"?"No app is using the GPU.":kind==="net"?"No app is sending or receiving.":kind==="disk"?"No app is reading or writing.":"Idle."))}</p>`;
+ return `<div class="toplist">${l.slice(0,max||5).map(a=>{const p=Math.max(0,Math.min(100,a.pct||0));
+  const amt=kind==="net"?`<span class="xs muted" title="in ${esc(fmtRate(a.rx||0))} · out ${esc(fmtRate(a.tx||0))}">↓${fmtRate(a.rx||0)} ↑${fmtRate(a.tx||0)}</span>`:kind==="disk"?`<span class="xs muted">${rate(a.rate||0)}</span>`:"";
+  return `<div class="toprow" title="${esc(a.name)}${a.count>1?" · "+a.count+" processes":""}"><span class="ell">${esc(a.name)}${a.count>1?` <span class="xs muted">×${a.count}</span>`:""}</span>${amt}<b class="num">${p.toFixed(p<10?1:0)}%</b><div class="topbar"><i style="width:${p.toFixed(1)}%"></i></div></div>`}).join("")}</div>`}
+// the tiles a device shows on Home, and from them what needs asking for
+function homeKinds(n,en){en=en||homeTiles();const mine=en.filter(x=>x.startsWith(n.id+":"));
+ return (mine.length?mine.map(x=>x.slice(n.id.length+1)):tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>t[0])).filter(k=>tileKinds(n).some(t=>t[0]===k)).filter(k=>n.online||k==="wake")}
+const NO_METRICS=new Set(["power","wake","remote","web","topCpu","topGpu","topNet","topDisk"]);
 
 function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);if(!def)return"";const span=def[2]===2?" span2":"";
  const lbl=`<span class="lbl">${esc(def[1].replace(/ graph$/,""))}</span>`;
@@ -45,6 +60,8 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
   case"cpuGraph":case"memGraph":case"netGraph":case"tempGraph":{const h=S.hist[n.id]||[];const f={cpuGraph:"cpu",memGraph:"mem",netGraph:"net",tempGraph:"temp"}[k];
    const vals=k==="cpuGraph"&&m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x[f]);
    return `<button class="htile act" data-act="tileInfo" data-arg="${n.id}" data-k="${k}"><div class="row between nowrap" style="width:100%">${lbl}<span class="num small">${tileVal(f==="temp"?"temp":f==="net"?"net":f,m)}</span></div>${sparkSVG(vals,k==="netGraph"?0:100,"hspark")}</button>`}
+  case"topCpu":case"topGpu":case"topNet":case"topDisk":{const kind=TOPK[k][0];
+   return `<div class="htile span2 htop"><span class="lbl">${esc(def[1])}</span>${topRows(kind,S.top[n.id])}</div>`}
   // 0.7.1: modern tiles
   case"cpuRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${n.id}" data-k="cpu">${ringSVG(m?m.cpu:0,tileVal("cpu",m),"","cpu","CPU")}</button>`;
   case"memRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${n.id}" data-k="mem">${ringSVG(memPct(m),tileVal("mem",m),m?bytes(m.memUsed):"","mem","RAM")}</button>`;
@@ -59,7 +76,7 @@ VIEWS.home=V=>{
   const unp=(S.site.unpaired||[]);
   const groups=ns.map(n=>{const mine=en.filter(x=>x.startsWith(n.id+":"));
    // a device the saved tile list does not know yet (added, or set up again with a new ID) gets the default tiles (0.6.6)
-   const ks=(mine.length?mine.map(x=>x.slice(n.id.length+1)):tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>t[0])).filter(k=>tileKinds(n).some(t=>t[0]===k)).filter(k=>n.online||k==="wake");
+   const ks=homeKinds(n,en);
    return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.version?`<span class="xs muted" title="Action Tunnel version">v${esc(n.version)}</span>`:""}${n.staleOf?`<span class="pill warn xs" title="An old entry of a device that was set up again">old entry</span>`:""}${n.relay?`<span class="muted" title="Cluster Master: reaches the other Cluster Nodes for you">${svg("hub",14)}</span>`:""}<span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}" title="${esc(nodeState(n))}"></span>${n.waking&&n.waking.state==="waking"?`<span class="pill warn xs" title="Wake-up ${esc(n.waking.by||"")}, ${ago(n.waking.at)}">Waking…</span>`:n.waking&&n.waking.state==="failed"?`<span class="pill crit xs" title="Did not come online within 2 minutes">Didn't wake</span>`:""}${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${n.id}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${n.id}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
     <span class="grow"></span>${n.online&&n.webUi?`<button class="btn sm ghost icon" data-act="dsmWindow" data-arg="${n.id}" title="${isNas(n)?"DSM":"Its web interface"} in an Action Tunnel window">${svg("window",16)}</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open ${isNas(n)?"DSM":"its web interface"} in a browser tab">${svg("link",16)}</a>`:""}<button class="btn sm ghost icon" data-act="devInfo" data-arg="${n.id}" title="About this device">${svg("info",16)}</button><button class="btn sm ghost icon" data-act="homeLayout" data-arg="${n.id}" title="Choose ${esc(n.name)}'s tiles" aria-label="Edit ${esc(n.name)}'s tiles">${svg("edit",16)}</button></div>
     ${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics from ${esc(n.name)}: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${n.id}">Check metrics</button></div>`:""}
@@ -75,7 +92,13 @@ VIEWS.home=V=>{
    `<div class="cols" id="homeExtra">${S.homeExtra||""}</div>`;
   if(!S.homeExtraAt||Date.now()-S.homeExtraAt>60000)drawHomeExtra()};
  draw();
- every(5000,async()=>{const ids=S.site.nodes.filter(n=>n.online&&can("metrics.view",n.id)).map(n=>n.id);await fetchMetrics(ids);ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});if(S.view==="home"&&!$("dialog[open]").open)draw()});
+ // 0.7.7: only what the tiles on screen show is asked for: a device with no metric tile is not
+ // polled for metrics, and the busiest apps are measured only for the kinds shown
+ every(5000,async()=>{const en=homeTiles(),on=S.site.nodes.filter(n=>n.online);
+  const ids=on.filter(n=>can("metrics.view",n.id)&&homeKinds(n,en).some(k=>!NO_METRICS.has(k))).map(n=>n.id);
+  const tops=on.map(n=>[n.id,[...new Set(homeKinds(n,en).filter(k=>TOPK[k]).map(k=>TOPK[k][0]))]]).filter(x=>x[1].length);
+  await Promise.all([fetchMetrics(ids),...tops.map(async([id,ks])=>{try{S.top[id]=await api("/api/top?n=5&k="+ks.join(","),undefined,undefined,id)}catch(e){S.top[id]={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}})]);
+  ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});if(S.view==="home"&&!$("dialog[open]").open)draw()});
  S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
 
 ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
@@ -128,13 +151,12 @@ ACT.homeLayout=async a=>{const en=homeTiles();
  const n=nodeById(a);if(!n)return;
  // what shows now: the saved choice, or the default tiles of a device not chosen for yet
  const mine=en.filter(x=>x.startsWith(n.id+":")).map(x=>x.slice(n.id.length+1)),cur=mine.length?mine:tileKinds(n).filter(t=>DEFAULT_TILES.includes(t[0])).map(t=>t[0]);
- const body=`<p class="xs muted">Tiles shown for ${esc(n.name)} on Home. Saved with your account, on every device.</p><div class="tpick"><div class="chkgrid">${tileKinds(n).map(t=>`<label class="chk" data-hprev="${t[0]}"><input type="checkbox" data-tile="${t[0]}" ${cur.includes(t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div><div class="tprev"><p class="xs muted">Preview · point at a tile</p><div id="hprev" class="hgrid"></div></div></div>
+ const body=`<p class="xs muted">Tiles shown for ${esc(n.name)} on Home. Saved with your account, on every device.</p><p class="xs muted">Point at a tile for a preview with ${esc(n.name)}'s readings.</p><div class="chkgrid" id="hpick">${tileKinds(n).map(t=>`<label class="chk" data-hprev="${t[0]}"><input type="checkbox" data-tile="${t[0]}" ${cur.includes(t[0])?"checked":""}><span>${t[1]}</span></label>`).join("")}</div>
   ${powerActs(n,true).length?`<p class="xs muted">Power buttons on the tile</p><div class="chkgrid">${powerActs(n,true).map(x=>`<label class="chk"><input type="checkbox" data-pwrshow="${x[0]}" ${powerActs(n).includes(x)?"checked":""}><span>${x[1]}</span></label>`).join("")}</div>`:""}`;
  await dialog({title:"Home tiles · "+n.name,body,ok:"Save",extra:`<button class="btn ghost" type="button" id="hlreset">Default tiles</button>`,
   init:d=>{d.querySelector("#hlreset").onclick=e=>{e.preventDefault();d.querySelectorAll("[data-tile]").forEach(x=>x.checked=DEFAULT_TILES.includes(x.dataset.tile))};
-   // 0.7.1: a preview of the tile under the pointer (or the one just ticked), with this device's readings
-   const pv=d.querySelector("#hprev"),show=k=>{if(!k)return;let h="";try{h=homeTile(n,k)}catch(e){}pv.innerHTML=h||'<p class="xs muted">No preview</p>';pv.querySelectorAll("button").forEach(b=>{b.disabled=true;b.removeAttribute("data-act")})};
-   d.querySelectorAll("[data-hprev]").forEach(l=>{l.addEventListener("mouseenter",()=>show(l.dataset.hprev));l.addEventListener("focusin",()=>show(l.dataset.hprev))});show((cur||[])[0])},
+   // 0.7.7: the preview of the tile under the pointer floats next to it, with this device's readings
+   hoverPreview(d.querySelector("#hpick"),"[data-hprev]",l=>l.dataset.hprev,k=>{const had=S.top[n.id];if(TOPK[k]&&!had&&typeof SAMPLE_TOP!=="undefined")S.top[n.id]=SAMPLE_TOP;let h;try{h=homeTile(n,k)}finally{S.top[n.id]=had}return h?`<div class="hgrid">${h}</div><p class="xs muted" style="margin-top:6px">${esc((TILE_KINDS.find(t=>t[0]===k)||[k,k])[1])}</p>`:""})},
   onOk:async(v,d)=>{const on=[...d.querySelectorAll("[data-tile]")].filter(x=>x.checked).map(x=>n.id+":"+x.dataset.tile);
    // the other devices keep what they show; this one gets its new choice ("_none" keeps an empty choice empty)
    S.prefs.homeTiles=en.filter(x=>!x.startsWith(n.id+":")).concat(on.length?on:[n.id+":_none"]);

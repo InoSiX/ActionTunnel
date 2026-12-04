@@ -115,6 +115,10 @@ object Footer {
     }
 }
 
+/** Where the bar's top edge runs under the tab, and the tab's width (0.7.7). */
+private val TAB_LINE = 18.dp
+private val TAB_W = 76.dp
+
 @Composable
 fun AppFooter() {
     var edit by remember { mutableStateOf(false) }
@@ -122,19 +126,35 @@ fun AppFooter() {
     val all = Footer.catalog()
     val chosen = Footer.keys.mapNotNull { k -> all.find { it.key == k } }
     val edge = MaterialTheme.colorScheme.outline
-    // 0.7.6: a border along the top and bottom of the bar; the edit button is three dots at the far right of the Apps title
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).drawBehind {
+    val face = MaterialTheme.colorScheme.surface
+    // 0.7.7: the handle is a folder tab sticking up out of the bar's top edge, not a solid strip;
+    // the edit button is three dots at the far right, a border along the top (around the tab) and bottom
+    Column(Modifier.fillMaxWidth().drawBehind {
         val w = 1.dp.toPx()
-        drawLine(edge, androidx.compose.ui.geometry.Offset(0f, w / 2), androidx.compose.ui.geometry.Offset(size.width, w / 2), w)
+        drawRect(face, androidx.compose.ui.geometry.Offset(0f, TAB_LINE.toPx()), androidx.compose.ui.geometry.Size(size.width, size.height - TAB_LINE.toPx()))
         drawLine(edge, androidx.compose.ui.geometry.Offset(0f, size.height - w / 2), androidx.compose.ui.geometry.Offset(size.width, size.height - w / 2), w)
     }) {
-        // the handle: always there, a tap opens or closes the footer
-        Box(Modifier.fillMaxWidth().height(28.dp)) {
-            Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(8.dp)).clickable { Footer.toggle() }.padding(horizontal = 24.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (Footer.open) "Hide apps" else "Show apps", Modifier.size(18.dp), tint = muted())
+        // the handle: always there, a tap on the tab opens or closes the footer
+        Box(Modifier.fillMaxWidth().height(30.dp).drawBehind {
+            val w = 1.dp.toPx(); val line = TAB_LINE.toPx() - w / 2; val top = w / 2
+            val half = TAB_W.toPx() / 2; val slant = 14.dp.toPx(); val cx = size.width / 2
+            val x0 = cx - half - slant; val x1 = cx - half; val x2 = cx + half; val x3 = cx + half + slant
+            val tab = androidx.compose.ui.graphics.Path().apply {
+                moveTo(x0, line)
+                cubicTo(x0 + slant * 0.55f, line, x1 - slant * 0.45f, top, x1, top)
+                lineTo(x2, top)
+                cubicTo(x2 + slant * 0.45f, top, x3 - slant * 0.55f, line, x3, line)
+            }
+            drawPath(androidx.compose.ui.graphics.Path().apply { addPath(tab); close() }, face)
+            val outline = androidx.compose.ui.graphics.Path().apply { moveTo(0f, line); lineTo(x0, line); addPath(tab); lineTo(size.width, line) }
+            drawPath(outline, edge, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+        }) {
+            Row(Modifier.align(Alignment.TopCenter).width(TAB_W).height(TAB_LINE).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).clickable { Footer.toggle() },
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (Footer.open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (Footer.open) "Hide apps" else "Show apps", Modifier.size(16.dp), tint = muted())
                 Text("Apps", fontSize = 11.sp, color = muted())
             }
-            IconButton({ edit = true }, Modifier.align(Alignment.CenterEnd).size(36.dp)) { Icon(Icons.Outlined.MoreHoriz, "Choose the apps", Modifier.size(20.dp), tint = muted()) }
+            IconButton({ edit = true }, Modifier.align(Alignment.BottomEnd).size(30.dp)) { Icon(Icons.Outlined.MoreHoriz, "Choose the apps", Modifier.size(20.dp), tint = muted()) }
         }
         AnimatedVisibility(Footer.open) {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

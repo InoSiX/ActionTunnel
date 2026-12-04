@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -162,13 +163,54 @@ val TILE_KINDS = listOf(
     TileDef("netGraph", "Network graph"), TileDef("tempGraph", "Temp graph"), TileDef("power", "Power buttons", 2), TileDef("wake", "Wake"),
     TileDef("remote", "Remote desktop"), TileDef("web", "Web interface"),
     TileDef("cpuRing", "CPU ring"), TileDef("memRing", "Memory ring"), TileDef("fanSpin", "Fan (spinning)"), TileDef("rings", "Performance rings", 2),
+    // 0.7.7: the busiest apps, as on the web
+    TileDef("topCpu", "Top CPU apps", 2), TileDef("topGpu", "Top GPU apps", 2), TileDef("topNet", "Top network apps", 2), TileDef("topDisk", "Top disk apps", 2),
 )
+
+/** The busiest apps (0.7.7): asked for only for the kinds shown, so a device does no extra work otherwise. */
+val TOPK = mapOf("topCpu" to "cpu", "topGpu" to "gpu", "topNet" to "net", "topDisk" to "disk")
+val NO_METRICS = setOf("power", "wake", "remote", "web") + TOPK.keys
+object TopApps {
+    val cache = androidx.compose.runtime.mutableStateMapOf<String, JSONObject>()
+    suspend fun fetch(want: Map<String, List<String>>) = coroutineScope {
+        want.map { (id, ks) -> async {
+            cache[id] = try { AppState.api("GET", "/api/top?n=5&k=" + ks.joinToString(","), null, id) }
+            catch (e: Exception) { jobj("cpuError" to (e.message ?: ""), "gpuError" to (e.message ?: ""), "netError" to (e.message ?: ""), "diskError" to (e.message ?: "")) }
+        } }.awaitAll()
+    }
+}
+
+@Composable
+fun TopList(kind: String, r: JSONObject?) {
+    if (r == null) { Text("Measuring…", color = muted(), fontSize = 12.sp); return }
+    val l = r.a(kind).objs()
+    if (l.isEmpty()) {
+        Text(r.s(kind + "Error").ifEmpty { when (kind) { "gpu" -> "No app is using the GPU."; "net" -> "No app is sending or receiving."; "disk" -> "No app is reading or writing."; else -> "Idle." } }, color = muted(), fontSize = 12.sp)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        l.take(5).forEach { a ->
+            val p = a.d("pct").coerceIn(0.0, 100.0)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(a.s("name") + if (a.i("count") > 1) " ×${a.i("count")}" else "", fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                when (kind) {
+                    "net" -> Text("↓${rate(a.d("rx"))} ↑${rate(a.d("tx"))}", color = muted(), fontSize = 11.sp, maxLines = 1)
+                    "disk" -> Text(rate(a.d("rate")), color = muted(), fontSize = 11.sp, maxLines = 1)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (p < 10) "%.1f%%".format(p) else "${p.toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Bar(p / 100)
+        }
+    }
+}
 
 fun tileKinds(n: JSONObject): List<TileDef> = TILE_KINDS.filter {
     when (it.kind) {
         "power" -> hasPower(n)
         "remote" -> canRemote(n)
         "web" -> n.s("webUi").isNotEmpty()
+        "topCpu", "topGpu", "topNet", "topDisk" -> AppState.can("procs.view", n.s("id"))
         "fan", "fanSpin" -> n.s("os") == "windows" || Metrics.sensors(Metrics.cache[n.s("id")], "fan").isNotEmpty()
         else -> true
     }
@@ -203,7 +245,15 @@ fun HomeScreen() {
     var layout by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var info by remember { mutableStateOf<JSONObject?>(null) }
-    Every(5000, AppState.site.s("siteId")) { Metrics.fetch(AppState.nodes().filter { it.b("online") && AppState.can("metrics.view", it.s("id")) }.map { it.s("id") }) }
+    // 0.7.7: only what the tiles on screen show is asked for
+    Every(5000, AppState.site.s("siteId")) {
+        val en = homeTiles(); val on = AppState.nodes().filter { it.b("online") }
+        fun kinds(n: JSONObject) = en.filter { it.startsWith(n.s("id") + ":") }.map { it.substringAfter(":") }
+        coroutineScope {
+            launch { Metrics.fetch(on.filter { n -> AppState.can("metrics.view", n.s("id")) && kinds(n).any { it !in NO_METRICS } }.map { it.s("id") }) }
+            launch { TopApps.fetch(on.associate { n -> n.s("id") to kinds(n).mapNotNull { TOPK[it] }.distinct() }.filterValues { it.isNotEmpty() }) }
+        }
+    }
     val nodes = AppState.nodes().ifEmpty {
         // offline: show what this phone remembers, so it can still wake devices
         Store.site()?.nodes?.map { jobj("id" to it.id, "name" to it.name, "kind" to it.kind, "online" to false, "wake" to "unknown") } ?: emptyList()
@@ -414,6 +464,10 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             val h = Metrics.hist[id] ?: emptyList()
             val vals = when (def.kind) { "cpuGraph" -> m?.a("cpuHist")?.nums()?.takeIf { it.size > 1 } ?: h.map { it.cpu }; "memGraph" -> h.map { it.mem }; "tempGraph" -> h.map { it.temp }; else -> h.map { it.net } }
             Spark(vals, if (def.kind == "netGraph") (vals.maxOrNull() ?: 1.0).coerceAtLeast(1.0) else 100.0, 34)
+        }
+        "topCpu", "topGpu", "topNet", "topDisk" -> TileBox {
+            TileLabel(def.label)
+            TopList(TOPK[def.kind] ?: "cpu", TopApps.cache[id])
         }
         // 0.7.1: the modern tiles, as on the web
         "cpuRing" -> TileBox(onClick = onOpen) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Ring(m?.d("cpu") ?: 0.0, tileValue("cpu", m), "CPU", "cpu") } }

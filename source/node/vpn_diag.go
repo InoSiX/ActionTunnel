@@ -370,6 +370,27 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	out["holderTest"] = test
+	// 0.7.7: HTTPS: the site's own certificate, and the web pages of the routers this device
+	// hosts as addons (where HTTP may be sent on to HTTPS, or the certificate may be wrong)
+	hctx, hcancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ddns := ""
+	if hn != nil {
+		ddns = hn.DDNS
+	}
+	checks := map[string]any{"site": a.siteHTTPSCheck(hctx, ddns)}
+	a.mu.Lock()
+	routers := map[string]string{}
+	for _, rr := range a.recList("connector") {
+		if cr := decode[ConnRec](rr); cr != nil && cr.Type == "asus" && cr.Settings["url"] != "" && a.connectorHost(*cr) == me {
+			routers[cr.Name] = cr.Settings["url"]
+		}
+	}
+	a.mu.Unlock()
+	for n, u := range routers {
+		checks["router "+n] = a.httpsCheck(hctx, u, "")
+	}
+	hcancel()
+	out["https"] = checks
 	writeJSON(w, 200, out)
 }
 

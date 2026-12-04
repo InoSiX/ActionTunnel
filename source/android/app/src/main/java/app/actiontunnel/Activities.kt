@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
@@ -84,6 +86,7 @@ fun ActivitiesScreen() {
 
 // ---------- Chat ----------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen() {
     val ctx = LocalContext.current
@@ -119,7 +122,11 @@ fun ChatScreen() {
         while (true) {
             try {
                 val r = AppState.api("GET", "/api/chat?since=$seq&wait=${if (seq > 0) 1 else 0}&chans=${enc(cur)}", null, master)
-                val fresh = r.a("msgs").objs().filter { it.l("seq") > seq }
+                val fresh0 = r.a("msgs").objs().filter { it.l("seq") > seq }
+                // 0.7.7: a line deleted by the master goes from everyone's view
+                val gone = fresh0.filter { it.s("kind") == "delete" }.mapNotNull { it.s("text").toLongOrNull() }.toSet()
+                val fresh = fresh0.filter { it.s("kind") != "delete" && it.l("seq") !in gone }
+                if (gone.isNotEmpty()) msgs.removeAll { it.l("seq") in gone }
                 msgs.addAll(fresh); if (msgs.size > 2000) repeat(msgs.size - 2000) { msgs.removeAt(0) }
                 seq = r.l("seq"); chans = r.a("channels").objs(); me = r.s("me"); err = ""; fails = 0
                 if (fresh.isNotEmpty()) { val n = msgs.count { it.s("chan") == cur }; if (n > 0) list.animateScrollToItem(n - 1) }
@@ -127,6 +134,15 @@ fun ChatScreen() {
         }
     }
     val shown = msgs.filter { it.s("chan") == cur && (showJP || it.s("kind") !in listOf("join", "part")) }
+    // 0.7.7: the master (or an account that manages users) deletes a message with a long press
+    val canDelete = AppState.me.b("master") || AppState.can("users.manage", "*")
+    var delMsg by remember { mutableStateOf<JSONObject?>(null) }
+    delMsg?.let { d ->
+        ConfirmDialog("Delete ${d.s("nick")}'s message for everyone?", d.s("text").take(140).ifEmpty { d.optJSONObject("file")?.s("name") ?: "" }, "Delete", danger = true, onDismiss = { delMsg = null }) {
+            try { AppState.api("DELETE", "/api/chat?seq=${d.l("seq")}", null, master); msgs.removeAll { it.l("seq") == d.l("seq") } }
+            catch (e: Exception) { AppState.toast(e.message ?: "") } finally { delMsg = null }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             (listOf(cur) + chans.map { it.s("name") }).distinct().forEach { c -> FilterChip(c == cur, { cur = c }, { Text(c) }) }
@@ -145,7 +161,7 @@ fun ChatScreen() {
                         val f = m.optJSONObject("file") ?: JSONObject()
                         Column {
                             Text("${m.s("nick")}  ·  $time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)).clickable { scope.launch { saveChatFile(ctx, master, f) } }.padding(10.dp),
+                            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)).combinedClickable(onClick = { scope.launch { saveChatFile(ctx, master, f) } }, onLongClick = if (canDelete) ({ delMsg = m }) else null).padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.InsertDriveFile, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.padding(horizontal = 8.dp)) { Text(f.s("name"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(bytesText(f.l("size")) + " · tap to save", fontSize = 12.sp, color = muted()) }
@@ -154,6 +170,7 @@ fun ChatScreen() {
                         }
                     }
                     else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .then(if (canDelete) Modifier.combinedClickable(onClick = {}, onLongClick = { delMsg = m }) else Modifier)
                         .background(if (m.s("nick") == me) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface)
                         .border(1.dp, if (m.s("nick") == me) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp)) {

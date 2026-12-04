@@ -448,6 +448,22 @@ namespace ActionTunnel.Desktop
             StartPosition = FormStartPosition.CenterScreen;
         }
 
+        /// <summary>Only pop-outs follow the page's size request (see PopForm).</summary>
+        protected virtual void FitTo(string wh) { }
+
+        /// <summary>Resizes the window so its page area is w × h page pixels, centred where it was and kept on its screen.</summary>
+        protected void ResizeClient(int w, int h)
+        {
+            double k = (DeviceDpi > 0 ? DeviceDpi : 96) / 96.0;
+            var wa = Screen.FromControl(this).WorkingArea;
+            int ww = Math.Min(wa.Width, Math.Max(MinimumSize.Width, (int)Math.Round(w * k) + (Width - ClientSize.Width)));
+            int hh = Math.Min(wa.Height, Math.Max(MinimumSize.Height, (int)Math.Round(h * k) + (Height - ClientSize.Height)));
+            var c = new Point(Left + Width / 2, Top + Height / 2);
+            int x = Math.Max(wa.Left, Math.Min(wa.Right - ww, c.X - ww / 2)), y = Math.Max(wa.Top, Math.Min(wa.Bottom - hh, c.Y - hh / 2));
+            if (WindowState != FormWindowState.Normal) return;
+            Bounds = new Rectangle(x, y, ww, hh);
+        }
+
         /// <summary>Makes the browser, shared by every window (one profile: one sign-in).</summary>
         protected async Task<bool> InitWebAsync()
         {
@@ -637,6 +653,8 @@ namespace ActionTunnel.Desktop
                 return true;
             }
             if (msg.StartsWith("win:top:")) { TopMost = msg.EndsWith("1"); return true; }
+            // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
+            if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:dsm:")) { TrayContext.Current?.OpenDsm(msg.Substring(8)); return true; }
             // 0.7.5: the page's clipboard, read and written here (see clipRead in core.js)
@@ -880,7 +898,9 @@ namespace ActionTunnel.Desktop
             Text = "Action Tunnel";
             Key = "pop-" + route;
             MinimumSize = new Size(300, 220);
-            PlaceWindow(760, 620);
+            saved = WinStore.Get(Key, "bounds") != "";
+            // voice opens at the size its controls need (0.7.7), the others at a fixed default
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             Load += async (o, e) =>
             {
@@ -890,6 +910,23 @@ namespace ActionTunnel.Desktop
                 hover.Tick += (s, a) => SendHover();
                 hover.Start();
             };
+        }
+
+        readonly bool saved;
+        bool fitted;
+        /// <summary>
+        /// 0.7.7: the voice window always opens at the size its page asks for (every control
+        /// visible, no scroll bars), keeping its place; another pop-out only when it has no
+        /// remembered size yet. Once per window.
+        /// </summary>
+        protected override void FitTo(string wh)
+        {
+            if (fitted) return;
+            fitted = true;
+            if (saved && !route.StartsWith("voice")) return;
+            var p = wh.Split(':');
+            if (p.Length == 2 && int.TryParse(p[0], out var w) && int.TryParse(p[1], out var h) && w > 200 && h > 150 && w < 4000 && h < 3000)
+                ResizeClient(w, h);
         }
 
         // 0.7.2: whether the pointer is over the window, from its bounds. The page's own

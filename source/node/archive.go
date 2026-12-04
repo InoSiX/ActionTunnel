@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,8 +54,8 @@ func arcKind(name string) string {
 		return "tar"
 	case strings.HasSuffix(n, ".gz"):
 		return "gz"
-	case strings.HasSuffix(n, ".7z"), strings.HasSuffix(n, ".rar"):
-		return "7z"
+	case strings.HasSuffix(n, ".7z"), strings.HasSuffix(n, ".rar"), rarOldVol.MatchString(n):
+		return "7z" // RAR volumes too: name.rar with name.r00, name.r01… (0.7.7)
 	case strings.HasSuffix(n, ".tar.xz"), strings.HasSuffix(n, ".txz"), strings.HasSuffix(n, ".tar.zst"), strings.HasSuffix(n, ".tzst"),
 		strings.HasSuffix(n, ".xz"), strings.HasSuffix(n, ".iso"), strings.HasSuffix(n, ".cab"), strings.HasSuffix(n, ".cpio"), strings.HasSuffix(n, ".lzh"), strings.HasSuffix(n, ".ar"):
 		return "lib" // libarchive only (0.7.0)
@@ -206,7 +207,7 @@ func walkArchive(file, name string, fn func(e arcEntry, r io.Reader) error) erro
 		}
 		return errors.New("this kind of archive needs libarchive (bsdtar) on the device that holds it: built into Windows 10 and 11; on Linux the libarchive-tools package")
 	}
-	return errors.New("not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar)")
+	return errors.New("not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar and its parts)")
 }
 
 // walk7z lists with 7-Zip, then streams each file entry it is asked for.
@@ -286,9 +287,106 @@ func (l *lazy7z) Close() error {
 	return nil
 }
 
+// ---------- RAR in parts (0.7.7) ----------
+// A RAR split in volumes is either name.part1.rar, name.part2.rar… or name.rar, name.r00,
+// name.r01… 7-Zip reads all of them when it is given the first one, with the others next to
+// it. Any volume the person picks stands for the whole set.
+
+var (
+	rarOldVol = regexp.MustCompile(`(?i)\.r(\d{2,3})$`)
+	rarNewVol = regexp.MustCompile(`(?i)^(.*)\.part(\d+)\.rar$`)
+)
+
+// rarSet: the first volume and every volume of the set the file belongs to, from the folder's
+// listing; just the file itself when it is not part of a set.
+func rarSet(st Store, p string) (string, []string) {
+	dir, base := path.Dir(p), path.Base(p)
+	ents, err := st.List(dir)
+	if err != nil {
+		return p, []string{p}
+	}
+	join := func(n string) string { return path.Join(dir, n) }
+	var stem string
+	isVol := func(n string) bool { return false }
+	if m := rarNewVol.FindStringSubmatch(base); m != nil {
+		stem = strings.ToLower(m[1])
+		isVol = func(n string) bool {
+			x := rarNewVol.FindStringSubmatch(n)
+			return x != nil && strings.ToLower(x[1]) == stem
+		}
+	} else if lb := strings.ToLower(base); strings.HasSuffix(lb, ".rar") || rarOldVol.MatchString(lb) {
+		stem = strings.TrimSuffix(lb, ".rar")
+		if m := rarOldVol.FindStringIndex(lb); m != nil {
+			stem = lb[:m[0]]
+		}
+		isVol = func(n string) bool {
+			ln := strings.ToLower(n)
+			return ln == stem+".rar" || (rarOldVol.MatchString(ln) && ln[:rarOldVol.FindStringIndex(ln)[0]] == stem)
+		}
+	} else {
+		return p, []string{p}
+	}
+	first, firstN, all := "", -1, []string{}
+	for _, e := range ents {
+		if e.Dir || !isVol(e.Name) {
+			continue
+		}
+		all = append(all, join(e.Name))
+		n := 0 // order: .part1.rar / name.rar first
+		if m := rarNewVol.FindStringSubmatch(e.Name); m != nil {
+			n, _ = strconv.Atoi(m[2])
+		} else if m := rarOldVol.FindStringSubmatch(e.Name); m != nil {
+			k, _ := strconv.Atoi(m[1])
+			n = k + 1
+		}
+		if firstN < 0 || n < firstN {
+			first, firstN = join(e.Name), n
+		}
+	}
+	if first == "" {
+		return p, []string{p}
+	}
+	return first, all
+}
+
 // localArchive gives a path on this device for the archive: its own file when it is in a
-// published folder here, else a temporary copy (removed by the returned function).
+// published folder here, else a temporary copy (removed by the returned function). For a RAR
+// in volumes it is the first volume, with all the others beside it.
 func (a *App) localArchive(st Store, l Loc) (string, func(), error) {
+	if arcKind(l.Path) == "7z" && !strings.HasSuffix(strings.ToLower(l.Path), ".7z") {
+		if first, vols := rarSet(st, l.Path); len(vols) > 1 || first != l.Path {
+			if ls, ok := st.(*localStore); ok {
+				p, err := ls.abs(first)
+				return p, func() {}, err
+			}
+			dir, err := os.MkdirTemp(filepath.Join(a.dir, "extract-tmp"), "rar-*")
+			if err != nil {
+				os.MkdirAll(filepath.Join(a.dir, "extract-tmp"), 0o700)
+				if dir, err = os.MkdirTemp(filepath.Join(a.dir, "extract-tmp"), "rar-*"); err != nil {
+					return "", nil, err
+				}
+			}
+			done := func() { os.RemoveAll(dir) }
+			for _, v := range vols {
+				r, err := st.Open(v, 0)
+				if err != nil {
+					done()
+					return "", nil, err
+				}
+				f, err := os.Create(filepath.Join(dir, path.Base(v)))
+				if err == nil {
+					_, err = io.Copy(f, r)
+					f.Close()
+				}
+				r.Close()
+				if err != nil {
+					done()
+					return "", nil, err
+				}
+			}
+			return filepath.Join(dir, path.Base(first)), done, nil
+		}
+	}
 	if ls, ok := st.(*localStore); ok {
 		p, err := ls.abs(l.Path)
 		return p, func() {}, err
@@ -325,7 +423,7 @@ func (a *App) hFsArchive(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if arcKind(l.Path) == "" {
-		fail(w, 400, "not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar)")
+		fail(w, 400, "not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar and its parts)")
 		return
 	}
 	if a.fsRoute(w, r, c, l) {

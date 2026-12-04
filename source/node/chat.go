@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -316,6 +318,37 @@ func (a *App) hChatSend(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	h.joinLocked(in.Chan, nick, c.Name, nil)
 	m := h.addLocked(chatMsg{Chan: in.Chan, Nick: nick, User: c.Name, Kind: kind, Text: text})
 	writeJSON(w, 200, map[string]any{"ok": true, "seq": m.Seq})
+}
+
+// DELETE /api/chat?seq=N (0.7.7): the master or an account that manages users removes a line
+// (and its file). Everyone's view drops it: a "delete" line naming it goes out like any other,
+// so the apps that already showed it take it away. IRC programs keep what they received.
+func (a *App) hChatDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !c.U.Master && !c.U.can("users.manage", "*") {
+		fail(w, 403, "only the master or an administrator can delete chat messages")
+		return
+	}
+	seq, _ := strconv.ParseInt(r.URL.Query().Get("seq"), 10, 64)
+	h := a.chat()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, m := range h.msgs {
+		if m.Seq != seq {
+			continue
+		}
+		if m.Kind == "delete" {
+			break
+		}
+		h.msgs = append(h.msgs[:i:i], h.msgs[i+1:]...)
+		if m.File != nil && m.File.ID != "" && !strings.ContainsAny(m.File.ID, `/\.`) {
+			os.Remove(filepath.Join(a.chatFileDir(), m.File.ID))
+		}
+		h.addLocked(chatMsg{Chan: m.Chan, Nick: a.chatNick(c, r.URL.Query().Get("device")), User: c.Name, Kind: "delete", Text: strconv.FormatInt(seq, 10)})
+		a.auditLog(c, "chat.delete", fmt.Sprintf("%s: %s: %.80s", m.Chan, m.Nick, m.Text), true)
+		okJSON(w)
+		return
+	}
+	fail(w, 404, "that message is no longer there")
 }
 
 // ---------- IRC over TLS for ordinary IRC programs ----------

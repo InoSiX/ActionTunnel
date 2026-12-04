@@ -37,12 +37,13 @@ import org.json.JSONObject
 // Inside a compressed file (0.6.6): its contents, what to take out, and where it goes (any
 // device or storage). The device that holds the archive extracts it and sends the files.
 
-fun isArchive(n: String) = Regex("""\.(zip|tar|tgz|tbz2?|gz|7z|rar)$""", RegexOption.IGNORE_CASE).containsMatchIn(n)
+/** 0.7.7: RAR volumes too (name.part2.rar, name.r00): any of them opens the whole set. */
+fun isArchive(n: String) = Regex("""\.(zip|tar|tgz|tbz2?|gz|7z|rar|r\d{2,3})$""", RegexOption.IGNORE_CASE).containsMatchIn(n)
 
 @Composable
 fun ArchiveDialog(loc: String, dstDefault: String, onDismiss: () -> Unit) {
     val name = loc.substringAfterLast('/')
-    val stem = name.replace(Regex("""\.(tar\.(gz|bz2)|tgz|tbz2?|zip|tar|gz|7z|rar)$""", RegexOption.IGNORE_CASE), "")
+    val stem = name.replace(Regex("""\.part\d+\.rar$""", RegexOption.IGNORE_CASE), "").replace(Regex("""\.(tar\.(gz|bz2)|tgz|tbz2?|zip|tar|gz|7z|rar|r\d{2,3})$""", RegexOption.IGNORE_CASE), "")
     var ents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var total by remember { mutableStateOf(0L) }
     var err by remember { mutableStateOf("") }
@@ -71,6 +72,14 @@ fun ArchiveDialog(loc: String, dstDefault: String, onDismiss: () -> Unit) {
             else {
                 val chosen = ents.filter { !it.b("dir") && (sel.isEmpty() || covered(it.s("name"))) }
                 Text("${ents.count { !it.b("dir") }} files · ${mb(total.toDouble())} · " + if (sel.isEmpty()) "nothing ticked: everything" else "${chosen.size} chosen", fontSize = 12.sp, color = muted())
+                // 0.7.7: everything or nothing in one tap (the top-level entries cover all the rest)
+                val tops = ents.map { it.s("name") }.filter { '/' !in it }
+                val all = tops.isNotEmpty() && tops.all { it in sel }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.TriStateCheckbox(if (all) androidx.compose.ui.state.ToggleableState.On else if (sel.isEmpty()) androidx.compose.ui.state.ToggleableState.Off else androidx.compose.ui.state.ToggleableState.Indeterminate,
+                        { sel.clear(); if (!all) sel.addAll(tops) })
+                    Text(if (all) "Untick all" else "Tick all", fontSize = 13.sp)
+                }
                 LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     itemsIndexed(ents) { _, e ->
                         val n = e.s("name"); val depth = n.count { it == '/' }; val on = covered(n)

@@ -272,7 +272,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			return 0, nil, err
 		}
 		n := binary.BigEndian.Uint32(h[2:])
-		if n > 1<<20 {
+		if n > 2<<20 { // a picture message is up to 1 MiB (0.7.7)
 			return 0, nil, errors.New("too large")
 		}
 		b := make([]byte, n)
@@ -336,7 +336,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	}
 	ms.broadcastLocked(mUserState, ms.userState(s), 0)
 	s.queue(mServerSync, pbuf{}.uint(1, uint64(s.id)).uint(2, 558000).str(3, "Welcome to the Action Tunnel voice chat, hosted by "+ms.a.node.Name+".").uint(4, mumblePerms))
-	s.queue(mServerConfig, pbuf{}.uint(1, 558000).boolean(3, true).uint(4, 5000).uint(6, 100))
+	// 0.7.7: image_message_length (5) too, so Mumla and Mumble may send pictures; before, it was
+	// unset and every message over 5000 bytes (any picture) was dropped here
+	s.queue(mServerConfig, pbuf{}.uint(1, 558000).boolean(3, true).uint(4, mumbleTextMax).uint(5, mumbleImageMax).uint(6, 100))
 	ms.mu.Unlock()
 	logf("mumble: %s joined from %s", disp, ip)
 	defer func() {
@@ -460,7 +462,7 @@ func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
 			msg = string(f.b)
 		}
 	}
-	if msg == "" || len(msg) > 5000 {
+	if msg == "" || len(msg) > mumbleImageMax || (len(msg) > mumbleTextMax && !strings.Contains(strings.ToLower(msg), "<img")) {
 		return
 	}
 	ms.mu.Lock()
@@ -489,6 +491,13 @@ func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
 		}
 	}
 }
+
+// Text messages: plain ones up to 5000 bytes, ones with a picture (an <img> with a data: URL,
+// as Mumla and Mumble send them) up to 1 MiB (0.7.7).
+const (
+	mumbleTextMax  = 5000
+	mumbleImageMax = 1 << 20
+)
 
 // makeChannel: a new temporary channel under another one; its maker moves into it
 func (ms *mumbleServer) makeChannel(s *mumbleSess, b []byte) {

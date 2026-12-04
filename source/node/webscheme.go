@@ -79,6 +79,12 @@ func (a *App) webSchemeKnown(raw string) string {
 	return otherScheme(u).String()
 }
 
+// schemeWritten: the address says http:// or https:// itself
+func schemeWritten(raw string) bool {
+	l := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
 // webAnswers: anything that speaks HTTP back counts (a login page, a redirect, even 401).
 func webAnswers(ctx context.Context, u string) bool {
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -104,6 +110,18 @@ func (a *App) webSchemeProbe(raw string, force bool) string {
 		return raw
 	}
 	key := webSchemeKey(u)
+	// 0.7.7: an address written with its scheme (http://router) means that scheme. It is
+	// used whenever it answers, even when the other one answers too (an ASUS router serves
+	// both, and HTTPS used to win); only when it does not answer is the other one tried.
+	if schemeWritten(raw) {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		ok := webAnswers(ctx, u.String())
+		cancel()
+		if ok {
+			return u.String()
+		}
+		force = true
+	}
 	a.mu.Lock()
 	ws := decode[webSchemeRec](a.recGet("webscheme", key))
 	a.mu.Unlock()

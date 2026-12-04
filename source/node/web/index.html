@@ -84,6 +84,8 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;font-weight:500;color:var(--muted);padding:6px 8px;white-space:nowrap}
 th[data-sort]{cursor:pointer}
+/* 0.7.7: table headers stay in view while the list scrolls (file panes, archives, tasks) */
+.filelist thead th,.tmt thead th,.scroll thead th,.qblist thead th{position:sticky;top:0;z-index:2;background:var(--surface);box-shadow:inset 0 -1px 0 var(--line)}
 td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:middle}
 tr.sel td{background:var(--raised)}
 td.r,th.r{text-align:right}
@@ -260,7 +262,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .dstk{display:grid;grid-template-columns:32px 1fr 46px;align-items:center;gap:6px;flex:1;min-height:0}.dstk .num{text-align:right}
 .dstkg{height:100%;min-height:12px;border-bottom:1px solid var(--line)}
 .todo{display:flex;flex-direction:column;gap:2px;min-height:100%}
-.tdr{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid var(--line)}
+.tdr{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid var(--line)}
 .tdr.done .tdx{text-decoration:line-through;opacity:.55}
 .tdr .chk{gap:0}.tdr .chk input{margin:0}
 .tdx{overflow:hidden;white-space:nowrap;font-size:13px;min-width:0}.tdx>span{display:inline-block;padding-right:12px}
@@ -268,6 +270,8 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .tdx.ov{mask-image:linear-gradient(90deg,#000 85%,transparent)}
 @keyframes tdmarq{0%,15%{transform:translateX(0)}85%,100%{transform:translateX(var(--ov))}}
 .tdrm{background:none;border:0;color:var(--muted);cursor:pointer;font-size:15px;padding:0 4px;opacity:.6}.tdrm:hover{opacity:1;color:var(--crit,#e5484d)}
+.tdtitle{font-weight:600;font-size:14px;border:0;border-bottom:1px solid transparent;background:transparent;color:var(--text);padding:2px 0;min-height:0;border-radius:0}.tdtitle:hover,.tdtitle:focus{border-bottom-color:var(--line);outline:none}.tdtitle::placeholder{color:var(--muted);font-weight:500}
+.tdn{color:var(--accent);cursor:pointer;display:inline-flex}.tdx{cursor:default}
 .tdadd{margin-top:auto;font-size:12px;padding:5px 8px;border:1px dashed var(--line);border-radius:8px;background:transparent;color:var(--text)}
 .mgrid .tile{cursor:default}
 .mgrid .tile .center{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center;min-width:0}
@@ -444,6 +448,11 @@ body.mediapop .mainwrap{padding:0!important}
 /* 0.7.1 Mumble */
 .mbc{display:grid;grid-template-columns:260px minmax(0,1fr);padding:0;height:min(72vh,760px);overflow:hidden}
 .mbc>.col{grid-column:1/-1}
+/* 0.7.7: voice in its own window fits it, with no scroll bars; the activation level on the meter */
+.chdel{border:0;background:none;color:var(--muted);opacity:0;cursor:pointer;padding:0 4px;margin-left:6px;vertical-align:middle}.chmsg:hover .chdel,.chdel:focus{opacity:.8}.chdel:hover{color:var(--crit);opacity:1}
+.mbimg{display:block;max-width:min(320px,100%);max-height:240px;border-radius:8px;margin:4px 0;cursor:zoom-in}
+body.voicepop{overflow:hidden}body.voicepop .mbctl{flex-wrap:nowrap}
+.mdmeter #mdmark{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--warn);border-radius:1px;transform:translateX(-1px)}
 .mbl{border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;min-height:0}
 .mbm{display:flex;flex-direction:column;min-height:0}
 .mbm .chlog{flex:1;padding:10px 12px;overflow:auto}
@@ -479,6 +488,13 @@ body.mediapop .mainwrap{padding:0!important}
 .tpick{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;align-items:start}
 .tprev{position:sticky;top:0}
 .tprevbox{position:relative;overflow:hidden;border-radius:12px}
+/* 0.7.7: the busiest apps */
+.toplist{display:flex;flex-direction:column;gap:5px;width:100%}.toprow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 8px;align-items:baseline;font-size:12px}.toprow b{font-size:12px;min-width:38px;text-align:right}
+.topbar{grid-column:1/-1;height:3px;border-radius:999px;background:var(--line);overflow:hidden}.topbar i{display:block;height:100%;background:var(--accent)}
+.htop{align-items:stretch;justify-content:flex-start;gap:6px;text-align:left}
+/* 0.7.7: the preview bubble next to the pointer, a shade off the dialog behind it */
+.hbub{position:fixed;z-index:1000;pointer-events:none;padding:10px;border-radius:14px;border:1.5px solid color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--surface) 82%,var(--text) 8%);box-shadow:0 10px 30px rgba(0,0,0,.35);max-width:min(380px,90vw)}
+.hbub .hgrid{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:8px;width:280px}.hbub .hgrid .htile{min-height:64px}
 #hprev{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media (max-width:760px){.tpick{grid-template-columns:1fr}}
 .termbox{height:min(62vh,640px);min-height:260px;border-radius:10px;overflow:hidden;background:#111;border:1px solid var(--line)}.term{height:100%;overflow:auto;padding:6px 8px;outline:none;background:#111;color:#e5e5e5}.term pre{margin:0;padding:0;border:0;border-radius:0;background:transparent;max-height:none;overflow:visible;box-shadow:none;font:13px/1.3 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;color:inherit}.term .tcur{background:#e5e5e5;color:#111}.term:focus{box-shadow:inset 0 0 0 1px var(--accent)}

@@ -639,6 +639,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
+	m.HandleFunc("DELETE /api/chat", node("", a.hChatDelete)) // 0.7.7
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
 	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
 	m.HandleFunc("GET /api/mumble/info", site("", a.hMumbleInfo))
@@ -673,6 +674,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/diagprobe", a.peer(a.hPeerDiagProbe))
 	m.HandleFunc("POST /api/webui/ticket", site("", a.hWebUITicket))
 	m.HandleFunc("POST /api/webui/resolve", site("", a.hWebUIResolve))
+	m.HandleFunc("POST /api/webui/diag", site("", a.hWebUIDiag)) // 0.7.7: HTTP/HTTPS and certificate check
 	m.HandleFunc("GET /api/sysinfo", node("metrics.view", a.hSysInfo))
 	m.HandleFunc("GET /api/netmap", site("", a.hNetMap))
 	m.HandleFunc("POST /api/index/refresh", node("files.read", a.hIndexRefresh))
@@ -748,6 +750,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/metrics", node("metrics.view", a.hMetrics))
 	m.HandleFunc("GET /api/history", node("metrics.history", a.hHistory))
 	m.HandleFunc("GET /api/processes", node("procs.view", a.hProcs))
+	m.HandleFunc("GET /api/top", node("procs.view", a.hTop)) // the busiest apps, measured only while asked (0.7.7)
 	m.HandleFunc("POST /api/processes/action", node("procs.control", a.hProcAction))
 	m.HandleFunc("GET /api/services", node("services.view", a.hServices))
 	m.HandleFunc("POST /api/services/action", node("services.control", a.hServiceAction))
