@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859453849,
+  "expires": 1859480934,
   "files": {
     "linux-amd64": {
-      "sha256": "b6d51d3c4c4221ff03797b72c10a7570d3a6c648d41399922b6018b03506c76e",
-      "size": "20746424",
+      "sha256": "2046a3a0ae306398742985e3d968beb037e0fd11b4fd789b4a8e4ed9551e60c2",
+      "size": "20787384",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "50ac0d1e5d1ebd0875b0f0264edd857a14772ff571dabb8376f964da540b62be",
+      "sha256": "2a6439f65e2b94b28a9ccb00d97a118e48edf1f55f2a2b2722305e690be13c4b",
       "size": "19726520",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "1ac4be2cbfd6b5fa2777febf1835c87b93bc352ad444f34568a288651dd62a85",
+      "sha256": "6a2c4b9160a5c3690dcc75cf7a843620099e833d5077f19a3388d9f4f173dc3f",
       "size": "18128574",
-      "url": "android/ActionTunnel-0.7.9.apk"
+      "url": "android/ActionTunnel-0.8.0.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "682f47f0b8cfaa1a84f1a97d400378cae4a3a3decba877d694016203267927fd",
-      "size": "6730058",
-      "url": "linux-x64/actiontunnel_0.7.9_amd64.deb"
+      "sha256": "6ab3abf54fb65e6183d119f99e6af761e3ce83136ac81ea23cba5ecadfa095b0",
+      "size": "6738164",
+      "url": "linux-x64/actiontunnel_0.8.0_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "4e943430061acbba52f2ad146cdc27bedaca74f32d91493d09c595bd51675df9",
-      "size": "6116824",
-      "url": "raspberry-pi-arm64/actiontunnel_0.7.9_arm64.deb"
+      "sha256": "0705d4f18c7421af5792da046b847c06d532ab46557598b3987acf0a913bcf7b",
+      "size": "6130110",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.0_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "e5cad3b05a6ad2ece945228b121232972edc6492f97cb66f8652fdc803541c73",
-      "size": "8509440",
-      "url": "synology/ActionTunnel-0.7.9-x86_64.spk"
+      "sha256": "79918f34b110d86fef6b87474b0caef028d9a4e42a223143a9dcf4763104bf08",
+      "size": "8519680",
+      "url": "synology/ActionTunnel-0.8.0-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "38236e719c8ba4d00a79f9a286ca323934afad0ad4218f41102416063f80914b",
-      "size": "8637557",
-      "url": "windows/ActionTunnel-0.7.9-Setup.exe"
+      "sha256": "2fc1f28113e14b7a48b51d383144f7bcec8162dd870840fa99e7d53614bbcc08",
+      "size": "8653231",
+      "url": "windows/ActionTunnel-0.8.0-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "38236e719c8ba4d00a79f9a286ca323934afad0ad4218f41102416063f80914b",
-      "size": "8637557",
-      "url": "windows/ActionTunnel-0.7.9-Setup.exe"
+      "sha256": "2fc1f28113e14b7a48b51d383144f7bcec8162dd870840fa99e7d53614bbcc08",
+      "size": "8653231",
+      "url": "windows/ActionTunnel-0.8.0-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "e3da29289bd3709e37caf678105aa536591c6676ecb4a41638c8eaf1ac40c94e",
-      "size": "21441536",
+      "sha256": "b180bba2cb69a9c0d86b3e9474d26716e7c1f748ece4653df9d84784d967e549",
+      "size": "21481984",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "619aef2e6c63ecd36a9a58e3e3651226a9488a208cfba89ceefa067023540129",
-      "size": "491008",
+      "sha256": "02b3a114eddbfa69aa604e791424eaceb956a8ffcff35ea3f1f797ee13530e5d",
+      "size": "500224",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "e8fe9d45aee47da5165e471f86abfddca84a4f80d59048d24ad20a0f8dbf1129",
+      "sha256": "7ca3446436cdb8c8c92f32b89eb93476a9f47d204efcfed0da41aa42af1dbb3e",
       "size": "199168",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Watch together rooms (Tools › Media player), Disk usage as a window with Move to, WebRTC fixes, VNC opens by itself. See NOTES-0.7.9.md.",
-  "sig": "4DOUNWVjSY+CDXMC3l7E4BPg1SLntGPfr0g/TjE50sMHYM4fPpmsCbutlaqrQMYvbjBUkBiYFaxe4bTyKitrAw==",
-  "version": "0.7.9"
+  "notes": "",
+  "sig": "BcACLq0guJ/AZ6L+wa3/Y0b9MQh9Z2TU95sVQSQZTQWjgS9vVpfTnnGxhY8Z+PUisJ83X5Ij5ymBajFlgdmyAg==",
+  "version": "0.8.0"
 }
