@@ -335,7 +335,8 @@ function mbGlobalPtt(on){if(!WV)return;try{WV.postMessage("win:ptt:"+(on?mbVk(MB
 if(WV)WV.addEventListener("message",e=>{if(e.data==="ptt:1"&&MB.me&&(!MB.tx||MB.open)&&!document.hasFocus())mbTalk(true);else if(e.data==="ptt:0"&&(MB.tx||MB.held)&&(!MB.open||MB.held))mbTalk(false)});
 function mbSink(){if(MB.ctx&&MB.ctx.setSinkId&&MBDEV.out!==undefined)MB.ctx.setSinkId(MBDEV.out||"").catch(()=>{})}
 const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4 (back)",Mouse5:"Mouse button 5 (forward)",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||c.replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
-ACT.mbAudio=async()=>{
+// withVideo (0.8.2b): from the media player, which adds its video setting at the end
+ACT.mbAudio=async(a,b,withVideo)=>{
  // labels are only given once the page may use a microphone
  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){}
  let devs=[];try{devs=await navigator.mediaDevices.enumerateDevices()}catch(e){}
@@ -343,7 +344,7 @@ ACT.mbAudio=async()=>{
  const defIn=(devs.find(d=>d.kind==="audioinput"&&d.deviceId==="default")||{}).label||"",defOut=(devs.find(d=>d.kind==="audiooutput"&&d.deviceId==="default")||{}).label||"";
  const opt=(l,cur,def)=>`<option value="">${esc("In use now"+(def?": "+def.replace(/^Default - /,""):" (the system's choice)"))}</option>`+l.map((d,i)=>`<option value="${esc(d.deviceId)}" ${d.deviceId===cur?"selected":""}>${esc(d.label||"Device "+(i+1))}</option>`).join("");
  let ptt=MBDEV.ptt,stopTest=()=>{};
- const r=await dialog({title:"Voice settings",ok:"Save",body:`<div class="col" style="gap:12px">
+ const r=await dialog({title:withVideo?"Voice and video settings":"Voice settings",ok:"Save",body:`<div class="col" style="gap:12px">
   <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk: only while you hold the key or button</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation): whenever you speak</option></select></label>
   <label class="fld" id="mdpttf" ${MB.open?"hidden":""}><span>Push-to-talk key</span><div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdptt">${esc(keyName(ptt))}</button><span class="xs muted">Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.</span></div></label>
   <label class="fld"><span>Microphone</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
@@ -352,7 +353,9 @@ ACT.mbAudio=async()=>{
   <p class="xs muted" id="mdtinh">Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.</p>
   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
   <div><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Play a test sound</button></div>
+  ${withVideo&&WV?wtHwHtml():""}
  </div>`,init:d=>{
+  wtHwWire(d);
   const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin");
   stopTest=()=>{if(bin._s){bin._s.getTracks().forEach(t=>t.stop());bin._c.close().catch(()=>{});bin._s=null;cancelAnimationFrame(bin._r);lvl.style.width="0%";bin.innerHTML=svg("audio",14)+"Test the microphone"}};
   bin.onclick=async e=>{e.preventDefault();if(bin._s){stopTest();return}

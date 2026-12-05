@@ -107,7 +107,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=false;box.querySelector("[data-wt=mute]").style.opacity=1;try{localStorage.setItem("at_wtvol",v)}catch(e){}};
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
- vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true)});
+ vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
  vid.addEventListener("error",()=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`});
  // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
  // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
@@ -131,7 +131,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
-  set:()=>ACT.mbAudio(),
+  set:()=>ACT.mbAudio(null,null,true),
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},
   go:()=>{cover.style.display="none";wtFollow(W,true)},
@@ -186,6 +186,24 @@ function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_
  if(k){s[k]=!!hide;try{localStorage.setItem("at_wtov",JSON.stringify(s))}catch(e){}}
  ["people","chat","voice"].forEach(x=>g.classList.toggle("ovh-"+x,!!s[x]))}
 
+// 0.8.2b: the Windows app's "graphics card decodes video" setting, in the players too (it was only in a
+// remote screen's settings). Off by default since 0.8.0 (some drivers hung the remote screen), but HEVC
+// (H.265) video has no other decoder in the app's browser: off, such a file plays its sound and no picture.
+const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){return false}};
+function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));toast("Applies the next time Action Tunnel starts: quit it from the tray icon and open it again",6000)}
+const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label></div>`:"";
+function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
+// a video that loads with sound and no picture: its format cannot be decoded here; say why, and how
+function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtnovid");if(old)old.remove();if(audio||!vid.src||vid.videoWidth>0||vid.error)return;
+ const n=document.createElement("div");n.className="wtnovid";
+ n.innerHTML=`<p class="small"><b>Sound, but no picture.</b> This video's format, most likely HEVC (H.265), cannot be decoded by ${WV?"the app":"this browser"} as it is set up.</p>`+
+  (!WV?`<p class="xs muted">Open it in the Windows app with the graphics card decoding video, or convert it to H.264.</p>`
+  :wtHw()?`<p class="xs muted">The graphics card already decodes video. If Action Tunnel was not restarted since that was turned on, quit it from the tray icon and open it again. Otherwise Windows may need Microsoft's free "HEVC Video Extensions from Device Manufacturer" from the Microsoft Store.</p>`
+  :`<p class="xs muted">Let the graphics card decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm pri">Use the graphics card</button>`)+`<button type="button" class="btn sm ghost wtnox" aria-label="Close" title="Close">${svg("x",14)}</button>`;
+ const b=n.querySelector(".btn.pri");if(b)b.onclick=e=>{e.stopPropagation();wtHwSet(true);b.replaceWith(Object.assign(document.createElement("p"),{className:"xs",textContent:"Done. Quit Action Tunnel from the tray icon and open it again, then play this again."}))};
+ n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};n.addEventListener("click",e=>e.stopPropagation());
+ stage.appendChild(n)}
+
 // ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
 // The media player's picture, bar, keys and full screen, without a room: no people, chat or voice.
 // Plays straight away; the bookmarks are the video's own, as in a room.
@@ -199,6 +217,7 @@ function wtSolo(host,o){
    <button class="btn sm ghost icon" data-ws="mute" aria-label="Mute" title="Mute (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Volume" title="Volume (↑ ↓)">
    ${o.loc&&o.loc.startsWith("n/")?`<button class="btn sm ghost icon wtbm" data-ws="marks" aria-label="Bookmarks" title="Bookmarks (B adds one here)">${WT_BM}</button>`:""}
    ${o.audio?"":`<button class="btn sm ghost icon" data-ws="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>`}
+   ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
    <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
  const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]");
  vid.volume=wtVol()/100;vid.src=o.src;
@@ -206,7 +225,7 @@ function wtSolo(host,o){
  vol.oninput=()=>setVol(+vol.value);
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
- vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration)});
+ vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
  vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
  vid.addEventListener("error",()=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>`});
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
@@ -216,7 +235,8 @@ function wtSolo(host,o){
  const act={pp:()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()},back:()=>{vid.currentTime=Math.max(0,vid.currentTime-10)},fwd:()=>{vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
   mute:()=>{vid.muted=!vid.muted;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
-  marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)}};
+  marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)},
+  set:()=>dialog({title:"Player settings",cancel:"Close",body:wtHwHtml(),init:wtHwWire})};
  g.addEventListener("click",e=>{const b=e.target.closest("[data-ws]");if(!b)return;e.preventDefault();const f=act[b.dataset.ws];if(f)f(b)});
  vid.addEventListener("click",()=>act.pp());
  const idle=wtFsWire(g,vid,()=>!g.isConnected);
@@ -260,7 +280,7 @@ async function wtClock(W){
 function wtEnded(W,why){const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
 // what plays (again when the host changes it); with nothing chosen, what everyone waits for
 function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;
- st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();
+ st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();const nv=st.querySelector(".wtnovid");if(nv)nv.remove();
  if(!r.loc){try{W.progAt=Date.now();W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`
    :`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc(r.host)}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
