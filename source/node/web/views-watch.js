@@ -126,7 +126,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  vid.addEventListener("click",()=>act.pp());
  vid.addEventListener("play",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("pause",16));vid.addEventListener("pause",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("play",16));
  // keys, while this window is in front and no text box has the focus
- W.keys=e=>{if(W.closed||e.ctrlKey||e.altKey||e.metaKey)return;const t=e.target;if(t&&t.closest&&t.closest("input:not([type=range]),textarea,select,[contenteditable=true]"))return;if(document.querySelector("dialog[open]"))return;
+ W.keys=e=>{if(W.closed||e.ctrlKey||e.altKey||e.metaKey)return;wtIdle();const t=e.target;if(t&&t.closest&&t.closest("input:not([type=range]),textarea,select,[contenteditable=true]"))return;if(document.querySelector("dialog[open]"))return;
   const k=e.code;if(k==="Space"&&MBDEV&&MBDEV.ptt==="Space")return; // push to talk wins
   const m={Space:"pp",KeyK:"pp",ArrowLeft:"back",ArrowRight:"fwd",KeyM:"mute",KeyF:"full"}[k];
   if(m){e.preventDefault();act[m]();return}
@@ -134,7 +134,15 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   if(k==="KeyB"){e.preventDefault();wtMarks(W,true)}};
  document.addEventListener("keydown",W.keys,true);
  // full screen: chat and voice float over the picture, faint until the pointer is over them
- document.addEventListener("fullscreenchange",()=>{const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);compact()});
+ document.addEventListener("fullscreenchange",()=>{const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);compact();wtIdle()});
+ // 0.8.2: in full screen the controls, chat, voice and the pointer hide after 3 quiet seconds of playback;
+ // moving the pointer, a click or a key brings them back. They stay while paused or while the pointer is over them.
+ const wtIdle=()=>{g.classList.remove("wtidle");clearTimeout(W.idle);if(!g.classList.contains("wtfs"))return;
+  W.idle=setTimeout(()=>{if(W.closed||!g.classList.contains("wtfs")||vid.paused)return;
+   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtppl:hover,.wtchat:hover,.wtvoice:hover,.wtchat:focus-within")||(a&&a.matches&&a.matches("select")))return wtIdle();
+   g.classList.add("wtidle")},3000)};
+ ["pointermove","pointerdown","wheel"].forEach(t=>g.addEventListener(t,wtIdle,{passive:true}));
+ vid.addEventListener("play",wtIdle);vid.addEventListener("pause",wtIdle);
  box.querySelector(".wtsay").onsubmit=e=>{e.preventDefault();const i=box.querySelector(".wtin"),t=i.value.trim();if(!t||!W.room)return;i.value="";
   api("/api/chat","POST",{chan:W.room.chan,text:t,device:S.me.node},wtHub()).catch(x=>toast(x.message))};
  addEventListener("beforeunload",()=>{if(!WT.w||WT.w.closed)return;const h={"X-AT":"1","Content-Type":"application/json"};if(wtHub()!==S.me.node)h["X-AT-Node"]=wtHub();

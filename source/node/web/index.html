@@ -185,7 +185,13 @@ body.has-sc #adocks{right:92px}
 .wtg.wtfs .wtchat,.wtg.wtfs .wtvoice{position:absolute;z-index:5;background:color-mix(in srgb,var(--surface) 82%,transparent);border:1px solid var(--line);border-radius:12px;opacity:.22;transition:opacity .2s;backdrop-filter:blur(6px)}
 .wtg.wtfs .wtchat{left:16px;bottom:96px;width:min(380px,40vw);height:min(46vh,420px)}.wtg.wtfs .wtvoice{right:16px;top:16px;width:min(340px,40vw)}
 .wtg.wtfs .wtchat:hover,.wtg.wtfs .wtvoice:hover,.wtg.wtfs .wtchat:focus-within,.wtg.wtfs .wtvoice:focus-within{opacity:1}.wtg.wtfs .wttab{display:none}
-.wtg.wtfs .wtbar,.wtg.wtfs .wtppl,.wtg.wtfs .wtwho{opacity:.25;transition:opacity .2s}.wtg.wtfs .wtbar:hover,.wtg.wtfs .wtppl:hover,.wtg.wtfs .wtbar:focus-within{opacity:1}
+/* 0.8.2: the picture takes the whole screen and the controls float over its bottom edge; they show while the
+   pointer moves and hide after a few quiet seconds of playback, with the pointer (see wtIdle in views-watch.js) */
+.wtg.wtfs .wtv{justify-content:flex-end}.wtg.wtfs .wtstage{position:absolute;inset:0}
+.wtg.wtfs .wtbar,.wtg.wtfs .wtppl,.wtg.wtfs .wtwho{position:relative;z-index:4;transition:opacity .25s}
+.wtg.wtfs .wtbar{background:color-mix(in srgb,var(--surface) 88%,transparent)}
+.wtg.wtfs.wtidle .wtbar,.wtg.wtfs.wtidle .wtppl,.wtg.wtfs.wtidle .wtwho,.wtg.wtfs.wtidle .wtchat,.wtg.wtfs.wtidle .wtvoice{opacity:0;pointer-events:none}
+.wtg.wtfs.wtidle,.wtg.wtfs.wtidle video{cursor:none}
 .upop{position:absolute;inset:0;z-index:6;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:16px}
 .upop-c{max-width:460px;width:100%;padding:16px}
 .mapzoom{position:absolute;top:8px;right:8px;z-index:2;display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px}
@@ -450,6 +456,11 @@ body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.
 .fbar .ftools{flex:none}
 @media (max-width:560px){.fbar{flex-wrap:wrap}.fbar .fsel{flex:1 1 calc(100% - 44px)}.fbar .fup{flex:none}}
 body.mediapop .mainwrap{padding:0!important}
+/* 0.8.2: windows whose content fills the window (viewer, media player, chat, voice) have no page margin
+   around it, so they never scroll: the margin made them 12 to 20 px taller than the window at any size */
+body.popwin.mediapop main{padding:0;gap:0;flex:1 1 auto;min-height:0}
+body.mediapop .mainwrap:has(.mpop,.wtpop,.chatpop){overflow:hidden}
+#mdpttf[hidden],#mdvadf[hidden],#mdmark[hidden]{display:none}
 .mpop{display:flex;flex-direction:column;height:calc(100vh - 40px)}
 .mpbody{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;overflow:auto}
 .mpbody img,.mpbody video{max-width:100%;max-height:100%;object-fit:contain}

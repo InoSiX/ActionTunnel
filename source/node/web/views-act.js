@@ -345,13 +345,13 @@ ACT.mbAudio=async()=>{
  let ptt=MBDEV.ptt,stopTest=()=>{};
  const r=await dialog({title:"Voice settings",ok:"Save",body:`<div class="col" style="gap:12px">
   <label class="fld"><span>How you are heard</span><select id="mdmode"><option value="ptt" ${MB.open?"":"selected"}>Push to talk: only while you hold the key or button</option><option value="open" ${MB.open?"selected":""}>Open microphone (voice activation): whenever you speak</option></select></label>
+  <label class="fld" id="mdpttf" ${MB.open?"hidden":""}><span>Push-to-talk key</span><div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdptt">${esc(keyName(ptt))}</button><span class="xs muted">Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.</span></div></label>
   <label class="fld"><span>Microphone</span><select id="mdin">${opt(ins,MBDEV.in,defIn)}</select></label>
-  <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level"></b></div></div>
-  <label class="fld"><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
+  <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${MB.open?"":"hidden"}></b></div></div>
+  <label class="fld" id="mdvadf" ${MB.open?"":"hidden"}><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
   <p class="xs muted" id="mdtinh">Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.</p>
   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
   <div><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Play a test sound</button></div>
-  <label class="fld"><span>Push-to-talk key</span><div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdptt">${esc(keyName(ptt))}</button><span class="xs muted">Press the button, then the key to hold while talking. Space works when no text box has the focus; function keys (F1–F12), Pause and Scroll Lock work even while typing.</span></div></label>
  </div>`,init:d=>{
   const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin");
   stopTest=()=>{if(bin._s){bin._s.getTracks().forEach(t=>t.stop());bin._c.close().catch(()=>{});bin._s=null;cancelAnimationFrame(bin._r);lvl.style.width="0%";bin.innerHTML=svg("audio",14)+"Test the microphone"}};
@@ -368,6 +368,8 @@ ACT.mbAudio=async()=>{
    const fin=()=>{kb.textContent=keyName(ptt);removeEventListener("keydown",h,true);removeEventListener("mousedown",m,true)};
    const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")ptt=ev.code;fin()},m=ev=>{const c=mbMouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();ptt=c;fin()};
    setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
+  // only what applies to the chosen way of being heard: the key for push to talk, the level for the open microphone
+  const mode=d.querySelector("#mdmode");mode.onchange=()=>{const open=mode.value==="open";d.querySelector("#mdpttf").hidden=open;d.querySelector("#mdvadf").hidden=!open;d.querySelector("#mdmark").hidden=!open};
   const vad=d.querySelector("#mdvad"),mark=d.querySelector("#mdmark"),vv=d.querySelector("#mdvadv");const sv=()=>{mark.style.left=((+vad.value+70)/60*100)+"%";vv.textContent=vad.value+" dB"};vad.oninput=sv;sv();
  },onOk:(v,d)=>{d._mode=d.querySelector("#mdmode").value;MBDEV.mode=d._mode;MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;return true}});
  stopTest();

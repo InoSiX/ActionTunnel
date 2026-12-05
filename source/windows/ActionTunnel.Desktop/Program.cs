@@ -379,8 +379,50 @@ namespace ActionTunnel.Desktop
             ApplyPadding();
         }
 
+        // 0.8.2: full screen from the page (a video's or the media player's full-screen button). Without this the
+        // full-screen element only filled the window, and the taskbar stayed. The window loses its caption and
+        // sizing frame and covers its whole monitor, over the taskbar; it comes back as it was afterwards.
+        bool fullScreen, fullWasMax;
+        Rectangle fullFrom;
+        const int WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000;
+
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; if (fullScreen) cp.Style &= ~(WS_CAPTION | WS_THICKFRAME); return cp; }
+        }
+
+        void SetFullScreen(bool on)
+        {
+            if (on == fullScreen || IsDisposed) return;
+            if (on)
+            {
+                fullWasMax = WindowState == FormWindowState.Maximized;
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                fullFrom = Bounds;
+                var screen = Screen.FromHandle(Handle).Bounds;
+                fullScreen = true;
+                UpdateStyles();
+                ApplyPadding();
+                Bounds = screen;
+                Activate();
+            }
+            else
+            {
+                fullScreen = false;
+                UpdateStyles();
+                ApplyPadding();
+                Bounds = fullFrom;
+                if (fullWasMax) WindowState = FormWindowState.Maximized;
+            }
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (fullScreen && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            {
+                m.Result = IntPtr.Zero; // the whole window is page: no frame anywhere
+                return;
+            }
             if (frameless && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
                 if (WindowState == FormWindowState.Maximized)
@@ -403,7 +445,7 @@ namespace ActionTunnel.Desktop
             if (frameless && m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if ((int)m.Result == HTCLIENT && WindowState == FormWindowState.Normal)
+                if ((int)m.Result == HTCLIENT && WindowState == FormWindowState.Normal && !fullScreen)
                 {
                     var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
                     int corner = TopEdge * 3;
@@ -414,7 +456,7 @@ namespace ActionTunnel.Desktop
             base.WndProc(ref m);
         }
 
-        void ApplyPadding() => Padding = frameless && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
+        void ApplyPadding() => Padding = frameless && !fullScreen && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
 
         protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); ApplyPadding(); }
 
@@ -431,7 +473,7 @@ namespace ActionTunnel.Desktop
         /// <summary>Pop-out windows come back where they were (HKCU).</summary>
         void SaveBounds()
         {
-            if (Key == "" || WindowState != FormWindowState.Normal || !Visible) return;
+            if (Key == "" || WindowState != FormWindowState.Normal || !Visible || fullScreen) return;
             WinStore.Set(Key, "bounds", $"{Left},{Top},{Width},{Height}");
         }
 
@@ -465,7 +507,7 @@ namespace ActionTunnel.Desktop
             int hh = Math.Min(wa.Height, Math.Max(MinimumSize.Height, (int)Math.Round(h * k) + (Height - ClientSize.Height)));
             var c = new Point(Left + Width / 2, Top + Height / 2);
             int x = Math.Max(wa.Left, Math.Min(wa.Right - ww, c.X - ww / 2)), y = Math.Max(wa.Top, Math.Min(wa.Bottom - hh, c.Y - hh / 2));
-            if (WindowState != FormWindowState.Normal) return;
+            if (WindowState != FormWindowState.Normal || fullScreen) return;
             Bounds = new Rectangle(x, y, ww, hh);
         }
 
@@ -502,6 +544,7 @@ namespace ActionTunnel.Desktop
             };
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
             web.CoreWebView2.ContextMenuRequested += OnContextMenu;
+            web.CoreWebView2.ContainsFullScreenElementChanged += (s, e) => { try { SetFullScreen(web.CoreWebView2.ContainsFullScreenElement); } catch { } };
             // our own pages may use the clipboard without WebView2 asking (0.7.5)
             web.CoreWebView2.PermissionRequested += (s, e) =>
             {
