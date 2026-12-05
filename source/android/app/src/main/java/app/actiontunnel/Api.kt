@@ -263,13 +263,13 @@ class SiteConn(val site: SiteEntry) {
      */
     private fun deviceLogin(): Boolean {
         if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
-        val body = jobj("user" to site.user, "seed" to site.keySeed).toString().toRequestBody(JSON)
+        val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert).toString().toRequestBody(JSON)
         val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
             .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").build()
         return try {
             client.newCall(req).execute().use { r ->
                 val o = JSONObject(r.body?.string() ?: "{}")
-                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; Store.upsert(site) }; return false }
+                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; Store.upsert(site) }; return false }
                 site.token = o.s("token"); Store.upsert(site); true
             }
         } catch (_: Exception) { false }

@@ -80,14 +80,16 @@ data class SiteEntry(
     val id: String, var name: String, var nodes: List<NodeEntry>, val deviceId: String, val deviceSecret: String,
     var user: String = "", var token: String = "", var lastAddr: String = "", var lastNode: String = "",
     /** the account key, so the phone can sign in on any device of the site (encrypted like the rest) */
-    var keySeed: String = ""
+    var keySeed: String = "",
+    /** with a sign-in QR code (0.8.3): keySeed is the delegated key, and this its certificate */
+    var keyCert: String = ""
 ) {
     fun toJson() = jobj("id" to id, "name" to name, "nodes" to JSONArray(nodes.map { it.toJson() }), "deviceId" to deviceId,
-        "deviceSecret" to deviceSecret, "user" to user, "token" to token, "lastAddr" to lastAddr, "lastNode" to lastNode, "keySeed" to keySeed)
+        "deviceSecret" to deviceSecret, "user" to user, "token" to token, "lastAddr" to lastAddr, "lastNode" to lastNode, "keySeed" to keySeed, "keyCert" to keyCert)
 
     companion object {
         fun from(o: JSONObject) = SiteEntry(o.s("id"), o.s("name"), o.a("nodes").objs().map { NodeEntry.from(it) }, o.s("deviceId"),
-            o.s("deviceSecret"), o.s("user"), o.s("token"), o.s("lastAddr"), o.s("lastNode"), o.s("keySeed"))
+            o.s("deviceSecret"), o.s("user"), o.s("token"), o.s("lastAddr"), o.s("lastNode"), o.s("keySeed"), o.s("keyCert"))
     }
 }
 

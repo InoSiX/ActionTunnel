@@ -304,6 +304,7 @@ fun Root() {
             Screen.Pair -> PairScreen()
             Screen.Login -> LoginScreen()
             Screen.Request -> RequestScreen()
+            Screen.Reset -> ResetScreen()
             Screen.Main -> MainScaffold()
         }
         CrashLog.pending?.let { f -> CrashDialog(f) { CrashLog.seen(f) } }
@@ -400,8 +401,54 @@ fun LoginScreen() {
                 try { AppState.login(user.trim(), pass, totp) } catch (e: ApiError) { if (e.data.b("totp")) needTotp = true; err = e.message ?: "" } catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
             }
         }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Text(if (busy) "Signing in…" else "Sign in") }
+        // 0.8.3: the sign-in QR codes made in Profile › QR codes or Admin › Users, as on the PC
+        fun withCode(t: String?, none: String) {
+            if (t == null) return
+            if (!AppState.isSigninCode(t)) { err = if (Pairing.parse(t) != null) "That is a pairing code. This phone is already paired; scan a sign-in code instead (Profile › QR codes › Sign in on another device)." else none; return }
+            busy = true; err = ""
+            scope.launch { try { AppState.loginQr(t) } catch (e: Exception) { err = e.message ?: "" } finally { busy = false } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ scope.launch { withCode(Act.scan?.invoke(), "That isn't an Action Tunnel sign-in code.") } }, Modifier.weight(1f), enabled = !busy) {
+                Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in with a QR code") }
+            OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, enabled = !busy) { Text("From a photo") }
+        }
         if (err.isNotEmpty()) Text(err, color = crit())
-        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Sites }) { Text("Other clusters") } }
+        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Reset }) { Text("Forgot password?") } }
+        TextButton({ AppState.screen = Screen.Sites }) { Text("Other clusters") }
+    }
+}
+
+/** 0.8.3: forgot the password: choose a new one; the master or a user manager approves it. */
+@Composable
+fun ResetScreen() {
+    var user by remember { mutableStateOf(Store.site()?.user ?: "") }
+    var pass by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Centered {
+        Text("Forgot your password?", style = MaterialTheme.typography.headlineSmall)
+        Text("Choose a new password. It takes effect once the master of ${Store.site()?.name ?: "the cluster"} (or a user manager) approves it, so tell them you asked. Until then your old password still works.", color = muted())
+        OutlinedTextField(user, { user = it }, label = { Text("User name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pass, { pass = it }, label = { Text("New password (10 or more characters)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(again, { again = it }, label = { Text("New password again") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(note, { note = it }, label = { Text("Note for the master (how they can tell it's you)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button({
+            if (pass != again) { msg = "The passwords don't match."; return@Button }
+            busy = true
+            scope.launch {
+                msg = try {
+                    val c = AppState.conn ?: throw ApiError(0, "No cluster")
+                    c.call("POST", "/api/account/reset", jobj("user" to user.trim(), "password" to pass, "note" to note), null,
+                        mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}")).s("message")
+                } catch (e: Exception) { e.message ?: "" } finally { busy = false }
+            }
+        }, Modifier.fillMaxWidth(), enabled = !busy && user.isNotBlank() && pass.length >= 10) { Text("Send request") }
+        if (msg.isNotEmpty()) Text(msg)
+        TextButton({ AppState.screen = Screen.Login }) { Text("Back to sign in") }
     }
 }
 

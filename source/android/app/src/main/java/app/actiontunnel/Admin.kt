@@ -176,6 +176,7 @@ fun AdminScreen() {
         when (tab) {
             "users" -> {
                 val l = users.a("users").objs()
+                if (users.a("resets").length() > 0) item { ResetRequests(users) { users = AppState.api("GET", "/api/users") } }
                 l.filter { it.s("status") == "pending" }.forEach { u ->
                     item { Banner("${u.s("name")} asked for an account ${ago(u.l("created"))}${if (u.s("note").isNotEmpty()) ": “${u.s("note")}”" else ""}", MaterialTheme.colorScheme.primary) {
                         if (AppState.canAny("users.approve")) TextButton({ approve = u }) { Text("Review") } } }
@@ -294,6 +295,7 @@ fun SettingsScreen() {
         item { PowerButtonsCard() }
         item { UpdateCard() }
         item { ProfileCard() }
+        item { MySessionsCard() }
         item {
             Card(padding = 12) {
                 Toggle("Push alerts while the app is closed", Store.bool("push", false)) {

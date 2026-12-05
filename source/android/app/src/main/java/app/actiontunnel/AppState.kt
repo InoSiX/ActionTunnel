@@ -19,7 +19,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
-enum class Screen { Sites, Pair, Login, Request, Main }
+enum class Screen { Sites, Pair, Login, Request, Reset, Main }
 
 object AppState {
     lateinit var ctx: Context
@@ -187,7 +187,28 @@ object AppState {
         c.connect(preferRelay = true)
         val r = c.call("POST", "/api/login", jobj("user" to user, "password" to pass, "totp" to totp, "kind" to "app"), null,
             mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}"))
-        c.site.token = r.s("token"); c.site.user = user; c.site.keySeed = r.s("keySeed")
+        c.site.token = r.s("token"); c.site.user = user; c.site.keySeed = r.s("keySeed"); c.site.keyCert = ""
+        Store.upsert(c.site)
+        refresh()
+        screen = Screen.Main
+        return r
+    }
+
+    /** True for the text of a sign-in QR code (Profile › QR codes, or Admin › Users on a PC). */
+    fun isSigninCode(t: String) = t.trim().let { it.startsWith("atsignin:") || it.contains("#/qrlogin/") }
+
+    /**
+     * 0.8.3: signs in with a sign-in QR code instead of the password. The phone must already be
+     * paired. It keeps the code's delegated key, so it can sign in again on any device of the
+     * cluster until the code expires or is revoked.
+     */
+    suspend fun loginQr(code: String): JSONObject {
+        val c = conn ?: throw ApiError(0, "No cluster")
+        c.connect(preferRelay = true)
+        val r = c.call("POST", "/api/login/qr", jobj("code" to code.trim(), "kind" to "app"), null,
+            mapOf("X-AT-Device" to "${c.site.deviceId}:${c.site.deviceSecret}"))
+        if (r.s("token").isEmpty()) throw ApiError(0, "${c.site.name} runs an older version of Action Tunnel that can't sign a phone in with a QR code yet. Update it, or sign in with your password.")
+        c.site.token = r.s("token"); c.site.user = r.s("user"); c.site.keySeed = r.s("keySeed"); c.site.keyCert = r.s("keyCert")
         Store.upsert(c.site)
         refresh()
         screen = Screen.Main
@@ -198,7 +219,7 @@ object AppState {
     suspend fun logout() {
         val c = conn
         val token = c?.site?.token ?: ""
-        c?.site?.let { it.token = ""; it.keySeed = ""; Store.upsert(it) }
+        c?.site?.let { it.token = ""; it.keySeed = ""; it.keyCert = ""; Store.upsert(it) }
         me = JSONObject(); site = JSONObject(); node = ""
         screen = Screen.Login
         if (c != null && token.isNotEmpty()) scope.launch(Dispatchers.IO) { c.endSession(token) }
