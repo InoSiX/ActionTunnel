@@ -172,7 +172,9 @@ object RtcPrefs {
     }
 }
 
-class RtcSession(val node: String, val monitor: Int, val name: String) {
+class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boolean = false) {
+    /** H.264 video was asked for (JPEG pictures otherwise). */
+    val askedVideo = !jpeg && RtcPrefs.codec != "p"
     var status by mutableStateOf("Connecting…")
     var error by mutableStateOf("")
     var up by mutableStateOf(false)
@@ -248,7 +250,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String) {
         })
         inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
         // the picture as H.264 video when the PC can encode it; JPEG pictures stay as the fallback
-        if (RtcPrefs.codec != "p") try {
+        if (askedVideo) try {
             p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
         } catch (_: Exception) {}
         main.postDelayed(giveUp, 25_000)
@@ -507,7 +509,15 @@ private const val SENTINEL = "  "
 fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     val name = AppState.nodeName(node)
     var gen by remember { mutableIntStateOf(0) }
-    val s = remember(node, monitor, gen) { RtcSession(node, monitor, name).also { it.start() } }
+    // a PC that stops as soon as it is asked for video (an encoder that fails there) gets asked
+    // for pictures instead, once, without making the viewer find the setting
+    var jpeg by remember(node) { mutableStateOf(false) }
+    val s = remember(node, monitor, gen) { RtcSession(node, monitor, name, jpeg).also { it.start() } }
+    LaunchedEffect(s, s.error) {
+        if (s.error.isNotEmpty() && s.askedVideo && s.frame == null && !s.videoShown && !jpeg) {
+            jpeg = true; AppState.toast("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
+        }
+    }
     DisposableEffect(s) { onDispose { s.close() } }
     var bars by remember { mutableStateOf(true) }
     var kb by remember { mutableStateOf(false) }
@@ -676,7 +686,7 @@ private fun RtcPicture(s: RtcSession) {
             val r = fit()
             val pic = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }.size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
             val t = s.track
-            if (t != null && RtcPrefs.codec != "p") AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
+            if (t != null && s.askedVideo) AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
                 VideoTextureViewRenderer(ctx).apply {
                     init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
                         override fun onFirstFrameRendered() { post { s.videoShown = true } }
