@@ -93,6 +93,13 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				break
 			}
 		}
+		// 0.8.2: with two addresses, the one its internet traffic leaves from is the one to forward to
+		out := outboundIP()
+		for _, n := range me.Nets {
+			if n.IP == out {
+				lanIP = out
+			}
+		}
 	}
 	mapped := false
 	if e := upnpEntry(vpnPort, "UDP"); e == nil {
@@ -103,7 +110,9 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		steps = append(steps, step{"Router forwards the port", st, d})
 	} else if e["error"] != "" {
-		steps = append(steps, step{"Router forwards the port", "bad", "The router has no forwarding for UDP " + strconv.Itoa(vpnPort) + map[bool]string{true: ". UPnP is on: it is added within a minute; if it never appears, forward it by hand to " + lanIP + ".", false: ". Forward it on the router to " + lanIP + ", or turn on UPnP (Settings › Connection)."}[upnpOn]})
+		// 0.8.2: a forward set by hand on the router's own page is invisible to UPnP, so
+		// "no UPnP mapping" is not proof that the port is closed (it was shown red before)
+		steps = append(steps, step{"Router forwards the port", "warn", "The router reports no UPnP forwarding for UDP " + strconv.Itoa(vpnPort) + ". A forward set by hand on the router's own page does not show here; if you made one, check that it goes to " + lanIP + map[bool]string{true: ". Otherwise UPnP (on) adds it within a minute; if it never appears, forward it by hand.", false: ". Otherwise forward it on the router, or turn on UPnP (Settings › Connection)."}[upnpOn]})
 	} else {
 		to := e["to"]
 		host, _, _ := strings.Cut(to, ":")
@@ -116,6 +125,17 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if me != nil && me.DoubleNAT {
 		steps = append(steps, step{"One router", "bad", "This device is behind two routers. The outer one must forward UDP " + strconv.Itoa(vpnPort) + " as well, or the inner one should be an access point."})
+	}
+	// 0.8.2: answers to the internet leave from the address the router forwards to
+	if me != nil {
+		live := *me
+		live.OutIP = outboundIP()
+		live.InIP, _, _ = inboundAddr()
+		if c := splitPathConflict(&live, true); c != nil {
+			steps = append(steps, step{"Answers leave by the same port", c.Level, c.Text + " " + c.Fix})
+		} else if live.InIP != "" {
+			steps = append(steps, step{"Answers leave by the same port", "ok", "Connections from outside arrive at " + live.InIP + " and the answers leave from it."})
+		}
 	}
 	// the internet name
 	pub := ""

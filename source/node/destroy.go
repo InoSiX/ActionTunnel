@@ -249,6 +249,21 @@ func (a *App) conflictsLocked() []conflict {
 		out = append(out, conflict{Level: "bad", Text: "Devices do not agree on the Cluster Master (" + strings.Join(parts, "; ") + "). Connections from away may reach the wrong device.",
 			Fix: "Usually settles within a minute. If it stays, choose the preferred Cluster Master in Settings › Connection › The whole cluster, and check that the devices can reach each other (Network map)."})
 	}
+	// 0.8.2: a device the router forwards to answers the internet from another address
+	splitIDs := make([]string, 0, len(recs))
+	for id := range recs {
+		splitIDs = append(splitIDs, id)
+	}
+	sort.Strings(splitIDs)
+	for _, id := range splitIDs {
+		n := recs[id]
+		if id != holder && n.Mode != "direct" {
+			continue
+		}
+		if c := splitPathConflict(n, id == holder); c != nil {
+			out = append(out, *c)
+		}
+	}
 	// two devices wanting the same router port, or the same internet name
 	ids := make([]string, 0, len(recs))
 	for id := range recs {

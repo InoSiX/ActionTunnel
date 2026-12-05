@@ -126,6 +126,11 @@ func (a *App) hDiagNode(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if n.DoubleNAT {
 		adv = append(adv, n.Name+" sits behind two routers (double NAT). UPnP only opens ports on the inner one, so from the internet nothing gets through. Forward the ports on the outer router to the inner router, or set the inner router to access-point mode.")
 	}
+	if id == holder || n.Mode == "direct" {
+		if c := splitPathConflict(n, id == holder); c != nil { // 0.8.2
+			adv = append(adv, c.Text+" "+c.Fix)
+		}
+	}
 	if n.UPnP != "" && n.UPnP != "ok" {
 		adv = append(adv, n.Name+"'s router refused the port mapping: "+n.UPnP+". Turn UPnP on in the router, or forward the port by hand.")
 	}

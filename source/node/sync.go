@@ -194,6 +194,8 @@ func (a *App) publishSelfLocked() {
 	netState.Lock()
 	n.DoubleNAT = netState.doubleNAT
 	netState.Unlock()
+	n.OutIP = outboundIP()
+	n.InIP, _, _ = inboundAddr()
 	if prev != nil {
 		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
 	}

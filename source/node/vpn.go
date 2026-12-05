@@ -209,7 +209,7 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 		}
 		// WireGuard's own log (handshakes received, answered or refused) goes to the diagnostics (0.6.3)
 		lg := &device.Logger{Verbosef: wgLog, Errorf: wgLog}
-		d := device.NewDevice(t, conn.NewDefaultBind(), lg)
+		d := device.NewDevice(t, &seenBind{conn.NewDefaultBind()}, lg)
 		ph, _ := wgHex(priv)
 		if err := d.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", ph, vpnPort)); err != nil {
 			d.Close()
@@ -571,7 +571,9 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 			bits = 24
 		}
 		m := net.CIDRMask(bits, 32)
-		nets = append(nets, (&net.IPNet{IP: ip.To4().Mask(m), Mask: m}).String())
+		if sn := (&net.IPNet{IP: ip.To4().Mask(m), Mask: m}).String(); !contains(nets, sn) { // two ports on one network: once (0.8.2)
+			nets = append(nets, sn)
+		}
 	}
 	allowed := nets
 	if all {

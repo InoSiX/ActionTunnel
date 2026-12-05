@@ -112,6 +112,10 @@ type NodeRec struct {
 	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
 	ListenIPs []string        `json:"listenIps,omitempty"` // only these adapters, when set (0.6.5)
 	Holder    string          `json:"holder,omitempty"`    // the relay holder as this device sees it (0.6.5)
+	// 0.8.2: the address its internet traffic leaves from, and the address connections
+	// from the internet last arrived at (egress.go)
+	OutIP string `json:"outIp,omitempty"`
+	InIP  string `json:"inIp,omitempty"`
 }
 
 // siteNameForLocked: the dynamic DNS name to reach a device from outside. A device

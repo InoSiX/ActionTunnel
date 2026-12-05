@@ -293,6 +293,11 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	vpnSrv.mu.Unlock()
 	out["dnsUpstreams"] = dnsUpstreams()
+	// 0.8.2: where internet answers leave from, and where outside connections arrive
+	out["outIP"] = outboundIP()
+	if ip, via, at := inboundAddr(); ip != "" {
+		out["inIP"], out["inVia"], out["inAt"] = ip, via, at.Unix()
+	}
 	d := &vpnDiag
 	d.mu.Lock()
 	per := map[string]vpnCounters{}
@@ -344,6 +349,10 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		adv = append(adv, "Handshakes arrive but are not answered: the phone's key is not accepted. Switch the VPN off and on in the app to register it again.")
 	} else {
 		adv = append(adv, fmt.Sprintf("%d handshakes arrived and %d were answered: if the phone still shows none, the answers are lost on the way back (a router or firewall that passes UDP in but not out).", inits, resp))
+		// 0.8.2: the commonest cause: two ports on the home network, answers leave by the other one
+		if s := splitPathAdviceLive(hn); s != "" {
+			adv = append(adv, s)
+		}
 		for _, p := range peers {
 			if p.From != "" && p.Handshake == 0 {
 				adv = append(adv, vpnFromAdvice(p.Name, p.From))
