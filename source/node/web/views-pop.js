@@ -21,7 +21,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="clip")return "Universal clipboard";
  if(POP.kind==="transfers")return "Transfers";
  if(POP.kind==="usage")return "Disk usage";
- if(POP.kind==="watch")return WT.w&&WT.w.room?(WT.w.room.name||"Nothing chosen yet")+" · media player":"Media player";
+ if(POP.kind==="watch")return WT.w&&WT.w.room?wtTitle(WT.w.room):"Media player";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}
  if(POP.kind==="shell"){const n=nodeById(POP.arg);return "Shell"+(n?" · "+n.name:"")}

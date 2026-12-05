@@ -31,12 +31,16 @@ type watchRoom struct {
 	HostUser string  `json:"hostUser"` // the account
 	Playing  bool    `json:"playing"`
 	Pos      float64 `json:"pos"` // seconds, at At
-	At       int64   `json:"at"`  // unix ms when Pos was set
-	Rate     float64 `json:"rate"`
-	Ver      int64   `json:"ver"`
-	Created  int64   `json:"created"`
-	members  map[string]*watchMember
-	order    []string // who came first: the next host when the host leaves
+	// unix ms when the picture is at Pos. 0.8.2: play, seek and speed set it a moment ahead
+	// (watchLead), so every computer, the host's too, starts from Pos at the same instant
+	At      int64   `json:"at"`
+	Rate    float64 `json:"rate"`
+	Ver     int64   `json:"ver"`
+	Created int64   `json:"created"`
+	Title   string  `json:"title"` // 0.8.2: the room's name, set by the host ("" shows the file's)
+	members map[string]*watchMember
+	order   []string        // who came first: the next host when the host leaves
+	banned  map[string]bool // 0.8.2: removed by the host; they cannot come back to this room
 }
 
 type watchMember struct {
@@ -129,7 +133,7 @@ func (r *watchRoom) view(me string) map[string]any {
 			mem = append(mem, map[string]any{"nick": n, "user": m.user, "host": n == r.Host})
 		}
 	}
-	return map[string]any{"id": r.ID, "name": r.Name, "loc": r.Loc, "chan": r.Chan, "voice": r.Voice, "host": r.Host,
+	return map[string]any{"id": r.ID, "name": r.Name, "title": r.Title, "loc": r.Loc, "chan": r.Chan, "voice": r.Voice, "host": r.Host,
 		"playing": r.Playing, "pos": r.Pos, "at": r.At, "rate": r.Rate, "ver": r.Ver, "created": r.Created,
 		"members": mem, "me": me, "amHost": me == r.Host, "now": time.Now().UnixMilli()}
 }
@@ -142,6 +146,19 @@ func (r *watchRoom) joinLocked(nick, user string) {
 	r.members[nick] = &watchMember{nick: nick, user: user, seen: time.Now()}
 	r.order = append(r.order, nick)
 	watchWakeLocked(r)
+}
+
+// watchLead: how far ahead play, seek and speed changes take effect, so the news reaches every
+// computer (a long poll away) and each has sought to the spot before they all start together.
+const watchLead = 1000 * time.Millisecond
+
+// watchTitle: a room name as typed, on one line and at most 60 characters.
+func watchTitle(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 60 {
+		s = strings.TrimSpace(string(r[:60]))
+	}
+	return s
 }
 
 var watchMedia = regexp.MustCompile(`(?i)\.(mp4|mkv|webm|mov|m4v|avi|wmv|ts|mpe?g|mp3|flac|wav|aac|ogg|opus|m4a)$`)
@@ -162,7 +179,7 @@ func (a *App) hWatch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	watchHub.Unlock()
-	var in struct{ Loc, Device string }
+	var in struct{ Loc, Device, Title string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -201,7 +218,8 @@ func (a *App) hWatch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		voice = string(rr[:60])
 	}
 	rm := &watchRoom{ID: hex.EncodeToString(b), Name: name, Loc: in.Loc, Chan: ch, Voice: voice, Host: nick, HostUser: c.Name,
-		At: time.Now().UnixMilli(), Rate: 1, Created: time.Now().Unix(), members: map[string]*watchMember{}}
+		At: time.Now().UnixMilli(), Rate: 1, Created: time.Now().Unix(), Title: watchTitle(in.Title),
+		members: map[string]*watchMember{}, banned: map[string]bool{}}
 	rm.joinLocked(nick, c.Name)
 	watchHub.rooms[rm.ID] = rm
 	v := rm.view(nick)
@@ -230,6 +248,11 @@ func (a *App) hWatchRoom(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "this room has closed: everyone left")
 		return
 	}
+	if rm.banned[nick] {
+		watchHub.Unlock()
+		fail(w, 403, rm.Host+", who hosts the room, removed you from it")
+		return
+	}
 	rm.joinLocked(nick, c.Name)
 	wake := watchHub.wake
 	same := rm.Ver == ver
@@ -249,6 +272,10 @@ func (a *App) hWatchRoom(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "this room has closed: everyone left")
 		return
 	}
+	if rm.banned[nick] {
+		fail(w, 403, rm.Host+", who hosts the room, removed you from it")
+		return
+	}
 	if m := rm.members[nick]; m != nil {
 		m.seen = time.Now()
 	}
@@ -263,6 +290,8 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Pos            float64
 		Loc            string  // op media (0.8.0)
 		Rate           float64 // op rate (0.8.0)
+		Nick           string  // ops host and kick (0.8.2): who
+		Title          string  // op rename (0.8.2)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -284,13 +313,44 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		watchWakeLocked(rm)
 		okJSON(w)
 		return
-	case "play", "pause", "seek", "end", "media", "rate":
+	case "play", "pause", "seek", "end", "media", "rate", "host", "kick", "rename":
 	default:
 		fail(w, 400, "unknown op")
 		return
 	}
 	if nick != rm.Host {
 		fail(w, 403, "only "+rm.Host+", who hosts the room, plays and pauses")
+		return
+	}
+	// 0.8.2: the host names the room, hands the room to someone in it, or removes someone
+	switch in.Op {
+	case "rename":
+		rm.Title = watchTitle(in.Title)
+		watchWakeLocked(rm)
+		writeJSON(w, 200, rm.view(nick))
+		return
+	case "host", "kick":
+		m := rm.members[in.Nick]
+		if m == nil {
+			fail(w, 404, in.Nick+" is not in the room any more")
+			return
+		}
+		if in.Nick == nick {
+			fail(w, 400, "that is you")
+			return
+		}
+		if in.Op == "host" {
+			rm.Host, rm.HostUser = in.Nick, m.user
+		} else {
+			if rm.banned == nil {
+				rm.banned = map[string]bool{}
+			}
+			rm.banned[in.Nick] = true
+			watchLeaveLocked(rm, in.Nick)
+		}
+		watchWakeLocked(rm)
+		a.auditLog(c, "watch together", in.Op+" "+in.Nick+" in "+rm.Chan, true)
+		writeJSON(w, 200, rm.view(nick))
 		return
 	}
 	if in.Op == "end" {
@@ -312,20 +372,36 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, rm.view(nick))
 		return
 	}
+	now := time.Now().UnixMilli()
 	if in.Op == "rate" {
+		// the speed changes where the picture is now, on the shared clock, without a pause
+		if rm.Playing && now > rm.At {
+			rm.Pos += float64(now-rm.At) / 1000 * rm.Rate
+		}
+		if rm.At < now {
+			rm.At = now
+		}
 		rm.Rate = max(0.25, min(4, in.Rate))
 		if in.Rate == 0 {
 			rm.Rate = 1
 		}
+		watchWakeLocked(rm)
+		writeJSON(w, 200, rm.view(nick))
+		return
 	}
 	if in.Pos < 0 {
 		in.Pos = 0
 	}
-	rm.Pos, rm.At = in.Pos, time.Now().UnixMilli()
 	if in.Op == "play" {
 		rm.Playing = true
 	} else if in.Op == "pause" {
 		rm.Playing = false
+	}
+	// 0.8.2: playing (or a seek while playing) starts a moment from now, on every computer at once;
+	// a pause holds everyone at the host's spot straight away
+	rm.Pos, rm.At = in.Pos, now
+	if rm.Playing {
+		rm.At = now + watchLead.Milliseconds()
 	}
 	watchWakeLocked(rm)
 	writeJSON(w, 200, rm.view(nick))

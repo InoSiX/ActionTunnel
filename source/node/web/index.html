@@ -190,8 +190,18 @@ body.has-sc #adocks{right:92px}
 .wtg.wtfs .wtv{justify-content:flex-end}.wtg.wtfs .wtstage{position:absolute;inset:0}
 .wtg.wtfs .wtbar,.wtg.wtfs .wtppl,.wtg.wtfs .wtwho{position:relative;z-index:4;transition:opacity .25s}
 .wtg.wtfs .wtbar{background:color-mix(in srgb,var(--surface) 88%,transparent)}
-.wtg.wtfs.wtidle .wtbar,.wtg.wtfs.wtidle .wtppl,.wtg.wtfs.wtidle .wtwho,.wtg.wtfs.wtidle .wtchat,.wtg.wtfs.wtidle .wtvoice{opacity:0;pointer-events:none}
+.wtg.wtfs.wtidle .wtbar,.wtg.wtfs.wtidle .wtpeople,.wtg.wtfs.wtidle .wtchat,.wtg.wtfs.wtidle .wtvoice{opacity:0;pointer-events:none}
 .wtg.wtfs.wtidle,.wtg.wtfs.wtidle video{cursor:none}
+/* 0.8.2: who is in the room, floating at the top left of the picture, faint until the pointer is over it (like chat and voice in full screen) */
+.wtpeople{position:absolute;left:10px;top:10px;z-index:5;min-width:190px;max-width:min(320px,calc(100% - 20px));max-height:calc(100% - 90px);overflow:auto;padding:6px;background:color-mix(in srgb,var(--surface) 82%,transparent);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px);opacity:.3;transition:opacity .2s}
+.wtpeople:hover,.wtpeople:focus-within{opacity:1}.wtpeople:empty{display:none}
+.wtph{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 6px 4px;font-size:12px}
+.wtpr{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;font-size:13px;min-width:0;border:1px solid transparent}
+.wtpr.talk{border-color:var(--good);box-shadow:0 0 0 2px color-mix(in srgb,var(--good) 40%,transparent)}.wtpr .wtmic{display:flex;color:var(--muted)}.wtpr .wtmic.off{opacity:.4}.wtpr.talk .wtmic{color:var(--good)}
+.wthb{font-size:11px;font-weight:600;color:var(--accent);border:1px solid currentColor;border-radius:999px;padding:0 6px;line-height:16px}
+.wtpa{display:flex;gap:2px;flex:none}.wtpa .btn{min-height:24px;padding:0 6px;font-size:12px}.wtpa .btn.icon{width:24px;padding:0}
+.wtpf{padding:6px 6px 2px;margin:4px 0 0;border-top:1px solid var(--line)}.wtpf .btn{min-height:26px;color:var(--crit)}
+body.popwin #popbar input.wtren{flex:1;min-width:0;height:28px;font-size:13px;font-weight:600;padding:2px 8px}
 .upop{position:absolute;inset:0;z-index:6;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:16px}
 .upop-c{max-width:460px;width:100%;padding:16px}
 .mapzoom{position:absolute;top:8px;right:8px;z-index:2;display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px}

@@ -18,6 +18,8 @@ const wtHub=()=>roleId("chat");
 const wtMedia=n=>/\.(mp4|mkv|webm|mov|m4v|avi|wmv|ts|mpe?g|mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n);
 const wtAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
 const wtPhone=()=>/ActionTunnelApp\//.test(navigator.userAgent);
+// 0.8.2: the full-screen icon: a screen on its stand, open at two corners, with an arrow coming in at each
+const WT_FS=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5H4.5a1 1 0 0 0-1 1V13"/><path d="M20.5 10v6a1 1 0 0 1-1 1H10"/><path d="M12 17v3.5M8.5 20.5h7"/><path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M2.5 21.5 8 16M4 16h4v4"/></svg>`;
 // the bookmarks icon: a bookmark with a play sign between two pieces of film
 const WT_BM=`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" fill-rule="evenodd"><path d="M2.8 7h4.2v10H2.8a.8.8 0 0 1-.8-.8V7.8a.8.8 0 0 1 .8-.8ZM3.3 7.6v1.3h1.2V7.6Zm2 0v1.3h1.2V7.6ZM3.3 9.6v4.8h3.2V9.6Zm0 5.5v1.3h1.2v-1.3Zm2 0v1.3h1.2v-1.3Z"/><path d="M21.2 7H17v10h4.2a.8.8 0 0 0 .8-.8V7.8a.8.8 0 0 0-.8-.8ZM20.7 7.6v1.3h-1.2V7.6Zm-2 0v1.3h-1.2V7.6Zm2 2v4.8h-3.2V9.6Zm0 5.5v1.3h-1.2v-1.3Zm-2 0v1.3h-1.2v-1.3Z"/><path d="M8.5 3.5h7a1 1 0 0 1 1 1v15.4a.6.6 0 0 1-1 .45L12 17.2l-3.5 3.15a.6.6 0 0 1-1-.45V4.5a1 1 0 0 1 1-1ZM10.4 7.4v5.6l4.5-2.8Z"/></svg>`;
 const wtFmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
@@ -27,15 +29,17 @@ async function toolsWatch(el){el.innerHTML=`<section class="card"><div class="ro
  <p class="small muted">Watch a video or listen to music from a published folder together. Whoever creates the room chooses what plays and plays, pauses and seeks for everyone; the others set their own volume. Each room has its own chat and voice channel, open while someone is in it.${wtPhone()?"":" A room opens in a window of its own."}</p>
  <div id="wtrooms" class="col" style="gap:6px;margin-top:10px"><p class="small"><span class="spin"></span> Looking for open rooms…</p></div></section>`;
  const draw=async()=>{const b=$("#wtrooms");if(b===NOWHERE)return false;let r;try{r=await api("/api/watch",undefined,undefined,wtHub())}catch(e){b.innerHTML=`<p class="warn small">${esc(e.message)}</p>`;return}
-  b.innerHTML=r.rooms.length?r.rooms.map(x=>`<div class="li" style="padding:8px 0;border-top:1px solid var(--line)"><span class="row nowrap" style="gap:8px;min-width:0">${svg(wtAudio(x.name)?"audio":"play",18)}<span class="col" style="min-width:0"><b class="ell">${esc(x.name||"Nothing chosen yet")}</b><span class="xs muted">${esc(x.host)} hosts · ${x.members.length} in the room · ${!x.loc?"waiting for the host to choose":x.playing?"playing":"paused"} · ${esc(x.chan)}</span></span></span><button class="btn sm pri" data-act="watchJoin" data-arg="${esc(x.id)}">Join</button></div>`).join(""):'<p class="small muted">No room is open. Create one to start.</p>'};
+  b.innerHTML=r.rooms.length?r.rooms.map(x=>`<div class="li" style="padding:8px 0;border-top:1px solid var(--line)"><span class="row nowrap" style="gap:8px;min-width:0">${svg(wtAudio(x.name)?"audio":"play",18)}<span class="col" style="min-width:0"><b class="ell">${esc(x.title||x.name||"Nothing chosen yet")}</b><span class="xs muted">${x.title&&x.name?esc(x.name)+" · ":""}${esc(x.host)} hosts · ${x.members.length} in the room · ${!x.loc?"waiting for the host to choose":x.playing?"playing":"paused"} · ${esc(x.chan)}</span></span></span><button class="btn sm pri" data-act="watchJoin" data-arg="${esc(x.id)}">Join</button></div>`).join(""):'<p class="small muted">No room is open. Create one to start.</p>'};
  every(5000,draw)}
 
 // choosing a file from the published folders (subfolders can be opened). allowNone: the room may
 // open with nothing chosen yet.
-async function wtPick(title,ok,allowNone){let roots=[];try{roots=(await usageRoots()).filter(x=>x[2]&&x[0][0]==="n")}catch(e){}
- if(!roots.length){toast("No published folder is online");return allowNone?"":null}
+// askName (0.8.2): Create room also asks for the room's name, and gives back {loc, title}
+async function wtPick(title,ok,allowNone,askName){let roots=[];try{roots=(await usageRoots()).filter(x=>x[2]&&x[0][0]==="n")}catch(e){}
+ if(!roots.length&&!askName){toast("No published folder is online");return allowNone?"":null}
+ let title2="";
  let pick="";
- const r=await dialog({title,ok,body:`<p class="small">Choose the video or music to play from a published folder. Everyone in the room needs access to that folder.${allowNone?" You can also open the room now and choose once everyone is there.":""}</p>
+ const r=await dialog({title,ok,body:`${askName?`<label class="f">Room name<input id="wtname" maxlength="60" placeholder="Optional: the file's name is shown if you leave it empty" autocomplete="off"></label>`:""}${roots.length?"":`<p class="warn small">No published folder is online. You can open the room now and choose what plays later.</p>`}<p class="small">Choose the video or music to play from a published folder. Everyone in the room needs access to that folder.${allowNone?" You can also open the room now and choose once everyone is there.":""}</p>
   <label class="f">Published folder<select id="wtroot">${roots.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join("")}</select></label>
   <div class="crumbs small" id="wtcr" style="margin:8px 0 4px"></div><div id="wtls" class="wtls" role="listbox" aria-label="Files"></div><p class="xs muted" id="wtpk">Nothing chosen yet.</p>`,
   init:d=>{let base=d.querySelector("#wtroot").value,sub=[];
@@ -50,11 +54,11 @@ async function wtPick(title,ok,allowNone){let roots=[];try{roots=(await usageRoo
     if(b.dataset.wtd){sub.push(b.dataset.wtd);list();return}
     pick=b.dataset.wtf;d.querySelectorAll(".wtit.on").forEach(x=>{x.classList.remove("on");x.setAttribute("aria-selected","false")});b.classList.add("on");b.setAttribute("aria-selected","true");d.querySelector("#wtpk").textContent="Plays: "+pick.split("/").pop()};
    d.querySelector("#wtls").ondblclick=e=>{const b=e.target.closest("[data-wtf]");if(b)d.querySelector("#dok").click()};
-   list()},onOk:()=>{if(!pick&&!allowNone){toast("Choose a video or music file");return false}return true}});
- if(!r)return null;return pick}
+   if(roots.length)list()},onOk:(v,d)=>{if(!pick&&!allowNone){toast("Choose a video or music file");return false}const n=d.querySelector("#wtname");if(n)title2=n.value.trim();return true}});
+ if(!r)return null;return askName?{loc:pick,title:title2}:pick}
 
-ACT.watchCreate=async()=>{const pick=await wtPick("Create a room","Create room",true);if(pick===null)return;wtCreate(pick)};
-async function wtCreate(loc){let rm;try{rm=await api("/api/watch","POST",{loc:loc||"",device:S.me.node},wtHub())}catch(e){toast(e.message,6000);return}
+ACT.watchCreate=async()=>{const p=await wtPick("Create a room","Create room",true,true);if(p===null)return;wtCreate(p.loc,p.title)};
+async function wtCreate(loc,title){let rm;try{rm=await api("/api/watch","POST",{loc:loc||"",title:title||"",device:S.me.node},wtHub())}catch(e){toast(e.message,6000);return}
  toast("Room open: "+rm.chan);wtOpen(rm.id)}
 // from the media viewer: a room for the file on screen
 ACT.watchFile=a=>wtCreate(a);
@@ -65,7 +69,7 @@ function wtOpen(id){if(POP&&POP.kind==="rooms"){location.replace(location.href.s
  if(POP&&POP.kind==="watch"&&WT.w&&WT.w.id===id)return;
  ACT.popOut("watch/"+id)}
 
-function wtLeave(){const W=WT.w;if(!W)return;WT.w=null;W.closed=true;clearInterval(W.t);clearInterval(W.tt);document.removeEventListener("keydown",W.keys,true);
+function wtLeave(){const W=WT.w;if(!W)return;WT.w=null;W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT);document.removeEventListener("keydown",W.keys,true);
  api("/api/watch/ctl","POST",{id:W.id,op:"leave",device:S.me.node},wtHub()).catch(()=>{});
  if(W.room)api("/api/chat","POST",{chan:W.room.chan,text:"/part",device:S.me.node},wtHub()).catch(()=>{});
  if(MB.wantChan){MB.wantChan="";if(MB.me)ACT.mbBye()}}
@@ -82,8 +86,8 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
     <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
-    <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${svg("popout",16)}</button></div>
-   <div class="wtppl" aria-label="People in the room"></div><div class="xs muted wtwho"></div></div>
+    <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
+  <div class="wtpeople" role="region" aria-label="People in the room"></div>
   <div class="wts"><div class="wtchat"><div class="wtsh row between"><b class="small ell wtchan"></b><span class="xs muted wtcount"></span></div>
    <div class="wtlog chlog" role="log" aria-live="polite"></div>
    <form class="row nowrap wtsay" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input class="wtin" placeholder="Message to the room" maxlength="2000"><button class="btn sm">Send</button></form></div>
@@ -99,17 +103,24 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true)});
  vid.addEventListener("error",()=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`});
- // the host's own actions go to everyone
- const ctl=(op,extra)=>{if(!W.room||!W.room.amHost||W.quiet)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.ver)W.ver=Math.max(W.ver,r.ver-1)}).catch(e=>toast(e.message))};
+ // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
+ // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
+ const ctl=(op,extra)=>{if(!W.room||!W.room.amHost)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.id)wtApply(W,r)}).catch(e=>toast(e.message))};
  W.ctl=ctl;
- vid.addEventListener("play",()=>ctl("play"));vid.addEventListener("pause",()=>{if(!vid.ended)ctl("pause")});vid.addEventListener("seeked",()=>ctl("seek"));
- seek.addEventListener("input",()=>{W.dragging=true});seek.addEventListener("change",()=>{W.dragging=false;if(W.room&&W.room.amHost&&vid.duration)vid.currentTime=vid.duration*seek.value/1000});
- rate.onchange=()=>{vid.playbackRate=+rate.value;ctl("rate",{rate:+rate.value})};
+ // played or paused from outside the bar (picture-in-picture, media keys): for everyone, when it is the host
+ vid.addEventListener("play",()=>{if(Date.now()-(W.progAt||0)>500&&W.room&&W.room.amHost&&!W.room.playing)ctl("play")});
+ vid.addEventListener("pause",()=>{if(Date.now()-(W.progAt||0)>500&&!vid.ended&&W.room&&W.room.amHost&&W.room.playing)ctl("pause")});
+ seek.addEventListener("input",()=>{W.dragging=true});seek.addEventListener("change",()=>{W.dragging=false;if(W.room&&W.room.amHost&&vid.duration)ctl("seek",{pos:vid.duration*seek.value/1000})});
+ rate.onchange=()=>ctl("rate",{rate:+rate.value});
  let toldHost=0;const hostOnly=()=>{if(Date.now()-toldHost>6000){toldHost=Date.now();toast(W.room?esc(W.room.host)+" hosts the room and plays, pauses and seeks for everyone":"Only the host plays and pauses")}};
+ const who=b=>(W.room&&W.room.members.find(m=>m.nick===b.dataset.nick))||null;
  const act={
-  pp:()=>{if(!W.room||!W.room.loc)return;if(!W.room.amHost)return hostOnly();vid.paused?vid.play().catch(()=>{}):vid.pause()},
-  back:()=>{if(!W.room||!W.room.amHost)return hostOnly();vid.currentTime=Math.max(0,vid.currentTime-10)},
-  fwd:()=>{if(!W.room||!W.room.amHost)return hostOnly();vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
+  pp:()=>{if(!W.room||!W.room.loc)return;if(!W.room.amHost)return hostOnly();if(W.room.playing){W.progAt=Date.now();vid.pause();ctl("pause")}else ctl("play")},
+  back:()=>{if(!W.room||!W.room.amHost)return hostOnly();ctl("seek",{pos:Math.max(0,vid.currentTime-10)})},
+  fwd:()=>{if(!W.room||!W.room.amHost)return hostOnly();ctl("seek",{pos:Math.min(vid.duration||1e9,vid.currentTime+10)})},
+  // 0.8.2: the people overlay: the host hands the room on, or removes someone
+  mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${m.nick.split("@")[0]} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
+  kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${m.nick.split("@")[0]} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
   mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
   full:()=>{document.fullscreenElement?document.exitFullscreen():g.requestFullscreen&&g.requestFullscreen().catch(()=>{})},
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
@@ -139,7 +150,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  // moving the pointer, a click or a key brings them back. They stay while paused or while the pointer is over them.
  const wtIdle=()=>{g.classList.remove("wtidle");clearTimeout(W.idle);if(!g.classList.contains("wtfs"))return;
   W.idle=setTimeout(()=>{if(W.closed||!g.classList.contains("wtfs")||vid.paused)return;
-   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtppl:hover,.wtchat:hover,.wtvoice:hover,.wtchat:focus-within")||(a&&a.matches&&a.matches("select")))return wtIdle();
+   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return wtIdle();
    g.classList.add("wtidle")},3000)};
  ["pointermove","pointerdown","wheel"].forEach(t=>g.addEventListener(t,wtIdle,{passive:true}));
  vid.addEventListener("play",wtIdle);vid.addEventListener("pause",wtIdle);
@@ -148,51 +159,95 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  addEventListener("beforeunload",()=>{if(!WT.w||WT.w.closed)return;const h={"X-AT":"1","Content-Type":"application/json"};if(wtHub()!==S.me.node)h["X-AT-Node"]=wtHub();
   try{fetch("/api/watch/ctl",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({id,op:"leave",device:S.me.node})})}catch(e){}
   if(W.room)try{fetch("/api/chat",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({chan:W.room.chan,text:"/part",device:S.me.node})})}catch(e){}});
- wtVoiceDraw();wtRoomLoop(W);W.t=setInterval(()=>{wtFollow(W,false);wtVoiceHeal(W)},2500);W.tt=setInterval(()=>wtPeople(W),300)}
+ wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>wtPeople(W),300)}
 const wtVol=()=>{try{const v=localStorage.getItem("at_wtvol");return v==null?80:+v}catch(e){return 80}};
 
 // the room's state, as soon as it changes (long poll)
 async function wtRoomLoop(W){let first=true;
  while(!W.closed){let r;
   try{r=await api(`/api/watch/room?id=${encodeURIComponent(W.id)}&device=${encodeURIComponent(S.me.node)}&ver=${first?0:W.ver}&wait=${first?0:1}`,undefined,undefined,wtHub())}
-  catch(e){if(W.closed)return;if(/closed|404/.test(e.message)){wtEnded(W,e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
-  if(W.closed)return;W.off=r.now-Date.now();const was=W.room;W.room=r;W.ver=r.ver;
-  if(first){first=false;wtChatLoop(W);wtVoiceDraw();if(W.voiceOn){MB.wantChan=r.voice;if(MB.me)mbSend({t:"mkchan",name:r.voice})}}
-  if(r.loc!==W.loc)wtLoad(W);
-  wtHead(W);if(!was||was.amHost!==r.amHost)wtRole(W);wtFollow(W,false)}}
-function wtEnded(W,why){const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt)}
+  catch(e){if(W.closed)return;
+   // 0.8.2: the host removed this person: the room, its chat and its voice close for them
+   if(/removed you/.test(e.message)){wtEnded(W,e.message);wtLeave();return}
+   if(/closed|404/.test(e.message)){wtEnded(W,e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
+  if(W.closed)return;if(!W.synced)W.off=r.now-Date.now();
+  if(first){first=false;W.room=r;W.ver=r.ver;wtChatLoop(W);wtVoiceDraw();if(W.voiceOn){MB.wantChan=r.voice;if(MB.me)mbSend({t:"mkchan",name:r.voice})}W.room=null}
+  wtApply(W,r)}}
+// a new state of the room, from the long poll or as the answer to one of the host's own actions
+function wtApply(W,r){if(W.closed||!r||(W.room&&r.ver<W.ver))return;const was=W.room;W.room=r;W.ver=r.ver;
+ if(r.loc!==W.loc)wtLoad(W);
+ wtHead(W);if(!was||was.amHost!==r.amHost)wtRole(W);wtFollow(W,true)}
+// 0.8.2: this computer's clock against the room's (the device that hosts chat), as NTP does it: the
+// time the room gave, against the middle of the asking and the answer; the quickest of a few answers
+// counts. Every computer then starts and keeps playing on the same clock, not on when news reached it.
+async function wtClock(W){
+ const once=async()=>{const t0=Date.now();const r=await api(`/api/watch/room?id=${encodeURIComponent(W.id)}&device=${encodeURIComponent(S.me.node)}&ver=0&wait=0`,undefined,undefined,wtHub());const t1=Date.now();return {rtt:t1-t0,off:r.now-(t0+t1)/2}};
+ while(!W.closed){let best=null;
+  for(let i=0;i<4&&!W.closed;i++){try{const s=await once();if(!best||s.rtt<best.rtt)best=s}catch(e){}await new Promise(ok=>setTimeout(ok,150))}
+  if(best&&!W.closed){W.off=W.synced?W.off*0.5+best.off*0.5:best.off;W.synced=true;W.rtt=best.rtt}
+  await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
+function wtEnded(W,why){const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
 // what plays (again when the host changes it); with nothing chosen, what everyone waits for
-function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.hostInit=false;W.marks=null;
+function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;
  st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();
- if(!r.loc){try{W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
+ if(!r.loc){try{W.progAt=Date.now();W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`
    :`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc(r.host)}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
+ // each computer streams the file itself, through its own Action Tunnel, from the device that has it
  W.vid.src="/api/fs/read?preview=1&loc="+encodeURIComponent(r.loc);
  if(wtAudio(r.name)){st.classList.add("wtaud");st.insertAdjacentHTML("afterbegin",`<div class="wtart">${svg("audio",72)}<b>${esc(r.name)}</b></div>`)}
  cover.style.display="none"}
-function wtHead(W){const r=W.room,b=W.box,t=(r.name||"Nothing chosen yet")+" · media player";if(POP){document.title=t+" · Action Tunnel";const pb=$("#popbar");if(pb!==NOWHERE){const tb=pb.querySelector("b");if(tb)tb.textContent=t}}
- b.querySelector(".wtchan").textContent=r.chan;b.querySelector(".wtcount").textContent=r.members.length+(r.members.length===1?" person":" people");
- b.querySelector(".wtwho").innerHTML=`${r.amHost?"You host this room: choose what plays, play, pause and seek for everyone.":"Hosted by <b>"+esc(r.host)+"</b>, who plays and pauses. Your volume is yours."}${r.amHost?` · <a href="#" data-wt="end">End the room</a>`:""}`;wtPeople(W,true)}
+const wtTitle=r=>(r.title||r.name||"Nothing chosen yet")+" · media player";
+function wtHead(W){const r=W.room,b=W.box,t=wtTitle(r);
+ if(POP){document.title=t+" · Action Tunnel";const pb=$("#popbar");if(pb!==NOWHERE){const tb=pb.querySelector(":scope>b");pb.dataset.t=t;if(tb)tb.textContent=t;
+  // 0.8.2: the host renames the room from the title bar
+  let rb=pb.querySelector("[data-pw=rename]");
+  if(r.amHost&&!rb&&tb){rb=document.createElement("button");rb.dataset.pw="rename";rb.title="Rename the room";rb.setAttribute("aria-label","Rename the room");rb.innerHTML=svg("edit",14);rb.onclick=e=>{e.stopPropagation();wtRename(W)};tb.after(rb)}
+  else if(!r.amHost&&rb){rb.remove();const i=pb.querySelector(".wtren");if(i)i.remove();if(tb)tb.style.display=""}}}
+ b.querySelector(".wtchan").textContent=r.chan;b.querySelector(".wtcount").textContent=r.members.length+(r.members.length===1?" person":" people");wtPeople(W,true)}
+// the room's name in the title bar becomes a text box: Enter or leaving it saves, Esc keeps the old one
+function wtRename(W){const pb=$("#popbar");if(pb===NOWHERE||!W.room||!W.room.amHost)return;const tb=pb.querySelector(":scope>b");if(!tb||pb.querySelector(".wtren"))return;
+ const i=document.createElement("input");i.className="wtren";i.maxLength=60;i.value=W.room.title||W.room.name||"";i.placeholder=W.room.name||"Room name";i.setAttribute("aria-label","Room name");
+ tb.style.display="none";tb.after(i);i.focus();i.select();let done=false;
+ const fin=save=>{if(done)return;done=true;const v=i.value.trim();i.remove();tb.style.display="";if(save&&W.room&&v!==(W.room.title||"")&&!(v===W.room.name&&!W.room.title))W.ctl("rename",{title:v})};
+ i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter"){e.preventDefault();fin(true)}else if(e.key==="Escape"){e.preventDefault();fin(false)}};i.onblur=()=>fin(true)}
 // the host gets the controls; everyone else gets the picture and their own volume
 function wtRole(W){const h=W.room.amHost,b=W.box;W.vid.controls=false;b.querySelectorAll(".wthostctl").forEach(x=>x.classList.toggle("hide",!h));b.querySelector(".wtrate").classList.toggle("hide",!h);b.querySelector(".wtseek").disabled=!h;
  W.box.querySelector(".wtstage").style.cursor=h?"pointer":"default";if(!W.room.loc)wtLoad(W)}
-// follow the host: a difference of more than a second and a half is caught up at once
-function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc||!v.readyState&&!force)return;
- const rt=r.rate||1,target=r.pos+(r.playing?Math.max(0,(Date.now()+W.off-r.at)/1000)*rt:0);
- if(v.playbackRate!==rt)v.playbackRate=rt;const rs=W.box.querySelector(".wtrate");if(rs&&document.activeElement!==rs)rs.value=String(rt);
- if(r.amHost){if(!W.hostInit&&v.readyState){W.hostInit=true;W.quiet=true;if(Math.abs(v.currentTime-target)>1.5)v.currentTime=target;(r.playing?v.play():Promise.resolve(v.pause())).catch(()=>{}).finally(()=>setTimeout(()=>W.quiet=false,400))}return}
- if(v.readyState&&Math.abs(v.currentTime-target)>1.5&&(!v.duration||target<v.duration))v.currentTime=target;
- if(r.playing&&v.paused){v.play().catch(()=>{const c=W.box.querySelector(".wtcover");c.style.display="";c.innerHTML=`<button class="btn pri" data-wt="go">${svg("play",16)}Join the playback</button><p class="xs muted" style="margin-top:8px">The ${WV?"app":"browser"} needs one click before it plays sound.</p>`})}
- else if(!r.playing&&!v.paused)v.pause()}
+// 0.8.2: every player, the host's too, follows the room's timeline on the shared clock. Play and seek
+// start a second ahead (watchLead on the room's device): each player waits at the spot, paused, and
+// starts at that instant. While playing, a drift of more than 40 ms is evened out by playing up to 8 %
+// faster or slower (unnoticeable); more than a second is closed with a jump.
+const wtNow=W=>Date.now()+(W.off||0);
+function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)return;if(!v.readyState&&!force)return;
+ const rt=r.rate||1,rs=W.box.querySelector(".wtrate");if(rs&&document.activeElement!==rs)rs.value=String(rt);
+ const now=wtNow(W),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
+ const jump=t=>{if(!v.readyState||v.seeking||(v.duration&&t>=v.duration))return;v.currentTime=t};
+ const hold=()=>{if(!v.paused){W.progAt=Date.now();v.pause()}};
+ if(r.playing&&wait>25){hold();if(Math.abs(v.currentTime-r.pos)>0.05)jump(r.pos);if(v.playbackRate!==rt)v.playbackRate=rt;
+  if(W.startFor!==r.ver+":"+r.at){W.startFor=r.ver+":"+r.at;clearTimeout(W.startT);W.startT=setTimeout(()=>{if(W.room===r)wtFollow(W,true)},wait)}
+  return}
+ if(!r.playing){hold();if(Math.abs(v.currentTime-target)>0.25)jump(target);if(v.playbackRate!==rt)v.playbackRate=rt;return}
+ const diff=target-v.currentTime; // more than 0: behind the room
+ if(v.duration&&target>=v.duration){hold();return}
+ let want=rt;
+ if(Math.abs(diff)>1)jump(target);
+ else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
+ if(Math.abs(v.playbackRate-want)>0.001)v.playbackRate=want;
+ if(v.paused){W.progAt=Date.now();v.play().catch(()=>{const c=W.box.querySelector(".wtcover");c.style.display="";c.innerHTML=`<button class="btn pri" data-wt="go">${svg("play",16)}Join the playback</button><p class="xs muted" style="margin-top:8px">The ${WV?"app":"browser"} needs one click before it plays sound.</p>`})}}
 
 // the people in the room, each with a microphone that lights up while they talk
 function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLowerCase(),nk=(m.nick||"").toLowerCase();
  return us.find(x=>{const n=(x.name||"").toLowerCase();return n===nk||n===u||n.startsWith(u+"@")||n.startsWith(u+" ")})}
-function wtPeople(W,force){const el=W.box.querySelector(".wtppl");if(!el||!W.room)return;const now=Date.now();
- const sig=W.room.members.map(m=>{const x=MB.me?wtMumbleFor(m):null;return m.nick+(m.host?"h":"")+(x?(MB.talk[x.session]>now?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
- if(!force&&sig===W.pplSig)return;W.pplSig=sig;
- el.innerHTML=W.room.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute);
-  return `<span class="wtp${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell">${esc(m.nick.split("@")[0])}</span>${m.host?`<span class="xs muted">host</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}</span>`}).join("")}
+// 0.8.2: a panel floating at the top left of the picture, faint until the pointer is over it: who is in
+// the room and who hosts; the host can hand the room on, remove someone, or end the room
+function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.room)return;const now=Date.now(),r=W.room;
+ const sig=(r.amHost?"H":"")+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null;return m.nick+(m.host?"h":"")+(x?(MB.talk[x.session]>now?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
+ if(!force&&sig===W.pplSig)return;
+ if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
+ el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted">${r.members.length}</span></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
+  return `<div class="wtpr${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa"><button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button><button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
+  +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`)}
 
 // the room's chat: only its own channel
 async function wtChatLoop(W){const ch=W.room.chan,log=W.box.querySelector(".wtlog");
@@ -232,7 +287,7 @@ async function wtMarks(W,addNow){const r=W.room;if(!r||!r.loc){toast("Nothing is
   init:d=>{const L=d.querySelector("#mklist"),re=()=>{L.innerHTML=list()};
    d.querySelector("#mkadd").onclick=async e=>{e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"add",t:t0,note:d.querySelector("#mknote").value});d.querySelector("#mknote").value="";re()}catch(x){toast(x.message,6000)}};
    L.onclick=async e=>{const go=e.target.closest("[data-mkgo]"),ed=e.target.closest("[data-mked]"),del=e.target.closest("[data-mkdel]");
-    if(go){e.preventDefault();if(!W.room.amHost){toast("Only the host moves the playback for everyone");return}W.vid.currentTime=+go.dataset.mkgo;d.close();return}
+    if(go){e.preventDefault();if(!W.room.amHost){toast("Only the host moves the playback for everyone");return}W.ctl("seek",{pos:+go.dataset.mkgo});d.close();return}
     if(ed){e.preventDefault();const x=m.marks.find(y=>y.id===ed.dataset.mked);const row=ed.closest(".wtmk"),sp=row.querySelector(".grow");
      sp.innerHTML=`<textarea rows="2" style="width:100%">${esc(x.note)}</textarea><button type="button" class="btn sm pri" data-mksave="${esc(x.id)}">Save</button>`;sp.querySelector("textarea").focus();return}
     const sv=e.target.closest("[data-mksave]");if(sv){e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"edit",id:sv.dataset.mksave,note:sv.previousElementSibling.value});re()}catch(x){toast(x.message)}return}
