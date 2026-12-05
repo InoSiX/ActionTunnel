@@ -292,7 +292,9 @@ namespace ActionTunnel.Desktop
     [ComImport, Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMFSample
     {
-        void _VtblGap1_30(); // IMFAttributes
+        // IMFAttributes' 30 methods, spelled out: a gap of 30 (_VtblGap1_30) left AddBuffer calling one
+        // of them (0.8.2: every H.264 frame failed with MF_E_ATTRIBUTENOTFOUND, so video never started)
+        void _Attr01(); void _Attr02(); void _Attr03(); void _Attr04(); void _Attr05(); void _Attr06(); void _Attr07(); void _Attr08(); void _Attr09(); void _Attr10(); void _Attr11(); void _Attr12(); void _Attr13(); void _Attr14(); void _Attr15(); void _Attr16(); void _Attr17(); void _Attr18(); void _Attr19(); void _Attr20(); void _Attr21(); void _Attr22(); void _Attr23(); void _Attr24(); void _Attr25(); void _Attr26(); void _Attr27(); void _Attr28(); void _Attr29(); void _Attr30(); 
         void _VtblGap2_3();  // GetSampleFlags, SetSampleFlags, GetSampleTime
         void SetSampleTime(long t);
         void _VtblGap3_1();  // GetSampleDuration
@@ -326,7 +328,7 @@ namespace ActionTunnel.Desktop
         void _VtblGap4_4(); // GetInputStatus, GetOutputStatus, SetOutputBounds, ProcessEvent
         [PreserveSig] int ProcessMessage(int msg, IntPtr param);
         [PreserveSig] int ProcessInput(int id, IntPtr sample, int flags);
-        [PreserveSig] int ProcessOutput(int flags, int count, [In, Out] MFT_OUTPUT_DATA_BUFFER[] bufs, out int status);
+        [PreserveSig] int ProcessOutput(int flags, int count, [In, Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] MFT_OUTPUT_DATA_BUFFER[] bufs, out int status); // 0.8.2: a C array (as GetBlob)
     }
 
     [ComImport, Guid("901db4c7-31ce-41a2-85dc-8fa0bf41b8da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

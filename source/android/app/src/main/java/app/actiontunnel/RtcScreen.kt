@@ -330,12 +330,12 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (j.has("clip") && wantClip) {
             wantClip = false
             val c = j.s("clip")
-            if (c.isEmpty()) AppState.toast("$name's clipboard holds no text")
-            else { AppState.ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From $name", c)); AppState.toast("Copied $name's clipboard here") }
+            if (c.isEmpty()) RtcNotice.say("$name's clipboard holds no text")
+            else { AppState.ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From $name", c)); RtcNotice.say("Copied $name's clipboard here") }
             return
         }
         if (j.has("error")) { fail(j.s("error")); return }
-        if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) AppState.toast(j.s("why")); return }
+        if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
             perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${if (p.s("codec") == "h264") "H.264" else "JPEG"}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
@@ -515,7 +515,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     val s = remember(node, monitor, gen) { RtcSession(node, monitor, name, jpeg).also { it.start() } }
     LaunchedEffect(s, s.error) {
         if (s.error.isNotEmpty() && s.askedVideo && s.frame == null && !s.videoShown && !jpeg) {
-            jpeg = true; AppState.toast("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
+            jpeg = true; RtcNotice.say("$name stopped when asked for video: showing pictures (JPEG) instead"); gen++
         }
     }
     DisposableEffect(s) { onDispose { s.close() } }
@@ -580,6 +580,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                         if (s.videoShown || RtcPrefs.codec != "p") OutlinedButton({ RtcPrefs.codec = "p"; gen++ }) { Text("Retry with pictures (JPEG)") }
                     }
                 }
+                if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
                 if (!bars) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x88000000), RoundedCornerShape(50))) {
                     IconButton({ bars = true }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Show the controls", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 }
@@ -593,8 +594,8 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     OutlinedTextField(text, { text = it }, label = { Text("Text for $name's clipboard") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
                     Text("Send puts the text on the PC's clipboard: paste it there with Ctrl+V. Get copies the PC's clipboard to this phone.", fontSize = 12.sp, color = muted())
                 } },
-                confirmButton = { TextButton({ s.clip(text); clip = null; AppState.toast("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
-                dismissButton = { TextButton({ s.clipGet(); clip = null; AppState.toast("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
+                confirmButton = { TextButton({ s.clip(text); clip = null; RtcNotice.say("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
+                dismissButton = { TextButton({ s.clipGet(); clip = null; RtcNotice.say("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
         }
         if (settings) RtcSettings(s, node, monitor, { settings = false }) { gen++ }
     }
@@ -789,4 +790,14 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
     }, confirmButton = {
         TextButton({ RtcPrefs.codec = codec; RtcPrefs.direct = direct; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
     })
+}
+
+/** Notes shown on the screen itself: the app's own notes sit under this full-screen window. */
+object RtcNotice {
+    var text by mutableStateOf("")
+    private val main = Handler(Looper.getMainLooper())
+    fun say(m: String) {
+        android.util.Log.i("ActionTunnelRtc", m)
+        main.post { text = m; main.postDelayed({ if (text == m) text = "" }, 7000) }
+    }
 }

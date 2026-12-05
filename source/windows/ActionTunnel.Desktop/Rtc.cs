@@ -92,7 +92,7 @@ namespace ActionTunnel.Desktop
                 if (why != null) try { if (ws.State == WebSocketState.Open) await Note(new Dictionary<string, object> { { "error", "The PC stopped sharing: " + why } }); } catch { }
                 try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
                 Active.TryRemove(sid, out _);
-                try { enc264?.Dispose(); } catch { }
+                { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
                 desk.Post(() => pads.Dispose());
                 desk.Post(() => dx.Dispose());
                 tray?.RtcChanged();
@@ -172,11 +172,15 @@ namespace ActionTunnel.Desktop
                             if (reinit || enc264 == null || enc264.Width != (bmp.Width & ~1) || enc264.Height != (bmp.Height & ~1))
                             {
                                 bool first = enc264 == null;
-                                enc264?.Dispose(); enc264 = null; reinit = false;
+                                var old = enc264; enc264 = null; reinit = false;
+                                if (old != null) await Task.Run(() => old.Dispose());
                                 // about 0.03-0.15 bits a pixel per frame, by the quality chosen
                                 double bpp = 0.03 + quality / 100.0 * 0.12;
                                 int rate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
-                                enc264 = new H264Encoder(bmp.Width, bmp.Height, fps, rate);
+                                // 0.8.2: made (and used, and ended) on the thread pool: made on this thread (the UI
+                                // thread, a single-threaded apartment) every call from the pool failed with E_NOINTERFACE
+                                int bw = bmp.Width, bh = bmp.Height, bf = fps;
+                                enc264 = await Task.Run(() => new H264Encoder(bw, bh, bf, rate));
                                 if (first) await Note(new Dictionary<string, object> { { "video", "h264" } });
                             }
                             var b2 = bmp; var te = clock.Elapsed.TotalMilliseconds;
@@ -188,7 +192,7 @@ namespace ActionTunnel.Desktop
                         if (fail != null)
                         {
                             // no H.264 here (or it broke): JPEG frames from now on, as before 0.7.6
-                            h264 = false; try { enc264?.Dispose(); } catch { } enc264 = null; force = true;
+                            h264 = false; { var e0 = enc264; enc264 = null; if (e0 != null) _ = Task.Run(() => { try { e0.Dispose(); } catch { } }); } force = true;
                             await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.264 is not available on this PC (" + fail + "); sending pictures instead." } });
                         }
                         else foreach (var f in outs)
