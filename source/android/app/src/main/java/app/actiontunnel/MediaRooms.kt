@@ -128,6 +128,8 @@ object Rooms {
     }
     fun title(r: JSONObject) = r.s("title").ifEmpty { r.s("name") }.ifEmpty { "Nothing chosen yet" }
     fun who(nick: String) = nick.substringBefore("@")
+    /** "six (SiX-PC)": the same account on two devices tells apart */
+    fun whoAt(nick: String) = if (nick.contains("@")) "${nick.substringBefore("@")} (${nick.substringAfter("@")})" else nick
 
     /** A new room, the caller its host; gives back its id. */
     suspend fun create(loc: String, title: String = ""): String =
@@ -665,7 +667,7 @@ private fun RoomPeople(s: RoomSession, r: JSONObject, onEnd: () -> Unit, onMembe
             val me = m.s("nick") == r.s("me")
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Person, null, Modifier.size(18.dp), tint = muted())
-                Text(Rooms.who(m.s("nick")) + if (me) " (you)" else "", Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Rooms.whoAt(m.s("nick")) + if (me) " · you" else "", Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (m.b("host")) Text("host", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
                 if (host && !me) {
                     TextButton({ onMember("host", m) }) { Text("Make host") }
