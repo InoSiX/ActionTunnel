@@ -589,6 +589,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/login/invite", a.hLoginInvite)
 	m.HandleFunc("POST /api/login/qr", a.hLoginQR)
 	m.HandleFunc("POST /api/logout", a.hLogout)
+	// MCP for AI assistants (0.8.1): signs in with a Bearer token, then replays calls through m
+	m.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) { a.hMCP(w, r, m) })
 	m.HandleFunc("POST /api/account/request", a.hAccountRequest)
 	m.HandleFunc("POST /api/pair", a.hPair)
 	m.HandleFunc("GET /api/push/stream", a.hPushStream)

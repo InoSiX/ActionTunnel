@@ -74,6 +74,41 @@ Some settings need a restart: the connection mode, listening addresses, port and
 Saving one of them asks **Restart now** or **Later**. The **Settings changed** banner lists every
 waiting change as *before → now*, across all pages, until you restart or discard.
 
+## AI assistants (MCP)
+
+Every device answers the [Model Context Protocol](https://modelcontextprotocol.io) at
+`https://<device>:47110/mcp`, so Claude and other AI assistants can use the cluster. Tools:
+`whoami`, `list_devices`, `device_info`, `list_roots`, `list_files`, `read_file` (text, first
+100 KB), `list_transfers`, `start_transfer`, `control_transfer`, `wake_device`, `power`.
+
+The assistant acts as the account whose token it holds: the same permissions, device forwarding
+and audit log as the web interface. Make a separate account with only the permissions it needs.
+
+1. Get a token (from your home network, or with web access from the internet turned on):
+
+   ```bash
+   curl -sk https://MYPC:47110/api/login -H 'Content-Type: application/json' -d '{"user":"assistant","password":"…"}'
+   ```
+
+   Copy the `token` value. It lasts as long as a web sign-in (the cluster's session length, at most 14 days).
+   Signing out with it, or disabling the account, ends it.
+2. The device's certificate is self-signed and names the device's own host name (not its IP address),
+   so connect by host name and trust the certificate:
+
+   ```bash
+   openssl s_client -connect MYPC:47110 </dev/null 2>/dev/null | openssl x509 > ~/actiontunnel.pem
+   ```
+3. Add it to Claude Code:
+
+   ```bash
+   claude mcp add --transport http actiontunnel https://MYPC:47110/mcp --header "Authorization: Bearer TOKEN"
+   ```
+
+   and start Claude Code with `NODE_EXTRA_CA_CERTS=~/actiontunnel.pem` set.
+
+Only `Authorization: Bearer` is accepted (no browser cookies), and requests from web pages
+(`Origin` header of another site) are refused.
+
 ## New in 0.7.3
 
 - **Sign-in page:** the packages box is now its own card under the sign-in card, called
