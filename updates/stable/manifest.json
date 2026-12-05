@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859480934,
+  "expires": 1859523881,
   "files": {
     "linux-amd64": {
-      "sha256": "2046a3a0ae306398742985e3d968beb037e0fd11b4fd789b4a8e4ed9551e60c2",
-      "size": "20787384",
+      "sha256": "25658dacf8a631ed0822426f3de31dd28b0faa8ed4db1340b8c199f01b2ae2d1",
+      "size": "20844728",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "2a6439f65e2b94b28a9ccb00d97a118e48edf1f55f2a2b2722305e690be13c4b",
-      "size": "19726520",
+      "sha256": "253a14f4b7d8622e3e9b63fb88a1400aa4fe9b9a653cf8eadf2c76f793df81fd",
+      "size": "19857592",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "6a2c4b9160a5c3690dcc75cf7a843620099e833d5077f19a3388d9f4f173dc3f",
+      "sha256": "2a6f944b92768bd34dd7325c02a17d253be91f9efd1da49afbb90802e0510263",
       "size": "18128574",
-      "url": "android/ActionTunnel-0.8.0.apk"
+      "url": "android/ActionTunnel-0.8.1.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "6ab3abf54fb65e6183d119f99e6af761e3ce83136ac81ea23cba5ecadfa095b0",
-      "size": "6738164",
-      "url": "linux-x64/actiontunnel_0.8.0_amd64.deb"
+      "sha256": "ba6c61b7fc2f4e1c8ca412969afde110df9294c4c8819ffbf01744ae6ad3f112",
+      "size": "6762534",
+      "url": "linux-x64/actiontunnel_0.8.1_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "0705d4f18c7421af5792da046b847c06d532ab46557598b3987acf0a913bcf7b",
-      "size": "6130110",
-      "url": "raspberry-pi-arm64/actiontunnel_0.8.0_arm64.deb"
+      "sha256": "0dd23f616d35f9f0b4f129ea6aa0f1f75a795fa83bc19524eec9022e6aaebd73",
+      "size": "6145582",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.1_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "79918f34b110d86fef6b87474b0caef028d9a4e42a223143a9dcf4763104bf08",
-      "size": "8519680",
-      "url": "synology/ActionTunnel-0.8.0-x86_64.spk"
+      "sha256": "d3e403a1879e829ce09879a564251b6ceb4011e4920186142b77f34a765d987e",
+      "size": "8550400",
+      "url": "synology/ActionTunnel-0.8.1-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "2fc1f28113e14b7a48b51d383144f7bcec8162dd870840fa99e7d53614bbcc08",
-      "size": "8653231",
-      "url": "windows/ActionTunnel-0.8.0-Setup.exe"
+      "sha256": "cdf0d6f0181d6660368a1a1597f12aba3007fff8de3e6b68d6604f9cee2ddb7e",
+      "size": "8671198",
+      "url": "windows/ActionTunnel-0.8.1-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "2fc1f28113e14b7a48b51d383144f7bcec8162dd870840fa99e7d53614bbcc08",
-      "size": "8653231",
-      "url": "windows/ActionTunnel-0.8.0-Setup.exe"
+      "sha256": "cdf0d6f0181d6660368a1a1597f12aba3007fff8de3e6b68d6604f9cee2ddb7e",
+      "size": "8671198",
+      "url": "windows/ActionTunnel-0.8.1-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "b180bba2cb69a9c0d86b3e9474d26716e7c1f748ece4653df9d84784d967e549",
-      "size": "21481984",
+      "sha256": "c9d7ac9cc12c1e94b54233ccbfd1b77cf1c065abe4cd4c57340c2af153d74839",
+      "size": "21543936",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "02b3a114eddbfa69aa604e791424eaceb956a8ffcff35ea3f1f797ee13530e5d",
+      "sha256": "cbfd8ea8d89c6105645fff6ef331aed7700bba4d8b56ca2ca184fb2075745404",
       "size": "500224",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "7ca3446436cdb8c8c92f32b89eb93476a9f47d204efcfed0da41aa42af1dbb3e",
+      "sha256": "d2f2e100d0aefc4d779a631a5149f42b70b53265a1df3e29d0272725abc813b8",
       "size": "199168",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
   "notes": "",
-  "sig": "BcACLq0guJ/AZ6L+wa3/Y0b9MQh9Z2TU95sVQSQZTQWjgS9vVpfTnnGxhY8Z+PUisJ83X5Ij5ymBajFlgdmyAg==",
-  "version": "0.8.0"
+  "sig": "yRxXtkkGhzRHkUBG1h3ZeQOxQwidlKlhP5lezaM3ZkLiBGBc8Op1fBWWiMY43zbkUg1MxfXm9HP3U6cMQ+NTCQ==",
+  "version": "0.8.1"
 }
