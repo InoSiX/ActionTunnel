@@ -19,7 +19,10 @@ const wtMedia=n=>/\.(mp4|mkv|webm|mov|m4v|avi|wmv|ts|mpe?g|mp3|flac|wav|aac|ogg|
 const wtAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
 const wtPhone=()=>/ActionTunnelApp\//.test(navigator.userAgent);
 // 0.8.2: the full-screen icon: a screen on its stand, open at two corners, with an arrow coming in at each
-const WT_FS=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5H4.5a1 1 0 0 0-1 1V13"/><path d="M20.5 10v6a1 1 0 0 1-1 1H10"/><path d="M12 17v3.5M8.5 20.5h7"/><path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M2.5 21.5 8 16M4 16h4v4"/></svg>`;
+// (0.8.2b: less frame, so the arrows stand clear of it at button size)
+const WT_FS=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5h-6a1 1 0 0 0-1 1v6"/><path d="M20.5 12.5v3.5a1 1 0 0 1-1 1h-6"/><path d="M12 17v3.5M8.5 20.5h7"/><path d="M21 3l-6 6M15 5v4h4"/><path d="M3 21l6-6M5 15h4v4"/></svg>`;
+// 0.8.2b: hides an overlay; a small tab at the edge brings it back
+const WT_HIDE=`<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 // the bookmarks icon: a bookmark with a play sign between two pieces of film
 const WT_BM=`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" fill-rule="evenodd"><path d="M2.8 7h4.2v10H2.8a.8.8 0 0 1-.8-.8V7.8a.8.8 0 0 1 .8-.8ZM3.3 7.6v1.3h1.2V7.6Zm2 0v1.3h1.2V7.6ZM3.3 9.6v4.8h3.2V9.6Zm0 5.5v1.3h1.2v-1.3Zm2 0v1.3h1.2v-1.3Z"/><path d="M21.2 7H17v10h4.2a.8.8 0 0 0 .8-.8V7.8a.8.8 0 0 0-.8-.8ZM20.7 7.6v1.3h-1.2V7.6Zm-2 0v1.3h-1.2V7.6Zm2 2v4.8h-3.2V9.6Zm0 5.5v1.3h-1.2v-1.3Zm-2 0v1.3h-1.2v-1.3Z"/><path d="M8.5 3.5h7a1 1 0 0 1 1 1v15.4a.6.6 0 0 1-1 .45L12 17.2l-3.5 3.15a.6.6 0 0 1-1-.45V4.5a1 1 0 0 1 1-1ZM10.4 7.4v5.6l4.5-2.8Z"/></svg>`;
 const wtFmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
@@ -88,10 +91,13 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
     <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
   <div class="wtpeople" role="region" aria-label="People in the room"></div>
-  <div class="wts"><div class="wtchat"><div class="wtsh row between"><b class="small ell wtchan"></b><span class="xs muted wtcount"></span></div>
+  <button type="button" class="wtovtab wtovp" data-wt="ovshow" data-ov="people" title="Show who is in the room" aria-label="Show who is in the room">${svg("user",14)}<span class="xs wtovn"></span></button>
+  <button type="button" class="wtovtab wtovc" data-wt="ovshow" data-ov="chat" title="Show the chat" aria-label="Show the chat">${svg("chat",14)}</button>
+  <button type="button" class="wtovtab wtovv" data-wt="ovshow" data-ov="voice" title="Show voice" aria-label="Show voice">${svg("audio",14)}</button>
+  <div class="wts"><div class="wtchat"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="chat" title="Hide the chat (a small tab brings it back)" aria-label="Hide the chat">${WT_HIDE}</button><div class="wtsh row between"><b class="small ell wtchan"></b><span class="xs muted wtcount"></span></div>
    <div class="wtlog chlog" role="log" aria-live="polite"></div>
    <form class="row nowrap wtsay" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input class="wtin" placeholder="Message to the room" maxlength="2000"><button class="btn sm">Send</button></form></div>
-   <div id="wtvoice" class="wtvoice"></div></div>
+   <div class="wtvoice"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="voice" title="Hide voice (a small tab brings it back)" aria-label="Hide voice">${WT_HIDE}</button><div id="wtvoice"></div></div></div>
   <button type="button" class="wttab" data-wt="side" aria-expanded="false" aria-label="Chat, voice and people" title="Chat, voice and people">‹</button></div>`;
  // phones (the Android app) and narrow windows: chat, voice and people wait behind a small "<" tab
  const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||box.clientWidth<760));compact();
@@ -122,7 +128,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${m.nick.split("@")[0]} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
   kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${m.nick.split("@")[0]} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
   mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
-  full:()=>{document.fullscreenElement?document.exitFullscreen():g.requestFullscreen&&g.requestFullscreen().catch(()=>{})},
+  full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
   set:()=>ACT.mbAudio(),
@@ -131,13 +137,19 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   go:()=>{cover.style.display="none";wtFollow(W,true)},
   end:()=>confirmDo("End the room for everyone?","End room",true).then(ok=>{if(ok)api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub()).catch(e=>toast(e.message))}),
   side:b=>{const o=g.classList.toggle("open");b.textContent=o?"›":"‹";b.setAttribute("aria-expanded",o)},
-  voice:()=>wtVoiceJoin()};
+  voice:()=>wtVoiceJoin(),
+  // 0.8.2b: an overlay (people; chat and voice in full screen) tucks away to a small tab at the edge, and back
+  ovhide:b=>wtOverlay(g,b.dataset.ov,true),ovshow:b=>wtOverlay(g,b.dataset.ov,false)};
+ wtOverlay(g);
  box.addEventListener("click",e=>{const b=e.target.closest("[data-wt]");if(!b)return;e.preventDefault();const f=act[b.dataset.wt];if(f)f(b)});
  // a click on the picture plays or pauses (the host's)
  vid.addEventListener("click",()=>act.pp());
  vid.addEventListener("play",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("pause",16));vid.addEventListener("pause",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("play",16));
  // keys, while this window is in front and no text box has the focus
- W.keys=e=>{if(W.closed||e.ctrlKey||e.altKey||e.metaKey)return;wtIdle();const t=e.target;if(t&&t.closest&&t.closest("input:not([type=range]),textarea,select,[contenteditable=true]"))return;if(document.querySelector("dialog[open]"))return;
+ W.keys=e=>{if(W.closed)return;
+  // 0.8.2b: Alt+Enter, as in other players, while this window has the focus
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key==="Enter"&&!document.querySelector("dialog[open]")){e.preventDefault();e.stopPropagation();act.full();return}
+  if(e.ctrlKey||e.altKey||e.metaKey)return;wtIdle();const t=e.target;if(t&&t.closest&&t.closest("input:not([type=range]),textarea,select,[contenteditable=true]"))return;if(document.querySelector("dialog[open]"))return;
   const k=e.code;if(k==="Space"&&MBDEV&&MBDEV.ptt==="Space")return; // push to talk wins
   const m={Space:"pp",KeyK:"pp",ArrowLeft:"back",ArrowRight:"fwd",KeyM:"mute",KeyF:"full"}[k];
   if(m){e.preventDefault();act[m]();return}
@@ -145,15 +157,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   if(k==="KeyB"){e.preventDefault();wtMarks(W,true)}};
  document.addEventListener("keydown",W.keys,true);
  // full screen: chat and voice float over the picture, faint until the pointer is over them
- document.addEventListener("fullscreenchange",()=>{const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);compact();wtIdle()});
- // 0.8.2: in full screen the controls, chat, voice and the pointer hide after 3 quiet seconds of playback;
- // moving the pointer, a click or a key brings them back. They stay while paused or while the pointer is over them.
- const wtIdle=()=>{g.classList.remove("wtidle");clearTimeout(W.idle);if(!g.classList.contains("wtfs"))return;
-  W.idle=setTimeout(()=>{if(W.closed||!g.classList.contains("wtfs")||vid.paused)return;
-   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return wtIdle();
-   g.classList.add("wtidle")},3000)};
- ["pointermove","pointerdown","wheel"].forEach(t=>g.addEventListener(t,wtIdle,{passive:true}));
- vid.addEventListener("play",wtIdle);vid.addEventListener("pause",wtIdle);
+ const wtIdle=wtFsWire(g,vid,()=>W.closed,compact);
  box.querySelector(".wtsay").onsubmit=e=>{e.preventDefault();const i=box.querySelector(".wtin"),t=i.value.trim();if(!t||!W.room)return;i.value="";
   api("/api/chat","POST",{chan:W.room.chan,text:t,device:S.me.node},wtHub()).catch(x=>toast(x.message))};
  addEventListener("beforeunload",()=>{if(!WT.w||WT.w.closed)return;const h={"X-AT":"1","Content-Type":"application/json"};if(wtHub()!==S.me.node)h["X-AT-Node"]=wtHub();
@@ -161,6 +165,73 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   if(W.room)try{fetch("/api/chat",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({chan:W.room.chan,text:"/part",device:S.me.node})})}catch(e){}});
  wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>wtPeople(W),300)}
 const wtVol=()=>{try{const v=localStorage.getItem("at_wtvol");return v==null?80:+v}catch(e){return 80}};
+
+// 0.8.2: full screen for a player (g: its .wtg). The picture fills the screen; the controls, overlays
+// and the pointer hide after 3 quiet seconds of playback; moving the pointer, a click or a key brings
+// them back. They stay while paused or while the pointer is over them. Gives back the "wake" function.
+function wtFsWire(g,vid,closed,changed){let t=0;
+ const idle=()=>{g.classList.remove("wtidle");clearTimeout(t);if(!g.classList.contains("wtfs"))return;
+  t=setTimeout(()=>{if(closed()||!g.isConnected||!g.classList.contains("wtfs")||vid.paused)return;
+   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
+   g.classList.add("wtidle")},3000)};
+ const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}g.classList.toggle("wtfs",document.fullscreenElement===g);if(changed)changed();idle()};
+ document.addEventListener("fullscreenchange",fs);
+ ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
+ vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
+ return idle}
+const wtFull=g=>{document.fullscreenElement?document.exitFullscreen().catch(()=>{}):g.requestFullscreen&&g.requestFullscreen().catch(()=>{})};
+
+// 0.8.2b: which overlays are tucked away (people, chat, voice), remembered on this computer
+function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_wtov")||"{}")}catch(e){}
+ if(k){s[k]=!!hide;try{localStorage.setItem("at_wtov",JSON.stringify(s))}catch(e){}}
+ ["people","chat","voice"].forEach(x=>g.classList.toggle("ovh-"+x,!!s[x]))}
+
+// ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
+// The media player's picture, bar, keys and full screen, without a room: no people, chat or voice.
+// Plays straight away; the bookmarks are the video's own, as in a room.
+const WTSOLO={keys:null};
+function wtSolo(host,o){
+ host.innerHTML=`<div class="wtg wtsolo"><div class="wtv"><div class="wtstage${o.audio?" wtaud":""}">${o.audio?`<div class="wtart">${svg("audio",72)}<b>${esc(o.name)}</b></div>`:""}<video playsinline preload="auto" autoplay></video><div class="wtcover" style="display:none"></div></div>
+  <div class="wtbar row nowrap">
+   <button class="btn sm ghost icon" data-ws="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-ws="pp" aria-label="Play or pause" title="Play or pause (Space, or click the picture)">${svg("pause",16)}</button><button class="btn sm ghost icon wtfwd" data-ws="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button>
+   <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position"><span class="small muted wtdur">0:00</span>
+   <select class="wtrate" aria-label="Speed" title="Speed">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
+   <button class="btn sm ghost icon" data-ws="mute" aria-label="Mute" title="Mute (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Volume" title="Volume (↑ ↓)">
+   ${o.loc&&o.loc.startsWith("n/")?`<button class="btn sm ghost icon wtbm" data-ws="marks" aria-label="Bookmarks" title="Bookmarks (B adds one here)">${WT_BM}</button>`:""}
+   ${o.audio?"":`<button class="btn sm ghost icon" data-ws="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>`}
+   <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
+ const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]");
+ vid.volume=wtVol()/100;vid.src=o.src;
+ const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=false;g.querySelector("[data-ws=mute]").style.opacity=1;try{localStorage.setItem("at_wtvol",v)}catch(e){}};
+ vol.oninput=()=>setVol(+vol.value);
+ let drag=false;
+ vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
+ vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration)});
+ vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
+ vid.addEventListener("error",()=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>`});
+ seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
+ rate.onchange=()=>{vid.playbackRate=+rate.value};
+ // bookmarks: the room's dialog, with this player standing in for the room
+ const W={room:{loc:o.loc,name:o.name,amHost:true},vid,ctl:(op,x)=>{if(op==="seek")vid.currentTime=x.pos;return Promise.resolve()}};
+ const act={pp:()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()},back:()=>{vid.currentTime=Math.max(0,vid.currentTime-10)},fwd:()=>{vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
+  mute:()=>{vid.muted=!vid.muted;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
+  pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
+  marks:()=>{if(o.loc&&o.loc.startsWith("n/"))wtMarks(W)}};
+ g.addEventListener("click",e=>{const b=e.target.closest("[data-ws]");if(!b)return;e.preventDefault();const f=act[b.dataset.ws];if(f)f(b)});
+ vid.addEventListener("click",()=>act.pp());
+ const idle=wtFsWire(g,vid,()=>!g.isConnected);
+ // keys while this window has the focus; one player at a time (stepping to the next file makes a new one)
+ if(WTSOLO.keys)document.removeEventListener("keydown",WTSOLO.keys,true);
+ WTSOLO.keys=e=>{if(!g.isConnected){document.removeEventListener("keydown",WTSOLO.keys,true);WTSOLO.keys=null;return}
+  if(document.querySelector("dialog[open]"))return;
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key==="Enter"){e.preventDefault();e.stopPropagation();act.full();return}
+  if(e.ctrlKey||e.altKey||e.metaKey)return;idle();const t=e.target;if(t&&t.closest&&t.closest("input:not([type=range]),textarea,select,[contenteditable=true]"))return;
+  const m={Space:"pp",KeyK:"pp",ArrowLeft:"back",ArrowRight:"fwd",KeyM:"mute",KeyF:"full"}[e.code];
+  if(m){e.preventDefault();e.stopPropagation();act[m]();return}
+  if(e.code==="ArrowUp"||e.code==="ArrowDown"){e.preventDefault();e.stopPropagation();setVol(+vol.value+(e.code==="ArrowUp"?5:-5));toast("Volume "+vol.value+"%",900);return}
+  if(e.code==="KeyB"&&o.loc&&o.loc.startsWith("n/")){e.preventDefault();wtMarks(W,true)}};
+ document.addEventListener("keydown",WTSOLO.keys,true);
+ return vid}
 
 // the room's state, as soon as it changes (long poll)
 async function wtRoomLoop(W){let first=true;
@@ -241,11 +312,11 @@ function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLo
  return us.find(x=>{const n=(x.name||"").toLowerCase();return n===nk||n===u||n.startsWith(u+"@")||n.startsWith(u+" ")})}
 // 0.8.2: a panel floating at the top left of the picture, faint until the pointer is over it: who is in
 // the room and who hosts; the host can hand the room on, remove someone, or end the room
-function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.room)return;const now=Date.now(),r=W.room;
+function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.room)return;const now=Date.now(),r=W.room;const n=W.box.querySelector(".wtovn");if(n)n.textContent=r.members.length;
  const sig=(r.amHost?"H":"")+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null;return m.nick+(m.host?"h":"")+(x?(MB.talk[x.session]>now?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
  if(!force&&sig===W.pplSig)return;
  if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
- el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted">${r.members.length}</span></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
+ el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
   return `<div class="wtpr${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa"><button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button><button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
   +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`)}
 

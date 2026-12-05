@@ -279,7 +279,9 @@ namespace ActionTunnel.Desktop
     {
         void _VtblGap1_11();
         [PreserveSig] int GetBlobSize([In, MarshalAs(UnmanagedType.LPStruct)] Guid key, out int size);
-        [PreserveSig] int GetBlob([In, MarshalAs(UnmanagedType.LPStruct)] Guid key, [Out] byte[] buf, int size, out int got);
+        // 0.8.2: a C array, not the SAFEARRAY .NET assumes for an array on a COM interface (that
+        // read past the buffer and took the whole app down the first time a viewer asked for H.264)
+        [PreserveSig] int GetBlob([In, MarshalAs(UnmanagedType.LPStruct)] Guid key, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buf, int size, out int got);
         void _VtblGap2_5();
         void SetUINT32([In, MarshalAs(UnmanagedType.LPStruct)] Guid key, int value);
         void SetUINT64([In, MarshalAs(UnmanagedType.LPStruct)] Guid key, ulong value);
