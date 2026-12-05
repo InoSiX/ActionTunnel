@@ -1,0 +1,782 @@
+package app.actiontunnel
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardCommandKey
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import io.getstream.webrtc.android.ui.VideoTextureViewRenderer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RendererCommon
+import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.VideoTrack
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/*
+ * 0.8.2: a PC's screen over WebRTC, native. Until now this was the web interface's page in a
+ * WebView, which the cluster refused away from home when the web interface is off for the
+ * internet. Same protocol as views-rtc.js and rtc.go: the phone makes the offer with a "screen"
+ * channel (JPEG pictures in pieces of up to 60 KB, first byte 1 = more follows, or JSON notes)
+ * and an "input" channel (JSON events), plus a receive-only video transceiver for H.264.
+ */
+
+object RtcLib {
+    val egl: EglBase by lazy { EglBase.create() }
+    private var f: PeerConnectionFactory? = null
+
+    @Synchronized
+    fun factory(ctx: Context): PeerConnectionFactory = f ?: run {
+        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
+        PeerConnectionFactory.builder()
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            .createPeerConnectionFactory().also { f = it }
+    }
+}
+
+/** The viewer's choices, kept between screens (like the web interface's at_rtc). */
+object RtcPrefs {
+    private val p get() = AppState.ctx.getSharedPreferences("rtc", Context.MODE_PRIVATE)
+    var q: String get() = p.getString("q", "m") ?: "m"; set(v) { p.edit().putString("q", v).apply() }
+    var fps: Int get() = p.getInt("fps", 0); set(v) { p.edit().putInt("fps", v).apply() }
+    /** "" or "v": H.264 video when the PC can; "p": JPEG pictures. */
+    var codec: String get() = p.getString("codec", "") ?: ""; set(v) { p.edit().putString("codec", v).apply() }
+    var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
+
+    fun preset(o: JSONObject): JSONObject {
+        val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); else -> Triple(24, 1600, 60) }
+        return o.put("fps", if (fps > 0) min(60, fps) else f).put("width", w).put("quality", q)
+    }
+}
+
+class RtcSession(val node: String, val monitor: Int, val name: String) {
+    var status by mutableStateOf("Connecting…")
+    var error by mutableStateOf("")
+    var up by mutableStateOf(false)
+    var track by mutableStateOf<VideoTrack?>(null)
+    var videoShown by mutableStateOf(false)
+    var frame by mutableStateOf<ImageBitmap?>(null)
+    var picW by mutableIntStateOf(0)
+    var picH by mutableIntStateOf(0)
+    var monitors by mutableIntStateOf(0)
+    var stalled by mutableStateOf(false)
+    var perf by mutableStateOf("")
+    val mods = mutableStateListOf<String>()
+
+    private var pc: PeerConnection? = null
+    private var inp: DataChannel? = null
+    private var id = ""
+    @Volatile private var closed = false
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val parts = ArrayList<ByteArray>()
+    @Volatile private var frames = 0
+    @Volatile private var bytesIn = 0L
+    @Volatile private var lastPic = 0L
+    private var upAt = 0L
+    private var wantClip = false
+    private var lastDecoded = 0L
+    private val decoder = Executors.newSingleThreadExecutor()
+    private val pending = AtomicReference<ByteArray?>(null)
+    private val decoding = AtomicBoolean(false)
+    private val giveUp = Runnable { if (!up && !closed && error.isEmpty()) fail("The screen of $name did not connect within 25 seconds.") }
+
+    private fun ui(f: () -> Unit) { main.post { if (!closed) f() } }
+
+    fun start() { scope.launch { try { connect() } catch (e: Exception) { if (!closed) fail(e.message ?: "The screen did not connect") } } }
+
+    private suspend fun connect() {
+        val cfg = AppState.api("GET", "/api/rtc/config", null, node)
+        if (!cfg.b("ok")) { fail(cfg.s("why").ifEmpty { "This PC cannot share its screen." }); return }
+        monitors = cfg.i("monitors")
+        val direct = RtcPrefs.direct
+        // "Direct only" leaves out the Cluster Master's relay (TURN), as in the web interface
+        val ice = cfg.a("iceServers").objs().mapNotNull { s ->
+            val urls = (s.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: listOf(s.s("urls")))
+                .filter { it.isNotEmpty() && !(direct && it.startsWith("turn")) }
+            if (urls.isEmpty()) null
+            else PeerConnection.IceServer.builder(urls).setUsername(s.s("username")).setPassword(s.s("credential")).createIceServer()
+        }
+        val conf = PeerConnection.RTCConfiguration(ice).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
+        val gathered = CompletableDeferred<Unit>()
+        val f = RtcLib.factory(AppState.ctx)
+        val p = f.createPeerConnection(conf, object : PeerConnection.Observer {
+            override fun onSignalingChange(s: PeerConnection.SignalingState?) {}
+            override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {}
+            override fun onIceConnectionReceivingChange(b: Boolean) {}
+            override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) { if (s == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit) }
+            override fun onIceCandidate(c: IceCandidate?) {}
+            override fun onIceCandidatesRemoved(c: Array<out IceCandidate>?) {}
+            override fun onAddStream(s: MediaStream?) {}
+            override fun onRemoveStream(s: MediaStream?) {}
+            override fun onDataChannel(d: DataChannel?) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) { (r?.track() as? VideoTrack)?.let { t -> ui { track = t } } }
+            override fun onConnectionChange(s: PeerConnection.PeerConnectionState?) { ui { changed(s) } }
+        }) ?: throw Exception("WebRTC could not start on this phone.")
+        pc = p
+        val scr = p.createDataChannel("screen", DataChannel.Init().apply { ordered = true })
+        scr.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(l: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(b: DataChannel.Buffer) {
+                val a = ByteArray(b.data.remaining()); b.data.get(a); onData(a, b.binary)
+            }
+        })
+        inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
+        // the picture as H.264 video when the PC can encode it; JPEG pictures stay as the fallback
+        if (RtcPrefs.codec != "p") try {
+            p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+        } catch (_: Exception) {}
+        main.postDelayed(giveUp, 25_000)
+        val offer = sdp { o -> p.createOffer(o, MediaConstraints()) }
+        set { o -> p.setLocalDescription(o, offer) }
+        withTimeoutOrNull(4000) { gathered.await() }
+        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct))
+        val a = withTimeoutOrNull(20_000) { AppState.api("POST", "/api/rtc/offer", body, node) }
+            ?: throw Exception("$name did not answer the screen request within 20 seconds.")
+        id = a.s("id")
+        if (closed) return
+        set { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, a.s("sdp"))) }
+        stats(p)
+    }
+
+    private suspend fun sdp(call: (SdpObserver) -> Unit): SessionDescription = suspendCancellableCoroutine { k ->
+        call(object : SdpObserver {
+            override fun onCreateSuccess(d: SessionDescription) { if (k.isActive) k.resume(d) }
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(e: String?) { if (k.isActive) k.resumeWithException(Exception(e ?: "WebRTC could not make the offer")) }
+            override fun onSetFailure(e: String?) {}
+        })
+    }
+
+    private suspend fun set(call: (SdpObserver) -> Unit): Unit = suspendCancellableCoroutine { k ->
+        call(object : SdpObserver {
+            override fun onCreateSuccess(d: SessionDescription?) {}
+            override fun onSetSuccess() { if (k.isActive) k.resume(Unit) }
+            override fun onCreateFailure(e: String?) {}
+            override fun onSetFailure(e: String?) { if (k.isActive) k.resumeWithException(Exception(e ?: "WebRTC refused the answer")) }
+        })
+    }
+
+    private fun changed(s: PeerConnection.PeerConnectionState?) {
+        when (s) {
+            PeerConnection.PeerConnectionState.CONNECTED -> { up = true; if (upAt == 0L) upAt = System.currentTimeMillis(); main.removeCallbacks(giveUp); if (status.startsWith("Reconnecting")) status = "Connected" }
+            PeerConnection.PeerConnectionState.FAILED -> fail("No path to $name was found. At home this works directly; away from home, check that the Cluster Master's router forwards the relay's UDP port (UPnP does it when it is on), or connect the Action Tunnel VPN.")
+            PeerConnection.PeerConnectionState.DISCONNECTED -> status = "Reconnecting…"
+            else -> {}
+        }
+    }
+
+    // ---- what the PC sends ----
+
+    private fun onData(a: ByteArray, binary: Boolean) {
+        if (!binary) { val t = String(a); ui { note(t) }; return }
+        if (a.isEmpty()) return
+        bytesIn += a.size
+        parts.add(a.copyOfRange(1, a.size))
+        if (a[0].toInt() == 1) return
+        val all = ByteArray(parts.sumOf { it.size }).also { o -> var i = 0; parts.forEach { System.arraycopy(it, 0, o, i, it.size); i += it.size } }
+        parts.clear()
+        if (all.isNotEmpty() && all[0] == '{'.code.toByte()) { val t = String(all); ui { note(t) }; return }
+        frames++
+        pending.set(all)
+        if (decoding.compareAndSet(false, true)) decoder.execute { decodeLoop() }
+    }
+
+    /** Only the newest picture is decoded: one that arrives while another decodes replaces it. */
+    private fun decodeLoop() {
+        while (true) {
+            val b = pending.getAndSet(null)
+            if (b == null) {
+                decoding.set(false)
+                if (pending.get() != null && decoding.compareAndSet(false, true)) continue
+                return
+            }
+            val bmp = try { BitmapFactory.decodeByteArray(b, 0, b.size) } catch (_: Throwable) { null } ?: continue
+            val img = bmp.asImageBitmap()
+            lastPic = System.currentTimeMillis()
+            ui { frame = img; if (!videoShown) { picW = bmp.width; picH = bmp.height } }
+        }
+    }
+
+    private fun note(t: String) {
+        val j = try { JSONObject(t) } catch (_: Exception) { return }
+        if (j.has("clip") && wantClip) {
+            wantClip = false
+            val c = j.s("clip")
+            if (c.isEmpty()) AppState.toast("$name's clipboard holds no text")
+            else { AppState.ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From $name", c)); AppState.toast("Copied $name's clipboard here") }
+            return
+        }
+        if (j.has("error")) { fail(j.s("error")); return }
+        if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) AppState.toast(j.s("why")); return }
+        if (j.has("perf")) {
+            val p = j.optJSONObject("perf") ?: return
+            perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${if (p.s("codec") == "h264") "H.264" else "JPEG"}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
+            return
+        }
+        j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
+    }
+
+    private suspend fun stats(p: PeerConnection) {
+        var lastT = System.currentTimeMillis()
+        var vbLast = 0L
+        while (scope.isActive && !closed) {
+            delay(2000)
+            if (closed || error.isNotEmpty()) return
+            val rep = suspendCancellableCoroutine { k -> p.getStats { r -> if (k.isActive) k.resume(r) } }
+            var via = ""; var vfps: Double? = null; var vb = 0L; var decoded = 0L
+            rep.statsMap.values.forEach { r ->
+                if (r.type == "candidate-pair" && r.members["state"] == "succeeded" && r.members["nominated"] == true) {
+                    val l = rep.statsMap[r.members["localCandidateId"] as? String]
+                    via = if (l?.members?.get("candidateType") == "relay") "through the Cluster Master" else "direct"
+                }
+                if (r.type == "inbound-rtp" && r.members["kind"] == "video") {
+                    vfps = (r.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0
+                    vb = (r.members["bytesReceived"] as? Number)?.toLong() ?: 0L
+                    decoded = (r.members["framesDecoded"] as? Number)?.toLong() ?: 0L
+                }
+            }
+            val now = System.currentTimeMillis()
+            val dt = (now - lastT) / 1000.0; lastT = now
+            if (decoded > lastDecoded) { lastDecoded = decoded; lastPic = now }
+            val video = videoShown && vfps != null
+            if (vb > vbLast) { bytesIn += vb - vbLast; vbLast = vb }
+            val shown = if (video) vfps!!.roundToInt() else (frames / dt).roundToInt()
+            if (up) status = listOf(via, if (video) "H.264" else "", "$shown fps", "${humanBytes((bytesIn / dt).toLong())}/s").filter { it.isNotEmpty() }.joinToString(" · ")
+            frames = 0; bytesIn = 0
+            // connected but no picture: say so, and offer pictures instead of video
+            val quiet = now - (if (lastPic > 0) lastPic else if (upAt > 0) upAt else now)
+            if (up && quiet > 12_000) stalled = true else if (quiet < 3000) stalled = false
+        }
+    }
+
+    fun fail(why: String) {
+        main.removeCallbacks(giveUp)
+        error = why; status = "Stopped"
+        if (id.isNotEmpty()) { val i = id; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
+        val p = pc; pc = null; inp = null
+        if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
+    }
+
+    fun close() {
+        if (closed) return
+        send(jobj("t" to "bye"))
+        closed = true
+        main.removeCallbacks(giveUp)
+        scope.cancel()
+        decoder.shutdown()
+        val p = pc; pc = null
+        if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
+    }
+
+    // ---- what goes to the PC ----
+
+    fun send(o: JSONObject) {
+        val d = inp ?: return
+        if (d.state() != DataChannel.State.OPEN) return
+        try { d.send(DataChannel.Buffer(ByteBuffer.wrap(o.toString().toByteArray()), false)) } catch (_: Exception) {}
+    }
+
+    private fun at(t: String, p: Offset, b: Int? = null) = send(jobj("t" to t, "x" to p.x.toDouble(), "y" to p.y.toDouble()).also { if (b != null) it.put("b", b) })
+    fun move(p: Offset) = at("m", p)
+    fun down(p: Offset, b: Int = 0) = at("d", p, b)
+    fun up(p: Offset, b: Int = 0) = at("u", p, b)
+    fun click(p: Offset, b: Int = 0) { move(p); down(p, b); up(p, b) }
+    /** Positive scrolls down, as the browser's wheel does. */
+    fun wheel(dy: Int) = send(jobj("t" to "w", "dy" to dy, "dx" to 0))
+
+    fun key(code: String, key: String, down: Boolean) = send(jobj("t" to "k", "code" to code, "key" to key, "down" to down))
+
+    /** A key pressed and let go, with the held modifiers (Ctrl, Alt, Win) then let go too. */
+    fun press(code: String, key: String = "") { key(code, key, true); key(code, key, false); releaseMods() }
+
+    fun toggleMod(code: String) {
+        if (code in mods) { mods.remove(code); key(code, "", false) } else { mods.add(code); key(code, "", true) }
+    }
+
+    private fun releaseMods() { if (mods.isEmpty()) return; mods.toList().reversed().forEach { key(it, "", false) }; mods.clear() }
+
+    fun type(c: Char) {
+        when {
+            c == '\n' -> press("Enter")
+            c == '\t' -> press("Tab")
+            c == ' ' -> press("Space", " ")
+            // with Ctrl, Alt or Win held, the key itself (Ctrl+C is a key, not a character)
+            mods.isNotEmpty() && c in 'a'..'z' -> press("Key" + c.uppercaseChar())
+            mods.isNotEmpty() && c in 'A'..'Z' -> press("Key$c")
+            mods.isNotEmpty() && c in '0'..'9' -> press("Digit$c")
+            else -> press("", c.toString())
+        }
+    }
+
+    fun combo(codes: List<String>) { codes.forEach { key(it, "", true) }; codes.reversed().forEach { key(it, "", false) } }
+
+    fun quality() = send(RtcPrefs.preset(jobj("t" to "q")))
+    fun clip(text: String) = send(jobj("t" to "clip", "text" to text.take(60_000)))
+    fun clipGet() { wantClip = true; send(jobj("t" to "clipget")) }
+    fun cad() = send(jobj("t" to "cad"))
+}
+
+private fun humanBytes(b: Long): String = when {
+    b >= 1_048_576 -> "%.1f MB".format(b / 1_048_576.0)
+    b >= 1024 -> "${b / 1024} KB"
+    else -> "$b B"
+}
+
+/** Android key codes to the browser's key codes, which the PC's tray app understands (Rtc.cs). */
+private fun domCode(k: Int): String? {
+    return when (k) {
+        in android.view.KeyEvent.KEYCODE_A..android.view.KeyEvent.KEYCODE_Z -> "Key" + ('A' + (k - android.view.KeyEvent.KEYCODE_A))
+        in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 -> "Digit" + (k - android.view.KeyEvent.KEYCODE_0)
+        in android.view.KeyEvent.KEYCODE_F1..android.view.KeyEvent.KEYCODE_F12 -> "F" + (k - android.view.KeyEvent.KEYCODE_F1 + 1)
+        in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 -> "Numpad" + (k - android.view.KeyEvent.KEYCODE_NUMPAD_0)
+        android.view.KeyEvent.KEYCODE_ENTER -> "Enter"
+        android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> "NumpadEnter"
+        android.view.KeyEvent.KEYCODE_DEL -> "Backspace"
+        android.view.KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
+        android.view.KeyEvent.KEYCODE_TAB -> "Tab"
+        android.view.KeyEvent.KEYCODE_ESCAPE -> "Escape"
+        android.view.KeyEvent.KEYCODE_SPACE -> "Space"
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+        android.view.KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        android.view.KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+        android.view.KeyEvent.KEYCODE_MOVE_END -> "End"
+        android.view.KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+        android.view.KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+        android.view.KeyEvent.KEYCODE_INSERT -> "Insert"
+        android.view.KeyEvent.KEYCODE_SHIFT_LEFT -> "ShiftLeft"
+        android.view.KeyEvent.KEYCODE_SHIFT_RIGHT -> "ShiftRight"
+        android.view.KeyEvent.KEYCODE_CTRL_LEFT -> "ControlLeft"
+        android.view.KeyEvent.KEYCODE_CTRL_RIGHT -> "ControlRight"
+        android.view.KeyEvent.KEYCODE_ALT_LEFT -> "AltLeft"
+        android.view.KeyEvent.KEYCODE_ALT_RIGHT -> "AltRight"
+        android.view.KeyEvent.KEYCODE_META_LEFT -> "MetaLeft"
+        android.view.KeyEvent.KEYCODE_META_RIGHT -> "MetaRight"
+        android.view.KeyEvent.KEYCODE_CAPS_LOCK -> "CapsLock"
+        android.view.KeyEvent.KEYCODE_MINUS -> "Minus"
+        android.view.KeyEvent.KEYCODE_EQUALS -> "Equal"
+        android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> "BracketLeft"
+        android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> "BracketRight"
+        android.view.KeyEvent.KEYCODE_BACKSLASH -> "Backslash"
+        android.view.KeyEvent.KEYCODE_SEMICOLON -> "Semicolon"
+        android.view.KeyEvent.KEYCODE_APOSTROPHE -> "Quote"
+        android.view.KeyEvent.KEYCODE_GRAVE -> "Backquote"
+        android.view.KeyEvent.KEYCODE_COMMA -> "Comma"
+        android.view.KeyEvent.KEYCODE_PERIOD -> "Period"
+        android.view.KeyEvent.KEYCODE_SLASH -> "Slash"
+        android.view.KeyEvent.KEYCODE_SYSRQ -> "PrintScreen"
+        else -> null
+    }
+}
+
+private const val SENTINEL = "  "
+
+/**
+ * The screen: the picture fills the phone, with a bar of controls that can be hidden.
+ * Touch works like a touch screen on the PC: tap to click, hold for a right click, drag to drag,
+ * two fingers to scroll, pinch to zoom in (then two fingers move the view).
+ */
+@Composable
+fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
+    val name = AppState.nodeName(node)
+    var gen by remember { mutableIntStateOf(0) }
+    val s = remember(node, monitor, gen) { RtcSession(node, monitor, name).also { it.start() } }
+    DisposableEffect(s) { onDispose { s.close() } }
+    var bars by remember { mutableStateOf(true) }
+    var kb by remember { mutableStateOf(false) }
+    var keysMenu by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var clip by remember { mutableStateOf<String?>(null) }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val window = (view.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(bars, window) {
+            window?.let { w ->
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                WindowCompat.getInsetsController(w, view).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (bars) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+        Column(Modifier.fillMaxSize().background(Color.Black).then(if (bars) Modifier.systemBarsPadding() else Modifier).imePadding()) {
+            if (bars) Row(Modifier.fillMaxWidth().background(Color(0xFF15181D)).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close", tint = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text((if (monitor > 0) "Screen ${monitor + 1} · " else if (monitor < 0) "All screens · " else "") + name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
+                Box {
+                    IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
+                    DropdownMenu(keysMenu, { keysMenu = false }) {
+                        listOf("Windows key" to listOf("MetaLeft"), "Alt+Tab" to listOf("AltLeft", "Tab"), "Task Manager (Ctrl+Shift+Esc)" to listOf("ControlLeft", "ShiftLeft", "Escape"),
+                            "Lock (Windows+L)" to listOf("MetaLeft", "KeyL"), "Desktop (Windows+D)" to listOf("MetaLeft", "KeyD"), "Close window (Alt+F4)" to listOf("AltLeft", "F4"))
+                            .forEach { (l, k) -> DropdownMenuItem({ Text(l) }, { keysMenu = false; s.combo(k) }) }
+                        DropdownMenuItem({ Text("Ctrl+Alt+Del (secure sign-in)") }, { keysMenu = false; s.cad() })
+                    }
+                }
+                IconButton({
+                    clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" }
+                }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
+                IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
+                IconButton({ bars = false }) { Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White) }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                RtcPicture(s)
+                when {
+                    s.error.isNotEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(s.error, color = Color(0xFFFF8A80), textAlign = TextAlign.Center, fontSize = 14.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ gen++ }) { Text("Try again") }
+                            AppState.nodeObj(node)?.let { n -> OutlinedButton({ onClose(); remote(n, 3389) }) { Text("Remote Desktop instead") } }
+                        }
+                    }
+                    !s.up || (s.frame == null && !s.videoShown) -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White)
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (s.up) "Waiting for the picture from $name…" else "Connecting to $name…", color = Color(0xFFCCCCCC), fontSize = 13.sp)
+                    }
+                    s.stalled -> Column(Modifier.align(Alignment.Center).background(Color(0xCC000000), RoundedCornerShape(10.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No picture from $name for 12 seconds.", color = Color.White, fontSize = 13.sp)
+                        if (s.videoShown || RtcPrefs.codec != "p") OutlinedButton({ RtcPrefs.codec = "p"; gen++ }) { Text("Retry with pictures (JPEG)") }
+                    }
+                }
+                if (!bars) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x88000000), RoundedCornerShape(50))) {
+                    IconButton({ bars = true }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Show the controls", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                }
+            }
+            if (kb) RtcKeyboard(s) { kb = false }
+        }
+        clip?.let { c ->
+            var text by remember(c) { mutableStateOf(c) }
+            AlertDialog({ clip = null }, title = { Text("Clipboard · $name") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(text, { text = it }, label = { Text("Text for $name's clipboard") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+                    Text("Send puts the text on the PC's clipboard: paste it there with Ctrl+V. Get copies the PC's clipboard to this phone.", fontSize = 12.sp, color = muted())
+                } },
+                confirmButton = { TextButton({ s.clip(text); clip = null; AppState.toast("On $name's clipboard: press Ctrl+V there") }) { Text("Send") } },
+                dismissButton = { TextButton({ s.clipGet(); clip = null; AppState.toast("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
+        }
+        if (settings) RtcSettings(s, node, monitor, { settings = false }) { gen++ }
+    }
+}
+
+@Composable
+private fun RtcPicture(s: RtcSession) {
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var zoom by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    fun fit(): Rect {
+        val bw = box.width.toFloat(); val bh = box.height.toFloat()
+        if (s.picW <= 0 || s.picH <= 0 || bw <= 0f) return Rect(0f, 0f, bw, bh)
+        val sc = min(bw / s.picW, bh / s.picH)
+        val fw = s.picW * sc; val fh = s.picH * sc
+        return Rect((bw - fw) / 2, (bh - fh) / 2, (bw + fw) / 2, (bh + fh) / 2)
+    }
+    fun norm(p: Offset): Offset {
+        val r = fit(); val c = (p - pan) / zoom
+        return Offset(((c.x - r.left) / r.width).coerceIn(0f, 1f), ((c.y - r.top) / r.height).coerceIn(0f, 1f))
+    }
+    fun clampPan(p: Offset, z: Float) = Offset(p.x.coerceIn(box.width * (1 - z), 0f), p.y.coerceIn(box.height * (1 - z), 0f))
+    Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { box = it }.pointerInput(s) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val first = awaitFirstDown(requireUnconsumed = false)
+            val t0 = first.uptimeMillis
+            var pos = first.position
+            var dragging = false; var longFired = false
+            var two = false; var twoMode = 0 // 0 not yet decided, 1 scroll, 2 pinch
+            var span0 = 0f; var cent0 = Offset.Zero; var lastCent = Offset.Zero; var zoom0 = 1f; var pan0 = Offset.Zero
+            var acc = 0f; var lastMove = 0L; var twoUpAt = 0L
+            while (true) {
+                val ev = if (!dragging && !two && !longFired) withTimeoutOrNull(maxOf(1L, 500L - ((currentEvent.changes.firstOrNull()?.uptimeMillis ?: t0) - t0))) { awaitPointerEvent() } else awaitPointerEvent()
+                if (ev == null) { // held without moving: a right click
+                    longFired = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress); s.click(norm(pos), 2); continue
+                }
+                ev.changes.forEach { it.consume() }
+                val pressed = ev.changes.filter { it.pressed }
+                if (pressed.size >= 2) {
+                    val a = pressed[0].position; val b = pressed[1].position
+                    val cent = (a + b) / 2f; val span = (a - b).getDistance()
+                    if (!two) {
+                        two = true
+                        if (dragging) { s.up(norm(pos)); dragging = false }
+                        span0 = span; cent0 = cent; lastCent = cent; zoom0 = zoom; pan0 = pan; twoUpAt = ev.changes.first().uptimeMillis
+                    }
+                    if (twoMode == 0) {
+                        if (abs(span - span0) > 48f) twoMode = 2
+                        else if ((cent - cent0).getDistance() > slop) twoMode = if (zoom > 1.01f) 2 else 1
+                    }
+                    if (twoMode == 2) {
+                        val z = (zoom0 * span / maxOf(1f, span0)).coerceIn(1f, 5f)
+                        zoom = z
+                        pan = clampPan(cent - (cent0 - pan0) * (z / zoom0), z)
+                    } else if (twoMode == 1) {
+                        acc += cent.y - lastCent.y
+                        while (acc <= -60f) { s.wheel(120); acc += 60f }  // fingers up: further down the page
+                        while (acc >= 60f) { s.wheel(-120); acc -= 60f }
+                    }
+                    lastCent = cent
+                    continue
+                }
+                if (pressed.isEmpty()) {
+                    val c = ev.changes.first()
+                    when {
+                        two -> if (twoMode == 0 && c.uptimeMillis - twoUpAt < 350) s.click(norm(lastCent), 2) // a two-finger tap: a right click
+                        dragging -> s.up(norm(c.position))
+                        !longFired -> s.click(norm(pos))
+                    }
+                    break
+                }
+                if (two) continue // one finger left after two: wait for it to lift
+                val c = pressed.first()
+                if (!dragging && !longFired && (c.position - first.position).getDistance() > slop) {
+                    dragging = true; s.move(norm(first.position)); s.down(norm(first.position))
+                }
+                if (dragging) {
+                    pos = c.position
+                    val t = c.uptimeMillis
+                    if (t - lastMove >= 16) { lastMove = t; s.move(norm(pos)) }
+                }
+            }
+        }
+    }) {
+        Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y; transformOrigin = TransformOrigin(0f, 0f) }) {
+            val r = fit()
+            val pic = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }.size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+            val t = s.track
+            if (t != null && RtcPrefs.codec != "p") AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
+                VideoTextureViewRenderer(ctx).apply {
+                    init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() { post { s.videoShown = true } }
+                        override fun onFrameResolutionChanged(w: Int, h: Int, rot: Int) {
+                            post { if (rot % 180 == 0) { s.picW = w; s.picH = h } else { s.picW = h; s.picH = w } }
+                        }
+                    })
+                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                    t.addSink(this)
+                }
+            }, onRelease = { v -> try { t.removeSink(v) } catch (_: Exception) {} })
+            val f = s.frame
+            if (f != null && !s.videoShown) Image(f, null, pic, contentScale = ContentScale.FillBounds)
+        }
+    }
+}
+
+/** The phone's keyboard for the PC, with the keys a phone keyboard lacks. */
+@Composable
+private fun RtcKeyboard(s: RtcSession, hide: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val ime = LocalSoftwareKeyboardController.current
+    var tf by remember { mutableStateOf(TextFieldValue(SENTINEL, TextRange(SENTINEL.length))) }
+    LaunchedEffect(Unit) { focus.requestFocus(); ime?.show() }
+    DisposableEffect(Unit) { onDispose { ime?.hide() } }
+    Row(Modifier.fillMaxWidth().background(Color(0xFF15181D)).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun k(label: String, on: Boolean = false, act: () -> Unit) =
+            FilterChip(on, act, { Text(label, fontSize = 13.sp) })
+        k("Esc") { s.press("Escape") }
+        k("Tab") { s.press("Tab") }
+        k("Ctrl", "ControlLeft" in s.mods) { s.toggleMod("ControlLeft") }
+        k("Alt", "AltLeft" in s.mods) { s.toggleMod("AltLeft") }
+        k("Shift", "ShiftLeft" in s.mods) { s.toggleMod("ShiftLeft") }
+        k("Win", "MetaLeft" in s.mods) { s.toggleMod("MetaLeft") }
+        k("←") { s.press("ArrowLeft") }
+        k("↑") { s.press("ArrowUp") }
+        k("↓") { s.press("ArrowDown") }
+        k("→") { s.press("ArrowRight") }
+        k("Del") { s.press("Delete") }
+        k("Home") { s.press("Home") }
+        k("End") { s.press("End") }
+        (1..12).forEach { n -> k("F$n") { s.press("F$n") } }
+        k("Hide") { hide() }
+    }
+    BasicTextField(tf, { v ->
+        val old = tf.text; val new = v.text
+        val cp = old.commonPrefixWith(new)
+        repeat(old.length - cp.length) { s.press("Backspace") }
+        new.substring(cp.length).forEach { s.type(it) }
+        tf = TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
+    }, Modifier.size(1.dp).alpha(0f).focusRequester(focus).onPreviewKeyEvent { e ->
+        // a hardware keyboard (or a key the phone's keyboard sends as a key): the key itself
+        val code = domCode(e.nativeKeyEvent.keyCode) ?: return@onPreviewKeyEvent false
+        when (e.type) { KeyEventType.KeyDown -> s.key(code, "", true); KeyEventType.KeyUp -> s.key(code, "", false); else -> {} }
+        true
+    }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
+}
+
+@Composable
+private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -> Unit, reconnect: () -> Unit) {
+    var q by remember { mutableStateOf(RtcPrefs.q) }
+    var fps by remember { mutableIntStateOf(RtcPrefs.fps) }
+    var codec by remember { mutableStateOf(RtcPrefs.codec) }
+    var direct by remember { mutableStateOf(RtcPrefs.direct) }
+    val again = codec != RtcPrefs.codec || direct != RtcPrefs.direct
+    AlertDialog(dismiss, title = { Text("Connection settings") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Quality", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("l" to "Low (slow connection)", "m" to "Medium", "h" to "High").forEach { (k, l) ->
+                    FilterChip(q == k, { q = k; RtcPrefs.q = k; s.quality() }, { Text(l) })
+                }
+            }
+            Text("Frames per second", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 10, 15, 20, 30, 45, 60).forEach { f ->
+                    FilterChip(fps == f, { fps = f; RtcPrefs.fps = f; s.quality() }, { Text(if (f == 0) "Auto" else "$f") })
+                }
+            }
+            Text("Picture", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(codec != "p", { codec = "" }, { Text("Video (H.264)") })
+                FilterChip(codec == "p", { codec = "p" }, { Text("Pictures (JPEG)") })
+            }
+            Text("Path", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(!direct, { direct = false }, { Text("Auto") })
+                FilterChip(direct, { direct = true }, { Text("Direct only") })
+            }
+            if (s.monitors > 1) {
+                Text("Screen", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0 until s.monitors).forEach { i -> FilterChip(monitor == i, { dismiss(); if (i != monitor) openRtc(node, i) }, { Text("${i + 1}") }) }
+                    FilterChip(monitor == -1, { dismiss(); if (monitor != -1) openRtc(node, -1) }, { Text("All") })
+                }
+            }
+            if (s.perf.isNotEmpty()) Text(s.perf, fontSize = 11.sp, color = muted())
+        }
+    }, confirmButton = {
+        TextButton({ RtcPrefs.codec = codec; RtcPrefs.direct = direct; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
+    })
+}

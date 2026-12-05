@@ -65,10 +65,13 @@ import org.json.JSONObject
 
 @Composable
 fun MoreScreen() {
-    // 0.7.8: a PC's screen over WebRTC, inside the app (the same screen as the web interface's)
+    // 0.7.8: a PC's screen over WebRTC, inside the app; 0.8.2: native (it was the web
+    // interface's page, which the cluster refused away from home)
     if (AppState.sub.startsWith("rtc/")) {
         val p = AppState.sub.removePrefix("rtc/")
-        Sub("Screen · " + AppState.nodeName(p.substringBefore('/'))) { WebFullScreen("pop/screen/$p") }
+        val id = p.substringBefore('/')
+        Sub("Screen · " + AppState.nodeName(id)) {}
+        RtcScreen(id, p.substringAfter('/', "0").toIntOrNull() ?: 0) { if (!AppState.back()) AppState.sub = "" }
         return
     }
     // 0.7.9: watch together, the room's window (video, chat and voice behind a "<" tab) from the web interface

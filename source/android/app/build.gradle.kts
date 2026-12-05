@@ -38,6 +38,14 @@ android {
     }
 
     buildTypes {
+        // -PatTest: a test build that installs beside the released app (app.actiontunnel.test)
+        debug {
+            if (project.hasProperty("atTest")) {
+                applicationIdSuffix = ".test"
+                versionNameSuffix = "-test"
+                ndk { abiFilters += "arm64-v8a" } // phones only: a smaller file
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -74,4 +82,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     // 0.7.6: videos and music from Files play inside the app
     implementation("io.github.kdroidfilter:composemediaplayer:0.7.10")
+    // 0.8.2: a PC's remote screen natively over WebRTC (Stream's build of libwebrtc, BSD/Apache 2.0)
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
+    implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
 }
