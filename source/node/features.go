@@ -647,12 +647,16 @@ func (a *App) hDeploy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				if len(kids) == 1 && kids[0].Type == "file" {
 					it["file"] = kids[0].Path
 				}
-				// the installable package, when the folder also holds a bare binary
+				// the installable package, when the folder also holds a bare binary. 0.8.2: the
+				// newest one: the folders keep every release, and the first by name was 0.6.8
+				best := ""
 				for _, k := range kids {
-					if k.Type == "file" && regexp.MustCompile(`\.(apk|deb|spk|msi|exe)$`).MatchString(k.Name) {
-						it["package"] = k.Path
-						break
+					if k.Type == "file" && regexp.MustCompile(`\.(apk|deb|spk|msi|exe)$`).MatchString(k.Name) && (best == "" || deployNewer(k.Name, path.Base(best))) {
+						best = k.Path
 					}
+				}
+				if best != "" {
+					it["package"] = best
 				}
 				it["size"] = total
 			}
@@ -970,4 +974,23 @@ func (a *App) hLoginInvite(w http.ResponseWriter, r *http.Request) {
 	setCookie(w, s)
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip}, "login", "sign-in link from "+iv.By, true)
 	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "full": iv.Priv != nil || iv.DPriv != nil})
+}
+
+var deployVerRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+
+// deployNewer (0.8.2): whether package a carries a later version than b ("ActionTunnel-0.8.1-x86_64.spk"
+// over "...-0.6.8-..."; 0.10 after 0.9). Names without a version compare as text.
+func deployNewer(a, b string) bool {
+	va, vb := deployVerRe.FindStringSubmatch(a), deployVerRe.FindStringSubmatch(b)
+	if va == nil || vb == nil {
+		return a > b
+	}
+	for i := 1; i <= 3; i++ {
+		x, _ := strconv.Atoi(va[i])
+		y, _ := strconv.Atoi(vb[i])
+		if x != y {
+			return x > y
+		}
+	}
+	return a > b
 }
