@@ -49,6 +49,7 @@ func marksName(video string) string {
 func readMarks(file string) watchMarks {
 	var m watchMarks
 	if b, err := os.ReadFile(file); err == nil {
+		hideFile(file) // 0.8.2: files saved before they were hidden everywhere are hidden when next opened
 		json.Unmarshal(b, &m)
 	}
 	if m.Marks == nil {
