@@ -61,7 +61,7 @@ object MediaPlay {
 
     /** A local address for loc that lives until the player is closed. */
     fun url(loc: String): String {
-        val s = server ?: ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).also { sv ->
+        val s = server ?: ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also { sv ->
             server = sv
             thread(isDaemon = true, name = "at-media") { while (!sv.isClosed) try { val c = sv.accept(); thread(isDaemon = true) { serve(c) } } catch (_: Exception) {} }
         }

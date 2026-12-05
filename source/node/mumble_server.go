@@ -307,6 +307,11 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		c.Write(mframe(mReject, pbuf{}.uint(1, 4).str(2, err.Error()))) // 4: wrong password
 		return
 	}
+	// 0.8.2: Mumla opened from a media room on the phone goes straight into the room's voice channel
+	roomVoice := ""
+	if dev := mumlaDev(pass); dev != "" {
+		roomVoice = ms.a.watchVoiceFor(user, dev)
+	}
 	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), closed: make(chan struct{})}
 	ms.mu.Lock()
 	// the same name again (an app reconnecting): the old connection gives way
@@ -319,6 +324,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	ms.next++
 	ms.sess[s.id] = s
 	go s.writer()
+	if roomVoice != "" {
+		s.ch = ms.tempChanLocked(roomVoice)
+	}
 	// alpha -2147483637 (CELT 0.7, unused), beta 0, prefer alpha, Opus
 	s.queue(mCodecVersion, pbuf{}.uint(1, celtAlpha).uint(2, 0).boolean(3, true).boolean(4, true))
 	ids := []uint32{}
@@ -739,4 +747,34 @@ func (a *App) userRecName(n string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.userRec(strings.ToLower(n)) != nil
+}
+
+// mumlaDev (0.8.2): the phone a Mumla ticket (at3 or at2, already checked) was made for.
+func mumlaDev(pass string) string {
+	if strings.HasPrefix(pass, "at3") {
+		body, _, _ := strings.Cut(strings.TrimPrefix(pass, "at3"), "x")
+		raw, err := hex.DecodeString(body)
+		if p := strings.Split(string(raw), "|"); err == nil && len(p) == 3 {
+			return p[1]
+		}
+		return ""
+	}
+	if p := strings.Split(pass, ":"); strings.HasPrefix(pass, "at2:") && len(p) == 5 {
+		return p[2]
+	}
+	return ""
+}
+
+// tempChanLocked (0.8.2): the temporary channel of that name under Root, made when missing.
+func (ms *mumbleServer) tempChanLocked(name string) uint32 {
+	for _, c := range ms.chans {
+		if c.parent == 0 && c.id != 0 && strings.EqualFold(c.name, name) {
+			return c.id
+		}
+	}
+	c := &mumbleChan{id: ms.nextC, parent: 0, name: name, temp: true}
+	ms.nextC++
+	ms.chans[c.id] = c
+	ms.broadcastLocked(mChannelState, ms.chanState(c), 0)
+	return c.id
 }

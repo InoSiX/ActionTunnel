@@ -47,7 +47,7 @@ object Mumla {
     }
 
     /** Asks the cluster for a ticket, finds an address that answers, and opens Mumla. Returns an error to show, or "". */
-    suspend fun connect(ctx: Context, channel: String = ""): String {
+    suspend fun connect(ctx: Context): String {
         val j = try { AppState.api("GET", "/api/mumble/mumla") } catch (e: Exception) { return e.message ?: "The cluster did not answer." }
         // 0.7.6: each target has its own port; the internet name uses the router's outside port
         val targets = j.a("targets").objs().map { it.s("host") to it.i("port", 64738) }
@@ -61,8 +61,7 @@ object Mumla {
             else if (j.b("vpn")) "The voice server on ${j.s("server")} is reachable only on the home network or with the Action Tunnel VPN on, because the cluster has no internet name. Turn on the VPN (More › VPN) and try again, or use voice in the app."
             else "The voice server on ${j.s("server")} is reachable only on the home network. Set the cluster's internet name (Settings › Connection) to use it from outside."
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
-        // 0.8.2: a media room opens Mumla in its voice channel (the path is the channel)
-        val url = "mumble://${enc(j.s("user"))}:${enc(j.s("ticket"))}@$host:$port/${enc(channel)}?version=1.2.0&title=${enc(j.s("server"))}"
+        val url = "mumble://${enc(j.s("user"))}:${enc(j.s("ticket"))}@$host:$port/?version=1.2.0&title=${enc(j.s("server"))}"
         return try {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); ""
         } catch (_: Exception) { "Mumla could not be opened." }

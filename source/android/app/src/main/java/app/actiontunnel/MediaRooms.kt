@@ -298,11 +298,19 @@ class RoomSession(val id: String) {
     private var seq = 0L
     private var chan = ""
     private var closed = false
+    private var fails = 0
+    private var failAt = 0L
 
     val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).build().apply {
         addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                playErr = "This file cannot be played here: " + (error.cause?.message ?: error.errorCodeName)
+                // a dropped stream (the phone's network changed, or the app was in the background)
+                // is opened again by itself; a format the phone cannot play is said at once
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - failAt > 60_000) fails = 0
+                failAt = now; fails++
+                if (error.errorCode in 2000..2999 && fails <= 5) scope.launch { delay(1500L * fails); reload() }
+                else playErr = "This file cannot be played here: " + (error.cause?.message ?: error.errorCodeName)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
@@ -313,7 +321,16 @@ class RoomSession(val id: String) {
 
     val amHost get() = room?.b("amHost") == true
 
+    /** The file opened again at the room's spot (after a dropped stream, or Try again). */
+    fun reload() { val r = room ?: return; if (closed) return; loc = null; load(r); follow(true) }
+    fun retry() { fails = 0; reload() }
+    /** Back on screen: open the file again if it failed meanwhile, and catch up with the room. */
+    fun resume() { if (closed) return; if (playErr.isNotEmpty() || player.playbackState == Player.STATE_IDLE) retry() else follow(true) }
+
     fun start() {
+        // 0.8.2: the room keeps going while another app is in front (Mumla for voice), instead
+        // of the phone freezing the app and the room going on without it
+        RoomService.start(AppState.ctx)
         scope.launch { roomLoop() }
         scope.launch { clockLoop() }
         scope.launch {
@@ -467,6 +484,7 @@ class RoomSession(val id: String) {
         startJob?.cancel(); scope.cancel()
         try { player.release() } catch (_: Exception) {}
         MediaPlay.forget()
+        RoomService.stop(AppState.ctx)
         val dev = AppState.me.s("device"); val c = chan
         AppState.scope.launch {
             try { AppState.api("POST", "/api/watch/ctl", jobj("id" to id, "op" to "leave", "device" to dev), hub) } catch (_: Exception) {}
@@ -481,6 +499,12 @@ private fun Context.activity(): Activity? { var c: Context? = this; while (c is 
 fun RoomScreen(id: String, onClose: () -> Unit) {
     val s = remember(id) { RoomSession(id).also { it.start() } }
     DisposableEffect(s) { onDispose { s.close() } }
+    // back from another app (Mumla, the home screen): open the file again if it failed, and catch up
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner, s) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) s.resume() }
+        owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
+    }
     val ctx = LocalContext.current
     var full by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(true) }
@@ -532,7 +556,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                     DropdownMenu(menu, { menu = false }) {
                         if (s.amHost) DropdownMenuItem({ Text("Rename the room") }, { menu = false; rename = true })
                         DropdownMenuItem({ Text("Voice (opens Mumla)") }, { menu = false
-                            AppState.scope.launch { val e = Mumla.connect(AppState.ctx, r?.s("voice") ?: ""); if (e.isNotEmpty()) RtcNotice.say(e) } })
+                            AppState.scope.launch { val e = Mumla.connect(AppState.ctx); if (e.isNotEmpty()) RtcNotice.say(e) } })
                         if (s.amHost) DropdownMenuItem({ Text("End the room for everyone", color = crit()) }, { menu = false; endAsk = true })
                     }
                 }
@@ -562,7 +586,10 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                     s.playErr.isNotEmpty() -> { {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(s.playErr, color = Color(0xFFFF8A80), textAlign = TextAlign.Center, fontSize = 14.sp)
-                            if (r.b("amHost")) OutlinedButton({ pickMedia = true }) { Text("Choose another file", color = Color.White) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button({ s.retry() }) { Text("Try again") }
+                                if (r.b("amHost")) OutlinedButton({ pickMedia = true }) { Text("Choose another file", color = Color.White) }
+                            }
                         }
                     } }
                     s.buffering -> { { CircularProgressIndicator(color = Color.White) } }
@@ -725,4 +752,25 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onDismiss) { Text("Close") } })
+}
+
+/**
+ * Keeps the app running while a room is open and another app is in front (Mumla for the room's
+ * voice, the home screen): without it the phone freezes the app, its picture stops and it no
+ * longer follows the host's play and pause.
+ */
+class RoomService : android.app.Service() {
+    override fun onBind(i: android.content.Intent?): android.os.IBinder? = null
+    override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
+        val n = androidx.core.app.NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentTitle("In a media room").setContentText("Watching together: tap to go back")
+            .setContentIntent(android.app.PendingIntent.getActivity(this, 47, android.content.Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE))
+            .build()
+        try { startForeground(47, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) } catch (_: Exception) { stopSelf() }
+        return START_NOT_STICKY
+    }
+    companion object {
+        fun start(c: Context) { try { androidx.core.content.ContextCompat.startForegroundService(c, android.content.Intent(c, RoomService::class.java)) } catch (_: Exception) {} }
+        fun stop(c: Context) { try { c.stopService(android.content.Intent(c, RoomService::class.java)) } catch (_: Exception) {} }
+    }
 }

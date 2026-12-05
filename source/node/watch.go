@@ -417,3 +417,34 @@ func watchChans() map[string]bool {
 	}
 	return out
 }
+
+// watchVoiceFor (0.8.2): the voice channel of the room this phone is in, so Mumla, opened from a
+// room in the Android app, lands in the same channel as the room's computers (whose web page
+// makes the channel by name). "" when the phone is in no room on this device.
+func (a *App) watchVoiceFor(user, dev string) string {
+	a.mu.Lock()
+	name := ""
+	if d := decode[DeviceRec](a.recGet("device", dev)); d != nil {
+		name = strings.SplitN(d.Name, " (", 2)[0]
+	}
+	a.mu.Unlock()
+	if name == "" {
+		return ""
+	}
+	nick := user + "@" + strings.ReplaceAll(name, " ", "-") // as chatNick makes it
+	watchHub.Lock()
+	defer watchHub.Unlock()
+	var best *watchRoom
+	var seen time.Time
+	for _, r := range watchHub.rooms {
+		for n, m := range r.members {
+			if strings.EqualFold(n, nick) && m.seen.After(seen) {
+				best, seen = r, m.seen
+			}
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Voice
+}
