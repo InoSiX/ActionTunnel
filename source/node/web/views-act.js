@@ -9,7 +9,7 @@ const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
 const roleId=r=>((S.site&&S.site.svcRoles||[]).find(x=>x.role===r)||{}).holder||masterId();
 VIEWS.activities=V=>{const t=S.sub||"chat";if(t==="websites"){go("backups/websites");return}
  // 0.8.0: the media player (watch together) is here, with chat and voice
- V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]].concat(canAny("files.read")?[["media","Media player"]]:[]),t)+`<div id="actv"></div>`;
+ V.innerHTML=head("Activities","Things to do together in the cluster")+tabs([["chat","Chat"],["voice","Voice (Mumble)"]].concat(canAny("files.read")?[["media","Watch Together"]]:[]),t)+`<div id="actv"></div>`;
  if(t==="media")return toolsWatch($("#actv"));if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
 
 // ---------- Chat ----------

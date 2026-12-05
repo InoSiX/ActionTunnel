@@ -76,12 +76,12 @@ fun MoreScreen() {
     }
     // 0.7.9: watch together, a room; 0.8.2: native (it was the web interface's page in a WebView)
     if (AppState.sub.startsWith("watch/")) {
-        Sub("Media player") { RoomsScreen() }
+        Sub("Watch Together") { RoomsScreen() }
         RoomScreen(AppState.sub.removePrefix("watch/")) { if (!AppState.back()) AppState.sub = "watch" }
         return
     }
     when (AppState.sub) {
-        "watch" -> Sub("Media player") { RoomsScreen() }
+        "watch" -> Sub("Watch Together") { RoomsScreen() }
         "tasks" -> Sub("Task Manager") { TasksScreen() }
         "tools" -> Sub("Tools") { ToolsScreen() }
         "connectors" -> Sub("Addons") { ConnectorsScreen() }

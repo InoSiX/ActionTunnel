@@ -27,8 +27,8 @@ const WT_HIDE=`<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true
 const WT_BM=`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" fill-rule="evenodd"><path d="M2.8 7h4.2v10H2.8a.8.8 0 0 1-.8-.8V7.8a.8.8 0 0 1 .8-.8ZM3.3 7.6v1.3h1.2V7.6Zm2 0v1.3h1.2V7.6ZM3.3 9.6v4.8h3.2V9.6Zm0 5.5v1.3h1.2v-1.3Zm2 0v1.3h1.2v-1.3Z"/><path d="M21.2 7H17v10h4.2a.8.8 0 0 0 .8-.8V7.8a.8.8 0 0 0-.8-.8ZM20.7 7.6v1.3h-1.2V7.6Zm-2 0v1.3h-1.2V7.6Zm2 2v4.8h-3.2V9.6Zm0 5.5v1.3h-1.2v-1.3Zm-2 0v1.3h-1.2v-1.3Z"/><path d="M8.5 3.5h7a1 1 0 0 1 1 1v15.4a.6.6 0 0 1-1 .45L12 17.2l-3.5 3.15a.6.6 0 0 1-1-.45V4.5a1 1 0 0 1 1-1ZM10.4 7.4v5.6l4.5-2.8Z"/></svg>`;
 const wtFmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
 
-// Activities › Media player: the open rooms and Create room
-async function toolsWatch(el){el.innerHTML=`<section class="card"><div class="row between"><h3>Media player</h3><button class="btn pri" data-act="watchCreate">${svg("plus",16)}Create room</button></div>
+// Activities › Watch Together: the open rooms and Create room
+async function toolsWatch(el){el.innerHTML=`<section class="card"><div class="row between"><h3>Watch Together</h3><button class="btn pri" data-act="watchCreate">${svg("plus",16)}Create room</button></div>
  <p class="small muted">Watch a video or listen to music from a published folder together. Whoever creates the room chooses what plays and plays, pauses and seeks for everyone; the others set their own volume. Each room has its own chat and voice channel, open while someone is in it.${wtPhone()?"":" A room opens in a window of its own."}</p>
  <div id="wtrooms" class="col" style="gap:6px;margin-top:10px"><p class="small"><span class="spin"></span> Looking for open rooms…</p></div></section>`;
  const draw=async()=>{const b=$("#wtrooms");if(b===NOWHERE)return false;let r;try{r=await api("/api/watch",undefined,undefined,wtHub())}catch(e){b.innerHTML=`<p class="warn small">${esc(e.message)}</p>`;return}
@@ -193,16 +193,63 @@ const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){retur
 function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));toast("Applies the next time Action Tunnel starts: quit it from the tray icon and open it again",6000)}
 const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label></div>`:"";
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
-// a video that loads with sound and no picture: its format cannot be decoded here; say why, and how
-function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtnovid");if(old)old.remove();if(audio||!vid.src||vid.videoWidth>0||vid.error)return;
- const n=document.createElement("div");n.className="wtnovid";
- n.innerHTML=`<p class="small"><b>Sound, but no picture.</b> This video's format, most likely HEVC (H.265), cannot be decoded by ${WV?"the app":"this browser"} as it is set up.</p>`+
-  (!WV?`<p class="xs muted">Open it in the Windows app with the graphics card decoding video, or convert it to H.264.</p>`
-  :wtHw()?`<p class="xs muted">The graphics card already decodes video. If Action Tunnel was not restarted since that was turned on, quit it from the tray icon and open it again. Otherwise Windows may need Microsoft's free "HEVC Video Extensions from Device Manufacturer" from the Microsoft Store.</p>`
-  :`<p class="xs muted">Let the graphics card decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm pri">Use the graphics card</button>`)+`<button type="button" class="btn sm ghost wtnox" aria-label="Close" title="Close">${svg("x",14)}</button>`;
- const b=n.querySelector(".btn.pri");if(b)b.onclick=e=>{e.stopPropagation();wtHwSet(true);b.replaceWith(Object.assign(document.createElement("p"),{className:"xs",textContent:"Done. Quit Action Tunnel from the tray icon and open it again, then play this again."}))};
- n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};n.addEventListener("click",e=>e.stopPropagation());
+// a video that loads with sound and no picture: its format cannot be decoded here; say why, and how.
+// 0.8.2: in the Windows app that is HEVC (H.265) without Microsoft's HEVC Video Extensions, or with
+// the graphics card not decoding video: say which, with the button for it.
+async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtnovid");if(old)old.remove();if(audio||!vid.src||vid.videoWidth>0||vid.error)return;
+ const n=document.createElement("div");n.className="wtnovid";n.addEventListener("click",e=>e.stopPropagation());
+ const ext=WV?await wvAsk("hevc").then(x=>x==="1",()=>true):true,hw=wtHw();
+ if(vid.videoWidth>0||stage.querySelector(".wtnovid"))return;
+ let tips="";
+ if(!WV)tips=`<p class="xs muted">Open it in the Windows app, or convert it to H.264.</p>`;
+ else{
+  if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this. Install the free "from Device Manufacturer" edition from the Microsoft Store, then play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="store">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="paid" title="If the free edition says it is not available for this PC">Paid edition</button></div>`;
+  if(!hw)tips+=`<p class="xs muted">The graphics card must also decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm${ext?" pri":""}" data-nv="hw">Use the graphics card</button>`;
+  if(ext&&hw)tips=`<p class="xs muted">The HEVC Video Extensions are installed and the graphics card decodes video. If Action Tunnel was not restarted since either changed, quit it from the tray icon and open it again. Otherwise this graphics card cannot decode this video: right-click it in Files and open it in a player on this PC.</p>`}
+ n.innerHTML=`<p class="small"><b>Sound, but no picture.</b> This video's format, most likely HEVC (H.265), cannot be decoded by ${WV?"the app":"this browser"} as it is set up.</p>`+tips+`<button type="button" class="btn sm ghost wtnox" aria-label="Close" title="Close">${svg("x",14)}</button>`;
+ n.querySelectorAll("[data-nv]").forEach(b=>b.onclick=e=>{e.stopPropagation();const v=b.dataset.nv;
+  if(v==="hw"){wtHwSet(true);b.replaceWith(Object.assign(document.createElement("p"),{className:"xs",textContent:"Done. Quit Action Tunnel from the tray icon and open it again, then play this again."}))}
+  else WV.postMessage("win:hevcstore"+(v==="paid"?":paid":""))});
+ n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};
  stage.appendChild(n)}
+
+// ---------- 0.8.2: questions to the Windows app (its answer comes back as "kind:id:value") ----------
+const WVASK={n:0,w:{}};
+if(WV)WV.addEventListener("message",e=>{const m=typeof e.data==="string"&&/^(hevc|players|pickexe|openwith):(\d+):([\s\S]*)$/.exec(e.data);if(!m)return;const f=WVASK.w[m[2]];if(f){delete WVASK.w[m[2]];f(m[3])}});
+function wvAsk(cmd,arg){return new Promise((res,rej)=>{if(!WV)return rej(new Error("only in the Windows app"));const id=String(++WVASK.n);WVASK.w[id]=res;
+ setTimeout(()=>{if(WVASK.w[id]){delete WVASK.w[id];rej(new Error("The Windows app did not answer; it may need updating"))}},cmd==="pickexe"?600000:15000);
+ WV.postMessage(arg===undefined?`win:${cmd}:${id}`:`win:${cmd}:`+JSON.stringify(Object.assign({id},arg)))})}
+
+// 0.8.2: once after each update of the app, offer Microsoft's HEVC Video Extensions if they are
+// missing (most phone videos are HEVC). "Not now" holds until the next version.
+async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const ver=(S.status&&S.status.version)||"";
+ try{if(localStorage.getItem("at_hevc_no")===ver)return}catch(e){}
+ let ok;try{ok=await wvAsk("hevc")==="1"}catch(e){return}
+ if(ok)return;
+ const r=await dialog({title:"Play HEVC videos in the app",ok:"Open Microsoft Store",cancel:"Not now",
+  body:`<p>Most phone videos are HEVC (H.265). The app plays them with Microsoft's <b>HEVC Video Extensions</b>, which this PC does not have yet.</p>
+   <ol class="small"><li>Choose <b>Open Microsoft Store</b>, then <b>Get</b> (or <b>Install</b>) on "HEVC Video Extensions from Device Manufacturer". It is free.</li>
+   <li>If the Store says it is not available for this PC, the paid "HEVC Video Extensions" edition is the same thing.</li>
+   <li>Quit Action Tunnel from the tray icon and open it again.</li></ol>
+   ${wtHw()?"":`<label class="row small"><input type="checkbox" name="hw" checked> Also let the graphics card decode video (needed for HEVC)</label>`}
+   <p class="xs muted">"Not now" asks again after the next update of Action Tunnel.</p>`,
+  extra:`<button class="btn ghost" type="button" id="hevcpaid">Paid edition</button>`,
+  init:d=>{const b=d.querySelector("#hevcpaid");if(b)b.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore:paid")}}});
+ if(!r){try{localStorage.setItem("at_hevc_no",ver)}catch(e){}return}
+ WV.postMessage("win:hevcstore");if(r.hw&&!wtHw())wtHwSet(true)}
+
+// 0.8.2: Files › right-click › Open in an app on this PC: VLC or another player plays the file
+// from here (seeking works); the Windows app passes it on with this window's sign-in.
+async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk("players"))||[]}catch(e){toast(e.message,5000);return}
+ let last="";try{last=localStorage.getItem("at_openwith")||""}catch(e){}
+ if(last&&!list.some(p=>p.exe===last))list.push({name:last.split("\\").pop().replace(/\.exe$/i,""),exe:last});
+ const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split("\\").pop(),err?6000:3000)};
+ const r=await dialog({title:"Open in an app on this PC",ok:list.length?"Open":"",cancel:"Cancel",
+  body:`<p class="small muted">${esc(name)}</p>`+(list.length?`<div class="col">${list.map((p,i)=>`<label class="row small"><input type="radio" name="exe" value="${esc(p.exe)}" ${p.exe===last||!last&&i===0?"checked":""}> ${esc(p.name)} <span class="xs muted">${esc(p.exe)}</span></label>`).join("")}</div>`
+   :`<p class="small">No video player was found on this PC (VLC, MPC-HC, MPC-BE, PotPlayer, mpv). Install one, or choose its program.</p>`),
+  extra:`<button class="btn ghost" type="button" id="owpick">Choose another program…</button>`,
+  init:d=>{d.querySelector("#owpick").onclick=async e=>{e.preventDefault();const p=await wvAsk("pickexe").catch(()=>"");if(p){d.querySelector("[data-close]").click();pick(p)}}}});
+ if(r&&r.exe)pick(r.exe)}
 
 // ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
 // The media player's picture, bar, keys and full screen, without a room: no people, chat or voice.
@@ -288,7 +335,7 @@ function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box
  W.vid.src="/api/fs/read?preview=1&loc="+encodeURIComponent(r.loc);
  if(wtAudio(r.name)){st.classList.add("wtaud");st.insertAdjacentHTML("afterbegin",`<div class="wtart">${svg("audio",72)}<b>${esc(r.name)}</b></div>`)}
  cover.style.display="none"}
-const wtTitle=r=>(r.title||r.name||"Nothing chosen yet")+" · media player";
+const wtTitle=r=>(r.title||r.name||"Nothing chosen yet")+" · Watch Together";
 function wtHead(W){const r=W.room,b=W.box,t=wtTitle(r);
  if(POP){document.title=t+" · Action Tunnel";const pb=$("#popbar");if(pb!==NOWHERE){const tb=pb.querySelector(":scope>b");pb.dataset.t=t;if(tb)tb.textContent=t;
   // 0.8.2: the host renames the room from the title bar

@@ -764,7 +764,48 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:ptt:")) { int.TryParse(msg.Substring(8), out var vk); WatchPtt(vk); return true; }
             if (msg.StartsWith("win:hwdecode:")) { WinStore.Set("app", "hwdecode", msg.EndsWith("1") ? "1" : "0"); return true; }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
+            // 0.8.2: HEVC Video Extensions (installed? open the Store page)
+            if (msg.StartsWith("win:hevc:")) { Reply("hevc:" + msg.Substring(9) + ":" + (Hevc.Installed() ? "1" : "0")); return true; }
+            if (msg.StartsWith("win:hevcstore")) { Hevc.OpenStore(msg.EndsWith(":paid")); return true; }
+            // 0.8.2: open a Files video in a player on this PC
+            if (msg.StartsWith("win:players:"))
+            {
+                var list = LocalPlayer.Players().Select(p => new Dictionary<string, string> { { "name", p.Key }, { "exe", p.Value } }).ToList();
+                Reply("players:" + msg.Substring(12) + ":" + new JavaScriptSerializer().Serialize(list));
+                return true;
+            }
+            if (msg.StartsWith("win:pickexe:"))
+            {
+                var id = msg.Substring(12);
+                BeginInvoke((Action)(() =>
+                {
+                    string path = "";
+                    using (var d = new OpenFileDialog { Title = "Choose a player", Filter = "Programs (*.exe)|*.exe", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
+                        if (d.ShowDialog(this) == DialogResult.OK) path = d.FileName;
+                    Reply("pickexe:" + id + ":" + path);
+                }));
+                return true;
+            }
+            if (msg.StartsWith("win:openwith:")) { OpenWith(msg.Substring(13)); return true; }
             return false;
+        }
+
+        void Reply(string m) { try { web.CoreWebView2?.PostWebMessageAsString(m); } catch { } }
+
+        async void OpenWith(string json)
+        {
+            string id = "", err;
+            try
+            {
+                var o = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(json);
+                o.TryGetValue("id", out id);
+                var cookies = await web.CoreWebView2.CookieManager.GetCookiesAsync($"https://localhost:{Program.Port}/");
+                var sess = cookies.FirstOrDefault(c => c.Name == "at_session")?.Value ?? "";
+                var exe = o["exe"]; var loc = o["loc"]; var name = o.ContainsKey("name") ? o["name"] : "video";
+                err = await Task.Run(() => LocalPlayer.Open(exe, loc, name, sess));
+            }
+            catch (Exception e) { err = e.Message; }
+            Reply("openwith:" + id + ":" + err);
         }
     }
 

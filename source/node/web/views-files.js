@@ -399,6 +399,7 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
   if(/\.pdf$/i.test(one.name))add("doc","Open",()=>mediaPop(i,one.name));
   if(poppable(one.name))add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
+  if(WV&&(k==="video"||k==="audio"))add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));
   if(openablePC(P.loc))add("pc","Open on "+openablePC(P.loc).name,()=>ACT.paneOpenPC(String(i)))}
  if(it.length)it.push(null);
  if(!P.cached&&canAny("files.transfer")&&F.panes[1-i].loc)add("transfers",(i?"← Copy to left":"Copy to right →"),()=>{F.panes[1-i].sel=new Set();ACT.copyto()});
