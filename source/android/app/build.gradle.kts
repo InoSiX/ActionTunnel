@@ -22,8 +22,8 @@ android {
         applicationId = "app.actiontunnel"
         minSdk = 29
         targetSdk = 35
-        versionCode = 81
-        versionName = "0.8.1"
+        versionCode = 82
+        versionName = "0.8.2"
     }
 
     signingConfigs {
@@ -49,6 +49,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // phones and tablets (ARM): the WebRTC library is ~12 MB per ABI, so x86 is left out
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (ksProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
