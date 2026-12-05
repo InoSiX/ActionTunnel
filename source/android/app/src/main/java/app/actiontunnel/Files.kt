@@ -453,23 +453,24 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
     val on = source && name in sel
     fun toggle() { if (name in sel) sel.remove(name) else sel.add(name); onFocus() }
     fun open() { onFocus(); p.loc = p.loc.trimEnd('/') + "/" + name; loadPane(p) }
-    // 0.8.2: a tap shows pictures, videos, music, text and PDF from a device in the app (the icon
-    // still selects); a long press offers another app on the phone
+    // 0.8.2: in the source pane a tap ticks the box and a double tap opens (a folder, or a picture,
+    // video, music, text or PDF from a device, in the app); a long press offers another app on the phone
     val ctx = LocalContext.current
     val loc = p.loc.trimEnd('/') + "/" + name
     val remote = !dir && !p.loc.startsWith(PHONE_KEY) && p.loc.count { it == '/' } >= 2 && AppState.canAny("files.download")
     val view = remote && FileView.viewable(name)
     var menu by remember { mutableStateOf(false) }
+    fun go() { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name) } }
     Box {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
-        .combinedClickable(onClick = { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name) } else if (source) toggle() },
+        .combinedClickable(onClick = { if (source) toggle() else go() }, onDoubleClick = if (source && (dir || view)) ({ go() }) else null,
             onLongClick = { if (remote) menu = true else if (source) toggle() })
         .padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        // the icon is the selection control: tap it to select a folder without opening it
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).clickable(enabled = source) { toggle() }, contentAlignment = Alignment.Center) {
-            Icon(if (on) Icons.Outlined.CheckCircle else if (dir) Icons.Outlined.Folder else FileView.icon(name), if (source) "Select" else null,
-                Modifier.size(19.dp), tint = if (on || dir) MaterialTheme.colorScheme.primary else muted())
+        if (source) androidx.compose.material3.Checkbox(on, { toggle() }, Modifier.size(32.dp))
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Icon(if (dir) Icons.Outlined.Folder else FileView.icon(name), null,
+                Modifier.size(19.dp), tint = if (dir) MaterialTheme.colorScheme.primary else muted())
         }
         Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
