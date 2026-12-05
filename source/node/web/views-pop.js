@@ -127,7 +127,7 @@ function mediaPop(i,name){const P=F.panes[i],names=P.ents.filter(e=>!e.dir&&popp
  try{Object.keys(localStorage).filter(x=>x.startsWith("at_media_")).slice(0,-20).forEach(x=>localStorage.removeItem(x));
   localStorage.setItem("at_media_"+id,JSON.stringify({loc:P.loc,names,k,sizes:Object.fromEntries(P.ents.filter(e=>names.includes(e.name)).map(e=>[e.name,e.size]))}))}catch(e){fviewFallback(i,name);return}
  ACT.popOut("media/"+id)}
-function fviewFallback(i,name){if(viewable(name))ACT.fview(name,{dataset:{pane:i}});else textView(joinLoc(F.panes[i].loc,name))}
+function fviewFallback(i,name){if(viewable(name))ACT.fview(name,{dataset:{pane:i,inline:1}});else textView(joinLoc(F.panes[i].loc,name))}
 VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.length){V.innerHTML='<p class="empty">This file list is no longer available. Open the file again from Files.</p>';return}
  document.body.classList.add("mediapop");
  const src=n=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(d.loc,n));

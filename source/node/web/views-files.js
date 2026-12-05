@@ -312,7 +312,10 @@ async function sendToPhone(sp){const dev=sp.dst.split("/")[1];if(!await confirmD
  const r=await api("/api/inbox","POST",{device:dev,items:sp.src});toast("Sent to "+r.phone);F.panes[sp.side].sel.clear();drawPane(sp.side);loadPane(1-sp.side)}
 
 // ---------- viewer (0.6.9): photos and videos in the folder, Left and Right for the next ----------
-ACT.fview=(a,b)=>{const i=+b.dataset.pane,P=F.panes[i],list=P.ents.filter(e=>!e.dir&&viewable(e.name)&&fileMatch(P.filter,e.name));let k=Math.max(0,list.findIndex(e=>e.name===a));
+ACT.fview=(a,b)=>{const i=+b.dataset.pane;
+ // 0.8.2b: video and music open in the media player window (as a double-click does), from the play button and right-click › Play too
+ if(!b.dataset.inline&&/^(video|audio)$/.test(fkind(a))&&poppable(a)){mediaPop(i,a);return}
+ const P=F.panes[i],list=P.ents.filter(e=>!e.dir&&viewable(e.name)&&fileMatch(P.filter,e.name));let k=Math.max(0,list.findIndex(e=>e.name===a));
  let v=document.getElementById("fviewer");if(v)v.remove();v=document.createElement("div");v.id="fviewer";v.setAttribute("role","dialog");v.setAttribute("aria-label","Viewer");v.tabIndex=-1;document.body.appendChild(v);
  const src=e=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,e.name));
  const show=()=>{const e=list[k],kind=fkind(e.name);
