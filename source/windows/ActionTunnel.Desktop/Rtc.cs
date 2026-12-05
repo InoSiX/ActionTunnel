@@ -174,8 +174,9 @@ namespace ActionTunnel.Desktop
                                 bool first = enc264 == null;
                                 var old = enc264; enc264 = null; reinit = false;
                                 if (old != null) await Task.Run(() => old.Dispose());
-                                // about 0.03-0.15 bits a pixel per frame, by the quality chosen
-                                double bpp = 0.03 + quality / 100.0 * 0.12;
+                                // about 0.04-0.24 bits a pixel per frame, by the quality chosen (0.8.2: was
+                                // 0.03-0.15, which left text soft on High; the encoder here reaches about 22 Mbit/s)
+                                double bpp = 0.04 + quality / 100.0 * 0.20;
                                 int rate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
                                 // 0.8.2: made (and used, and ended) on the thread pool: made on this thread (the UI
                                 // thread, a single-threaded apartment) every call from the pool failed with E_NOINTERFACE

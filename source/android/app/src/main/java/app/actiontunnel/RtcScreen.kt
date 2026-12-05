@@ -167,7 +167,7 @@ object RtcPrefs {
     var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
 
     fun preset(o: JSONObject): JSONObject {
-        val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); else -> Triple(24, 1600, 60) }
+        val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
         return o.put("fps", if (fps > 0) min(60, fps) else f).put("width", w).put("quality", q)
     }
 }
@@ -198,6 +198,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     @Volatile private var frames = 0
     @Volatile private var bytesIn = 0L
     @Volatile private var lastPic = 0L
+    /** Pictures a second the PC last said it sent: it sends none while its screen stands still. */
+    @Volatile private var pcSent = -1.0
     private var upAt = 0L
     private var wantClip = false
     private var lastDecoded = 0L
@@ -338,6 +340,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
+            pcSent = p.optDouble("sent", -1.0)
             perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${if (p.s("codec") == "h264") "H.264" else "JPEG"}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
@@ -373,7 +376,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             frames = 0; bytesIn = 0
             // connected but no picture: say so, and offer pictures instead of video
             val quiet = now - (if (lastPic > 0) lastPic else if (upAt > 0) upAt else now)
-            if (up && quiet > 12_000) stalled = true else if (quiet < 3000) stalled = false
+            // a still desktop sends nothing, which is not a fault: only when the PC says it is sending
+            if (up && quiet > 12_000 && (pcSent > 0 || lastPic == 0L)) stalled = true else if (quiet < 3000) stalled = false
         }
     }
 
@@ -577,7 +581,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     }
                     s.stalled -> Column(Modifier.align(Alignment.Center).background(Color(0xCC000000), RoundedCornerShape(10.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("No picture from $name for 12 seconds.", color = Color.White, fontSize = 13.sp)
-                        if (s.videoShown || RtcPrefs.codec != "p") OutlinedButton({ RtcPrefs.codec = "p"; gen++ }) { Text("Retry with pictures (JPEG)") }
+                        if (s.askedVideo) OutlinedButton({ jpeg = true; gen++ }) { Text("Retry with pictures (JPEG)") }
                     }
                 }
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
@@ -758,7 +762,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Quality", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("l" to "Low (slow connection)", "m" to "Medium", "h" to "High").forEach { (k, l) ->
+                listOf("l" to "Low (slow connection)", "m" to "Medium", "h" to "High", "x" to "Very high (full size)").forEach { (k, l) ->
                     FilterChip(q == k, { q = k; RtcPrefs.q = k; s.quality() }, { Text(l) })
                 }
             }
