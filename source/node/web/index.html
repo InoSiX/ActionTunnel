@@ -315,8 +315,12 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 body.framed #winbar{display:flex;position:fixed;top:0;right:0;z-index:50;height:40px;align-items:center}
 body.framed #winbar button{width:46px;height:40px;border:0;background:none;color:var(--muted);display:grid;place-items:center;cursor:default}
 body.framed #winbar button:hover{background:var(--raised);color:var(--text)}body.framed #winbar button.x:hover{background:#c42b1c;color:#fff}
-body.framed .tb{padding-right:146px;user-select:none;app-region:drag;-webkit-app-region:drag}
-body.framed .tb :is(button,a,input,select,textarea,label,[data-act]),body.framed #winbar{app-region:no-drag;-webkit-app-region:no-drag}body.framed #auth{padding-top:40px}
+/* 0.8.2: only plain spacers drag the window. A whole bar marked drag with no-drag holes cut out
+   for every control made WebView2 keep dozens of helper windows per window and reposition them all
+   on the UI thread at every layout change: the app froze for 10-20 s while a remote screen connected. */
+body.framed .tb{padding-right:146px;user-select:none}
+body.framed .tb>.mark,body.framed #sitename,body.framed .tb>.tbdrag{app-region:drag;-webkit-app-region:drag}
+body.framed #winbar{app-region:no-drag;-webkit-app-region:no-drag}body.framed #auth{padding-top:40px}
 /* Monitor tiles are cards: no Home tile fill or large numbers */
 .mgrid .tile{background:var(--surface)}.mgrid .tile b{font-size:inherit;font-weight:600}
 /* Home tiles */
@@ -353,12 +357,13 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
 #popbar{display:none}
 body.popwin #app{grid-template-columns:1fr!important;grid-template-rows:40px minmax(0,1fr)}
 body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
-body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;app-region:drag;-webkit-app-region:drag;min-width:0}
+body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0}
+body.popwin #popbar>b,body.popwin #popbar>.pbicon{app-region:drag;-webkit-app-region:drag;align-self:stretch;align-items:center}body.popwin #popbar>b{line-height:39px}
 body.popwin #popbar b{font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body.popwin #popbar button{app-region:no-drag;-webkit-app-region:no-drag;width:36px;height:32px;border:0;background:none;color:var(--muted);border-radius:8px;display:grid;place-items:center}
+body.popwin #popbar button{width:36px;height:32px;border:0;background:none;color:var(--muted);border-radius:8px;display:grid;place-items:center}
 body.popwin #popbar button:hover{background:var(--raised);color:var(--text)}body.popwin #popbar button.x:hover{background:#c42b1c;color:#fff}body.popwin #popbar button[aria-pressed=true]{color:var(--accent)}
 body.popwin main{max-width:none;padding:10px 12px}
-body.popwin #popbar .pslide{app-region:no-drag;-webkit-app-region:no-drag;display:flex;align-items:center;gap:4px;color:var(--muted)}
+body.popwin #popbar .pslide{display:flex;align-items:center;gap:4px;color:var(--muted)}
 body.popwin #popbar .pslide input{width:64px;accent-color:var(--accent)}
 @media (max-width:460px){body.popwin #popbar .pslide input{width:38px}}
 html[data-glass] body{background:transparent}html[data-glass] #app{background:var(--bg)}
@@ -428,7 +433,7 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 .ctxmenu button{display:flex;align-items:center;gap:10px;padding:7px 10px;border:0;background:none;color:var(--text);border-radius:8px;text-align:left;font:inherit;cursor:pointer}.ctxmenu button:hover,.ctxmenu button:focus{background:var(--raised);outline:none}.ctxmenu button.crit{color:var(--crit)}.ctxmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
 .ftext{max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--raised);border-radius:10px;padding:12px;margin:0}
 #fthumb{position:fixed;z-index:85;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35);pointer-events:none;min-width:40px;min-height:40px;display:grid;place-items:center}#fthumb img{display:block;max-width:320px;max-height:240px;border-radius:6px}
-body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{app-region:no-drag;-webkit-app-region:no-drag;display:flex;align-items:center;gap:4px;flex:none}
+body.popwin .awin.popfill.nohead .awb{height:100%}body.popwin #popbar .rtcctl{display:flex;align-items:center;gap:4px;flex:none}
 .rtcdrop{position:fixed;z-index:60;width:260px;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}.rtcdrop[hidden]{display:none}.rtcdrop label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:none}body.popwin #popbar .rtcctl button{white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 body.popwin #popbar .rtcscr button[aria-pressed=true]{background:var(--raised);color:var(--accent)}
 body.popwin #popbar .rtcctl button{width:auto;min-width:32px;padding:0 8px}body.popwin #popbar .rtcctl select{min-height:26px}body.popwin #popbar span.rtcctl{flex:0 1 auto;overflow:hidden;white-space:nowrap;font-size:11px}
@@ -544,7 +549,7 @@ button.lnk{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:
  <header class="tb">
   <span class="mark img" aria-hidden="true"><img src="/assets/icon-64.png" width="32" height="32" alt="" style="border-radius:8px;display:block"></span>
   <div class="col" style="gap:0"><div class="row nowrap" style="gap:4px"><h1 id="sitename">Action Tunnel</h1><button class="btn icon ghost sm" id="aboutbtn" data-act="about" aria-label="About Action Tunnel" title="About Action Tunnel" style="width:28px;min-height:28px;color:var(--muted)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6" fill="currentColor"/></svg></button></div><span class="xs muted" id="reach"></span></div>
-  <span style="flex:1"></span>
+  <span class="tbdrag" style="flex:1;align-self:stretch"></span>
   <a class="btn sm ghost hide" id="fullgui" target="_blank" rel="noopener" title="Open Action Tunnel in its own browser tab, outside DSM">Open full web interface</a>
   <button class="btn sm ghost hdeploy" data-act="go" data-arg="deploy" title="Deployment: install on another device" aria-label="Deployment" id="deploybtn"></button>
   <button class="btn sm warn hide" data-act="updAll" id="updbtn" aria-label="Updates available" title="Updates available"></button>

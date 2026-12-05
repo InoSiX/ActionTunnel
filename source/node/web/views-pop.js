@@ -44,7 +44,7 @@ const popFgT=()=>POP?Math.max(0,Math.min(75,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
- b.innerHTML=`<span style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
+ b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
   ${WV&&!popPlain()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="75" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
