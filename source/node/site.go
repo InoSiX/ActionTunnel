@@ -200,6 +200,9 @@ type DeviceRec struct { // phones and browsers
 	Expires    int64  `json:"expires,omitempty"`
 	Revoked    bool   `json:"revoked,omitempty"`
 	HW         string `json:"hw,omitempty"` // the app install (0.8.3): pairing again replaces the entry
+	// SignedOut (0.8.3): its owner signed the phone out (Where you are signed in); it may not
+	// sign in again with its saved key until someone signs in on it with a password
+	SignedOut int64 `json:"signedOut,omitempty"`
 }
 
 type StorageRec struct {

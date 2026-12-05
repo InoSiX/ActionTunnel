@@ -739,6 +739,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		kind = "app"
 	}
 	s := a.newSessionStay(u, kind, devID, key, r, in.Stay == nil || *in.Stay)
+	if kind == "app" {
+		a.signedInAgain(devID, u.Name, key)
+	}
 	a.mu.Unlock()
 	if kind == "web" {
 		setCookie(w, s)
@@ -807,6 +810,14 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	if u.Status != "active" {
 		fail(w, 403, "this account is disabled")
 		return
+	}
+	// 0.8.3: signed out from "Where you are signed in": the saved key no longer signs in,
+	// unless it comes from a sign-in QR code made after the sign-out
+	if d := decode[DeviceRec](a.recGet("device", devID)); d != nil && d.SignedOut > 0 {
+		if !deleg || a.delegIssued(in.Cert) <= d.SignedOut {
+			fail(w, 401, "this phone was signed out; sign in again")
+			return
+		}
 	}
 	delete(a.fails, ip)
 	var s *Session

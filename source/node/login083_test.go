@@ -245,3 +245,38 @@ func TestPhoneSignsInWithQRCode(t *testing.T) {
 		t.Fatalf("session after revoking the code: %d", w.Code)
 	}
 }
+
+// Signing a phone out keeps it from signing straight back in with its saved key; a password
+// sign-in on the phone lifts that.
+func TestSignPhoneOut(t *testing.T) {
+	a, h, _ := loginTestApp(t)
+	dev := []string{"X-AT-Device", "ph1:phonesecret"}
+	w := call(h, "POST", "/api/login", "", `{"user":"alice","password":"old-password-1","kind":"app"}`, dev...)
+	var ph struct{ Token, KeySeed string }
+	json.Unmarshal(w.Body.Bytes(), &ph)
+	if w.Code != 200 || ph.KeySeed == "" {
+		t.Fatalf("phone sign-in: %d %s", w.Code, w.Body)
+	}
+	// alice, in a browser signed in with her password, signs the phone out
+	key := a.userRec("alice").unlockKey("old-password-1")
+	web := strings.Repeat("c7", 32)
+	a.sessions[web] = &Session{Token: web, User: "alice", Kind: "web", Exp: time.Now().Add(time.Hour), Priv: key}
+	w = call(h, "POST", "/api/me/sessions/end", web, `{"id":"`+sessID(ph.Token)+`","device":"ph1"}`)
+	if w.Code != 200 || a.sessions[ph.Token] != nil {
+		t.Fatalf("sign out: %d %s", w.Code, w.Body)
+	}
+	if d := decode[DeviceRec](a.recGet("device", "ph1")); d == nil || d.SignedOut == 0 {
+		t.Fatal("phone not marked signed out")
+	}
+	b, _ := json.Marshal(map[string]string{"user": "alice", "seed": ph.KeySeed})
+	if w := call(h, "POST", "/api/login/device", "", string(b), dev...); w.Code != 401 {
+		t.Fatalf("saved key after sign-out: %d %s", w.Code, w.Body)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if w := call(h, "POST", "/api/login", "", `{"user":"alice","password":"old-password-1","kind":"app"}`, dev...); w.Code != 200 {
+		t.Fatalf("password sign-in: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "POST", "/api/login/device", "", string(b), dev...); w.Code != 200 {
+		t.Fatalf("saved key after password sign-in: %d %s", w.Code, w.Body)
+	}
+}

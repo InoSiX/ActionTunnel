@@ -294,3 +294,18 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip}, "login", "sign-in QR code from "+x.By, true)
 	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name})
 }
+
+// delegIssued: when the sign-in code behind a delegation certificate was made (0 if not
+// known). Caller holds a.mu.
+func (a *App) delegIssued(cert string) int64 {
+	p, _, _ := strings.Cut(cert, ".")
+	pb, err := base64.RawURLEncoding.DecodeString(p)
+	var d delegCert
+	if err != nil || json.Unmarshal(pb, &d) != nil || d.Q == "" {
+		return 0
+	}
+	if x := decode[SigninQRRec](a.recGet("signinqr", d.Q)); x != nil {
+		return x.Created
+	}
+	return 0
+}

@@ -233,14 +233,16 @@ function loginScreen(a,st,msg){
  <label class="f">User name<input type="text" name="user" autocomplete="username" required></label>
  <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+ <label class="chk small" title="Stays signed in for 30 days after you last use it, and through updates. Turn off on a shared computer: closing the browser then signs out."><input type="checkbox" name="stay" id="stayin" checked>Stay signed in</label>
  <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in with a QR code</button><p class="crit small" id="aerr"></p>
- <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.</p></form><div id="pubpk"></div>`;
+ <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.</p></form><div id="pubpk"></div>`;
  pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
 // 0.7.4: a sign-in QR code made by an administrator: camera, picture or pasted screenshot
 ACT.qrLogin=async()=>{const t=await scanQR("Sign in with a QR code","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
- try{const r=await api("/api/login/qr","POST",{code:t});toast("Signed in as "+r.user);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
+ const st=document.getElementById("stayin");
+ try{const r=await api("/api/login/qr","POST",{code:t,stay:st?st.checked:true});toast("Signed in as "+r.user);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
 // 0.7.1: Action Tunnel for this device, without signing in (home network only)
 async function pubPackages(){const el=document.getElementById("pubpk");if(!el)return;let r;try{r=await fetch("/api/public/packages").then(x=>x.ok?x.json():null)}catch(e){return}
  if(!r||!r.packages||!r.packages.length||!el.isConnected)return;const ua=navigator.userAgent,mine=/Android/i.test(ua)?"android":/Windows/i.test(ua)?"windows":/aarch64|arm64/i.test(ua)&&/Linux/i.test(ua)?"raspberry-pi-arm64":/Linux/i.test(ua)?"linux-x64":"";
@@ -258,6 +260,17 @@ function requestScreen(a,st){
  <label class="f">Note for the master (optional)<input type="text" name="note" maxlength="200"></label>
  <button class="btn pri">Send request</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();try{const r=await api("/api/account/request","POST",formValues(e.target));loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
+// 0.8.3: forgot the password: choose a new one; the master or a user manager approves it
+function resetScreen(a,st){
+ a.innerHTML=`<form class="card" id="freset"><div class="row">${MARK}<h2>Forgot your password?</h2></div>
+ <p class="muted small">Choose a new password here. It takes effect once the master of ${esc(st.site||"this cluster")} (or a user manager) approves the request, so tell them you asked. Until then your old password still works.</p>
+ <label class="f">User name<input type="text" name="user" required autocomplete="username"></label>
+ <label class="f">New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
+ <label class="f">New password again<input type="password" name="again" minlength="10" required autocomplete="new-password"></label>
+ <label class="f">Note for the master (optional)<input type="text" name="note" maxlength="200" placeholder="How they can tell it is you"></label>
+ <button class="btn pri">Send request</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const v=formValues(e.target);if(v.password!==v.again){$("#aerr").textContent="The passwords do not match.";return}
+  try{const r=await api("/api/account/reset","POST",{user:v.user,password:v.password,note:v.note});loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
 function codeField(st){if(st.local)return "";
  const where=st.dsm?`DSM could not confirm that you are signed in as a DSM administrator, so a code is needed. Sign in to DSM with an administrator account and reopen this window, or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
   :st.nas?`You opened this NAS from its own address. Open Action Tunnel from the DSM main menu instead, where no code is needed. Or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
@@ -535,6 +548,7 @@ document.addEventListener("click",async e=>{
   if(act==="go")go(arg);
   else if(act==="logout"){await api("/api/logout","POST",{});S.me=null;boot()}
   else if(act==="request")requestScreen($("#auth"),S.status);
+  else if(act==="pwreset")resetScreen($("#auth"),S.status);
   else if(act==="tologin")loginScreen($("#auth"),S.status);
   else if(act==="setupnew")setupScreen($("#auth"),S.status,1);
   else if(act==="setupback")setupScreen($("#auth"),S.status);

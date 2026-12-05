@@ -41,7 +41,7 @@ func (a *App) sessionView(s *Session, cur *Session) map[string]any {
 	if last.IsZero() {
 		last = s.Created
 	}
-	return map[string]any{"id": sessID(s.Token), "node": a.node.NodeID, "nodeName": a.node.Name, "kind": s.Kind, "device": dev,
+	return map[string]any{"id": sessID(s.Token), "node": a.node.NodeID, "nodeName": a.node.Name, "kind": s.Kind, "device": dev, "deviceId": s.Device,
 		"ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "lastUsed": last.Unix(), "expires": s.Exp.Unix(),
 		"stay": s.Stay, "how": how, "current": cur != nil && s == cur}
 }
@@ -128,9 +128,11 @@ func num(v any) float64 {
 // POST /api/me/sessions/end {node, id} ends one session; {others: true} ends every session
 // of the account except this one, on every device that answers.
 func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	// Device: the session is a phone's; the phone is also kept from signing in again with
+	// its saved key (otherwise it would be back a moment later)
 	var in struct {
-		Node, ID string
-		Others   bool
+		Node, ID, Device string
+		Others           bool
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -141,6 +143,13 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if in.Others {
 		a.mu.Lock()
+		phones := []string{}
+		for _, rr := range a.recList("device") {
+			if d := decode[DeviceRec](rr); d != nil && d.Owner == c.Name && !d.Revoked && rr.ID != c.Dev {
+				phones = append(phones, rr.ID)
+			}
+		}
+		a.signPhonesOut(c, phones)
 		n := a.endLocalSessions(c.Name, "", keep)
 		a.mu.Unlock()
 		n += a.endPeerSessions(c.Name, "", keep)
@@ -153,6 +162,11 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	n := 0
+	if in.Device != "" && in.Device != c.Dev {
+		a.mu.Lock()
+		a.signPhonesOut(c, []string{in.Device})
+		a.mu.Unlock()
+	}
 	if in.Node == "" || in.Node == a.node.NodeID {
 		a.mu.Lock()
 		n = a.endLocalSessions(c.Name, in.ID, keep)
@@ -171,6 +185,40 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	go a.auditLog(c, "sessions.end", in.ID, true)
 	writeJSON(w, 200, map[string]any{"ok": true, "ended": n})
+}
+
+// signPhonesOut marks the account's phones signed out, so /api/login/device refuses their
+// saved keys until a password sign-in on the phone. Needs a session with the account key
+// (one from a sign-in QR code cannot sign the change; the sessions still end). Caller
+// holds a.mu.
+func (a *App) signPhonesOut(c *Ctx, ids []string) {
+	if c.Sess == nil || c.Sess.Priv == nil {
+		return
+	}
+	now := time.Now().Unix()
+	for _, id := range ids {
+		d := decode[DeviceRec](a.recGet("device", id))
+		if d == nil || d.Owner != c.Name || d.Revoked || d.SignedOut >= now-1 {
+			continue
+		}
+		d.SignedOut = now
+		if err := a.sput(c, "device", id, d, false); err != nil {
+			logf("could not sign out phone %s: %v", id, err)
+		}
+	}
+}
+
+// signedInAgain: a password sign-in on the phone lifts its sign-out. The account key
+// signs the change, as the phone's owner. Caller holds a.mu.
+func (a *App) signedInAgain(dev, user string, key []byte) {
+	d := decode[DeviceRec](a.recGet("device", dev))
+	if d == nil || d.SignedOut == 0 || key == nil || d.Owner != strings.ToLower(user) {
+		return
+	}
+	d.SignedOut = 0
+	if err := a.recPut("device", dev, d, false, d.Owner, key); err != nil {
+		logf("could not mark phone %s signed in: %v", dev, err)
+	}
 }
 
 // endPeerSessions ends the account's sessions (one, or all but keep) on every online device.
