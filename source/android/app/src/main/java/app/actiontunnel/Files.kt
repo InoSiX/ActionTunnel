@@ -453,13 +453,22 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
     val on = source && name in sel
     fun toggle() { if (name in sel) sel.remove(name) else sel.add(name); onFocus() }
     fun open() { onFocus(); p.loc = p.loc.trimEnd('/') + "/" + name; loadPane(p) }
+    // 0.8.2: a tap shows pictures, videos, music, text and PDF from a device in the app (the icon
+    // still selects); a long press offers another app on the phone
+    val ctx = LocalContext.current
+    val loc = p.loc.trimEnd('/') + "/" + name
+    val remote = !dir && !p.loc.startsWith(PHONE_KEY) && p.loc.count { it == '/' } >= 2 && AppState.canAny("files.download")
+    val view = remote && FileView.viewable(name)
+    var menu by remember { mutableStateOf(false) }
+    Box {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
-        .combinedClickable(onClick = { if (dir) open() else if (source) toggle() }, onLongClick = { if (source) toggle() })
+        .combinedClickable(onClick = { if (dir) open() else if (view) { onFocus(); FileView.open(loc, name) } else if (source) toggle() },
+            onLongClick = { if (remote) menu = true else if (source) toggle() })
         .padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         // the icon is the selection control: tap it to select a folder without opening it
         Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).clickable(enabled = source) { toggle() }, contentAlignment = Alignment.Center) {
-            Icon(if (on) Icons.Outlined.CheckCircle else if (dir) Icons.Outlined.Folder else Icons.Outlined.Description, if (source) "Select" else null,
+            Icon(if (on) Icons.Outlined.CheckCircle else if (dir) Icons.Outlined.Folder else FileView.icon(name), if (source) "Select" else null,
                 Modifier.size(19.dp), tint = if (on || dir) MaterialTheme.colorScheme.primary else muted())
         }
         Spacer(Modifier.width(6.dp))
@@ -468,6 +477,12 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
             else Text(name, Modifier.basicMarquee(), maxLines = 1, fontSize = 14.sp)
             if (!dir) Text("${bytes(e.d("size"))} · ${whenStr(e.l("mod")).substringBefore(",")}", color = muted(), fontSize = 11.sp, maxLines = 1)
         }
+    }
+    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+        if (view) androidx.compose.material3.DropdownMenuItem({ Text("View") }, { menu = false; onFocus(); FileView.open(loc, name) })
+        androidx.compose.material3.DropdownMenuItem({ Text("Open in another app…") }, { menu = false; AppState.scope.launchSafe { FileView.openExternal(ctx, loc, name) } })
+        if (source) androidx.compose.material3.DropdownMenuItem({ Text(if (on) "Unselect" else "Select") }, { menu = false; toggle() })
+    }
     }
 }
 

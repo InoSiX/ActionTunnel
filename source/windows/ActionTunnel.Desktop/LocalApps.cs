@@ -169,3 +169,31 @@ namespace ActionTunnel.Desktop
         static void Write(Stream s, string t) { var b = Encoding.ASCII.GetBytes(t); s.Write(b, 0, b.Length); }
     }
 }
+
+namespace ActionTunnel.Desktop
+{
+    /// <summary>0.8.2: the new copy of the tray app waits for the old one and its browser processes to end.</summary>
+    internal static class Relaunch
+    {
+        public static void WaitFor(int pid)
+        {
+            try { using (var p = System.Diagnostics.Process.GetProcessById(pid)) p.WaitForExit(15000); } catch { }
+            // the app's browser (msedgewebview2.exe with the app's profile folder) can outlive it for a moment;
+            // a new window would join it and keep the old video settings
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                bool any = false;
+                try
+                {
+                    using (var q = new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='msedgewebview2.exe'"))
+                        foreach (System.Management.ManagementObject o in q.Get())
+                            using (o) if ((o["CommandLine"] as string ?? "").IndexOf(@"ActionTunnel\WebView2", StringComparison.OrdinalIgnoreCase) >= 0) any = true;
+                }
+                catch { return; }
+                if (!any) return;
+                System.Threading.Thread.Sleep(300);
+            }
+        }
+    }
+}

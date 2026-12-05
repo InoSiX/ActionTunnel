@@ -18,9 +18,12 @@ const wtHub=()=>roleId("chat");
 const wtMedia=n=>/\.(mp4|mkv|webm|mov|m4v|avi|wmv|ts|mpe?g|mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n);
 const wtAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
 const wtPhone=()=>/ActionTunnelApp\//.test(navigator.userAgent);
-// 0.8.2: the full-screen icon: a screen on its stand, open at two corners, with an arrow coming in at each
-// (0.8.2b: less frame, so the arrows stand clear of it at button size)
-const WT_FS=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5h-6a1 1 0 0 0-1 1v6"/><path d="M20.5 12.5v3.5a1 1 0 0 1-1 1h-6"/><path d="M12 17v3.5M8.5 20.5h7"/><path d="M21 3l-6 6M15 5v4h4"/><path d="M3 21l6-6M5 15h4v4"/></svg>`;
+// 0.8.2: the full-screen icons: a screen on its stand, open at two corners, with an arrow at each:
+// going out (enter full screen) or coming in (leave it). The stand sits right of centre so the
+// bottom-left arrow has room.
+const WT_FSF=`<path d="M10 3.5H4.5a1 1 0 0 0-1 1V10"/><path d="M20.5 11v4.5a1 1 0 0 1-1 1H13"/><path d="M16 16.5v4M13 20.5h6"/>`;
+const WT_FS=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WT_FSF}<path d="M15 9l6-6M16.5 3H21v4.5"/><path d="M9 15l-6 6M3 16.5V21h4.5"/></svg>`;
+const WT_FSX=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WT_FSF}<path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M3 21l5.5-5.5M4.5 15.5h4v4"/></svg>`;
 // 0.8.2b: hides an overlay; a small tab at the edge brings it back
 const WT_HIDE=`<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 // the bookmarks icon: a bookmark with a play sign between two pieces of film
@@ -174,7 +177,7 @@ function wtFsWire(g,vid,closed,changed){let t=0;
   t=setTimeout(()=>{if(closed()||!g.isConnected||!g.classList.contains("wtfs")||vid.paused)return;
    const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
- const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}g.classList.toggle("wtfs",document.fullscreenElement===g);if(changed)changed();idle()};
+ const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
  document.addEventListener("fullscreenchange",fs);
  ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
  vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
@@ -190,7 +193,10 @@ function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_
 // remote screen's settings). Off by default since 0.8.0 (some drivers hung the remote screen), but HEVC
 // (H.265) video has no other decoder in the app's browser: off, such a file plays its sound and no picture.
 const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){return false}};
-function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));toast("Applies the next time Action Tunnel starts: quit it from the tray icon and open it again",6000)}
+function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));wvRestartAsk()}
+// 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
+// browser: the app closes completely and opens again (a page reload or the service restart is not enough)
+async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${why||"This applies once the app restarts."} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
 const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
 const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
@@ -204,12 +210,12 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
  let tips="";
  if(!WV)tips=`<p class="xs muted">Open it in the Windows app, or convert it to H.264.</p>`;
  else{
-  if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this (about $1 in the Microsoft Store). The free "from Device Manufacturer" edition installs only on PCs whose maker includes it. Install it, then play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="paid">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="store" title="Installs only on PCs whose maker includes it">Free edition</button></div>`;
+  if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this (about $1 in the Microsoft Store). The free "from Device Manufacturer" edition installs only on PCs whose maker includes it. Install it, then restart the app and play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="paid">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="store" title="Installs only on PCs whose maker includes it">Free edition</button><button type="button" class="btn sm ghost" data-nv="restart">Restart the app</button></div>`;
   if(!hw)tips+=`<p class="xs muted">The graphics card must also decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm${ext?" pri":""}" data-nv="hw">Use the graphics card</button>`;
-  if(ext&&hw)tips=`<p class="xs muted">The HEVC Video Extensions are installed and the graphics card decodes video. If Action Tunnel was not restarted since either changed, quit it from the tray icon and open it again. Otherwise this graphics card cannot decode this video: right-click it in Files and open it in a player on this PC.</p>`}
+  if(ext&&hw)tips=`<p class="xs muted">The HEVC Video Extensions are installed and the graphics card decodes video. If the app was not restarted since either changed, restart it. Otherwise this graphics card cannot decode this video: right-click it in Files and open it in a player on this PC.</p><button type="button" class="btn sm" data-nv="restart">Restart the app</button>`}
  n.innerHTML=`<p class="small"><b>Sound, but no picture.</b> This video's format, most likely HEVC (H.265), cannot be decoded by ${WV?"the app":"this browser"} as it is set up.</p>`+tips+`<button type="button" class="btn sm ghost wtnox" aria-label="Close" title="Close">${svg("x",14)}</button>`;
  n.querySelectorAll("[data-nv]").forEach(b=>b.onclick=e=>{e.stopPropagation();const v=b.dataset.nv;
-  if(v==="hw"){wtHwSet(true);b.replaceWith(Object.assign(document.createElement("p"),{className:"xs",textContent:"Done. Quit Action Tunnel from the tray icon and open it again, then play this again."}))}
+  if(v==="hw"){wtHwSet(true);return}if(v==="restart"){WV.postMessage("win:relaunch");return}
   else WV.postMessage("win:hevcstore"+(v==="paid"?":paid":""))});
  n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};
  stage.appendChild(n);if(WV&&!ext)wtHevcCheck()}
@@ -231,7 +237,7 @@ async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const 
   body:`<p>Most phone videos are HEVC (H.265). The app plays them with Microsoft's <b>HEVC Video Extensions</b>, which this PC does not have yet.</p>
    <ol class="small"><li>Choose <b>Open Microsoft Store</b>, then <b>Buy</b> on "HEVC Video Extensions" (about $1).</li>
    <li>The free "HEVC Video Extensions from Device Manufacturer" is the same thing, but the Store installs it only on PCs whose maker includes it; elsewhere it says "This app will not work on your device". <b>Free edition</b> opens it in case yours is one.</li>
-   <li>Quit Action Tunnel from the tray icon and open it again.</li></ol>
+   <li>When it is installed, choose <b>Restart the app</b> in the player (or tray icon › Restart the tray app). The app closes completely and opens again.</li></ol>
    ${wtHw()?"":`<label class="row small"><input type="checkbox" name="hw" checked> Also let the graphics card decode video (needed for HEVC)</label>`}
    <p class="xs muted">"Not now" asks again after the next update of Action Tunnel.</p>`,
   extra:`<button class="btn ghost" type="button" id="hevcfree">Free edition</button>`,

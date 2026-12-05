@@ -247,7 +247,9 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             override fun onBufferedAmountChange(l: Long) {}
             override fun onStateChange() {}
             override fun onMessage(b: DataChannel.Buffer) {
-                val a = ByteArray(b.data.remaining()); b.data.get(a); onData(a, b.binary)
+                // an exception out of a WebRTC callback aborts the whole app (0.8.2: a picture that
+                // arrived just after Reconnect closed this session did, on the shut-down decoder)
+                try { if (closed) return; val a = ByteArray(b.data.remaining()); b.data.get(a); onData(a, b.binary) } catch (_: Throwable) {}
             }
         })
         inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
@@ -308,7 +310,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (all.isNotEmpty() && all[0] == '{'.code.toByte()) { val t = String(all); ui { note(t) }; return }
         frames++
         pending.set(all)
-        if (decoding.compareAndSet(false, true)) decoder.execute { decodeLoop() }
+        if (closed || decoder.isShutdown) return
+        if (decoding.compareAndSet(false, true)) try { decoder.execute { decodeLoop() } } catch (_: java.util.concurrent.RejectedExecutionException) { decoding.set(false) }
     }
 
     /** Only the newest picture is decoded: one that arrives while another decodes replaces it. */

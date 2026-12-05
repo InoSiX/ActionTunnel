@@ -721,15 +721,14 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
     AppDialog(onDismissRequest = onDismiss, title = { Text("Bookmarks") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(note, { note = it }, Modifier.weight(1f), placeholder = { Text("A note (optional)") }, maxLines = 2)
-                    TextButton({
-                        AppState.scope.launch {
-                            try { list = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "add", "t" to t0, "note" to note)).a("marks").objs(); note = "" }
-                            catch (e: Exception) { err = e.message ?: "" }
-                        }
-                    }) { Text("Add at ${Rooms.fmt(t0)}") }
-                }
+                // 0.8.2: the note across the dialog, room for a few lines, and Add under it
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp), placeholder = { Text("A note (optional)") }, minLines = 3, maxLines = 5)
+                androidx.compose.material3.Button({
+                    AppState.scope.launch {
+                        try { list = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "add", "t" to t0, "note" to note)).a("marks").objs(); note = "" }
+                        catch (e: Exception) { err = e.message ?: "" }
+                    }
+                }, Modifier.fillMaxWidth()) { Text("Add at ${Rooms.fmt(t0)}") }
                 if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 13.sp)
                 val l = list
                 Box(Modifier.heightIn(max = 300.dp)) {

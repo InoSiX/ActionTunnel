@@ -459,6 +459,7 @@ fun MainScaffold() {
     CriticalPopup()
     WebPageHost()
     MediaPlayerHost()
+    FileViewHost()
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {

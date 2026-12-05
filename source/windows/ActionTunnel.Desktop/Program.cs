@@ -64,6 +64,10 @@ namespace ActionTunnel.Desktop
             for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--port") int.TryParse(args[i + 1], out Port);
             if (args.Contains("--rtc-agent")) { RunRtcAgent(args); return; }
             if (tray && Settings.Get("NoAutostart", false)) return;
+            // 0.8.2: "Restart the app" (after a video decoding change): wait for the old copy and
+            // its browser to end, so the new one starts a fresh browser that reads the new setting
+            var rl = Array.IndexOf(args, "--relaunch");
+            if (rl >= 0 && rl < args.Length - 1 && int.TryParse(args[rl + 1], out var oldPid)) Relaunch.WaitFor(oldPid);
             using (var m = new Mutex(true, @"Local\ActionTunnelDesktop", out bool first))
             {
                 if (!first)
@@ -171,6 +175,7 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(autostart);
             menu.Items.Add(minimised);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Restart the tray app", null, (o, e) => Restart()));
             menu.Items.Add(new ToolStripMenuItem("Close the tray app", null, (o, e) => Quit()));
             icon = new NotifyIcon { Icon = AppIcon, Text = "Action Tunnel", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += (o, e) => ShowWindow();
@@ -306,6 +311,18 @@ namespace ActionTunnel.Desktop
             icon.Visible = false;
             Quitting = true;
             helper.Stop();
+            Application.Exit();
+        }
+
+        /// <summary>0.8.2: closes the tray app and its browser completely and opens it again, with its window
+        /// (video decoding settings and newly installed Windows video extensions apply only to a new browser).</summary>
+        public void Restart()
+        {
+            try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--relaunch " + Process.GetCurrentProcess().Id) { UseShellExecute = false }); }
+            catch { return; }
+            icon.Visible = false;
+            Quitting = true;
+            try { helper.Stop(); } catch { }
             Application.Exit();
         }
     }
@@ -787,6 +804,7 @@ namespace ActionTunnel.Desktop
                 return true;
             }
             if (msg.StartsWith("win:openwith:")) { OpenWith(msg.Substring(13)); return true; }
+            if (msg == "win:relaunch") { BeginInvoke((Action)(() => TrayContext.Current?.Restart())); return true; }
             return false;
         }
 
