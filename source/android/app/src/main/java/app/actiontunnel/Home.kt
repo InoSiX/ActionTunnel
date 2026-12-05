@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -452,7 +453,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             TileLabel("Remote desktop")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (n.s("os") == "windows") Text("WebRTC", Modifier.clickable { openRtc(n.s("id")) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                if (n.s("os") == "windows") Text("RDP", Modifier.clickable { remote(n, 3389) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                if (n.s("os") == "windows") Text("RDP", Modifier.combinedClickable(onLongClick = { RemoteDesktop.ask = n }, onClick = { remote(n, 3389) }), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Text("VNC", Modifier.clickable { remote(n, 5900) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
         }
@@ -503,10 +504,15 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
 /** 0.7.8: a PC's screen over WebRTC inside the app (More › the screen page). */
 fun openRtc(id: String, monitor: Int = 0) = AppState.go("more", "rtc/$id/$monitor")
 
-fun remote(n: JSONObject, port: Int) = AppState.scope.launchSafe {
+/** RDP asks once per PC for the Windows user name Windows App should start with (0.8.3); long-press RDP to change it. */
+fun remote(n: JSONObject, port: Int) {
+    if (port == 3389 && RemoteDesktop.user(n.s("id")) == null) RemoteDesktop.ask = n else connectRemote(n, port)
+}
+
+private fun connectRemote(n: JSONObject, port: Int) = AppState.scope.launchSafe {
     val c = AppState.conn ?: throw ApiError(0, "Not connected")
     val lp = RemoteDesktop.start(c, n.s("id"), port)
-    if (!RemoteDesktop.launch(lp, port, n.s("name")))
+    if (!RemoteDesktop.launch(lp, port, n.s("name"), if (port == 3389) RemoteDesktop.user(n.s("id")).orEmpty() else ""))
         AppState.toast(if (port == 3389) "Install Microsoft Remote Desktop (Windows App), then connect to 127.0.0.1:$lp" else "Install a VNC viewer, then connect to 127.0.0.1:$lp")
 }
 
@@ -940,4 +946,25 @@ fun FanGlyph(modifier: Modifier, tint: Color) {
         }
         drawCircle(tint, r * 0.2f, c)
     }
+}
+
+/**
+ * 0.8.3: the Windows user name Windows App starts with for this PC. Microsoft's rdp://
+ * link carries the user name but has no password field, so Windows App still asks for
+ * the password.
+ */
+@Composable
+fun RdpUserDialog() {
+    val n = RemoteDesktop.ask ?: return
+    val id = n.s("id")
+    var u by remember(id) { mutableStateOf(RemoteDesktop.user(id).orEmpty()) }
+    val done = { save: Boolean -> if (save) RemoteDesktop.setUser(id, u) else if (RemoteDesktop.user(id) == null) RemoteDesktop.setUser(id, ""); RemoteDesktop.ask = null; connectRemote(n, 3389); Unit }
+    AppDialog(onDismissRequest = { RemoteDesktop.ask = null }, title = { Text("Remote Desktop: ${n.s("name")}") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Windows user name to fill in when Windows App opens. Windows App has no way to receive the password, so it will still ask for that.", fontSize = 13.sp, color = muted())
+            OutlinedTextField(u, { u = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("User name") },
+                placeholder = { Text("name, DOMAIN\name or email") })
+            Text("Long-press RDP to change it later.", fontSize = 12.sp, color = muted())
+        }
+    }, confirmButton = { TextButton({ done(true) }) { Text("Connect") } }, dismissButton = { TextButton({ done(false) }) { Text("Skip") } })
 }

@@ -498,6 +498,7 @@ fun RemoteScreen() {
                 if (win) {
                     Button({ pick = null; openRtc(n.s("id")) }, Modifier.fillMaxWidth()) { Text("WebRTC") }
                     OutlinedButton({ pick = null; remote(n, 3389) }, Modifier.fillMaxWidth()) { Text("Microsoft Remote Desktop") }
+                    if (RemoteDesktop.user(n.s("id")) != null) TextButton({ pick = null; RemoteDesktop.ask = n }, Modifier.fillMaxWidth()) { Text("Remote Desktop user name: " + RemoteDesktop.user(n.s("id")).orEmpty().ifEmpty { "none" }) }
                 }
                 OutlinedButton({ pick = null; remote(n, 5900) }, Modifier.fillMaxWidth()) { Text("VNC") }
                 Text(if (win) "WebRTC needs nothing installed. Remote Desktop needs Windows Pro on the PC; VNC needs a VNC server on it." else "VNC needs a VNC server on the device.", fontSize = 12.sp, color = muted())
