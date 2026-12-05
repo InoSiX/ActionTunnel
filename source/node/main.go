@@ -862,12 +862,31 @@ func (a *App) routes() http.Handler {
 		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && !privateIP(clientIP(r)) {
 			noteInboundHTTP(la, r.RemoteAddr) // 0.8.2: which of its addresses the router forwards to
 		}
-		if !privateIP(clientIP(r)) && r.URL.Path == "/" && !a.settings0().WebInternet {
+		// 0.8.2: a paired phone's own session opens the page from anywhere, as its API calls
+		// already do: the app's remote screen, media rooms and voice are this page
+		if !privateIP(clientIP(r)) && r.URL.Path == "/" && !a.settings0().WebInternet && !a.appSessionCookie(r) {
 			http.Error(w, "The web interface is not available from the internet on this cluster. Use the app, or turn this on in Settings.", 403)
 			return
 		}
 		m.ServeHTTP(w, r)
 	})
+}
+
+// appSessionCookie: the request carries a live session of a paired phone that has not been
+// removed from the cluster (the app's full interface sets it as its cookie).
+func (a *App) appSessionCookie(r *http.Request) bool {
+	ck, err := r.Cookie("at_session")
+	if err != nil || ck.Value == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[ck.Value]
+	if s == nil || s.Kind != "app" || time.Now().After(s.Exp) {
+		return false
+	}
+	dv := decode[DeviceRec](a.recGet("device", s.Device))
+	return dv != nil && !dv.Revoked
 }
 
 func (a *App) settings0() *SiteSettings {
