@@ -130,6 +130,8 @@ class SiteConn(val site: SiteEntry) {
     private val pins: () -> Set<String> = { site.nodes.flatMap { listOf(it.fp, it.nextFp) }.filter { it.isNotEmpty() }.toSet() }
     val client: OkHttpClient = pinnedClient(pins)
     val longClient: OkHttpClient = client.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+    /** 0.8.2: for long polls ("wait=1", up to 20 s on the device): the usual 20 s would time out and mark a good path bad */
+    private val waitClient: OkHttpClient = client.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
 
     /** Addresses that just failed are tried last for two minutes, so one stuck device does not hold up the app. */
     private val bad = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -209,8 +211,9 @@ class SiteConn(val site: SiteEntry) {
             if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
             val rb = body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(JSON) else null
             var req = build(method, p, rb, node)
+            val cl = if (p.contains("wait=1")) waitClient else client
             if (extraHeaders.isNotEmpty()) req = req.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
-            val resp = try { client.newCall(req).execute() } catch (e: IOException) {
+            val resp = try { cl.newCall(req).execute() } catch (e: IOException) {
                 // the path went away (left home Wi-Fi, device slept or stopped answering, or
                 // the app was in the background): find another and retry. Right after the app
                 // comes back, the phone's network may need a few seconds, so keep trying for
@@ -222,7 +225,7 @@ class SiteConn(val site: SiteEntry) {
                 var wait = 500L
                 while (r == null) {
                     try {
-                        if (connect()) r = client.newCall(build(method, p, rb, node)).execute()
+                        if (connect()) r = cl.newCall(build(method, p, rb, node)).execute()
                     } catch (x: IOException) { last = x }
                     if (r == null) {
                         if (System.currentTimeMillis() + wait > until) throw ApiError(0, "Cannot reach ${site.name}: ${last.message}")

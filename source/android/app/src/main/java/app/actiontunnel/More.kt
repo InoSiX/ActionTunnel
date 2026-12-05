@@ -74,13 +74,14 @@ fun MoreScreen() {
         RtcScreen(id, p.substringAfter('/', "0").toIntOrNull() ?: 0) { if (!AppState.back()) AppState.sub = "" }
         return
     }
-    // 0.7.9: watch together, the room's window (video, chat and voice behind a "<" tab) from the web interface
+    // 0.7.9: watch together, a room; 0.8.2: native (it was the web interface's page in a WebView)
     if (AppState.sub.startsWith("watch/")) {
-        Sub("Watch together") { WebFullScreen("pop/watch/" + AppState.sub.removePrefix("watch/")) }
+        Sub("Media player") { RoomsScreen() }
+        RoomScreen(AppState.sub.removePrefix("watch/")) { if (!AppState.back()) AppState.sub = "watch" }
         return
     }
     when (AppState.sub) {
-        "watch" -> Sub("Media player") { WebFullScreen("pop/rooms") }
+        "watch" -> Sub("Media player") { RoomsScreen() }
         "tasks" -> Sub("Task Manager") { TasksScreen() }
         "tools" -> Sub("Tools") { ToolsScreen() }
         "connectors" -> Sub("Addons") { ConnectorsScreen() }

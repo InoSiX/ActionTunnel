@@ -110,6 +110,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import androidx.compose.material.icons.outlined.Groups
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -495,6 +496,9 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
             // 0.7.6: videos and music play in the app (ComposeMediaPlayer)
             if (one != null && !one.b("dir") && MediaPlay.playable(one.s("name")) && AppState.canAny("files.download"))
                 SmallIcon(Icons.Outlined.PlayArrow, "Play") { MediaPlay.play(st.src.loc.trimEnd('/') + "/" + one.s("name"), one.s("name")) }
+            // 0.8.2: a room for this file (watch together), opened natively
+            if (one != null && !one.b("dir") && Rooms.media(one.s("name")) && st.src.loc.startsWith("n/") && AppState.canAny("files.read"))
+                SmallIcon(Icons.Outlined.Groups, "Watch together") { val loc = st.src.loc.trimEnd('/') + "/" + one.s("name"); AppState.scope.launch { try { Rooms.open(Rooms.create(loc)) } catch (e: Exception) { AppState.toast(e.message ?: "The room could not be made") } } }
             if (one != null && !one.b("dir") && isArchive(one.s("name"))) SmallIcon(Icons.Outlined.Inventory2, "Open archive") { FilesState.archive = st.src.loc.trimEnd('/') + "/" + one.s("name") }
             if (st.sel.size == 1) SmallIcon(Icons.Outlined.Edit, "Rename", onClick = onRename)
             SmallIcon(Icons.Outlined.Delete, "Delete", crit(), onDelete)

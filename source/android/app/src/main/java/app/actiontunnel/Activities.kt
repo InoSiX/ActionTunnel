@@ -82,7 +82,7 @@ fun ActivitiesScreen() {
             // 0.8.0: the media player (watch together) lives with the other things done together
             if (AppState.canAny("files.read")) FilterChip(tab == "media", { tab = "media" }, { Text("Media player") })
         }
-        when (tab) { "chat" -> ChatScreen(); "media" -> Box(Modifier.weight(1f).fillMaxWidth()) { WebFullScreen("pop/rooms") }; else -> WebsitesScreen() }
+        when (tab) { "chat" -> ChatScreen(); "media" -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }; else -> WebsitesScreen() }
     }
 }
 

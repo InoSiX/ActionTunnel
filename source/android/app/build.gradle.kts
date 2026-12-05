@@ -85,4 +85,7 @@ dependencies {
     // 0.8.2: a PC's remote screen natively over WebRTC (Stream's build of libwebrtc, BSD/Apache 2.0)
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
+    // 0.8.2: the media player rooms natively (Media3 ExoPlayer, already in the app through ComposeMediaPlayer)
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
 }
