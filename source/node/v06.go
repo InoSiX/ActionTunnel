@@ -49,31 +49,79 @@ func (a *App) hClientCrash(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // ---------- sessions survive an update ----------
 //
-// Sessions live in memory. Before the device restarts for an update (or its service
-// is stopped, as the Windows installer does), the open sessions are sealed into
-// sessions.dat with the vault key; the next start loads them and deletes the file. So
-// nobody is signed out by an update: the web page, the Windows app and the phones
-// carry on. A file older than an hour is ignored.
+// Sessions live in memory, sealed into sessions.dat with the vault key. Until 0.8.2 the
+// file was written only when the service stopped in good order, and a file older than an
+// hour was ignored; a stop that did not wait (the Synology package's stop script sent
+// SIGTERM and went on with the upgrade), a crash or a long update then signed everybody
+// out. From 0.8.3 the file is written a few seconds after any session starts, ends or is
+// renewed, and again when the service stops; a start loads every session that has not
+// expired, whatever the file's age.
 
 const sessionsFile = "sessions.dat"
 
-func (a *App) saveSessions() {
+var sessKick = make(chan struct{}, 1)
+var sessSaveMu sync.Mutex
+
+// sessionsChanged asks for sessions.dat to be written soon. Safe with or without a.mu.
+func (a *App) sessionsChanged() {
+	select {
+	case sessKick <- struct{}{}:
+	default:
+	}
+}
+
+// sessionSaver writes sessions.dat a moment after each change (so a burst of sign-ins is
+// one write), and once a minute anyway (last-used times).
+func (a *App) sessionSaver() {
+	tick := time.NewTicker(time.Minute)
+	for {
+		select {
+		case <-sessKick:
+			time.Sleep(2 * time.Second)
+		case <-tick.C:
+		}
+		a.saveSessionsQuiet()
+	}
+}
+
+func (a *App) sessionList() []*Session {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	list := []*Session{}
 	for _, s := range a.sessions {
 		if time.Now().Before(s.Exp) {
-			list = append(list, s)
+			c := *s
+			list = append(list, &c)
 		}
 	}
-	a.mu.Unlock()
-	if len(list) == 0 {
-		return
+	return list
+}
+
+func (a *App) writeSessions() (int, error) {
+	if a.vault == nil {
+		return 0, nil
 	}
-	if err := a.vault.Save(sessionsFile, map[string]any{"at": time.Now().Unix(), "sessions": list}); err != nil {
+	sessSaveMu.Lock()
+	defer sessSaveMu.Unlock()
+	list := a.sessionList()
+	// an empty list is written too: otherwise a signed-out session would come back
+	return len(list), a.vault.Save(sessionsFile, map[string]any{"at": time.Now().Unix(), "sessions": list})
+}
+
+func (a *App) saveSessionsQuiet() {
+	if _, err := a.writeSessions(); err != nil {
+		logf("could not save the sessions: %v", err)
+	}
+}
+
+// saveSessions: the service is stopping or restarting.
+func (a *App) saveSessions() {
+	n, err := a.writeSessions()
+	if err != nil {
 		logf("could not keep the sessions for the restart: %v", err)
 		return
 	}
-	logf("kept %d session(s) for the restart", len(list))
+	logf("kept %d session(s) for the restart", n)
 }
 
 func (a *App) loadSessions() {
@@ -81,9 +129,10 @@ func (a *App) loadSessions() {
 		At       int64
 		Sessions []*Session
 	}
-	err := a.vault.Load(sessionsFile, &in)
-	os.Remove(filepath.Join(a.dir, sessionsFile))
-	if err != nil || time.Since(time.Unix(in.At, 0)) > time.Hour {
+	if err := a.vault.Load(sessionsFile, &in); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			logf("could not read the saved sessions: %v", err)
+		}
 		return
 	}
 	a.mu.Lock()
@@ -104,6 +153,7 @@ func (a *App) restartKeep() {
 	a.met.saveHistory()
 	a.saveSessions()
 	a.announceDeparture("restart", 1500*time.Millisecond)
+	a.saveSessions() // and anything that changed meanwhile
 	restartSelf()
 }
 

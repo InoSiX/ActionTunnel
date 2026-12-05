@@ -212,8 +212,24 @@ func (a *App) hSigninQRDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // POST /api/login/qr {code}: the sign-in screen read a code (camera, picture or link).
 func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Code string }
+	// Kind "app" (0.8.3): the phone app's sign-in screen read the code. The phone must be
+	// paired (X-AT-Device); it gets a token and the delegated key, so it can sign in again
+	// on any device of the cluster until the code expires or is revoked.
+	var in struct {
+		Code, Kind string
+		Stay       *bool
+	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	devID, devOK := "", false
+	if h := r.Header.Get("X-AT-Device"); h != "" {
+		a.mu.Lock()
+		devID, devOK = a.deviceOK(h)
+		a.mu.Unlock()
+	}
+	if in.Kind == "app" && !devOK {
+		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
 		return
 	}
 	code := strings.TrimSpace(in.Code)
@@ -239,7 +255,7 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 		bad("this sign-in code has expired; ask for a new one")
 		return
 	}
-	if st := a.settings(); !privateIP(ip) && !st.WebInternet {
+	if st := a.settings(); !privateIP(ip) && !st.WebInternet && !devOK {
 		a.mu.Unlock()
 		fail(w, 403, "sign-in from the internet is off for this cluster (Settings › Security)")
 		return
@@ -262,7 +278,16 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 		bad("this sign-in code cannot be read")
 		return
 	}
-	s := a.newSession(u, "web", "", nil, r)
+	if in.Kind == "app" {
+		s := a.newSession(u, "app", devID, nil, r)
+		s.DPriv, s.DCert = ed25519.PrivateKey(dk), x.Cert
+		a.mu.Unlock()
+		go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", "app, sign-in QR code from "+x.By, true)
+		writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "token": s.Token, "expires": s.Exp.Unix(),
+			"keySeed": base64.StdEncoding.EncodeToString(ed25519.PrivateKey(dk).Seed()), "keyCert": x.Cert})
+		return
+	}
+	s := a.newSessionStay(u, "web", "", nil, r, in.Stay == nil || *in.Stay)
 	s.DPriv, s.DCert = ed25519.PrivateKey(dk), x.Cert
 	a.mu.Unlock()
 	setCookie(w, s)

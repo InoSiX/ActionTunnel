@@ -548,6 +548,9 @@ func (a *App) validKind(r, prev *Record) error {
 		}
 		return nil
 	}
+	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
+		return a.validPwReset(r, prev)
+	}
 	perm, ok := kindPerm[r.Kind]
 	if !ok {
 		return errors.New("unknown record kind")

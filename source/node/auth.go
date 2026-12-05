@@ -212,6 +212,20 @@ type Session struct {
 	// link (DCert), so every device of the cluster accepts its requests.
 	DPriv ed25519.PrivateKey `json:",omitempty"`
 	DCert string             `json:",omitempty"`
+	// 0.8.3: "Stay signed in". Such a session (and every app session) is renewed while it is
+	// used: once less than half of Life is left, it runs for another Life from now.
+	Stay     bool          `json:",omitempty"`
+	Life     time.Duration `json:",omitempty"`
+	LastUsed time.Time     `json:",omitempty"`
+}
+
+// stayDays: how long a "Stay signed in" browser session lasts without being used.
+const stayDays = 30
+
+// sessID names a session in lists without giving away its token.
+func sessID(token string) string {
+	h := sha256.Sum256([]byte("session|" + token))
+	return hex.EncodeToString(h[:8])
 }
 
 type Ctx struct {
@@ -226,6 +240,8 @@ type Ctx struct {
 	// holds the session's key. The device that runs the job has none of its own.
 	Grant  string
 	Target string
+	// Renew (0.8.3): the browser session's expiry moved; the cookie is sent again
+	Renew bool
 }
 
 type ctxHandler func(http.ResponseWriter, *http.Request, *Ctx)
@@ -329,6 +345,9 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 			fail(w, code, msg)
 			return
 		}
+		if c.Renew && c.Sess != nil {
+			setCookie(w, c.Sess) // 0.8.3: "Stay signed in" moves the cookie's expiry along
+		}
 		// phones on the overview (0.6.3): when each was last heard from, and its app version
 		if c.Dev != "" && !c.Proxied {
 			phoneSeen.Store(c.Dev, phoneInfo{At: time.Now().Unix(), App: r.Header.Get("X-AT-App"), IP: c.IP, Via: a.node.NodeID})
@@ -387,6 +406,13 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	var s *Session
 	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
 		s = a.sessions[strings.TrimPrefix(b, "Bearer ")]
+		// 0.8.3: a phone signed in with a sign-in QR code ends with the code, as a browser does
+		if s != nil && s.DCert != "" && s.Priv == nil {
+			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
+				delete(a.sessions, s.Token)
+				return nil, 401, err.Error()
+			}
+		}
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
 				delete(a.sessions, s.Token)
@@ -427,7 +453,14 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		delete(a.sessions, s.Token)
 		return nil, 401, "your account is disabled"
 	}
-	return &Ctx{U: u, Name: strings.ToLower(u.Name), Sess: s, Dev: s.Device, IP: ip}, 0, ""
+	now := time.Now()
+	s.LastUsed = now
+	renew := false
+	if s.Stay && s.Life > 0 && s.Exp.Sub(now) < s.Life/2 {
+		s.Exp, renew = now.Add(s.Life), true
+		a.sessionsChanged()
+	}
+	return &Ctx{U: u, Name: strings.ToLower(u.Name), Sess: s, Dev: s.Device, IP: ip, Renew: renew && s.Kind == "web"}, 0, ""
 }
 
 func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
@@ -459,18 +492,38 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (a *App) newSession(u *UserRec, kind, dev string, key ed25519.PrivateKey, r *http.Request) *Session {
-	hours := a.settings().SessionHours
-	if kind == "web" && hours > 24*14 {
-		hours = 24 * 14
+	return a.newSessionStay(u, kind, dev, key, r, true)
+}
+
+// newSessionStay (0.8.3): a browser that asked to stay signed in keeps its session for
+// stayDays after it was last used; otherwise the session lasts the site's session time (at
+// most 14 days) and its cookie ends when the browser closes. App sessions always renew
+// while used. Caller holds a.mu.
+func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKey, r *http.Request, stay bool) *Session {
+	life := time.Duration(a.settings().SessionHours) * time.Hour
+	if kind == "web" {
+		if stay {
+			life = stayDays * 24 * time.Hour
+		} else if life > 14*24*time.Hour {
+			life = 14 * 24 * time.Hour
+		}
+	} else {
+		stay = true
 	}
-	s := &Session{Token: randHex(32), User: strings.ToLower(u.Name), Kind: kind, Device: dev, Exp: time.Now().Add(time.Duration(hours) * time.Hour),
-		Priv: key, IP: clientIP(r), Created: time.Now(), Agent: r.UserAgent()}
+	now := time.Now()
+	s := &Session{Token: randHex(32), User: strings.ToLower(u.Name), Kind: kind, Device: dev, Exp: now.Add(life),
+		Priv: key, IP: clientIP(r), Created: now, LastUsed: now, Agent: r.UserAgent(), Stay: stay, Life: life}
 	a.sessions[s.Token] = s
+	a.sessionsChanged()
 	return s
 }
 
 func setCookie(w http.ResponseWriter, s *Session) {
-	http.SetCookie(w, &http.Cookie{Name: "at_session", Value: s.Token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, Expires: s.Exp})
+	ck := &http.Cookie{Name: "at_session", Value: s.Token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	if s.Stay {
+		ck.Expires = s.Exp // otherwise a browser-session cookie: closing the browser signs out
+	}
+	http.SetCookie(w, ck)
 }
 
 // ---------- open endpoints ----------
@@ -610,7 +663,10 @@ func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
-	var in struct{ User, Password, Totp, Kind string }
+	var in struct {
+		User, Password, Totp, Kind string
+		Stay                       *bool // 0.8.3: "Stay signed in" (on unless turned off)
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -682,7 +738,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "app" {
 		kind = "app"
 	}
-	s := a.newSession(u, kind, devID, key, r)
+	s := a.newSessionStay(u, kind, devID, key, r, in.Stay == nil || *in.Stay)
 	a.mu.Unlock()
 	if kind == "web" {
 		setCookie(w, s)
@@ -704,7 +760,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 // at its last password sign-in. The phone must not be removed and the account must be
 // active; the key must match the account's public key.
 func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
-	var in struct{ User, Seed string }
+	// Cert (0.8.3): the phone signed in with a sign-in QR code; Seed is then the delegated
+	// key that code gave it, and Cert the certificate for that key
+	var in struct{ User, Seed, Cert string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -720,7 +778,16 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	seed, _ := base64.StdEncoding.DecodeString(in.Seed)
 	ok := devOK && u != nil && len(seed) == ed25519.SeedSize
 	var key ed25519.PrivateKey
-	if ok {
+	deleg := false
+	if ok && in.Cert != "" {
+		key = ed25519.NewKeyFromSeed(seed)
+		pk, err := a.verifyDelegation(in.Cert, u.Name)
+		if err != nil {
+			fail(w, 401, err.Error()+"; sign in again")
+			return
+		}
+		ok, deleg = subtle.ConstantTimeCompare(pk, key.Public().(ed25519.PublicKey)) == 1, true
+	} else if ok {
 		key = ed25519.NewKeyFromSeed(seed)
 		pk, _ := base64.StdEncoding.DecodeString(u.PubKey)
 		ok = subtle.ConstantTimeCompare(pk, key.Public().(ed25519.PublicKey)) == 1
@@ -742,7 +809,13 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(a.fails, ip)
-	s := a.newSession(u, "app", devID, key, r)
+	var s *Session
+	if deleg {
+		s = a.newSession(u, "app", devID, nil, r)
+		s.DPriv, s.DCert = key, in.Cert
+	} else {
+		s = a.newSession(u, "app", devID, key, r)
+	}
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", "app (device key)", true)
 	writeJSON(w, 200, map[string]any{"ok": true, "token": s.Token, "expires": s.Exp.Unix()})
 }
@@ -755,6 +828,7 @@ func (a *App) hLogout(w http.ResponseWriter, r *http.Request) {
 	if b := r.Header.Get("Authorization"); strings.HasPrefix(b, "Bearer ") {
 		delete(a.sessions, strings.TrimPrefix(b, "Bearer "))
 	}
+	a.sessionsChanged()
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "at_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	okJSON(w)
@@ -1193,7 +1267,7 @@ func (a *App) hUsers(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			out = append(out, publicUser(u))
 		}
 	}
-	writeJSON(w, 200, map[string]any{"users": out, "permDefs": permDefs, "roles": a.settings().Roles})
+	writeJSON(w, 200, map[string]any{"users": out, "permDefs": permDefs, "roles": a.settings().Roles, "resets": a.resetList()})
 }
 
 func (a *App) signer(c *Ctx) (ed25519.PrivateKey, error) {

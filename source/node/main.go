@@ -465,6 +465,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	a.push = newPushHub()
 	a.loadNotes()
 	a.loadSessions()
+	go a.sessionSaver()
 
 	if runtime.GOOS == "linux" {
 		a.writeDSMKey()
@@ -516,6 +517,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.clipFollow()
 	if stop != nil {
 		<-stop
+		// 0.8.3: the sessions first: whatever stops this service may not wait long
+		a.saveSessions()
 		a.announceDeparture(getStopWhy(), 2*time.Second) // 0.7.4: "shut down", not "asleep"
 		for _, s := range srvs {
 			s.Close()
@@ -847,6 +850,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))
 	a.routes06(m, site, node)
+	a.routesSessions(m, site)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

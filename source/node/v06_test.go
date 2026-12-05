@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Sessions saved before a restart come back after it, once, and only while fresh.
+// Sessions saved before a restart come back after it while they have not expired.
 func TestSessionsSurviveRestart(t *testing.T) {
 	dir := t.TempDir()
 	v, err := openVault(dir)
@@ -30,8 +30,9 @@ func TestSessionsSurviveRestart(t *testing.T) {
 	if b.sessions["old"] != nil {
 		t.Fatal("expired session restored")
 	}
-	if _, err := os.Stat(filepath.Join(dir, sessionsFile)); !os.IsNotExist(err) {
-		t.Fatal("sessions file kept after loading")
+	// 0.8.3: the file stays (it is written again on every change)
+	if _, err := os.Stat(filepath.Join(dir, sessionsFile)); err != nil {
+		t.Fatal("sessions file gone after loading")
 	}
 }
 
