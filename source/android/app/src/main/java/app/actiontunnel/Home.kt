@@ -512,6 +512,7 @@ fun remote(n: JSONObject, port: Int) {
 private fun connectRemote(n: JSONObject, port: Int) = AppState.scope.launchSafe {
     val c = AppState.conn ?: throw ApiError(0, "Not connected")
     val lp = RemoteDesktop.start(c, n.s("id"), port)
+    if (port == 3389) RemoteDesktop.pass(n.s("id"))?.let { RemoteDesktop.copyPass(it); AppState.toast("Password copied: long-press the password box in Windows App and tap Paste") }
     if (!RemoteDesktop.launch(lp, port, n.s("name"), if (port == 3389) RemoteDesktop.user(n.s("id")).orEmpty() else ""))
         AppState.toast(if (port == 3389) "Install Microsoft Remote Desktop (Windows App), then connect to 127.0.0.1:$lp" else "Install a VNC viewer, then connect to 127.0.0.1:$lp")
 }
@@ -949,22 +950,34 @@ fun FanGlyph(modifier: Modifier, tint: Color) {
 }
 
 /**
- * 0.8.3: the Windows user name Windows App starts with for this PC. Microsoft's rdp://
- * link carries the user name but has no password field, so Windows App still asks for
- * the password.
+ * 0.8.3: the Windows user name (and, if wanted, password) for Remote Desktop to this PC.
+ * Microsoft's rdp:// link carries the user name but has no password field, so a saved
+ * password is copied to the clipboard (marked sensitive, cleared after a minute) for the
+ * person to paste into Windows App. It is kept sealed with the Android Keystore and never shown.
  */
 @Composable
 fun RdpUserDialog() {
     val n = RemoteDesktop.ask ?: return
     val id = n.s("id")
     var u by remember(id) { mutableStateOf(RemoteDesktop.user(id).orEmpty()) }
-    val done = { save: Boolean -> if (save) RemoteDesktop.setUser(id, u) else if (RemoteDesktop.user(id) == null) RemoteDesktop.setUser(id, ""); RemoteDesktop.ask = null; connectRemote(n, 3389); Unit }
+    var p by remember(id) { mutableStateOf("") }
+    var saved by remember(id) { mutableStateOf(RemoteDesktop.hasPass(id)) }
+    val done = { save: Boolean ->
+        if (save) { RemoteDesktop.setUser(id, u); if (p.isNotEmpty()) RemoteDesktop.setPass(id, p) else if (!saved) RemoteDesktop.setPass(id, "") }
+        else if (RemoteDesktop.user(id) == null) RemoteDesktop.setUser(id, "")
+        RemoteDesktop.ask = null; connectRemote(n, 3389); Unit
+    }
     AppDialog(onDismissRequest = { RemoteDesktop.ask = null }, title = { Text("Remote Desktop: ${n.s("name")}") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Windows user name to fill in when Windows App opens. Windows App has no way to receive the password, so it will still ask for that.", fontSize = 13.sp, color = muted())
+            Text("Windows App fills in the user name. It cannot receive a password, so a saved password is copied for you to paste: long-press the password box in Windows App and tap Paste.", fontSize = 13.sp, color = muted())
             OutlinedTextField(u, { u = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("User name") },
                 placeholder = { Text("name, DOMAIN\name or email") })
-            Text("Long-press RDP to change it later.", fontSize = 12.sp, color = muted())
+            OutlinedTextField(p, { p = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password (optional)") },
+                placeholder = { if (saved) Text("Saved; type to replace") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false))
+            if (saved) TextButton({ RemoteDesktop.setPass(id, ""); saved = false; p = "" }) { Text("Forget the saved password") }
+            Text("Long-press RDP to change these later.", fontSize = 12.sp, color = muted())
         }
     }, confirmButton = { TextButton({ done(true) }) { Text("Connect") } }, dismissButton = { TextButton({ done(false) }) { Text("Skip") } })
 }

@@ -69,6 +69,28 @@ object RemoteDesktop {
     fun user(node: String): String? = prefs.getString("user:$node", null)
     fun setUser(node: String, u: String) = prefs.edit().putString("user:$node", u.trim()).apply()
 
+    /** The saved Windows password for this PC, sealed with the Android Keystore (Vault); never shown. */
+    fun pass(node: String): String? = prefs.getString("pass:$node", null)?.let { Vault.open(it) }?.takeIf { it.isNotEmpty() }
+    fun hasPass(node: String) = prefs.contains("pass:$node")
+    fun setPass(node: String, p: String) = prefs.edit().apply { if (p.isEmpty()) remove("pass:$node") else putString("pass:$node", Vault.seal(p)) }.apply()
+
+    /** Puts the password on the clipboard marked sensitive (hidden from the clipboard preview), and clears it after a minute. */
+    fun copyPass(p: String) {
+        val cb = AppState.ctx.getSystemService(android.content.ClipboardManager::class.java) ?: return
+        val clip = android.content.ClipData.newPlainText("Password", p)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(if (android.os.Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
+        }
+        cb.setPrimaryClip(clip)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching {
+                val now = cb.primaryClip
+                // in the background Android hides the clipboard (null): clear it then too
+                if (now == null || now.description.label == "Password" && now.itemCount > 0 && now.getItemAt(0).text?.toString() == p) cb.clearPrimaryClip()
+            }
+        }, 60_000)
+    }
+
     /** The PC whose RDP user name is being asked for before Windows App opens (shown by RdpUserDialog). */
     var ask by androidx.compose.runtime.mutableStateOf<org.json.JSONObject?>(null)
 
