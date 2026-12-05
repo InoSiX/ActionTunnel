@@ -219,7 +219,7 @@ async function boot1(){
   if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
-  $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();if(WV)setTimeout(wtHevcCheck,4000);
+  $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
   stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000)];pollNotes();pollActivity();return}
  // signed out: the background polls stop, so their 401 answers no longer redraw the sign-in
  // screen every few seconds (which cleared what was being typed, 0.6.2)

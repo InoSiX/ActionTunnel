@@ -191,7 +191,8 @@ function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_
 // (H.265) video has no other decoder in the app's browser: off, such a file plays its sound and no picture.
 const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){return false}};
 function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));toast("Applies the next time Action Tunnel starts: quit it from the tray icon and open it again",6000)}
-const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label></div>`:"";
+const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
+const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
 // a video that loads with sound and no picture: its format cannot be decoded here; say why, and how.
 // 0.8.2: in the Windows app that is HEVC (H.265) without Microsoft's HEVC Video Extensions, or with
@@ -203,7 +204,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
  let tips="";
  if(!WV)tips=`<p class="xs muted">Open it in the Windows app, or convert it to H.264.</p>`;
  else{
-  if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this. Install the free "from Device Manufacturer" edition from the Microsoft Store, then play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="store">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="paid" title="If the free edition says it is not available for this PC">Paid edition</button></div>`;
+  if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this (about $1 in the Microsoft Store). The free "from Device Manufacturer" edition installs only on PCs whose maker includes it. Install it, then play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="paid">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="store" title="Installs only on PCs whose maker includes it">Free edition</button></div>`;
   if(!hw)tips+=`<p class="xs muted">The graphics card must also decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm${ext?" pri":""}" data-nv="hw">Use the graphics card</button>`;
   if(ext&&hw)tips=`<p class="xs muted">The HEVC Video Extensions are installed and the graphics card decodes video. If Action Tunnel was not restarted since either changed, quit it from the tray icon and open it again. Otherwise this graphics card cannot decode this video: right-click it in Files and open it in a player on this PC.</p>`}
  n.innerHTML=`<p class="small"><b>Sound, but no picture.</b> This video's format, most likely HEVC (H.265), cannot be decoded by ${WV?"the app":"this browser"} as it is set up.</p>`+tips+`<button type="button" class="btn sm ghost wtnox" aria-label="Close" title="Close">${svg("x",14)}</button>`;
@@ -211,7 +212,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
   if(v==="hw"){wtHwSet(true);b.replaceWith(Object.assign(document.createElement("p"),{className:"xs",textContent:"Done. Quit Action Tunnel from the tray icon and open it again, then play this again."}))}
   else WV.postMessage("win:hevcstore"+(v==="paid"?":paid":""))});
  n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};
- stage.appendChild(n)}
+ stage.appendChild(n);if(WV&&!ext)wtHevcCheck()}
 
 // ---------- 0.8.2: questions to the Windows app (its answer comes back as "kind:id:value") ----------
 const WVASK={n:0,w:{}};
@@ -220,23 +221,23 @@ function wvAsk(cmd,arg){return new Promise((res,rej)=>{if(!WV)return rej(new Err
  setTimeout(()=>{if(WVASK.w[id]){delete WVASK.w[id];rej(new Error("The Windows app did not answer; it may need updating"))}},cmd==="pickexe"?600000:15000);
  WV.postMessage(arg===undefined?`win:${cmd}:${id}`:`win:${cmd}:`+JSON.stringify(Object.assign({id},arg)))})}
 
-// 0.8.2: once after each update of the app, offer Microsoft's HEVC Video Extensions if they are
-// missing (most phone videos are HEVC). "Not now" holds until the next version.
+// 0.8.2: the first time an HEVC video plays with no picture, offer Microsoft's HEVC Video
+// Extensions if they are missing. "Not now" holds until the next version of the app.
 async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const ver=(S.status&&S.status.version)||"";
  try{if(localStorage.getItem("at_hevc_no")===ver)return}catch(e){}
  let ok;try{ok=await wvAsk("hevc")==="1"}catch(e){return}
  if(ok)return;
  const r=await dialog({title:"Play HEVC videos in the app",ok:"Open Microsoft Store",cancel:"Not now",
   body:`<p>Most phone videos are HEVC (H.265). The app plays them with Microsoft's <b>HEVC Video Extensions</b>, which this PC does not have yet.</p>
-   <ol class="small"><li>Choose <b>Open Microsoft Store</b>, then <b>Get</b> (or <b>Install</b>) on "HEVC Video Extensions from Device Manufacturer". It is free.</li>
-   <li>If the Store says it is not available for this PC, the paid "HEVC Video Extensions" edition is the same thing.</li>
+   <ol class="small"><li>Choose <b>Open Microsoft Store</b>, then <b>Buy</b> on "HEVC Video Extensions" (about $1).</li>
+   <li>The free "HEVC Video Extensions from Device Manufacturer" is the same thing, but the Store installs it only on PCs whose maker includes it; elsewhere it says "This app will not work on your device". <b>Free edition</b> opens it in case yours is one.</li>
    <li>Quit Action Tunnel from the tray icon and open it again.</li></ol>
    ${wtHw()?"":`<label class="row small"><input type="checkbox" name="hw" checked> Also let the graphics card decode video (needed for HEVC)</label>`}
    <p class="xs muted">"Not now" asks again after the next update of Action Tunnel.</p>`,
-  extra:`<button class="btn ghost" type="button" id="hevcpaid">Paid edition</button>`,
-  init:d=>{const b=d.querySelector("#hevcpaid");if(b)b.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore:paid")}}});
+  extra:`<button class="btn ghost" type="button" id="hevcfree">Free edition</button>`,
+  init:d=>{const b=d.querySelector("#hevcfree");if(b)b.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore")}}});
  if(!r){try{localStorage.setItem("at_hevc_no",ver)}catch(e){}return}
- WV.postMessage("win:hevcstore");if(r.hw&&!wtHw())wtHwSet(true)}
+ WV.postMessage("win:hevcstore:paid");if(r.hw&&!wtHw())wtHwSet(true)}
 
 // 0.8.2: Files › right-click › Open in an app on this PC: VLC or another player plays the file
 // from here (seeking works); the Windows app passes it on with this window's sign-in.
