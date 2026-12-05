@@ -700,6 +700,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/pair/code", site("devices.pair", a.hPairCode))
 	m.HandleFunc("GET /api/pair/qr", site("devices.pair", a.hPairQR))
 	m.HandleFunc("POST /api/devices/revoke", site("", a.hDeviceRevoke))
+	m.HandleFunc("POST /api/devices/prune", site("devices.pair", a.hDevicePrune))
 	m.HandleFunc("POST /api/wakedev", site("devices.config", a.hWakeDevAdd))
 	m.HandleFunc("DELETE /api/wakedev", site("devices.config", a.hWakeDevDel))
 	m.HandleFunc("POST /api/nodes/remove", site("devices.pair", a.hNodeRemove))

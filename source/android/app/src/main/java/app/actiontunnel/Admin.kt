@@ -193,6 +193,15 @@ fun AdminScreen() {
                     androidx.compose.material3.Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(n.s("name"), fontWeight = FontWeight.SemiBold); Text("${n.s("os")} · ${n.s("version")}${if (n.b("relay")) " · Cluster Master" else ""}", color = muted(), fontSize = 12.sp) }
                     Dot(n.b("online")) } } }
+                // 0.8.3: entries left behind when the app was installed again, removed in one go
+                val oldCopies = AppState.site.a("devices").objs().count { it.s("staleOf").isNotEmpty() }
+                if (oldCopies > 0 && AppState.canAny("devices.pair")) item {
+                    Card(padding = 12) {
+                        Text("$oldCopies old ${if (oldCopies == 1) "copy" else "copies"} of phones, left behind when the app was installed again.", fontSize = 13.sp)
+                        TextButton({ AppState.scope.launchSafe { if (AppState.confirmBiometric("Remove old copies of phones")) {
+                            val r = AppState.api("POST", "/api/devices/prune", JSONObject()); AppState.toast("Removed ${r.i("removed")}"); AppState.refresh() } } }) { Text("Remove old copies") }
+                    }
+                }
                 items(AppState.site.a("devices").objs()) { d ->
                     Card(padding = 12) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,6 +210,7 @@ fun AdminScreen() {
                             val m = d.optJSONObject("metrics"); val bat = m?.optJSONObject("battery")
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                 Text(d.s("name"), fontWeight = FontWeight.SemiBold)
+                                if (d.s("staleOf").isNotEmpty()) Text("Old copy (the app was installed again)", color = warnC(), fontSize = 12.sp)
                                 Text(listOfNotNull("Android phone", d.s("appVersion").takeIf { it.isNotEmpty() }?.let { "app $it" }, m?.s("model")?.takeIf { it.isNotEmpty() },
                                     bat?.takeIf { it.i("percent", -1) >= 0 }?.let { "battery ${it.i("percent")}%" + if (it.b("charging")) " ⚡" else "" },
                                     m?.optJSONObject("storage")?.takeIf { it.d("total") > 0 }?.let { "storage ${Math.round(100 * (it.d("total") - it.d("free")) / it.d("total"))}% used" }).joinToString(" · "), color = muted(), fontSize = 12.sp)

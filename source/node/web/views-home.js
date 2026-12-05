@@ -83,7 +83,7 @@ VIEWS.home=V=>{
     ${ks.length?`<div class="hgrid">${ks.map(k=>homeTile(n,k)).join("")}</div>`:""}</section>`}).join("");
   const wake=(S.site.wakeDevices||[]).filter(d=>en.includes("wake:"+d.id));
   // phones of the site (0.6.3)
-  const ph=(S.site.devices||[]).filter(d=>d.kind==="android");
+  const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf);
   const phones=ph.length?`<section class="hdev"><div class="dhead"><span class="lbl">PHONES</span></div><div class="hgrid">${ph.map(d=>{const m=d.metrics||{},b=m.battery||{},n=m.network||{};return `<button class="htile act" style="text-align:left" data-act="phoneInfo" data-arg="${esc(d.id)}"><span class="lbl">${svg("phone",14)} ${esc(d.name.split(" (")[0])}</span><b>${d.online?"Active now":d.lastSeen?"Seen "+ago(d.lastSeen):"Not seen lately"}</b>
    ${d.metrics?`<span class="xs">${b.percent>=0?`${svg("bolt",12)}${b.percent}%${b.charging?" charging":""} · `:""}${esc(n.type||"")}${n.rssi?" "+n.rssi+" dBm":""}</span>`:""}${(m.storage||{}).total?(()=>{const st=m.storage,u=Math.round(100*(st.total-st.free)/st.total);return `<span class="xs" title="${bytes(st.total-st.free)} of ${bytes(st.total)} used">Storage ${u}% used</span><div class="bar${u>90?" crit":u>80?" hot":""}" style="width:100%;height:4px"><i style="width:${u}%"></i></div>`})():""}<span class="xs muted">${esc(d.owner)}${d.appVersion?" · app "+esc(d.appVersion):""}</span></button>`}).join("")}</div></section>`:"";
   V.innerHTML=head("Home",`${ns.length} device${ns.length===1?"":"s"} · ${on} online`,`${can("devices.pair")?`<button class="btn icon" data-act="go" data-arg="admin/devices" title="Pair a device" aria-label="Pair a device">${svg("plus",18)}</button>`:""}`)+

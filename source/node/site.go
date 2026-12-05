@@ -199,6 +199,7 @@ type DeviceRec struct { // phones and browsers
 	Created    int64  `json:"created"`
 	Expires    int64  `json:"expires,omitempty"`
 	Revoked    bool   `json:"revoked,omitempty"`
+	HW         string `json:"hw,omitempty"` // the app install (0.8.3): pairing again replaces the entry
 }
 
 type StorageRec struct {

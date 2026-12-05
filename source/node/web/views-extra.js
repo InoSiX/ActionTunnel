@@ -208,7 +208,7 @@ VIEWS.remote=async V=>{
  // 0.8.0: the devices are read again on every draw, and the page redraws whenever one wakes,
  // sleeps or changes (it kept showing "asleep" until you left the page and came back)
  const list=()=>({ns:S.site.nodes.filter(n=>(canRemote(n)&&can("remote.desktop",n.id))||n.webUi||can("scripts.run",n.id)),
-  phones:(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("remote.desktop")))});
+  phones:(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf&&(S.me.master||d.owner===S.me.user||can("remote.desktop")))});
  let {ns,phones}=list(),sig="";
  const draw=()=>{({ns,phones}=list());
   const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;

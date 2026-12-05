@@ -332,6 +332,9 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 		// phones on the overview (0.6.3): when each was last heard from, and its app version
 		if c.Dev != "" && !c.Proxied {
 			phoneSeen.Store(c.Dev, phoneInfo{At: time.Now().Unix(), App: r.Header.Get("X-AT-App"), IP: c.IP, Via: a.node.NodeID})
+			if hw := hwID(r.Header.Get("X-AT-HW")); hw != "" {
+				go a.noteInstall(c, hw)
+			}
 		}
 		if nodeScoped {
 			t := r.Header.Get("X-AT-Node")
@@ -869,7 +872,7 @@ func (a *App) hPairQR(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Code, Name, Kind string }
+	var in struct{ Code, Name, Kind, HW string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -912,9 +915,16 @@ func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "web" {
 		kind = "web"
 	}
-	if err := a.recPut("device", id, DeviceRec{Name: name, Kind: kind, Owner: pc.User, SecretHash: hex.EncodeToString(h[:]), Created: time.Now().Unix()}, false, pc.User, pc.Priv); err != nil {
+	hw := ""
+	if kind == "android" {
+		hw = hwID(in.HW)
+	}
+	if err := a.recPut("device", id, DeviceRec{Name: name, Kind: kind, Owner: pc.User, SecretHash: hex.EncodeToString(h[:]), Created: time.Now().Unix(), HW: hw}, false, pc.User, pc.Priv); err != nil {
 		fail(w, 400, "the person who made the pairing code must sign in again: "+err.Error())
 		return
+	}
+	if hw != "" {
+		a.replaceInstallLocked(id, hw, pc.User, pc.Priv) // the same app paired again (0.8.3)
 	}
 	go a.auditLog(&Ctx{Name: pc.User, IP: clientIP(r), Dev: id}, "device.pair", name, true)
 	writeJSON(w, 200, map[string]any{"device": id, "secret": secret, "site": a.node.SiteID, "siteName": a.node.SiteName, "nodes": a.nodeDirectory()})

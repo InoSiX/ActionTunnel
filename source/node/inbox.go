@@ -26,9 +26,10 @@ type InboxRec struct {
 // the master. Caller holds a.mu.
 func (a *App) phonesFor(c *Ctx) []map[string]any {
 	out := []map[string]any{}
+	stale := a.staleDevicesLocked()
 	for _, rr := range a.recList("device") {
 		d := decode[DeviceRec](rr)
-		if d == nil || d.Revoked || d.Kind != "android" || (d.Owner != c.Name && !c.U.Master) {
+		if d == nil || d.Revoked || d.Kind != "android" || (d.Owner != c.Name && !c.U.Master) || stale[rr.ID] != "" {
 			continue
 		}
 		out = append(out, map[string]any{"id": rr.ID, "name": d.Name, "owner": d.Owner})

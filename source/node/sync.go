@@ -301,9 +301,10 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	devs := []map[string]any{}
+	staleDev := a.staleDevicesLocked() // old copies of a phone whose app was installed again (0.8.3)
 	for _, rr := range a.recList("device") {
 		if d := decode[DeviceRec](rr); d != nil && !d.Revoked {
-			e := map[string]any{"id": rr.ID, "name": d.Name, "kind": d.Kind, "owner": d.Owner, "created": d.Created, "expires": d.Expires}
+			e := map[string]any{"id": rr.ID, "name": d.Name, "kind": d.Kind, "owner": d.Owner, "created": d.Created, "expires": d.Expires, "staleOf": staleDev[rr.ID]}
 			if v, ok := phoneSeen.Load(rr.ID); ok {
 				pi := v.(phoneInfo)
 				e["lastSeen"], e["appVersion"], e["ip"], e["via"] = pi.At, pi.App, pi.IP, pi.Via

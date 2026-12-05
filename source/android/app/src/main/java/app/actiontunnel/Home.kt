@@ -285,7 +285,7 @@ fun HomeScreen() {
             }
         }
         // phones of the site (0.6.3): last heard from, app version, this phone marked
-        val phones = AppState.site.a("devices").objs().filter { it.s("kind") == "android" }
+        val phones = AppState.site.a("devices").objs().filter { it.s("kind") == "android" && it.s("staleOf").isEmpty() } // 0.8.3: old copies hidden
         if (phones.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { SmallTitle("Phones") }
             phones.forEach { d ->

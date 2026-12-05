@@ -254,7 +254,7 @@ ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key
 // at it here: the page tells the site once a minute, and the phone sends a report every
 // 10 minutes while that lasts (Update now asks at once). The timer next to the name shows
 // how old the numbers are and when the next ones come.
-function monChips(){const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&(S.me.master||d.owner===S.me.user||can("devices.pair")));
+function monChips(){const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf&&(S.me.master||d.owner===S.me.user||can("devices.pair")));
  const c=nodeChips(x=>can("metrics.view",x.id));if(!ph.length)return c.replace(/aria-pressed="true"/g,S.phone?'aria-pressed="false"':'aria-pressed="true"');
  const pc=ph.map(d=>`<button class="chip" data-act="pickPhone" data-arg="${esc(d.id)}" aria-pressed="${d.id===S.phone}" title="Phone · ${esc(d.owner)}">${svg("phone",14)}${esc(d.name.split(" (")[0])}</button>`).join("");
  return (S.phone?c.replace(/aria-pressed="true"/g,'aria-pressed="false"'):c).replace(/<\/div>$/,pc+"</div>")}

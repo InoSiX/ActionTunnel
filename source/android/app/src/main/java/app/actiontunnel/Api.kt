@@ -203,6 +203,7 @@ class SiteConn(val site: SiteEntry) {
         if (node != null && node.isNotEmpty() && node != nodeId) b.header("X-AT-Node", node)
         b.header("X-AT", "1")
         b.header("X-AT-App", BuildConfigVersion) // shown with the phone on the overview (0.6.3)
+        installId().takeIf { it.isNotEmpty() }?.let { b.header("X-AT-HW", it) } // one entry per app install (0.8.3)
         return b.build()
     }
 
@@ -311,7 +312,7 @@ object Pairing {
         var last: Exception? = null
         for (a in (p.addrs + p.pub).distinct()) {
             try {
-                val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android").toString().toRequestBody(JSON)
+                val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android", "hw" to installId()).toString().toRequestBody(JSON)
                 cl.newCall(Request.Builder().url("https://$a/api/pair").post(body).header("X-AT", "1").build()).execute().use { r ->
                     val o = JSONObject(r.body?.string() ?: "{}")
                     if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Pairing didn't work"))
@@ -343,3 +344,16 @@ fun phoneName(): String {
         else -> "$named ($model)".take(60)
     }
 }
+
+/**
+ * This app install, as the cluster knows it (0.8.3): a hash of Android's ID for this app's
+ * signing key and the package. Reinstalling the same app keeps it, so pairing again replaces
+ * the phone's old entry instead of adding one; a test build beside the real app differs.
+ */
+fun installId(): String = cachedInstallId ?: runCatching {
+    val aid = android.provider.Settings.Secure.getString(AppState.ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
+    if (aid.isEmpty()) "" else MessageDigest.getInstance("SHA-256").digest("$aid:${AppState.ctx.packageName}".toByteArray())
+        .take(16).joinToString("") { "%02x".format(it) }
+}.getOrDefault("").also { cachedInstallId = it }
+
+private var cachedInstallId: String? = null
