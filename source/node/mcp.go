@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +29,8 @@ import (
 var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 const mcpMaxText = 100 << 10 // tool output passed back to the assistant, at most
+
+const mcpCutMark = "\n…(cut off)"
 
 type mcpReq struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -104,10 +109,16 @@ var mcpTools = []*mcpTool{
 			if err != nil {
 				return "", err
 			}
-			if !utf8.ValidString(trimPartialRune(out)) || strings.ContainsRune(out, 0) {
+			// cloud storage ignores the range, so the reply may be cut (in mid-character) instead
+			body, cut := strings.CutSuffix(out, mcpCutMark)
+			body = trimPartialRune(body)
+			if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
 				return "", fmt.Errorf("this is not a text file")
 			}
-			return out, nil
+			if cut {
+				body += mcpCutMark
+			}
+			return body, nil
 		}},
 	{Name: "list_transfers", Title: "List transfers", Description: "Running and finished file transfers on every device, with progress and any question waiting for an answer.",
 		InputSchema: mcpObj(map[string]any{}), Annotations: mcpRO,
@@ -165,6 +176,9 @@ var mcpTools = []*mcpTool{
 		}, "device", "action"), Annotations: mcpDestr,
 		run: func(a *App, h http.Handler, r *http.Request, in map[string]any) (string, error) {
 			d, _ := in["delay"].(float64)
+			if d < 0 || d != math.Trunc(d) {
+				return "", fmt.Errorf("delay must be a whole number of seconds, 0 or more")
+			}
 			b, _ := json.Marshal(map[string]any{"Action": argStr(in, "action"), "Delay": int(d), "Client": "MCP"})
 			return mcpCall(h, r, "POST", "/api/power", argStr(in, "device"), nil, b)
 		}},
@@ -209,12 +223,16 @@ func trimSite(raw string) string {
 }
 
 // mcpCall replays one API request through the node's own routes, as the MCP caller.
+// The reply is kept to mcpMaxText: once that much has arrived the replayed request is
+// cancelled, so a large file (cloud storage streams the whole file) is never held in memory.
 func mcpCall(h http.Handler, orig *http.Request, method, path, node string, hdr http.Header, body ...[]byte) (string, error) {
 	var rd io.Reader = http.NoBody
 	if len(body) > 0 {
 		rd = bytes.NewReader(body[0])
 	}
-	req := httptest.NewRequestWithContext(orig.Context(), method, path, rd)
+	ctx, cancel := context.WithCancel(orig.Context())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, method, path, rd)
 	req.RemoteAddr = orig.RemoteAddr
 	req.Host = orig.Host
 	req.Header.Set("Authorization", orig.Header.Get("Authorization"))
@@ -228,20 +246,57 @@ func mcpCall(h http.Handler, orig *http.Request, method, path, node string, hdr 
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
-	rec := httptest.NewRecorder()
+	rec := &mcpRecorder{hdr: http.Header{}, max: mcpMaxText, cancel: cancel}
 	h.ServeHTTP(rec, req)
-	out := rec.Body.Bytes()
-	if len(out) > mcpMaxText {
-		out = append(out[:mcpMaxText:mcpMaxText], []byte("\n…(cut off)")...)
+	out := rec.buf.Bytes()
+	if rec.cut {
+		out = append(out[:len(out):len(out)], []byte(mcpCutMark)...)
 	}
-	if rec.Code >= 300 {
+	if rec.code == 0 {
+		rec.code = 200
+	}
+	if rec.code >= 300 {
 		var e struct{ Error string }
 		if json.Unmarshal(out, &e) == nil && e.Error != "" {
 			return "", fmt.Errorf("%s", e.Error)
 		}
-		return "", fmt.Errorf("HTTP %d: %s", rec.Code, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("HTTP %d: %s", rec.code, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+var errMCPFull = errors.New("enough for the assistant")
+
+// mcpRecorder keeps at most max bytes of a replayed reply, then refuses further writes and
+// cancels the request, which stops a file copy or a forwarded download early.
+type mcpRecorder struct {
+	hdr    http.Header
+	code   int
+	buf    bytes.Buffer
+	max    int
+	cut    bool
+	cancel context.CancelFunc
+}
+
+func (m *mcpRecorder) Header() http.Header { return m.hdr }
+func (m *mcpRecorder) Flush()              {}
+func (m *mcpRecorder) WriteHeader(code int) {
+	if m.code == 0 {
+		m.code = code
+	}
+}
+func (m *mcpRecorder) Write(p []byte) (int, error) {
+	if m.code == 0 {
+		m.code = 200
+	}
+	room := m.max - m.buf.Len()
+	if len(p) <= room {
+		return m.buf.Write(p)
+	}
+	m.buf.Write(p[:room])
+	m.cut = true
+	m.cancel()
+	return room, errMCPFull
 }
 
 func mcpResult(id json.RawMessage, result any) map[string]any {
@@ -348,7 +403,7 @@ func (a *App) hMCP(w http.ResponseWriter, r *http.Request, h http.Handler) {
 		}
 		if need, ok := t.InputSchema["required"].([]string); ok {
 			for _, k := range need {
-				if _, ok := p.Arguments[k]; !ok {
+				if mcpBlank(p.Arguments[k]) {
 					writeJSON(w, 200, mcpResult(req.ID, toolText("missing argument: "+k, true)))
 					return
 				}
@@ -366,6 +421,20 @@ func (a *App) hMCP(w http.ResponseWriter, r *http.Request, h http.Handler) {
 	default:
 		writeJSON(w, 200, mcpError(req.ID, -32601, "method not found: "+req.Method))
 	}
+}
+
+// mcpBlank: a required argument that is absent, null, an empty or blank string, or an empty list.
+// A blank device would otherwise address the device answering (a power command included).
+func mcpBlank(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(x) == ""
+	case []any:
+		return len(x) == 0
+	}
+	return false
 }
 
 func toolText(s string, isErr bool) map[string]any {
