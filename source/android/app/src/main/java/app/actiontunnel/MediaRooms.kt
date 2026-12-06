@@ -300,6 +300,15 @@ class RoomSession(val id: String) {
     private var closed = false
     private var fails = 0
     private var failAt = 0L
+    // 0.8.6: a jump to catch up lands a little ahead of the room, and this player waits there,
+    // paused, until the room reaches it. Jumping straight to the room's spot never caught up when
+    // a jump took more than a second to play (a big file over the tunnel): by the time the picture
+    // was back the room had moved on again, so the player jumped again, and again.
+    private var park = -1.0
+    private var parkFor = ""
+    private var parkJob: Job? = null
+    private var jumpAt = 0L
+    private var jumpCost = 1000L // how long a jump takes to play on this phone (ms), smoothed
 
     val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).build().apply {
         addListener(object : Player.Listener {
@@ -314,7 +323,13 @@ class RoomSession(val id: String) {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) { durMs = duration.coerceAtLeast(0); follow(true) }
+                if (state == Player.STATE_READY) {
+                    if (jumpAt > 0) {
+                        val took = android.os.SystemClock.elapsedRealtime() - jumpAt
+                        jumpCost = ((jumpCost + took) / 2).coerceIn(300L, 15_000L); jumpAt = 0
+                    }
+                    durMs = duration.coerceAtLeast(0); follow(true)
+                }
             }
         })
     }
@@ -407,7 +422,7 @@ class RoomSession(val id: String) {
     }
 
     private fun load(r: JSONObject) {
-        val l = r.s("loc"); loc = l; playErr = ""; durMs = 0; posMs = 0
+        val l = r.s("loc"); loc = l; playErr = ""; durMs = 0; posMs = 0; park = -1.0; parkJob?.cancel()
         if (l.isEmpty()) { player.stop(); player.clearMediaItems(); return }
         // each phone streams the file itself, from the device that has it
         player.setMediaItem(MediaItem.fromUri(MediaPlay.url(l)))
@@ -437,10 +452,15 @@ class RoomSession(val id: String) {
         val dur = if (p.duration > 0) p.duration / 1000.0 else 0.0
         val jump = { t: Double ->
             val n = System.currentTimeMillis()
-            if ((dur <= 0 || t < dur) && n - lastJump > 800) { lastJump = n; p.seekTo((t * 1000).toLong()) }
+            if ((dur <= 0 || t < dur) && n - lastJump > 800) {
+                lastJump = n; jumpAt = android.os.SystemClock.elapsedRealtime(); p.seekTo((t * 1000).toLong()); true
+            } else false
         }
         val hold = { if (p.playWhenReady) p.playWhenReady = false }
         val speed = { x: Double -> if (abs(p.playbackParameters.speed - x) > 0.004) p.setPlaybackSpeed(x.toFloat()) }
+        // a new timeline from the host (play, pause, seek, speed) drops a spot this player waits at
+        val timeline = "$playing:$at:$pos:$rt"
+        if (parkFor != timeline) { park = -1.0; parkJob?.cancel() }
         if (playing && wait > 25) {
             hold(); if (abs(cur - pos) > 0.05) jump(pos); speed(rt)
             val key = "${r.l("ver")}:$at"
@@ -449,11 +469,27 @@ class RoomSession(val id: String) {
         }
         if (!playing) { hold(); if (abs(cur - target) > 0.25) jump(target); speed(rt); return }
         if (dur > 0 && target >= dur) { hold(); return }
+        // waiting, paused, a little ahead of the room after a jump: start once the room gets here
+        if (park >= 0) {
+            if (target < park - 0.02) {
+                hold(); speed(rt)
+                parkJob?.cancel()
+                parkJob = scope.launch { delay(((park - target) / rt * 1000).toLong()); if (room === r) follow(true) }
+                return
+            }
+            park = -1.0
+        }
         // still loading after a jump: let it start, and correct once it plays
         if (st == Player.STATE_BUFFERING) { if (!p.playWhenReady) p.playWhenReady = true; return }
         val diff = target - cur // more than 0: behind the room
         var want = rt
-        if (abs(diff) > 1) jump(target)
+        if (diff > 1) {
+            // behind: a jump takes about jumpCost to play here, so land past the room and wait there
+            val ahead = target + (jumpCost / 1000.0 * 1.5 + 0.3) * rt
+            if ((dur <= 0 || ahead < dur) && jump(ahead)) { park = ahead; parkFor = timeline; hold(); return }
+            jump(target)
+        }
+        else if (diff < -1) jump(target)
         else if (abs(diff) > 0.04) want = rt * (1 + (diff * 0.5).coerceIn(-0.08, 0.08))
         speed((want * 100).roundToInt() / 100.0)
         if (!p.playWhenReady) p.playWhenReady = true
