@@ -170,7 +170,8 @@ object AppState {
         try {
             return c.call(method, p, body, node)
         } catch (e: ApiError) {
-            if (e.code == 401 && !p.startsWith("/api/login")) {
+            // 423 (0.8.5): the cluster is in Lockdown; every session ended, the phone stays paired
+            if ((e.code == 401 || e.code == 423) && !p.startsWith("/api/login")) {
                 c.site.token = ""; Store.upsert(c.site)
                 screen = Screen.Login
             }

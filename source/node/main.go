@@ -122,12 +122,15 @@ type NodeConf struct {
 	KeyGen   int      `json:"keyGen"`
 	PrevKeys [][]byte `json:"prevKeys,omitempty"`
 	// Epoch (0.8.4): the last Master Recovery this device applied (recovery.go)
-	Epoch       int      `json:"epoch,omitempty"`
-	Folders     []Folder `json:"folders"`
-	Desc        string   `json:"desc,omitempty"`        // shown behind the (i) of the device
-	WebUI       string   `json:"webUi,omitempty"`       // the device's own web interface, overrides the detected one
-	WebUIScheme string   `json:"webUiScheme,omitempty"` // Synology: "http" or "https" for DSM; "" = as DSM is set up (0.6.3)
-	Laptop      bool     `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
+	Epoch int `json:"epoch,omitempty"`
+	// CardSeen (0.8.5): when this device first saw each request to replace a lost recovery
+	// card; the wait is counted from here, whatever time the request claims (cardreplace.go)
+	CardSeen    map[string]int64 `json:"cardSeen,omitempty"`
+	Folders     []Folder         `json:"folders"`
+	Desc        string           `json:"desc,omitempty"`        // shown behind the (i) of the device
+	WebUI       string           `json:"webUi,omitempty"`       // the device's own web interface, overrides the detected one
+	WebUIScheme string           `json:"webUiScheme,omitempty"` // Synology: "http" or "https" for DSM; "" = as DSM is set up (0.6.3)
+	Laptop      bool             `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
 
 	Mode        string   `json:"mode"` // lan, direct, vpn, relay
 	ListenIPs   []string `json:"listenIps"`
@@ -213,14 +216,16 @@ type App struct {
 	pubIP    string
 	stopCh   chan struct{}
 
-	unreach    map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
-	netKick    chan bool            // runs the reachability loop now; true = reset first
-	lastHolder string               // relay holder last seen by holderWatch
-	upSince    map[string]time.Time // when each device last came online, for handing the relay back
-	candHolder string               // holder being confirmed by holderWatch
-	candSince  time.Time
-	relayChg   relayChange // last relay holder change, shown to clients
-	rc         *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
+	unreach     map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
+	netKick     chan bool            // runs the reachability loop now; true = reset first
+	lastHolder  string               // relay holder last seen by holderWatch
+	upSince     map[string]time.Time // when each device last came online, for handing the relay back
+	candHolder  string               // holder being confirmed by holderWatch
+	candSince   time.Time
+	relayChg    relayChange // last relay holder change, shown to clients
+	rc          *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
+	lockApplied int         // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
+	cardGen     int         // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
 }
 
 var app *App
@@ -339,6 +344,7 @@ func main() {
 	pushKey := flag.String("push-key", "", "push key shown in Settings > Notifications (push gateway mode)")
 	showVer := flag.Bool("version", false, "print the version")
 	showCode := flag.Bool("show-code", false, "show the first-time setup code (administrator)")
+	recLocal := flag.Bool("recover-local", false, "lost the recovery card: a code to ask for a new one on this Cluster Master (administrator)")
 	cgi := flag.Bool("cgi", false, "relay one request from the Synology DSM window (used by the package)")
 	wizard := flag.Bool("firstrun-from-env", false, "store the Synology install wizard's answers (used by the package)")
 	flag.Parse()
@@ -354,6 +360,10 @@ func main() {
 		return
 	}
 	attachConsole()
+	if *recLocal {
+		runRecoverLocal(*dataDir)
+		return
+	}
 	if *showCode {
 		b, err := os.ReadFile(filepath.Join(*dataDir, "setup-code.txt"))
 		if err != nil {
@@ -445,6 +455,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	a.defaults()
 	a.dropOldRecovery()     // 0.8.4: the recovery email is gone
 	a.applyRecoveryLocked() // an order saved but not yet applied (stopped in between)
+	a.applyLockdownLocked()
 	a.saveNode()
 
 	if !a.inSite() {
@@ -592,16 +603,17 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/setup/restore", a.hSetupRestore)
 	m.HandleFunc("POST /api/site/admit", a.hAdmit)
 	m.HandleFunc("POST /api/join", a.hJoin)
-	m.HandleFunc("POST /api/login", a.hLogin)
-	m.HandleFunc("POST /api/login/device", a.hLoginDevice)
-	m.HandleFunc("POST /api/login/invite", a.hLoginInvite)
-	m.HandleFunc("POST /api/login/qr", a.hLoginQR)
+	m.HandleFunc("POST /api/login", a.unlessLocked(a.hLogin))
+	m.HandleFunc("POST /api/login/device", a.unlessLocked(a.hLoginDevice))
+	m.HandleFunc("POST /api/login/invite", a.unlessLocked(a.hLoginInvite))
+	m.HandleFunc("POST /api/login/qr", a.unlessLocked(a.hLoginQR))
+	m.HandleFunc("POST /api/lockdown", a.hLockdown) // 0.8.5
 	m.HandleFunc("POST /api/logout", a.hLogout)
 	// MCP for AI assistants (0.8.1): signs in with a Bearer token, then replays calls through m
 	m.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) { a.hMCP(w, r, m) })
-	m.HandleFunc("POST /api/account/request", a.hAccountRequest)
-	m.HandleFunc("POST /api/pair", a.hPair)
-	m.HandleFunc("GET /api/push/stream", a.hPushStream)
+	m.HandleFunc("POST /api/account/request", a.unlessLocked(a.hAccountRequest))
+	m.HandleFunc("POST /api/pair", a.unlessLocked(a.hPair))
+	m.HandleFunc("GET /api/push/stream", a.unlessLocked(a.hPushStream))
 	m.HandleFunc("POST /api/push/send", a.hPushSend)
 	// node to node
 	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
@@ -857,6 +869,7 @@ func (a *App) routes() http.Handler {
 	a.routes06(m, site, node)
 	a.routesSessions(m, site)
 	a.routesRecovery(m, site)
+	a.routesCard(m) // 0.8.5
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

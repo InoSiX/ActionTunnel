@@ -149,7 +149,7 @@ func (a *App) vpnLoop() {
 	for {
 		a.mu.Lock()
 		a.ensureVPNKeyLocked()
-		run := a.inSite() && !a.vpnOff() && a.roleHolder("vpn") == a.node.NodeID
+		run := a.inSite() && !a.vpnOff() && a.roleHolder("vpn") == a.node.NodeID && a.lockedLocked() == nil
 		priv, upnp := a.node.VPN.Priv, a.node.UPnP
 		peers := a.vpnPeersLocked(true)
 		a.mu.Unlock()

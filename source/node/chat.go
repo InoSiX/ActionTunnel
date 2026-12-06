@@ -449,7 +449,7 @@ func (a *App) ircLoop() {
 	var ln net.Listener
 	for {
 		a.mu.Lock()
-		master := a.roleHolder("chat") == a.node.NodeID && a.inSite()
+		master := a.roleHolder("chat") == a.node.NodeID && a.inSite() && a.lockedLocked() == nil
 		cert := a.cert
 		a.mu.Unlock()
 		if master && ln == nil {
@@ -558,7 +558,7 @@ func (a *App) ircServe(c net.Conn) {
 				a.mu.Lock()
 				u := a.userRec(strings.ToLower(user))
 				a.mu.Unlock()
-				ok := recent < 5 && u != nil && u.Status == "active" && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
+				ok := recent < 5 && u != nil && u.Status == "active" && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
 				if !ok {
 					ircFails.Lock()
 					ircFails.m[ip] = append(l, time.Now())

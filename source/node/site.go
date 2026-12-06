@@ -426,6 +426,7 @@ func (a *App) recPut(kind, id string, data any, del bool, signer string, key ed2
 		return err
 	}
 	a.db.Recs[rkey(kind, id)] = r
+	a.noteRecStored(r)
 	a.dirtyDB()
 	return nil
 }
@@ -569,6 +570,12 @@ func (a *App) validKind(r, prev *Record) error {
 	}
 	if r.Kind == "squse" { // 0.8.5: scans of a sign-in code with a number of uses (signinqr.go)
 		return a.validSQUse(r, prev)
+	}
+	if r.Kind == "lockdown" { // 0.8.5: Lockdown (lockdown.go)
+		return a.validLockdownRec(r, prev)
+	}
+	if r.Kind == "rcard" || r.Kind == "rcardx" { // 0.8.5: replacing a lost card (cardreplace.go)
+		return a.validCardRec(r, prev)
 	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
@@ -809,6 +816,8 @@ func (a *App) mergeFrom(in []*Record, from string) int {
 			ord = append(ord, r)
 		case "user":
 			users = append(users, r)
+		case "rcard":
+			rest = append([]*Record{r}, rest...) // before the cancellations that name it
 		default:
 			rest = append(rest, r)
 		}
@@ -851,6 +860,7 @@ func (a *App) mergeList(in []*Record) int {
 			continue
 		}
 		a.db.Recs[k] = r
+		a.noteRecStored(r)
 		n++
 	}
 	return n

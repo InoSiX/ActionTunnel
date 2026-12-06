@@ -219,7 +219,7 @@ func TestMasterRecovery(t *testing.T) {
 		t.Fatalf("run: %d %s", w.Code, w.Body)
 	}
 	a.mu.Lock()
-	if a.node.Epoch != 1 || a.node.SiteRoot == oldRoot || len(a.sessions) != 0 {
+	if a.node.Epoch != 1 || a.node.SiteRoot == oldRoot || len(a.sessions) != 1 { // 0.8.5: the master, signed in here
 		t.Fatalf("not applied: epoch %d, sessions %d", a.node.Epoch, len(a.sessions))
 	}
 	root := a.userRec("root")

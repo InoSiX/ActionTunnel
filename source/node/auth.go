@@ -400,6 +400,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	ip := clientIP(r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lockedLocked() != nil { // 0.8.5: nobody is signed in during a Lockdown
+		return nil, 423, lockMsg
+	}
 	// 1. forwarded from another node, carrying the user's signed assertion
 	if from := r.Header.Get("X-AT-From"); from != "" {
 		if !a.peerOK(from, r) {
@@ -495,6 +498,12 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 			fail(w, 409, errBehindRecovery)
 			return
 		}
+		// 0.8.5: during a Lockdown devices only sync (a stolen one must not act for anyone)
+		if ok && !lockPeerPaths[r.URL.Path] && a.lockedLocked() != nil {
+			a.mu.Unlock()
+			fail(w, 423, lockMsg)
+			return
+		}
 		if ok {
 			a.online[from] = time.Now()
 			// learn where it answers from, so this node can reach it too
@@ -574,6 +583,12 @@ func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"setup": !a.inSite(), "loggedIn": c != nil, "port": a.node.Port, "local": trustedLocal(r), "name": a.node.Name, "node": a.node.NodeID, "kind": a.node.Kind,
 		"site": a.node.SiteName, "siteId": a.node.SiteID, "version": version, "os": osName(), "fp": a.certFP,
 		"dsm": strings.HasPrefix(r.Header.Get("X-AT-Forwarded"), "dsm"), "nas": isDSM()}
+	if l := a.lockStatusLocked(); l != nil { // 0.8.5
+		out["lockdown"] = l
+	}
+	if p := a.cardPendingLocked(); len(p) > 0 {
+		out["cardRequests"] = p
+	}
 	if c != nil {
 		out["user"] = c.U.Name
 	}

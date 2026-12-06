@@ -43,6 +43,7 @@ func hijack(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, err
 	}
 	conn.SetDeadline(time.Time{})
+	conn = track(conn) // 0.8.5: a Lockdown closes it
 	rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: at-tunnel\r\nConnection: Upgrade\r\n\r\n")
 	rw.Flush()
 	return conn, rw, nil

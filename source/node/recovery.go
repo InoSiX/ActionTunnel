@@ -36,6 +36,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -224,6 +225,11 @@ type recovState struct {
 	revVPN    map[string]bool
 	canons    []map[string]bool // per order, filled when first needed
 	envelopes [][]byte
+	// 0.8.5: card replacements of the current epoch (cardreplace.go)
+	pubAt      map[string]ed25519.PublicKey // chain link -> the recovery key in force there
+	Pending    []cardPending
+	Replaced   *cardPending
+	nextMature int64 // when the next pending replacement takes effect (the cache ends then)
 }
 
 // recov reads the recovery chain. It is cached and read again whenever the records it
@@ -241,8 +247,8 @@ func (a *App) recov() *recovState {
 		}
 		kb.WriteString("|" + strconv.FormatInt(r.Ver, 10))
 	}
-	key := kb.String() + "|" + a.node.SiteID
-	if a.rc != nil && a.rc.key == key {
+	key := kb.String() + "|" + a.node.SiteID + "|c" + strconv.Itoa(a.cardGen)
+	if a.rc != nil && a.rc.key == key && (a.rc.nextMature == 0 || time.Now().Unix() < a.rc.nextMature) {
 		return a.rc
 	}
 	st := &recovState{key: key, revNodes: map[string]bool{}, revDevs: map[string]bool{}, revVPN: map[string]bool{}}
@@ -256,13 +262,22 @@ func (a *App) recov() *recovState {
 		if r == nil {
 			break
 		}
-		o, err := openOrder(r.Data, st.Pub, e, a.node.SiteID, st.link)
+		// 0.8.5: signed by the card in force at the end of the previous epoch, which may
+		// be a replacement for a lost card (cardreplace.go)
+		var o *RecoveryOrder
+		err := errors.New("no recovery key")
+		for _, c := range a.cardChain(st, e-1) {
+			if o, err = openOrder(r.Data, c.pub, e, a.node.SiteID, c.link); err == nil {
+				break
+			}
+		}
 		if err != nil {
 			logf("recovery order %d is not valid: %v", e, err)
 			break
 		}
 		st.addOrder(o, r.Data)
 	}
+	a.cardState(st)
 	a.rc = st
 	return st
 }
@@ -432,6 +447,7 @@ func (a *App) applyRecoveryLocked() {
 		a.node.SiteRoot = st.Orders[e-1].NewRoot
 	}
 	a.node.Epoch = st.Epoch
+	a.node.CardSeen = nil // requests for a new card belong to the epoch they were made in
 	a.saveNode()
 	// every session ends: web, apps, MCP tokens, sign-in links
 	a.sessions = map[string]*Session{}
@@ -566,6 +582,7 @@ func (a *App) hRecoveryStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		o := st.Orders[n-1]
 		out["lastAt"], out["lastOn"], out["lastRevoked"] = o.Time, o.ByName, len(o.RevokedNodes)+len(o.RevokedDevices)
 	}
+	out["pending"], out["replaced"], out["lockdown"] = st.Pending, st.Replaced, a.lockStatusLocked()
 	writeJSON(w, 200, out)
 }
 
@@ -642,7 +659,7 @@ func (a *App) recGate(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return ip, false
 	}
 	_, devOK := a.deviceOK(r.Header.Get("X-AT-Device"))
-	if !privateIP(ip) && !devOK && !a.settings().WebInternet {
+	if !lanCaller(r) && !devOK && (!a.settings().WebInternet || a.lockedLocked() != nil) {
 		fail(w, 403, "open the recovery page from your home network (or the VPN)")
 		return ip, false
 	}
@@ -721,7 +738,7 @@ func (a *App) hRecoveryCheck(w http.ResponseWriter, r *http.Request) {
 	for _, rr := range a.recList("node") {
 		if n := decode[NodeRec](rr); n != nil {
 			nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "os": n.OS, "kind": n.Kind, "laptop": n.Laptop, "self": rr.ID == a.node.NodeID,
-				"online": rr.ID == a.node.NodeID || a.isOnline(rr.ID), "lastSeen": unixOr0(a.online[rr.ID])})
+				"online": rr.ID == a.node.NodeID || a.isOnline(rr.ID), "lastSeen": unixOr0(a.online[rr.ID]), "ip": hostOnly(a.addrs[rr.ID])})
 		}
 	}
 	devs := []map[string]any{}
@@ -745,7 +762,7 @@ func (a *App) hRecoveryCheck(w http.ResponseWriter, r *http.Request) {
 		master = mu.Name
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "nodes": nodes, "devices": devs, "vpn": vpn, "master": master, "internet": a.settings().WebInternet,
-		"epoch": a.node.Epoch, "self": a.node.NodeID, "selfName": a.node.Name, "next": a.phraseOut(newRecoveryPhrase())})
+		"epoch": a.node.Epoch, "self": a.node.NodeID, "selfName": a.node.Name, "next": a.phraseOut(newRecoveryPhrase()), "lockdown": a.lockStatusLocked()})
 }
 
 // masterRec: the master account's record. Caller holds a.mu.
@@ -824,6 +841,12 @@ func (a *App) hRecoveryRun(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	res, err := a.runRecoveryLocked(&in, rk, nextPub, &nm, newPriv)
+	if err == nil {
+		// 0.8.5: the master is signed in on this browser, to pair phones and add PCs again
+		s := a.newSessionStay(&nm, "web", "", append(ed25519.PrivateKey(nil), newPriv...), r, false)
+		setCookie(w, s)
+		res["signedIn"] = true
+	}
 	a.mu.Unlock()
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -1116,4 +1139,12 @@ func bundleKind(k string) bool {
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// hostOnly: the address without its port.
+func hostOnly(addr string) string {
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		return h
+	}
+	return addr
 }

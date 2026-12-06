@@ -211,6 +211,7 @@ func (a *App) publishSelfLocked() {
 var leaving atomic.Bool
 
 func (a *App) onDBChange() {
+	a.applyLockdownLocked() // 0.8.5
 	// If this node was removed from the site by another node, leave. The check is
 	// repeated under the lock, because a re-adopted node publishes a fresh record
 	// right after merging the old tombstone.

@@ -248,6 +248,9 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(acct))
 	a.mu.Unlock()
+	if a.locked() {
+		return "", "", errors.New(lockMsg)
+	}
 	if recent >= 5 || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
 		ircFails.Lock()
 		ircFails.m[ip] = append(ircFails.m[ip], time.Now())
@@ -584,7 +587,7 @@ func (a *App) mumbleLoop() {
 	time.Sleep(45 * time.Second)
 	for {
 		a.mu.Lock()
-		master := a.roleHolder("voice") == a.node.NodeID && a.inSite() && !a.settings().MumbleOff
+		master := a.roleHolder("voice") == a.node.NodeID && a.inSite() && !a.settings().MumbleOff && a.lockedLocked() == nil
 		cert := a.cert
 		upnp := a.node.UPnP && a.settings().outPort("voice", mumblePort) == mumblePort
 		a.mu.Unlock()

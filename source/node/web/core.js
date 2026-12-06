@@ -43,7 +43,7 @@ async function api(path,method,body,node){
  // 0.7.1: an answer from another device than the one asked is refused (never shown under the wrong name)
  const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node),routed=!node&&r.headers.get("X-AT-Via");if(who&&want&&who!==want&&!routed){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
- if(r.status===401&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
+ if((r.status===401||r.status===423)&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
  if(r.ok&&o.method==="POST"&&/^\/api\/(jobs|savedjobs\/run|foldersync\/run)$/.test(path)&&window.xferStarted)window.xferStarted();
  if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
  return j}
@@ -229,6 +229,7 @@ async function boot1(){
  stopBg();
  $("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");
  if(st.setup)return setupScreen(a,st);
+ if(st.lockdown)return lockdownScreen(a,st);
  loginScreen(a,st)}
 function loginScreen(a,st,msg){
  a.innerHTML=`<form class="card" id="flogin"><div class="row">${MARK}<div><h2>Sign in</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name)}</p></div></div>
@@ -238,7 +239,7 @@ function loginScreen(a,st,msg){
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
  <label class="chk small" title="Stays signed in for 30 days after you last use it, and through updates. Turn off on a shared computer: closing the browser then signs out."><input type="checkbox" name="stay" id="stayin" checked>Stay signed in</label>
  <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in with a QR code</button><p class="crit small" id="aerr"></p>
- <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.<br>Lost a device, or the master password? <a href="#/recover">Use the recovery card</a>.</p></form><div id="pubpk"></div>`;
+ <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.<br>Lost a device, or the master password? <a href="#/recover">Use the recovery card</a>.<br>A device was just stolen? <a href="#" data-act="lockNow">Lock the cluster down</a> first.</p></form><div id="pubpk"></div>`;
  pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
@@ -293,58 +294,143 @@ function printRecCard(p){const f=document.createElement("iframe");f.style.cssTex
 // rapi: the recovery page's calls; a wrong key must not look like a signed-out session
 async function rapi(path,body){const r=await fetch(path,{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify(body),credentials:"same-origin"});let j={};try{j=await r.json()}catch(_){}
  if(!r.ok){const e=new Error(j.error||("Request failed ("+r.status+")"));e.data=j;throw e}return j}
-function recoverScreen(a){const st=S.status||{};let phrase="",info=null;
+// 0.8.5: the wizard: 1 prove it is you (card, or the local break-glass), 2 what to revoke,
+// 3 the master account, 4 the new card, then the pairing codes
+function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null;
  const back=`<a href="#/" class="small" data-act="recback">Back to sign in</a>`;
- const step1=()=>{a.innerHTML=`<form class="card" id="frec1"><div class="row">${MARK}<div><h2>Master Recovery</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name||"")}</p></div></div>
+ const steps=n=>`<div class="row xs muted" style="gap:10px;flex-wrap:wrap">${["Your card","What to revoke","Master account","New card"].map((t,i)=>`<span class="${i+1===n?"":"muted"}" style="${i+1===n?"font-weight:600;color:var(--fg)":""}">${i+1}. ${t}</span>`).join("")}</div>`;
+ const lockBanner=()=>st.lockdown?`<div class="banner warn small">${svg("lock",16)}<span class="grow">The cluster is in Lockdown since ${esc(ago(st.lockdown.at))}. A recovery ends it.</span></div>`:"";
+ const pendBanner=()=>(st.cardRequests||[]).map(p=>`<div class="banner warn small">${svg("warn",16)}<span class="grow">A new recovery card was requested on ${esc(p.node)} ${esc(ago(p.time))}. It replaces the current card on ${esc(new Date(p.effective*1000).toLocaleString())}. Not you? Type the current card's words above and <a href="#" data-cancel="${esc(p.id)}">cancel it</a>.</span></div>`).join("");
+ const step1=()=>{a.innerHTML=`<form class="card" id="frec1" style="max-width:640px"><div class="row">${MARK}<div><h2>Master Recovery</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name||"")}</p></div></div>
+  ${steps(1)}${lockBanner()}
   <p class="small">Lost a phone or computer, or forgot the master password? With the recovery card you can sign everyone out, revoke the lost devices for good, and give the master account a new key. The devices you keep stay in the cluster.</p>
   <label class="f">The 12 words on your recovery card<textarea name="phrase" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="word1 word2 word3 …"></textarea></label>
   <div class="row" style="gap:8px"><button class="btn pri">Continue</button><button class="btn" type="button" id="recscan">${svg("qr",16)}Scan the card</button></div><p class="crit small" id="aerr"></p>
-  <p class="xs muted">Run this on a device you keep (your NAS or home PC), from your home network or the VPN. Lost the card as well? It cannot be replaced without it yet.</p>${back}</form>`;
+  ${pendBanner()}
+  <p class="xs muted">Run this on a device you keep (your NAS or home PC), from your home network or the VPN. <a href="#" id="reclost">Lost the recovery card too?</a></p>${back}</form>`;
   const go=async t=>{$("#aerr").textContent="";const b=a.querySelector("button.pri");b.disabled=true;b.textContent="Checking…";
    try{info=await rapi("/api/recovery/check",{phrase:t});phrase=t;step2()}catch(e){$("#aerr").textContent=e.message}finally{if(b.isConnected){b.disabled=false;b.textContent="Continue"}}};
   a.querySelector("form").onsubmit=e=>{e.preventDefault();go(formValues(e.target).phrase)};
-  $("#recscan").onclick=async()=>{const t=await scanQR("Scan the recovery card","Hold the QR code of your recovery card in front of the camera, or open a photo of it.");if(t)go(t)}};
- const step2=()=>{const ph=(info.devices||[]),nd=(info.nodes||[]),vp=(info.vpn||[]).filter(v=>!v.dev);
-  const seen=t=>t?ago(t):"never seen";
-  a.innerHTML=`<form class="card" id="frec2" style="max-width:640px"><div class="row">${MARK}<h2>What to revoke</h2></div>
+  $("#recscan").onclick=async()=>{const t=await scanQR("Scan the recovery card","Hold the QR code of your recovery card in front of the camera, or open a photo of it.");if(t)go(t)};
+  $("#reclost").onclick=e=>{e.preventDefault();lostCard(a,st)};
+  a.querySelectorAll("[data-cancel]").forEach(l=>l.onclick=async e=>{e.preventDefault();const t=a.querySelector("textarea").value;
+   if(!t.trim()){$("#aerr").textContent="Type the current card's 12 words first (or cancel with a local recovery code: Lost the recovery card too?).";return}
+   try{await rapi("/api/recovery/cancel",{id:l.dataset.cancel,phrase:t});toast("Cancelled. The current card stays in force.",7000);st.cardRequests=(st.cardRequests||[]).filter(x=>x.id!==l.dataset.cancel);step1()}catch(err){$("#aerr").textContent=err.message}})};
+ const step2=()=>{const ph=(info.devices||[]),nd=(info.nodes||[]).filter(n=>!n.self),vp=(info.vpn||[]).filter(v=>!v.dev);
+  const seen=t=>t?"last seen "+ago(t):"never seen";
+  const all=!req||req.mode!=="pick";
+  a.innerHTML=`<form class="card" id="frec2" style="max-width:640px"><div class="row">${MARK}<h2>What to revoke</h2></div>${steps(2)}
   <div class="banner good small">${svg("check",16)}<span class="grow">That is the right recovery key.</span></div>
-  <p class="small">Revoked devices are signed out for good and can no longer reach the cluster, even with saved passwords or keys. Everyone else is signed out once and signs in again. A revoked phone can be paired again later; a revoked Cluster Node must be reinstalled to join again.</p>
+  <p class="small">Revoked devices are signed out for good and can no longer reach the cluster, even with saved passwords or keys. Everyone else is signed out once and signs in again.</p>
+  <label class="chk"><input type="radio" name="mode" value="all" ${all?"checked":""}><span class="grow"><b>Revoke every other device</b> <span class="small muted">(safest)</span><br><span class="small muted">Keeps only ${esc(info.selfName||"this device")}. ${ph.length} phone(s) and ${nd.length} other Cluster Node(s) are revoked. Phones are paired again in a minute with a QR code; other PCs need Action Tunnel reinstalled to join again.</span></span></label>
+  <label class="chk"><input type="radio" name="mode" value="pick" ${all?"":"checked"}><span class="grow"><b>Choose which devices to revoke</b><br><span class="small muted">If you know which device was lost. Laptops and phones are ticked to start with.</span></span></label>
+  <div id="recpick" class="col ${all?"hide":""}" style="gap:8px">
   <div class="row between"><b class="small">Phones</b><a href="#" class="xs" data-all="ph">Select all</a></div>
-  <div class="col" style="gap:4px">${ph.length?ph.map(d=>`<label class="chk small"><input type="checkbox" name="d_${esc(d.id)}" data-g="ph" checked><span class="grow">${esc(d.name)} <span class="muted">· ${esc(d.owner)} · ${esc(seen(d.lastSeen))}</span></span></label>`).join(""):'<p class="xs muted">No phones are paired.</p>'}</div>
+  <div class="col" style="gap:4px">${ph.length?ph.map(d=>`<label class="chk small"><input type="checkbox" name="d_${esc(d.id)}" data-g="ph" checked><span class="grow">${esc(d.name)} <span class="muted">· ${esc(d.owner)} · ${esc(seen(d.lastSeen))}${d.ip?" from "+esc(d.ip):""}</span></span></label>`).join(""):'<p class="xs muted">No phones are paired.</p>'}</div>
   <div class="row between"><b class="small">Cluster Nodes</b><a href="#" class="xs" data-all="nd">Select all</a></div>
-  <div class="col" style="gap:4px">${nd.map(n=>n.self?`<label class="chk small"><input type="checkbox" disabled><span class="grow">${esc(n.name)} <span class="muted">· this device, kept</span></span></label>`
-   :`<label class="chk small"><input type="checkbox" name="n_${esc(n.id)}" data-g="nd" ${n.laptop?"checked":""}><span class="grow">${esc(n.name)} <span class="muted">· ${esc(n.os||n.kind||"")}${n.laptop?" · laptop":""} · ${n.online?"online now":esc(seen(n.lastSeen))}</span></span></label>`).join("")}</div>
-  ${vp.length?`<b class="small">VPN keys of computers</b><div class="col" style="gap:4px">${vp.map(v=>`<label class="chk small"><input type="checkbox" name="v_${esc(v.pub)}"><span class="grow">${esc(v.name)} <span class="muted">· ${esc(v.user)}</span></span></label>`).join("")}</div><p class="xs muted">A revoked phone's VPN key is revoked with it.</p>`:""}
-  <b class="small">Master account (${esc(info.master||"")})</b>
-  <p class="xs muted">The master account gets a new key, because the old one may be on a lost device. Type the master password to seal it. It stays the same unless you choose a new one.</p>
+  <div class="col" style="gap:4px"><label class="chk small"><input type="checkbox" disabled><span class="grow">${esc(info.selfName||"")} <span class="muted">· this device, kept</span></span></label>${nd.map(n=>`<label class="chk small"><input type="checkbox" name="n_${esc(n.id)}" data-g="nd" ${n.laptop?"checked":""}><span class="grow">${esc(n.name)} <span class="muted">· ${esc(n.os||n.kind||"")}${n.laptop?" · laptop":""} · ${n.online?"online now":esc(seen(n.lastSeen))}${n.ip?" at "+esc(n.ip):""}</span></span></label>`).join("")}</div>
+  ${vp.length?`<b class="small">VPN keys of computers</b><div class="col" style="gap:4px">${vp.map(v=>`<label class="chk small"><input type="checkbox" name="v_${esc(v.pub)}" data-g="vp"><span class="grow">${esc(v.name)} <span class="muted">· ${esc(v.user)}</span></span></label>`).join("")}</div><p class="xs muted">A revoked phone's VPN key is revoked with it.</p>`:""}
+  </div>
+  <div class="row" style="gap:8px"><button class="btn pri">Continue</button><a href="#" class="small" id="recprev">Back</a></div><p class="crit small" id="aerr"></p></form>`;
+  a.querySelectorAll('input[name="mode"]').forEach(r=>r.onchange=()=>$("#recpick").classList.toggle("hide",a.querySelector('input[name="mode"]:checked').value==="all"));
+  a.querySelectorAll("[data-all]").forEach(l=>l.onclick=e=>{e.preventDefault();a.querySelectorAll(`input[data-g="${l.dataset.all}"]`).forEach(c=>c.checked=true)});
+  $("#recprev").onclick=e=>{e.preventDefault();step1()};
+  a.querySelector("form").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);
+   const pick=pre=>Object.keys(v).filter(k=>k.startsWith(pre)&&v[k]).map(k=>k.slice(pre.length));
+   const m=a.querySelector('input[name="mode"]:checked').value;
+   req=Object.assign(req||{},{phrase,newPhrase:info.next.phrase,mode:m,
+    revokeNodes:m==="all"?nd.map(n=>n.id):pick("n_"),revokeDevices:m==="all"?ph.map(d=>d.id):pick("d_"),revokeVpn:m==="all"?vp.map(x=>x.pub):pick("v_")});step3()}};
+ const step3=()=>{
+  a.innerHTML=`<form class="card" id="frec3" style="max-width:640px"><div class="row">${MARK}<h2>Master account</h2></div>${steps(3)}
+  <p class="small">The master account (<b>${esc(info.master||"")}</b>) gets a new key, because the old one may be on a lost device. Type the master password to seal it. <b>The password stays the same</b> unless you choose a new one.</p>
   <label class="f">Master password<input type="password" name="password" autocomplete="current-password" required></label>
-  <label class="chk small"><input type="checkbox" name="newPassword" id="recnewpw">Set a new master password (if the current one is forgotten or was saved on a lost device)</label>
+  <label class="chk small"><input type="checkbox" name="newPassword" id="recnewpw">I forgot it, or it was saved on a lost device: set a new master password instead</label>
   <label class="f hide" id="recagain">New master password again<input type="password" name="again" autocomplete="new-password"></label>
   <label class="chk small"><input type="checkbox" name="totpOff">Turn off two-factor sign-in for the master (if the authenticator was on a lost phone)</label>
-  ${info.internet?`<label class="chk small"><input type="checkbox" name="internetOff" checked>Turn off web access from the internet (the apps and the VPN keep working; turn it back on in Settings)</label>`:""}
-  <div class="row" style="gap:8px"><button class="btn pri">Continue</button>${back}</div><p class="crit small" id="aerr"></p></form>`;
-  a.querySelectorAll("[data-all]").forEach(l=>l.onclick=e=>{e.preventDefault();a.querySelectorAll(`input[data-g="${l.dataset.all}"]`).forEach(c=>c.checked=true)});
-  $("#recnewpw").onchange=e=>{$("#recagain").classList.toggle("hide",!e.target.checked);$("#recagain input").required=e.target.checked};
+  ${info.internet?`<label class="chk small"><input type="checkbox" name="internetOff" checked>Turn off web access from the internet (the apps keep working; turn it back on in Settings)</label>`:""}
+  <div class="row" style="gap:8px"><button class="btn pri">Continue</button><a href="#" class="small" id="recprev">Back</a></div><p class="crit small" id="aerr"></p></form>`;
+  $("#recnewpw").onchange=e=>{$("#recagain").classList.toggle("hide",!e.target.checked);$("#recagain input").required=e.target.checked;
+   a.querySelector('input[name="password"]').autocomplete=e.target.checked?"new-password":"current-password";a.querySelector('label.f').firstChild.textContent=e.target.checked?"New master password (10 characters or more)":"Master password"};
+  $("#recprev").onclick=e=>{e.preventDefault();step2()};
   a.querySelector("form").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);
    if(v.newPassword&&(v.password||"").length<10){$("#aerr").textContent="Choose a master password of at least 10 characters.";return}
    if(v.newPassword&&v.password!==v.again){$("#aerr").textContent="The passwords do not match.";return}
-   const pick=pre=>Object.keys(v).filter(k=>k.startsWith(pre)&&v[k]).map(k=>k.slice(pre.length));
-   step3({phrase,newPhrase:info.next.phrase,password:v.password,newPassword:!!v.newPassword,totpOff:!!v.totpOff,internetOff:!!v.internetOff,
-    revokeNodes:pick("n_"),revokeDevices:pick("d_"),revokeVpn:pick("v_")})}};
- const step3=req=>{const n=info.next;
-  a.innerHTML=`<form class="card" id="frec3" style="max-width:640px"><div class="row">${MARK}<h2>Your new recovery card</h2></div>
+   Object.assign(req,{password:v.password,newPassword:!!v.newPassword,totpOff:!!v.totpOff,internetOff:!!v.internetOff});step4()}};
+ const step4=()=>{const n=info.next;
+  a.innerHTML=`<form class="card" id="frec4" style="max-width:640px"><div class="row">${MARK}<h2>Your new recovery card</h2></div>${steps(4)}
   <p class="small">The card you just used stops working. This is the new one. Print it or write the words down now: it is not shown again.</p>
   ${recCardHTML(n,"New recovery key")}
   <div class="row" style="gap:8px"><button class="btn" type="button" id="recprint">${svg("print",16)}Print the card</button></div>
-  <p class="small">You are about to revoke <b>${req.revokeDevices.length}</b> phone(s), <b>${req.revokeNodes.length}</b> Cluster Node(s)${req.revokeVpn.length?` and <b>${req.revokeVpn.length}</b> VPN key(s)`:""}, and sign everyone out.</p>
+  <p class="small">You are about to revoke <b>${req.revokeDevices.length}</b> phone(s), <b>${req.revokeNodes.length}</b> Cluster Node(s)${req.revokeVpn.length?` and <b>${req.revokeVpn.length}</b> VPN key(s)`:""}, and sign everyone out${st.lockdown?". This also ends the Lockdown":""}.</p>
   <label class="chk small"><input type="checkbox" id="recsaved">I printed the new card or wrote the 12 words down</label>
   <div class="row" style="gap:8px"><button class="btn danger" id="recgo" disabled>Recover the cluster</button><a href="#" class="small" id="recprev">Back</a></div><p class="crit small" id="aerr"></p></form>`;
   $("#recprint").onclick=()=>printRecCard(n);$("#recsaved").onchange=e=>$("#recgo").disabled=!e.target.checked;
-  $("#recprev").onclick=e=>{e.preventDefault();step2()};
+  $("#recprev").onclick=e=>{e.preventDefault();step3()};
   a.querySelector("form").onsubmit=async e=>{e.preventDefault();const b=$("#recgo");b.disabled=true;b.textContent="Recovering…";
-   try{const r=await rapi("/api/recovery/run",req);history.replaceState(null,"",location.pathname+"#/");S.me=null;loginScreen(a,st,r.message)}
+   try{const r=await rapi("/api/recovery/run",req);history.replaceState(null,"",location.pathname+"#/");done(r)}
    catch(err){$("#aerr").textContent=err.message;b.disabled=false;b.textContent="Recover the cluster"}}};
+ const done=r=>{S.me=null;
+  if(!r.signedIn){loginScreen(a,st,r.message);return}
+  a.innerHTML=`<div class="card" id="frec5" style="max-width:640px"><div class="row">${MARK}<h2>The cluster is yours again</h2></div>
+  <div class="banner good small">${svg("check",16)}<span class="grow">Recovered. ${r.revoked||0} device(s) revoked, everyone signed out. You are signed in here as ${esc(r.user)}.</span></div>
+  <p class="small">Bring back the devices you kept:</p>
+  <div class="col" style="gap:8px">
+   <button class="btn" type="button" data-act="pairPhone">${svg("phone",16)}Pair a phone (QR code, 10 minutes)</button>
+   <button class="btn" type="button" data-act="addNode">${svg("pc",16)}Add a PC, NAS or Pi</button>
+  </div>
+  <p class="xs muted">Cluster Nodes you kept sign in again by themselves. People sign in again with their passwords. Keep the new recovery card somewhere safe, away from your devices.${req.internetOff?" Web access from the internet is off; turn it back on in Settings › Connection when you are ready.":""}</p>
+  <div class="row"><button class="btn pri" type="button" id="recopen">Open Action Tunnel</button></div></div>`;
+  $("#recopen").onclick=()=>boot()};
  step1()}
+// 0.8.5: lost the card too: on the Primary or Secondary Cluster Master, the local break-glass
+// asks for a new card, which replaces the old one after the wait unless it is cancelled
+async function lostCard(a,st){let inf;
+ try{inf=await rapi("/api/recovery/local",{})}catch(e){toast(e.message,7000);return}
+ const back=`<a href="#" class="small" id="lcback">Back</a>`;
+ const hosts=(inf.hosts||[]).join(" or ")||"the Cluster Master";
+ const codeField=inf.local?`<p class="small good">You are signed in to DSM as an administrator of ${esc(inf.name)}: no code is needed.</p>`:`<label class="f">Local recovery code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+   <p class="xs muted">On ${esc(inf.name)}, as administrator, run <span class="mono">actiontunnel -recover-local</span> (Windows: in an administrator Command Prompt, in the Action Tunnel folder; Synology and Linux: with sudo over SSH). It prints a code that works once, for five minutes.</p>`;
+ a.innerHTML=`<form class="card" id="flost" style="max-width:640px"><div class="row">${MARK}<h2>Lost the recovery card too?</h2></div>
+  <p class="small">Without the card, nothing can be revoked at once. What you can do:</p>
+  <ol class="small" style="margin:0;padding-left:20px;line-height:1.6"><li><b>Lock the cluster down now</b> (if a device was stolen): everyone is signed out and the VPN stops. <a href="#" data-act="lockNow">Lock down</a></li>
+  <li><b>Ask for a new card</b> on ${esc(hosts)}, here below. Every device shows the request, and it replaces the old card after <b>${inf.waitHours} hours</b>, unless it is cancelled with the old card or with a local recovery code on the Cluster Master.</li>
+  <li>Then run a <b>Master Recovery</b> with the new card to revoke the lost devices.</li></ol>
+  ${(inf.pending||[]).map(p=>`<div class="banner warn small">${svg("warn",16)}<span class="grow">Waiting: a new card requested on ${esc(p.node)} ${esc(ago(p.time))} takes effect ${esc(new Date(p.effective*1000).toLocaleString())}. <a href="#" data-lcancel="${esc(p.id)}">Cancel it</a></span></div>`).join("")}
+  ${inf.why?`<div class="banner warn small">${svg("warn",16)}<span class="grow">${esc(inf.why.charAt(0).toUpperCase()+inf.why.slice(1))}. Open this page on ${esc(hosts)}.</span></div>`:codeField+`<div class="row" style="gap:8px"><button class="btn pri">Continue</button></div>`}
+  <p class="crit small" id="aerr"></p>${back}</form>`;
+ $("#lcback").onclick=e=>{e.preventDefault();recoverScreen(a)};
+ a.querySelectorAll("[data-lcancel]").forEach(l=>l.onclick=async e=>{e.preventDefault();const c=a.querySelector('input[name="code"]');
+  if(!inf.local&&!(c&&c.value.trim())){$("#aerr").textContent="Enter the local recovery code first.";return}
+  try{await rapi("/api/recovery/cancel",{id:l.dataset.lcancel,code:c?c.value:""});toast("Cancelled. The current card stays in force.",7000);lostCard(a,st)}catch(err){$("#aerr").textContent=err.message}});
+ if(inf.why)return;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const code=(formValues(e.target).code)||"";let r;
+  try{r=await rapi("/api/recovery/local/check",{code})}catch(err){$("#aerr").textContent=err.message;return}
+  const n=r.next;
+  a.innerHTML=`<form class="card" id="flost2" style="max-width:640px"><div class="row">${MARK}<h2>Your new recovery card</h2></div>
+  <p class="small">This card replaces the lost one <b>${r.waitHours} hours</b> after each device hears of the request. Until then the old card still works, and anyone who has it can cancel the request: if you find the old card, use it instead.</p>
+  ${recCardHTML(n,"New recovery key")}
+  <div class="row" style="gap:8px"><button class="btn" type="button" id="recprint">${svg("print",16)}Print the card</button></div>
+  <label class="chk small"><input type="checkbox" id="recsaved">I printed the new card or wrote the 12 words down</label>
+  <div class="row" style="gap:8px"><button class="btn danger" id="lcgo" disabled>Ask for this new card</button>${back}</div><p class="crit small" id="aerr"></p></form>`;
+  $("#recprint").onclick=()=>printRecCard(n);$("#recsaved").onchange=e=>$("#lcgo").disabled=!e.target.checked;
+  $("#lcback").onclick=e=>{e.preventDefault();lostCard(a,st)};
+  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const b=$("#lcgo");b.disabled=true;
+   try{const x=await rapi("/api/recovery/local/request",{code,newPhrase:n.phrase});history.replaceState(null,"",location.pathname+"#/");
+    a.innerHTML=`<div class="card" style="max-width:640px"><div class="row">${MARK}<h2>New card requested</h2></div><div class="banner good small">${svg("check",16)}<span class="grow">${esc(x.message)}</span></div>
+     <p class="small">Every device now shows the request. On ${esc(new Date(x.effective*1000).toLocaleString())} open <span class="mono">/#/recover</span> and use the new card.</p><a href="#/" class="small" data-act="recback">Back to sign in</a></div>`}
+   catch(err){$("#aerr").textContent=err.message;b.disabled=false}}}}
+// 0.8.5: Lockdown: what the web interface shows while it lasts
+function lockdownScreen(a,st){const l=st.lockdown||{};
+ a.innerHTML=`<div class="card" id="flock" style="max-width:560px"><div class="row">${MARK}<div><h2>Cluster is in Lockdown</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name||"")}</p></div></div>
+  <div class="banner warn small">${svg("lock",16)}<span class="grow">Locked down ${esc(ago(l.at))} from ${l.how==="account"?"the account "+esc(l.user||""):"the home network"} on ${esc(l.on||"")}.</span></div>
+  <p class="small">Everyone was signed out, and the VPN, voice and chat are stopped on every device. Nobody can sign in until the cluster is recovered.</p>
+  <p class="small"><b>Enter your recovery key to reclaim control.</b> You choose which devices to revoke; the ones you keep stay in the cluster.</p>
+  <div class="row" style="gap:8px"><a class="btn pri" href="#/recover">${svg("lock",16)}Use the recovery card</a></div>
+  ${(st.cardRequests||[]).map(p=>`<div class="banner warn small">${svg("warn",16)}<span class="grow">A new recovery card requested on ${esc(p.node)} takes effect ${esc(new Date(p.effective*1000).toLocaleString())}.</span></div>`).join("")}
+  <p class="xs muted">Lost the card too? Open the recovery page on your Cluster Master at home and choose <i>Lost the recovery card too?</i></p></div>`}
+// 0.8.5: Lockdown, from the sign-in screen (home network) or a signed-in account
+ACT.lockNow=async()=>{if(!await confirmDo(`<b>Lock the whole cluster down?</b></p><p class="small">Everyone is signed out on every device, including you, and nobody can sign in again. The VPN, voice and chat stop. Devices keep their files and schedules.</p><p class="small"><b>Only the recovery card ends it</b> (a Master Recovery, where you also revoke the lost device). Use it when a phone or computer was stolen and you do not have the card at hand.`,"Lock down",true))return;
+ try{const r=await rapi("/api/lockdown",{});toast(r.message||"Locked down.",9000);S.me=null;history.replaceState(null,"",location.pathname+"#/");boot()}catch(e){toast(e.message,9000)}};
 ACT.recback=()=>{history.replaceState(null,"",location.pathname+"#/");boot()};
 function codeField(st){if(st.local)return "";
  const where=st.dsm?`DSM could not confirm that you are signed in as a DSM administrator, so a code is needed. Sign in to DSM with an administrator account and reopen this window, or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
