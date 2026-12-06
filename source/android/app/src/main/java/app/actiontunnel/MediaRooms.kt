@@ -351,7 +351,7 @@ class RoomSession(val id: String) {
     fun resume() { if (closed) return; if (playErr.isNotEmpty() || player.playbackState == Player.STATE_IDLE) retry() else follow(true) }
 
     fun start() {
-        // 0.8.2: the room keeps going while another app is in front (Mumla for voice), instead
+        // 0.8.2: the room keeps going while another app is in front (voice, the home screen), instead
         // of the phone freezing the app and the room going on without it
         RoomService.start(AppState.ctx)
         scope.launch { roomLoop() }
@@ -529,6 +529,7 @@ class RoomSession(val id: String) {
         try { player.release() } catch (_: Exception) {}
         MediaPlay.forget()
         RoomService.stop(AppState.ctx)
+        NativeVoice.stop("room:$id")
         val dev = AppState.me.s("device"); val c = chan
         AppState.scope.launch {
             try { AppState.api("POST", "/api/watch/ctl", jobj("id" to id, "op" to "leave", "device" to dev), hub) } catch (_: Exception) {}
@@ -543,7 +544,7 @@ private fun Context.activity(): Activity? { var c: Context? = this; while (c is 
 fun RoomScreen(id: String, onClose: () -> Unit) {
     val s = remember(id) { RoomSession(id).also { it.start() } }
     DisposableEffect(s) { onDispose { s.close() } }
-    // back from another app (Mumla, the home screen): open the file again if it failed, and catch up
+    // back from another app (the home screen): open the file again if it failed, and catch up
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(owner, s) {
         val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) s.resume() }
@@ -599,8 +600,6 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                     IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {
                         if (s.amHost) DropdownMenuItem({ Text("Rename the room") }, { menu = false; rename = true })
-                        DropdownMenuItem({ Text("Voice (opens Mumla)") }, { menu = false
-                            AppState.scope.launch { val e = Mumla.connect(AppState.ctx); if (e.isNotEmpty()) RtcNotice.say(e) } })
                         if (s.amHost) DropdownMenuItem({ Text("End the room for everyone", color = crit()) }, { menu = false; endAsk = true })
                     }
                 }
@@ -642,6 +641,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 if (cover != null) Box(Modifier.align(Alignment.Center).padding(24.dp)) { cover() }
                 if ((controls || r?.b("playing") != true) && r != null && r.s("loc").isNotEmpty() && s.ended.isEmpty())
                     RoomBar(s, r, full, Modifier.align(Alignment.BottomCenter), onFull = { full = !full; touched = System.currentTimeMillis() }) { touched = System.currentTimeMillis() }
+                if (immersive && controls && NativeVoice.owner == "room:$id" && NativeVoice.connected) TalkButton(Modifier.align(Alignment.TopEnd).padding(12.dp), onDark = true)
                 if (immersive) IconButton(onClose, Modifier.align(Alignment.TopStart).padding(4.dp)) { if (controls) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Leave the room", tint = Color.White) }
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.TopCenter).padding(12.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
             }
@@ -649,9 +649,13 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(panel == "chat", { panel = "chat" }, { Text("Chat") })
                     FilterChip(panel == "people", { panel = "people" }, { Text("People (${r.a("members").length()})") })
+                    // 0.8.7: the room's voice, in the app (it was Mumla before)
+                    val inVoice = NativeVoice.owner == "room:$id" && NativeVoice.connected
+                    FilterChip(panel == "voice", { panel = "voice" }, { Text(if (inVoice) "Voice ●" else "Voice") })
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                    if (panel == "chat") RoomChat(s, r) else RoomPeople(s, r, { endAsk = true }) { op, m -> memberAsk = op to m }
+                    if (panel == "voice") RoomVoicePanel(id, r.s("voice"))
+                    else if (panel == "chat") RoomChat(s, r) else RoomPeople(s, r, { endAsk = true }) { op, m -> memberAsk = op to m }
                 }
             }
         }
@@ -798,8 +802,8 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
 }
 
 /**
- * Keeps the app running while a room is open and another app is in front (Mumla for the room's
- * voice, the home screen): without it the phone freezes the app, its picture stops and it no
+ * Keeps the app running while a room is open and another app is in front (the home
+ * screen, another app): without it the phone freezes the app, its picture stops and it no
  * longer follows the host's play and pause.
  */
 class RoomService : android.app.Service() {

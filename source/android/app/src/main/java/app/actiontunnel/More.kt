@@ -97,6 +97,7 @@ fun MoreScreen() {
         "devices" -> Sub("Device settings") { DeviceSettingsScreen() }
         "activities" -> Sub("Activities") { ActivitiesScreen() }
         "voice" -> Sub("Voice chat") { VoiceScreen() }
+        "voice/settings" -> Sub("Voice settings") { VoiceSettingsScreen() }
         "backup", "backups" -> Sub("Backups") { BackupsScreen("phone") }
         "clip" -> Sub("Universal clipboard") { ClipboardScreen() }
         "fsync" -> Sub("Backups") { BackupsScreen("sync") }

@@ -308,15 +308,18 @@ func (m *mumbleConn) reader() error {
 			m.out(map[string]any{"t": "error", "text": why})
 			return errors.New(why)
 		case mServerSync:
+			var perms uint64
 			for _, f := range pbRead(b) {
 				switch f.n {
 				case 1:
 					m.session = uint32(f.v)
 				case 3:
 					m.out(map[string]any{"t": "text", "from": "", "text": string(f.b), "welcome": true})
+				case 4:
+					perms = f.v
 				}
 			}
-			m.out(map[string]any{"t": "ready", "me": m.session, "fp": m.fp})
+			m.out(map[string]any{"t": "ready", "me": m.session, "fp": m.fp, "perms": perms})
 			m.out(m.state())
 		case mChannelState:
 			m.mu.Lock()
@@ -340,8 +343,12 @@ func (m *mumbleConn) reader() error {
 					ch["name"] = string(f.b)
 				case 5:
 					ch["description"] = string(f.b)
+				case 8:
+					ch["temporary"] = f.v != 0
 				case 9:
 					ch["position"] = int32(f.v)
+				case 11:
+					ch["maxUsers"] = f.v
 				}
 			}
 			cp := map[string]any{"t": "channel"}
@@ -377,16 +384,26 @@ func (m *mumbleConn) reader() error {
 				switch f.n {
 				case 3:
 					u["name"] = string(f.b)
+				case 4:
+					u["registered"] = true
 				case 5:
 					u["channel"] = f.v
 				case 6:
 					u["mute"] = f.v != 0
 				case 7:
 					u["deaf"] = f.v != 0
+				case 8:
+					u["suppress"] = f.v != 0
 				case 9:
 					u["selfMute"] = f.v != 0
 				case 10:
 					u["selfDeaf"] = f.v != 0
+				case 14:
+					u["comment"] = string(f.b)
+				case 18:
+					u["prioritySpeaker"] = f.v != 0
+				case 19:
+					u["recording"] = f.v != 0
 				}
 			}
 			cp := map[string]any{"t": "user"}
@@ -396,21 +413,40 @@ func (m *mumbleConn) reader() error {
 			m.mu.Unlock()
 			m.out(cp)
 		case mUserRemove:
+			// 0.8.7: who removed them and why (a kick), when it was not just leaving
+			var sess, actor uint64
+			reason := ""
 			for _, f := range pbRead(b) {
-				if f.n == 1 {
-					m.mu.Lock()
-					delete(m.users, uint32(f.v))
-					m.mu.Unlock()
-					m.out(map[string]any{"t": "userGone", "session": f.v})
+				switch f.n {
+				case 1:
+					sess = f.v
+				case 2:
+					actor = f.v
+				case 3:
+					reason = string(f.b)
 				}
 			}
+			m.mu.Lock()
+			delete(m.users, uint32(sess))
+			by := ""
+			if u := m.users[uint32(actor)]; u != nil && actor != sess {
+				by, _ = u["name"].(string)
+			}
+			m.mu.Unlock()
+			gone := map[string]any{"t": "userGone", "session": sess}
+			if by != "" {
+				gone["by"], gone["reason"] = by, reason
+			}
+			m.out(gone)
 		case mTextMessage:
 			var actor uint64
-			text := ""
+			text, private := "", false
 			for _, f := range pbRead(b) {
 				switch f.n {
 				case 1:
 					actor = f.v
+				case 2:
+					private = true // sent to people, not to a channel (0.8.7)
 				case 5:
 					text = string(f.b)
 				}
@@ -421,7 +457,7 @@ func (m *mumbleConn) reader() error {
 				name, _ = u["name"].(string)
 			}
 			m.mu.Unlock()
-			m.out(map[string]any{"t": "text", "from": name, "session": actor, "text": text})
+			m.out(map[string]any{"t": "text", "from": name, "session": actor, "text": text, "private": private})
 		case mPermDenied:
 			why := ""
 			for _, f := range pbRead(b) {
@@ -433,6 +469,20 @@ func (m *mumbleConn) reader() error {
 				why = "the server did not allow that"
 			}
 			m.out(map[string]any{"t": "notice", "text": why})
+		case mPermissionQuery: // 0.8.7: what we may do in a channel
+			var ch, perms uint64
+			flush := false
+			for _, f := range pbRead(b) {
+				switch f.n {
+				case 1:
+					ch = f.v
+				case 2:
+					perms = f.v
+				case 3:
+					flush = f.v != 0
+				}
+			}
+			m.out(map[string]any{"t": "perm", "channel": ch, "perms": perms, "flush": flush})
 		}
 	}
 }
@@ -488,9 +538,43 @@ func (m *mumbleConn) voiceOut(frame []byte, last bool) {
 }
 
 // GET /api/mumble (WebSocket): {"t":"connect",server,user,password,pin} first; then
-// {"t":"text",text,channel} · {"t":"join",channel} · {"t":"mute"/"deaf",on}; binary = an
-// Opus frame of 20 ms (first byte 1 on the last frame of a sentence).
+// {"t":"text",text,channel} (or session: a private message) · {"t":"join",channel} ·
+// {"t":"mute"/"deaf",on} · {"t":"mkchan",name,parent}; 0.8.7, what the server allows:
+// {"t":"move",session,channel} · {"t":"smute"/"sdeaf",session,on} · {"t":"kick",session,text}
+// · {"t":"rmchan",channel} · {"t":"perm",channel}; binary = an Opus frame of 20 ms (first
+// byte 1 on the last frame of a sentence).
 func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, err error) {
+		user = strings.TrimSpace(in.User)
+		if user == "" {
+			user = c.Name
+		}
+		server, pass, pin = strings.TrimSpace(in.Server), in.Password, in.Pin
+		if server == "" || server == "cluster" {
+			// the cluster's own server on the Cluster Master (0.7.2): its address, and a
+			// ticket signed with the cluster key instead of a password
+			nick := a.chatNick(c, in.Device)
+			_, dev, _ := strings.Cut(nick, "@")
+			if strings.TrimSpace(in.User) == "" {
+				user = nick
+			}
+			var host string
+			server, pass, host, err = a.mumbleTarget(c, dev)
+			if err != nil {
+				return
+			}
+			pin = a.mumblePins(host)
+		}
+		return
+	})
+}
+
+// mumbleConnect: what the page sends first ({"t":"connect",...}).
+type mumbleConnect struct{ Server, User, Password, Pin, Device string }
+
+// mumbleWS (0.8.7: shared by signed-in people and guests) passes a Mumble connection over
+// a WebSocket; resolve says where to connect and as whom.
+func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in mumbleConnect) (server, user, pass, pin string, err error)) {
 	websocket.Server{Handshake: func(cfg *websocket.Config, req *http.Request) error {
 		// only this page, never another website the person has open
 		if o := req.Header.Get("Origin"); o != "" {
@@ -544,7 +628,9 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				Text     string `json:"text"`
 				Channel  uint32 `json:"channel"`
 				On       bool   `json:"on"`
-				Name     string `json:"name"` // mkchan (0.7.9)
+				Name     string `json:"name"`    // mkchan (0.7.9)
+				Session  uint32 `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
+				Parent   uint32 `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -554,30 +640,11 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				if mc != nil {
 					mc.close()
 				}
-				user := strings.TrimSpace(in.User)
-				if user == "" {
-					user = c.Name
+				server, user, pass, pin, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device})
+				if err != nil {
+					sendJSON(map[string]any{"t": "error", "text": err.Error()})
+					continue
 				}
-				server, pass, pin := strings.TrimSpace(in.Server), in.Password, in.Pin
-				builtin := server == "" || server == "cluster"
-				if builtin {
-					// the cluster's own server on the Cluster Master (0.7.2): its address, and a
-					// ticket signed with the cluster key instead of a password
-					nick := a.chatNick(c, in.Device)
-					_, dev, _ := strings.Cut(nick, "@")
-					if strings.TrimSpace(in.User) == "" {
-						user = nick
-					}
-					var host string
-					var err error
-					server, pass, host, err = a.mumbleTarget(c, dev)
-					if err != nil {
-						sendJSON(map[string]any{"t": "error", "text": err.Error()})
-						continue
-					}
-					pin = a.mumblePins(host)
-				}
-				var err error
 				mc, err = mumbleDial(server, user, pass, pin)
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
@@ -596,7 +663,11 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				}(mc)
 			case "text":
 				if mc != nil && strings.TrimSpace(in.Text) != "" {
-					mc.send(mTextMessage, pbuf{}.uint(3, uint64(in.Channel)).str(5, in.Text))
+					if in.Session != 0 {
+						mc.send(mTextMessage, pbuf{}.uint(2, uint64(in.Session)).str(5, in.Text))
+					} else {
+						mc.send(mTextMessage, pbuf{}.uint(3, uint64(in.Channel)).str(5, in.Text))
+					}
 				}
 			case "join":
 				if mc != nil {
@@ -604,7 +675,31 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				}
 			case "mkchan": // 0.7.9: a temporary channel under Root (a watch room's); the server moves us in
 				if n := strings.TrimSpace(in.Name); mc != nil && n != "" && len(n) <= 64 {
-					mc.send(mChannelState, pbuf{}.uint(2, 0).str(3, n).boolean(8, true))
+					mc.send(mChannelState, pbuf{}.uint(2, uint64(in.Parent)).str(3, n).boolean(8, true))
+				}
+			case "move":
+				if mc != nil && in.Session != 0 {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(in.Session)).uint(5, uint64(in.Channel)))
+				}
+			case "smute":
+				if mc != nil && in.Session != 0 {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(in.Session)).boolean(6, in.On))
+				}
+			case "sdeaf":
+				if mc != nil && in.Session != 0 {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(in.Session)).boolean(7, in.On))
+				}
+			case "kick":
+				if mc != nil && in.Session != 0 {
+					mc.send(mUserRemove, pbuf{}.uint(1, uint64(in.Session)).str(3, strings.TrimSpace(in.Text)))
+				}
+			case "rmchan":
+				if mc != nil && in.Channel != 0 {
+					mc.send(mChannelRemove, pbuf{}.uint(1, uint64(in.Channel)))
+				}
+			case "perm":
+				if mc != nil {
+					mc.send(mPermissionQuery, pbuf{}.uint(1, uint64(in.Channel)))
 				}
 			case "mute":
 				if mc != nil {

@@ -607,6 +607,8 @@ func (a *App) routes() http.Handler {
 		w.Write(b)
 	})
 	// open
+	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
+	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop)
 	m.HandleFunc("POST /api/setup", a.hSetup)
@@ -685,6 +687,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/mumble", site("", a.hMumble))
 	m.HandleFunc("GET /api/mumble/info", site("", a.hMumbleInfo))
 	m.HandleFunc("GET /api/mumble/mumla", site("", a.hMumla))
+	m.HandleFunc("GET /api/voice/guests", site("", a.hVoiceGuests)) // 0.8.7: guest links
+	m.HandleFunc("POST /api/voice/guests", site("", a.hVoiceGuests))
+	m.HandleFunc("DELETE /api/voice/guests", site("", a.hVoiceGuests))
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))

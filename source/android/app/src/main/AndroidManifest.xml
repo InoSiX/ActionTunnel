@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 0.8.7: voice chat in the app keeps going with the screen locked -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -30,11 +33,6 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-
-    <!-- 0.7.4: voice chat hands off to Mumla when it is installed -->
-    <queries>
-        <package android:name="se.lublin.mumla" />
-    </queries>
 
     <application
         android:name=".App"
@@ -76,6 +74,12 @@
             android:name=".RoomService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- voice chat in the app, with the screen locked or another app in front (0.8.7) -->
+        <service
+            android:name=".VoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
 
         <!-- keeps uploads and phone backup going with the app in the background (0.7.5) -->
         <service

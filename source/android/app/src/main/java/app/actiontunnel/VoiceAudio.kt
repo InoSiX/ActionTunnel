@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.sp
 /**
  * Where voice chat sounds (0.7.6): the phone's earpiece, the speaker or a Bluetooth headset.
  * Unless a choice was made, a connected Bluetooth headset is used, else the speaker. The route
- * is the phone's call route, so it applies to Mumla and to voice in the app alike.
+ * is the phone's call route, used by voice in the app.
  */
 object VoiceAudio {
     const val PHONE = "phone"; const val SPEAKER = "speaker"; const val BT = "bluetooth"
@@ -52,8 +52,10 @@ object VoiceAudio {
     fun apply(ctx: Context, call: Boolean = callMode) {
         val a = am(ctx); val want = current(ctx)
         try {
+            val was = callMode
             callMode = call
             if (call) a.mode = AudioManager.MODE_IN_COMMUNICATION
+            else if (was) a.mode = AudioManager.MODE_NORMAL // 0.8.7: voice as media audio
             if (Build.VERSION.SDK_INT >= 31) {
                 val l = a.availableCommunicationDevices
                 val dev = when (want) {
