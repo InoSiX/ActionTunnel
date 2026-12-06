@@ -17,10 +17,8 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -62,7 +60,7 @@ func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	b := thumbCache.m[key]
 	thumbCache.Unlock()
 	if b == nil {
-		b, err = makeThumb(st, l, e.Size)
+		b, err = makeThumb(a.ffmpegPath(), st, l, e.Size)
 		if err != nil {
 			fail(w, 415, err.Error())
 			return
@@ -81,7 +79,7 @@ func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	w.Write(b)
 }
 
-func makeThumb(st Store, l Loc, size int64) ([]byte, error) {
+func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 	ext := strings.ToLower(path.Ext(l.Path))
 	switch ext {
 	case ".jpg", ".jpeg", ".png", ".gif":
@@ -103,17 +101,8 @@ func makeThumb(st Store, l Loc, size int64) ([]byte, error) {
 		if !ok {
 			return nil, errors.New("no preview for videos here")
 		}
-		ff, err := exec.LookPath("ffmpeg")
-		if err != nil { // 0.7.4: also next to Action Tunnel
-			if exe, e := os.Executable(); e == nil {
-				for _, n := range []string{"ffmpeg", "ffmpeg.exe"} {
-					if p := filepath.Join(filepath.Dir(exe), n); fileExists(p) {
-						ff, err = p, nil
-					}
-				}
-			}
-		}
-		if err != nil {
+		// 0.8.7: ff also finds one Action Tunnel installed, and a Synology package's
+		if ff == "" {
 			return nil, errors.New("video previews need ffmpeg on the device that holds the file")
 		}
 		p, err := ls.abs(l.Path)

@@ -11,5 +11,9 @@
 - **The log says it too**, on every device, from its own point of view (the failed call and its error, how often the one-minute wait started over), when the reason changes and every ten minutes while it lasts.
 - A handoff caused by the laptop or Master Recovery rule now says so, instead of "the relay order was changed".
 
+## Watch Together and the file viewer play AVI, MKV and more on Windows
+- **Files the Windows app's player cannot open now play anyway.** The app's player (WebView2, as in Chrome and Edge) opens MP4 and WebM only, so an AVI or MKV stopped with "DEMUXER_ERROR_COULD_NOT_OPEN". Now Action Tunnel turns such a file into MP4 while it plays. Where the player can take the picture and sound as they are (H.264 in an MKV, for instance) they are only repackaged; what it cannot take (DivX/Xvid pictures, AC-3, DTS or MP3-in-AVI sound) is converted. Seeking, the length, bookmarks and Watch Together's shared timing work as with an MP4. Browsers get the same.
+- The work is done by **ffmpeg** on the device you watch on (a PC, not the NAS), reading the file through the cluster as the player would. The first time it is needed on a device without ffmpeg, the app offers to download it (free, about 200 MB, from github.com/BtbN/FFmpeg-Builds) and installs it in Action Tunnel's data folder. A device without ffmpeg passes the job to the device that holds the file if that one has it. ffmpeg found on the system or from a Synology ffmpeg package is used too, also for video previews in Files.
+
 ## Fixes
 - **Windows devices write their log again.** The Windows service never wrote anything to `actiontunnel.log` (it tried the missing console first and gave up), so Cluster Master changes and errors were only in memory.

@@ -773,6 +773,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/fs/dirs", node("devices.config", a.hFsDirs))
 	m.HandleFunc("GET /api/fs/list", site("", a.hFsList))
 	m.HandleFunc("GET /api/fs/read", site("", a.hFsRead))
+	m.HandleFunc("GET /api/fs/play", site("", a.hFsPlay))
 	m.HandleFunc("GET /api/fs/thumb", site("", a.hFsThumb))
 	m.HandleFunc("GET /api/fs/hash", site("", a.hFsHash))
 	m.HandleFunc("GET /api/foldersync", node("", a.hFolderSyncs))
@@ -867,6 +868,7 @@ func (a *App) routes() http.Handler {
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
+	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("POST /api/cloud/login", node("nas.edit", a.hCloudLogin))
 	m.HandleFunc("GET /api/cloud/login", node("", a.hCloudLoginStatus))
 	m.HandleFunc("POST /api/cloud/login/answer", node("", a.hCloudLoginAnswer))

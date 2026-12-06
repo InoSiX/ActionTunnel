@@ -111,7 +111,10 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
- vid.addEventListener("error",()=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`});
+ // 0.8.7: what the player cannot open is converted as it plays (wtMse); the error shows when that fails too
+ const wtErr=m=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
+ W.err=wtErr;
+ vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr))return;wtErr(vid.error&&vid.error.message)});
  // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
  // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
  const ctl=(op,extra)=>{if(!W.room||!W.room.amHost)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.id)wtApply(W,r)}).catch(e=>toast(e.message))};
@@ -258,6 +261,72 @@ async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk(
   init:d=>{d.querySelector("#owpick").onclick=async e=>{e.preventDefault();const p=await wvAsk("pickexe").catch(()=>"");if(p){d.querySelector("[data-close]").click();pick(p)}}}});
  if(r&&r.exe)pick(r.exe)}
 
+// ---------- 0.8.7: files the player cannot open (AVI, MKV…) ----------
+// The Windows app's player (WebView2) and browsers open MP4 and WebM only. For anything else, the
+// device turns the file into MP4 as it plays (/api/fs/play, with ffmpeg: copied where the player
+// takes the picture or sound as it is, converted where not) and the player is fed through Media
+// Source. The file's own timestamps are kept, so currentTime, duration and seeking work as with
+// a file the player opens itself, and Watch Together needs nothing else. A seek outside what has
+// arrived starts the stream again from there.
+function wtMse(vid,loc,fail){
+ const base="/api/fs/play?loc="+encodeURIComponent(loc);let gen=0,ctrl=null,url="",stopped=false;
+ const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+ const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
+ let sb=null,ms=null,vm="",am="";
+ const wait=()=>new Promise(ok=>{if(!sb||!sb.updating)return ok();sb.addEventListener("updateend",ok,{once:true})});
+ const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
+ const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
+ const onSeek=()=>{if(!stopped&&!has(vid.currentTime))run(vid.currentTime)};
+ async function run(t){const my=++gen;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
+  await wait();if(my!==gen)return;
+  if(ms.readyState==="open"){try{sb.abort()}catch(e){}}
+  if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(e){}await wait();if(my!==gen)return}
+  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}&t=${Math.max(0,t).toFixed(3)}`,{credentials:"same-origin",signal:sig})}catch(e){if(my===gen&&!stopped)fail(e);return}
+  if(!resp.ok){let j={};try{j=await resp.json()}catch(e){}if(my===gen)fail(Object.assign(new Error(j.error||"Request failed ("+resp.status+")"),{data:j}));return}
+  const rd=resp.body.getReader();
+  try{
+   for(;;){
+    while(my===gen&&ahead()>90&&vid.isConnected)await sleep(400); // far enough ahead: let ffmpeg wait
+    if(!vid.isConnected)ctl.stop(); // the player was closed
+    if(my!==gen){rd.cancel().catch(()=>{});return}
+    const {done,value}=await rd.read();if(done)break;
+    for(;;){await wait();if(my!==gen){rd.cancel().catch(()=>{});return}
+     try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;
+      const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}
+    // what was watched more than two minutes ago makes room
+    const b=sb.buffered;if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(e){}}
+   }
+   await wait();if(my===gen&&ms.readyState==="open")try{ms.endOfStream()}catch(e){}
+  }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
+ (async()=>{
+  let p;try{p=await api(base+"&probe=1")}catch(e){fail(e);return}
+  if(stopped)return;
+  const ok=c=>{try{return !!c&&window.MediaSource&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(e){return false}};
+  const cs=[];
+  if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
+  if(p.audio){am=ok(p.audio.copy)?"c":"x";cs.push(am==="c"?p.audio.copy:p.ax)}
+  const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
+  if(!window.MediaSource||!MediaSource.isTypeSupported(type)){fail(new Error("this player cannot play "+type));return}
+  ms=new MediaSource();url=URL.createObjectURL(ms);vid.src=url;
+  await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
+  try{sb=ms.addSourceBuffer(type);if(p.dur>0)ms.duration=p.dur}catch(e){fail(e);return}
+  vid.addEventListener("seeking",onSeek);
+  run(vid.currentTime||0)})();
+ return ctl}
+// wtUnplayable: the player gave up on a file; play it through wtMse, once. Answers false when
+// that was already tried (the caller shows the error then).
+function wtUnplayable(o,vid,loc,showErr){
+ if(o.mse||!loc||!window.MediaSource)return false;
+ const fail=async e=>{if(o.mse!==ctl)return;
+  if(e.data&&e.data.needFfmpeg){
+   if(await confirmDo(`This file needs converting before this ${WV?"app":"browser"} can play it, and that needs <b>ffmpeg</b> (free) on ${esc(e.data.nodeName)}. Download it from github.com/BtbN/FFmpeg-Builds (about 200 MB) and install it now?`,"Install ffmpeg")){
+    toast("Installing ffmpeg… (a few minutes)",120000);
+    try{const x=await api("/api/ffmpeg/install","POST",{},e.data.node);toast("Installed "+x.version,4000);ctl.stop();o.mse=null;wtUnplayable(o,vid,loc,showErr);return}catch(e2){showErr(e2.message);return}}
+   showErr(e.message);return}
+  showErr(e.message)};
+ const ctl=wtMse(vid,loc,fail);o.mse=ctl;return true}
+function wtMseStop(o){if(o&&o.mse){o.mse.stop();o.mse=null}}
+
 // ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
 // The media player's picture, bar, keys and full screen, without a room: no people, chat or voice.
 // Plays straight away; the bookmarks are the video's own, as in a room.
@@ -281,7 +350,8 @@ function wtSolo(host,o){
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
  vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
- vid.addEventListener("error",()=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${vid.error&&vid.error.message?": "+esc(vid.error.message):""}. Its format may not be supported by this ${WV?"app":"browser"} (MKV and AVI often are not; MP4 and WebM are).</p>`});
+ const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
+ const so={};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr))return;soloErr(vid.error&&vid.error.message)});
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
  rate.onchange=()=>{vid.playbackRate=+rate.value};
  // bookmarks: the room's dialog, with this player standing in for the room
@@ -331,9 +401,9 @@ async function wtClock(W){
   for(let i=0;i<4&&!W.closed;i++){try{const s=await once();if(!best||s.rtt<best.rtt)best=s}catch(e){}await new Promise(ok=>setTimeout(ok,150))}
   if(best&&!W.closed){W.off=W.synced?W.off*0.5+best.off*0.5:best.off;W.synced=true;W.rtt=best.rtt}
   await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
-function wtEnded(W,why){const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
+function wtEnded(W,why){wtMseStop(W);const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
 // what plays (again when the host changes it); with nothing chosen, what everyone waits for
-function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;
+function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;wtMseStop(W);
  st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();const nv=st.querySelector(".wtnovid");if(nv)nv.remove();
  if(!r.loc){try{W.progAt=Date.now();W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`
