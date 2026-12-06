@@ -1,0 +1,326 @@
+package main
+
+// ---------- Voice guest links (0.8.7) ----------
+//
+// Someone signed in makes a link (a URL, also shown as a QR code) that lets a friend join the
+// cluster's voice from a web browser, with no Action Tunnel and no account: they type a name
+// and talk. A link lasts a few hours or days (as chosen) and can be ended at any time, which
+// also removes the guests it let in. Links live on the Cluster Master (it holds the voice
+// server, and the router's port forward reaches it); the other devices pass requests on.
+//
+// The link is https://<the site's internet name or address>:<outside port>/guest#<token>.
+// The token is never sent in a request line (it is after the #): the page sends it inside the
+// WebSocket. Only its SHA-256 is kept.
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+type voiceGuest struct {
+	ID      string `json:"id"`
+	Hash    string `json:"hash"`
+	Label   string `json:"label"`
+	Room    uint32 `json:"room"`
+	Exp     int64  `json:"exp"`
+	By      string `json:"by"`
+	Created int64  `json:"created"`
+	Uses    int    `json:"uses"`
+}
+
+var guestMu sync.Mutex
+
+func (a *App) guestFile() string { return filepath.Join(a.dir, "voice-guests.json") }
+
+// guestsLocked: the links still in force (guestMu held).
+func (a *App) guestsLocked() []voiceGuest {
+	var l []voiceGuest
+	if b, err := os.ReadFile(a.guestFile()); err == nil {
+		json.Unmarshal(b, &l)
+	}
+	now := time.Now().Unix()
+	out := l[:0]
+	for _, g := range l {
+		if g.Exp > now {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func (a *App) guestsSaveLocked(l []voiceGuest) error {
+	b, _ := json.Marshal(l)
+	tmp := a.guestFile() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.guestFile())
+}
+
+func (a *App) guestLink(id string) *voiceGuest {
+	guestMu.Lock()
+	defer guestMu.Unlock()
+	for _, g := range a.guestsLocked() {
+		if g.ID == id {
+			return &g
+		}
+	}
+	return nil
+}
+
+// guestTicket: what the guest page's bridge sends the voice server as the password.
+func guestTicket(key []byte, id string, exp int64) string {
+	m := hmac.New(sha256.New, key)
+	fmt.Fprintf(m, "vguest|%s|%d", id, exp)
+	return "atg:" + id + ":" + strconv.FormatInt(exp, 10) + ":" + hex.EncodeToString(m.Sum(nil))
+}
+
+// guestTicketOK checks a guest ticket, and that its link is still in force.
+func (a *App) guestTicketOK(t string) (string, bool) {
+	p := strings.Split(t, ":")
+	if len(p) != 4 || p[0] != "atg" {
+		return "", false
+	}
+	exp, _ := strconv.ParseInt(p[2], 10, 64)
+	a.mu.Lock()
+	key := a.node.SiteKey
+	a.mu.Unlock()
+	if !hmac.Equal([]byte(guestTicket(key, p[1], exp)), []byte(t)) || time.Now().Unix() > exp {
+		return "", false
+	}
+	return p[1], a.guestLink(p[1]) != nil
+}
+
+// guestName: what a guest typed, made safe and marked as a guest.
+func guestName(n string) string {
+	n = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return -1
+	}, n)
+	n = strings.Join(strings.Fields(n), " ")
+	if len([]rune(n)) > 32 {
+		n = string([]rune(n)[:32])
+	}
+	if n == "" {
+		n = "Guest"
+	}
+	return n + " (guest)"
+}
+
+// guestBase: the address friends on the internet reach the Cluster Master at.
+func (a *App) guestBase() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := decode[NodeRec](a.recGet("node", a.roleHolder("voice")))
+	if n == nil {
+		return ""
+	}
+	host := a.ddnsForLocked(n)
+	if host == "" {
+		host = n.PublicIP
+	}
+	if host == "" {
+		return ""
+	}
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(n.outsidePort()))
+}
+
+// /api/voice/guests: GET lists the links in force, POST {hours,room,label} makes one, DELETE
+// ?id= ends one. Any signed-in person may make links; they are passed to the Cluster Master.
+func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	master := a.roleHolder("voice")
+	self := a.node.NodeID
+	off := a.settings().MumbleOff
+	a.mu.Unlock()
+	if off {
+		fail(w, 400, "the cluster's voice server is switched off")
+		return
+	}
+	if master != self && master != "" {
+		if c.Proxied {
+			fail(w, 400, "already forwarded")
+			return
+		}
+		a.proxy(w, r, c, master)
+		return
+	}
+	base := a.guestBase()
+	switch r.Method {
+	case http.MethodPost:
+		var in struct {
+			Hours float64 `json:"hours"`
+			Room  uint32  `json:"room"`
+			Label string  `json:"label"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+			fail(w, 400, "bad request")
+			return
+		}
+		if in.Hours <= 0 {
+			in.Hours = 24
+		}
+		if in.Hours > 24*7 {
+			in.Hours = 24 * 7
+		}
+		tok := randHex(24)
+		sum := sha256.Sum256([]byte(tok))
+		g := voiceGuest{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), Room: in.Room,
+			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), By: c.Name, Created: time.Now().Unix()}
+		if len(g.Label) > 60 {
+			g.Label = g.Label[:60]
+		}
+		guestMu.Lock()
+		l := a.guestsLocked()
+		if len(l) >= 50 {
+			guestMu.Unlock()
+			fail(w, 400, "there are already 50 guest links: end some first")
+			return
+		}
+		err := a.guestsSaveLocked(append(l, g))
+		guestMu.Unlock()
+		if err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		logf("voice: %s made a guest link (%s) until %s", c.Name, g.ID, time.Unix(g.Exp, 0).Format(time.RFC3339))
+		url := ""
+		if base != "" {
+			url = base + "/guest#" + tok
+		}
+		writeJSON(w, 200, map[string]any{"id": g.ID, "url": url, "token": tok, "exp": g.Exp,
+			"warn": map[bool]string{true: "This cluster has no internet address yet (no DDNS name or public address), so the link only works at home.", false: ""}[base == ""]})
+	case http.MethodDelete:
+		id := r.URL.Query().Get("id")
+		guestMu.Lock()
+		l := a.guestsLocked()
+		out := l[:0]
+		found := false
+		for _, g := range l {
+			if g.ID == id && (g.By == c.Name || c.U.Master || c.U.can("users.manage", "*")) {
+				found = true
+				continue
+			}
+			out = append(out, g)
+		}
+		a.guestsSaveLocked(out)
+		guestMu.Unlock()
+		if !found {
+			fail(w, 404, "no such guest link (or it is someone else's)")
+			return
+		}
+		a.mumbleMu.Lock()
+		ms := a.mumbleS
+		a.mumbleMu.Unlock()
+		if ms != nil {
+			ms.endGuests(id)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	default:
+		guestMu.Lock()
+		l := a.guestsLocked()
+		guestMu.Unlock()
+		in := map[string]int{}
+		a.mumbleMu.Lock()
+		if a.mumbleS != nil {
+			in = a.mumbleS.guestCount()
+		}
+		a.mumbleMu.Unlock()
+		sort.Slice(l, func(i, j int) bool { return l[i].Created > l[j].Created })
+		list := []map[string]any{}
+		for _, g := range l {
+			if g.By != c.Name && !c.U.Master && !c.U.can("users.manage", "*") {
+				continue
+			}
+			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID]})
+		}
+		rooms := []map[string]any{}
+		for i, n := range mumbleRooms {
+			rooms = append(rooms, map[string]any{"id": i + 1, "name": n})
+		}
+		writeJSON(w, 200, map[string]any{"links": list, "rooms": rooms, "base": base})
+	}
+}
+
+// guestFails: wrong tokens by address, so the open page cannot be used to guess them.
+var guestFails = struct {
+	sync.Mutex
+	m map[string][]time.Time
+}{m: map[string][]time.Time{}}
+
+// GET /guest: the page a guest link opens (no sign-in).
+func (a *App) hGuestPage(w http.ResponseWriter, r *http.Request) {
+	b, _ := webFS.ReadFile("web/guest.html")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Write(b)
+}
+
+// GET /api/guest/voice (WebSocket, no sign-in): the guest page's voice. The first message is
+// {"t":"connect","token":…,"user":name}; after that it is the same as /api/mumble.
+func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, err error) {
+		guestFails.Lock()
+		recent := 0
+		for _, t := range guestFails.m[ip] {
+			if time.Since(t) < 10*time.Minute {
+				recent++
+			}
+		}
+		guestFails.Unlock()
+		if recent >= 10 {
+			return "", "", "", "", errors.New("too many tries: wait a few minutes")
+		}
+		sum := sha256.Sum256([]byte(in.Password))
+		h := hex.EncodeToString(sum[:])
+		var g *voiceGuest
+		guestMu.Lock()
+		l := a.guestsLocked()
+		for i := range l {
+			if hmac.Equal([]byte(l[i].Hash), []byte(h)) {
+				l[i].Uses++
+				g = &l[i]
+			}
+		}
+		if g != nil {
+			a.guestsSaveLocked(l)
+		}
+		guestMu.Unlock()
+		if g == nil {
+			guestFails.Lock()
+			guestFails.m[ip] = append(guestFails.m[ip], time.Now())
+			guestFails.Unlock()
+			time.Sleep(time.Second)
+			return "", "", "", "", errors.New("this guest link has ended or is not valid: ask for a new one")
+		}
+		a.mu.Lock()
+		key := a.node.SiteKey
+		self := a.roleHolder("voice") == a.node.NodeID
+		off := a.settings().MumbleOff
+		a.mu.Unlock()
+		if off || !self {
+			return "", "", "", "", errors.New("voice chat is not available here right now")
+		}
+		logf("voice: guest %q joined by link %s from %s", guestName(in.User), g.ID, ip)
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), guestName(in.User), guestTicket(key, g.ID, g.Exp), a.mumblePins(a.node.Name), nil
+	})
+}

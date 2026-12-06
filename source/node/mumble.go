@@ -544,6 +544,37 @@ func (m *mumbleConn) voiceOut(frame []byte, last bool) {
 // · {"t":"rmchan",channel} · {"t":"perm",channel}; binary = an Opus frame of 20 ms (first
 // byte 1 on the last frame of a sentence).
 func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, err error) {
+		user = strings.TrimSpace(in.User)
+		if user == "" {
+			user = c.Name
+		}
+		server, pass, pin = strings.TrimSpace(in.Server), in.Password, in.Pin
+		if server == "" || server == "cluster" {
+			// the cluster's own server on the Cluster Master (0.7.2): its address, and a
+			// ticket signed with the cluster key instead of a password
+			nick := a.chatNick(c, in.Device)
+			_, dev, _ := strings.Cut(nick, "@")
+			if strings.TrimSpace(in.User) == "" {
+				user = nick
+			}
+			var host string
+			server, pass, host, err = a.mumbleTarget(c, dev)
+			if err != nil {
+				return
+			}
+			pin = a.mumblePins(host)
+		}
+		return
+	})
+}
+
+// mumbleConnect: what the page sends first ({"t":"connect",...}).
+type mumbleConnect struct{ Server, User, Password, Pin, Device string }
+
+// mumbleWS (0.8.7: shared by signed-in people and guests) passes a Mumble connection over
+// a WebSocket; resolve says where to connect and as whom.
+func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in mumbleConnect) (server, user, pass, pin string, err error)) {
 	websocket.Server{Handshake: func(cfg *websocket.Config, req *http.Request) error {
 		// only this page, never another website the person has open
 		if o := req.Header.Get("Origin"); o != "" {
@@ -609,30 +640,11 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				if mc != nil {
 					mc.close()
 				}
-				user := strings.TrimSpace(in.User)
-				if user == "" {
-					user = c.Name
+				server, user, pass, pin, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device})
+				if err != nil {
+					sendJSON(map[string]any{"t": "error", "text": err.Error()})
+					continue
 				}
-				server, pass, pin := strings.TrimSpace(in.Server), in.Password, in.Pin
-				builtin := server == "" || server == "cluster"
-				if builtin {
-					// the cluster's own server on the Cluster Master (0.7.2): its address, and a
-					// ticket signed with the cluster key instead of a password
-					nick := a.chatNick(c, in.Device)
-					_, dev, _ := strings.Cut(nick, "@")
-					if strings.TrimSpace(in.User) == "" {
-						user = nick
-					}
-					var host string
-					var err error
-					server, pass, host, err = a.mumbleTarget(c, dev)
-					if err != nil {
-						sendJSON(map[string]any{"t": "error", "text": err.Error()})
-						continue
-					}
-					pin = a.mumblePins(host)
-				}
-				var err error
 				mc, err = mumbleDial(server, user, pass, pin)
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})

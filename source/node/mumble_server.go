@@ -53,6 +53,7 @@ type mumbleChan struct {
 	id, parent uint32
 	name       string
 	temp       bool
+	pos        int32
 }
 
 type mumbleSess struct {
@@ -61,8 +62,10 @@ type mumbleSess struct {
 	ch         uint32
 	selfMute   bool
 	selfDeaf   bool
-	mute, deaf bool // set by a moderator (0.8.7)
-	mod        bool // the master or an account that manages users (0.8.7)
+	mute, deaf bool   // set by a moderator (0.8.7)
+	mod        bool   // the master or an account that manages users (0.8.7)
+	guest      string // the guest link they came in by (0.8.7), else ""
+	c2         uint32 // a guest link's room: where they start
 	c          net.Conn
 	out        chan []byte
 	once       sync.Once
@@ -78,9 +81,18 @@ type mumbleServer struct {
 	chans map[uint32]*mumbleChan
 }
 
+// mumbleRooms (0.8.7): channels that are always there, so groups can keep apart
+var mumbleRooms = []string{"Room 1", "Room 2", "Room 3"}
+
 func newMumbleServer(a *App) *mumbleServer {
-	return &mumbleServer{a: a, next: 1, nextC: 1, sess: map[uint32]*mumbleSess{},
+	ms := &mumbleServer{a: a, next: 1, nextC: 1, sess: map[uint32]*mumbleSess{},
 		chans: map[uint32]*mumbleChan{0: {id: 0, name: "Action Tunnel"}}}
+	for i, n := range mumbleRooms {
+		ms.chans[ms.nextC] = &mumbleChan{id: ms.nextC, parent: 0, name: n}
+		ms.chans[ms.nextC].pos = int32(i + 1)
+		ms.nextC++
+	}
+	return ms
 }
 
 func mframe(t uint16, payload []byte) []byte {
@@ -127,6 +139,9 @@ func (s *mumbleSess) perms() uint64 {
 	if s.mod {
 		return mumbleModPerms
 	}
+	if s.guest != "" { // guests talk, listen, write and move between channels; they make none
+		return mumblePerms &^ 0x400
+	}
 	return mumblePerms
 }
 
@@ -136,6 +151,9 @@ func (ms *mumbleServer) chanState(c *mumbleChan) []byte {
 		b = b.uint(2, uint64(c.parent))
 	}
 	b = b.str(3, c.name)
+	if c.pos != 0 {
+		b = b.uint(9, uint64(c.pos))
+	}
 	if c.temp {
 		b = b.boolean(8, true)
 	}
@@ -180,6 +198,18 @@ func mumlaTicketV2(key []byte, user, dev string, exp int64) string {
 // authenticate checks a ticket from a cluster device, or an account password.
 func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display string, err error) {
 	a := ms.a
+	if strings.HasPrefix(pass, "atg:") {
+		// 0.8.7: a guest who came by a guest link (checked again here: links can be ended)
+		id, ok := a.guestTicketOK(pass)
+		if !ok {
+			return "", "", errors.New("this guest link has ended")
+		}
+		if a.locked() {
+			return "", "", errors.New(lockMsg)
+		}
+		disp := guestName(strings.TrimSuffix(name, " (guest)"))
+		return "guest:" + id, disp, nil
+	}
 	if strings.HasPrefix(pass, "at3") {
 		// at3<hex user|dev|exp>x<hex mac>: rewritten into the at2 form and checked below
 		body, mac, ok := strings.Cut(strings.TrimPrefix(pass, "at3"), "x")
@@ -329,11 +359,18 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		roomVoice = ms.a.watchVoiceFor(user, dev)
 	}
 	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), closed: make(chan struct{})}
-	ms.a.mu.Lock()
-	if u := ms.a.userRec(strings.ToLower(user)); u != nil {
-		s.mod = u.Master || u.can("users.manage", "*")
+	if id, ok := strings.CutPrefix(user, "guest:"); ok {
+		s.guest = id
+		if g := ms.a.guestLink(id); g != nil {
+			s.c2 = g.Room
+		}
+	} else {
+		ms.a.mu.Lock()
+		if u := ms.a.userRec(strings.ToLower(user)); u != nil {
+			s.mod = u.Master || u.can("users.manage", "*")
+		}
+		ms.a.mu.Unlock()
 	}
-	ms.a.mu.Unlock()
 	ms.mu.Lock()
 	// the same name again (an app reconnecting): the old connection gives way
 	for _, o := range ms.sess {
@@ -347,6 +384,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	go s.writer()
 	if roomVoice != "" {
 		s.ch = ms.tempChanLocked(roomVoice)
+	} else if s.c2 != 0 && ms.chans[s.c2] != nil {
+		s.ch = s.c2
 	}
 	// alpha -2147483637 (CELT 0.7, unused), beta 0, prefer alpha, Opus
 	s.queue(mCodecVersion, pbuf{}.uint(1, celtAlpha).uint(2, 0).boolean(3, true).boolean(4, true))
@@ -581,6 +620,10 @@ func (ms *mumbleServer) makeChannel(s *mumbleSess, b []byte) {
 	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	if s.guest != "" {
+		s.queue(mPermDenied, pbuf{}.str(2, "Guests cannot make channels.").uint(6, 1))
+		return
+	}
 	if hasID || name == "" || len(name) > 64 || ms.chans[parent] == nil || len(ms.chans) > 200 {
 		s.queue(mPermDenied, pbuf{}.str(2, "Only new channels can be made here (a name of up to 64 characters).").uint(6, 1))
 		return
@@ -630,6 +673,33 @@ func (ms *mumbleServer) kick(s *mumbleSess, b []byte) {
 	logf("mumble: %s removed %s from voice", s.name, o.name)
 }
 
+// endGuests (0.8.7): a guest link was ended: whoever came in by it leaves.
+func (ms *mumbleServer) endGuests(id string) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	for sid, o := range ms.sess {
+		if o.guest == id {
+			ms.broadcastLocked(mUserRemove, pbuf{}.uint(1, uint64(sid)).str(3, "the guest link ended"), 0)
+			delete(ms.sess, sid)
+			go func(o *mumbleSess) { time.Sleep(300 * time.Millisecond); o.close() }(o)
+		}
+	}
+	ms.dropEmptyLocked()
+}
+
+// guestCount: how many are in by each guest link.
+func (ms *mumbleServer) guestCount() map[string]int {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	out := map[string]int{}
+	for _, o := range ms.sess {
+		if o.guest != "" {
+			out[o.guest]++
+		}
+	}
+	return out
+}
+
 // removeChannel (0.8.7): a moderator removes a channel (not Root) and those under it; the
 // people in them move to the channel above.
 func (ms *mumbleServer) removeChannel(s *mumbleSess, b []byte) {
@@ -644,6 +714,10 @@ func (ms *mumbleServer) removeChannel(s *mumbleSess, b []byte) {
 	c := ms.chans[id]
 	if !s.mod || c == nil || id == 0 {
 		s.queue(mPermDenied, pbuf{}.str(2, "Only the master or an administrator can remove channels.").uint(6, 1))
+		return
+	}
+	if !c.temp {
+		s.queue(mPermDenied, pbuf{}.str(2, c.name+" is one of the cluster's permanent rooms and stays.").uint(6, 1))
 		return
 	}
 	var drop func(id uint32)
