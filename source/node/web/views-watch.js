@@ -114,7 +114,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  // 0.8.7: what the player cannot open is converted as it plays (wtMse); the error shows when that fails too
  const wtErr=m=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
  W.err=wtErr;
- vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr))return;wtErr(vid.error&&vid.error.message)});
+ vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h}))return;wtErr(vid.error&&vid.error.message)});
  // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
  // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
  const ctl=(op,extra)=>{if(!W.room||!W.room.amHost)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.id)wtApply(W,r)}).catch(e=>toast(e.message))};
@@ -315,16 +315,30 @@ function wtMse(vid,loc,fail){
  return ctl}
 // wtUnplayable: the player gave up on a file; play it through wtMse, once. Answers false when
 // that was already tried (the caller shows the error then).
-function wtUnplayable(o,vid,loc,showErr){
+function wtUnplayable(o,vid,loc,showErr,showInfo){
  if(o.mse||!loc||!window.MediaSource)return false;
  const fail=async e=>{if(o.mse!==ctl)return;
   if(e.data&&e.data.needFfmpeg){
    if(await confirmDo(`This file needs converting before this ${WV?"app":"browser"} can play it, and that needs <b>ffmpeg</b> (free) on ${esc(e.data.nodeName)}. Download it from github.com/BtbN/FFmpeg-Builds (about 200 MB) and install it now?`,"Install ffmpeg")){
-    toast("Installing ffmpeg… (a few minutes)",120000);
-    try{const x=await api("/api/ffmpeg/install","POST",{},e.data.node);toast("Installed "+x.version,4000);ctl.stop();o.mse=null;wtUnplayable(o,vid,loc,showErr);return}catch(e2){showErr(e2.message);return}}
+    try{await wtFfmpegInstall(e.data.node,e.data.nodeName,showInfo||(()=>{}));if(o.mse!==ctl)return;ctl.stop();o.mse=null;wtUnplayable(o,vid,loc,showErr,showInfo);return}catch(e2){showErr(e2.message);return}}
    showErr(e.message);return}
   showErr(e.message)};
  const ctl=wtMse(vid,loc,fail);o.mse=ctl;return true}
+// 0.8.7b: the ffmpeg download, with its progress where the picture would be: how much of how
+// much, the speed and the time left, then the unpacking
+async function wtFfmpegInstall(node,name,show){
+ const bar=(pct,line)=>show(`<div style="width:min(420px,80%);margin:0 auto;text-align:center"><p class="small"><b>Installing ffmpeg on ${esc(name)}</b></p>
+  <div style="height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:10px 0"><div style="height:100%;width:${pct==null?100:pct}%;background:var(--accent);${pct==null?"animation:atpulse 1.2s ease-in-out infinite":""}"></div></div>
+  <p class="xs muted">${line}</p></div>`);
+ bar(0,"Starting the download…");
+ await api("/api/ffmpeg/install","POST",{},node);
+ for(;;){await new Promise(ok=>setTimeout(ok,700));
+  const s=await api("/api/ffmpeg/install",undefined,undefined,node);
+  if(s.state==="error")throw new Error(s.error||"ffmpeg could not be installed");
+  if(s.state==="done"){toast("Installed "+(s.version||"ffmpeg"),4000);bar(100,"Installed. Starting the video…");return}
+  if(s.state==="unpacking"){bar(null,`Downloaded ${bytes(s.got)}. Unpacking and installing…`);continue}
+  const pct=s.total>0?Math.min(100,100*s.got/s.total):null,left=s.rate>0&&s.total>0?(s.total-s.got)/s.rate:0;
+  bar(pct,`Downloading: ${bytes(s.got)}${s.total>0?" of "+bytes(s.total)+" ("+Math.floor(pct)+"%)":""}${s.rate>0?" · "+bytes(s.rate)+"/s":""}${left>0?" · about "+dur(left)+" left":""}`)}}
 function wtMseStop(o){if(o&&o.mse){o.mse.stop();o.mse=null}}
 
 // ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
@@ -351,7 +365,7 @@ function wtSolo(host,o){
  vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
  vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
  const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
- const so={};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr))return;soloErr(vid.error&&vid.error.message)});
+ const so={};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h}))return;soloErr(vid.error&&vid.error.message)});
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
  rate.onchange=()=>{vid.playbackRate=+rate.value};
  // bookmarks: the room's dialog, with this player standing in for the room

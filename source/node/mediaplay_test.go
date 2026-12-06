@@ -1,6 +1,13 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,5 +49,32 @@ func TestPlayArgs(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in %s", want, s)
 		}
+	}
+}
+
+func TestFfmpegDownloadProgress(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	f, _ := zw.Create("ffmpeg-master-latest-win64-gpl/bin/ffmpeg.exe")
+	f.Write(bytes.Repeat([]byte("x"), 3<<20))
+	zw.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ffmpegSet(func(s *ffmpegState) { *s = ffmpegState{State: "downloading"} })
+	if err := downloadFfmpeg(srv.URL+"/x.zip", dir, filepath.Join(dir, "ffmpeg.exe"), "ffmpeg.exe"); err != nil {
+		t.Fatal(err)
+	}
+	ffmpegInstall.Lock()
+	st := ffmpegInstall.st
+	ffmpegInstall.Unlock()
+	if st.State != "unpacking" || st.Total != int64(buf.Len()) || st.Got != st.Total {
+		t.Fatalf("%+v", st)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "ffmpeg.exe")); err != nil || fi.Size() != 3<<20 {
+		t.Fatal("not unpacked", err)
 	}
 }

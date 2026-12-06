@@ -480,9 +480,38 @@ func (l *limitedWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// ffmpegInstall is the one download this device runs at a time, as GET /api/ffmpeg/install
+// reports it to the page (0.8.7b: the page shows the download's size, speed and time left,
+// then the unpacking, instead of a toast and a long wait).
 var ffmpegInstall struct {
 	sync.Mutex
-	busy bool
+	st ffmpegState
+}
+
+type ffmpegState struct {
+	State   string  `json:"state"` // "", downloading, unpacking, done, error
+	Got     int64   `json:"got"`
+	Total   int64   `json:"total"`
+	Rate    float64 `json:"rate"` // bytes a second, over the last few seconds
+	Version string  `json:"version,omitempty"`
+	Error   string  `json:"error,omitempty"`
+	Started int64   `json:"started,omitempty"`
+}
+
+func ffmpegSet(f func(s *ffmpegState)) {
+	ffmpegInstall.Lock()
+	f(&ffmpegInstall.st)
+	ffmpegInstall.Unlock()
+}
+
+func (a *App) hFfmpegStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	ffmpegInstall.Lock()
+	st := ffmpegInstall.st
+	ffmpegInstall.Unlock()
+	if st.State == "" && a.ffmpegPath() != "" {
+		st.State = "done"
+	}
+	writeJSON(w, 200, st)
 }
 
 // ffmpegDownload is where a static ffmpeg build for this system comes from (BtbN's builds
@@ -502,7 +531,8 @@ func ffmpegDownload() (string, error) {
 	return "", errors.New("there is no ffmpeg download for this system; install ffmpeg on it by hand")
 }
 
-// hFfmpegInstall downloads ffmpeg for this device into the data folder (bin/ffmpeg).
+// hFfmpegInstall starts downloading ffmpeg for this device into the data folder (bin/ffmpeg)
+// and answers at once; GET /api/ffmpeg/install follows it.
 func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !c.U.Master && !c.U.can("nas.edit", "*") {
 		fail(w, 403, "only the master or a user who may add storage can install ffmpeg")
@@ -514,14 +544,13 @@ func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	ffmpegInstall.Lock()
-	if ffmpegInstall.busy {
+	if s := ffmpegInstall.st.State; s == "downloading" || s == "unpacking" {
 		ffmpegInstall.Unlock()
-		fail(w, 409, "ffmpeg is already being installed")
+		writeJSON(w, 200, map[string]any{"ok": true, "already": true})
 		return
 	}
-	ffmpegInstall.busy = true
+	ffmpegInstall.st = ffmpegState{State: "downloading", Started: time.Now().Unix()}
 	ffmpegInstall.Unlock()
-	defer func() { ffmpegInstall.Lock(); ffmpegInstall.busy = false; ffmpegInstall.Unlock() }()
 	dir := filepath.Join(a.dir, "bin")
 	os.MkdirAll(dir, 0o755)
 	name := "ffmpeg"
@@ -529,16 +558,48 @@ func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		name = "ffmpeg.exe"
 	}
 	dst := filepath.Join(dir, name)
-	if err := downloadFfmpeg(u, dir, dst, name); err != nil {
-		fail(w, 502, "cannot install ffmpeg: "+err.Error())
-		return
+	go func() {
+		if err := downloadFfmpeg(u, dir, dst, name); err != nil {
+			ffmpegSet(func(s *ffmpegState) { s.State, s.Error = "error", "cannot install ffmpeg: "+err.Error() })
+			a.auditLog(c, "ffmpeg.install", err.Error(), false)
+			return
+		}
+		cmd := exec.Command(dst, "-hide_banner", "-version")
+		hideWindow(cmd)
+		ver, _ := cmd.Output()
+		line, _, _ := strings.Cut(string(ver), "\n")
+		line = strings.TrimSpace(line)
+		ffmpegSet(func(s *ffmpegState) { s.State, s.Version = "done", line })
+		a.auditLog(c, "ffmpeg.install", line, true)
+	}()
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// progressReader counts what was read, for the install's progress.
+type progressReader struct {
+	r      io.Reader
+	got    int64
+	mark   time.Time
+	markAt int64
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.got += int64(n)
+	if now := time.Now(); now.Sub(p.mark) >= 500*time.Millisecond {
+		rate := float64(p.got-p.markAt) / now.Sub(p.mark).Seconds()
+		p.mark, p.markAt = now, p.got
+		got := p.got
+		ffmpegSet(func(s *ffmpegState) {
+			s.Got = got
+			if s.Rate == 0 {
+				s.Rate = rate
+			} else {
+				s.Rate = s.Rate*0.7 + rate*0.3
+			}
+		})
 	}
-	cmd := exec.Command(dst, "-hide_banner", "-version")
-	hideWindow(cmd)
-	ver, _ := cmd.Output()
-	line, _, _ := strings.Cut(string(ver), "\n")
-	a.auditLog(c, "ffmpeg.install", line, true)
-	writeJSON(w, 200, map[string]any{"ok": true, "version": strings.TrimSpace(line), "path": dst})
+	return n, err
 }
 
 func downloadFfmpeg(u, dir, dst, name string) error {
@@ -555,8 +616,13 @@ func downloadFfmpeg(u, dir, dst, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, io.LimitReader(resp.Body, 600<<20))
+	total := resp.ContentLength
+	ffmpegSet(func(s *ffmpegState) { s.Total = total })
+	pr := &progressReader{r: resp.Body, mark: time.Now()}
+	_, err = io.Copy(f, io.LimitReader(pr, 600<<20))
 	f.Close()
+	got := pr.got
+	ffmpegSet(func(s *ffmpegState) { s.Got, s.State = got, "unpacking" })
 	defer os.Remove(arc)
 	if err != nil {
 		return err
