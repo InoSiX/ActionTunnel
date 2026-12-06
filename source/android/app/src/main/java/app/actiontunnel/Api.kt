@@ -171,8 +171,12 @@ class SiteConn(val site: SiteEntry) {
         val cands = mutableListOf<Pair<String, String>>() // address, expected node
         if (preferRelay) site.nodes.filter { it.relay || it.kind == "agent" }.forEach { n ->
             (if (lanOk) n.addrs else emptyList()).forEach { cands += it to n.id }; named(n).forEach { cands += it to n.id } }
+        // 0.8.6: the last address goes first only when it is the Cluster Master's. A device that stood in
+        // while the Cluster Master restarted (an update) would otherwise keep the app for good.
+        val holderId = site.nodes.find { it.relay }?.id
         val last = site.lastAddr.takeIf { it.isNotEmpty() && (isPrivate(it) == local || (lanOk && isPrivate(it))) &&
-            (isPrivate(it) || pub.any { p -> p.first == it }) } // a public IP saved earlier is not used once the device has a name
+            (isPrivate(it) || pub.any { p -> p.first == it }) && // a public IP saved earlier is not used once the device has a name
+            (holderId == null || site.lastNode == holderId) }
         if (local) { if (last != null && isPrivate(last)) cands += last to site.lastNode; cands += lan; cands += pub }
         else { if (last != null) cands += last to site.lastNode; cands += pub; cands += lan }
         val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
@@ -195,6 +199,41 @@ class SiteConn(val site: SiteEntry) {
         site.lastAddr = addr; site.lastNode = nodeId
         Store.upsert(site)
         true
+    }
+
+    private var failBackAt = 0L
+
+    /**
+     * 0.8.6: back to the Cluster Master once it answers again. When it restarts (an update), the app
+     * moves to whichever device answers and, while that one keeps answering, would stay there:
+     * the network map then showed the phone attached to the secondary. Checks at most once a minute.
+     */
+    suspend fun failBack(): Boolean = withContext(Dispatchers.IO) {
+        val holder = site.nodes.find { it.relay } ?: return@withContext false
+        if (addr.isEmpty() || nodeId == holder.id || site.nodes.size < 2) return@withContext false
+        val now = System.currentTimeMillis()
+        if (now - failBackAt < 60_000) return@withContext false
+        failBackAt = now
+        val local = AppState.atHome()
+        val lanOk = local || (AppState.onWifi() && site.nodes.none { it.pub.isNotEmpty() })
+        val lan = if (lanOk) holder.addrs else emptyList()
+        val named = holder.pub.filter { !isIpLiteral(it) }.ifEmpty { holder.pub }
+        val probe = client.newBuilder().connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(4, TimeUnit.SECONDS).build()
+        for (a in (if (local) lan + named else named + lan).distinct()) {
+            val ok = try {
+                probe.newCall(Request.Builder().url("https://$a/api/status").build()).execute().use { r ->
+                    val o = JSONObject(r.body?.string() ?: "{}")
+                    o.s("siteId") == site.id && o.s("node") == holder.id
+                }
+            } catch (_: Exception) { false }
+            if (!ok) continue
+            addr = a; nodeId = holder.id
+            path = if (isPrivate(a)) "LAN" else "relay"
+            site.lastAddr = a; site.lastNode = holder.id
+            Store.upsert(site)
+            return@withContext true
+        }
+        false
     }
 
     private fun build(method: String, p: String, body: RequestBody?, node: String?, auth: Boolean = true): Request {

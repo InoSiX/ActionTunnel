@@ -154,6 +154,8 @@ fun NetMapScreen() {
                         n.s("id") == primary -> if (lost) "PRIMARY · OFFLINE" else "PRIMARY · RETURNING"
                         n.s("id") == secondary -> "SECONDARY · STANDBY"
                         n.s("kind") == "entry" -> n.s("addr").ifEmpty { "no address" }
+                        // 0.8.6: a phone on the home Wi-Fi is not in the tunnel, even when it has a VPN address
+                        n.s("kind") == "phone" && n.s("group") == "home" -> "home Wi-Fi"
                         n.s("vpnIp").isNotEmpty() -> "VPN ${n.s("vpnIp")}"
                         else -> mapOf("relay" to "via Cluster Master", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
                     }

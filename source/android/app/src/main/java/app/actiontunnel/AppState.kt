@@ -268,6 +268,7 @@ object AppState {
                 st.name = s.s("site", st.name)
                 Store.upsert(st)
             }
+            conn?.let { c -> scope.launch { c.failBack() } } // 0.8.6: off a stand-in, back to the Cluster Master
         } catch (e: ApiError) {
             if (e.code != 401) toast(e.message ?: "Cannot reach the cluster")
         }
