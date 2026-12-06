@@ -85,6 +85,7 @@ func (a *App) holderWatch() {
 			h = prev
 		}
 		changed := prev != "" && prev != h
+		a.logHoldBackLocked(h) // 0.8.7: why the chosen primary is not the Cluster Master
 		// each device publishes which device it sees as the relay holder, so a split
 		// (two devices each thinking another holds it) shows up on every device (0.6.5)
 		if me := decode[NodeRec](a.recGet("node", a.node.NodeID)); me != nil && a.lastHolder != "" && me.Holder != a.lastHolder {
@@ -104,6 +105,13 @@ func (a *App) holderWatch() {
 				why = toName + " is back online and comes first in the relay order, so " + fromName + " handed the relay back"
 			case a.recGet("node", prev) == nil:
 				why = fromName + " was removed from the cluster"
+			case !a.masterEligible(prev) && a.masterEligible(h):
+				// 0.8.7: said "the relay order was changed" before
+				if n := decode[NodeRec](a.recGet("node", prev)); prev != a.node.NodeID && n != nil && n.Epoch < a.node.Epoch {
+					why = fromName + " has not applied the latest Master Recovery"
+				} else {
+					why = fromName + " counts as a laptop, and " + toName + " is not one"
+				}
 			case a.isSeen(prev) && a.notAnswering(prev):
 				why = fromName + " stopped answering"
 			case !a.isOnline(prev):

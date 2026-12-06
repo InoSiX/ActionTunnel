@@ -80,6 +80,9 @@ func (a *App) relayHolder() string {
 				a.upSince[id] = time.Now()
 			}
 		} else {
+			if _, ok := a.upSince[id]; ok && id != a.lastHolder {
+				a.noteUpReset(id) // 0.8.7: it was waiting to take the relay back
+			}
 			delete(a.upSince, id)
 		}
 	}

@@ -223,12 +223,21 @@ type App struct {
 	candHolder  string               // holder being confirmed by holderWatch
 	candSince   time.Time
 	relayChg    relayChange // last relay holder change, shown to clients
+	hb          holdBack    // 0.8.7: why the chosen primary does not hold the relay (holdlog.go)
 	rc          *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
 	lockApplied int         // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
 	cardGen     int         // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
 }
 
 var app *App
+
+// bestEffort: a writer whose errors are ignored (a console that may not exist).
+type bestEffort struct{ w io.Writer }
+
+func (b bestEffort) Write(p []byte) (int, error) {
+	b.w.Write(p)
+	return len(p), nil
+}
 
 // logMu guards logBuf only. logf is called while a.mu is held (saveDB, leaveLocked),
 // so it must never take a.mu.
@@ -418,7 +427,10 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		if st, _ := f.Stat(); st != nil && st.Size() > 5<<20 {
 			f.Truncate(0)
 		}
-		log.SetOutput(io.MultiWriter(os.Stdout, f))
+		// 0.8.7: the file first, and the console only when there is one. A Windows service
+		// has no console: io.MultiWriter stopped at the failed console write, so nothing
+		// ever reached actiontunnel.log on Windows.
+		log.SetOutput(io.MultiWriter(f, bestEffort{os.Stdout}))
 	}
 	exe := installedExe()
 	go cleanOldExes()

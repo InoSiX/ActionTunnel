@@ -1688,6 +1688,7 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 	cl, addr, err := a.peerClient(id, timeout)
 	if err != nil {
 		if !strings.Contains(err.Error(), "unknown node") {
+			a.noteFail(id, method, path, err)
 			a.markReach(id, false)
 		}
 		return nil, err
@@ -1703,6 +1704,7 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 	}
 	resp, err := cl.Do(req)
 	if err != nil {
+		a.noteFail(id, method, path, err)
 		a.markReach(id, false)
 		return nil, err
 	}
@@ -1758,6 +1760,7 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 	resp, err := cl.Do(req)
 	if err != nil {
 		if r.Context().Err() == nil {
+			a.noteFail(target, r.Method, r.URL.Path, err)
 			a.markReach(target, false)
 		}
 		fail(w, 502, "the device did not answer: "+err.Error()+a.notAnsweringHint(target))
