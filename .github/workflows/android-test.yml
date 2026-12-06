@@ -21,6 +21,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # 0.8.7: the same debug key every time (kept in the Actions cache, never in the repo), so
+      # a new test APK installs over the last one instead of failing with "update incompatible"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-test-debug-keystore-v1
       - name: Build the test APK
         working-directory: source/android
         run: |

@@ -209,6 +209,7 @@ object NativeVoice {
     private class Listener(val g: Int) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (g != gen) return
+            VLog.i("socket open")
             webSocket.send(jobj("t" to "connect", "server" to "", "user" to "", "password" to "", "device" to "").toString())
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -227,11 +228,13 @@ object NativeVoice {
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
+            VLog.w("socket failed: $t")
             ui { if (g == gen) { if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
+            VLog.i("socket closed: $code $reason")
             ui { if (g == gen) { status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
@@ -242,6 +245,8 @@ object NativeVoice {
         when (m.s("t")) {
             "ready" -> {
                 me = m.optLong("me"); status = "on"; err = ""
+                VLog.i("voice ready (session $me)")
+                Speaker.start() // plays silence until someone talks: keeps call audio steady
                 rootPerms = m.optLong("perms", VP_TEXT or VP_MAKE_TEMP)
                 if (wantChan.isNotEmpty()) send(jobj("t" to "mkchan", "name" to wantChan))
                 if (muted || deaf) send(jobj("t" to if (deaf) "deaf" else "mute", "on" to true))
@@ -295,8 +300,8 @@ object NativeVoice {
                 if (!m.b("welcome")) { unread++; VoiceNotify.message(msg) }
             }
             "notice" -> note(m.s("text"))
-            "error" -> { err = m.s("text"); me = 0; status = "off" }
-            "closed" -> { if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
+            "error" -> { VLog.w("server error: ${m.s("text")}"); err = m.s("text"); me = 0; status = "off" }
+            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
         }
         tick++
     }
@@ -324,7 +329,7 @@ object NativeVoice {
             talkUntil.forEach { (s, u) -> talking[s] = u }; talkUntil.clear()
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
-            if (status == "off" && now - lastTry > 10_000) connect()
+            if (status == "off" && now - lastTry > 10_000) { VLog.i("reconnecting"); connect() }
             else if (connected && wantChan.isNotEmpty() && chanName(myChannel()) != wantChan && now - healAt > 4000) {
                 healAt = now; send(jobj("t" to "mkchan", "name" to wantChan))
             }
@@ -349,7 +354,7 @@ object NativeVoice {
         trim()
     }
     fun toggleMute() { muted = !muted; if (!muted && deaf) { deaf = false; send(jobj("t" to "deaf", "on" to false)) }; send(jobj("t" to "mute", "on" to muted)); Mic.update(); VoiceService.refresh() }
-    fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.stop(); Mic.update(); VoiceService.refresh() }
+    fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.flush(); Mic.update(); VoiceService.refresh() }
     fun useOpenMic(on: Boolean) { VoiceCfg.changeMode(if (on) VoiceCfg.VAD else VoiceCfg.PTT) }
     /** The talk button (or the volume key): held down, or with "tap to toggle", each press switches. */
     fun talk(down: Boolean) {
@@ -417,42 +422,48 @@ object VoiceNotify {
     }
 }
 
-/** Incoming voice: an Opus decoder and a player for each person talking. */
+/**
+ * Incoming voice: an Opus decoder for each person talking, and ONE player for the whole time in
+ * voice that mixes everyone and plays silence in between. 0.8.7: before, each person had their
+ * own player that went idle when they stopped; with nothing playing, Android takes call mode
+ * back after a few seconds, and the next words started with a gap and a route change (heard
+ * as voice dropping out).
+ */
 internal object Speaker {
-    private class Voice(val dec: MediaCodec, val track: AudioTrack) { var last = 0L; var pts = 0L }
+    private const val FRAME = 960 // 20 ms at 48 kHz
+    private class Voice(val dec: MediaCodec) {
+        var last = 0L; var pts = 0L
+        val q = java.util.ArrayDeque<ShortArray>()
+        var primed = false // has a small cushion of frames before it starts to play
+    }
     private val voices = HashMap<Long, Voice>()
-    private val th = HandlerThread("voice-play").apply { start() }
+    private val lock = Object()
+    private val th = HandlerThread("voice-decode").apply { start() }
     private val h = Handler(th.looper)
+    @Volatile private var mixRun = false
+    @Volatile private var mixGen = 0
+    private var mixer: Thread? = null
 
     fun frame(s: Long, b: ByteArray, off: Int, len: Int) {
         if (len <= 0) return
         val data = b.copyOfRange(off, off + len)
-        h.post { play(s, data) }
+        h.post { decode(s, data) }
+        if (!mixRun) start()
     }
 
     private fun opusHead(): ByteArray = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("OpusHead".toByteArray()); put(1); put(1); putShort(0); putInt(48000); putShort(0); put(0)
     }.array()
 
-    private fun open(): Voice? = try {
+    private fun openDec(): Voice? = try {
         val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1)
         f.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead()))
         f.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0, 0L))
         f.setByteBuffer("csd-2", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0, 80_000_000L))
         val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
         dec.configure(f, null, null, 0); dec.start()
-        val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val attrs = if (VoiceCfg.callStream)
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-        else AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-        val tr = AudioTrack.Builder()
-            .setAudioAttributes(attrs)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(min, 48000 * 2 / 2)) // up to half a second
-            .setTransferMode(AudioTrack.MODE_STREAM).build()
-        tr.play()
-        Voice(dec, tr)
-    } catch (e: Exception) { android.util.Log.w("ActionTunnelVoice", "decoder: $e"); null }
+        Voice(dec)
+    } catch (e: Exception) { VLog.w("decoder: $e"); null }
 
     /** This person's volume here × the overall volume, quieter while we talk if chosen. */
     private fun gain(s: Long): Float {
@@ -461,23 +472,9 @@ internal object Speaker {
         return g
     }
 
-    private fun scale(pcm: ByteArray, g: Float) {
-        if (g in 0.99f..1.01f) return
-        var i = 0
-        while (i + 1 < pcm.size) {
-            val x = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xff)).toShort()
-            val y = (x * g).toInt().coerceIn(-32768, 32767)
-            pcm[i] = (y and 0xff).toByte(); pcm[i + 1] = (y shr 8).toByte()
-            i += 2
-        }
-    }
-
-    private fun play(s: Long, data: ByteArray) {
-        val v = voices[s] ?: open()?.also { voices[s] = it } ?: return
-        val now = System.currentTimeMillis()
-        // after a pause, a little silence first: a cushion against frames arriving unevenly
-        if (now - v.last > 200) { val z = ByteArray(48 * 2 * 60); v.track.write(z, 0, z.size, AudioTrack.WRITE_NON_BLOCKING) }
-        v.last = now
+    private fun decode(s: Long, data: ByteArray) {
+        val v = synchronized(lock) { voices[s] } ?: openDec()?.also { synchronized(lock) { voices[s] = it } } ?: return
+        v.last = System.currentTimeMillis()
         try {
             val i = v.dec.dequeueInputBuffer(20_000)
             if (i >= 0) {
@@ -490,23 +487,102 @@ internal object Speaker {
                 val o = v.dec.dequeueOutputBuffer(info, 5_000)
                 if (o >= 0) {
                     if (info.size > 0) {
-                        val buf = v.dec.getOutputBuffer(o)!!
-                        val pcm = ByteArray(info.size); buf.position(info.offset); buf.get(pcm)
-                        scale(pcm, gain(s))
-                        v.track.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
+                        val buf = v.dec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
+                        buf.position(info.offset)
+                        val pcm = ShortArray(info.size / 2); buf.asShortBuffer().get(pcm)
+                        synchronized(lock) {
+                            v.q.addLast(pcm)
+                            while (v.q.size > 15) v.q.removeFirst() // more than 300 ms behind: catch up
+                        }
                     }
                     v.dec.releaseOutputBuffer(o, false); break
                 } else if (o == MediaCodec.INFO_TRY_AGAIN_LATER) tries++
             }
         } catch (e: Exception) {
-            android.util.Log.w("ActionTunnelVoice", "decode: $e"); close(s)
+            VLog.w("decode: $e"); close(s)
         }
         // people who stopped talking a while ago give their decoder back
-        voices.entries.filter { now - it.value.last > 60_000 }.map { it.key }.forEach { close(it) }
+        val now = System.currentTimeMillis()
+        synchronized(lock) { voices.entries.filter { now - it.value.last > 60_000 && it.value.q.isEmpty() }.map { it.key } }.forEach { close(it) }
     }
 
-    private fun close(s: Long) { voices.remove(s)?.let { v -> try { v.dec.stop(); v.dec.release() } catch (_: Exception) {}; try { v.track.stop(); v.track.release() } catch (_: Exception) {} } }
-    fun stop() { h.post { voices.keys.toList().forEach { close(it) } } }
+    private fun close(s: Long) {
+        val v = synchronized(lock) { voices.remove(s) } ?: return
+        try { v.dec.stop(); v.dec.release() } catch (_: Exception) {}
+    }
+
+    /** Starts the player (once per time in voice): it runs until voice ends. */
+    @Synchronized fun start() {
+        if (mixRun) return
+        mixRun = true
+        val g = ++mixGen
+        mixer = Thread({ mix(g) }, "voice-play").also { it.priority = Thread.MAX_PRIORITY; it.start() }
+    }
+
+    private fun mix(myGen: Int) {
+        var tr: AudioTrack? = null
+        var stream = VoiceCfg.callStream
+        var under = 0
+        try {
+            fun open(): AudioTrack {
+                val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val attrs = if (VoiceCfg.callStream)
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                else AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                val t = AudioTrack.Builder().setAudioAttributes(attrs)
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(min, FRAME * 2 * 6)) // about 120 ms
+                    .setTransferMode(AudioTrack.MODE_STREAM).build()
+                t.play(); stream = VoiceCfg.callStream
+                VLog.i("player started (${if (stream) "call" else "media"} audio)")
+                return t
+            }
+            tr = open()
+            val out = ShortArray(FRAME)
+            val acc = IntArray(FRAME)
+            while (mixRun && mixGen == myGen) {
+                if (stream != VoiceCfg.callStream) { try { tr?.stop(); tr?.release() } catch (_: Exception) {}; tr = open() }
+                java.util.Arrays.fill(acc, 0)
+                synchronized(lock) {
+                    for ((s, v) in voices) {
+                        if (!v.primed) { if (v.q.size >= 3) v.primed = true else continue } // a 60 ms cushion before playing
+                        val f = v.q.pollFirst()
+                        if (f == null) { v.primed = false; continue }
+                        val g = gain(s)
+                        val n = minOf(f.size, FRAME)
+                        for (k in 0 until n) acc[k] += (f[k] * g).toInt()
+                    }
+                }
+                for (k in 0 until FRAME) out[k] = acc[k].coerceIn(-32768, 32767).toShort()
+                val t = tr ?: break
+                val w = t.write(out, 0, FRAME, AudioTrack.WRITE_BLOCKING) // paces the loop: 20 ms a frame
+                if (w < 0) { VLog.w("player write failed: $w"); try { t.stop(); t.release() } catch (_: Exception) {}; tr = open() }
+                val u = t.underrunCount
+                if (u != under) { VLog.i("player underrun (${u - under})"); under = u }
+            }
+        } catch (e: Exception) {
+            VLog.w("player: $e")
+        } finally {
+            try { tr?.stop(); tr?.release() } catch (_: Exception) {}
+            if (mixGen == myGen) mixRun = false
+            VLog.i("player stopped")
+        }
+    }
+
+    /** Ends playback and gives back every decoder (voice ended, or deafened). */
+    fun stop() {
+        mixRun = false
+        h.post { synchronized(lock) { voices.keys.toList() }.forEach { close(it) } }
+    }
+
+    /** Deafened: no voices, but the player keeps running so call audio stays put. */
+    fun flush() { h.post { synchronized(lock) { voices.keys.toList() }.forEach { close(it) } } }
+}
+
+/** The voice log (adb logcat -s ActionTunnelVoice): connections, the player and the microphone. */
+object VLog {
+    fun i(m: String) { android.util.Log.i("ActionTunnelVoice", m) }
+    fun w(m: String) { android.util.Log.w("ActionTunnelVoice", m) }
 }
 
 /**
@@ -569,6 +645,7 @@ internal object Mic {
             val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             e.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); e.start(); enc = e
             r.startRecording()
+            VLog.i("microphone on (${VoiceCfg.bitrate / 1000} kbit/s, ${if (processed) "voice processing" else "raw"})")
             val pcm = ByteArray(960 * 2)
             var pts = 0L; var hang = 0; var sending = false; var tail = 0; var meter = 0
             val info = MediaCodec.BufferInfo()
@@ -628,13 +705,14 @@ internal object Mic {
                 if (stopping && !sending) break
             }
         } catch (x: Exception) {
-            android.util.Log.w("ActionTunnelVoice", "mic: $x"); broken = true
+            VLog.w("mic: $x"); broken = true
             post.post { NativeVoice.err = "The microphone could not be used: ${x.message ?: x.javaClass.simpleName}" }
         } finally {
             fx.forEach { try { it.release() } catch (_: Exception) {} }
             try { rec?.stop() } catch (_: Exception) {}; try { rec?.release() } catch (_: Exception) {}
             try { enc?.stop() } catch (_: Exception) {}; try { enc?.release() } catch (_: Exception) {}
             run = false; restart = false
+            VLog.i("microphone off")
             post.post { NativeVoice.speaking = false; NativeVoice.level = -90f; Mic.update() }
         }
     }
