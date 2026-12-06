@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859604858,
+  "expires": 1859613090,
   "files": {
     "linux-amd64": {
-      "sha256": "fc86fe5cc71a586ba29190a3bfb60da059c0f6499ff6fbc33e9c04acb50fb964",
-      "size": "21668000",
+      "sha256": "e8ade49ee9a95261f5d15f9079b41cf81658785906ae88d0429ea103ea0a3f88",
+      "size": "21377208",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "a876c6ca1256039ecde22236ef0fa62fbcef323b54d07cd770d32d393370e56f",
-      "size": "20185248",
+      "sha256": "331a89b09188c1a025aeb9dfe1ccc9ee82468a395c8b458f9b73638d83e6bcf5",
+      "size": "20250808",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "eef29b30db700df5c72199fa0b08abf121d13e99698f22ffe1d7efaec61b85e6",
-      "size": "31122555",
-      "url": "android/ActionTunnel-0.8.4.apk"
+      "sha256": "1aa8960c754a0092414324df4162502d9be2efec5bbc1ea00cdddb7afbe267b2",
+      "size": "31138935",
+      "url": "android/ActionTunnel-0.8.5.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "c99e3c6aeef27387515cabe44df24a3dd7c6dc81d579df992e9f245d8ced95cd",
-      "size": "8983274",
-      "url": "linux-x64/actiontunnel_0.8.4_amd64.deb"
+      "sha256": "d037287ccc93624eb9ec811a4093465dbd0563c96cd8d727368d3425ab3c8b99",
+      "size": "6895196",
+      "url": "linux-x64/actiontunnel_0.8.5_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "8adf429f7d7bcdb15fb2ac909cde89e89f3c0ed37a9990d2b460ca30862efb22",
-      "size": "8213506",
-      "url": "raspberry-pi-arm64/actiontunnel_0.8.4_arm64.deb"
+      "sha256": "259dc19ef9a2f030f3d83ae8dc1dd80ff80230a6e63c99451e2cbf828f8b5b65",
+      "size": "6268808",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.5_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "885ea922ab2279b536d3c95b0f0d075f7ea6a72113562abd1725dee3a8553930",
-      "size": "9000960",
-      "url": "synology/ActionTunnel-0.8.4-x86_64.spk"
+      "sha256": "58c1902fb4c775a19801f6488a54a20b5d9e442fb14eac4848741f9784ca1bf5",
+      "size": "8724480",
+      "url": "synology/ActionTunnel-0.8.5-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "d17699577b0b2df61dffa480ecf3e7ab8b96e2f1ca9cb8677e8c3cff66eadf48",
-      "size": "9007584",
-      "url": "windows/ActionTunnel-0.8.4-Setup.exe"
+      "sha256": "8194f12d378bb03eb879f72faa132a09a4996d14c84b752bf540b2c16de03a9f",
+      "size": "8802439",
+      "url": "windows/ActionTunnel-0.8.5-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "d17699577b0b2df61dffa480ecf3e7ab8b96e2f1ca9cb8677e8c3cff66eadf48",
-      "size": "9007584",
-      "url": "windows/ActionTunnel-0.8.4-Setup.exe"
+      "sha256": "8194f12d378bb03eb879f72faa132a09a4996d14c84b752bf540b2c16de03a9f",
+      "size": "8802439",
+      "url": "windows/ActionTunnel-0.8.5-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "02e62e548ee1c6b95e6b7f0171d6f1b8e4c64280c331a2579b8ba11ea29c1c5a",
-      "size": "22345216",
+      "sha256": "006c56fc6d6a2fc20cd327d7db14cc90316984374cd71cd914b1ca2f4f3e54f0",
+      "size": "22081024",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "82ba2fecbb8bb1064e4037cf69105c406ceed907af7745016a0dc238a64e5aa7",
+      "sha256": "6588434fb6f86fedb379bbbc0f63888327489385986dc305ecfeaf5a8cb10dd3",
       "size": "515072",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "3805202975533526ea339c6b8af406a9c308148715a03b7a0bcae2cffc447d7c",
+      "sha256": "c96bb2e259290f67db889c5fbcd5605496b420b977a9467ab000db643e68a871",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Master Recovery: a printed recovery card replaces the recovery email.",
-  "sig": "cp6yOpp1Id6u0RwdooGmzA3176fcGp+pzs/CNlI62ksQu53d3dMYfXqXEyNRFtjwhU9FtVKD0SCIS54HcyhUDw==",
-  "version": "0.8.4"
+  "notes": "Lockdown, a step-by-step recovery wizard, replacing a lost recovery card, and sign-in QR code limits",
+  "sig": "YOKJ0aWU+AKE6H4vUtR2SJTaGuAI+f0oVug21QVym8HvgiiPuSCLxerl7l073AoCh1Fa6y+6s3mmqNT7DH1KCQ==",
+  "version": "0.8.5"
 }
