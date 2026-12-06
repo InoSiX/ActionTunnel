@@ -566,7 +566,18 @@ func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		cmd := exec.Command(dst, "-hide_banner", "-version")
 		hideWindow(cmd)
-		ver, _ := cmd.Output()
+		ver, err := cmd.Output()
+		if err != nil || !strings.HasPrefix(string(ver), "ffmpeg version") {
+			// a download that does not run is not an install
+			os.Remove(dst)
+			msg := "the downloaded ffmpeg does not run on this device"
+			if err != nil {
+				msg += ": " + err.Error()
+			}
+			ffmpegSet(func(s *ffmpegState) { s.State, s.Error = "error", msg })
+			a.auditLog(c, "ffmpeg.install", msg, false)
+			return
+		}
 		line, _, _ := strings.Cut(string(ver), "\n")
 		line = strings.TrimSpace(line)
 		ffmpegSet(func(s *ffmpegState) { s.State, s.Version = "done", line })
