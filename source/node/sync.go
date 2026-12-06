@@ -124,9 +124,13 @@ func (a *App) relayOrderFull() []string {
 			order = append(order, r.ID)
 		}
 	}
+	rest := []string{}
 	for _, r := range a.recList("node") {
-		order = append(order, r.ID)
+		rest = append(rest, r.ID)
 	}
+	// 0.8.7: among the devices not placed by hand, a NAS or server before a desktop
+	sort.SliceStable(rest, func(i, j int) bool { return a.typeRank(rest[i]) < a.typeRank(rest[j]) })
+	order = append(order, rest...)
 	first, last := make([]string, 0, len(order)), []string{}
 	for _, id := range order {
 		if a.masterEligible(id) {
@@ -198,7 +202,10 @@ func (a *App) publishSelfLocked() {
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
-	n.Laptop, n.Portable, n.Epoch = a.node.Laptop, isPortable(), a.node.Epoch
+	n.Type, n.TypeSet = a.selfTypeLocked()
+	// 0.8.7: Portable follows the device type, so devices still on 0.8.6 stop ranking a NAS
+	// with a notebook board as a laptop once the NAS is updated
+	n.Laptop, n.Portable, n.Epoch = a.node.Laptop, n.Type == "laptop", a.node.Epoch
 	n.SysRoots = roots
 	n.ListenIPs = a.node.ListenIPs
 	n.Holder = a.lastHolder // the settled view only, never the guess of the first seconds
@@ -309,7 +316,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "type": n.Type, "typeSet": n.TypeSet, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {
@@ -371,7 +378,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	st := a.settings()
 	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
-		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON()}
+		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON()}
 	if c.U.can("devices.config", a.node.NodeID) {
 		safe := *st
 		safe.PushKey = ""

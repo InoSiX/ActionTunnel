@@ -112,7 +112,7 @@ fun DeviceSettingsScreen() {
         if (cfg != null) {
             item { GeneralCard(node) { k, v -> AppState.scope.launchSafe { save(k to v) } } }
             item { FoldersCard(id, node) { ver++ } }
-            item { ConnectionCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
+            item { ConnectionCard(node, cfg?.optString("autoType", "desktop") ?: "desktop") { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
             item { SiteCard() }
             item { ReachCard(id, n) }
             item { AdvancedCard(node) { pairs -> AppState.scope.launchSafe { save(*pairs.toTypedArray()) } } }
@@ -320,7 +320,7 @@ private fun EditFolderDialog(id: String, f: JSONObject, onDismiss: () -> Unit, o
 }
 
 @Composable
-private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) -> Unit) {
+private fun ConnectionCard(node: JSONObject, autoType: String, save: (List<Pair<String, Any?>>) -> Unit) {
     val key = node.s("nodeId")
     var mode by remember(key) { mutableStateOf(node.s("mode", "direct")) }
     var upnp by remember(key) { mutableStateOf(node.b("upnp")) }
@@ -329,6 +329,7 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
     var token by remember(key) { mutableStateOf("") }
     var url by remember(key) { mutableStateOf(node.s("ddnsUrl")) }
     var laptop by remember(key) { mutableStateOf(node.b("laptop")) }
+    var devType by remember(key) { mutableStateOf(node.s("deviceType")) }
     var scheme by remember(key) { mutableStateOf(node.s("webUiScheme")) }
     Card(padding = 12) {
         Text("Connection", fontWeight = FontWeight.SemiBold)
@@ -341,6 +342,10 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
             else -> "Only devices on the same network connect directly. Away from home they still reach it through the Cluster Master, if there is one."
         }, color = muted(), fontSize = 12.sp)
         Toggle("Open the port on the router automatically (UPnP)", upnp) { upnp = it }
+        // 0.8.7: device type; a laptop holds the Cluster Master role only when no other device is on
+        val typeNames = mapOf("nas" to "NAS", "server" to "Server", "desktop" to "Desktop", "laptop" to "Laptop")
+        SelectField("Device type", devType, listOf("" to "Automatic: ${typeNames[autoType] ?: "Desktop"}") + typeNames.toList()) { devType = it }
+        Text("A laptop holds the Cluster Master role only when no other device is on. Set NAS, server or desktop if it was detected wrong.", color = muted(), fontSize = 12.sp)
         Toggle("This is a laptop: often away from home, reached at its own address", laptop) { laptop = it }
         if (AppState.nodeObj(key)?.s("os") == "synology" || node.s("webUiScheme").isNotEmpty() || isNasNode(key))
             SelectField("DSM opens with", scheme, listOf("" to "As DSM is set up", "https" to "HTTPS (5001)", "http" to "HTTP (5000)")) { scheme = it }
@@ -351,7 +356,7 @@ private fun ConnectionCard(node: JSONObject, save: (List<Pair<String, Any?>>) ->
         if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Changing how devices connect takes effect after a restart; you'll be asked.", color = muted(), fontSize = 12.sp)
         Button({
-            save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
+            save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "deviceType" to devType, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
         }, Modifier.fillMaxWidth()) { Text("Save connection settings") }
     }
 }

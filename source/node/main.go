@@ -131,6 +131,7 @@ type NodeConf struct {
 	WebUI       string           `json:"webUi,omitempty"`       // the device's own web interface, overrides the detected one
 	WebUIScheme string           `json:"webUiScheme,omitempty"` // Synology: "http" or "https" for DSM; "" = as DSM is set up (0.6.3)
 	Laptop      bool             `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
+	DeviceType  string           `json:"deviceType,omitempty"`  // 0.8.7: nas, server, desktop or laptop set by hand; "" = detected (portable.go)
 
 	Mode        string   `json:"mode"` // lan, direct, vpn, relay
 	ListenIPs   []string `json:"listenIps"`

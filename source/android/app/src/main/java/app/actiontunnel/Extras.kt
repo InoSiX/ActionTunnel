@@ -79,11 +79,23 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
 
 @Composable
 fun RelayBanner() {
-    val c = AppState.site.optJSONObject("relayChange") ?: return
     var seen by remember { mutableStateOf(Store.long("relay.seen", 0)) }
-    if (c.l("time") <= seen) return
+    val c = AppState.site.optJSONObject("relayChange")
+    if (c == null || c.l("time") <= seen) { HoldBackBanner(); return }
     Banner("Cluster Master changed: ${c.s("fromName")} → ${c.s("toName")}, because ${c.s("why")}. Connections from outside the home move there and may drop for a moment.", warnC()) {
         TextButton({ Store.putLong("relay.seen", c.l("time")); seen = c.l("time") }) { Text("OK") }
+    }
+}
+
+// 0.8.7: the preferred Cluster Master is kept out of the role, and why
+@Composable
+private fun HoldBackBanner() {
+    val h = AppState.site.optJSONObject("holdBack") ?: return
+    val k = h.s("primary") + h.s("holder") + h.s("kind")
+    var hidden by remember { mutableStateOf("") }
+    if (h.s("kind") == "settling" || h.s("kind") == "confirming" || hidden == k) return
+    Banner("${h.s("holderName")} is the Cluster Master, not ${h.s("primaryName")}: ${h.s("why")}." + (if (h.s("fix").isNotEmpty()) " " + h.s("fix") else ""), warnC()) {
+        TextButton({ hidden = k }) { Text("Hide") }
     }
 }
 

@@ -120,7 +120,9 @@ type NodeRec struct {
 	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
 	DoubleNAT bool            `json:"doubleNat,omitempty"` // behind two routers: UPnP opens only the inner one (0.6.3)
 	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
-	Portable  bool            `json:"portable,omitempty"`  // 0.8.6: its firmware says it is a laptop or tablet
+	Portable  bool            `json:"portable,omitempty"`  // 0.8.6: it is a laptop or tablet (0.8.7: the device type below is laptop)
+	Type      string          `json:"type,omitempty"`      // 0.8.7: nas, server, desktop or laptop (set by hand or detected)
+	TypeSet   bool            `json:"typeSet,omitempty"`   // 0.8.7: Type was chosen by hand
 	Epoch     int             `json:"epoch,omitempty"`     // 0.8.6: the Master Recovery it has applied
 	ListenIPs []string        `json:"listenIps,omitempty"` // only these adapters, when set (0.6.5)
 	Holder    string          `json:"holder,omitempty"`    // the relay holder as this device sees it (0.6.5)

@@ -22,6 +22,12 @@ type holdBack struct {
 	failWhy map[string]string    // node ID -> the last call that failed, and its error
 	resets  map[string]int       // node ID -> times its online minute started over
 	resetAt map[string]time.Time // node ID -> when it last started over
+	// 0.8.7: shown in the apps (site JSON "holdBack") and raised as an alert
+	pair    string    // primary|holder of the current hold-back
+	since   time.Time // when the primary stopped holding the relay
+	kind    string    // the reason's key
+	text    string    // the reason, as logged
+	alerted string    // the key last raised as an alert
 }
 
 // noteFail records which call to a device failed, for the reason line. Caller does not hold a.mu.
@@ -76,9 +82,11 @@ func (a *App) holdBackReasonLocked(p, h string) (key, text string) {
 	case p != a.node.NodeID && n.Epoch < a.node.Epoch:
 		return "epoch", fmt.Sprintf("%s has not applied Master Recovery %d (it reports %d), so it goes after every other device until it does", pn, a.node.Epoch, n.Epoch)
 	case !a.settings().LaptopMaster && a.laptopNode(p):
-		how := "its firmware reports a portable chassis"
-		if p == a.node.NodeID && a.node.Laptop || p != a.node.NodeID && n.Laptop {
-			how = "it is marked as a laptop in Settings › Connection"
+		how := "detected from its firmware; set its device type in Settings › Connection if that is wrong"
+		if p == a.node.NodeID && a.node.DeviceType == "laptop" || p != a.node.NodeID && n.TypeSet {
+			how = "its device type is set to Laptop in Settings › Connection"
+		} else if p == a.node.NodeID && a.node.Laptop || p != a.node.NodeID && n.Laptop {
+			how = "it is marked as often away from home in Settings › Connection"
 		}
 		return "laptop", pn + " counts as a laptop (" + how + "), and laptops hold the role only when no other device is on"
 	}
@@ -122,13 +130,72 @@ func (a *App) logHoldBackLocked(h string) {
 			a.hb.key = ""
 			logf("Cluster Master: the chosen primary holds the role again")
 		}
+		a.hb.pair, a.hb.kind, a.hb.text = "", "", ""
 		return
 	}
-	key, text := a.holdBackReasonLocked(p, h)
-	key = p + "|" + h + "|" + key
+	kind, text := a.holdBackReasonLocked(p, h)
+	if pair := p + "|" + h; pair != a.hb.pair {
+		a.hb.pair, a.hb.since = pair, time.Now()
+	}
+	a.hb.kind, a.hb.text = kind, text
+	a.alertHoldBackLocked(p, h)
+	key := a.hb.pair + "|" + kind
 	if key == a.hb.key && time.Since(a.hb.logged) < 10*time.Minute {
 		return
 	}
 	a.hb.key, a.hb.logged = key, time.Now()
 	logf("Cluster Master is not the chosen primary: %s", text)
+}
+
+// holdBackJSON: for the apps, why the preferred Cluster Master does not hold the role, as this
+// device sees it; nil when it does. Caller holds a.mu.
+func (a *App) holdBackJSON() any {
+	if a.hb.pair == "" || a.hb.text == "" {
+		return nil
+	}
+	p, h, _ := strings.Cut(a.hb.pair, "|")
+	nm := func(id string) string {
+		if n := decode[NodeRec](a.recGet("node", id)); n != nil {
+			return n.Name
+		}
+		return id
+	}
+	return map[string]any{"primary": p, "primaryName": nm(p), "holder": h, "holderName": nm(h), "kind": a.hb.kind,
+		"why": a.hb.text, "since": a.hb.since.Unix(), "fix": holdBackFix[a.hb.kind], "by": a.node.Name}
+}
+
+// holdBackFix: what the user can do about each reason.
+var holdBackFix = map[string]string{
+	"laptop":   "If it is not a laptop, set its device type (NAS, server or desktop) on that device in Settings › Connection. Or let laptops be the Cluster Master in Settings › Connection › The whole cluster.",
+	"epoch":    "Update it, or open it once so it applies the Master Recovery; it takes the role back by itself after that.",
+	"failing":  "Check the network map: calls to it fail from this device. Its address, a firewall or a busy disk are the usual causes.",
+	"settling": "Nothing to do unless this lasts: it takes over after a minute without a failed call.",
+	"other":    "Send the logs from Diagnostics.",
+}
+
+// alertHoldBackLocked: the device holding the relay in place of the preferred one raises an
+// alert once the preferred one has been kept out for three minutes for a reason that is not
+// simply "it is off", once per reason. Caller holds a.mu.
+func (a *App) alertHoldBackLocked(p, h string) {
+	switch a.hb.kind {
+	case "removed", "never", "quiet", "departed:shutdown", "departed:sleep", "departed:restart", "departed:stopped":
+		return
+	}
+	if strings.HasPrefix(a.hb.kind, "departed") || h != a.node.NodeID || time.Since(a.hb.since) < 3*time.Minute {
+		return
+	}
+	key := a.hb.pair + "|" + a.hb.kind
+	if a.hb.alerted == key {
+		return
+	}
+	a.hb.alerted = key
+	hj, _ := a.holdBackJSON().(map[string]any)
+	if hj == nil {
+		return
+	}
+	body := fmt.Sprintf("%s is the preferred Cluster Master, but %s still holds the role: %s.", hj["primaryName"], hj["holderName"], a.hb.text)
+	if f := holdBackFix[a.hb.kind]; f != "" {
+		body += " " + f
+	}
+	go a.raise("relay_held", "", "Cluster Master not handed back", body, "warn")
 }

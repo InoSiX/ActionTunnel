@@ -51,7 +51,7 @@ func (a *App) hNodeSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	n.VPN = VPNConf{Pub: a.node.VPN.Pub} // the private key never leaves the device
 	n.DDNSToken = map[bool]string{true: "set", false: ""}[a.node.DDNSToken != ""]
 	out := map[string]any{"node": n, "interfaces": vpnAdapters(), "nets": localNets(), "version": version, "os": osName(), "dataDir": a.dir,
-		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP}
+		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP, "autoType": autoDeviceType(a.node.Laptop)}
 	a.mu.Unlock()
 	writeJSON(w, 200, out)
 }
@@ -155,6 +155,11 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 		if json.Unmarshal(p.Value, &port) != nil || port < 1024 || port > 65535 {
 			delete(nn.Pending, "port")
 		}
+	}
+	if _, ok := deviceTypes[nn.DeviceType]; !ok && nn.DeviceType != "" {
+		a.mu.Unlock()
+		fail(w, 400, "unknown device type")
+		return
 	}
 	if nn.SampleSec < 1 || nn.SampleSec > 60 {
 		nn.SampleSec = 2

@@ -50,13 +50,69 @@ var portableOnce = sync.OnceValue(detectPortable)
 // isPortable: this device's firmware says it is a laptop or tablet (read once).
 func isPortable() bool { return portableOnce() }
 
-// laptopNode: the device is a laptop, marked by hand or by its firmware. Caller holds a.mu.
+// laptopNode: the device is a laptop, by its device type (0.8.7), or for a device that does
+// not publish one, marked by hand or by its firmware. Caller holds a.mu.
 func (a *App) laptopNode(id string) bool {
+	return a.nodeType(id) == "laptop"
+}
+
+// ---------- 0.8.7: device type ----------
+//
+// Each device has a type: NAS, server, desktop or laptop. It is detected (a Synology is a NAS;
+// a portable chassis with a battery is a laptop; anything else a desktop) unless it was set by
+// hand in Settings › Connection, which always wins. Laptops stay out of the Cluster Master
+// roles; among the devices not placed in the relay order by hand, a NAS or server comes first.
+
+var deviceTypes = map[string]string{"nas": "NAS", "server": "Server", "desktop": "Desktop", "laptop": "Laptop"}
+
+// autoDeviceType: the type this device detects for itself.
+func autoDeviceType(laptopMark bool) string {
+	switch {
+	case osName() == "synology":
+		return "nas"
+	case laptopMark || isPortable():
+		return "laptop"
+	}
+	return "desktop"
+}
+
+// selfTypeLocked: this device's type, and whether it was set by hand. Caller holds a.mu.
+func (a *App) selfTypeLocked() (string, bool) {
+	if _, ok := deviceTypes[a.node.DeviceType]; ok {
+		return a.node.DeviceType, true
+	}
+	return autoDeviceType(a.node.Laptop), false
+}
+
+// nodeType: a device's type; for a device before 0.8.7, from its laptop flags. Caller holds a.mu.
+func (a *App) nodeType(id string) string {
 	if id == a.node.NodeID {
-		return a.node.Laptop || isPortable()
+		t, _ := a.selfTypeLocked()
+		return t
 	}
 	n := decode[NodeRec](a.recGet("node", id))
-	return n != nil && (n.Laptop || n.Portable)
+	switch {
+	case n == nil:
+		return ""
+	case deviceTypes[n.Type] != "":
+		return n.Type
+	case n.Laptop || n.Portable:
+		return "laptop"
+	case n.OS == "synology":
+		return "nas"
+	}
+	return "desktop"
+}
+
+// typeRank: always-on devices first. Caller holds a.mu.
+func (a *App) typeRank(id string) int {
+	switch a.nodeType(id) {
+	case "nas", "server":
+		return 0
+	case "laptop":
+		return 2
+	}
+	return 1
 }
 
 // masterEligible: the device may hold the relay or a Cluster Master role in the usual order:

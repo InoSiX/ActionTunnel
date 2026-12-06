@@ -638,6 +638,9 @@ ACT.updAll=()=>{const p=updPending();dialog({title:"Action Tunnel "+siteLatest()
  body:p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(siteLatest())}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></div>`).join("")||'<p class="good">Everything is up to date.</p>'})};
 // The relay holder changed: phones and PCs outside the home reconnect through the new one.
 function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let seen=0;try{seen=+localStorage.getItem("at_relay_seen")||0}catch(e){}
+ const hb=S.site&&S.site.holdBack;let hbSeen="";try{hbSeen=sessionStorage.getItem("at_hb")||""}catch(e){}
+ if((!c||c.time<=seen)&&hb&&hb.kind!=="settling"&&hb.kind!=="confirming"&&hbSeen!==hb.primary+hb.holder+hb.kind){b.classList.remove("hide");
+  b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${esc(hb.holderName)} is the Cluster Master, not ${esc(hb.primaryName)}</b> (since ${ago(hb.since)}): ${esc(hb.why)}.${hb.fix?" "+esc(hb.fix):""}</span><button class="btn sm" data-act="go" data-arg="settings/connection">Settings</button><button class="btn sm ghost" data-act="hbHide" data-arg="${esc(hb.primary+hb.holder+hb.kind)}">Hide</button>`;return}
  if(!c||c.time<=seen){b.classList.add("hide");return}
  b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Cluster Master changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
 // configurations that clash (0.6.5): another site on the network, devices that disagree on the
@@ -646,6 +649,7 @@ function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts
  const key=l.map(c=>c.text).join("|");if(!l.length||key===hide){b.classList.add("hide");return}
  b.className="banner "+(l.some(c=>c.level==="bad")?"crit":"warn");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${l.length===1?"A configuration clashes":l.length+" configurations clash"}:</b> ${esc(l[0].text)}${l.length>1?` <span class="muted">(+${l.length-1} more)</span>`:""}</span><button class="btn sm" data-act="go" data-arg="map">Details</button><button class="btn sm ghost" data-act="cfHide">Hide</button>`}
 ACT.cfHide=()=>{try{sessionStorage.setItem("at_cf",((S.site&&S.site.conflicts)||[]).map(c=>c.text).join("|"))}catch(e){}renderConflicts()};
+ACT.hbHide=a=>{try{sessionStorage.setItem("at_hb",a)}catch(e){}renderRelay()};
 ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);return n?n.name:id}

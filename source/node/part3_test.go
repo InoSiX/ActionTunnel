@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -130,5 +133,28 @@ func TestRecoveryRotatesVPNAndListsSecrets(t *testing.T) {
 	}
 	if !r.NodesRevoked {
 		t.Fatal("nodesRevoked")
+	}
+}
+
+func TestSystemBatteryDetect(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	d := t.TempDir()
+	mk := func(name, typ, scope string) {
+		os.MkdirAll(filepath.Join(d, name), 0o755)
+		os.WriteFile(filepath.Join(d, name, "type"), []byte(typ+"\n"), 0o644)
+		if scope != "" {
+			os.WriteFile(filepath.Join(d, name, "scope"), []byte(scope+"\n"), 0o644)
+		}
+	}
+	mk("AC", "Mains", "")
+	mk("hid-ups", "Battery", "Device")
+	if hasSystemBattery(d) {
+		t.Fatal("a UPS or mains counted as a laptop battery")
+	}
+	mk("BAT0", "Battery", "")
+	if !hasSystemBattery(d) {
+		t.Fatal("BAT0 not found")
 	}
 }
