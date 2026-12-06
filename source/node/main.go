@@ -898,7 +898,7 @@ func (a *App) routes() http.Handler {
 			a.mu.Unlock()
 		}
 		h.Set("Strict-Transport-Security", "max-age=31536000")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'")
 		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && !privateIP(clientIP(r)) {
 			noteInboundHTTP(la, r.RemoteAddr) // 0.8.2: which of its addresses the router forwards to
 		}
