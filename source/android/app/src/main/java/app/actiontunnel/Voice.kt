@@ -350,7 +350,7 @@ object NativeVoice {
     }
     fun toggleMute() { muted = !muted; if (!muted && deaf) { deaf = false; send(jobj("t" to "deaf", "on" to false)) }; send(jobj("t" to "mute", "on" to muted)); Mic.update(); VoiceService.refresh() }
     fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.stop(); Mic.update(); VoiceService.refresh() }
-    fun useOpenMic(on: Boolean) { VoiceCfg.setMode(if (on) VoiceCfg.VAD else VoiceCfg.PTT) }
+    fun useOpenMic(on: Boolean) { VoiceCfg.changeMode(if (on) VoiceCfg.VAD else VoiceCfg.PTT) }
     /** The talk button (or the volume key): held down, or with "tap to toggle", each press switches. */
     fun talk(down: Boolean) {
         val was = held

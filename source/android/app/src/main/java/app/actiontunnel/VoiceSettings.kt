@@ -70,7 +70,7 @@ object VoiceCfg {
     var readAloud by mutableStateOf(Store.bool("voiceTts", false))
     var joinSounds by mutableStateOf(Store.bool("voiceJoinSounds", true))
 
-    fun setMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update() }
+    fun changeMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update() }
     fun set(key: String, v: Boolean) {
         Store.putBool(key, v)
         when (key) {
@@ -87,12 +87,12 @@ object VoiceCfg {
             "voiceJoinSounds" -> joinSounds = v
         }
     }
-    fun setVad(v: Float) { vad = v; Store.putStr("voiceVad", v.toInt().toString()) }
-    fun setHold(v: Int) { holdMs = v; Store.putLong("voiceHold", v.toLong()) }
-    fun setInGain(v: Float) { inGain = v; Store.putStr("voiceInGain", v.toString()) }
-    fun setOutVol(v: Float) { outVol = v; Store.putStr("voiceOutVol", v.toString()) }
-    fun setBitrate(v: Int) { bitrate = v; Store.putLong("voiceBitrate", v.toLong()); Mic.reconfigure() }
-    fun setInput(v: String) { input = v; Store.putStr("voiceIn", v); Mic.reconfigure() }
+    fun changeVad(v: Float) { vad = v; Store.putStr("voiceVad", v.toInt().toString()) }
+    fun changeHold(v: Int) { holdMs = v; Store.putLong("voiceHold", v.toLong()) }
+    fun changeInGain(v: Float) { inGain = v; Store.putStr("voiceInGain", v.toString()) }
+    fun changeOutVol(v: Float) { outVol = v; Store.putStr("voiceOutVol", v.toString()) }
+    fun changeBitrate(v: Int) { bitrate = v; Store.putLong("voiceBitrate", v.toLong()); Mic.reconfigure() }
+    fun changeInput(v: String) { input = v; Store.putStr("voiceIn", v); Mic.reconfigure() }
 
     private val IN_TYPES = buildSet {
         add(AudioDeviceInfo.TYPE_BUILTIN_MIC); add(AudioDeviceInfo.TYPE_WIRED_HEADSET); add(AudioDeviceInfo.TYPE_USB_DEVICE)
@@ -143,7 +143,7 @@ fun VoiceSettingsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card {
             SectionTitle("Transmission")
-            Tabs(listOf(VoiceCfg.PTT to "Push to talk", VoiceCfg.VAD to "Voice activity", VoiceCfg.ALWAYS to "Continuous"), c.mode) { c.setMode(it) }
+            Tabs(listOf(VoiceCfg.PTT to "Push to talk", VoiceCfg.VAD to "Voice activity", VoiceCfg.ALWAYS to "Continuous"), c.mode) { c.changeMode(it) }
             Text(when (c.mode) {
                 VoiceCfg.PTT -> "You are heard only while you hold the talk button."
                 VoiceCfg.VAD -> "The microphone sends when you speak louder than the sensitivity below."
@@ -157,24 +157,24 @@ fun VoiceSettingsScreen() {
             if (c.mode == VoiceCfg.VAD) {
                 Text("Sensitivity: ${c.vad.toInt()} dB", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 LevelMeter(NativeVoice.level, c.vad)
-                Slider(c.vad, { c.setVad(it) }, valueRange = -70f..-20f)
+                Slider(c.vad, { c.changeVad(it) }, valueRange = -70f..-20f)
                 Text("Speak normally: the bar should cross the line. Move the line right if background noise sets it off.", fontSize = 12.sp, color = muted())
                 Text("Keep sending for ${c.holdMs} ms after you stop", fontSize = 14.sp)
-                Slider(c.holdMs.toFloat(), { c.setHold((it / 50).toInt() * 50) }, valueRange = 100f..2000f)
+                Slider(c.holdMs.toFloat(), { c.changeHold((it / 50).toInt() * 50) }, valueRange = 100f..2000f)
             }
         }
         Card {
             SectionTitle("Microphone")
             val ins = remember(VoiceAudio.tick) { VoiceCfg.inputs(ctx) }
-            SelectField("Microphone", c.input, listOf("" to "Automatic (follows the sound output)") + ins) { c.setInput(it) }
+            SelectField("Microphone", c.input, listOf("" to "Automatic (follows the sound output)") + ins) { c.changeInput(it) }
             if (c.mode != VoiceCfg.VAD) LevelMeter(NativeVoice.level, null)
             Text("Microphone boost: ${(c.inGain * 100).toInt()}%", fontSize = 14.sp)
-            Slider(c.inGain, { c.setInGain((it * 20).toInt() / 20f) }, valueRange = 0.5f..4f)
+            Slider(c.inGain, { c.changeInGain((it * 20).toInt() / 20f) }, valueRange = 0.5f..4f)
             SwitchRow("Echo cancellation", "Stops others hearing themselves through your speaker.", c.echo) { c.set("voiceEcho", it) }
             SwitchRow("Noise suppression", "Filters steady background noise.", c.noise) { c.set("voiceNoise", it) }
             SwitchRow("Automatic gain", "Evens out loud and quiet speech.", c.agc) { c.set("voiceAgc", it) }
             Text("Audio quality", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Tabs(listOf("16000" to "Low", "24000" to "Medium", "40000" to "Normal", "64000" to "High", "96000" to "Best"), c.bitrate.toString()) { c.setBitrate(it.toInt()) }
+            Tabs(listOf("16000" to "Low", "24000" to "Medium", "40000" to "Normal", "64000" to "High", "96000" to "Best"), c.bitrate.toString()) { c.changeBitrate(it.toInt()) }
             Text("${c.bitrate / 1000} kbit/s while talking, about ${c.bitrate * 3600L / 8 / 1_000_000} MB an hour of talking. Lower uses less mobile data.", fontSize = 12.sp, color = muted())
         }
         Card {
@@ -185,7 +185,7 @@ fun VoiceSettingsScreen() {
             Text(if (c.callStream) "Like a phone call: uses the call volume and the output picked above, with echo cancellation."
                 else "Like music: uses the media volume and plays wherever media plays. Echo cancellation works less well.", fontSize = 12.sp, color = muted())
             Text("Voice volume: ${(c.outVol * 100).toInt()}%", fontSize = 14.sp)
-            Slider(c.outVol, { c.setOutVol((it * 20).toInt() / 20f) }, valueRange = 0.25f..3f)
+            Slider(c.outVol, { c.changeOutVol((it * 20).toInt() / 20f) }, valueRange = 0.25f..3f)
             SwitchRow("Others quieter while I talk", null, c.duck) { c.set("voiceDuck", it) }
         }
         Card {
