@@ -261,7 +261,7 @@ object NativeVoice {
     }
     fun toggleMute() { muted = !muted; if (!muted && deaf) { deaf = false; send(jobj("t" to "deaf", "on" to false)) }; send(jobj("t" to "mute", "on" to muted)); Mic.update() }
     fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.stop(); Mic.update() }
-    fun setOpen(on: Boolean) { open = on; Store.putStr("voiceMode", if (on) "open" else "ptt"); Mic.update() }
+    fun useOpenMic(on: Boolean) { open = on; Store.putStr("voiceMode", if (on) "open" else "ptt"); Mic.update() }
     fun talk(down: Boolean) { held = down; Mic.update() }
 }
 
@@ -515,7 +515,7 @@ fun VoiceScreen() {
                 TextButton({ v.stop() }) { Text("Leave", color = crit()) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(v.open, { v.setOpen(it) }); Text("Open microphone", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Switch(v.open, { v.useOpenMic(it) }); Text("Open microphone", fontSize = 13.sp, modifier = Modifier.weight(1f))
                 FilterChip(v.muted, { v.toggleMute() }, { Text(if (v.muted) "Unmute" else "Mute") })
                 FilterChip(v.deaf, { v.toggleDeaf() }, { Text(if (v.deaf) "Undeafen" else "Deafen") })
             }
@@ -601,7 +601,7 @@ fun RoomVoiceBar(roomId: String, chan: String, onDark: Boolean = false) {
         } else {
             TalkButton(onDark = onDark)
             Spacer(Modifier.weight(1f))
-            FilterChip(v.open, { v.setOpen(!v.open) }, { Text("Open mic", fontSize = 12.sp) })
+            FilterChip(v.open, { v.useOpenMic(!v.open) }, { Text("Open mic", fontSize = 12.sp) })
             TextButton({ v.toggleMute() }) { Text(if (v.muted) "Unmute" else "Mute", fontSize = 12.sp) }
             TextButton({ v.stop(who) }) { Text("Leave", color = crit(), fontSize = 12.sp) }
         }
