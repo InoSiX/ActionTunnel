@@ -140,7 +140,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   go:()=>{cover.style.display="none";wtFollow(W,true)},
   end:()=>confirmDo("End the room for everyone?","End room",true).then(ok=>{if(ok)api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub()).catch(e=>toast(e.message))}),
   side:b=>{const o=g.classList.toggle("open");b.textContent=o?"›":"‹";b.setAttribute("aria-expanded",o)},
-  voice:()=>wtVoiceJoin(),
+  voice:()=>wtVoiceJoin(),voicebye:()=>wtVoiceLeave(),
   // 0.8.2b: an overlay (people; chat and voice in full screen) tucks away to a small tab at the edge, and back
   ovhide:b=>wtOverlay(g,b.dataset.ov,true),ovshow:b=>wtOverlay(g,b.dataset.ov,false)};
  wtOverlay(g);
@@ -166,7 +166,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  addEventListener("beforeunload",()=>{if(!WT.w||WT.w.closed)return;const h={"X-AT":"1","Content-Type":"application/json"};if(wtHub()!==S.me.node)h["X-AT-Node"]=wtHub();
   try{fetch("/api/watch/ctl",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({id,op:"leave",device:S.me.node})})}catch(e){}
   if(W.room)try{fetch("/api/chat",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({chan:W.room.chan,text:"/part",device:S.me.node})})}catch(e){}});
- wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>wtPeople(W),300)}
+ wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>{wtPeople(W);wtVoicePeople()},300)}
 const wtVol=()=>{try{const v=localStorage.getItem("at_wtvol");return v==null?80:+v}catch(e){return 80}};
 
 // 0.8.2: full screen for a player (g: its .wtg). The picture fills the screen; the controls, overlays
@@ -403,13 +403,28 @@ async function wtChatLoop(W){const ch=W.room.chan,log=W.box.querySelector(".wtlo
 
 // voice: the cluster's Mumble server, in a channel named after the room, with the push-to-talk
 // or open-microphone choice made for voice (Settings in the bar changes it)
-function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;
- if(!MB.me||!MB.ws){el.innerHTML=`<div class="row nowrap" style="gap:6px"><button class="btn sm" data-wt="voice">${svg("audio",14)}Join voice</button><span class="xs muted grow">${MB.ws&&!MB.me?'<span class="spin"></span> Connecting…':"Talk with the room (Mumble)"}</span></div>`;return}
- const me=MB.users[MB.me]||{},ch=MB.chans[me.channel||0]||{};
- el.innerHTML=`<div class="row nowrap" style="gap:6px"><button class="btn sm pri mbptt" id="wtptt" title="${MB.open?"Open microphone: you are heard whenever you speak":"Hold to talk (or hold "+esc(keyName(MBDEV.ptt))+")"}">${svg("audio",14)}${MB.open?"Open mic":"Hold to talk"}</button>
-  <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><span class="grow xs muted ell">${esc(ch.name||"Root")}</span>
+// 0.8.7: a Voice box like the chat: Connect while out of voice; once connected, who is in the
+// room's voice channel (each lights up while talking), the talk button, Mute and Leave voice
+function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;const W=WT.w;
+ const on=!!(MB.me&&MB.ws&&W&&W.voiceOn),me=MB.users[MB.me]||{},ch=MB.chans[me.channel||0]||{};
+ const sig=on?`on|${MB.open}|${MB.muted}|${ch.name||""}`:`off|${!!(W&&W.voiceOn&&MB.ws)}`;
+ if(el.dataset.sig!==sig){el.dataset.sig=sig;
+  if(!on){el.innerHTML=`<div class="wtph"><b>Voice</b></div><div class="col" style="gap:6px;padding:4px 6px">${W&&W.voiceOn&&MB.ws?'<span class="xs muted"><span class="spin"></span> Connecting…</span>':`<button class="btn sm" data-wt="voice">${svg("audio",14)}Connect to voice</button><span class="xs muted">Talk with the people in this room.</span>`}</div>`;return}
+  el.innerHTML=`<div class="wtph"><b>Voice</b><span class="xs muted grow ell">${esc(ch.name||"Root")}</span><button class="btn sm ghost" data-wt="voicebye">Leave voice</button></div>
+  <div class="wtvppl col" style="gap:1px;max-height:180px;overflow:auto"></div>
+  <div class="row nowrap" style="gap:6px;padding:6px 6px 2px"><button class="btn sm pri mbptt" id="wtptt" title="${MB.open?"Open microphone: you are heard whenever you speak":"Hold to talk (or hold "+esc(keyName(MBDEV.ptt))+")"}">${svg("audio",14)}${MB.open?"Open mic":"Hold to talk"}</button>
+  <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><span class="grow"></span>
   <button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>`;
- const b=el.querySelector("#wtptt");b.addEventListener("pointerdown",e=>{e.preventDefault();if(!MB.open)mbTalk(true)});b.addEventListener("pointerup",()=>{if(!MB.open)mbTalk(false)});b.addEventListener("pointerleave",()=>{if(MB.held&&!MB.open)mbTalk(false)});mbPtt()}
+  const b=el.querySelector("#wtptt");b.addEventListener("pointerdown",e=>{e.preventDefault();if(!MB.open)mbTalk(true)});b.addEventListener("pointerup",()=>{if(!MB.open)mbTalk(false)});b.addEventListener("pointerleave",()=>{if(MB.held&&!MB.open)mbTalk(false)});mbPtt()}
+ if(on)wtVoicePeople()}
+// who is in the room's voice channel, each with a microphone that lights up while they talk
+function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(!el||!MB.me)return;const now=Date.now(),me=MB.users[MB.me]||{};
+ const us=Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)).sort((a,b)=>String(a.name).localeCompare(b.name));
+ const talk=u=>u.session===MB.me?(MB.open?!!MB.vadOn||MB.held:MB.tx):MB.talk[u.session]>now;
+ const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+u.name).join("|");if(el.dataset.sig===sig)return;el.dataset.sig=sig;
+ el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,[n,d]=String(u.name).split("@");
+  return `<div class="wtpr${t?" talk":""}" title="${esc(u.name)}${t?" · talking":m?" · muted":""}"><span class="wtmic${m?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${d?` <span class="xs muted">${esc(d)}</span>`:""}${u.session===MB.me?' <span class="xs muted">(you)</span>':""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}</div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
+function wtVoiceLeave(){const W=WT.w;if(W)W.voiceOn=false;MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);wtVoiceDraw();if(W)wtPeople(W,true)}
 function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;MB.wantChan=W.room.voice;W.voiceOn=true;
  if(MB.me&&MB.ws){mbSend({t:"mkchan",name:W.room.voice});return}
  mbConnect({server:""});wtVoiceDraw()}

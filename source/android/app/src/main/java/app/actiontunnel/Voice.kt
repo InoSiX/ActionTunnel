@@ -115,7 +115,7 @@ object NativeVoice {
     /** The channel to stay in (a watch room's voice), or "" for wherever the person goes. */
     var wantChan = ""
     /** Who asked for voice: "screen" (the Voice screen) or "room:<id>" (a watch room). */
-    var owner = ""
+    var owner by mutableStateOf("")
 
     private val main = Handler(Looper.getMainLooper())
     private var ws: WebSocket? = null
@@ -583,28 +583,66 @@ private fun VoiceLog(modifier: Modifier) {
     }
 }
 
-/** A watch room's voice: join it, then talk, mute or leave (the room's channel, like on the PC). */
+/**
+ * A watch room's Voice tab (0.8.7), next to Chat and People: Connect while out of voice; once
+ * connected, who is in the room's voice channel (each lights up while talking), the talk
+ * button, open microphone, Mute and Leave voice.
+ */
 @Composable
-fun RoomVoiceBar(roomId: String, chan: String, onDark: Boolean = false) {
+fun RoomVoicePanel(roomId: String, chan: String) {
     val v = NativeVoice
+    @Suppress("UNUSED_VARIABLE") val t = v.tick
     val who = "room:$roomId"
     val mine = v.owner == who && v.status != "off"
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!mine) {
-            OutlinedButton({ v.start(who, chan) }, enabled = chan.isNotEmpty()) {
-                Icon(Icons.Outlined.Mic, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Join voice")
+            Text("Talk with the people in this room. Voice keeps going with the screen locked.", fontSize = 13.sp, color = muted())
+            Button({ v.start(who, chan) }, enabled = chan.isNotEmpty()) {
+                Icon(Icons.Outlined.Mic, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Connect to voice")
             }
-            Text("Talk with the room", fontSize = 12.sp, color = if (onDark) Color.White else muted())
-        } else if (!v.connected) {
-            Text("Connecting to the room's voice…", fontSize = 12.sp, color = if (onDark) Color.White else muted(), modifier = Modifier.weight(1f))
-            TextButton({ v.stop(who) }) { Text("Cancel") }
-        } else {
-            TalkButton(onDark = onDark)
+            if (v.owner.isEmpty() && v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = warnC())
+            return@Column
+        }
+        if (!v.connected) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Connecting to the room's voice…", fontSize = 13.sp, color = muted(), modifier = Modifier.weight(1f))
+                TextButton({ v.stop(who) }) { Text("Cancel") }
+            }
+            if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = warnC())
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(v.chanName(v.myChannel()).ifEmpty { "Voice" }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            OutlinedButton({ v.stop(who) }) { Text("Leave voice", color = crit()) }
+        }
+        if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = warnC())
+        val now = System.currentTimeMillis()
+        val here = v.users.values.filter { it.optLong("channel") == v.myChannel() }.sortedBy { it.s("name").lowercase() }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(here, key = { it.optLong("session") }) { u ->
+                val s = u.optLong("session")
+                val talk = (v.talking[s] ?: 0L) > now || (s == v.me && v.speaking)
+                val mute = u.b("selfMute") || u.b("mute")
+                val name = u.s("name").substringBefore("@"); val dev = u.s("name").substringAfter("@", "")
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .background(if (talk) Color(0xFF3FB950).copy(alpha = 0.18f) else Color.Transparent).padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (mute) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (talk) "talking" else null, Modifier.size(18.dp),
+                        tint = if (talk) Color(0xFF3FB950) else muted().copy(alpha = if (mute) 0.4f else 1f))
+                    Spacer(Modifier.width(10.dp))
+                    Text(name + if (s == v.me) " (you)" else "", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (dev.isNotEmpty()) Text("  $dev", fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.weight(1f))
+                    if (u.b("selfDeaf") || u.b("deaf")) Text("deafened", fontSize = 11.sp, color = muted()) else if (mute) Text("muted", fontSize = 11.sp, color = muted())
+                }
+            }
+            if (here.size <= 1) item { Text("Nobody else is in the room's voice yet.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(8.dp)) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TalkButton()
             Spacer(Modifier.weight(1f))
             FilterChip(v.open, { v.useOpenMic(!v.open) }, { Text("Open mic", fontSize = 12.sp) })
-            TextButton({ v.toggleMute() }) { Text(if (v.muted) "Unmute" else "Mute", fontSize = 12.sp) }
-            TextButton({ v.stop(who) }) { Text("Leave", color = crit(), fontSize = 12.sp) }
+            FilterChip(v.muted, { v.toggleMute() }, { Text(if (v.muted) "Unmute" else "Mute", fontSize = 12.sp) })
         }
     }
-    if (mine && v.err.isNotEmpty()) Text(v.err, fontSize = 11.sp, color = warnC(), modifier = Modifier.padding(horizontal = 12.dp))
 }

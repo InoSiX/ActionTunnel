@@ -646,14 +646,16 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.TopCenter).padding(12.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
             }
             if (!immersive && r != null) {
-                // 0.8.7: the room's voice, in the app (it was Mumla before)
-                if (s.ended.isEmpty()) RoomVoiceBar(id, r.s("voice"))
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(panel == "chat", { panel = "chat" }, { Text("Chat") })
                     FilterChip(panel == "people", { panel = "people" }, { Text("People (${r.a("members").length()})") })
+                    // 0.8.7: the room's voice, in the app (it was Mumla before)
+                    val inVoice = NativeVoice.owner == "room:$id" && NativeVoice.connected
+                    FilterChip(panel == "voice", { panel = "voice" }, { Text(if (inVoice) "Voice ●" else "Voice") })
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                    if (panel == "chat") RoomChat(s, r) else RoomPeople(s, r, { endAsk = true }) { op, m -> memberAsk = op to m }
+                    if (panel == "voice") RoomVoicePanel(id, r.s("voice"))
+                    else if (panel == "chat") RoomChat(s, r) else RoomPeople(s, r, { endAsk = true }) { op, m -> memberAsk = op to m }
                 }
             }
         }
