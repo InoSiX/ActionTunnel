@@ -118,6 +118,8 @@ type NodeRec struct {
 	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
 	DoubleNAT bool            `json:"doubleNat,omitempty"` // behind two routers: UPnP opens only the inner one (0.6.3)
 	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
+	Portable  bool            `json:"portable,omitempty"`  // 0.8.6: its firmware says it is a laptop or tablet
+	Epoch     int             `json:"epoch,omitempty"`     // 0.8.6: the Master Recovery it has applied
 	ListenIPs []string        `json:"listenIps,omitempty"` // only these adapters, when set (0.6.5)
 	Holder    string          `json:"holder,omitempty"`    // the relay holder as this device sees it (0.6.5)
 	// 0.8.2: the address its internet traffic leaves from, and the address connections
@@ -252,8 +254,11 @@ type SiteSettings struct {
 	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
 	VPNOff       bool                `json:"vpnOff,omitempty"`
-	MumbleOff    bool                `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
-	Deploy       []DeployLink        `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
+	// LaptopMaster (0.8.6): laptops may be the Cluster Master like any other device. Off,
+	// they take the relay and the Cluster Master roles only when no other device is on.
+	LaptopMaster bool         `json:"laptopMaster,omitempty"`
+	MumbleOff    bool         `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
+	Deploy       []DeployLink `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`
 	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", duckdns, url
@@ -657,6 +662,11 @@ func (a *App) validKind(r, prev *Record) error {
 			}
 		}
 	case "settings":
+		if !su.Master {
+			if o, n := decode[SiteSettings](prev), decode[SiteSettings](r); n != nil && n.LaptopMaster && (o == nil || !o.LaptopMaster) {
+				return errors.New("only the master can let laptops be the Cluster Master")
+			}
+		}
 		if prev != nil && !su.Master && !su.can("users.manage", "*") {
 			o, n := decode[SiteSettings](prev), decode[SiteSettings](r)
 			if o != nil && n != nil && (o.WebInternet != n.WebInternet || o.SessionHours != n.SessionHours || o.LockoutN != n.LockoutN ||

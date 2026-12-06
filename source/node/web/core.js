@@ -318,13 +318,15 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
    try{await rapi("/api/recovery/cancel",{id:l.dataset.cancel,phrase:t});toast("Cancelled. The current card stays in force.",7000);st.cardRequests=(st.cardRequests||[]).filter(x=>x.id!==l.dataset.cancel);step1()}catch(err){$("#aerr").textContent=err.message}})};
  const step2=()=>{const ph=(info.devices||[]),nd=(info.nodes||[]).filter(n=>!n.self),vp=(info.vpn||[]).filter(v=>!v.dev);
   const seen=t=>t?"last seen "+ago(t):"never seen";
-  const all=!req||req.mode!=="pick";
+  const lap=nd.filter(n=>n.laptop),fixed=nd.length-lap.length,mode=req&&req.mode||"mobile";
+  const opt=(v,title,sub)=>`<label class="chk"><input type="radio" name="mode" value="${v}" ${mode===v?"checked":""}><span class="grow">${title}<br><span class="small muted">${sub}</span></span></label>`;
   a.innerHTML=`<form class="card" id="frec2" style="max-width:640px"><div class="row">${MARK}<h2>What to revoke</h2></div>${steps(2)}
   <div class="banner good small">${svg("check",16)}<span class="grow">That is the right recovery key.</span></div>
   <p class="small">Revoked devices are signed out for good and can no longer reach the cluster, even with saved passwords or keys. Everyone else is signed out once and signs in again.</p>
-  <label class="chk"><input type="radio" name="mode" value="all" ${all?"checked":""}><span class="grow"><b>Revoke every other device</b> <span class="small muted">(safest)</span><br><span class="small muted">Keeps only ${esc(info.selfName||"this device")}. ${ph.length} phone(s) and ${nd.length} other Cluster Node(s) are revoked. Phones are paired again in a minute with a QR code; other PCs need Action Tunnel reinstalled to join again.</span></span></label>
-  <label class="chk"><input type="radio" name="mode" value="pick" ${all?"":"checked"}><span class="grow"><b>Choose which devices to revoke</b><br><span class="small muted">If you know which device was lost. Laptops and phones are ticked to start with.</span></span></label>
-  <div id="recpick" class="col ${all?"hide":""}" style="gap:8px">
+  ${opt("mobile",`<b>Revoke every phone and laptop</b> <span class="small muted">(recommended)</span>`,`The devices that get lost or stolen: ${[ph.length?`${ph.length} phone(s)`:"",lap.length?`${lap.length} laptop(s) (${lap.map(n=>esc(n.name)).join(", ")})`:"",vp.length?"the VPN keys of computers":""].filter(x=>x).join(", ")||"none right now"}. ${fixed?`The ${fixed+1} stationary device(s) at home (${esc(info.selfName||"this device")}${nd.filter(n=>!n.laptop).map(n=>", "+esc(n.name)).join("")}) stay in the cluster. `:""}Phones are paired again in a minute with a QR code.`)}
+  ${opt("all",`<b>Revoke every other device</b>`,`Keeps only ${esc(info.selfName||"this device")}. ${ph.length} phone(s) and ${nd.length} other Cluster Node(s) are revoked. Other PCs need Action Tunnel reinstalled to join again.`)}
+  ${opt("pick",`<b>Choose which devices to revoke</b>`,`If you know which device was lost. Laptops and phones are ticked to start with.`)}
+  <div id="recpick" class="col ${mode==="pick"?"":"hide"}" style="gap:8px">
   <div class="row between"><b class="small">Phones</b><a href="#" class="xs" data-all="ph">Select all</a></div>
   <div class="col" style="gap:4px">${ph.length?ph.map(d=>`<label class="chk small"><input type="checkbox" name="d_${esc(d.id)}" data-g="ph" checked><span class="grow">${esc(d.name)} <span class="muted">· ${esc(d.owner)} · ${esc(seen(d.lastSeen))}${d.ip?" from "+esc(d.ip):""}</span></span></label>`).join(""):'<p class="xs muted">No phones are paired.</p>'}</div>
   <div class="row between"><b class="small">Cluster Nodes</b><a href="#" class="xs" data-all="nd">Select all</a></div>
@@ -332,14 +334,14 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
   ${vp.length?`<b class="small">VPN keys of computers</b><div class="col" style="gap:4px">${vp.map(v=>`<label class="chk small"><input type="checkbox" name="v_${esc(v.pub)}" data-g="vp"><span class="grow">${esc(v.name)} <span class="muted">· ${esc(v.user)}</span></span></label>`).join("")}</div><p class="xs muted">A revoked phone's VPN key is revoked with it.</p>`:""}
   </div>
   <div class="row" style="gap:8px"><button class="btn pri">Continue</button><a href="#" class="small" id="recprev">Back</a></div><p class="crit small" id="aerr"></p></form>`;
-  a.querySelectorAll('input[name="mode"]').forEach(r=>r.onchange=()=>$("#recpick").classList.toggle("hide",a.querySelector('input[name="mode"]:checked').value==="all"));
+  a.querySelectorAll('input[name="mode"]').forEach(r=>r.onchange=()=>$("#recpick").classList.toggle("hide",a.querySelector('input[name="mode"]:checked').value!=="pick"));
   a.querySelectorAll("[data-all]").forEach(l=>l.onclick=e=>{e.preventDefault();a.querySelectorAll(`input[data-g="${l.dataset.all}"]`).forEach(c=>c.checked=true)});
   $("#recprev").onclick=e=>{e.preventDefault();step1()};
   a.querySelector("form").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);
    const pick=pre=>Object.keys(v).filter(k=>k.startsWith(pre)&&v[k]).map(k=>k.slice(pre.length));
    const m=a.querySelector('input[name="mode"]:checked').value;
    req=Object.assign(req||{},{phrase,newPhrase:info.next.phrase,mode:m,
-    revokeNodes:m==="all"?nd.map(n=>n.id):pick("n_"),revokeDevices:m==="all"?ph.map(d=>d.id):pick("d_"),revokeVpn:m==="all"?vp.map(x=>x.pub):pick("v_")});step3()}};
+    revokeNodes:m==="all"?nd.map(n=>n.id):m==="mobile"?lap.map(n=>n.id):pick("n_"),revokeDevices:m==="pick"?pick("d_"):ph.map(d=>d.id),revokeVpn:m==="pick"?pick("v_"):vp.map(x=>x.pub)});step3()}};
  const step3=()=>{
   a.innerHTML=`<form class="card" id="frec3" style="max-width:640px"><div class="row">${MARK}<h2>Master account</h2></div>${steps(3)}
   <p class="small">The master account (<b>${esc(info.master||"")}</b>) gets a new key, because the old one may be on a lost device. Type the master password to seal it. <b>The password stays the same</b> unless you choose a new one.</p>
@@ -369,8 +371,15 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
   a.querySelector("form").onsubmit=async e=>{e.preventDefault();const b=$("#recgo");b.disabled=true;b.textContent="Recovering…";
    try{const r=await rapi("/api/recovery/run",req);history.replaceState(null,"",location.pathname+"#/");done(r)}
    catch(err){$("#aerr").textContent=err.message;b.disabled=false;b.textContent="Recover the cluster"}}};
+ // 0.8.6: what a revoked Cluster Node knew about services outside the cluster
+ const secretsHTML=r=>{const l=r.secrets||[];if(!r.nodesRevoked)return"";
+  if(!l.length)return`<p class="small muted">A revoked Cluster Node had a copy of the cluster's settings, but this cluster saves no passwords or tokens for other services, so there is nothing else to change.</p>`;
+  return`<div class="banner warn small">${svg("warn",16)}<span class="grow"><b>Change these too.</b> A revoked Cluster Node had a copy of the passwords and tokens this cluster uses for other services. The recovery cannot change them for you: change each one on its service, then save the new one in Action Tunnel.</span></div>
+  <div class="col" style="gap:6px" id="recsecrets">${l.map(x=>`<div class="check"><span class="ico warn">${svg("lock",16)}</span><div class="grow"><b class="small">${esc(x.what)}</b><p class="small">${esc(x.do)}.</p><p class="xs">${x.link?`<a href="${esc(x.link)}" target="_blank" rel="noopener">Open ${esc(x.link.replace(/^https?:\/\//,"").replace(/\/$/,""))}</a>`:""}${x.link&&x.in?" · ":""}${x.in?`then <a href="${esc(x.in)}" data-recin>${esc(x.txt)}</a>`:""}</p></div></div>`).join("")}</div>`};
  const done=r=>{S.me=null;
-  if(!r.signedIn){loginScreen(a,st,r.message);return}
+  if(!r.signedIn){if(!(r.secrets||[]).length){loginScreen(a,st,r.message);return}
+   a.innerHTML=`<div class="card" style="max-width:640px"><div class="row">${MARK}<h2>The cluster is yours again</h2></div>${secretsHTML(r)}<div class="row"><button class="btn pri" type="button" id="recsign">Sign in</button></div></div>`;
+   $("#recsign").onclick=()=>loginScreen(a,st,r.message);return}
   a.innerHTML=`<div class="card" id="frec5" style="max-width:640px"><div class="row">${MARK}<h2>The cluster is yours again</h2></div>
   <div class="banner good small">${svg("check",16)}<span class="grow">Recovered. ${r.revoked||0} device(s) revoked, everyone signed out. You are signed in here as ${esc(r.user)}.</span></div>
   <p class="small">Bring back the devices you kept:</p>
@@ -378,9 +387,10 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
    <button class="btn" type="button" data-act="pairPhone">${svg("phone",16)}Pair a phone (QR code, 10 minutes)</button>
    <button class="btn" type="button" data-act="addNode">${svg("pc",16)}Add a PC, NAS or Pi</button>
   </div>
+  ${secretsHTML(r)}
   <p class="xs muted">Cluster Nodes you kept sign in again by themselves. People sign in again with their passwords. Keep the new recovery card somewhere safe, away from your devices.${req.internetOff?" Web access from the internet is off; turn it back on in Settings › Connection when you are ready.":""}</p>
   <div class="row"><button class="btn pri" type="button" id="recopen">Open Action Tunnel</button></div></div>`;
-  $("#recopen").onclick=()=>boot()};
+  $("#recopen").onclick=()=>boot();a.querySelectorAll("[data-recin]").forEach(l=>l.onclick=e=>{e.preventDefault();const h=l.getAttribute("href");history.replaceState(null,"",location.pathname+h);boot()})};
  step1()}
 // 0.8.5: lost the card too: on the Primary or Secondary Cluster Master, the local break-glass
 // asks for a new card, which replaces the old one after the wait unless it is cancelled

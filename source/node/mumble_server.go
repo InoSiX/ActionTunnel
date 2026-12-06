@@ -614,7 +614,7 @@ func (a *App) mumbleLoop() {
 						if err != nil {
 							return
 						}
-						go srv.serve(c)
+						go func() { defer trackLive(c)(); srv.serve(c) }()
 					}
 				}(l)
 			} else {

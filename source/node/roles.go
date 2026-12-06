@@ -36,13 +36,18 @@ func (a *App) primaryLocked() string {
 	return ""
 }
 
-// secondaryLocked: the second device in the relay order. Caller holds a.mu.
+// secondaryLocked: the second device in the relay order. 0.8.6: never a laptop (unless
+// the master lets laptops) or a device that missed a Master Recovery; then there is none and
+// every role stays with the Cluster Master. Caller holds a.mu.
 func (a *App) secondaryLocked() string {
 	seen := map[string]bool{}
 	n := 0
 	for _, id := range a.relayOrderFull() {
 		if seen[id] || a.recGet("node", id) == nil {
 			continue
+		}
+		if n > 0 && !a.masterEligible(id) {
+			return "" // 0.8.6: no laptop (or device behind on recoveries) as the secondary
 		}
 		seen[id] = true
 		if n++; n == 2 {

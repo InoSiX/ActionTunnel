@@ -111,7 +111,8 @@ func (a *App) relayRank(id string) int {
 }
 
 // relayOrderFull: the order the master chose, then always-on agents, then every
-// other device. Caller holds a.mu.
+// other device. 0.8.6: laptops (unless the master lets them) and devices that missed a
+// Master Recovery come after all the others (portable.go). Caller holds a.mu.
 func (a *App) relayOrderFull() []string {
 	st := a.settings()
 	order := append([]string{}, st.RelayOrder...)
@@ -123,7 +124,15 @@ func (a *App) relayOrderFull() []string {
 	for _, r := range a.recList("node") {
 		order = append(order, r.ID)
 	}
-	return order
+	first, last := make([]string, 0, len(order)), []string{}
+	for _, id := range order {
+		if a.masterEligible(id) {
+			first = append(first, id)
+		} else {
+			last = append(last, id)
+		}
+	}
+	return append(first, last...)
 }
 
 // outsidePortLocked: the router's outside port for this device, when it is not the
@@ -186,7 +195,7 @@ func (a *App) publishSelfLocked() {
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
-	n.Laptop = a.node.Laptop
+	n.Laptop, n.Portable, n.Epoch = a.node.Laptop, isPortable(), a.node.Epoch
 	n.SysRoots = roots
 	n.ListenIPs = a.node.ListenIPs
 	n.Holder = a.lastHolder // the settled view only, never the guess of the first seconds
@@ -297,7 +306,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		nodes = append(nodes, map[string]any{"staleOf": twins[rr.ID], "noWake": n.NoWake, "vpnPub": n.VPNPub != "", "id": rr.ID, "name": n.Name, "kind": n.Kind, "os": n.OS, "version": n.Version, "nets": n.Nets, "port": n.Port,
 			"folders": n.Folders, "caps": n.Caps, "desc": n.Desc, "webUi": n.WebUI, "wake": n.Wake, "wakeWhy": n.WakeWhy, "online": a.isOnline(rr.ID), "self": rr.ID == a.node.NodeID,
-			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
+			"relay": a.relayHolder() == rr.ID, "publicIp": n.PublicIP, "ddns": a.ddnsForLocked(n), "ownDdns": n.DDNS, "pubPort": n.outsidePort(), "upnp": n.UPnP, "updating": n.Updating, "doubleNat": n.DoubleNAT, "laptop": n.Laptop, "portable": n.Portable, "epoch": n.Epoch, "atHome": a.atHomeLocked(n), "waking": wakeState(rr.ID), "mode": n.Mode, "fp": n.CertFP, "nextFp": n.NextFP, "lastSeen": unixOr0(a.online[rr.ID]), "seen": a.isSeen(rr.ID), "answering": rr.ID == a.node.NodeID || !a.notAnswering(rr.ID), "wakeMacs": n.WakeMACs, "pending": n.Pending, "off": a.offStateIf(rr.ID)})
 	}
 	wake := []map[string]any{}
 	for _, rr := range a.recList("wakedev") {
@@ -423,6 +432,10 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken", "vpnOff", "mumbleOff":
 			if !c.U.Master && !c.U.can("users.manage", "*") {
 				continue // security settings: master or user managers only
+			}
+		case "laptopMaster":
+			if !c.U.Master {
+				continue // 0.8.6: who may hold the cluster's front door: the master only
 			}
 		}
 		if k == "smtp" {

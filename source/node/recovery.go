@@ -448,7 +448,11 @@ func (a *App) applyRecoveryLocked() {
 	}
 	a.node.Epoch = st.Epoch
 	a.node.CardSeen = nil // requests for a new card belong to the epoch they were made in
+	// 0.8.6: a new VPN server key. A phone or laptop that was taken knows the old one and its
+	// saved tunnel points at it; the phones kept fetch the new key when they reconnect.
+	a.node.VPN.Priv, a.node.VPN.Pub = wgKeypair()
 	a.saveNode()
+	go vpnDown() // vpnLoop starts it again in seconds, with the new key and the peers that remain
 	// every session ends: web, apps, MCP tokens, sign-in links
 	a.sessions = map[string]*Session{}
 	a.sessionsChanged() // sessions of an older epoch are not restored either (loadSessions)
@@ -484,6 +488,7 @@ func (a *App) applyRecoveryLocked() {
 	logf("Master Recovery %d applied (run on %s): %d Cluster Node(s), %d phone(s) and %d VPN key(s) revoked; everyone signed out; %d record(s) set aside",
 		st.Epoch, o.ByName, len(o.RevokedNodes), len(o.RevokedDevices), len(o.RevokedVPN), q)
 	revDevs := append([]string{}, o.RevokedDevices...)
+	go closeTunnels()                 // remote desktop tunnels opened before the recovery
 	go a.dropLiveConnections(revDevs) // (the alert comes from the device that ran it, once)
 }
 
@@ -552,6 +557,9 @@ func (a *App) dropLiveConnections(revDevs []string) {
 			}
 		}
 		h.mu.Unlock()
+	}
+	if n := closeLive(); n > 0 { // 0.8.6: also those not signed in or in no channel yet
+		logf("closed %d voice and chat connection(s) from before the recovery", n)
 	}
 }
 
@@ -737,7 +745,7 @@ func (a *App) hRecoveryCheck(w http.ResponseWriter, r *http.Request) {
 	nodes := []map[string]any{}
 	for _, rr := range a.recList("node") {
 		if n := decode[NodeRec](rr); n != nil {
-			nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "os": n.OS, "kind": n.Kind, "laptop": n.Laptop, "self": rr.ID == a.node.NodeID,
+			nodes = append(nodes, map[string]any{"id": rr.ID, "name": n.Name, "os": n.OS, "kind": n.Kind, "laptop": a.laptopNode(rr.ID), "self": rr.ID == a.node.NodeID,
 				"online": rr.ID == a.node.NodeID || a.isOnline(rr.ID), "lastSeen": unixOr0(a.online[rr.ID]), "ip": hostOnly(a.addrs[rr.ID])})
 		}
 	}
@@ -1025,7 +1033,13 @@ func (a *App) runRecoveryLocked(in *recoverReq, rk ed25519.PrivateKey, nextPub s
 	}
 	a.rotateSiteKeyLocked()
 	a.dirtyDB()
-	return map[string]any{"ok": true, "epoch": o.Epoch, "revoked": revoked, "signed": resigned, "user": nm.Name,
+	// 0.8.6: a revoked Cluster Node had a copy of the passwords and tokens for services
+	// outside the cluster; phones never do
+	secrets := []extSecret{}
+	if len(o.RevokedNodes) > 0 {
+		secrets = a.externalSecretsLocked()
+	}
+	return map[string]any{"ok": true, "epoch": o.Epoch, "revoked": revoked, "signed": resigned, "user": nm.Name, "secrets": secrets, "nodesRevoked": len(o.RevokedNodes) > 0,
 		"message": "The cluster was recovered. Everyone was signed out. Sign in as " + nm.Name + " with the master password, and keep the new recovery card: the old one no longer works."}, nil
 }
 

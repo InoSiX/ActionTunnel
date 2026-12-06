@@ -249,6 +249,32 @@ func closeTunnels() {
 	})
 }
 
+// ---------- 0.8.6: voice and chat sockets, closed by a recovery or a Lockdown ----------
+//
+// Every connection to the voice server (TCP 64738) and the IRC server (6697) is kept here
+// from the moment it is accepted, signed in or not, joined to a channel or not: a recovery
+// closes them all, so nobody stays connected on a password or ticket from before it.
+
+var liveSocks sync.Map // net.Conn -> struct{}
+
+// trackLive keeps c until it is closed; the caller must call the returned func when done.
+func trackLive(c net.Conn) func() {
+	liveSocks.Store(c, struct{}{})
+	return func() { liveSocks.Delete(c) }
+}
+
+// closeLive closes every voice and chat connection; it returns how many there were.
+func closeLive() int {
+	n := 0
+	liveSocks.Range(func(k, _ any) bool {
+		k.(net.Conn).Close()
+		liveSocks.Delete(k)
+		n++
+		return true
+	})
+	return n
+}
+
 func (h *PushHub) killAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

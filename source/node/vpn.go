@@ -619,6 +619,7 @@ func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := map[string]any{"allowed": vpnAllowed(c.U) && !a.vpnOff(), "siteOff": a.vpnOff(), "holder": h, "peers": mine, "port": vpnPort}
 	if hn != nil {
 		out["holderName"] = hn.Name
+		out["serverPub"] = hn.VPNPub // 0.8.6: changes with a Master Recovery; the apps reconnect
 		out["reachable"] = hn.DDNS != "" || hn.PublicIP != ""
 	}
 	if h == a.node.NodeID {

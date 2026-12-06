@@ -250,6 +250,10 @@ object Vpn {
             if (v.s("holder").isNotEmpty() && info.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) {
                 detail = "The relay moved to ${v.s("holderName")}. Reconnecting…"; connect()
             }
+            // 0.8.6: a Master Recovery gave the Cluster Master a new VPN key
+            else if (v.s("serverPub").isNotEmpty() && info.s("serverPub").isNotEmpty() && v.s("serverPub") != info.s("serverPub")) {
+                detail = "The Cluster Master has a new VPN key. Reconnecting…"; connect()
+            }
         } catch (_: Exception) {}
     }
 }

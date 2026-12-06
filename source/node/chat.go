@@ -463,7 +463,7 @@ func (a *App) ircLoop() {
 						if err != nil {
 							return
 						}
-						go a.ircServe(c)
+						go func() { defer trackLive(c)(); a.ircServe(c) }()
 					}
 				}(l)
 			}
