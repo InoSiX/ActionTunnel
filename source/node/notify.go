@@ -38,6 +38,9 @@ type Note struct {
 	// Client: the app window this note answers (a power action it asked for, 0.7.0); that
 	// window shows it as a popup as well
 	Client string `json:"client,omitempty"`
+	// Key names the alert itself, the same for each repeat of it (0.8.6): acknowledging
+	// one hides every repeat until the alert changes (notes_ack.go)
+	Key string `json:"key,omitempty"`
 }
 
 var notesMu sync.Mutex
@@ -97,6 +100,10 @@ func (a *App) raiseForClient(users []string, client, typ, node, title, body, lev
 	site := a.node.SiteName
 	a.mu.Unlock()
 	n := Note{ID: randHex(6), T: time.Now().Unix(), Node: node, Type: typ, Title: title, Body: body, Level: level, Users: users, Client: client}
+	n.Key = noteKey(n)
+	a.mu.Lock()
+	pushTo := a.notAcked(users, n.Key) // who acknowledged this alert gets no push for its repeats
+	a.mu.Unlock()
 	notesMu.Lock()
 	a.notes = append(a.notes, n)
 	if len(a.notes) > 500 {
@@ -106,7 +113,9 @@ func (a *App) raiseForClient(users []string, client, typ, node, title, body, lev
 	notesMu.Unlock()
 	a.vault.Save("notes.dat", cp)
 	logf("alert: %s: %s", title, body)
-	go a.deliverPush(users)
+	if len(pushTo) > 0 {
+		go a.deliverPush(pushTo)
+	}
 	go func() {
 		if st.Webhook != "" {
 			b, _ := json.Marshal(map[string]any{"site": site, "node": node, "type": typ, "title": title, "body": body, "level": level, "time": n.T})
@@ -243,27 +252,50 @@ func (a *App) hNotes(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	sort.Slice(all, func(i, j int) bool { return all[i].T > all[j].T })
 	// leave out what this account dismissed (0.6.2)
 	a.mu.Lock()
-	before, hidden := int64(0), map[string]bool{}
+	before, hidden, acks := int64(0), map[string]bool{}, []NoteAck{}
 	if u := a.userRec(c.Name); u != nil {
 		before = u.NotesBefore
 		for _, id := range u.NotesHidden {
 			hidden[id] = true
 		}
+		acks = append(acks, u.NotesAcked...)
 	}
 	a.mu.Unlock()
+	acked := map[string]bool{}
+	for _, k := range acks {
+		acked[k.K] = true
+	}
+	// acknowledged alerts (0.8.6): their repeats stay out of the list, counted on the ack
+	repeats, lastT := map[string]int{}, map[string]int64{}
 	kept, seen := all[:0], map[string]bool{}
 	for _, n := range all {
-		if n.T <= before || hidden[n.ID] || seen[n.ID] {
+		if seen[n.ID] {
 			continue
 		}
 		seen[n.ID] = true
+		if n.Key == "" { // from a device older than 0.8.6
+			n.Key = noteKey(n)
+		}
+		if acked[n.Key] {
+			repeats[n.Key]++
+			lastT[n.Key] = max(lastT[n.Key], n.T)
+			continue
+		}
+		if n.T <= before || hidden[n.ID] {
+			continue
+		}
 		kept = append(kept, n)
 	}
 	all = kept
 	if len(all) > 200 {
 		all = all[:200]
 	}
-	writeJSON(w, 200, map[string]any{"notes": all})
+	ackOut := []map[string]any{}
+	for i := len(acks) - 1; i >= 0; i-- { // newest first
+		k := acks[i]
+		ackOut = append(ackOut, map[string]any{"key": k.K, "t": k.T, "type": k.Type, "node": k.Node, "title": k.Title, "body": k.Body, "level": k.Level, "repeats": repeats[k.K], "last": lastT[k.K]})
+	}
+	writeJSON(w, 200, map[string]any{"notes": all, "acked": ackOut})
 }
 
 // hNotesRead dismisses notifications for this account, on every device and app:

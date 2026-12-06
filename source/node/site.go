@@ -80,6 +80,8 @@ type UserRec struct {
 	// notifications this account dismissed (0.6.2): everything up to NotesBefore, and single ones
 	NotesBefore int64    `json:"notesBefore,omitempty"`
 	NotesHidden []string `json:"notesHidden,omitempty"`
+	// alerts this account acknowledged (0.8.6): their repeats stay hidden until they change
+	NotesAcked []NoteAck `json:"notesAcked,omitempty"`
 	// Avatar: the profile picture (0.7.0), a data: URL of a PNG, JPEG, GIF (animated too) or WebP
 	Avatar string `json:"avatar,omitempty"`
 }

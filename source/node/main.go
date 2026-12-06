@@ -728,6 +728,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/wake", site("", a.hWake))
 	m.HandleFunc("GET /api/notifications", site("", a.hNotes))
 	m.HandleFunc("POST /api/notifications/read", site("", a.hNotesRead))
+	m.HandleFunc("POST /api/notifications/ack", site("", a.hNotesAck))
 	m.HandleFunc("GET /api/audit", site("logs.audit", a.hAudit))
 	m.HandleFunc("GET /api/push/token", site("", a.hPushToken))
 	m.HandleFunc("POST /api/config/export", site("users.manage", a.hExport))

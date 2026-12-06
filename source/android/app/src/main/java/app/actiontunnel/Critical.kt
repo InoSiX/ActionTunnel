@@ -66,6 +66,10 @@ fun CriticalPopup() {
             }
         },
         text = { Text(n.s("body"), fontSize = 14.sp) },
+        // Acknowledge (0.8.6): this alert and its repeats stay hidden on all this account's devices until it changes
+        dismissButton = {
+            androidx.compose.material3.TextButton({ AppState.scope.launchSafe { Notes.ack(n) }; closing = true }, enabled = !closing && n.s("key").isNotEmpty()) { Text("Acknowledge") }
+        },
         confirmButton = {
             Row {
                 Spacer(Modifier.width(4.dp))

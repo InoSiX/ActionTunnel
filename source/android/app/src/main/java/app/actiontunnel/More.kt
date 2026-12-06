@@ -337,7 +337,10 @@ object Notes {
     suspend fun poll() {
         val hidden = Store.str("notes.hidden", "").split(',').filter { it.isNotEmpty() }.toSet()
         val before = Store.long("notes.before")
-        list = AppState.api("GET", "/api/notifications").a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before }
+        val r = AppState.api("GET", "/api/notifications")
+        list = r.a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before && it.s("key") !in ackedNow }
+        acked = r.a("acked").objs()
+        ackedNow = emptySet()
         val seen = Store.long("notes.seen")
         AppState.notesUnseen = list.count { it.l("t") > seen }
         // a power action this app asked for, cancelled at the PC with an answer (0.7.0): a popup
@@ -346,6 +349,24 @@ object Notes {
             Store.putStr("notes.popped", (shown + it.s("id")).filter { x -> x.isNotEmpty() }.takeLast(50).joinToString(","))
             popup = it
         }
+    }
+    /** Alerts this account acknowledged (0.8.6): the server hides them and their repeats on every device until they change. */
+    var acked by mutableStateOf<List<JSONObject>>(emptyList())
+    /** Keys acknowledged here, hidden at once while the server catches up. */
+    private var ackedNow = emptySet<String>()
+    suspend fun ack(n: JSONObject) {
+        val k = n.s("key"); if (k.isEmpty()) return
+        ackedNow = ackedNow + k
+        list = list.filter { it.s("key") != k }
+        AppState.notesUnseen = 0
+        try {
+            AppState.api("POST", "/api/notifications/ack", jobj("key" to k, "type" to n.s("type"), "node" to n.s("node"), "title" to n.s("title"), "body" to n.s("body"), "level" to n.s("level")))
+            AppState.toast("Acknowledged. Its repeats stay hidden on all your devices until it changes.")
+        } catch (e: Exception) { AppState.toast(e.message ?: "Not saved") }
+    }
+    suspend fun unack(key: String) {
+        acked = acked.filter { it.s("key") != key }
+        try { AppState.api("POST", "/api/notifications/ack", jobj("unack" to key)); AppState.toast("Shown again."); poll() } catch (e: Exception) { AppState.toast(e.message ?: "Not saved") }
     }
     /** The note shown as a popup, if any. */
     var popup by mutableStateOf<JSONObject?>(null)
@@ -366,6 +387,7 @@ object Notes {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun NotesScreen() {
+    var showAcked by remember { mutableStateOf(false) }
     Every(15000) { Notes.poll(); Store.putLong("notes.seen", System.currentTimeMillis() / 1000); AppState.notesUnseen = 0 }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (Notes.list.isNotEmpty()) item {
@@ -385,6 +407,9 @@ fun NotesScreen() {
                             Text(n.s("body"), fontSize = 14.sp)
                             Text("${AppState.nodeName(n.s("node"))} · ${ago(n.l("t"))}", color = muted(), fontSize = 12.sp)
                         }
+                        if (n.s("key").isNotEmpty()) androidx.compose.material3.IconButton({ AppState.scope.launchSafe { Notes.ack(n) } }, Modifier.size(32.dp)) {
+                            Icon(androidx.compose.material.icons.Icons.Outlined.Check, "Acknowledge: hide it and its repeats until it changes", Modifier.size(18.dp), tint = muted())
+                        }
                         androidx.compose.material3.IconButton({ AppState.scope.launchSafe { Notes.dismiss(n.s("id")) } }, Modifier.size(32.dp)) {
                             Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Dismiss", Modifier.size(18.dp), tint = muted())
                         }
@@ -393,6 +418,24 @@ fun NotesScreen() {
             }
         }
         if (Notes.list.isEmpty()) item { Empty("Nothing new.") }
+        if (Notes.acked.isNotEmpty()) {
+            item { Text("✓ hides an alert and its repeats on all your devices until it changes.", color = muted(), fontSize = 12.sp) }
+            item {
+                androidx.compose.material3.TextButton({ showAcked = !showAcked }) { Text((if (showAcked) "Hide acknowledged" else "Acknowledged") + " (${Notes.acked.size})") }
+            }
+            if (showAcked) items(Notes.acked, key = { "ack-" + it.s("key") }) { k ->
+                Card(padding = 12) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(k.s("title"), fontWeight = FontWeight.SemiBold, color = muted())
+                            Text(k.s("body"), fontSize = 14.sp, color = muted())
+                            Text("${AppState.nodeName(k.s("node"))} · acknowledged ${ago(k.l("t"))}" + (if (k.i("repeats") > 0) " · repeated ${k.i("repeats")}× since, last ${ago(k.l("last"))}" else ""), color = muted(), fontSize = 12.sp)
+                        }
+                        androidx.compose.material3.TextButton({ AppState.scope.launchSafe { Notes.unack(k.s("key")) } }) { Text("Show again") }
+                    }
+                }
+            }
+        }
     }
 }
 
