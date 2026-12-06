@@ -122,6 +122,9 @@ object NativeVoice {
     // ---- what the screens show ----
     var status by mutableStateOf("off") // off, connecting, on
     var err by mutableStateOf("")
+    /** Why voice last dropped, with the time: stays on screen after reconnecting (0.8.7). */
+    var lastDrop by mutableStateOf("")
+    fun dropped(why: String) { lastDrop = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date()) + ": " + why }
     var me by mutableStateOf(0L)
     val users = mutableStateMapOf<Long, JSONObject>()
     val chans = mutableStateMapOf<Long, JSONObject>()
@@ -153,6 +156,7 @@ object NativeVoice {
     private var stay = false
     private var lastTry = 0L
     private var healAt = 0L
+    private var pingAt = 0L
     private var loopOn = false
 
     // read by the player's thread: each person's volume (1 = as sent) and who is muted here
@@ -198,7 +202,7 @@ object NativeVoice {
         lastTry = System.currentTimeMillis()
         ui { status = "connecting"; me = 0; users.clear(); chans.clear(); perms.clear() }
         try { ws?.cancel() } catch (_: Exception) {}
-        ws = try { c.openWs("/api/mumble", Listener(g)) } catch (e: Exception) {
+        ws = try { c.openWs("/api/mumble", Listener(g), ping = false) } catch (e: Exception) {
             ui { status = "off"; err = e.message ?: "Could not connect" }; null
         }
     }
@@ -229,13 +233,13 @@ object NativeVoice {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
-            ui { if (g == gen) { if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
+            ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
             VLog.i("socket closed: $code $reason")
-            ui { if (g == gen) { status = "off"; me = 0; speaking = false } }
+            ui { if (g == gen) { dropped("connection closed ($code ${reason.ifEmpty { "no reason" }})"); status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
     }
@@ -300,8 +304,8 @@ object NativeVoice {
                 if (!m.b("welcome")) { unread++; VoiceNotify.message(msg) }
             }
             "notice" -> note(m.s("text"))
-            "error" -> { VLog.w("server error: ${m.s("text")}"); err = m.s("text"); me = 0; status = "off" }
-            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
+            "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
+            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
         }
         tick++
     }
@@ -327,6 +331,7 @@ object NativeVoice {
             delay(1000)
             val now = System.currentTimeMillis()
             talkUntil.forEach { (s, u) -> talking[s] = u }; talkUntil.clear()
+            if (connected && now - pingAt > 15_000) { pingAt = now; send(jobj("t" to "ping")) } // keeps routers from closing a quiet line
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
             if (status == "off" && now - lastTry > 10_000) { VLog.i("reconnecting"); connect() }

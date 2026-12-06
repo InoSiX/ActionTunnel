@@ -247,9 +247,16 @@ class SiteConn(val site: SiteEntry) {
     }
 
     /** A WebSocket to the device this connection reached (0.8.7: voice chat in the app). */
-    suspend fun openWs(p: String, l: okhttp3.WebSocketListener): okhttp3.WebSocket = withContext(Dispatchers.IO) {
+    /**
+     * ping=false (0.8.7, voice): no WebSocket pings. The devices answer a ping from their
+     * reading side while the writing side may be sending voice, and the two writes can mix on
+     * the TLS stream: the phone then sees a corrupt record (BAD_DECRYPT) and the socket dies,
+     * exactly one ping interval after connecting. Voice keeps the line busy with its own
+     * {"t":"ping"} messages instead.
+     */
+    suspend fun openWs(p: String, l: okhttp3.WebSocketListener, ping: Boolean = true): okhttp3.WebSocket = withContext(Dispatchers.IO) {
         if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
-        longClient.newBuilder().pingInterval(20, TimeUnit.SECONDS).build().newWebSocket(build("GET", p, null, null), l)
+        (if (ping) longClient.newBuilder().pingInterval(20, TimeUnit.SECONDS).build() else longClient).newWebSocket(build("GET", p, null, null), l)
     }
 
     suspend fun call(method: String, p: String, body: JSONObject? = null, node: String? = null, extraHeaders: Map<String, String> = emptyMap()): JSONObject =

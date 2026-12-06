@@ -100,6 +100,7 @@ fun VoiceScreen() {
                     OutlinedButton({ AppState.go("more", "voice/settings") }) { Text("Settings") }
                 } else Text("Connecting…", fontSize = 13.sp, color = muted())
                 if (v.err.isNotEmpty()) Text(v.err, fontSize = 13.sp, color = crit())
+                if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
             }
             return@Column
         }
@@ -117,22 +118,16 @@ fun VoiceScreen() {
             // the messages and the box to write in
             VoiceChat(Modifier.fillMaxWidth().weight(0.55f))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            // the controls
-            Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TalkButton(Modifier.weight(1f))
-                    Switch(v.open, { v.useOpenMic(it) })
-                    Text("Open microphone", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp)) }
-                    Spacer(Modifier.weight(1f))
-                    ToggleBtn(v.muted, "Unmute", "Mute") { v.toggleMute() }
-                    ToggleBtn(v.deaf, "Undeafen", "Deafen") { v.toggleDeaf() }
-                }
+            // the controls: one row (the way of talking is in Settings)
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TalkButton(Modifier.weight(1f))
+                IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp)) }
+                ToggleBtn(v.muted, "Unmute", "Mute") { v.toggleMute() }
+                ToggleBtn(v.deaf, "Undeafen", "Deafen") { v.toggleDeaf() }
             }
         }
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
+        if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
     }
 }
 
