@@ -215,7 +215,7 @@ async function boot1(){
   stopBg();$("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");return recoverScreen(a)}
  // 0.7.4: a sign-in QR code opened as a link
  const sq=/^#\/qrlogin\/(sq-[0-9a-f]+\.[0-9a-f]+)$/.exec(location.hash);
- if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
+ if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."+(r.until?" You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":"")}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
  if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
@@ -245,7 +245,7 @@ function loginScreen(a,st,msg){
 // 0.7.4: a sign-in QR code made by an administrator: camera, picture or pasted screenshot
 ACT.qrLogin=async()=>{const t=await scanQR("Sign in with a QR code","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
  const st=document.getElementById("stayin");
- try{const r=await api("/api/login/qr","POST",{code:t,stay:st?st.checked:true});toast("Signed in as "+r.user);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
+ try{const r=await api("/api/login/qr","POST",{code:t,stay:st?st.checked:true});toast("Signed in as "+r.user+(r.until?". You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":""),r.until?9000:undefined);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
 // 0.7.1: Action Tunnel for this device, without signing in (home network only)
 async function pubPackages(){const el=document.getElementById("pubpk");if(!el)return;let r;try{r=await fetch("/api/public/packages").then(x=>x.ok?x.json():null)}catch(e){return}
  if(!r||!r.packages||!r.packages.length||!el.isConnected)return;const ua=navigator.userAgent,mine=/Android/i.test(ua)?"android":/Windows/i.test(ua)?"windows":/aarch64|arm64/i.test(ua)&&/Linux/i.test(ua)?"raspberry-pi-arm64":/Linux/i.test(ua)?"linux-x64":"";

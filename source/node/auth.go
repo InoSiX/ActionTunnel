@@ -219,6 +219,8 @@ type Session struct {
 	LastUsed time.Time     `json:",omitempty"`
 	// Epoch (0.8.4): sessions end at a Master Recovery
 	Epoch int `json:",omitempty"`
+	// Until (0.8.5): a sign-in from a QR code with a login length ends then, renewed or not
+	Until time.Time `json:",omitempty"`
 }
 
 // stayDays: how long a "Stay signed in" browser session lasts without being used.
@@ -454,6 +456,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	if s == nil || time.Now().After(s.Exp) {
 		if s != nil {
 			delete(a.sessions, s.Token)
+			if !s.Until.IsZero() && !time.Now().Before(s.Until) {
+				return nil, 401, "the sign-in time set on the QR code has ended; you were signed out"
+			}
 		}
 		return nil, 401, "sign in first"
 	}
@@ -469,8 +474,11 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	now := time.Now()
 	s.LastUsed = now
 	renew := false
-	if s.Stay && s.Life > 0 && s.Exp.Sub(now) < s.Life/2 {
+	if s.Stay && s.Life > 0 && s.Exp.Sub(now) < s.Life/2 && (s.Until.IsZero() || s.Exp.Before(s.Until)) {
 		s.Exp, renew = now.Add(s.Life), true
+		if !s.Until.IsZero() && s.Exp.After(s.Until) {
+			s.Exp = s.Until
+		}
 		a.sessionsChanged()
 	}
 	return &Ctx{U: u, Name: strings.ToLower(u.Name), Sess: s, Dev: s.Device, IP: ip, Renew: renew && s.Kind == "web"}, 0, ""
@@ -796,7 +804,11 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	// Cert (0.8.3): the phone signed in with a sign-in QR code; Seed is then the delegated
 	// key that code gave it, and Cert the certificate for that key
-	var in struct{ User, Seed, Cert string }
+	// Until (0.8.5): when the phone's QR sign-in ends (what /api/login/qr told it)
+	var in struct {
+		User, Seed, Cert string
+		Until            int64
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -853,8 +865,15 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	delete(a.fails, ip)
 	var s *Session
 	if deleg {
+		if in.Until > 0 && !time.Now().Before(time.Unix(in.Until, 0)) {
+			fail(w, 401, "the sign-in time set on the QR code has ended; sign in again")
+			return
+		}
 		s = a.newSession(u, "app", devID, nil, r)
 		s.DPriv, s.DCert = key, in.Cert
+		if in.Until > 0 {
+			s.setUntil(time.Unix(in.Until, 0))
+		}
 	} else {
 		s = a.newSession(u, "app", devID, key, r)
 	}

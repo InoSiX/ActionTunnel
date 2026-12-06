@@ -263,13 +263,15 @@ class SiteConn(val site: SiteEntry) {
      */
     private fun deviceLogin(): Boolean {
         if (site.keySeed.isEmpty() || site.user.isEmpty()) return false
-        val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert).toString().toRequestBody(JSON)
+        // 0.8.5: a QR sign-in whose login length has ended does not sign in again
+        if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; Store.upsert(site); return false }
+        val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert, "until" to site.keyUntil).toString().toRequestBody(JSON)
         val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
             .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").build()
         return try {
             client.newCall(req).execute().use { r ->
                 val o = JSONObject(r.body?.string() ?: "{}")
-                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; Store.upsert(site) }; return false }
+                if (!r.isSuccessful) { if (r.code == 401) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; Store.upsert(site) }; return false }
                 site.token = o.s("token"); Store.upsert(site); true
             }
         } catch (_: Exception) { false }

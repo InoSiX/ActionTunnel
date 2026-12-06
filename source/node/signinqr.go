@@ -36,6 +36,10 @@ type delegCert struct {
 	E  int64  `json:"e"`           // expires
 	By string `json:"by"`          // who vouches
 	Q  string `json:"q,omitempty"` // the sign-in code behind it: revoking the code ends it
+	// L (0.8.5): how long, in seconds, one sign-in made with the code lasts. E is then the
+	// code's own expiry plus L, the latest any such sign-in can end; each session also keeps
+	// its own end (Session.Until). 0: sign-ins end when the code expires (before 0.8.5).
+	L int64 `json:"l,omitempty"`
 }
 
 // mayVouch: who can make sign-in links and codes for other accounts.
@@ -45,8 +49,12 @@ func mayVouch(u *UserRec) bool {
 
 // newDelegation makes a key and its certificate, signed with the maker's account key.
 func newDelegation(user, by string, byKey ed25519.PrivateKey, exp time.Time, qid string) (ed25519.PrivateKey, string) {
+	return newDelegationL(user, by, byKey, exp, qid, 0)
+}
+
+func newDelegationL(user, by string, byKey ed25519.PrivateKey, exp time.Time, qid string, login int64) (ed25519.PrivateKey, string) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	b, _ := json.Marshal(delegCert{U: strings.ToLower(user), K: base64.StdEncoding.EncodeToString(pub), E: exp.Unix(), By: by, Q: qid})
+	b, _ := json.Marshal(delegCert{U: strings.ToLower(user), K: base64.StdEncoding.EncodeToString(pub), E: exp.Unix(), By: by, Q: qid, L: login})
 	p := base64.RawURLEncoding.EncodeToString(b)
 	return priv, p + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(byKey, []byte(p)))
 }
@@ -64,6 +72,9 @@ func (a *App) verifyDelegation(cert, user string) (ed25519.PublicKey, error) {
 		return nil, errors.New("the delegation is for another account")
 	}
 	if time.Now().Unix() > d.E {
+		if d.L > 0 {
+			return nil, errors.New("the sign-in time set on the QR code has ended; you were signed out")
+		}
 		return nil, errors.New("the sign-in code behind this session has expired")
 	}
 	if d.Q != "" && decode[SigninQRRec](a.recGet("signinqr", d.Q)) == nil {
@@ -91,10 +102,11 @@ type SigninQRRec struct {
 	Label   string `json:"label,omitempty"`
 	By      string `json:"by"`
 	Created int64  `json:"created"`
-	Exp     int64  `json:"exp"`
-	Hash    string `json:"hash"`   // sha256 of the secret
-	Cert    string `json:"cert"`   // the delegation certificate
-	Sealed  string `json:"sealed"` // the delegated private key, sealed with the secret
+	Exp     int64  `json:"exp"`             // the code can be scanned until then
+	Login   int64  `json:"login,omitempty"` // 0.8.5: seconds one sign-in lasts (0: until Exp)
+	Hash    string `json:"hash"`            // sha256 of the secret
+	Cert    string `json:"cert"`            // the delegation certificate
+	Sealed  string `json:"sealed"`          // the delegated private key, sealed with the secret
 }
 
 func sqHash(id, secret string) string {
@@ -113,6 +125,9 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Days  int
 		// 0.7.8: shorter codes (10 minutes to 8 hours); Days is used when this is 0
 		Minutes int
+		// LoginMinutes (0.8.5): how long each sign-in made with the code lasts, counted from
+		// the scan; the person is signed out then. 0: until the code expires (as before).
+		LoginMinutes int
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -147,8 +162,15 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		exp = time.Now().Add(time.Duration(in.Minutes) * time.Minute)
 		valid = (time.Duration(in.Minutes) * time.Minute).String()
 	}
-	dpriv, cert := newDelegation(u.Name, c.Name, c.Sess.Priv, exp, id)
-	rec := SigninQRRec{User: u.Name, Label: strings.TrimSpace(in.Label), By: c.Name, Created: time.Now().Unix(), Exp: exp.Unix(),
+	var login int64
+	certExp := exp
+	if in.LoginMinutes > 0 && in.LoginMinutes <= 366*24*60 {
+		login = int64(in.LoginMinutes) * 60
+		certExp = exp.Add(time.Duration(login) * time.Second)
+		valid += ", sign-ins last " + (time.Duration(login) * time.Second).String()
+	}
+	dpriv, cert := newDelegationL(u.Name, c.Name, c.Sess.Priv, certExp, id, login)
+	rec := SigninQRRec{User: u.Name, Label: strings.TrimSpace(in.Label), By: c.Name, Created: time.Now().Unix(), Exp: exp.Unix(), Login: login,
 		Hash: sqHash(id, secret), Cert: cert, Sealed: base64.StdEncoding.EncodeToString(seal(sqKey(id, secret), dpriv))}
 	a.mu.Lock()
 	err := a.sput(c, "signinqr", id, rec, false)
@@ -169,7 +191,7 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		links = append(links, b+"/#/qrlogin/"+id+"."+secret)
 	}
 	go a.auditLog(c, "signinqr.make", "sign-in code for "+u.Name+" ("+valid+")", true)
-	writeJSON(w, 200, map[string]any{"id": id, "user": u.Name, "code": code, "links": links, "exp": exp.Unix(),
+	writeJSON(w, 200, map[string]any{"id": id, "user": u.Name, "code": code, "links": links, "exp": exp.Unix(), "login": login,
 		"qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(code, 360))})
 }
 
@@ -191,7 +213,7 @@ func (a *App) hSigninQRList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := []map[string]any{}
 	for _, rr := range a.recList("signinqr") {
 		if x := decode[SigninQRRec](rr); x != nil && x.User != "" {
-			out = append(out, map[string]any{"id": rr.ID, "user": x.User, "label": x.Label, "by": x.By, "created": x.Created, "exp": x.Exp, "expired": time.Now().Unix() > x.Exp})
+			out = append(out, map[string]any{"id": rr.ID, "user": x.User, "label": x.Label, "by": x.By, "created": x.Created, "exp": x.Exp, "login": x.Login, "expired": time.Now().Unix() > x.Exp})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"codes": out})
@@ -278,21 +300,28 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 		bad("this sign-in code cannot be read")
 		return
 	}
+	// 0.8.5: the sign-in lasts the code's login length from now, whatever the code's expiry
+	var until time.Time
+	if x.Login > 0 {
+		until = time.Now().Add(time.Duration(x.Login) * time.Second)
+	}
 	if in.Kind == "app" {
 		s := a.newSession(u, "app", devID, nil, r)
 		s.DPriv, s.DCert = ed25519.PrivateKey(dk), x.Cert
+		s.setUntil(until)
 		a.mu.Unlock()
 		go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip, Dev: devID}, "login", "app, sign-in QR code from "+x.By, true)
 		writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "token": s.Token, "expires": s.Exp.Unix(),
-			"keySeed": base64.StdEncoding.EncodeToString(ed25519.PrivateKey(dk).Seed()), "keyCert": x.Cert})
+			"keySeed": base64.StdEncoding.EncodeToString(ed25519.PrivateKey(dk).Seed()), "keyCert": x.Cert, "until": unixOr0(until)})
 		return
 	}
 	s := a.newSessionStay(u, "web", "", nil, r, in.Stay == nil || *in.Stay)
 	s.DPriv, s.DCert = ed25519.PrivateKey(dk), x.Cert
+	s.setUntil(until)
 	a.mu.Unlock()
 	setCookie(w, s)
 	go a.auditLog(&Ctx{Name: strings.ToLower(u.Name), IP: ip}, "login", "sign-in QR code from "+x.By, true)
-	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name})
+	writeJSON(w, 200, map[string]any{"ok": true, "user": u.Name, "until": unixOr0(until)})
 }
 
 // delegIssued: when the sign-in code behind a delegation certificate was made (0 if not
@@ -308,4 +337,16 @@ func (a *App) delegIssued(cert string) int64 {
 		return x.Created
 	}
 	return 0
+}
+
+// setUntil (0.8.5): the session ends at t for good (renewing never passes it). Zero: no end of
+// its own. Caller holds a.mu.
+func (s *Session) setUntil(t time.Time) {
+	if t.IsZero() {
+		return
+	}
+	s.Until = t
+	if s.Exp.After(t) {
+		s.Exp = t
+	}
 }

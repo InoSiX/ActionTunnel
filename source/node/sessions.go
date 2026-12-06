@@ -43,7 +43,7 @@ func (a *App) sessionView(s *Session, cur *Session) map[string]any {
 	}
 	return map[string]any{"id": sessID(s.Token), "node": a.node.NodeID, "nodeName": a.node.Name, "kind": s.Kind, "device": dev, "deviceId": s.Device,
 		"ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "lastUsed": last.Unix(), "expires": s.Exp.Unix(),
-		"stay": s.Stay, "how": how, "current": cur != nil && s == cur}
+		"stay": s.Stay, "how": how, "until": unixOr0(s.Until), "current": cur != nil && s == cur}
 }
 
 // localSessions lists the account's live sessions on this device. Caller holds a.mu.
