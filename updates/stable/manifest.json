@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859613090,
+  "expires": 1859618042,
   "files": {
     "linux-amd64": {
-      "sha256": "e8ade49ee9a95261f5d15f9079b41cf81658785906ae88d0429ea103ea0a3f88",
-      "size": "21377208",
+      "sha256": "9771e5e0b14f6fe98bea398e3998502c785426cdd1a93bc96ea19d0fcd56a7a3",
+      "size": "21409976",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "331a89b09188c1a025aeb9dfe1ccc9ee82468a395c8b458f9b73638d83e6bcf5",
-      "size": "20250808",
+      "sha256": "429f3e6a91f6f758d3b35b322469feb88983a67dd3fa772cf0a6f1cc6d6054ec",
+      "size": "20381880",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "1aa8960c754a0092414324df4162502d9be2efec5bbc1ea00cdddb7afbe267b2",
+      "sha256": "80f9bdfb83795098d352dff2141d443ff942a1df57a48c67c64c53e5417ecfa3",
       "size": "31138935",
-      "url": "android/ActionTunnel-0.8.5.apk"
+      "url": "android/ActionTunnel-0.8.6.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "d037287ccc93624eb9ec811a4093465dbd0563c96cd8d727368d3425ab3c8b99",
-      "size": "6895196",
-      "url": "linux-x64/actiontunnel_0.8.5_amd64.deb"
+      "sha256": "4e308504af3159ac1c462282952c1452b0c051babea310c80424bfb179bd3afe",
+      "size": "6907100",
+      "url": "linux-x64/actiontunnel_0.8.6_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "259dc19ef9a2f030f3d83ae8dc1dd80ff80230a6e63c99451e2cbf828f8b5b65",
-      "size": "6268808",
-      "url": "raspberry-pi-arm64/actiontunnel_0.8.5_arm64.deb"
+      "sha256": "6230f8404bff03daa2047d7659f011574fb186402c59184e46355bba8638dc08",
+      "size": "6279896",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.6_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "58c1902fb4c775a19801f6488a54a20b5d9e442fb14eac4848741f9784ca1bf5",
-      "size": "8724480",
-      "url": "synology/ActionTunnel-0.8.5-x86_64.spk"
+      "sha256": "4e84d6122ef8530b1be11ffeb1f685291f76b6f5a362205344ee584213819953",
+      "size": "8734720",
+      "url": "synology/ActionTunnel-0.8.6-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "8194f12d378bb03eb879f72faa132a09a4996d14c84b752bf540b2c16de03a9f",
-      "size": "8802439",
-      "url": "windows/ActionTunnel-0.8.5-Setup.exe"
+      "sha256": "f0940d88533de1e28dcc9643e38f11660b13e447b90e9cbfc1c01a3dceeaa640",
+      "size": "8822112",
+      "url": "windows/ActionTunnel-0.8.6-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "8194f12d378bb03eb879f72faa132a09a4996d14c84b752bf540b2c16de03a9f",
-      "size": "8802439",
-      "url": "windows/ActionTunnel-0.8.5-Setup.exe"
+      "sha256": "f0940d88533de1e28dcc9643e38f11660b13e447b90e9cbfc1c01a3dceeaa640",
+      "size": "8822112",
+      "url": "windows/ActionTunnel-0.8.6-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "006c56fc6d6a2fc20cd327d7db14cc90316984374cd71cd914b1ca2f4f3e54f0",
-      "size": "22081024",
+      "sha256": "cd1c481cfa54475140da8d6aec6877f183a9976da0b12a13ce107b26a2bff130",
+      "size": "22118912",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "6588434fb6f86fedb379bbbc0f63888327489385986dc305ecfeaf5a8cb10dd3",
+      "sha256": "b9d063856d62aff307bf46a98af12408f72ebf70a6f3d8a848b899201b182e88",
       "size": "515072",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "c96bb2e259290f67db889c5fbcd5605496b420b977a9467ab000db643e68a871",
+      "sha256": "1587baf253b302f368fcad158033173230a5f2532b21b45054509044b600655f",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Lockdown, a step-by-step recovery wizard, replacing a lost recovery card, and sign-in QR code limits",
-  "sig": "YOKJ0aWU+AKE6H4vUtR2SJTaGuAI+f0oVug21QVym8HvgiiPuSCLxerl7l073AoCh1Fa6y+6s3mmqNT7DH1KCQ==",
-  "version": "0.8.5"
+  "notes": "Master Recovery part 3 (laptops out of Cluster Master roles, new VPN server key, phones and laptops revoked by default, secrets to change), acknowledge repeating alerts, Watch Together seek fixes, phone goes back to the Cluster Master after a restart, correct version number.",
+  "sig": "LwFdz3wrxcuimBCQTZaULUQPrYOPFO/FQKyWDuPGdqIFMIAFvjbgXGbjZmDY0FxVwqyP923hWotv066sNmQYCg==",
+  "version": "0.8.6"
 }
