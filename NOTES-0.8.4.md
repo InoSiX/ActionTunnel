@@ -1,4 +1,4 @@
-# Action Tunnel 0.8.4 (draft)
+# Action Tunnel 0.8.4
 
 ## Master Recovery with a recovery card (replaces the recovery email)
 
