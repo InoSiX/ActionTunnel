@@ -1,0 +1,4 @@
+The recovery key words (source/node/recovery_words.txt) are the English word list of
+BIP-39, "Mnemonic code for generating deterministic keys", by Marek Palatinus, Pavol Rusnak,
+Aaron Voisine and Sean Bowe: https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki
+BIP-39 is licensed under the MIT License.

@@ -207,19 +207,21 @@ async function setAccount(el){
  card("Change password",form("fpw",[{key:"old",label:"Current password",type:"password",autocomplete:"current-password"},{key:"new",label:"New password (10 or more characters)",type:"password",autocomplete:"new-password"},{key:"again",label:"New password again",type:"password",autocomplete:"new-password"}],"Change password"))+
  card("Two-factor sign-in",S.me.totp?`<p class="small"><span class="good">On.</span> Signing in asks for a code from your authenticator app.</p><button class="btn danger" data-act="totpOff" style="align-self:flex-start">Turn off</button>`:`<p class="small">Off. Turn it on so a stolen password alone is not enough.</p><button class="btn pri" data-act="totpOn" style="align-self:flex-start">Turn on</button>`)+
  card("Where you are signed in",`<div id="mysess" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`)+
- (S.me.master?card("Recovery email",`<div id="myrec" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`):"");
- mySessions();if(S.me.master)myRecovery()}
-// 0.8.3: the master's way back in if the password is forgotten: a one-time link kept in their mailbox
-async function myRecovery(){const el=$("#myrec");if(el===NOWHERE)return;let r;
- try{r=await api("/api/me/recovery")}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
- const why=`<p class="small muted">Nobody else can reset the master password, because it unlocks the cluster's master key. A recovery email keeps a one-time link in your mailbox that sets a new password from your home network. Anyone who can read that mailbox and reach your network could use it, so pick a mailbox with a strong password and two-factor sign-in.</p>`;
- if(!r.mail){el.innerHTML=why+`<p class="small">Set up email first in <a href="#/settings/notifications">Settings › Notifications</a>.</p>`;return}
- el.innerHTML=why+(r.email?`<p class="small"><span class="good">On.</span> The link was sent to <b>${esc(r.email)}</b> ${ago(r.created)}.</p><div class="row" style="gap:6px"><button class="btn" data-act="recSet">Send a new link…</button><button class="btn ghost danger" data-act="recOff">Turn off</button></div>`
-  :`<p class="small">Off.</p><button class="btn pri" data-act="recSet" style="align-self:flex-start">Turn on…</button>`)}
-ACT.recSet=async()=>{await dialog({title:"Recovery email",body:`<p class="small">A link is mailed to this address now. Keep that email. Any earlier link stops working.</p>`,fields:[{key:"email",label:"Email address",type:"email",required:true}],ok:"Send the link",
- onOk:async v=>{const r=await api("/api/me/recovery","POST",{email:v.email});toast("Recovery link sent to "+r.email+". Check that it arrived.",8000);myRecovery()}})};
-ACT.recOff=async()=>{if(!await confirmDo("Turn off the recovery email? The emailed link stops working, and a forgotten master password can then no longer be reset.","Turn off",true))return;
- await api("/api/me/recovery","DELETE");toast("Recovery email off");myRecovery()};
+ (S.me.master?card("Recovery key",`<div id="myrec" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`):"");
+ mySessions();if(S.me.master)myRecovery(document.getElementById("myrec"))}
+// 0.8.4: the recovery key (a 12-word card). It replaces the 0.8.3 recovery email.
+async function myRecovery(el){if(!el)return;let r;
+ try{r=await api("/api/recovery")}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const why=`<p class="small muted">A printed card with 12 words. If a phone or computer is lost or stolen, or you forget the master password, it lets you sign everyone out, revoke the lost devices for good and give the master account a new key, from any device you keep. Nobody can do that without the card, not even with the master password or a stolen device.</p>`;
+ if(!r.set){el.innerHTML=why+`<div class="banner warn small">${svg("warn",16)}<span class="grow">Not set up. Without it, a stolen device that holds the master key cannot be shut out, and a forgotten master password cannot be reset.</span></div><button class="btn pri" data-act="recMake" style="align-self:flex-start">Make a recovery card…</button>`;return}
+ el.innerHTML=why+`<p class="small"><span class="good">On</span> since ${esc(new Date(r.created*1000).toLocaleDateString())}.${r.lastAt?` Last recovery ${esc(ago(r.lastAt))} on ${esc(r.lastOn||"")}.`:""}</p>
+  <p class="small">To use it, open <span class="mono">/#/recover</span> on any device you keep, or <a href="#/recover">open the recovery page</a> now. To replace the card, run a recovery with the current one and revoke nothing: you get a new card, and everyone signs in once more.</p>`}
+ACT.recMake=async()=>{let p;try{p=await api("/api/recovery/phrase")}catch(e){toast(e.message,6000);return}
+ await dialog({title:"Your recovery card",wide:true,ok:"Turn the recovery key on",body:`<p class="small">Print this card, or write the 12 words down in order, and keep it somewhere safe away from your devices. It is not shown again. Anyone who has it can take over the cluster.</p>
+  ${recCardHTML(p)}<div class="row" style="gap:8px;margin-top:8px"><button class="btn" type="button" id="rcprint">${svg("print",16)}Print the card</button></div>
+  <label class="chk small" style="margin-top:8px"><input type="checkbox" name="saved">I printed the card or wrote the words down</label>`,
+  init:d=>{d.querySelector("#rcprint").onclick=()=>printRecCard(p)},
+  onOk:async v=>{if(!v.saved)throw new Error("Print the card or write the words down first, then tick the box.");await api("/api/recovery/key","POST",{phrase:p.phrase});toast("Recovery key on. Keep the card safe.",7000);myRecovery(document.getElementById("myrec"))}})};
 // 0.8.3: the account's sessions on every device that answers, each with Sign out
 function sessWhat(s){const ua=s.agent||"";
  if(s.kind==="app")return (s.device||"Phone")+" · Android app"+(s.how==="qr"?" (QR code)":"");
@@ -340,7 +342,8 @@ ACT.import=async()=>{const f=$("#imfile").files[0];if(!f)return;const data=await
 ACT.leave=async a=>{if(!await confirmDo(a==="1"?"Factory reset: leave the cluster and forget published folders, transfers and history on this device?":"Leave the cluster on this device?",a==="1"?"Reset":"Leave",true))return;await api("/api/node/leave","POST",{reset:a==="1"});toast("Done");setTimeout(boot,3000)};
 
 // ---------- welcome wizard, shown after creating or joining a site ----------
-const WSTEPS=[["connection","Internet access","How phones reach this device away from home, and its internet name (dynamic DNS)."],
+const WSTEPS=[["recovery","Recovery card","Twelve words that take the cluster back if a device is stolen or the master password is forgotten."],
+ ["connection","Internet access","How phones reach this device away from home, and its internet name (dynamic DNS)."],
  ["power","Power and wake","Wake-on-LAN readiness and what this device does when asked to sleep or shut down."],
  ["folders","Shared folders","Folders on this device that accounts can browse and transfer."],
  ["devices","Your other Cluster Nodes","Other PCs, NAS boxes and agents in this cluster."],
@@ -352,7 +355,8 @@ VIEWS.welcome=async V=>{const i=Math.max(0,WSTEPS.findIndex(s=>s[0]===S.sub));co
   <div class="row between" style="margin-top:12px">${i?`<a class="btn" href="#/welcome/${WSTEPS[i-1][0]}">Back</a>`:"<span></span>"}<div class="row"><a class="btn ghost" href="#/home">Skip the rest</a>
   ${i<WSTEPS.length-1?`<a class="btn pri" href="#/welcome/${WSTEPS[i+1][0]}">Next</a>`:`<a class="btn pri" href="#/home">Finish</a>`}</div></div>`;
  const el=$("#sv");
- try{if(st[0]==="connection")await setConnection(el);else if(st[0]==="power")await setPower(el);else if(st[0]==="folders")await setFolders(el);
+ try{if(st[0]==="recovery"){el.innerHTML=S.me.master?`<section class="card"><div id="myrec" class="col" style="gap:8px"><p class="small muted">Loading…</p></div></section>`:`<section class="card"><p class="small">Only the master makes the recovery card.</p></section>`;if(S.me.master)await myRecovery(document.getElementById("myrec"))}
+  else if(st[0]==="connection")await setConnection(el);else if(st[0]==="power")await setPower(el);else if(st[0]==="folders")await setFolders(el);
   else if(st[0]==="devices"){await refreshSite();el.innerHTML=`<section class="card">${S.site.nodes.map(n=>`<div class="siteitem"><span class="dot ${n.online?"on":"off"}"></span><div class="grow"><b>${esc(n.name)}</b><div class="xs muted">${esc(n.os||n.kind||"")}${n.self?" · this device":""}</div></div></div>`).join("")}
    <p class="small">To add another device, install Action Tunnel on it and open it: it finds this cluster on your network and offers to join. Devices elsewhere can join by entering the internet name from step 1.</p>${can("devices.pair")?`<button class="btn" data-act="addNode" style="align-self:flex-start">Add a device by address</button>`:""}</section>`}
   else el.innerHTML=`<section class="card"><p class="small">Install Action Tunnel on the phone, tap <b>Pair with a cluster</b>, and scan the code. Set the internet name in step 1 first, so the phone also works away from home.</p>${can("devices.pair")?`<button class="btn pri" data-act="pairPhone" style="align-self:flex-start">Show the pairing code</button>`:'<p class="small muted">Your account cannot pair phones; ask an admin.</p>'}</section>`}

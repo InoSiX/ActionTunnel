@@ -174,6 +174,10 @@ func (a *App) vpnPeersLocked(onlyAllowed bool) []VPNPeerRec {
 		if onlyAllowed && !vpnAllowed(a.userRec(p.User)) {
 			continue
 		}
+		// 0.8.4: keys of phones removed or revoked by a Master Recovery stop at once
+		if onlyAllowed && (a.recov().revVPN[p.Pub] || (p.Dev != "" && a.devRevoked(p.Dev, decode[DeviceRec](a.recGet("device", p.Dev))))) {
+			continue
+		}
 		out = append(out, *p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })

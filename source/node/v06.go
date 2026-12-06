@@ -138,7 +138,7 @@ func (a *App) loadSessions() {
 	a.mu.Lock()
 	n := 0
 	for _, s := range in.Sessions {
-		if s != nil && s.Token != "" && time.Now().Before(s.Exp) {
+		if s != nil && s.Token != "" && time.Now().Before(s.Exp) && s.Epoch == a.node.Epoch {
 			a.sessions[s.Token] = s
 			n++
 		}

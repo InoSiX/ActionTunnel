@@ -221,7 +221,7 @@ func (a *App) joinSite(addr, user, pw, totp, fp string) error {
 		return errors.New("bad answer from the cluster")
 	}
 	a.mu.Lock()
-	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey, a.node.KeyGen = out.SiteID, out.SiteName, out.SiteRoot, out.SiteKey, out.KeyGen
+	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey, a.node.KeyGen, a.node.Epoch = out.SiteID, out.SiteName, out.SiteRoot, out.SiteKey, out.KeyGen, 0
 	a.merge(out.Recs)
 	a.addrs[out.From] = addr
 	a.finishSetupLocked()
@@ -337,6 +337,10 @@ func (a *App) hAdmit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad request")
 		return
 	}
+	if a.nodeRevoked(id) || a.nodeRecRevoked(&Record{Kind: "node", ID: id, Data: mustJSON(in.Node)}) {
+		fail(w, 403, "this device was revoked by a Master Recovery; reinstall Action Tunnel on it to add it again")
+		return
+	}
 	if cur := a.recGet("node", id); cur != nil {
 		if n := decode[NodeRec](cur); n == nil || n.CertFP != in.Node.CertFP {
 			fail(w, 409, "a different device with this identity is already in the cluster")
@@ -354,7 +358,7 @@ func (a *App) hAdmit(w http.ResponseWriter, r *http.Request) {
 	}
 	recs := []*Record{}
 	for _, rr := range a.db.Recs {
-		if rr.Kind == "user" || rr.Kind == "node" || rr.Kind == "settings" {
+		if bundleKind(rr.Kind) {
 			recs = append(recs, rr)
 		}
 	}

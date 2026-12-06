@@ -192,7 +192,7 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		a.mu.Unlock()
 		m := hmac.New(sha256.New, key)
 		fmt.Fprintf(m, "mumla|%s|%s|%s", p[1], p[2], p[3])
-		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || u.Status != "active" || d == nil || d.Revoked || !strings.EqualFold(d.Owner, u.Name) {
+		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || u.Status != "active" || a.devRevokedLocking(p[2], d) || !strings.EqualFold(d.Owner, u.Name) {
 			return "", "", errors.New("not signed in")
 		}
 		disp := strings.TrimSpace(name)

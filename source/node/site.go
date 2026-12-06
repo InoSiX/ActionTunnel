@@ -33,6 +33,10 @@ type Record struct {
 	By     string          `json:"b,omitempty"`
 	Sig    string          `json:"s,omitempty"`
 	Data   json.RawMessage `json:"x,omitempty"`
+	// Ep (0.8.4): the cluster epoch the record was written in (recovery.go). It is part of
+	// the signed payload once above 0, so records written before a Master Recovery cannot
+	// pass as written after it.
+	Ep int `json:"e,omitempty"`
 }
 
 type SiteDB struct {
@@ -44,6 +48,10 @@ func rkey(kind, id string) string { return kind + "/" + id }
 func (r *Record) payload() []byte {
 	var b bytes.Buffer
 	b.WriteString(r.Kind + "|" + r.ID + "|" + strconv.FormatInt(r.Ver, 10) + "|" + strconv.FormatBool(r.Del) + "|" + r.By + "|")
+	if r.Ep > 0 {
+		// data is JSON, so it never starts with "ep:": the two forms cannot be confused
+		b.WriteString("ep:" + strconv.Itoa(r.Ep) + "|")
+	}
 	b.Write(r.Data)
 	return b.Bytes()
 }
@@ -409,7 +417,7 @@ func (a *App) recPut(kind, id string, data any, del bool, signer string, key ed2
 		return err
 	}
 	prev := a.db.Recs[rkey(kind, id)]
-	r := &Record{Kind: kind, ID: id, Ver: a.nextVer(prev), Origin: a.node.NodeID, Del: del, Data: b}
+	r := &Record{Kind: kind, ID: id, Ver: a.nextVer(prev), Origin: a.node.NodeID, Del: del, Data: b, Ep: a.node.Epoch}
 	if key != nil {
 		r.By = signer
 		r.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(key, r.payload()))
@@ -499,6 +507,11 @@ func (a *App) signerOf(r *Record) (*UserRec, error) {
 // validKind checks signed, non-user records.
 func (a *App) validKind(r, prev *Record) error {
 	if r.Kind == "node" {
+		// 0.8.4: a device revoked by a Master Recovery never comes back, under its old
+		// identity or with its old certificate
+		if !r.Del && a.nodeRecRevoked(r) {
+			return errors.New("this device was revoked by a Master Recovery")
+		}
 		// a node publishes its own record; others may create it (adoption) or, if signed
 		// by a user allowed to pair devices, remove it
 		if r.Origin == r.ID || prev == nil || (prev.Del && !r.Del) {
@@ -551,8 +564,8 @@ func (a *App) validKind(r, prev *Record) error {
 		}
 		return nil
 	}
-	if r.Kind == "recovery" { // 0.8.3: the master's recovery email (recovery.go)
-		return a.validRecovery(r)
+	if r.Kind == "rkey" || r.Kind == "rorder" { // 0.8.4: Master Recovery (recovery.go)
+		return a.validRecoveryRec(r, prev)
 	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
@@ -771,11 +784,59 @@ func (a *App) checkSig(r, prev *Record) error {
 	return errors.New("signer may not manage users")
 }
 
-// merge applies records from a peer; returns how many were taken.
-func (a *App) merge(in []*Record) int {
-	n := 0
+// merge applies records from a trusted source (setup, a backup, an import); returns how
+// many were taken.
+func (a *App) merge(in []*Record) int { return a.mergeFrom(in, "") }
+
+// mergeFrom applies records received from the device from ("" for a trusted source).
+// 0.8.4: recovery orders go first, so a device that missed a Master Recovery applies it
+// before anything else in the same batch; if that order revoked the sender, the rest of
+// its batch is dropped. Then the master's records, so records it signed with a new key
+// check out.
+func (a *App) mergeFrom(in []*Record, from string) int {
+	var rk, ord, users, rest []*Record
 	for _, r := range in {
 		if r == nil || r.Kind == "" || r.ID == "" || len(r.ID) > 128 {
+			continue
+		}
+		switch r.Kind {
+		case "rkey":
+			rk = append(rk, r)
+		case "rorder":
+			ord = append(ord, r)
+		case "user":
+			users = append(users, r)
+		default:
+			rest = append(rest, r)
+		}
+	}
+	n := a.mergeList(rk) // a device joining now learns the recovery key first
+	sort.Slice(ord, func(i, j int) bool { return ord[i].ID < ord[j].ID })
+	n += a.mergeList(ord)
+	a.applyRecoveryLocked()
+	if from == "" || !a.nodeRevoked(from) {
+		n += a.mergeList(rk) // signed again by a new master key, after the order that made it
+		sort.SliceStable(users, func(i, j int) bool {
+			ui, uj := decode[UserRec](users[i]), decode[UserRec](users[j])
+			return ui != nil && ui.Master && !(uj != nil && uj.Master)
+		})
+		n += a.mergeList(users)
+		n += a.mergeList(rest)
+	}
+	if n > 0 {
+		a.saveDB()
+		a.onDBChange()
+	}
+	return n
+}
+
+// mergeList takes each record that is newer than this device's copy and valid. Caller holds a.mu.
+func (a *App) mergeList(in []*Record) int {
+	n := 0
+	// 0.8.4: a version far in the future would win over every later change for good
+	limit := time.Now().Add(24 * time.Hour).UnixNano()
+	for _, r := range in {
+		if r.Ver > limit {
 			continue
 		}
 		k := rkey(r.Kind, r.ID)
@@ -783,15 +844,11 @@ func (a *App) merge(in []*Record) int {
 		if cur != nil && (cur.Ver > r.Ver || (cur.Ver == r.Ver && cur.Origin >= r.Origin)) {
 			continue
 		}
-		if a.validRec(r, cur) != nil {
+		if a.epochOK(r) != nil || a.validRec(r, cur) != nil {
 			continue
 		}
 		a.db.Recs[k] = r
 		n++
-	}
-	if n > 0 {
-		a.saveDB()
-		a.onDBChange()
 	}
 	return n
 }
@@ -830,7 +887,7 @@ func macWith(key []byte, from, ts, method, path string) string {
 // signature (and is told to fetch the new key).
 func (a *App) peerOK(from string, r *http.Request) bool {
 	n := decode[NodeRec](a.recGet("node", from))
-	if n == nil || !a.peerSigOK(from, r) {
+	if n == nil || a.nodeRevoked(from) || a.nodeRecRevoked(a.recGet("node", from)) || !a.peerSigOK(from, r) {
 		return false
 	}
 	g := a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path)

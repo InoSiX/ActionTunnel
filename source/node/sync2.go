@@ -86,7 +86,7 @@ func (a *App) hPeerSync2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(in.Recs) > 0 {
-		a.merge(in.Recs)
+		a.mergeFrom(in.Recs, r.Header.Get("X-AT-From"))
 	}
 	writeJSON(w, 200, map[string]any{"recs": a.recsNewerLocked(in.Have)})
 }
@@ -141,7 +141,7 @@ func (a *App) syncPeer(id string) {
 	var r2 struct{ Recs []*Record }
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&r2) == nil && len(r2.Recs) > 0 {
 		a.mu.Lock()
-		a.merge(r2.Recs)
+		a.mergeFrom(r2.Recs, id)
 		a.mu.Unlock()
 	}
 }
@@ -165,7 +165,7 @@ func (a *App) syncPeerFull(id string) {
 	var out struct{ Recs []*Record }
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&out) == nil {
 		a.mu.Lock()
-		a.merge(out.Recs)
+		a.mergeFrom(out.Recs, id)
 		a.mu.Unlock()
 	}
 }

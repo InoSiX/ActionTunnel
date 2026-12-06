@@ -1026,7 +1026,7 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 		defer a.mu.Unlock()
 		d := decode[DeviceRec](a.recGet("device", p.D))
 		u := a.userRec(p.U)
-		return d != nil && !d.Revoked && u != nil && u.Status == "active"
+		return !a.devRevoked(p.D, d) && u != nil && u.Status == "active"
 	}
 	if !devLive() {
 		fail(w, 401, "this phone has been removed from the cluster")

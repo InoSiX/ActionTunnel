@@ -236,8 +236,12 @@ func (a *App) onDBChange() {
 
 func (a *App) syncLoop() {
 	t := time.NewTicker(30 * time.Second)
+	// 0.8.4: sync soon after starting, so a device that was off applies a Master Recovery
+	// (and every other change) within seconds instead of at the first 30-second tick
+	first := time.After(3 * time.Second)
 	for {
 		select {
+		case <-first:
 		case <-t.C:
 		case <-a.syncNow:
 			time.Sleep(500 * time.Millisecond)
@@ -269,7 +273,7 @@ func (a *App) hPeerSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	a.merge(in.Recs)
+	a.mergeFrom(in.Recs, r.Header.Get("X-AT-From"))
 	recs := make([]*Record, 0, len(a.db.Recs))
 	for _, rr := range a.db.Recs {
 		recs = append(recs, rr)
@@ -551,7 +555,7 @@ func (a *App) hLabel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // leaveLocked removes this node from its site and returns to setup state.
 func (a *App) leaveLocked() {
-	a.node.SiteID, a.node.SiteKey, a.node.SiteRoot, a.node.SiteName = "", nil, "", ""
+	a.node.SiteID, a.node.SiteKey, a.node.SiteRoot, a.node.SiteName, a.node.Epoch = "", nil, "", "", 0
 	a.db = SiteDB{Recs: map[string]*Record{}}
 	a.saveDB()
 	a.saveNode()

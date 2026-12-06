@@ -111,16 +111,18 @@ func cleanExcludes(in []string) ([]string, error) {
 }
 
 type NodeConf struct {
-	NodeID      string   `json:"nodeId"`
-	Name        string   `json:"name"`
-	Kind        string   `json:"kind"`
-	Port        int      `json:"port"`
-	SiteID      string   `json:"siteId"`
-	SiteName    string   `json:"siteName"`
-	SiteKey     []byte   `json:"siteKey"`
-	SiteRoot    string   `json:"siteRoot"`
-	KeyGen      int      `json:"keyGen"`
-	PrevKeys    [][]byte `json:"prevKeys,omitempty"`
+	NodeID   string   `json:"nodeId"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Port     int      `json:"port"`
+	SiteID   string   `json:"siteId"`
+	SiteName string   `json:"siteName"`
+	SiteKey  []byte   `json:"siteKey"`
+	SiteRoot string   `json:"siteRoot"`
+	KeyGen   int      `json:"keyGen"`
+	PrevKeys [][]byte `json:"prevKeys,omitempty"`
+	// Epoch (0.8.4): the last Master Recovery this device applied (recovery.go)
+	Epoch       int      `json:"epoch,omitempty"`
 	Folders     []Folder `json:"folders"`
 	Desc        string   `json:"desc,omitempty"`        // shown behind the (i) of the device
 	WebUI       string   `json:"webUi,omitempty"`       // the device's own web interface, overrides the detected one
@@ -218,6 +220,7 @@ type App struct {
 	candHolder string               // holder being confirmed by holderWatch
 	candSince  time.Time
 	relayChg   relayChange // last relay holder change, shown to clients
+	rc         *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
 }
 
 var app *App
@@ -440,6 +443,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		a.node.Port = port
 	}
 	a.defaults()
+	a.dropOldRecovery()     // 0.8.4: the recovery email is gone
+	a.applyRecoveryLocked() // an order saved but not yet applied (stopped in between)
 	a.saveNode()
 
 	if !a.inSite() {
@@ -892,7 +897,7 @@ func (a *App) appSessionCookie(r *http.Request) bool {
 		return false
 	}
 	dv := decode[DeviceRec](a.recGet("device", s.Device))
-	return dv != nil && !dv.Revoked
+	return !a.devRevoked(s.Device, dv) && s.Epoch == a.node.Epoch
 }
 
 func (a *App) settings0() *SiteSettings {

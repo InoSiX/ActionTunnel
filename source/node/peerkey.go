@@ -183,7 +183,8 @@ func (a *App) hPeerSiteKey(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.recGet("node", from) == nil || a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) < 0 || !a.peerSigOK(from, r) {
+	if a.recGet("node", from) == nil || a.nodeRevoked(from) || a.nodeRecRevoked(a.recGet("node", from)) ||
+		a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) < 0 || !a.peerSigOK(from, r) {
 		fail(w, 401, "node authentication failed")
 		return
 	}
@@ -208,7 +209,8 @@ func (a *App) hPeerSiteKeyFetch(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	n := decode[NodeRec](a.recGet("node", from))
-	if n == nil || n.PubKey == "" || a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) < 0 || !a.peerSigOK(from, r) {
+	if n == nil || n.PubKey == "" || a.nodeRevoked(from) || a.nodeRecRevoked(a.recGet("node", from)) ||
+		a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) < 0 || !a.peerSigOK(from, r) {
 		fail(w, 401, "node authentication failed")
 		return
 	}

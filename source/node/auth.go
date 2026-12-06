@@ -217,6 +217,8 @@ type Session struct {
 	Stay     bool          `json:",omitempty"`
 	Life     time.Duration `json:",omitempty"`
 	LastUsed time.Time     `json:",omitempty"`
+	// Epoch (0.8.4): sessions end at a Master Recovery
+	Epoch int `json:",omitempty"`
 }
 
 // stayDays: how long a "Stay signed in" browser session lasts without being used.
@@ -260,6 +262,7 @@ type assertion struct {
 	J  string   `json:"j,omitempty"`
 	Sc []string `json:"sc,omitempty"`
 	Dl string   `json:"dl,omitempty"` // 0.7.4: a delegation: signed by its key, not the account's
+	Ep int      `json:"ep,omitempty"` // 0.8.4: the cluster epoch it was made in (not for grants)
 }
 
 func signAssertion(key ed25519.PrivateKey, as assertion) string {
@@ -303,6 +306,9 @@ func (a *App) verifyAssertion(tok, method, path string) (*assertion, *UserRec, e
 	if as.N != "*" && as.N != a.node.NodeID {
 		return nil, nil, errors.New("assertion is for another node")
 	}
+	if as.M != "*" && as.Ep != a.node.Epoch {
+		return nil, nil, errors.New("signed before a Master Recovery; sign in again")
+	}
 	if as.M != "*" && (as.M != method || as.P != path) {
 		return nil, nil, errors.New("assertion does not cover this request")
 	}
@@ -330,7 +336,7 @@ func (a *App) deviceOK(hdr string) (string, bool) {
 		return "", false
 	}
 	d := decode[DeviceRec](a.recGet("device", id))
-	if d == nil || d.Revoked || (d.Expires > 0 && time.Now().Unix() > d.Expires) {
+	if a.devRevoked(id, d) || (d.Expires > 0 && time.Now().Unix() > d.Expires) {
 		return "", false
 	}
 	h := sha256.Sum256([]byte(sec))
@@ -397,6 +403,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if !a.peerOK(from, r) {
 			return nil, 401, "node authentication failed"
 		}
+		if !a.peerEpochOK(r) {
+			return nil, 409, errBehindRecovery
+		}
 		as, u, err := a.verifyAssertion(r.Header.Get("X-AT-Assert"), r.Method, r.URL.Path)
 		if err != nil {
 			return nil, 401, err.Error()
@@ -414,7 +423,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 			}
 		}
 		if s != nil && s.Kind == "app" {
-			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
+			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
 				delete(a.sessions, s.Token)
 				return nil, 401, "this device has been removed from the cluster"
 			}
@@ -434,7 +443,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		// a paired phone's own session (its full interface inside the app, 0.7.2) works from
 		// anywhere, as it does for the app's own calls; a browser session needs the setting
 		if s != nil && s.Kind == "app" {
-			if dv := decode[DeviceRec](a.recGet("device", s.Device)); dv == nil || dv.Revoked {
+			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
 				delete(a.sessions, s.Token)
 				return nil, 401, "this device has been removed from the cluster"
 			}
@@ -447,6 +456,10 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 			delete(a.sessions, s.Token)
 		}
 		return nil, 401, "sign in first"
+	}
+	if s.Epoch != a.node.Epoch {
+		delete(a.sessions, s.Token)
+		return nil, 401, "the cluster was recovered with its recovery key; sign in again"
 	}
 	u := a.userRec(s.User)
 	if u == nil || u.Status != "active" {
@@ -468,6 +481,12 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 		from := r.Header.Get("X-AT-From")
 		a.mu.Lock()
 		ok := a.peerOK(from, r)
+		// 0.8.4: a device that missed a Master Recovery may only sync (and so learn of it)
+		if ok && !a.peerEpochOK(r) && r.URL.Path != "/api/peer/sync" && r.URL.Path != "/api/peer/sync2" {
+			a.mu.Unlock()
+			fail(w, 409, errBehindRecovery)
+			return
+		}
 		if ok {
 			a.online[from] = time.Now()
 			// learn where it answers from, so this node can reach it too
@@ -475,8 +494,20 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 				a.addrs[from] = net.JoinHostPort(clientIP(r), strconv.Itoa(n.Port))
 			}
 		} else if r.URL.Path == "/api/peer/sync" && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0 {
-			// a removed node may still sync once: it receives only its own removal, and leaves
-			if t := a.db.Recs[rkey("node", from)]; t != nil && t.Del {
+			// a removed node may still sync once: it receives only its own removal, and leaves.
+			// 0.8.4: one revoked by a Master Recovery gets the recovery orders, which it can
+			// check with the recovery key it has (the removal is signed with the master's new key)
+			t := a.db.Recs[rkey("node", from)]
+			if a.nodeRevoked(from) {
+				recs := a.recoveryRecs()
+				if t != nil && t.Del {
+					recs = append(recs, t)
+				}
+				a.mu.Unlock()
+				writeJSON(w, 200, map[string]any{"recs": recs})
+				return
+			}
+			if t != nil && t.Del {
 				a.mu.Unlock()
 				writeJSON(w, 200, map[string]any{"recs": []*Record{t}})
 				return
@@ -512,7 +543,7 @@ func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKe
 	}
 	now := time.Now()
 	s := &Session{Token: randHex(32), User: strings.ToLower(u.Name), Kind: kind, Device: dev, Exp: now.Add(life),
-		Priv: key, IP: clientIP(r), Created: now, LastUsed: now, Agent: r.UserAgent(), Stay: stay, Life: life}
+		Priv: key, IP: clientIP(r), Created: now, LastUsed: now, Agent: r.UserAgent(), Stay: stay, Life: life, Epoch: a.node.Epoch}
 	a.sessions[s.Token] = s
 	a.sessionsChanged()
 	return s
@@ -577,8 +608,8 @@ func (a *App) hJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey = b.SiteID, b.SiteName, b.SiteRoot, b.SiteKey
-	a.merge(b.Recs)
+	a.node.SiteID, a.node.SiteName, a.node.SiteRoot, a.node.SiteKey, a.node.Epoch = b.SiteID, b.SiteName, b.SiteRoot, b.SiteKey, 0
+	a.merge(b.Recs) // with the recovery chain first, so a recovered cluster's records check out
 	a.publishSelfLocked()
 	a.saveNode()
 	a.setupCode = ""
@@ -616,7 +647,7 @@ func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// everything else (storage passwords, schedules, grants) arrives by normal sync
 	recs := []*Record{}
 	for _, rr := range a.db.Recs {
-		if rr.Kind == "user" || rr.Kind == "node" || rr.Kind == "settings" {
+		if bundleKind(rr.Kind) {
 			recs = append(recs, rr)
 		}
 	}
@@ -1611,6 +1642,7 @@ func (a *App) signPeerWith(req *http.Request, key []byte) {
 	id := a.node.NodeID
 	a.mu.Unlock()
 	mac := macWith(key, id, ts, req.Method, req.URL.Path)
+	req.Header.Set("X-AT-Epoch", strconv.Itoa(a.epochNow()))
 	req.Header.Set("X-AT-From", id)
 	req.Header.Set("X-AT-TS", ts)
 	req.Header.Set("X-AT-MAC", mac)
@@ -1646,13 +1678,14 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 }
 
 func (a *App) userAssert(c *Ctx, target, method, path string) (string, error) {
+	ep := a.epochNow()
 	if c.Sess != nil && c.Sess.Priv == nil && c.Sess.DPriv != nil && c.Sess.DCert != "" {
-		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Dl: c.Sess.DCert}), nil
+		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Dl: c.Sess.DCert, Ep: ep}), nil
 	}
 	if c.Sess == nil || c.Sess.Priv == nil {
 		return "", errors.New("this session cannot act on other Cluster Nodes; sign in again")
 	}
-	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev}), nil
+	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Ep: ep}), nil
 }
 
 func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target string) {
