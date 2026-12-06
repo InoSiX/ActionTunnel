@@ -95,6 +95,14 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version must look like 0.8.5"; exit 1; }
           sed -i "s/^VERSION=.*/VERSION=$VERSION/" source/build.sh
+          # the version the apps report and compare against the manifest (0.8.5 shipped without
+          # this, so every device said "the update did not take")
+          sed -i -E "s/^(\tversion +=) \"[^\"]*\"/\1 \"$VERSION\"/" source/node/main.go
+          G=source/android/app/build.gradle.kts
+          if ! grep -q "versionName = \"$VERSION\"" "$G"; then
+            CODE=$(sed -n -E 's/^ *versionCode = ([0-9]+).*/\1/p' "$G")
+            sed -i -E "s/^( *versionCode =) [0-9]+/\1 $((CODE + 1))/; s/^( *versionName =) \"[^\"]*\"/\1 \"$VERSION\"/" "$G"
+          fi
 
       - name: Build and sign
         env:
@@ -105,6 +113,9 @@ jobs:
         run: |
           V=$(sed -n 's/^VERSION=//p' source/build.sh)
           grep -q "\"$V\"" updates/stable/manifest.json || { echo "::error::manifest.json was not re-signed for $V"; exit 1; }
+          # the built programs must report the version they are released as
+          got=$(./linux-x64/actiontunnel -version 2>&1 | awk '{print $NF}')
+          [ "$got" = "$V" ] || { echo "::error::The built node reports version '$got', not $V"; exit 1; }
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           certs=$("$BT/apksigner" verify --print-certs "android/ActionTunnel-$V.apk") \
             || { echo "::error::The APK is not signed"; exit 1; }
@@ -119,6 +130,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add -A android windows linux-x64 raspberry-pi-arm64 synology updates source/build.sh
+          git add -A android windows linux-x64 raspberry-pi-arm64 synology updates source/build.sh source/node/main.go source/android/app/build.gradle.kts
           git commit -m "Action Tunnel $VERSION: release build"
           git push

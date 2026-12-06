@@ -19,6 +19,11 @@ if [ ! -f "$KEYS/release-private.key" ] && [ -n "${AT_KEYS_B64:-}" ]; then
   sed -i "s|^storeFile=.*|storeFile=$KEYS/actiontunnel-release.jks|" "$KEYS/keystore.properties"
 fi
 LDF="-s -w"
+# the apps report the version from main.go and build.gradle.kts, and devices compare it with
+# the manifest: if they disagree, every update "does not take" (0.8.5)
+for f in "$SRC/node/main.go" "$SRC/android/app/build.gradle.kts"; do
+  grep -qE "version(Name)? *= *\"$VERSION\"" "$f" || { echo "build.sh: $f does not say version $VERSION" >&2; exit 1; }
+done
 
 echo "== Go node / agent / push gateway"
 cd "$SRC/node"
