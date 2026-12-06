@@ -309,6 +309,7 @@ fun Root() {
         }
         CrashLog.pending?.let { f -> CrashDialog(f) { CrashLog.seen(f) } }
         ExplainDialog()
+        RdpUserDialog()
     }
 }
 
