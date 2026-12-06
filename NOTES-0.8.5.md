@@ -1,4 +1,4 @@
-# Action Tunnel 0.8.5 (not released yet)
+# Action Tunnel 0.8.5
 
 ## Master Recovery, part 2
 
@@ -19,6 +19,10 @@
 - With it, *Lost the recovery card too?* on the recovery page asks for a new card. Every device shows the request, and the new card replaces the old one **72 hours after each device first hears of it**. Until then the old card still works, and the request can be cancelled with the old card or with another local recovery code.
 - Then run a normal Master Recovery with the new card.
 - The local code never signs a recovery order and changes nothing else: a stolen device, even with administrator rights, cannot use it to take the cluster.
+
+## Sign-in QR codes
+- Two settings instead of one *Valid for*: *QR code works for* (how long it can be scanned) and *Sign-ins last* (counted from the scan; the device is signed out then). Both run from 10 minutes to 30 days, 30 minutes by default; sign-ins can also last *Forever* (until the code is revoked).
+- *Number of uses*: once used up, further scans are refused, counted on every device.
 
 ## Notes
 - Update every device before relying on Lockdown: a device on 0.8.4 or older ignores it.
