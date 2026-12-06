@@ -246,6 +246,12 @@ class SiteConn(val site: SiteEntry) {
         return b.build()
     }
 
+    /** A WebSocket to the device this connection reached (0.8.7: voice chat in the app). */
+    suspend fun openWs(p: String, l: okhttp3.WebSocketListener): okhttp3.WebSocket = withContext(Dispatchers.IO) {
+        if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
+        longClient.newBuilder().pingInterval(20, TimeUnit.SECONDS).build().newWebSocket(build("GET", p, null, null), l)
+    }
+
     suspend fun call(method: String, p: String, body: JSONObject? = null, node: String? = null, extraHeaders: Map<String, String> = emptyMap()): JSONObject =
         withContext(Dispatchers.IO) {
             if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
