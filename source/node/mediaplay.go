@@ -13,8 +13,8 @@ package main
 //
 // ffmpeg runs on the device that was asked (the viewer's own Action Tunnel: a PC does the
 // work, not the NAS), reading the file through the cluster as the player would. A device
-// without ffmpeg passes the call on to the device that holds the file. POST
-// /api/ffmpeg/install downloads ffmpeg for this device, as rclone is installed.
+// without ffmpeg answers needFfmpeg, and the page offers POST /api/ffmpeg/install, which
+// downloads ffmpeg for this device, as rclone is installed.
 
 import (
 	"archive/zip"
@@ -348,10 +348,9 @@ func (a *App) hFsPlay(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	a.mu.Unlock()
 	if ff == "" {
-		// the device that holds the file may have ffmpeg
-		if remote && !c.Proxied && a.fsRoute(w, r, c, l) {
-			return
-		}
+		// this device installs it (the page offers to). Passing the call on to the device that
+		// holds the file was tried and dropped: a NAS on an older version answered "not found",
+		// and the page told the user to update instead of offering ffmpeg.
 		writeJSON(w, 424, map[string]any{"error": "Playing this kind of file needs ffmpeg on " + name + ".", "needFfmpeg": true, "node": self, "nodeName": name})
 		return
 	}
