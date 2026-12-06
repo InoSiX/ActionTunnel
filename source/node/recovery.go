@@ -7,8 +7,8 @@ package main
 // recovery email on (signed in with the password) seals the master key with a fresh random
 // secret and mails a link holding that secret. The cluster keeps only the sealed key and
 // a hash of the secret, so a stolen device or backup cannot unlock the master; whoever
-// can read that mailbox can. Opening the link from the home network and choosing a new
-// password unseals the key, seals it again with the new password, and uses up the link
+// can read that mailbox can. Opening the link from the home network mails a 6-digit code that works for 3 minutes;
+// entering it with a new password unseals the key, seals it again with the new password, and uses up the link
 // (make a new one in Settings › Account). Every reset is announced by email and as an
 // alert.
 
@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,6 +49,7 @@ func (a *App) routesRecovery(m *http.ServeMux, site func(string, ctxHandler) htt
 	m.HandleFunc("POST /api/me/recovery", site("", a.hRecoverySet))
 	m.HandleFunc("DELETE /api/me/recovery", site("", a.hRecoveryOff))
 	m.HandleFunc("POST /api/account/recover", a.hRecover)
+	m.HandleFunc("POST /api/account/recover/start", a.hRecoverStart)
 }
 
 // validRecovery: only the master writes or removes it. Caller holds a.mu.
@@ -151,66 +153,157 @@ func (a *App) hRecoveryOff(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 }
 
-// POST /api/account/recover {secret, password}: open, from the home network only.
-func (a *App) hRecover(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Secret, Password string }
-	if !readJSON(w, r, &in) {
-		return
+// The code step (0.8.3): opening the saved link mails a 6-digit code that works for 3
+// minutes, so an old copy of the email is not enough; whoever uses it needs the mailbox now.
+// Kept in memory on the device that mailed it: the link is opened on one device.
+type recCodeRec struct {
+	hash  string // of the link's secret
+	code  string
+	exp   time.Time
+	sent  time.Time
+	tries int
+}
+
+var (
+	recCodeMu sync.Mutex
+	recCode   *recCodeRec
+)
+
+const recCodeLife = 3 * time.Minute
+
+// recoverFail counts a wrong link or code against the address: 5, then 10 minutes' wait.
+func (a *App) recoverFail(w http.ResponseWriter, ip, msg string) {
+	a.mu.Lock()
+	f := a.fails[ip]
+	if f == nil {
+		f = &failRec{}
+		a.fails[ip] = f
 	}
-	ip := clientIP(r)
+	if f.n++; f.n >= 5 {
+		f.n, f.until = 0, time.Now().Add(10*time.Minute)
+	}
+	a.mu.Unlock()
+	time.Sleep(700 * time.Millisecond)
+	fail(w, 401, msg)
+}
+
+// recoverOpen checks the address and the link; on success it returns the record, the
+// master's user record and the unsealed master key. It has answered when ok is false.
+func (a *App) recoverOpen(w http.ResponseWriter, r *http.Request, secret string) (x *RecoveryRec, u *UserRec, key ed25519.PrivateKey, ip string, ok bool) {
+	ip = clientIP(r)
 	if !privateIP(ip) {
 		fail(w, 403, "open the recovery link from your home network")
 		return
 	}
-	if len(in.Password) < 10 {
-		fail(w, 400, "choose a password of at least 10 characters")
-		return
-	}
-	bad := func(msg string) {
-		a.mu.Lock()
-		f := a.fails[ip]
-		if f == nil {
-			f = &failRec{}
-			a.fails[ip] = f
-		}
-		if f.n++; f.n >= 5 {
-			f.n, f.until = 0, time.Now().Add(10*time.Minute)
-		}
-		a.mu.Unlock()
-		time.Sleep(700 * time.Millisecond)
-		fail(w, 401, msg)
-	}
+	secret = strings.TrimSpace(secret)
 	a.mu.Lock()
 	if f := a.fails[ip]; f != nil && time.Now().Before(f.until) {
 		a.mu.Unlock()
 		fail(w, 429, "too many attempts; wait ten minutes")
 		return
 	}
-	x := decode[RecoveryRec](a.recGet("recovery", "master"))
-	var u *UserRec
+	x = decode[RecoveryRec](a.recGet("recovery", "master"))
 	if x != nil {
 		u = a.userRec(x.User)
 	}
 	a.mu.Unlock()
-	if x == nil || x.Hash == "" || subtle.ConstantTimeCompare([]byte(x.Hash), []byte(recHash(strings.TrimSpace(in.Secret)))) != 1 {
-		bad("this recovery link is not valid: it was used, replaced or turned off")
+	if x == nil || x.Hash == "" || subtle.ConstantTimeCompare([]byte(x.Hash), []byte(recHash(secret))) != 1 {
+		a.recoverFail(w, ip, "this recovery link is not valid: it was used, replaced or turned off")
 		return
 	}
 	sb, _ := base64.StdEncoding.DecodeString(x.Sealed)
-	k, err := unseal(recKey(strings.TrimSpace(in.Secret)), sb)
+	k, err := unseal(recKey(secret), sb)
 	if err != nil || len(k) != ed25519.PrivateKeySize || u == nil || !u.Master {
-		bad("this recovery link cannot be used")
+		a.recoverFail(w, ip, "this recovery link cannot be used")
 		return
 	}
-	key := ed25519.PrivateKey(k)
+	key = ed25519.PrivateKey(k)
 	if pk, _ := base64.StdEncoding.DecodeString(u.PubKey); subtle.ConstantTimeCompare(pk, key.Public().(ed25519.PublicKey)) != 1 {
-		bad("this recovery link belongs to an older master key")
+		a.recoverFail(w, ip, "this recovery link belongs to an older master key")
 		return
 	}
+	return x, u, key, ip, true
+}
+
+// POST /api/account/recover/start {secret}: the link was opened; mail the 3-minute code.
+func (a *App) hRecoverStart(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Secret string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, _, _, ip, ok := a.recoverOpen(w, r, in.Secret)
+	if !ok {
+		return
+	}
+	recCodeMu.Lock()
+	if recCode != nil && recCode.hash == x.Hash && time.Since(recCode.sent) < 30*time.Second {
+		recCodeMu.Unlock()
+		fail(w, 429, "a code was just sent; wait half a minute before asking for another")
+		return
+	}
+	code := randDigits(6)
+	recCode = &recCodeRec{hash: x.Hash, code: code, exp: time.Now().Add(recCodeLife), sent: time.Now()}
+	recCodeMu.Unlock()
+	a.mu.Lock()
+	st := a.settings()
+	site, node := a.node.SiteName, a.node.Name
+	a.mu.Unlock()
+	if st.SMTP == nil || st.SMTP["host"] == "" {
+		fail(w, 503, "email is not set up on this cluster any more, so no code can be sent")
+		return
+	}
+	body := "Someone opened the master recovery link of " + site + " from " + ip + " on " + node + ".\n\n" +
+		"The code to finish resetting the master password is:\n\n    " + code + "\n\nIt works for 3 minutes.\n\n" +
+		"If this was not you, do not share the code: someone has a copy of your recovery email. Sign in and send yourself a new link (Settings › Account), which makes the old one useless.\n"
+	if err := sendMail(st.SMTP, []string{x.Email}, "["+site+"] Master password reset code: "+code, body); err != nil {
+		fail(w, 502, "the code could not be emailed: "+err.Error())
+		return
+	}
+	go a.auditLog(&Ctx{Name: strings.ToLower(x.User), IP: ip}, "recovery.started", node, true)
+	go a.raise("master_recovery", "", "Master password reset started", "Someone opened the master recovery link from "+ip+" on "+node+". A code was emailed to the recovery address.", "warning")
+	writeJSON(w, 200, map[string]any{"ok": true, "email": maskEmail(x.Email), "minutes": int(recCodeLife / time.Minute)})
+}
+
+// POST /api/account/recover {secret, code, password}: from the home network only.
+func (a *App) hRecover(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Secret, Code, Password string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Password) < 10 {
+		fail(w, 400, "choose a password of at least 10 characters")
+		return
+	}
+	x, u, key, ip, ok := a.recoverOpen(w, r, in.Secret)
+	if !ok {
+		return
+	}
+	recCodeMu.Lock()
+	c := recCode
+	good := c != nil && c.hash == x.Hash && time.Now().Before(c.exp) &&
+		subtle.ConstantTimeCompare([]byte(c.code), []byte(strings.TrimSpace(in.Code))) == 1
+	switch {
+	case good:
+		recCode = nil
+	case c != nil:
+		if c.tries++; c.tries >= 3 {
+			recCode = nil // three wrong codes: ask for a new one
+		}
+	}
+	recCodeMu.Unlock()
+	if !good {
+		if c == nil || c.hash != x.Hash || !time.Now().Before(c.exp) {
+			fail(w, 401, "the code has expired; ask for a new one")
+			return
+		}
+		a.recoverFail(w, ip, "that code is not right; check the latest email")
+		return
+	}
+
 	setPassword(u, in.Password, key) // Argon2 work; the key stays the same
 	id := strings.ToLower(u.Name)
 	a.mu.Lock()
-	err = a.recPut("user", id, u, false, id, key)
+	err := a.recPut("user", id, u, false, id, key)
 	if err == nil {
 		a.recPut("recovery", "master", struct{}{}, true, id, key) // the link works once
 		a.endLocalSessions(id, "", "")

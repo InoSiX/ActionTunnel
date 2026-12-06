@@ -277,12 +277,18 @@ function resetScreen(a,st){
   try{const r=await api("/api/account/reset","POST",{user:v.user,password:v.password,note:v.note});loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
 function recoverScreen(a,secret){
  a.innerHTML=`<form class="card" id="frecover"><div class="row">${MARK}<h2>Reset the master password</h2></div>
- <p class="muted small">You opened the recovery link from your email. Choose a new password for the master account. The link then stops working, every device is signed out, and a notice goes to the recovery email. Two-factor sign-in, if on, stays on.</p>
+ <p class="muted small">You opened the recovery link from your email. To finish, enter the 6-digit code just emailed to the recovery address (it works for 3 minutes) and choose a new password for the master account. The link then stops working, every device is signed out, and a notice goes to the recovery email. Two-factor sign-in, if on, stays on.</p>
+ <p class="small" id="rcvst">Sending the code…</p>
+ <label class="f">Code from the email<input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label>
  <label class="f">New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
  <label class="f">New password again<input type="password" name="again" minlength="10" required autocomplete="new-password"></label>
- <button class="btn pri">Set the new password</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
+ <button class="btn pri">Set the new password</button><p class="crit small" id="aerr"></p>
+ <div class="row" style="gap:12px"><a href="#" id="rcvagain" class="small">Send a new code</a><a href="#" data-act="tologin" class="small">Back to sign in</a></div></form>`;
+ const send=async()=>{const s=$("#rcvst");s.className="small";s.textContent="Sending the code…";
+  try{const r=await api("/api/account/recover/start","POST",{secret});s.textContent=`A code was sent to ${r.email}. It works for ${r.minutes} minutes.`}catch(err){s.className="small crit";s.textContent=err.message}};
+ $("#rcvagain").onclick=e=>{e.preventDefault();send()};send();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const v=formValues(e.target);if(v.password!==v.again){$("#aerr").textContent="The passwords do not match.";return}
-  try{const r=await api("/api/account/recover","POST",{secret,password:v.password});loginScreen(a,S.status,r.message)}catch(err){$("#aerr").textContent=err.message}}}
+  try{const r=await api("/api/account/recover","POST",{secret,code:v.code,password:v.password});loginScreen(a,S.status,r.message)}catch(err){$("#aerr").textContent=err.message}}}
 function codeField(st){if(st.local)return "";
  const where=st.dsm?`DSM could not confirm that you are signed in as a DSM administrator, so a code is needed. Sign in to DSM with an administrator account and reopen this window, or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
   :st.nas?`You opened this NAS from its own address. Open Action Tunnel from the DSM main menu instead, where no code is needed. Or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
