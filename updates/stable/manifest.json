@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859618042,
+  "expires": 1859658730,
   "files": {
     "linux-amd64": {
-      "sha256": "9771e5e0b14f6fe98bea398e3998502c785426cdd1a93bc96ea19d0fcd56a7a3",
-      "size": "21409976",
+      "sha256": "32a92af509abf7a40777cc5aed882d8a0bc49a5033f9346158df16324bee7510",
+      "size": "21586104",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "429f3e6a91f6f758d3b35b322469feb88983a67dd3fa772cf0a6f1cc6d6054ec",
-      "size": "20381880",
+      "sha256": "ec2edb8fbfa30641e052120dcd155abf5da454074717a30ec700bf9c471629ec",
+      "size": "20512952",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "80f9bdfb83795098d352dff2141d443ff942a1df57a48c67c64c53e5417ecfa3",
-      "size": "31138935",
-      "url": "android/ActionTunnel-0.8.6.apk"
+      "sha256": "03dae0cbb888ea655416bd2a2b6fa8c50918ad48f47323bbaf7990f514647e36",
+      "size": "31270035",
+      "url": "android/ActionTunnel-0.8.7.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "4e308504af3159ac1c462282952c1452b0c051babea310c80424bfb179bd3afe",
-      "size": "6907100",
-      "url": "linux-x64/actiontunnel_0.8.6_amd64.deb"
+      "sha256": "e13620d02121f246783c200808bee7bea892dc26f98c893dfefff12025d3ba8c",
+      "size": "6958720",
+      "url": "linux-x64/actiontunnel_0.8.7_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "6230f8404bff03daa2047d7659f011574fb186402c59184e46355bba8638dc08",
-      "size": "6279896",
-      "url": "raspberry-pi-arm64/actiontunnel_0.8.6_arm64.deb"
+      "sha256": "788e67c0c39db6a0d4fff3cf97f020c0b902daaf913dd433455d0d3136b289d2",
+      "size": "6326218",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.7_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "4e84d6122ef8530b1be11ffeb1f685291f76b6f5a362205344ee584213819953",
-      "size": "8734720",
-      "url": "synology/ActionTunnel-0.8.6-x86_64.spk"
+      "sha256": "fe9201edcd8971416aa73a2a201fe6c7bc031ad087df6cc3543452f9a371a273",
+      "size": "8806400",
+      "url": "synology/ActionTunnel-0.8.7-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "f0940d88533de1e28dcc9643e38f11660b13e447b90e9cbfc1c01a3dceeaa640",
-      "size": "8822112",
-      "url": "windows/ActionTunnel-0.8.6-Setup.exe"
+      "sha256": "5c2ddcf8726046b097244dddf06ef062e38ed60f0b51849fc10d0be68eea53c0",
+      "size": "8869307",
+      "url": "windows/ActionTunnel-0.8.7-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "f0940d88533de1e28dcc9643e38f11660b13e447b90e9cbfc1c01a3dceeaa640",
-      "size": "8822112",
-      "url": "windows/ActionTunnel-0.8.6-Setup.exe"
+      "sha256": "5c2ddcf8726046b097244dddf06ef062e38ed60f0b51849fc10d0be68eea53c0",
+      "size": "8869307",
+      "url": "windows/ActionTunnel-0.8.7-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "cd1c481cfa54475140da8d6aec6877f183a9976da0b12a13ce107b26a2bff130",
-      "size": "22118912",
+      "sha256": "a5a6d3e24371faa9530a0778f412e771801a24642393494d5a8250faeff10af3",
+      "size": "22289408",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "b9d063856d62aff307bf46a98af12408f72ebf70a6f3d8a848b899201b182e88",
+      "sha256": "1e7bc55de0945d9da830a8cfb4c94249d4a9d4ae1cb8e0316151673c81047eb0",
       "size": "515072",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "1587baf253b302f368fcad158033173230a5f2532b21b45054509044b600655f",
+      "sha256": "6c782b0d1f5f293c2fa85c657726ac06cd94f1f6edc06114d5f142aaab5de4a7",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Master Recovery part 3 (laptops out of Cluster Master roles, new VPN server key, phones and laptops revoked by default, secrets to change), acknowledge repeating alerts, Watch Together seek fixes, phone goes back to the Cluster Master after a restart, correct version number.",
-  "sig": "LwFdz3wrxcuimBCQTZaULUQPrYOPFO/FQKyWDuPGdqIFMIAFvjbgXGbjZmDY0FxVwqyP923hWotv066sNmQYCg==",
-  "version": "0.8.6"
+  "notes": "Voice chat in the Android app, voice rooms and guest links, AVI/MKV playback on Windows, device type",
+  "sig": "0OaRdo0ZqtRtN9LqcswJz8SGZZ0cxRFsC8L7YDWbDHPjkF/z+9WtjAm0gMi0f+7HG/3jXcrAV+ITSH9R3sjHCA==",
+  "version": "0.8.7"
 }
