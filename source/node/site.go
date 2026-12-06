@@ -551,6 +551,9 @@ func (a *App) validKind(r, prev *Record) error {
 		}
 		return nil
 	}
+	if r.Kind == "recovery" { // 0.8.3: the master's recovery email (recovery.go)
+		return a.validRecovery(r)
+	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
 	}

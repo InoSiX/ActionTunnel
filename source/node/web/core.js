@@ -210,6 +210,10 @@ async function boot1(){
   try{const r=await api("/api/login/invite","POST",{token:inv[1]});msg=`Signed in as ${r.user}.`}catch(e){msg=e.message}
   if(inv[2]){const dl=decodeURIComponent(inv[2]);if(dl.startsWith("/api/deploy/dl?")){const l=document.createElement("a");l.href=dl;l.download="";document.body.appendChild(l);l.click();l.remove();msg+=" The download has started."}}
   setTimeout(()=>toast(msg,9000),1500)}
+ // 0.8.3: the master's recovery email link: choose a new password
+ const rcv=/^#\/recover\/([0-9a-f]{48})$/.exec(location.hash);
+ if(rcv){history.replaceState(null,"",location.pathname+"#/");try{S.status=await fetch("/api/status").then(r=>r.json())}catch(_){S.status={}}
+  stopBg();$("#app").classList.add("hide");const a=$("#auth");a.classList.remove("hide");return recoverScreen(a,rcv[1])}
  // 0.7.4: a sign-in QR code opened as a link
  const sq=/^#\/qrlogin\/(sq-[0-9a-f]+\.[0-9a-f]+)$/.exec(location.hash);
  if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
@@ -271,6 +275,14 @@ function resetScreen(a,st){
  <button class="btn pri">Send request</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const v=formValues(e.target);if(v.password!==v.again){$("#aerr").textContent="The passwords do not match.";return}
   try{const r=await api("/api/account/reset","POST",{user:v.user,password:v.password,note:v.note});loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
+function recoverScreen(a,secret){
+ a.innerHTML=`<form class="card" id="frecover"><div class="row">${MARK}<h2>Reset the master password</h2></div>
+ <p class="muted small">You opened the recovery link from your email. Choose a new password for the master account. The link then stops working, every device is signed out, and a notice goes to the recovery email. Two-factor sign-in, if on, stays on.</p>
+ <label class="f">New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
+ <label class="f">New password again<input type="password" name="again" minlength="10" required autocomplete="new-password"></label>
+ <button class="btn pri">Set the new password</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
+ a.querySelector("form").onsubmit=async e=>{e.preventDefault();const v=formValues(e.target);if(v.password!==v.again){$("#aerr").textContent="The passwords do not match.";return}
+  try{const r=await api("/api/account/recover","POST",{secret,password:v.password});loginScreen(a,S.status,r.message)}catch(err){$("#aerr").textContent=err.message}}}
 function codeField(st){if(st.local)return "";
  const where=st.dsm?`DSM could not confirm that you are signed in as a DSM administrator, so a code is needed. Sign in to DSM with an administrator account and reopen this window, or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`
   :st.nas?`You opened this NAS from its own address. Open Action Tunnel from the DSM main menu instead, where no code is needed. Or find the code in the DSM notifications (bell icon) or in Package Center › Installed › Action Tunnel › View log.`

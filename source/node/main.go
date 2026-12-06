@@ -851,6 +851,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))
 	a.routes06(m, site, node)
 	a.routesSessions(m, site)
+	a.routesRecovery(m, site)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

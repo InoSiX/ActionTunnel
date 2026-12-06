@@ -206,8 +206,20 @@ async function setAccount(el){
    <div class="row" style="gap:6px"><label class="btn pri">${svg("image",16)}Choose a picture…<input type="file" id="avfile" accept="image/png,image/jpeg,image/gif,image/webp" class="hide"></label>${S.me.avatar?'<button class="btn ghost danger" data-act="avatarOff">Remove</button>':""}</div></div></div>`)+
  card("Change password",form("fpw",[{key:"old",label:"Current password",type:"password",autocomplete:"current-password"},{key:"new",label:"New password (10 or more characters)",type:"password",autocomplete:"new-password"},{key:"again",label:"New password again",type:"password",autocomplete:"new-password"}],"Change password"))+
  card("Two-factor sign-in",S.me.totp?`<p class="small"><span class="good">On.</span> Signing in asks for a code from your authenticator app.</p><button class="btn danger" data-act="totpOff" style="align-self:flex-start">Turn off</button>`:`<p class="small">Off. Turn it on so a stolen password alone is not enough.</p><button class="btn pri" data-act="totpOn" style="align-self:flex-start">Turn on</button>`)+
- card("Where you are signed in",`<div id="mysess" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`);
- mySessions()}
+ card("Where you are signed in",`<div id="mysess" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`)+
+ (S.me.master?card("Recovery email",`<div id="myrec" class="col" style="gap:8px"><p class="small muted">Loading…</p></div>`):"");
+ mySessions();if(S.me.master)myRecovery()}
+// 0.8.3: the master's way back in if the password is forgotten: a one-time link kept in their mailbox
+async function myRecovery(){const el=$("#myrec");if(el===NOWHERE)return;let r;
+ try{r=await api("/api/me/recovery")}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const why=`<p class="small muted">Nobody else can reset the master password, because it unlocks the cluster's master key. A recovery email keeps a one-time link in your mailbox that sets a new password from your home network. Anyone who can read that mailbox and reach your network could use it, so pick a mailbox with a strong password and two-factor sign-in.</p>`;
+ if(!r.mail){el.innerHTML=why+`<p class="small">Set up email first in <a href="#/settings/notifications">Settings › Notifications</a>.</p>`;return}
+ el.innerHTML=why+(r.email?`<p class="small"><span class="good">On.</span> The link was sent to <b>${esc(r.email)}</b> ${ago(r.created)}.</p><div class="row" style="gap:6px"><button class="btn" data-act="recSet">Send a new link…</button><button class="btn ghost danger" data-act="recOff">Turn off</button></div>`
+  :`<p class="small">Off.</p><button class="btn pri" data-act="recSet" style="align-self:flex-start">Turn on…</button>`)}
+ACT.recSet=async()=>{await dialog({title:"Recovery email",body:`<p class="small">A link is mailed to this address now. Keep that email. Any earlier link stops working.</p>`,fields:[{key:"email",label:"Email address",type:"email",required:true}],ok:"Send the link",
+ onOk:async v=>{const r=await api("/api/me/recovery","POST",{email:v.email});toast("Recovery link sent to "+r.email+". Check that it arrived.",8000);myRecovery()}})};
+ACT.recOff=async()=>{if(!await confirmDo("Turn off the recovery email? The emailed link stops working, and a forgotten master password can then no longer be reset.","Turn off",true))return;
+ await api("/api/me/recovery","DELETE");toast("Recovery email off");myRecovery()};
 // 0.8.3: the account's sessions on every device that answers, each with Sign out
 function sessWhat(s){const ua=s.agent||"";
  if(s.kind==="app")return (s.device||"Phone")+" · Android app"+(s.how==="qr"?" (QR code)":"");
