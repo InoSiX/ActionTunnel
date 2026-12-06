@@ -52,8 +52,10 @@ object VoiceAudio {
     fun apply(ctx: Context, call: Boolean = callMode) {
         val a = am(ctx); val want = current(ctx)
         try {
+            val was = callMode
             callMode = call
             if (call) a.mode = AudioManager.MODE_IN_COMMUNICATION
+            else if (was) a.mode = AudioManager.MODE_NORMAL // 0.8.7: voice as media audio
             if (Build.VERSION.SDK_INT >= 31) {
                 val l = a.availableCommunicationDevices
                 val dev = when (want) {

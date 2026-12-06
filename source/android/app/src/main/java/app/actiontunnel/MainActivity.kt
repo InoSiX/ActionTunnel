@@ -244,6 +244,18 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    /** 0.8.7: with the voice setting on, the volume-down key is the talk button while the app is open. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && VoiceCfg.volKey && VoiceCfg.mode == VoiceCfg.PTT && NativeVoice.connected) {
+            when (event.action) {
+                android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) NativeVoice.talk(true)
+                android.view.KeyEvent.ACTION_UP -> NativeVoice.talk(false)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onStart() { super.onStart(); AppState.onForeground() }
     override fun onStop() { AppState.onBackground(); super.onStop() }
 
@@ -268,6 +280,7 @@ class MainActivity : FragmentActivity() {
     private fun openFrom(i: Intent?) {
         when (i?.getStringExtra("open")) {
             "transfers" -> AppState.go("transfers")
+            "voice" -> AppState.go("more", "voice")
         }
     }
 

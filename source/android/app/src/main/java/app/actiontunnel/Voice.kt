@@ -1,6 +1,8 @@
 package app.actiontunnel
 
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -9,55 +11,56 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.media.ToneGenerator
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +91,25 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.log10
 import kotlin.math.sqrt
 
+/** A line of the voice chat: a message, or something that happened (a "system" line). */
+data class VoiceMsg(
+    val from: String, val text: String, val sys: Boolean = false,
+    val private: Boolean = false, val to: String = "", val mine: Boolean = false,
+    val at: Long = System.currentTimeMillis(),
+)
+
+/** Where the next chat message goes: a channel, or one person (a private message). */
+data class VoiceTarget(val chan: Long = -1, val session: Long = 0, val name: String = "")
+
+// what a Mumble server lets us do in a channel (PermissionQuery bits)
+const val VP_WRITE = 0x1L
+const val VP_MUTE_DEAFEN = 0x10L
+const val VP_MOVE = 0x20L
+const val VP_MAKE_CHANNEL = 0x40L
+const val VP_TEXT = 0x200L
+const val VP_MAKE_TEMP = 0x400L
+const val VP_KICK = 0x10000L
+
 /**
  * Voice chat in the app (0.8.7), replacing the hand-off to Mumla. It is the same client the
  * Windows app and the web pages use: the device the app is connected to holds the connection
@@ -103,14 +125,22 @@ object NativeVoice {
     var me by mutableStateOf(0L)
     val users = mutableStateMapOf<Long, JSONObject>()
     val chans = mutableStateMapOf<Long, JSONObject>()
-    val log = mutableStateListOf<Triple<String, String, Boolean>>() // from, text, from the system
+    val log = mutableStateListOf<VoiceMsg>()
+    var unread by mutableIntStateOf(0)
     val talking = mutableStateMapOf<Long, Long>() // session → until (ms)
+    /** What the server lets us do, per channel; rootPerms until a channel was asked about. */
+    val perms = mutableStateMapOf<Long, Long>()
+    var rootPerms by mutableLongStateOf(0L)
     var muted by mutableStateOf(false)
     var deaf by mutableStateOf(false)
-    var open by mutableStateOf(Store.str("voiceMode", "ptt") == "open") // open microphone, else push to talk
-    var held by mutableStateOf(false)   // the talk button is down
+    /** Voice activity or continuous: the microphone is open without holding the button. */
+    val open get() = VoiceCfg.mode != VoiceCfg.PTT
+    var held by mutableStateOf(false)   // the talk button is down (or toggled on)
     var speaking by mutableStateOf(false) // the microphone is sending right now
+    /** The microphone's loudness (dB, -90…0) while it runs: the sensitivity meter. */
+    var level by mutableFloatStateOf(-90f)
     var tick by mutableIntStateOf(0)
+    var target by mutableStateOf(VoiceTarget())
 
     /** The channel to stay in (a watch room's voice), or "" for wherever the person goes. */
     var wantChan = ""
@@ -125,11 +155,17 @@ object NativeVoice {
     private var healAt = 0L
     private var loopOn = false
 
+    // read by the player's thread: each person's volume (1 = as sent) and who is muted here
+    internal val sessGain = ConcurrentHashMap<Long, Float>()
+    internal val sessMuted = ConcurrentHashMap.newKeySet<Long>()
+
     private fun ui(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
 
     val connected get() = status == "on" && me != 0L
     fun myChannel(): Long = users[me]?.optLong("channel", 0) ?: 0
     fun chanName(id: Long) = chans[id]?.optString("name", "") ?: ""
+    fun userName(s: Long) = users[s]?.s("name") ?: ""
+    fun can(chan: Long, bit: Long) = ((perms[chan] ?: rootPerms) and bit) != 0L
 
     /** Connects to the cluster's voice server (when not already), and with chan set, into that channel. */
     fun start(who: String, chan: String = "") {
@@ -152,7 +188,7 @@ object NativeVoice {
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
         Mic.stop(); Speaker.stop()
-        ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); held = false; speaking = false }
+        ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); held = false; speaking = false; target = VoiceTarget() }
         VoiceService.stop(AppState.ctx)
     }
 
@@ -160,7 +196,7 @@ object NativeVoice {
         val c = AppState.conn ?: run { ui { err = "Not connected to a cluster" }; return }
         val g = ++gen
         lastTry = System.currentTimeMillis()
-        ui { status = "connecting"; me = 0; users.clear(); chans.clear() }
+        ui { status = "connecting"; me = 0; users.clear(); chans.clear(); perms.clear() }
         try { ws?.cancel() } catch (_: Exception) {}
         ws = try { c.openWs("/api/mumble", Listener(g)) } catch (e: Exception) {
             ui { status = "off"; err = e.message ?: "Could not connect" }; null
@@ -185,7 +221,7 @@ object NativeVoice {
             val b = bytes.toByteArray()
             if (b.size < 6) return
             val s = ByteBuffer.wrap(b, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
-            Speaker.frame(s, b, 5, b.size - 5)
+            if (s !in sessMuted) Speaker.frame(s, b, 5, b.size - 5)
             val until = System.currentTimeMillis() + 350
             if ((talking[s] ?: 0L) < System.currentTimeMillis()) ui { talking[s] = until } else talkUntil[s] = until
         }
@@ -206,25 +242,58 @@ object NativeVoice {
         when (m.s("t")) {
             "ready" -> {
                 me = m.optLong("me"); status = "on"; err = ""
+                rootPerms = m.optLong("perms", VP_TEXT or VP_MAKE_TEMP)
                 if (wantChan.isNotEmpty()) send(jobj("t" to "mkchan", "name" to wantChan))
                 if (muted || deaf) send(jobj("t" to if (deaf) "deaf" else "mute", "on" to true))
-                Mic.update()
+                Mic.update(); VoiceService.refresh()
             }
             "state" -> {
                 m.a("users").objs().forEach { users[it.optLong("session")] = it }
                 m.a("channels").objs().forEach { chans[it.optLong("id")] = it }
+                people()
             }
             "user" -> {
                 val s = m.optLong("session"); val old = users[s]
-                if (me != 0L && old == null) note("${m.s("name")} connected")
-                else if (old != null && me != 0L && s != me && old.optLong("channel") != m.optLong("channel") && m.optLong("channel") == myChannel()) note("${m.s("name")} joined the channel")
-                val n = JSONObject(old?.toString() ?: "{}"); m.keys().forEach { n.put(it, m.get(it)) }
+                val name = m.s("name").ifEmpty { old?.s("name") ?: "" }
+                if (me != 0L && old == null) note("$name connected")
+                else if (old != null && me != 0L && s != me && old.optLong("channel") != m.optLong("channel", old.optLong("channel"))) {
+                    if (m.optLong("channel") == myChannel()) { note("$name joined the channel"); Sounds.join() }
+                    else if (old.optLong("channel") == myChannel()) { note("$name left the channel"); Sounds.leave() }
+                }
+                if (s == me && old != null && m.has("channel") && old.optLong("channel") != m.optLong("channel")) {
+                    note("You are in ${chanName(m.optLong("channel")).ifEmpty { "Root" }}")
+                    if (target.session == 0L) target = VoiceTarget()
+                    VoiceService.refresh()
+                }
+                val n = JSONObject(old?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }
                 users[s] = n
+                people()
             }
-            "userGone" -> { val s = m.optLong("session"); users[s]?.let { note("${it.s("name")} left") }; users.remove(s) }
-            "channel" -> { val id = m.optLong("id"); val n = JSONObject(chans[id]?.toString() ?: "{}"); m.keys().forEach { n.put(it, m.get(it)) }; chans[id] = n }
-            "channelGone" -> chans.remove(m.optLong("id"))
-            "text" -> if (m.s("text").isNotBlank()) { log.add(Triple(if (m.b("welcome")) "" else m.s("from"), plain(m.s("text")), m.b("welcome"))); trim() }
+            "userGone" -> {
+                val s = m.optLong("session")
+                if (s == me && m.s("by").isNotEmpty()) {
+                    // removed from voice by a moderator: say why, and do not reconnect
+                    val why = "${m.s("by")} removed you from voice" + if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else ""
+                    stop(); err = why; note(why); return
+                }
+                users[s]?.let {
+                    note("${it.s("name")} " + if (m.s("by").isNotEmpty()) "was removed by ${m.s("by")}" + (if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else "") else "left")
+                    if (it.optLong("channel") == myChannel()) Sounds.leave()
+                }
+                users.remove(s); talking.remove(s)
+                if (target.session == s) target = VoiceTarget()
+                people()
+            }
+            "channel" -> { val id = m.optLong("id"); val n = JSONObject(chans[id]?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }; chans[id] = n }
+            "channelGone" -> { val id = m.optLong("id"); chans.remove(id); perms.remove(id); if (target.chan == id) target = VoiceTarget() }
+            "perm" -> { if (m.b("flush")) perms.clear(); perms[m.optLong("channel")] = m.optLong("perms") }
+            "text" -> if (m.s("text").isNotBlank()) {
+                val from = if (m.b("welcome")) "" else m.s("from")
+                if (from.isNotEmpty() && VoicePeople.ignored(from)) return
+                val msg = VoiceMsg(from, plain(m.s("text")), sys = m.b("welcome"), private = m.b("private"))
+                log.add(msg); trim()
+                if (!m.b("welcome")) { unread++; VoiceNotify.message(msg) }
+            }
             "notice" -> note(m.s("text"))
             "error" -> { err = m.s("text"); me = 0; status = "off" }
             "closed" -> { if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
@@ -232,7 +301,17 @@ object NativeVoice {
         tick++
     }
 
-    private fun note(t: String) { log.add(Triple("", t, true)); trim() }
+    /** Each person's saved volume and mute, by session, for the player. */
+    fun people() {
+        sessGain.clear(); sessMuted.clear()
+        users.forEach { (s, u) ->
+            val p = VoicePeople.get(u.s("name"))
+            if (p.vol != 1f) sessGain[s] = p.vol
+            if (p.mute) sessMuted.add(s)
+        }
+    }
+
+    private fun note(t: String) { log.add(VoiceMsg("", t, sys = true)); trim() }
     private fun trim() { while (log.size > 300) log.removeAt(0) }
     /** Mumble text is HTML: shown as plain text. */
     private fun plain(h: String) = androidx.core.text.HtmlCompat.fromHtml(h, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
@@ -254,19 +333,92 @@ object NativeVoice {
 
     // ---- what the person does ----
     fun join(chan: Long) = send(jobj("t" to "join", "channel" to chan))
+    /** Sends to the chat target: the current channel, another channel, or one person. */
     fun say(t: String) {
-        val esc = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        send(jobj("t" to "text", "text" to esc, "channel" to myChannel()))
-        log.add(Triple(users[me]?.s("name") ?: "me", t, false)); trim()
+        val esc = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
+        val tg = target
+        val myName = users[me]?.s("name") ?: "me"
+        if (tg.session != 0L) {
+            send(jobj("t" to "text", "text" to esc, "session" to tg.session))
+            log.add(VoiceMsg(myName, t, private = true, to = tg.name, mine = true))
+        } else {
+            val ch = if (tg.chan >= 0) tg.chan else myChannel()
+            send(jobj("t" to "text", "text" to esc, "channel" to ch))
+            log.add(VoiceMsg(myName, t, to = if (ch != myChannel()) chanName(ch).ifEmpty { "Root" } else "", mine = true))
+        }
+        trim()
     }
-    fun toggleMute() { muted = !muted; if (!muted && deaf) { deaf = false; send(jobj("t" to "deaf", "on" to false)) }; send(jobj("t" to "mute", "on" to muted)); Mic.update() }
-    fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.stop(); Mic.update() }
-    fun useOpenMic(on: Boolean) { open = on; Store.putStr("voiceMode", if (on) "open" else "ptt"); Mic.update() }
-    fun talk(down: Boolean) { held = down; Mic.update() }
+    fun toggleMute() { muted = !muted; if (!muted && deaf) { deaf = false; send(jobj("t" to "deaf", "on" to false)) }; send(jobj("t" to "mute", "on" to muted)); Mic.update(); VoiceService.refresh() }
+    fun toggleDeaf() { deaf = !deaf; muted = deaf || muted; send(jobj("t" to "deaf", "on" to deaf)); if (deaf) Speaker.stop(); Mic.update(); VoiceService.refresh() }
+    fun useOpenMic(on: Boolean) { VoiceCfg.setMode(if (on) VoiceCfg.VAD else VoiceCfg.PTT) }
+    /** The talk button (or the volume key): held down, or with "tap to toggle", each press switches. */
+    fun talk(down: Boolean) {
+        val was = held
+        held = if (VoiceCfg.toggle) { if (down) !held else held } else down
+        if (held != was && VoiceCfg.beep && !open) Sounds.talk(held)
+        Mic.update()
+    }
+    fun makeChannel(name: String, parent: Long) = send(jobj("t" to "mkchan", "name" to name.trim().take(64), "parent" to parent))
+    fun removeChannel(id: Long) = send(jobj("t" to "rmchan", "channel" to id))
+    fun askPerms(chan: Long) = send(jobj("t" to "perm", "channel" to chan))
+    fun move(session: Long, chan: Long) = send(jobj("t" to "move", "session" to session, "channel" to chan))
+    fun serverMute(session: Long, on: Boolean) = send(jobj("t" to "smute", "session" to session, "on" to on))
+    fun serverDeaf(session: Long, on: Boolean) = send(jobj("t" to "sdeaf", "session" to session, "on" to on))
+    fun kick(session: Long, reason: String) = send(jobj("t" to "kick", "session" to session, "text" to reason.trim()))
+}
+
+/** Short sounds: the talk beep and people coming and going (each can be turned off). */
+object Sounds {
+    private var tg: ToneGenerator? = null
+    private var stream = -1
+    private fun play(tone: Int, ms: Int) {
+        val st = if (VoiceCfg.callStream) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+        try {
+            if (tg == null || st != stream) { tg?.release(); tg = ToneGenerator(st, 55); stream = st }
+            tg?.startTone(tone, ms)
+        } catch (_: Exception) { tg = null }
+    }
+    fun talk(on: Boolean) = play(if (on) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_BEEP2, 80)
+    fun join() { if (VoiceCfg.joinSounds) play(ToneGenerator.TONE_PROP_PROMPT, 120) }
+    fun leave() { if (VoiceCfg.joinSounds) play(ToneGenerator.TONE_PROP_NACK, 120) }
+}
+
+/** Chat messages while the Voice screen is not in front: a notification, and read aloud if chosen. */
+object VoiceNotify {
+    private var tts: TextToSpeech? = null
+    private var ttsOk = false
+    private var made = false
+    private var n = 0
+
+    fun message(m: VoiceMsg) {
+        val ctx = AppState.ctx
+        val name = m.from.substringBefore("@")
+        if (VoiceCfg.readAloud) speak("${name} ${if (m.private) "privately " else ""}says: ${m.text}")
+        val onScreen = AppState.foreground && AppState.sub == "voice"
+        if (!VoiceCfg.notifyText || onScreen) return
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (!made) { nm.createNotificationChannel(NotificationChannel("voicechat", "Voice chat messages", NotificationManager.IMPORTANCE_DEFAULT)); made = true }
+            val open = PendingIntent.getActivity(ctx, 52, Intent(ctx, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(51, NotificationCompat.Builder(ctx, "voicechat").setSmallIcon(R.drawable.ic_stat).setAutoCancel(true)
+                .setContentTitle(if (m.private) "$name (private)" else "$name · voice chat")
+                .setContentText(m.text).setStyle(NotificationCompat.BigTextStyle().bigText(m.text))
+                .setNumber(++n).setContentIntent(open).build())
+        } catch (_: Exception) {}
+    }
+
+    fun clear() { n = 0; try { AppState.ctx.getSystemService(NotificationManager::class.java).cancel(51) } catch (_: Exception) {} }
+
+    private fun speak(t: String) {
+        val e = tts
+        if (e == null) {
+            tts = TextToSpeech(AppState.ctx) { st -> ttsOk = st == TextToSpeech.SUCCESS; if (ttsOk) tts?.speak(t, TextToSpeech.QUEUE_ADD, null, "vc") }
+        } else if (ttsOk) e.speak(t.take(400), TextToSpeech.QUEUE_ADD, null, "vc${System.nanoTime()}")
+    }
 }
 
 /** Incoming voice: an Opus decoder and a player for each person talking. */
-private object Speaker {
+internal object Speaker {
     private class Voice(val dec: MediaCodec, val track: AudioTrack) { var last = 0L; var pts = 0L }
     private val voices = HashMap<Long, Voice>()
     private val th = HandlerThread("voice-play").apply { start() }
@@ -290,14 +442,35 @@ private object Speaker {
         val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
         dec.configure(f, null, null, 0); dec.start()
         val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val attrs = if (VoiceCfg.callStream)
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        else AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         val tr = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(attrs)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(min, 48000 * 2 / 2)) // up to half a second
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         tr.play()
         Voice(dec, tr)
     } catch (e: Exception) { android.util.Log.w("ActionTunnelVoice", "decoder: $e"); null }
+
+    /** This person's volume here × the overall volume, quieter while we talk if chosen. */
+    private fun gain(s: Long): Float {
+        var g = (NativeVoice.sessGain[s] ?: 1f) * VoiceCfg.outVol
+        if (VoiceCfg.duck && NativeVoice.speaking) g *= 0.3f
+        return g
+    }
+
+    private fun scale(pcm: ByteArray, g: Float) {
+        if (g in 0.99f..1.01f) return
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val x = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xff)).toShort()
+            val y = (x * g).toInt().coerceIn(-32768, 32767)
+            pcm[i] = (y and 0xff).toByte(); pcm[i + 1] = (y shr 8).toByte()
+            i += 2
+        }
+    }
 
     private fun play(s: Long, data: ByteArray) {
         val v = voices[s] ?: open()?.also { voices[s] = it } ?: return
@@ -319,6 +492,7 @@ private object Speaker {
                     if (info.size > 0) {
                         val buf = v.dec.getOutputBuffer(o)!!
                         val pcm = ByteArray(info.size); buf.position(info.offset); buf.get(pcm)
+                        scale(pcm, gain(s))
                         v.track.write(pcm, 0, pcm.size, AudioTrack.WRITE_NON_BLOCKING)
                     }
                     v.dec.releaseOutputBuffer(o, false); break
@@ -335,48 +509,68 @@ private object Speaker {
     fun stop() { h.post { voices.keys.toList().forEach { close(it) } } }
 }
 
-/** The microphone: 20 ms pieces, Opus-encoded, sent while talking (push to talk or open microphone). */
-private object Mic {
+/**
+ * The microphone: 20 ms pieces, Opus-encoded, sent while talking: push to talk, voice
+ * activity (louder than the sensitivity, held a moment after) or continuously. It also runs
+ * without sending while the settings screen shows the sensitivity meter.
+ */
+internal object Mic {
     @Volatile private var run = false
     private var thread: Thread? = null
     @Volatile private var sendWanted = false
+    @Volatile private var canSend = false
+    /** The settings screen is open: measure the microphone even when not talking. */
+    @Volatile var monitor = false
     /** The microphone or the encoder failed: not tried again until voice starts again. */
     @Volatile var broken = false
+    /** Settings that need a new recorder or encoder (quality, device, processing) changed. */
+    @Volatile var restart = false
 
     /** Turns capture on or off from the voice state. */
     fun update() {
         val v = NativeVoice
-        val want = v.connected && !v.muted && (v.held || v.open)
-        sendWanted = v.connected && !v.muted && v.held
+        canSend = v.connected && !v.muted
+        val want = (canSend && (v.held || v.open)) || monitor
+        sendWanted = canSend && v.held
         if (want && !run) begin() else if (!want && run) run = false // the loop ends the sentence and stops
     }
 
     fun stop() { run = false }
+    /** Picks up new microphone settings: the recorder starts again if it is running. */
+    fun reconfigure() { if (run) restart = true }
 
     @SuppressLint("MissingPermission")
     private fun begin() {
         val ctx = AppState.ctx
         if (broken || ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        run = true
+        run = true; restart = false
         thread = Thread({ loop() }, "voice-mic").also { it.start() }
     }
 
     private fun loop() {
         var rec: AudioRecord? = null; var enc: MediaCodec? = null
+        val fx = ArrayList<AudioEffect>()
+        val post = Handler(Looper.getMainLooper())
         try {
+            val processed = VoiceCfg.echo || VoiceCfg.noise || VoiceCfg.agc
             val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             @SuppressLint("MissingPermission")
-            val r = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 960 * 2 * 8))
+            val r = AudioRecord(if (processed) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.MIC,
+                48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 960 * 2 * 8))
             rec = r
+            VoiceCfg.inputDevice(AppState.ctx)?.let { try { r.setPreferredDevice(it) } catch (_: Exception) {} }
+            // each clean-up the phone offers, on or off as chosen
+            try { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.let { it.enabled = VoiceCfg.echo; fx.add(it) } } catch (_: Exception) {}
+            try { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.let { it.enabled = VoiceCfg.noise; fx.add(it) } } catch (_: Exception) {}
+            try { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(r.audioSessionId)?.let { it.enabled = VoiceCfg.agc; fx.add(it) } } catch (_: Exception) {}
             val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1)
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 40_000)
+            f.setInteger(MediaFormat.KEY_BIT_RATE, VoiceCfg.bitrate)
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 960 * 2)
             val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             e.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); e.start(); enc = e
             r.startRecording()
             val pcm = ByteArray(960 * 2)
-            var pts = 0L; var hang = 0; var sending = false; var tail = 0
-            val vad = Store.str("voiceVad", "-50").toDoubleOrNull() ?: -50.0
+            var pts = 0L; var hang = 0; var sending = false; var tail = 0; var meter = 0
             val info = MediaCodec.BufferInfo()
             fun drain(last: Boolean) {
                 val out = ArrayList<ByteArray>()
@@ -399,14 +593,27 @@ private object Mic {
                 var got = 0
                 while (got < pcm.size) { val n = r.read(pcm, got, pcm.size - got); if (n <= 0) break; got += n }
                 if (got < pcm.size) break
-                val stopping = !run
-                val on = if (sendWanted) { hang = 0; true } else if (NativeVoice.open && !stopping) {
-                    var q = 0.0
-                    for (i in 0 until 960) { val x = ((pcm[2 * i + 1].toInt() shl 8) or (pcm[2 * i].toInt() and 0xff)).toShort() / 32768.0; q += x * x }
-                    val db = 20 * log10(sqrt(q / 960) + 1e-9)
-                    if (db >= vad) hang = 20 else if (hang > 0) hang--
-                    hang > 0
-                } else false
+                val stopping = !run || restart
+                // the microphone boost, then how loud this piece is
+                val gain = VoiceCfg.inGain
+                var q = 0.0
+                for (i in 0 until 960) {
+                    var x = ((pcm[2 * i + 1].toInt() shl 8) or (pcm[2 * i].toInt() and 0xff)).toShort().toInt()
+                    if (gain != 1f) { x = (x * gain).toInt().coerceIn(-32768, 32767); pcm[2 * i] = (x and 0xff).toByte(); pcm[2 * i + 1] = (x shr 8).toByte() }
+                    val d = x / 32768.0; q += d * d
+                }
+                val db = 20 * log10(sqrt(q / 960) + 1e-9)
+                if (++meter >= 3) { meter = 0; val l = db.toFloat().coerceIn(-90f, 0f); post.post { NativeVoice.level = l } }
+                val mode = VoiceCfg.mode
+                val on = !stopping && canSend && when {
+                    sendWanted -> { hang = 0; true }
+                    mode == VoiceCfg.ALWAYS -> true
+                    mode == VoiceCfg.VAD -> {
+                        if (db >= VoiceCfg.vad) hang = maxOf(1, VoiceCfg.holdMs / 20) else if (hang > 0) hang--
+                        hang > 0
+                    }
+                    else -> false
+                }
                 if (on) { sending = true; tail = 2 }
                 else if (sending && tail > 0) tail--
                 val feed = on || (sending && tail >= 0)
@@ -417,36 +624,48 @@ private object Mic {
                     drain(ending)
                     if (ending) sending = false
                 }
-                if (NativeVoice.speaking != (on || sending)) { val x = on || sending; Handler(Looper.getMainLooper()).post { NativeVoice.speaking = x } }
+                if (NativeVoice.speaking != (on || sending)) { val x = on || sending; post.post { NativeVoice.speaking = x } }
                 if (stopping && !sending) break
             }
         } catch (x: Exception) {
             android.util.Log.w("ActionTunnelVoice", "mic: $x"); broken = true
-            Handler(Looper.getMainLooper()).post { NativeVoice.err = "The microphone could not be used: ${x.message ?: x.javaClass.simpleName}" }
+            post.post { NativeVoice.err = "The microphone could not be used: ${x.message ?: x.javaClass.simpleName}" }
         } finally {
+            fx.forEach { try { it.release() } catch (_: Exception) {} }
             try { rec?.stop() } catch (_: Exception) {}; try { rec?.release() } catch (_: Exception) {}
             try { enc?.stop() } catch (_: Exception) {}; try { enc?.release() } catch (_: Exception) {}
-            run = false
-            Handler(Looper.getMainLooper()).post { NativeVoice.speaking = false; Mic.update() }
+            run = false; restart = false
+            post.post { NativeVoice.speaking = false; NativeVoice.level = -90f; Mic.update() }
         }
     }
 }
 
 /**
- * Keeps voice going with the screen locked or another app in front: a notification, the
- * microphone allowed in the background, and the phone's CPU and Wi-Fi kept awake.
+ * Keeps voice going with the screen locked or another app in front: a notification (with
+ * Mute, Deafen and Leave), the microphone allowed in the background, and the phone's CPU and
+ * Wi-Fi kept awake.
  */
 class VoiceService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "leave") { NativeVoice.stop(); return START_NOT_STICKY }
-        val open = PendingIntent.getActivity(this, 48, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val leave = PendingIntent.getService(this, 49, Intent(this, VoiceService::class.java).setAction("leave"), PendingIntent.FLAG_IMMUTABLE)
+        when (intent?.action) {
+            "leave" -> { NativeVoice.stop(); return START_NOT_STICKY }
+            "mute" -> NativeVoice.toggleMute()
+            "deaf" -> NativeVoice.toggleDeaf()
+        }
+        val v = NativeVoice
+        val open = PendingIntent.getActivity(this, 48, Intent(this, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun act(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, VoiceService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
+        val where = if (v.connected) v.chanName(v.myChannel()).ifEmpty { "Root" } else "connecting…"
+        val state = when { v.deaf -> " · deafened"; v.muted -> " · muted"; else -> "" }
         val n = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle("Voice chat").setContentText("Connected to your cluster's voice: tap to go back")
-            .setContentIntent(open).addAction(0, "Leave voice", leave).build()
+            .setContentTitle("Voice chat · $where").setContentText("Connected to your cluster's voice$state: tap to go back")
+            .setContentIntent(open)
+            .addAction(0, if (v.muted) "Unmute" else "Mute", act("mute", 53))
+            .addAction(0, if (v.deaf) "Undeafen" else "Deafen", act("deaf", 54))
+            .addAction(0, "Leave", act("leave", 49)).build()
         val mic = ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val type = if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -457,136 +676,55 @@ class VoiceService : Service() {
             applicationContext.getSystemService(WifiManager::class.java).createWifiLock(
                 if (android.os.Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ActionTunnel:voice").apply { setReferenceCounted(false); acquire() }
         } catch (_: Exception) { null }
-        VoiceAudio.apply(this, true)
+        VoiceAudio.apply(this, VoiceCfg.callStream)
+        running = true
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        running = false
         try { wake?.release() } catch (_: Exception) {}; try { wifi?.release() } catch (_: Exception) {}
         VoiceAudio.release(this)
         super.onDestroy()
     }
     companion object {
+        @Volatile var running = false
         fun start(c: Context) { try { ContextCompat.startForegroundService(c, Intent(c, VoiceService::class.java)) } catch (_: Exception) {} }
         fun stop(c: Context) { try { c.stopService(Intent(c, VoiceService::class.java)) } catch (_: Exception) {} }
+        /** Redraws the notification (channel, mute and deafen changed). */
+        fun refresh() { if (running) start(AppState.ctx) }
     }
 }
 
 // ---------- screens ----------
 
-/** Hold to talk, or the open microphone's state; with the mute switch next to it. */
+/** Hold to talk (or tap, with "tap to toggle"), or the open microphone's state. */
 @Composable
 fun TalkButton(modifier: Modifier = Modifier, onDark: Boolean = false) {
     val v = NativeVoice
     val active = v.speaking || v.held
     val label = when {
         v.muted -> "Muted"
-        v.open -> if (active) "Speaking…" else "Open mic · quiet"
+        VoiceCfg.mode == VoiceCfg.ALWAYS -> "Mic always on"
+        v.open -> if (active) "Speaking…" else "Voice activity · quiet"
+        VoiceCfg.toggle -> if (active) "Talking · tap to stop" else "Tap to talk"
         else -> if (active) "Talking…" else "Hold to talk"
     }
     val bg = if (active) MaterialTheme.colorScheme.primary else if (onDark) Color(0x33FFFFFF) else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (active) MaterialTheme.colorScheme.onPrimary else if (onDark) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier.clip(RoundedCornerShape(24.dp)).background(bg)
         .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); NativeVoice.talk(true); waitForUpOrCancellation(); NativeVoice.talk(false) } }
-        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Icon(if (v.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-fun VoiceScreen() {
-    val v = NativeVoice
-    @Suppress("UNUSED_VARIABLE") val t = v.tick
-    LaunchedEffect(Unit) { if (v.status == "off") v.start("screen") }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        VoiceOutputPicker()
-        if (v.err.isNotEmpty()) Banner(v.err, warnC())
-        when {
-            v.status == "connecting" || (v.status == "on" && v.me == 0L) -> Text("Connecting to your cluster's voice…", color = muted())
-            v.status == "off" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ v.start("screen") }) { Text("Connect") }
-            }
-        }
-        if (v.connected) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TalkButton()
-                Spacer(Modifier.weight(1f))
-                TextButton({ v.stop() }) { Text("Leave", color = crit()) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(v.open, { v.useOpenMic(it) }); Text("Open microphone", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                FilterChip(v.muted, { v.toggleMute() }, { Text(if (v.muted) "Unmute" else "Mute") })
-                FilterChip(v.deaf, { v.toggleDeaf() }, { Text(if (v.deaf) "Undeafen" else "Deafen") })
-            }
-            Text("Voice keeps going with the screen locked. Leave it here or from the notification.", fontSize = 11.sp, color = muted())
-            ChannelTree(Modifier.weight(1f))
-            VoiceLog(Modifier.height(140.dp))
-        }
-    }
-}
-
-@Composable
-private fun ChannelTree(modifier: Modifier) {
-    val v = NativeVoice
-    val now = System.currentTimeMillis()
-    val rows = remember(v.tick, v.chans.size, v.users.size, v.talking.size) {
-        val out = ArrayList<Pair<Int, Any>>()
-        fun walk(id: Long, depth: Int) {
-            v.chans[id]?.let { out.add(depth to it) }
-            v.users.values.filter { it.optLong("channel") == id }.sortedBy { it.s("name").lowercase() }.forEach { out.add(depth + 1 to it) }
-            v.chans.values.filter { it.optLong("id") != 0L && it.optLong("parent", -1) == id }
-                .sortedWith(compareBy({ it.optInt("position") }, { it.s("name").lowercase() })).forEach { walk(it.optLong("id"), depth + 1) }
-        }
-        walk(0, 0); out
-    }
-    LazyColumn(modifier.fillMaxWidth()) {
-        items(rows) { (d, o) ->
-            o as JSONObject
-            if (o.has("session")) {
-                val s = o.optLong("session")
-                val talk = (v.talking[s] ?: 0L) > now || (s == v.me && v.speaking)
-                Row(Modifier.fillMaxWidth().padding(start = (12 + d * 14).dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (talk) Color(0xFF3FB950) else muted().copy(alpha = 0.4f)))
-                    Spacer(Modifier.width(8.dp))
-                    Text(o.s("name") + if (s == v.me) " (you)" else "", fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (o.b("selfDeaf") || o.b("deaf")) Text("deafened", fontSize = 11.sp, color = muted())
-                    else if (o.b("selfMute") || o.b("mute")) Text("muted", fontSize = 11.sp, color = muted())
-                }
-            } else {
-                val id = o.optLong("id"); val mine = id == v.myChannel()
-                Text((if (id == 0L) o.s("name").ifEmpty { "Root" } else o.s("name")) + if (mine) "  ·  you are here" else "",
-                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = if (mine) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = !mine) { v.join(id) }.padding(start = (d * 14).dp, top = 6.dp, bottom = 4.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceLog(modifier: Modifier) {
-    val v = NativeVoice
-    var text by remember { mutableStateOf("") }
-    val list = rememberLazyListState()
-    LaunchedEffect(v.log.size) { if (v.log.isNotEmpty()) list.scrollToItem(v.log.size - 1) }
-    Column(modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            items(v.log.toList()) { (from, t, sys) ->
-                Text(if (from.isNotEmpty()) "$from: $t" else t, fontSize = 12.sp, color = if (sys) muted() else Color.Unspecified)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it.take(2000) }, Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("Message to ${v.chanName(v.myChannel()).ifEmpty { "the channel" }}", fontSize = 13.sp) })
-            TextButton({ val x = text.trim(); if (x.isNotEmpty()) { v.say(x); text = "" } }) { Text("Send") }
-        }
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 /**
  * A watch room's Voice tab (0.8.7), next to Chat and People: Connect while out of voice; once
  * connected, who is in the room's voice channel (each lights up while talking), the talk
- * button, open microphone, Mute and Leave voice.
+ * button, open microphone, Mute and Leave voice. Tapping a person opens their volume and
+ * mute (the same sheet as on the Voice screen).
  */
 @Composable
 fun RoomVoicePanel(roomId: String, chan: String) {
@@ -594,6 +732,8 @@ fun RoomVoicePanel(roomId: String, chan: String) {
     @Suppress("UNUSED_VARIABLE") val t = v.tick
     val who = "room:$roomId"
     val mine = v.owner == who && v.status != "off"
+    var sheet by remember { mutableStateOf(0L) }
+    if (sheet != 0L) VoiceUserSheet(sheet) { sheet = 0L }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!mine) {
             Text("Talk with the people in this room. Voice keeps going with the screen locked.", fontSize = 13.sp, color = muted())
@@ -624,7 +764,7 @@ fun RoomVoicePanel(roomId: String, chan: String) {
                 val talk = (v.talking[s] ?: 0L) > now || (s == v.me && v.speaking)
                 val mute = u.b("selfMute") || u.b("mute")
                 val name = u.s("name").substringBefore("@"); val dev = u.s("name").substringAfter("@", "")
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { sheet = s }
                     .background(if (talk) Color(0xFF3FB950).copy(alpha = 0.18f) else Color.Transparent).padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (mute) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (talk) "talking" else null, Modifier.size(18.dp),
