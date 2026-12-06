@@ -89,3 +89,57 @@ func TestSigninQRTimeoutAndLoginLength(t *testing.T) {
 		t.Fatalf("after revoking: %d", w.Code)
 	}
 }
+
+// 0.8.5: a number of uses, forever sign-ins and the 30-minute default.
+func TestSigninQRUsesAndForever(t *testing.T) {
+	a, h, _ := loginTestApp(t)
+	w := call(h, "POST", "/api/signinqr", tokRoot, `{"user":"alice","loginMinutes":-1,"uses":2}`)
+	var mk struct {
+		Code       string
+		Exp, Login int64
+		Uses       int
+	}
+	json.Unmarshal(w.Body.Bytes(), &mk)
+	if w.Code != 200 || mk.Login != -1 || mk.Uses != 2 {
+		t.Fatalf("make code: %d %s", w.Code, w.Body)
+	}
+	if d := time.Until(time.Unix(mk.Exp, 0)); d < 29*time.Minute || d > 31*time.Minute {
+		t.Fatalf("default scan window: %v", d)
+	}
+	scan := func() *struct {
+		Code int
+		Body string
+	} { w := call(h, "POST", "/api/login/qr", "", `{"code":"`+mk.Code+`"}`); return &struct {
+		Code int
+		Body string
+	}{w.Code, w.Body.String()} }
+	for i := 0; i < 2; i++ {
+		if r := scan(); r.Code != 200 || strings.Contains(r.Body, `"until":1`) {
+			t.Fatalf("scan %d: %d %s", i+1, r.Code, r.Body)
+		}
+	}
+	if r := scan(); r.Code != 401 || !strings.Contains(r.Body, "used as many times") {
+		t.Fatalf("third scan: %d %s", r.Code, r.Body)
+	}
+	for _, s := range a.sessions {
+		if s.DCert != "" && !s.Until.IsZero() {
+			t.Fatalf("forever sign-in has an end: %v", s.Until)
+		}
+	}
+	w = call(h, "GET", "/api/signinqr", tokRoot, "")
+	if !strings.Contains(w.Body.String(), `"used":2`) || !strings.Contains(w.Body.String(), `"expired":true`) {
+		t.Fatalf("list: %s", w.Body)
+	}
+	// a use record not signed by the code's key is refused
+	id := strings.TrimPrefix(strings.SplitN(mk.Code, ".", 2)[0], "atsignin:")
+	b, _ := json.Marshal(SQUseRec{Q: id, At: 1, Sig: "AAAA"})
+	if err := a.validSQUse(&Record{Kind: "squse", ID: id + ".x", Data: b}, nil); err == nil {
+		t.Fatal("forged use accepted")
+	}
+	// the scan window is at least 10 minutes and at most 30 days
+	w = call(h, "POST", "/api/signinqr", tokRoot, `{"user":"alice","days":365}`)
+	json.Unmarshal(w.Body.Bytes(), &mk)
+	if d := time.Until(time.Unix(mk.Exp, 0)); d > 31*24*time.Hour {
+		t.Fatalf("scan window over 30 days: %v", d)
+	}
+}

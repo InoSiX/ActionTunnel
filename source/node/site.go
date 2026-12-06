@@ -567,6 +567,9 @@ func (a *App) validKind(r, prev *Record) error {
 	if r.Kind == "rkey" || r.Kind == "rorder" { // 0.8.4: Master Recovery (recovery.go)
 		return a.validRecoveryRec(r, prev)
 	}
+	if r.Kind == "squse" { // 0.8.5: scans of a sign-in code with a number of uses (signinqr.go)
+		return a.validSQUse(r, prev)
+	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
 	}

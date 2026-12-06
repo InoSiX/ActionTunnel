@@ -103,7 +103,8 @@ type SigninQRRec struct {
 	By      string `json:"by"`
 	Created int64  `json:"created"`
 	Exp     int64  `json:"exp"`             // the code can be scanned until then
-	Login   int64  `json:"login,omitempty"` // 0.8.5: seconds one sign-in lasts (0: until Exp)
+	Login   int64  `json:"login,omitempty"` // 0.8.5: seconds one sign-in lasts (0: until Exp, -1: forever)
+	Uses    int    `json:"uses,omitempty"`  // 0.8.5: how many scans it allows (0: no limit)
 	Hash    string `json:"hash"`            // sha256 of the secret
 	Cert    string `json:"cert"`            // the delegation certificate
 	Sealed  string `json:"sealed"`          // the delegated private key, sealed with the secret
@@ -126,14 +127,27 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		// 0.7.8: shorter codes (10 minutes to 8 hours); Days is used when this is 0
 		Minutes int
 		// LoginMinutes (0.8.5): how long each sign-in made with the code lasts, counted from
-		// the scan; the person is signed out then. 0: until the code expires (as before).
+		// the scan; the person is signed out then. -1: forever (until the code is revoked).
+		// 0: until the code expires (as before 0.8.5).
 		LoginMinutes int
+		// Uses (0.8.5): how many times the code can be scanned; 0 = no limit
+		Uses int
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Days <= 0 || in.Days > 365 {
-		in.Days = 30
+	// 0.8.5: a code can be scanned for 10 minutes to 30 days; 30 minutes when not said
+	if in.Days > sqMaxDays {
+		in.Days = sqMaxDays
+	}
+	if in.Days <= 0 && in.Minutes <= 0 {
+		in.Minutes = 30
+	}
+	if in.Minutes > 0 && in.Minutes < 10 {
+		in.Minutes = 10
+	}
+	if in.Uses < 0 {
+		in.Uses = 0
 	}
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(strings.TrimSpace(in.User)))
@@ -158,19 +172,28 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id, secret := "sq-"+randHex(6), randHex(20)
 	exp := time.Now().AddDate(0, 0, in.Days)
 	valid := strconv.Itoa(in.Days) + " days"
-	if in.Minutes > 0 && in.Minutes < 365*24*60 {
+	if in.Minutes > 0 && in.Minutes <= sqMaxDays*24*60 {
 		exp = time.Now().Add(time.Duration(in.Minutes) * time.Minute)
 		valid = (time.Duration(in.Minutes) * time.Minute).String()
 	}
 	var login int64
 	certExp := exp
-	if in.LoginMinutes > 0 && in.LoginMinutes <= 366*24*60 {
+	switch {
+	case in.LoginMinutes < 0:
+		login = -1
+		certExp = exp.AddDate(100, 0, 0)
+		valid += ", sign-ins last forever"
+	case in.LoginMinutes > 0:
+		in.LoginMinutes = max(10, min(in.LoginMinutes, sqMaxDays*24*60))
 		login = int64(in.LoginMinutes) * 60
 		certExp = exp.Add(time.Duration(login) * time.Second)
 		valid += ", sign-ins last " + (time.Duration(login) * time.Second).String()
 	}
+	if in.Uses > 0 {
+		valid += ", " + strconv.Itoa(in.Uses) + " uses"
+	}
 	dpriv, cert := newDelegationL(u.Name, c.Name, c.Sess.Priv, certExp, id, login)
-	rec := SigninQRRec{User: u.Name, Label: strings.TrimSpace(in.Label), By: c.Name, Created: time.Now().Unix(), Exp: exp.Unix(), Login: login,
+	rec := SigninQRRec{User: u.Name, Label: strings.TrimSpace(in.Label), By: c.Name, Created: time.Now().Unix(), Exp: exp.Unix(), Login: login, Uses: in.Uses,
 		Hash: sqHash(id, secret), Cert: cert, Sealed: base64.StdEncoding.EncodeToString(seal(sqKey(id, secret), dpriv))}
 	a.mu.Lock()
 	err := a.sput(c, "signinqr", id, rec, false)
@@ -191,7 +214,7 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		links = append(links, b+"/#/qrlogin/"+id+"."+secret)
 	}
 	go a.auditLog(c, "signinqr.make", "sign-in code for "+u.Name+" ("+valid+")", true)
-	writeJSON(w, 200, map[string]any{"id": id, "user": u.Name, "code": code, "links": links, "exp": exp.Unix(), "login": login,
+	writeJSON(w, 200, map[string]any{"id": id, "user": u.Name, "code": code, "links": links, "exp": exp.Unix(), "login": login, "uses": in.Uses,
 		"qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(code, 360))})
 }
 
@@ -213,7 +236,8 @@ func (a *App) hSigninQRList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := []map[string]any{}
 	for _, rr := range a.recList("signinqr") {
 		if x := decode[SigninQRRec](rr); x != nil && x.User != "" {
-			out = append(out, map[string]any{"id": rr.ID, "user": x.User, "label": x.Label, "by": x.By, "created": x.Created, "exp": x.Exp, "login": x.Login, "expired": time.Now().Unix() > x.Exp})
+			out = append(out, map[string]any{"id": rr.ID, "user": x.User, "label": x.Label, "by": x.By, "created": x.Created, "exp": x.Exp, "login": x.Login, "uses": x.Uses, "used": a.sqUsed(rr.ID),
+				"expired": time.Now().Unix() > x.Exp || (x.Uses > 0 && a.sqUsed(rr.ID) >= x.Uses)})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"codes": out})
@@ -300,6 +324,20 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 		bad("this sign-in code cannot be read")
 		return
 	}
+	// 0.8.5: a code with a number of uses refuses scans once they are used up; each scan
+	// is recorded cluster-wide, signed with the code's delegated key
+	if x.Uses > 0 {
+		if a.sqUsed(id) >= x.Uses {
+			a.mu.Unlock()
+			bad("this sign-in code has been used as many times as it allows; ask for a new one")
+			return
+		}
+		if err := a.sqUse(id, ed25519.PrivateKey(dk)); err != nil {
+			a.mu.Unlock()
+			fail(w, 500, err.Error())
+			return
+		}
+	}
 	// 0.8.5: the sign-in lasts the code's login length from now, whatever the code's expiry
 	var until time.Time
 	if x.Login > 0 {
@@ -349,4 +387,69 @@ func (s *Session) setUntil(t time.Time) {
 	if s.Exp.After(t) {
 		s.Exp = t
 	}
+}
+
+// sqMaxDays (0.8.5): the longest a sign-in code can be scanned, and the longest set login
+// length short of forever
+const sqMaxDays = 30
+
+// SQUseRec (0.8.5): one scan of a sign-in code that has a number of uses. Written by the
+// device that took the scan, unsigned as a record but signed with the code's delegated key,
+// which only a holder of the code can unseal. Uses are counted across the cluster as these
+// records spread, so two devices that cannot reach each other may each take the last use.
+type SQUseRec struct {
+	Q   string `json:"q"`
+	At  int64  `json:"at"`
+	Sig string `json:"sig"`
+}
+
+func sqUsePayload(id string, at int64) []byte {
+	return []byte("squse|" + id + "|" + strconv.FormatInt(at, 10))
+}
+
+// sqUsed counts the recorded scans of a code. Caller holds a.mu.
+func (a *App) sqUsed(qid string) int {
+	n := 0
+	for _, r := range a.recList("squse") {
+		if strings.HasPrefix(r.ID, qid+".") {
+			n++
+		}
+	}
+	return n
+}
+
+// sqUse records one scan. Caller holds a.mu.
+func (a *App) sqUse(qid string, dk ed25519.PrivateKey) error {
+	id := qid + "." + randHex(6)
+	at := time.Now().Unix()
+	return a.recPut("squse", id, SQUseRec{Q: qid, At: at, Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(dk, sqUsePayload(id, at)))}, false, "", nil)
+}
+
+// validSQUse: a use record must be new, unchanged and signed with its code's delegated key.
+// One for a code this device does not know (yet) is kept: it can only use up that code.
+func (a *App) validSQUse(r, prev *Record) error {
+	if prev != nil && !(prev.Origin == r.Origin && string(prev.Data) == string(r.Data) && prev.Del == r.Del) {
+		return errors.New("a sign-in code's use cannot be changed")
+	}
+	if r.Del {
+		return errors.New("a sign-in code's use cannot be removed")
+	}
+	u := decode[SQUseRec](r)
+	if u == nil || !strings.HasPrefix(r.ID, u.Q+".") {
+		return errors.New("bad sign-in code use")
+	}
+	x := decode[SigninQRRec](a.recGet("signinqr", u.Q))
+	if x == nil {
+		return nil
+	}
+	p, _, _ := strings.Cut(x.Cert, ".")
+	pb, _ := base64.RawURLEncoding.DecodeString(p)
+	var d delegCert
+	json.Unmarshal(pb, &d)
+	k, _ := base64.StdEncoding.DecodeString(d.K)
+	sig, _ := base64.StdEncoding.DecodeString(u.Sig)
+	if len(k) != ed25519.PublicKeySize || !ed25519.Verify(k, sqUsePayload(r.ID, u.At), sig) {
+		return errors.New("sign-in code use not signed by its code")
+	}
+	return nil
 }

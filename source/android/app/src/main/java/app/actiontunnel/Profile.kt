@@ -49,11 +49,11 @@ object Profile {
     private val cache = HashMap<String, ImageBitmap?>()
 
     /** 0.8.5: sign-in QR code choices: how long it can be scanned ("m" = minutes, else days)… */
-    val SQ_SCAN = listOf("m10" to "10 minutes", "m60" to "1 hour", "m240" to "4 hours", "m480" to "8 hours", "1" to "1 day", "7" to "1 week", "30" to "30 days")
+    val SQ_SCAN = listOf("m10" to "10 minutes", "m30" to "30 minutes", "m60" to "1 hour", "m240" to "4 hours", "m480" to "8 hours", "m1440" to "1 day", "m10080" to "1 week", "m43200" to "30 days")
     /** …and how long each sign-in made with it lasts, in minutes */
-    val SQ_LOGIN = listOf("60" to "1 hour", "480" to "8 hours", "1440" to "1 day", "10080" to "1 week", "43200" to "30 days", "129600" to "90 days", "525600" to "1 year")
+    val SQ_LOGIN = listOf("10" to "10 minutes", "30" to "30 minutes", "60" to "1 hour", "480" to "8 hours", "1440" to "1 day", "10080" to "1 week", "43200" to "30 days", "-1" to "Forever")
 
-    fun lenText(sec: Long): String = SQ_LOGIN.firstOrNull { it.first.toLong() == sec / 60 }?.second ?: when {
+    fun lenText(sec: Long): String = if (sec < 0) "Forever" else SQ_LOGIN.firstOrNull { it.first.toLong() == sec / 60 }?.second ?: when {
         sec % 86400 == 0L -> "${sec / 86400} days"; sec % 3600 == 0L -> "${sec / 3600} hours"; else -> "${sec / 60} minutes" }
 
     fun whenText(unix: Long): String = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(unix * 1000))
@@ -140,8 +140,9 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     // 0.8.5: how long the code can be scanned, and how long each sign-in made with it lasts
-    var sqScan by remember { mutableStateOf("m60") }
-    var sqLogin by remember { mutableStateOf("10080") }
+    var sqScan by remember { mutableStateOf("m30") }
+    var sqLogin by remember { mutableStateOf("30") }
+    var sqUses by remember { mutableStateOf("") }
     val canPair = AppState.canAny("devices.pair")
     val tabs = buildList { add("site" to "Site address"); add("login" to "Sign in"); if (canPair) add("pair" to "Pair a device") }
     LaunchedEffect(tab) {
@@ -163,18 +164,22 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
                         SelectField("QR code works for", sqScan, Profile.SQ_SCAN) { sqScan = it }
                         Text("How long the code can be scanned. After that it no longer signs anyone in.", color = muted(), fontSize = 12.sp)
                         SelectField("Sign-ins last", sqLogin, Profile.SQ_LOGIN) { sqLogin = it }
-                        Text("Counted from the scan. At the end of this time that device is signed out, even if it was set to stay signed in. Revoking the code under Admin › Users signs out every device that used it.", color = muted(), fontSize = 12.sp)
+                        Text("Counted from the scan. At the end of this time that device is signed out, even if it was set to stay signed in. Forever: until the code is revoked. Revoking the code under Admin › Users signs out every device that used it.", color = muted(), fontSize = 12.sp)
+                        androidx.compose.material3.OutlinedTextField(sqUses, { v -> sqUses = v.filter { it.isDigit() }.take(4) }, label = { Text("Number of uses") }, placeholder = { Text("No limit") }, singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                        Text("How many times the code can be scanned. Once used up, further scans are refused. Leave empty for no limit.", color = muted(), fontSize = 12.sp)
                         OutlinedButton({
                             busy = true
                             AppState.scope.launchSafe {
-                                val body = jobj("user" to AppState.me.s("user"), "label" to "Made on ${android.os.Build.MODEL}", "loginMinutes" to sqLogin.toInt())
-                                if (sqScan.startsWith("m")) body.put("minutes", sqScan.drop(1).toInt()) else body.put("days", sqScan.toInt())
+                                val body = jobj("user" to AppState.me.s("user"), "label" to "Made on ${android.os.Build.MODEL}", "loginMinutes" to sqLogin.toInt(),
+                                    "minutes" to sqScan.drop(1).toInt(), "uses" to (sqUses.toIntOrNull() ?: 0))
                                 try { signin = AppState.api("POST", "/api/signinqr", body) }
                                 catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
                             }
                         }, enabled = !busy) { Text(if (busy) "Making the code…" else "Make a sign-in code") }
                     } else QrBlock("Sign in as ${s.s("user")}", Profile.dataUrl(s.s("qr")),
-                        "Scan before ${Profile.whenText(s.l("exp"))}." + (if (s.l("login") > 0) " Each sign-in lasts ${Profile.lenText(s.l("login"))}, then that device is signed out." else ""),
+                        "Scan before ${Profile.whenText(s.l("exp"))}." + (if (s.optInt("uses") > 0) " It can be scanned ${s.optInt("uses")} time${if (s.optInt("uses") > 1) "s" else ""}." else "") +
+                            (if (s.l("login") > 0) " Each sign-in lasts ${Profile.lenText(s.l("login"))}, then that device is signed out." else if (s.l("login") < 0) " Sign-ins last until the code is revoked." else ""),
                         s.a("links").strs().firstOrNull() ?: "")
                 }
                 "pair" -> pair?.let { p -> QrBlock("Pair a device", Profile.dataUrl(p.s("png")),
