@@ -310,7 +310,15 @@ class RoomSession(val id: String) {
     private var jumpAt = 0L
     private var jumpCost = 1000L // how long a jump takes to play on this phone (ms), smoothed
 
-    val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).build().apply {
+    /** 0.8.6: how long a seek takes here, for the room to wait that long before everyone starts. */
+    private val seekArg get() = if (jumpMeasured) "&seek=$jumpCost" else ""
+    private var jumpMeasured = false
+
+    // 0.8.6: ready to play after 1 s of picture instead of ExoPlayer's 2.5 s, so a seek on slow
+    // Wi-Fi is back sooner; the buffer still fills to 50 s while it plays
+    val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).setLoadControl(
+        androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 50_000, 1_000, 2_000).build()
+    ).build().apply {
         addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // a dropped stream (the phone's network changed, or the app was in the background)
@@ -326,7 +334,7 @@ class RoomSession(val id: String) {
                 if (state == Player.STATE_READY) {
                     if (jumpAt > 0) {
                         val took = android.os.SystemClock.elapsedRealtime() - jumpAt
-                        jumpCost = ((jumpCost + took) / 2).coerceIn(300L, 15_000L); jumpAt = 0
+                        jumpCost = (if (jumpMeasured) (jumpCost + took) / 2 else took).coerceIn(300L, 15_000L); jumpAt = 0; jumpMeasured = true
                     }
                     durMs = duration.coerceAtLeast(0); follow(true)
                 }
@@ -363,7 +371,7 @@ class RoomSession(val id: String) {
         var first = true
         while (!closed) {
             val r = try {
-                AppState.api("GET", "/api/watch/room?id=${enc(id)}&ver=${if (first) 0 else ver}&wait=${if (first) 0 else 1}", null, hub)
+                AppState.api("GET", "/api/watch/room?id=${enc(id)}&ver=${if (first) 0 else ver}&wait=${if (first) 0 else 1}$seekArg", null, hub)
             } catch (e: ApiError) {
                 if (closed) return
                 // the room closed, or the host removed this person from it
@@ -385,7 +393,7 @@ class RoomSession(val id: String) {
                 if (closed) return
                 try {
                     val t0 = System.currentTimeMillis()
-                    val r = AppState.api("GET", "/api/watch/room?id=${enc(id)}&ver=0&wait=0", null, hub)
+                    val r = AppState.api("GET", "/api/watch/room?id=${enc(id)}&ver=0&wait=0$seekArg", null, hub)
                     val t1 = System.currentTimeMillis()
                     val s = (t1 - t0) to (r.l("now") - (t0 + t1) / 2)
                     if (best == null || s.first < best!!.first) best = s

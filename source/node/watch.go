@@ -16,6 +16,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ type watchRoom struct {
 type watchMember struct {
 	nick, user string
 	seen       time.Time
+	seekMs     int64 // 0.8.6: how long a seek takes to play on this member's player, as it says
 }
 
 var watchHub = struct {
@@ -151,6 +153,18 @@ func (r *watchRoom) joinLocked(nick, user string) {
 // watchLead: how far ahead play, seek and speed changes take effect, so the news reaches every
 // computer (a long poll away) and each has sought to the spot before they all start together.
 const watchLead = 1000 * time.Millisecond
+
+// watchLeadLocked (0.8.6): the lead, long enough for the slowest player in the room to have sought
+// and be ready, so a phone on slow Wi-Fi starts with everyone instead of catching up after them.
+func watchLeadLocked(r *watchRoom) int64 {
+	lead := watchLead.Milliseconds()
+	for _, m := range r.members {
+		if m.seekMs > 0 {
+			lead = max(lead, m.seekMs+300)
+		}
+	}
+	return min(lead, 6000)
+}
 
 // watchTitle: a room name as typed, on one line and at most 60 characters.
 func watchTitle(s string) string {
@@ -278,6 +292,9 @@ func (a *App) hWatchRoom(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if m := rm.members[nick]; m != nil {
 		m.seen = time.Now()
+		if ms, err := strconv.ParseInt(q.Get("seek"), 10, 64); err == nil && ms >= 0 {
+			m.seekMs = min(ms, 10000)
+		}
 	}
 	writeJSON(w, 200, rm.view(nick))
 }
@@ -401,7 +418,7 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// a pause holds everyone at the host's spot straight away
 	rm.Pos, rm.At = in.Pos, now
 	if rm.Playing {
-		rm.At = now + watchLead.Milliseconds()
+		rm.At = now + watchLeadLocked(rm)
 	}
 	watchWakeLocked(rm)
 	writeJSON(w, 200, rm.view(nick))
