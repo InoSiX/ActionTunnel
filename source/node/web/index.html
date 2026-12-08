@@ -594,7 +594,8 @@ button.lnk{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:
 </div>
 <script>
 // In the Windows app the page draws the title bar: move, minimise, maximise, close.
-(function(){const wv=window.chrome&&window.chrome.webview;if(!wv)return;document.body.classList.add("framed");
+// The Linux app (0.8.8) keeps the desktop's own title bar.
+(function(){const wv=window.chrome&&window.chrome.webview;if(!wv||window.AT_DESKTOP==="linux")return;document.body.classList.add("framed");
  const post=m=>wv.postMessage("win:"+m);
  document.getElementById("winbar").addEventListener("click",e=>{const b=e.target.closest("[data-win]");if(b)post(b.dataset.win)});
  const dragArea=e=>{if(e.target.closest("button,a,input,select,textarea,label,[data-act],#winbar"))return false;

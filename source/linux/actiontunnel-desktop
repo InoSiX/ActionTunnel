@@ -1,0 +1,882 @@
+#!/usr/bin/python3
+# Action Tunnel desktop app for Linux and the Raspberry Pi (0.8.8).
+#
+# The Linux counterpart of the Windows app (ActionTunnel.Desktop.exe): a window of its own
+# around this device's Action Tunnel service, a tray icon, pop-out windows, DSM/addon
+# windows, the clipboard, "open in a player on this PC" and a menu entry that starts it.
+# It uses the system's GTK and WebKitGTK, as the Windows app uses WebView2. When WebKitGTK
+# is missing it offers to install it, and meanwhile opens the web interface in the browser.
+#
+# Usage: actiontunnel-desktop [--tray] [--port N]
+#   --tray  started at sign-in: stay in the tray when "Start minimised" is on
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import secrets
+import shutil
+import socket
+import socketserver
+import ssl
+import subprocess
+import sys
+import threading
+import urllib.parse
+
+APP_ID = "io.actiontunnel.Desktop"
+FP_FILE = "/run/actiontunnel/cert-fingerprint"
+SERVICE_BIN = "/usr/bin/actiontunnel"
+DATA_DIR = "/var/lib/actiontunnel"
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "actiontunnel-desktop")
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "actiontunnel-desktop")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "actiontunnel-desktop")
+AUTOSTART_USER = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "actiontunnel-desktop.desktop")
+ICON = "actiontunnel"
+WEBKIT_PKGS = ["gir1.2-webkit2-4.1"]
+
+PORT = 47110
+args = sys.argv[1:]
+TRAY_START = "--tray" in args
+if "--port" in args:
+    try:
+        PORT = int(args[args.index("--port") + 1])
+    except (IndexError, ValueError):
+        pass
+BASE = "https://localhost:%d" % PORT
+
+
+def open_in_browser(url=None):
+    try:
+        subprocess.Popen(["xdg-open", url or BASE + "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        print("Open " + (url or BASE + "/") + " in a browser.")
+
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib, Gio
+except (ImportError, ValueError):
+    # no GTK at all (a headless box): the web interface is the fallback
+    open_in_browser()
+    sys.exit(0)
+
+WebKit2 = None
+for _v in ("4.1", "4.0"):
+    try:
+        gi.require_version("WebKit2", _v)
+        from gi.repository import WebKit2
+        break
+    except (ImportError, ValueError):
+        WebKit2 = None
+
+Indicator = None
+for _name in ("AyatanaAppIndicator3", "AppIndicator3"):
+    try:
+        gi.require_version(_name, "0.1")
+        Indicator = getattr(__import__("gi.repository", fromlist=[_name]), _name)
+        break
+    except (ImportError, ValueError, AttributeError):
+        Indicator = None
+
+
+# ---------- settings (~/.config/actiontunnel-desktop/settings.json) ----------
+class Settings:
+    path = os.path.join(CONF, "settings.json")
+    d = {}
+
+    @classmethod
+    def load(cls):
+        try:
+            with open(cls.path) as f:
+                cls.d = json.load(f)
+        except (OSError, ValueError):
+            cls.d = {}
+
+    @classmethod
+    def get(cls, k, default=None):
+        return cls.d.get(k, default)
+
+    @classmethod
+    def set(cls, k, v):
+        cls.d[k] = v
+        try:
+            os.makedirs(CONF, exist_ok=True)
+            tmp = cls.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(cls.d, f, indent=1)
+            os.replace(tmp, cls.path)
+        except OSError:
+            pass
+
+
+Settings.load()
+
+
+def pinned_fp():
+    """The certificate fingerprint the service published (root-only writable)."""
+    try:
+        st = os.stat(FP_FILE)
+        if st.st_uid != 0:
+            return ""
+        with open(FP_FILE) as f:
+            return f.read().strip().lower()
+    except OSError:
+        return ""
+
+
+def service_answers():
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1.5):
+            return True
+    except OSError:
+        return False
+
+
+def service_state():
+    """active, inactive, failed… or 'missing' when the service is not installed."""
+    if not os.path.exists(SERVICE_BIN):
+        return "missing"
+    try:
+        r = subprocess.run(["systemctl", "is-active", "actiontunnel.service"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def autostart_enabled():
+    try:
+        with open(AUTOSTART_USER) as f:
+            return "Hidden=true" not in f.read()
+    except OSError:
+        return True  # the system-wide entry in /etc/xdg/autostart
+
+
+def set_autostart(on):
+    os.makedirs(os.path.dirname(AUTOSTART_USER), exist_ok=True)
+    if on:
+        try:
+            os.remove(AUTOSTART_USER)
+        except OSError:
+            pass
+        return
+    with open(AUTOSTART_USER, "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Action Tunnel\nExec=actiontunnel-desktop --tray\nHidden=true\n")
+
+
+def run_admin(cmd):
+    """Runs a command as root through polkit (pkexec asks for the password)."""
+    try:
+        return subprocess.run(["pkexec"] + cmd, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def message(parent, title, text, kind=None):
+    d = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=kind or Gtk.MessageType.INFO,
+                          buttons=Gtk.ButtonsType.OK, text=title)
+    d.format_secondary_text(text)
+    d.run()
+    d.destroy()
+
+
+def busy_html(text):
+    return ("<!doctype html><html><body style=\"margin:0;background:#0F1215;color:#A9B6C2;font:15px system-ui,sans-serif;"
+            "display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;height:100vh\">"
+            "<style>@keyframes s{to{transform:rotate(360deg)}}</style><div style=\"width:28px;height:28px;border:3px solid #2A3540;"
+            "border-top-color:#55D2F1;border-radius:50%;animation:s .8s linear infinite\"></div><div>"
+            + GLib.markup_escape_text(text) + "</div></body></html>")
+
+
+def explain_html(title, text, buttons):
+    b = "".join("<a href=\"atdesktop:%s\" style=\"display:inline-block;margin:6px;padding:9px 16px;border-radius:8px;"
+                "background:%s;color:%s;text-decoration:none\">%s</a>" % (k, "#55D2F1" if i == 0 else "#2A3540",
+                                                                          "#0F1215" if i == 0 else "#E6EDF3", GLib.markup_escape_text(v))
+                for i, (k, v) in enumerate(buttons))
+    return ("<!doctype html><html><body style=\"margin:0;background:#0F1215;color:#A9B6C2;font:15px system-ui,sans-serif;"
+            "display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center\">"
+            "<div style=\"max-width:520px;padding:24px\"><h2 style=\"color:#E6EDF3;font-weight:600\">" + GLib.markup_escape_text(title)
+            + "</h2><p style=\"line-height:1.5\">" + text + "</p><div>" + b + "</div></div></body></html>")
+
+
+# ---------- "Open in an app on this PC": the player reads the file from here (0.8.2 on Windows) ----------
+class PlayerRelay:
+    routes = {}
+    server = None
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def do_HEAD(self):
+            self.relay(head=True)
+
+        def do_GET(self):
+            self.relay(head=False)
+
+        def relay(self, head):
+            parts = self.path.lstrip("/").split("/")
+            r = PlayerRelay.routes.get(parts[0])
+            if not r:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
+            loc, session = r
+            try:
+                conn = pinned_connection(timeout=60)
+                hdr = {"Cookie": "at_session=" + session, "X-AT": "1"}
+                rng = self.headers.get("Range")
+                if rng:
+                    hdr["Range"] = rng
+                conn.request("HEAD" if head else "GET", "/api/fs/read?preview=1&loc=" + urllib.parse.quote(loc, safe=""), headers=hdr)
+                resp = conn.getresponse()
+                self.send_response(resp.status, resp.reason)
+                for k in ("Content-Type", "Content-Length", "Content-Range", "Last-Modified"):
+                    v = resp.getheader(k)
+                    if v:
+                        self.send_header(k, v)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if not head:
+                    while True:
+                        b = resp.read(256 << 10)
+                        if not b:
+                            break
+                        self.wfile.write(b)
+                conn.close()
+            except (OSError, http.client.HTTPException, ssl.SSLError):
+                pass
+
+    @classmethod
+    def open(cls, exe, loc, name, session):
+        if not exe or not shutil.which(exe):
+            return "That program was not found."
+        if not session:
+            return "Not signed in in this window."
+        if cls.server is None:
+            cls.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), cls.Handler)
+            cls.server.daemon_threads = True
+            threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        rid = secrets.token_hex(16)
+        cls.routes[rid] = (loc, session)
+        url = "http://127.0.0.1:%d/%s/%s" % (cls.server.server_address[1], rid, urllib.parse.quote(name or "video"))
+        try:
+            subprocess.Popen([shutil.which(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            return str(e)
+        return ""
+
+
+def pinned_connection(timeout=30):
+    """An HTTPS connection to this device's service, refused unless it shows the published certificate."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection("127.0.0.1", PORT, timeout=timeout, context=ctx)
+    conn.connect()
+    pin = pinned_fp()
+    der = conn.sock.getpeercert(binary_form=True)
+    if not pin or not der or hashlib.sha256(der).hexdigest() != pin:
+        conn.close()
+        raise ssl.SSLError("the service's certificate does not match")
+    return conn
+
+
+PLAYERS = [("VLC media player", "vlc"), ("mpv", "mpv"), ("Celluloid", "celluloid"), ("SMPlayer", "smplayer"),
+           ("Videos (Totem)", "totem"), ("Haruna", "haruna"), ("MPlayer", "mplayer")]
+
+
+def players():
+    return [{"name": n, "exe": shutil.which(e)} for n, e in PLAYERS if shutil.which(e)]
+
+
+# ---------- the page's bridge: the same messages as the Windows app's window.chrome.webview ----------
+BRIDGE_JS = r"""
+(function(){if(window.chrome&&window.chrome.webview)return;const L=new Set();
+window.AT_DESKTOP="linux";window.chrome=window.chrome||{};
+window.chrome.webview={postMessage:m=>window.webkit.messageHandlers.atdesktop.postMessage(String(m)),
+ addEventListener:(t,f)=>{if(t==="message")L.add(f)},removeEventListener:(t,f)=>{if(t==="message")L.delete(f)}};
+window.__atDeliver=d=>{for(const f of [...L]){try{f({data:d})}catch(e){console.error(e)}}};})();
+"""
+
+
+class Web:
+    """The browser engine shared by every window: one profile, cookies kept between runs."""
+    ctx = None
+
+    @classmethod
+    def context(cls):
+        if cls.ctx:
+            return cls.ctx
+        os.makedirs(DATA, exist_ok=True)
+        dm = WebKit2.WebsiteDataManager(base_data_directory=DATA, base_cache_directory=CACHE)
+        cls.ctx = WebKit2.WebContext.new_with_website_data_manager(dm)
+        try:
+            dm.set_tls_errors_policy(WebKit2.TLSErrorsPolicy.FAIL)
+        except AttributeError:
+            cls.ctx.set_tls_errors_policy(WebKit2.TLSErrorsPolicy.FAIL)
+        cm = dm.get_cookie_manager() if hasattr(dm, "get_cookie_manager") else cls.ctx.get_cookie_manager()
+        cm.set_persistent_storage(os.path.join(DATA, "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+        cls.ctx.connect("download-started", cls.on_download)
+        return cls.ctx
+
+    @staticmethod
+    def on_download(ctx, dl):
+        def dest(d, suggested):
+            folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or os.path.expanduser("~")
+            name = os.path.basename(suggested or "download") or "download"
+            base, ext = os.path.splitext(name)
+            p, i = os.path.join(folder, name), 1
+            while os.path.exists(p):
+                p, i = os.path.join(folder, "%s (%d)%s" % (base, i, ext)), i + 1
+            d.set_destination(GLib.filename_to_uri(p, None))
+            return True
+
+        dl.connect("decide-destination", dest)
+        dl.connect("finished", lambda d: App.inst.notify("Download finished", os.path.basename(d.get_destination() or "")))
+
+
+class WebWindow(Gtk.ApplicationWindow):
+    """A window with the page in it. Positions are remembered per window key."""
+
+    def __init__(self, app, key, title, w, h, bridge=True, home=None, insecure=False):
+        super().__init__(application=app, title=title)
+        self.app, self.key, self.home, self.insecure = app, key, home, insecure
+        self.set_icon_name(ICON)
+        self.set_default_size(w, h)
+        g = Settings.get("bounds", {}).get(key)
+        if g:
+            self.set_default_size(max(300, g[2]), max(220, g[3]))
+            self.move(g[0], g[1])
+            if len(g) > 4 and g[4]:
+                self.maximize()
+        self.ucm = WebKit2.UserContentManager()
+        if bridge:
+            self.ucm.add_script(WebKit2.UserScript(BRIDGE_JS, WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                                                   WebKit2.UserScriptInjectionTime.START, ["https://localhost/*"], None))
+            # (URL patterns carry no port: on_message checks the page is this service's)
+            self.ucm.connect("script-message-received::atdesktop", self.on_message)
+            self.ucm.register_script_message_handler("atdesktop")
+        self.web = WebKit2.WebView(web_context=Web.context(), user_content_manager=self.ucm)
+        s = self.web.get_settings()
+        for prop, val in (("enable-media-stream", True), ("enable-webrtc", True), ("enable-mediasource", True),
+                          ("enable-encrypted-media", False), ("javascript-can-access-clipboard", True),
+                          ("enable-developer-extras", os.environ.get("AT_DEVTOOLS") == "1"),
+                          ("hardware-acceleration-policy", None)):
+            if val is None:
+                continue
+            try:
+                s.set_property(prop, val)
+            except TypeError:
+                pass
+        s.set_user_agent_with_application_details("ActionTunnelDesktop", "linux")
+        self.web.connect("load-failed-with-tls-errors", self.on_tls)
+        self.web.connect("permission-request", self.on_permission)
+        self.web.connect("create", self.on_create)
+        self.web.connect("decide-policy", self.on_policy)
+        self.web.connect("notify::title", lambda w, p: self.set_title(w.get_title() or title))
+        self.add(self.web)
+        self.connect("configure-event", self.save_bounds)
+        self.connect("window-state-event", self.save_bounds)
+        self.fitted = False
+
+    # -- position --
+    def save_bounds(self, *a):
+        if self.get_window() is None:
+            return False
+        maxed = bool(self.get_window().get_state() & Gdk.WindowState.MAXIMIZED)
+        b = Settings.get("bounds", {})
+        old = b.get(self.key, [0, 0, 0, 0, False])
+        if maxed:
+            b[self.key] = old[:4] + [True]
+        else:
+            x, y = self.get_position()
+            w, h = self.get_size()
+            b[self.key] = [x, y, w, h, False]
+        if b.get(self.key) != old:
+            self._pending = b
+            if not getattr(self, "_saving", False):
+                self._saving = True
+                GLib.timeout_add(800, self._flush)
+        return False
+
+    def _flush(self):
+        self._saving = False
+        Settings.set("bounds", self._pending)
+        return False
+
+    # -- the service's certificate: only the one it published, as on Windows --
+    def on_tls(self, web, uri, cert, errors):
+        u = urllib.parse.urlparse(uri)
+        der = cert.props.certificate
+        fp = hashlib.sha256(bytes(der.data) if hasattr(der, "data") else bytes(der)).hexdigest()
+        ctx = Web.context()
+        if u.hostname in ("localhost", "127.0.0.1") and (u.port or 443) == PORT:
+            pin = pinned_fp()
+            if pin and fp == pin:
+                ctx.allow_tls_certificate_for_host(cert, u.hostname)
+                web.load_uri(uri)
+                return True
+            web.load_html(explain_html("This is not your Action Tunnel service",
+                                       "The program answering on port %d did not show the certificate the Action Tunnel service published, so the window did not connect." % PORT,
+                                       [("retry", "Try again"), ("browser", "Open in my browser")]), None)
+            return True
+        h = urllib.parse.urlparse(self.home or "")
+        remembered = Settings.get("certs", {}).get("%s:%s" % (u.hostname, u.port))
+        if (self.insecure and u.hostname == h.hostname and u.port == h.port) or remembered == fp:
+            ctx.allow_tls_certificate_for_host(cert, u.hostname)
+            web.load_uri(uri)
+            return True
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                              buttons=Gtk.ButtonsType.NONE, text="Accept this certificate?")
+        d.format_secondary_text("%s did not show a certificate this computer trusts.\n\nSHA-256: %s\n\nAccept it only if you expect this device's own certificate." % (u.netloc, fp))
+        d.add_buttons("Do not connect", 0, "This time only", 1, "Accept and remember", 2)
+        r = d.run()
+        d.destroy()
+        if r in (1, 2):
+            if r == 2:
+                c = Settings.get("certs", {})
+                c["%s:%s" % (u.hostname, u.port)] = fp
+                Settings.set("certs", c)
+            ctx.allow_tls_certificate_for_host(cert, u.hostname)
+            web.load_uri(uri)
+        return True
+
+    def on_permission(self, web, req):
+        # microphone (voice), camera, notifications: for this device's own pages
+        uri = web.get_uri() or ""
+        if uri.startswith(BASE + "/") and isinstance(req, (WebKit2.UserMediaPermissionRequest, WebKit2.NotificationPermissionRequest)):
+            req.allow()
+            return True
+        return False
+
+    def on_create(self, web, action):
+        uri = action.get_request().get_uri()
+        if self.home and urllib.parse.urlparse(uri).netloc == urllib.parse.urlparse(self.home).netloc:
+            self.app.open_site(uri, self.get_title(), self.key + "-" + secrets.token_hex(3), self.insecure)
+        elif uri and not uri.startswith("about:"):
+            open_in_browser(uri)
+        return None
+
+    def on_policy(self, web, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            uri = decision.get_navigation_action().get_request().get_uri()
+            if uri.startswith("atdesktop:"):
+                decision.ignore()
+                self.app.page_button(uri[10:], self)
+                return True
+            if uri.startswith(("vnc:", "rdp:", "mailto:", "tel:")):
+                decision.ignore()
+                open_in_browser(uri)
+                return True
+        return False
+
+    # -- answers to the page --
+    def reply(self, m):
+        js = "window.__atDeliver&&window.__atDeliver(%s)" % json.dumps(m)
+        if hasattr(self.web, "evaluate_javascript"):
+            self.web.evaluate_javascript(js, -1, None, None, None, None, None)
+        else:
+            self.web.run_javascript(js, None, None, None)
+
+    def on_message(self, ucm, res):
+        try:
+            v = res.get_js_value() if hasattr(res, "get_js_value") else res
+            msg = v.to_string()
+        except Exception:
+            return
+        if not (self.web.get_uri() or "").startswith(BASE + "/"):
+            return
+        try:
+            self.command(msg)
+        except Exception as e:  # a bad message never takes the window down
+            print("actiontunnel-desktop: %s: %s" % (msg[:40], e), file=sys.stderr)
+
+    def command(self, msg):
+        app = self.app
+        if msg == "win:min":
+            self.iconify()
+        elif msg == "win:max":
+            self.unmaximize() if self.is_maximized() else self.maximize()
+        elif msg == "win:close":
+            self.close()
+        elif msg == "win:quit":
+            app.quit_all()
+        elif msg.startswith("win:top:"):
+            self.set_keep_above(msg.endswith("1"))
+        elif msg.startswith("win:opacity:"):
+            try:
+                self.set_opacity(max(0.25, min(1.0, float(msg[12:]))))
+            except ValueError:
+                pass
+        elif msg.startswith("win:fit:"):
+            self.fit(msg[8:])
+        elif msg.startswith("win:pop:"):
+            app.open_pop(msg[8:])
+        elif msg.startswith("win:dsm:"):
+            d = json.loads(msg[8:])
+            app.open_site(d.get("url", ""), d.get("title") or "Web interface", d.get("key") or d.get("url", ""), bool(d.get("insecure")))
+        elif msg.startswith("win:clipread:"):
+            rid = msg[13:]
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(lambda c, t: self.reply("clip:%s:%s" % (rid, t or "")))
+        elif msg.startswith("win:clipwrite:"):
+            t = msg[14:]
+            if t:
+                c = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                c.set_text(t, -1)
+                c.store()
+        elif msg.startswith("win:recycle:"):
+            for p in json.loads(msg[12:]) or []:
+                try:
+                    Gio.File.new_for_path(p).trash(None)
+                except GLib.Error:
+                    pass
+        elif msg == "win:relaunch":
+            app.relaunch()
+        elif msg.startswith("win:hwdecode:"):
+            Settings.set("hwdecode", msg.endswith("1"))
+        elif msg.startswith("win:hevc:"):
+            self.reply("hevc:%s:%s" % (msg[9:], "1" if hevc_decoder() else "0"))
+        elif msg.startswith("win:players:"):
+            self.reply("players:%s:%s" % (msg[12:], json.dumps(players())))
+        elif msg.startswith("win:pickexe:"):
+            rid = msg[12:]
+            d = Gtk.FileChooserNative.new("Choose a player", self, Gtk.FileChooserAction.OPEN, None, None)
+            d.set_current_folder("/usr/bin")
+            path = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else ""
+            d.destroy()
+            self.reply("pickexe:%s:%s" % (rid, path or ""))
+        elif msg.startswith("win:openwith:"):
+            self.open_with(json.loads(msg[13:]))
+        elif msg.startswith("vnc:"):
+            rid, _, addr = msg[4:].partition(":")
+            self.reply("clip:%s:%s" % (rid, "ok" if open_vnc(addr) else ""))
+        elif msg.startswith("rdp:"):
+            open_rdp(msg[4:], self)
+        # win:glass, win:bg, win:drag, win:ptt: the window has the desktop's own title bar and
+        # no see-through glass; global push-to-talk is not possible under Wayland
+
+    def fit(self, wh):
+        # 0.7.7: a pop-out opens at the size its page asks for (once, when it has no saved size)
+        if self.fitted or (Settings.get("bounds", {}).get(self.key) and not self.key.startswith("pop-voice")):
+            return
+        try:
+            w, h = (int(float(x)) for x in wh.split(":")[:2])
+        except ValueError:
+            return
+        self.fitted = True
+        mon = self.get_display().get_monitor_at_window(self.get_window()) if self.get_window() else None
+        if mon:
+            area = mon.get_workarea()
+            w, h = min(w, area.width - 40), min(h, area.height - 60)
+        self.resize(max(300, w), max(220, h))
+
+    def open_with(self, o):
+        rid = o.get("id", "")
+        cm = Web.context().get_cookie_manager()
+
+        def got(cm_, res):
+            try:
+                cookies = cm_.get_cookies_finish(res)
+            except GLib.Error:
+                cookies = []
+            sess = ""
+            for c in cookies:
+                if c.get_name() == "at_session":
+                    sess = c.get_value()
+            err = PlayerRelay.open(o.get("exe", ""), o.get("loc", ""), o.get("name", "video"), sess)
+            self.reply("openwith:%s:%s" % (rid, err))
+
+        cm.get_cookies(BASE + "/", None, got)
+
+
+def hevc_decoder():
+    try:
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        return any(Gst.ElementFactory.find(n) for n in ("avdec_h265", "v4l2slh265dec", "vah265dec", "vaapih265dec", "v4l2h265dec"))
+    except (ImportError, ValueError):
+        return False
+
+
+def open_vnc(addr):
+    for exe, a in (("vncviewer", [addr]), ("remmina", ["-c", "vnc://" + addr]), ("vinagre", [addr]), ("krdc", ["vnc://" + addr])):
+        if shutil.which(exe):
+            subprocess.Popen([exe] + a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True
+    return False
+
+
+def open_rdp(addr, parent):
+    for exe, a in (("remmina", ["-c", "rdp://" + addr]), ("xfreerdp3", ["/v:" + addr, "/dynamic-resolution"]),
+                   ("xfreerdp", ["/v:" + addr, "/dynamic-resolution"]), ("krdc", ["rdp://" + addr])):
+        if shutil.which(exe):
+            subprocess.Popen([exe] + a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+    message(parent, "No Remote Desktop program", "Install Remmina (sudo apt install remmina remmina-plugin-rdp) or FreeRDP, then try again.\n\nAddress: " + addr)
+
+
+class MainWindow(WebWindow):
+    def __init__(self, app):
+        super().__init__(app, "main", "Action Tunnel", 1360, 900)
+        self.connect("delete-event", self.on_delete)
+        self.web.connect("load-changed", self.on_load)
+        self.web.load_html(busy_html("Looking for the Action Tunnel service…"), None)
+        self.attempt = 0
+        GLib.timeout_add(300, self.open_or_explain)
+
+    def on_delete(self, *a):
+        # close to the tray when there is one, as on Windows
+        if self.app.tray_ok:
+            self.hide()
+            return True
+        self.app.quit_all()
+        return True
+
+    def on_load(self, web, ev):
+        if ev == WebKit2.LoadEvent.FINISHED:
+            self.attempt = 0
+
+    def open_or_explain(self):
+        st = service_state()
+        if service_answers() and pinned_fp():
+            self.web.load_uri(BASE + "/")
+            return False
+        if st == "missing":
+            self.web.load_html(explain_html("The Action Tunnel service is not installed",
+                                            "This app shows the Action Tunnel service running on this computer. Install the Action Tunnel package (.deb) for this computer.",
+                                            [("browser", "Open in my browser")]), None)
+            return False
+        if service_answers() and not pinned_fp():
+            self.web.load_html(explain_html("The Action Tunnel service needs updating",
+                                            "The service running on this computer does not publish its certificate for the app yet (version 0.8.8 or later). Update it with Settings › Updates › Check for updates, or restart it if it was just updated.",
+                                            [("restart", "Restart the service"), ("browser", "Open in my browser")]), None)
+            return False
+        self.attempt += 1
+        if self.attempt < 20 and st in ("active", "activating", "reloading", "unknown"):
+            GLib.timeout_add(1000, self.open_or_explain)
+            return False
+        self.web.load_html(explain_html("The Action Tunnel service is not running",
+                                        "Its state is <b>%s</b>. Starting it needs administrator rights. If it stops again, <code>journalctl -u actiontunnel</code> shows why." % GLib.markup_escape_text(st),
+                                        [("start", "Start the service"), ("retry", "Try again"), ("browser", "Open in my browser")]), None)
+        return False
+
+    def retry(self):
+        self.attempt = 0
+        self.web.load_html(busy_html("Looking for the Action Tunnel service…"), None)
+        GLib.timeout_add(500, self.open_or_explain)
+
+
+class App(Gtk.Application):
+    inst = None
+
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        App.inst = self
+        self.main = None
+        self.pops = {}
+        self.tray_ok = False
+        self.indicator = None
+        self.status_item = None
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        GLib.set_application_name("Action Tunnel")
+        Gtk.Window.set_default_icon_name(ICON)
+        self.hold()  # lives in the tray when every window is closed
+        self.make_tray()
+        GLib.timeout_add_seconds(5, self.poll_status)
+        self.poll_status()
+
+    def do_command_line(self, cl):
+        argv = cl.get_arguments()[1:]
+        tray = "--tray" in argv
+        if tray and self.main is None and self.tray_ok and Settings.get("startMinimised", True):
+            return 0  # started at sign-in: stay in the tray
+        self.show_main()
+        if Settings.get("reopenPops"):
+            for r in Settings.get("pops", []):
+                self.open_pop(r)
+            Settings.set("reopenPops", False)
+        return 0
+
+    # -- tray --
+    def make_tray(self):
+        menu = Gtk.Menu()
+        self.status_item = Gtk.MenuItem(label="Connecting…")
+        self.status_item.set_sensitive(False)
+        menu.append(self.status_item)
+        menu.append(Gtk.SeparatorMenuItem())
+
+        def item(label, cb):
+            mi = Gtk.MenuItem(label=label)
+            mi.connect("activate", lambda *_: cb())
+            menu.append(mi)
+            return mi
+
+        item("Open Action Tunnel", self.show_main)
+        item("Open in my browser", open_in_browser)
+        item("Show setup code (administrator)…", self.show_setup_code)
+        item("Restart Action Tunnel (administrator)", self.restart_service)
+        menu.append(Gtk.SeparatorMenuItem())
+        auto = Gtk.CheckMenuItem(label="Start at sign-in")
+        auto.set_active(autostart_enabled())
+        auto.connect("toggled", lambda m: set_autostart(m.get_active()))
+        menu.append(auto)
+        mini = Gtk.CheckMenuItem(label="Start minimised to the tray")
+        mini.set_active(Settings.get("startMinimised", True))
+        mini.connect("toggled", lambda m: Settings.set("startMinimised", m.get_active()))
+        menu.append(mini)
+        menu.append(Gtk.SeparatorMenuItem())
+        item("Restart the app", self.relaunch)
+        item("Quit Action Tunnel app", self.quit_all)
+        menu.show_all()
+        self.menu = menu
+        if Indicator is not None:
+            ind = Indicator.Indicator.new("actiontunnel-desktop", ICON, Indicator.IndicatorCategory.APPLICATION_STATUS)
+            ind.set_title("Action Tunnel")
+            ind.set_menu(menu)
+            ind.set_status(Indicator.IndicatorStatus.ACTIVE)
+            self.indicator = ind
+            self.tray_ok = True
+        else:
+            try:
+                si = Gtk.StatusIcon.new_from_icon_name(ICON)
+                si.set_tooltip_text("Action Tunnel")
+                si.connect("activate", lambda *_: self.show_main())
+                si.connect("popup-menu", lambda s, b, t: menu.popup(None, None, Gtk.StatusIcon.position_menu, s, b, t))
+                self.status_icon = si
+                # a StatusIcon is "embedded" only where the desktop shows legacy tray icons
+                GLib.timeout_add(1500, lambda: setattr(self, "tray_ok", si.is_embedded()) or False)
+            except Exception:
+                self.tray_ok = False
+
+    def poll_status(self):
+        def work():
+            ok = service_answers()
+            GLib.idle_add(self.status_item.set_label, "Action Tunnel · running" if ok else "The Action Tunnel service is not answering")
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def notify(self, title, text):
+        n = Gio.Notification.new(title)
+        n.set_body(text)
+        self.send_notification(None, n)
+
+    # -- windows --
+    def show_main(self):
+        if self.main is None:
+            self.main = MainWindow(self)
+        self.main.show_all()
+        self.main.present()
+
+    def open_pop(self, route):
+        w = self.pops.get(route)
+        if w is None:
+            big = route.startswith("voice")
+            w = WebWindow(self, "pop-" + route, "Action Tunnel", 780 if big else 760, 600 if big else 620)
+            w.web.load_uri("%s/#/pop/%s" % (BASE, route))
+            w.connect("destroy", lambda *_: self.pop_closed(route))
+            self.pops[route] = w
+            self.save_pops()
+        w.show_all()
+        w.present()
+
+    def pop_closed(self, route):
+        self.pops.pop(route, None)
+        self.save_pops()
+
+    def save_pops(self):
+        # viewers are not reopened at the next start (as on Windows)
+        keep = [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/"))]
+        Settings.set("pops", keep)
+
+    def open_site(self, url, title, key, insecure):
+        if not url.startswith(("https://", "http://")):
+            return
+        w = self.pops.get("site:" + key)
+        if w is None:
+            w = WebWindow(self, "dsm-" + key, title, 1280, 820, bridge=False, home=url, insecure=insecure)
+            w.web.load_uri(url)
+            w.connect("destroy", lambda *_: self.pops.pop("site:" + key, None))
+            self.pops["site:" + key] = w
+        w.show_all()
+        w.present()
+
+    def page_button(self, what, win):
+        if what == "browser":
+            open_in_browser()
+        elif what == "retry" and isinstance(win, MainWindow):
+            win.retry()
+        elif what == "retry":
+            win.web.load_uri(BASE + "/")
+        elif what in ("start", "restart"):
+            r = run_admin(["systemctl", "restart" if what == "restart" else "start", "actiontunnel.service"])
+            if r.returncode not in (0, 126, 127):
+                message(win, "Could not start the service", (r.stderr or r.stdout or "").strip() or "systemctl failed.", Gtk.MessageType.ERROR)
+            if isinstance(win, MainWindow):
+                GLib.timeout_add(2000, lambda: win.retry() or False)
+
+    # -- tray actions --
+    def show_setup_code(self):
+        r = run_admin([SERVICE_BIN, "-show-code", "-data", DATA_DIR])
+        if r.returncode in (126, 127):
+            return  # the password prompt was cancelled
+        text = (r.stdout or r.stderr or "").strip() or "No setup code: this device is already set up, or the service has not started yet."
+        code = text.split()[-1] if "setup code" in text.lower() and len(text.split()) > 1 else ""
+        message(self.main, "Action Tunnel setup code", text)
+        if code and len(code) >= 6 and "already" not in text:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(code, -1)
+
+    def restart_service(self):
+        r = run_admin(["systemctl", "restart", "actiontunnel.service"])
+        if r.returncode == 0 and self.main is not None:
+            self.main.web.load_html(busy_html("Restarting the Action Tunnel service…"), None)
+            GLib.timeout_add(3000, lambda: self.main.retry() or False)
+
+    def relaunch(self):
+        Settings.set("reopenPops", True)
+        subprocess.Popen(["sh", "-c", "sleep 1.5; exec \"$0\"", os.path.abspath(sys.argv[0])], start_new_session=True)
+        self.quit_all(keep_pops=True)
+
+    def quit_all(self, keep_pops=False):
+        if keep_pops:
+            Settings.set("pops", [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/", "site:"))])
+        for w in list(self.get_windows()):
+            w.destroy()
+        self.release()
+        self.quit()
+
+
+# ---------- WebKitGTK missing: offer to install it; the browser meanwhile ----------
+def no_webkit():
+    d = Gtk.MessageDialog(modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.NONE,
+                          text="Install the Action Tunnel window?")
+    d.format_secondary_text("The app's own window needs WebKitGTK (package %s), which is not installed on this computer. "
+                            "It is about 50 MB to download.\n\nUntil then, Action Tunnel opens in your web browser." % " ".join(WEBKIT_PKGS))
+    d.add_buttons("Open in my browser", 0, "Install it", 1)
+    d.set_icon_name(ICON)
+    r = d.run()
+    d.destroy()
+    if r == 1:
+        res = run_admin(["sh", "-c", "apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q %s" % " ".join(WEBKIT_PKGS + ["gir1.2-ayatanaappindicator3-0.1"])])
+        if res.returncode == 0:
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+        if res.returncode not in (126, 127):
+            message(None, "Could not install it", (res.stderr or res.stdout or "apt-get failed").strip()[-800:], Gtk.MessageType.ERROR)
+    open_in_browser()
+
+
+if __name__ == "__main__":
+    if WebKit2 is None:
+        if not TRAY_START:
+            no_webkit()
+        sys.exit(0)
+    sys.exit(App().run(sys.argv))

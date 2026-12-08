@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Action Tunnel
+GenericName=Remote PC control
+Comment=Wake, reach and control the PCs in your Action Tunnel cluster
+Exec=actiontunnel-desktop
+Icon=actiontunnel
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;wake;tunnel;vpn;
+StartupNotify=true
+StartupWMClass=actiontunnel-desktop

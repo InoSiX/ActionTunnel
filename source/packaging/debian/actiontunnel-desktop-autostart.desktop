@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Action Tunnel
+Comment=Action Tunnel tray icon
+Exec=actiontunnel-desktop --tray
+Icon=actiontunnel
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

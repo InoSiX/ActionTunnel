@@ -1,0 +1,8 @@
+# Action Tunnel 0.8.8
+
+## A desktop app for Raspberry Pi and Linux
+- **Action Tunnel has an app on the Pi and Linux desktop**, like the Windows app: Menu › Internet › **Action Tunnel** opens it in a window of its own. It has a tray icon (Open Action Tunnel, Open in my browser, Show setup code, Restart Action Tunnel, Start at sign-in, Start minimised to the tray), starts at sign-in in the tray, and closing the window keeps it in the tray. Before, the `.deb` installed only the background service, with nothing in the menu, so after installing it looked as if nothing had happened.
+- It works like the Windows app: pop-out windows (Monitor, Voice, Chat…) open as windows of their own, can stay on top and be see-through; DSM and addon pages open in their own windows; copy and paste go through the system clipboard; "Move from this computer" puts the originals in the Trash; Files › Open in an app on this PC plays a video in VLC, mpv, Celluloid or another player, with seeking; VNC and Remote Desktop open in Remmina, FreeRDP or a VNC viewer when one is installed; downloads go to the Downloads folder.
+- It connects only to this device's own service, by the certificate the service publishes in `/run/actiontunnel/cert-fingerprint` (readable by everyone, writable only by root), as the Windows app does through the registry.
+- It uses the system's GTK and WebKitGTK (`gir1.2-webkit2-4.1`). Raspberry Pi OS with desktop has GTK; if WebKitGTK is missing, the app asks once to install it (about 50 MB, administrator password) and meanwhile opens the web interface in the browser. A Pi or server with no desktop is unchanged: the package installs nothing extra.
+- HEVC (H.265) videos need `gstreamer1.0-libav`; the player says so when a video has sound but no picture.

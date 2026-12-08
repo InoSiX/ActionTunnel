@@ -75,6 +75,15 @@ for arch in arm64 amd64; do
   # 0.7.4: tells the cluster "going to sleep" before the machine suspends
   mkdir -p "$T/usr/lib/systemd/system-sleep"
   install -m 755 "$SRC/packaging/debian/system-sleep" "$T/usr/lib/systemd/system-sleep/actiontunnel"
+  # 0.8.8: the desktop app (window, tray, menu entry, start at sign-in), GTK + WebKitGTK
+  install -D -m 755 "$SRC/linux/actiontunnel-desktop" "$T/usr/bin/actiontunnel-desktop"
+  install -D -m 644 "$SRC/packaging/debian/actiontunnel.desktop" "$T/usr/share/applications/actiontunnel.desktop"
+  install -D -m 644 "$SRC/packaging/debian/actiontunnel-desktop-autostart.desktop" "$T/etc/xdg/autostart/actiontunnel-desktop.desktop"
+  for s in 16 24 32 48 64 128 256 512; do
+    install -D -m 644 "$SRC/assets/icon-$s.png" "$T/usr/share/icons/hicolor/${s}x${s}/apps/actiontunnel.png"
+  done
+  install -D -m 644 "$SRC/assets/icon.svg" "$T/usr/share/icons/hicolor/scalable/apps/actiontunnel.svg"
+  chmod 755 "$T"
   cat > "$T/DEBIAN/control" <<EOF
 Package: actiontunnel
 Version: $VERSION
@@ -82,9 +91,12 @@ Architecture: $arch
 Maintainer: Action Tunnel
 Section: net
 Priority: optional
+Suggests: python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-ayatanaappindicator3-0.1
 Description: Action Tunnel always-on agent
  Wakes PCs, relays connections, indexes folders of sleeping PCs, queues
  transfers, hosts connectors and the self-hosted push gateway.
+ On a desktop, the Action Tunnel app (menu > Internet) shows it in a window
+ of its own, with a tray icon. It uses GTK and WebKitGTK when installed.
 EOF
   dpkg-deb --build --root-owner-group "$T" "$dir/actiontunnel_${VERSION}_${arch}.deb" >/dev/null
   rm -rf "$T"

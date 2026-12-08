@@ -200,7 +200,7 @@ function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}i
 // 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
 // browser: the app closes completely and opens again (a page reload or the service restart is not enough)
 async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${why||"This applies once the app restarts."} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
-const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
+const wtHwHtml=()=>WV&&window.AT_DESKTOP!=="linux"?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
 const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
 // a video that loads with sound and no picture: its format cannot be decoded here; say why, and how.
@@ -212,6 +212,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
  if(vid.videoWidth>0||stage.querySelector(".wtnovid"))return;
  let tips="";
  if(!WV)tips=`<p class="xs muted">Open it in the Windows app, or convert it to H.264.</p>`;
+ else if(window.AT_DESKTOP==="linux")tips=ext?`<p class="xs muted">This computer cannot decode this video. Right-click it in Files and open it in a player on this PC.</p>`:`<p class="xs muted">Install the HEVC decoder (<code>sudo apt install gstreamer1.0-libav</code>), then restart the app and play this again.</p><button type="button" class="btn sm" data-nv="restart">Restart the app</button>`;
  else{
   if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this (about $1 in the Microsoft Store). The free "from Device Manufacturer" edition installs only on PCs whose maker includes it. Install it, then restart the app and play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="paid">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="store" title="Installs only on PCs whose maker includes it">Free edition</button><button type="button" class="btn sm ghost" data-nv="restart">Restart the app</button></div>`;
   if(!hw)tips+=`<p class="xs muted">The graphics card must also decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm${ext?" pri":""}" data-nv="hw">Use the graphics card</button>`;
@@ -221,7 +222,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
   if(v==="hw"){wtHwSet(true);return}if(v==="restart"){WV.postMessage("win:relaunch");return}
   else WV.postMessage("win:hevcstore"+(v==="paid"?":paid":""))});
  n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};
- stage.appendChild(n);if(WV&&!ext)wtHevcCheck()}
+ stage.appendChild(n);if(WV&&!ext&&window.AT_DESKTOP!=="linux")wtHevcCheck()}
 
 // ---------- 0.8.2: questions to the Windows app (its answer comes back as "kind:id:value") ----------
 const WVASK={n:0,w:{}};
@@ -252,8 +253,8 @@ async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const 
 // from here (seeking works); the Windows app passes it on with this window's sign-in.
 async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk("players"))||[]}catch(e){toast(e.message,5000);return}
  let last="";try{last=localStorage.getItem("at_openwith")||""}catch(e){}
- if(last&&!list.some(p=>p.exe===last))list.push({name:last.split("\\").pop().replace(/\.exe$/i,""),exe:last});
- const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split("\\").pop(),err?6000:3000)};
+ if(last&&!list.some(p=>p.exe===last))list.push({name:last.split(/[\\/]/).pop().replace(/\.exe$/i,""),exe:last});
+ const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split(/[\\/]/).pop(),err?6000:3000)};
  const r=await dialog({title:"Open in an app on this PC",ok:list.length?"Open":"",cancel:"Cancel",
   body:`<p class="small muted">${esc(name)}</p>`+(list.length?`<div class="col">${list.map((p,i)=>`<label class="row small"><input type="radio" name="exe" value="${esc(p.exe)}" ${p.exe===last||!last&&i===0?"checked":""}> ${esc(p.name)} <span class="xs muted">${esc(p.exe)}</span></label>`).join("")}</div>`
    :`<p class="small">No video player was found on this PC (VLC, MPC-HC, MPC-BE, PotPlayer, mpv). Install one, or choose its program.</p>`),
