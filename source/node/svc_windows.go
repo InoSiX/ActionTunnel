@@ -188,6 +188,8 @@ func ensureFirewall(exe string, port int, privateOnly bool) {
 	// voice (Mumble), 0.7.6: also from the internet, so Mumla reaches it by the site's
 	// internet name. Every connection signs in with a ticket or a password (with lockout).
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(mumblePort), "program="+exe, "profile="+prof)
+	// the front door (0.8.9, frontdoor.go): HTTPS on the device's port + 5, when a Windows PC is the Cluster Master
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port+5), "program="+exe, "profile="+prof)
 }
 
 // firewallAtStart keeps the rules in step with the settings and the program's

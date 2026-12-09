@@ -21,3 +21,9 @@ title="Action Tunnel chat and voice"
 desc="IRC (6697) and Mumble voice (64738) hosted by the Cluster Master"
 port_forward="no"
 dst.ports="6697,64738/tcp"
+
+[ActionTunnelFrontDoor]
+title="Action Tunnel front door"
+desc="One HTTPS address with a trusted certificate (forward outside port 443 here)"
+port_forward="yes"
+dst.ports="47115/tcp"
