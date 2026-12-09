@@ -1605,7 +1605,15 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 	a.mu.Lock()
 	n := decode[NodeRec](a.recGet("node", id))
 	addr := a.addrs[id]
+	boot := n == nil && a.rebuilding.Load() && a.bootPeers[id] && addr != ""
 	a.mu.Unlock()
+	if boot {
+		// 0.8.8: getting the damaged cluster database again from a device of this cluster that
+		// announced itself with a beacon signed with the cluster key. Its certificate is not
+		// known yet, so it is not checked; every record received is checked by its signature.
+		tc := &tls.Config{InsecureSkipVerify: true}
+		return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 10 * time.Second}}, addr, nil
+	}
 	if n == nil {
 		return nil, "", errors.New("unknown node")
 	}

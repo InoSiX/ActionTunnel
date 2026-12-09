@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -197,6 +198,12 @@ type App struct {
 	beacons   map[string]beacon    // unpaired nodes seen on the LAN
 	dsmKey    string
 	sitesSeen map[string]*siteSeen // sites seen on the LAN while this device is not set up
+
+	// 0.8.8: the cluster database is being got again after it was found damaged (main), and
+	// the devices of this cluster seen by a signed beacon that the empty database does not
+	// know yet: it syncs with those, without the certificate check it has no record for
+	rebuilding atomic.Bool
+	bootPeers  map[string]bool
 
 	met    *Metrics
 	jobs   *JobQueue
@@ -454,7 +461,20 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		a.migrate()
 	}
 	if err := v.Load("site.dat", &a.db); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Fatalf("cannot read the cluster database: %v", err)
+		// 0.8.8: a damaged cluster database (a crash while it was being saved) used to stop the
+		// service at every start. It is set aside and this device starts with an empty one,
+		// which it fills again from the other devices of the cluster (found on the network by
+		// their beacons; sync.go). Only a device that belongs to a cluster can do that.
+		if !a.inSite() {
+			log.Fatalf("cannot read the cluster database: %v", err)
+		}
+		bad := filepath.Join(dataDir, "site.dat.damaged-"+time.Now().Format("20060102-150405"))
+		if rerr := os.Rename(filepath.Join(dataDir, "site.dat"), bad); rerr != nil {
+			log.Fatalf("cannot read the cluster database: %v (and cannot set it aside: %v)", err, rerr)
+		}
+		log.Printf("the cluster database could not be read (%v); set aside as %s; getting it again from the other devices", err, filepath.Base(bad))
+		a.db = SiteDB{Recs: map[string]*Record{}}
+		a.rebuilding.Store(true)
 	}
 	if a.db.Recs == nil {
 		a.db.Recs = map[string]*Record{}

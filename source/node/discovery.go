@@ -259,6 +259,14 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 				default:
 				}
 				a.addrs[b.ID] = net.JoinHostPort(from.IP.String(), strconv.Itoa(b.Port))
+				if a.rebuilding.Load() { // 0.8.8: a source for the damaged database
+					if a.bootPeers == nil {
+						a.bootPeers = map[string]bool{}
+					}
+					if len(a.bootPeers) < 32 {
+						a.bootPeers[b.ID] = true
+					}
+				}
 			}
 		}
 		a.mu.Unlock()

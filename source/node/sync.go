@@ -278,6 +278,19 @@ func (a *App) syncLoop() {
 				peers = append(peers, r.ID)
 			}
 		}
+		if a.rebuilding.Load() {
+			// 0.8.8: the database was damaged and is being got again. Once it knows other
+			// devices, it is complete enough: the usual sync brings the rest
+			if len(peers) > 0 {
+				a.rebuilding.Store(false)
+				a.bootPeers = nil
+				logf("the cluster database was got again from the other devices (%d records)", len(a.db.Recs))
+			} else {
+				for id := range a.bootPeers {
+					peers = append(peers, id)
+				}
+			}
+		}
 		a.mu.Unlock()
 		for _, id := range peers {
 			go a.syncPeer(id) // 0.7.4: only what differs (sync2.go)
@@ -611,9 +624,10 @@ func (a *App) hLeave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.node.Folders = nil
 		a.node.Mode = "lan"
 		a.saveNode()
-		os.Remove(filepath.Join(a.dir, "jobs.dat"))
-		os.Remove(filepath.Join(a.dir, "history.dat"))
-		os.Remove(filepath.Join(a.dir, "notes.dat"))
+		for _, f := range []string{"jobs.dat", "history.dat", "notes.dat"} {
+			os.Remove(filepath.Join(a.dir, f))
+			os.Remove(filepath.Join(a.dir, f+".bak")) // 0.8.8: Vault.Save keeps the previous copy
+		}
 	}
 	a.mu.Unlock()
 	okJSON(w)
