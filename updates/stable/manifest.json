@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1859868011,
+  "expires": 1859912071,
   "files": {
     "linux-amd64": {
-      "sha256": "e88fd7276d5b7451cbb8091cf935800dab85c111b1f311c65be2fe8ec3c55808",
-      "size": "21692600",
+      "sha256": "e383b1b0589f1a8db25a483fc6bc6fc91896ba6f6bf9c97c6d9b097f46597be0",
+      "size": "21815480",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "44ab391f2321c7b2e83af1a0098dbaef311cff97499e80adaf4632fd08fb0e9c",
-      "size": "20644024",
+      "sha256": "cf28f44164ddba51b712cfc21db40f3444a50d849f05c0f23a13f65051d853a0",
+      "size": "20775096",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "c417104e4ae01d06f20f6af998a9ab1dd54265f9744071bfcc8b746ab9b80402",
-      "size": "31270171",
-      "url": "android/ActionTunnel-0.8.8.apk"
+      "sha256": "2877f712b4032386d982123c8f890d654d67da6efe1dba8b1a71ba130c33e507",
+      "size": "31286555",
+      "url": "android/ActionTunnel-0.8.9.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "b618602b221a3861a189dba5d448671134afd94d9075acb1608be06881f093d1",
-      "size": "7630298",
-      "url": "linux-x64/actiontunnel_0.8.8_amd64.deb"
+      "sha256": "505d967aaf4c2df61aa3908cbe723b590b5acfeb6652426e4c2059c93dc13896",
+      "size": "7668590",
+      "url": "linux-x64/actiontunnel_0.8.9_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "0001ecbd7d19dda93b66c98f4d90f34949ee9048e2c89dc645fd51ec2aa91875",
-      "size": "6993944",
-      "url": "raspberry-pi-arm64/actiontunnel_0.8.8_arm64.deb"
+      "sha256": "3e25710d5b3848de327feaa8d28baf68ae0d2556e68f9808d1202993a7021cdd",
+      "size": "7028682",
+      "url": "raspberry-pi-arm64/actiontunnel_0.8.9_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "84c96f29cda6e65786b0227783d85e4809e1cfc9f479cbbdaf5c362eb261a645",
-      "size": "8837120",
-      "url": "synology/ActionTunnel-0.8.8-x86_64.spk"
+      "sha256": "5e059d7bad99eeabaf9eaecc73161b0edc03b242c66ebef67769ca7ee8d9d827",
+      "size": "8898560",
+      "url": "synology/ActionTunnel-0.8.9-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b6accbed6648ff9567bdedd12cbcda0fe2aa63920556767651760bb441c9b541",
-      "size": "8899371",
-      "url": "windows/ActionTunnel-0.8.8-Setup.exe"
+      "sha256": "1c5be36cbc23cfee121bcaddb35cefef2f75a86093dd3cb2d6fc14f91d0f467f",
+      "size": "8931136",
+      "url": "windows/ActionTunnel-0.8.9-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b6accbed6648ff9567bdedd12cbcda0fe2aa63920556767651760bb441c9b541",
-      "size": "8899371",
-      "url": "windows/ActionTunnel-0.8.8-Setup.exe"
+      "sha256": "1c5be36cbc23cfee121bcaddb35cefef2f75a86093dd3cb2d6fc14f91d0f467f",
+      "size": "8931136",
+      "url": "windows/ActionTunnel-0.8.9-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "19086c17407174a5570318efeb22c59045195387af7f5f66cf8567d678549c29",
-      "size": "22393856",
+      "sha256": "caa71f659ded3725acc8a2d6ead28b1b4f3ea377e135f8c596969df8ca9a2053",
+      "size": "22517248",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "0f594d6b68bbe9477df1c7d09717ba49a790f3a36a98cceb770c7dae1663de1c",
-      "size": "515584",
+      "sha256": "42b8f6ee0a726274bd5b2d6544e27fd5c05f812269bbd6de776b3afc65b2bbbd",
+      "size": "530432",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "f65471b75126b1ef468e7dd7039cf16fa0ecd86d963f1462f1d20b07e882a74f",
+      "sha256": "05c9102b162f7aa52ab3c6170158779a0f68cb6756dc4f90cb61d3ea6cba805e",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Desktop app for Raspberry Pi and Linux; real full screen with Exit Fullscreen in the media player and remote screens; Monitor tiles fit more sizes; UPnP on by default with direct outside ports; missing programs listed and installed from the device page; VNC detection that says what is wrong, Pi Connect, Remote Desktop tab layout; push-to-talk and play/pause fixes. See NOTES-0.8.8.md.",
-  "sig": "Gkr5H6anxh8cJ5vb+rN9mNorED3FuzdVvNjactaKRUGXKG/2K4Fwd2ENAPUJPKni5QsDNcywhwsz4Qh951j0Aw==",
-  "version": "0.8.8"
+  "notes": "Front door (one HTTPS address, router certificate, /voice-style names), QR code shortcuts on Deployment, push alerts on by default, Check now for updates, DSM window fixes, VNC for Pi/Linux, ethtool for Wake-on-LAN, Pi MKV/AVI playback fix, damaged database recovery, Windows app shutdown fix.",
+  "sig": "I6ezivSuVNGJIaljPtlThHXNCYaF5tzHgIYsfaciVX0evXujsneaqoWtersvL8i8Ng0ARl8668RAu2r/BBuzBA==",
+  "version": "0.8.9"
 }
