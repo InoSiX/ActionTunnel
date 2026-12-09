@@ -137,9 +137,9 @@ async function cloudSignIn(v){let st;const h=(S.site.nodes.find(n=>n.relay)||{id
 
 // ---------- Deployment ----------
 const DEPLOY_IC={windows:"pc",android:"android",linux:"pc",pi:"pi",nas:"nas"};
-VIEWS.deploy=async V=>{V.innerHTML=head("Deployment","Install Action Tunnel on another device: download a package, or share a link with it.",`<button class="btn pri" data-act="deployOn">${svg("share",16)}Deploy On…</button>`)+`<div id="depl"><section class="card"><p class="empty"><span class="spin"></span> Loading the packages…</p></section></div>`;
+VIEWS.deploy=async V=>{V.innerHTML=head("Deployment","Install Action Tunnel on another device: download a package, or share a link with it.",`<button class="btn" data-act="qrCodes">${svg("qr",16)}QR codes</button><button class="btn pri" data-act="deployOn">${svg("share",16)}Deploy On…</button>`)+`<div id="depl"><section class="card"><p class="empty"><span class="spin"></span> Loading the packages…</p></section></div>`;
  let r;try{r=await api("/api/deploy");S.deploy=r}catch(e){$("#depl").innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;return}
- if(r.error){$("#depl").innerHTML=`<div class="banner warn"><div class="grow">${esc(r.error)}</div>${canAny("devices.config")?`<button class="btn sm" data-act="go" data-arg="settings/updates">Settings › Updates</button>`:""}</div>`;return}
+ if(r.error){$("#depl").innerHTML=`<div class="banner warn"><div class="grow">${esc(r.error)}</div>${canAny("devices.config")?`<button class="btn sm" data-act="go" data-arg="settings/updates">Settings › Updates</button>`:""}</div>`+qrCard();return}
  // every box the same size (0.6.9); a folder with an installer offers the installer itself
  // (no zip); "From GitHub" downloads from the project on GitHub instead of through this site
  let via="site";try{via=localStorage.getItem("at_depvia")||"site"}catch(e){}if(!r.github)via="site";
@@ -150,8 +150,11 @@ VIEWS.deploy=async V=>{V.innerHTML=head("Deployment","Install Action Tunnel on a
  <div class="depgrid">${r.items.map(it=>{const m=main(it),nf=(it.files||[]).length;return `<section class="card depbox"><div class="row nowrap" style="gap:10px;align-items:flex-start">${svg(DEPLOY_IC[it.icon]||(it.type==="dir"?"folder":"file"),22)}<div class="grow" style="min-width:0"><b>${esc(it.label||it.name)}</b><p class="small muted">${m?esc(m.split("/").pop())+" · ":""}${bytes(m?((it.files||[]).find(f=>f.path===m)||it).size:it.size)}</p></div></div>
   <div class="row nowrap" style="margin-top:auto">${m?`<a class="btn sm pri" ${dl(m)} title="Download ${esc(m.split("/").pop())}">${svg("download",14)}${/\.exe$/i.test(m)?"Installer":"Download"}</a>`:`<a class="btn sm pri" href="#" data-act="deployGet" data-arg="${esc(it.path)}" title="Downloads the folder as a zip">${svg("download",14)}Zip</a>`}<button class="btn sm ghost icon" data-act="deployShare" data-arg="${esc(m||it.path)}" data-name="${esc(it.label||it.name)}" aria-label="Share a link" title="Share a link">${svg("share",14)}</button><span class="grow"></span>
   ${nf>1?`<button class="btn sm ghost" data-act="depFiles" data-arg="${esc(it.path)}" title="Every file in the folder">${nf} files</button>`:""}</div></section>`}).join("")}</div>
-  <p class="xs muted">From ${esc(r.source)} (${esc(r.ref)}). Packages are signed by the release key; Windows SmartScreen may warn until the installer is code-signed.</p><div id="depdeps"></div>`;
+  <p class="xs muted">From ${esc(r.source)} (${esc(r.ref)}). Packages are signed by the release key; Windows SmartScreen may warn until the installer is code-signed.</p>${qrCard()}<div id="depdeps"></div>`;
  depsCatalogCard()};
+// qrCard (0.8.9): shortcuts to the site and sign-in QR codes, under the packages
+const qrCard=()=>`<section class="card"><h3>QR codes</h3><p class="small muted">After installing, the new device needs the cluster's address and someone to sign in.${canVouch()?" The master and admins can make a sign-in code for any account.":""}</p>
+ <div class="row" style="flex-wrap:wrap;gap:8px">${qrTabs().map(([k,l])=>`<button class="btn" type="button" data-act="qrCodes" data-arg="${k}">${svg(k==="join"?"pc":k==="user"?"qr":"link",16)}${esc(l)}</button>`).join("")}</div></section>`;
 // 0.8.8: the third-party programs each platform can use (not bundled because of their
 // licences), with where to get them. A device's page installs the missing ones on it.
 const DEP_PLATS=[["windows","Windows","pc"],["linux","Linux","pc"],["raspberrypi","Raspberry Pi","pi"],["synology","Synology NAS","nas"],["android","Android","android"]];
@@ -207,7 +210,49 @@ ACT.deployShare=async(a,b)=>{const name=b&&b.dataset.name||a,admin=S.me.master||
 ACT.deployNative=a=>navigator.share({title:"Action Tunnel",url:a}).catch(()=>{});
 ACT.deployOn=async()=>{let r=S.deploy;if(!r)try{r=S.deploy=await api("/api/deploy")}catch(e){toast(e.message);return}
  const it=(r.items||[]).filter(x=>x.label);
- await dialog({title:"Deploy On…",cancel:"Close",body:`<p class="small">Choose the device to install on. You get a link (and QR code) to open on it, valid for 24 hours.${S.me.master||can("users.manage","*")?" You can also make the link sign the new device in, as an account you choose.":""}</p><div class="col" style="gap:8px">${it.map(x=>`<button class="btn" style="justify-content:flex-start;min-height:52px" type="button" data-act="deployShare" data-arg="${esc(x.package||x.file||x.path)}" data-name="${esc(x.label)}">${svg(DEPLOY_IC[x.icon]||"file",20)}<span class="grow" style="text-align:left">${esc(x.label)}</span>${svg("share",16)}</button>`).join("")||'<p class="small muted">No packages found.</p>'}</div>`})};
+ await dialog({title:"Deploy On…",cancel:"Close",body:`<p class="small">Choose the device to install on. You get a link (and QR code) to open on it, valid for 24 hours.${S.me.master||can("users.manage","*")?" You can also make the link sign the new device in, as an account you choose.":""}</p><div class="col" style="gap:8px">${it.map(x=>`<button class="btn" style="justify-content:flex-start;min-height:52px" type="button" data-act="deployShare" data-arg="${esc(x.package||x.file||x.path)}" data-name="${esc(x.label)}">${svg(DEPLOY_IC[x.icon]||"file",20)}<span class="grow" style="text-align:left">${esc(x.label)}</span>${svg("share",16)}</button>`).join("")||'<p class="small muted">No packages found.</p>'}</div>
+  <h4 class="lbl" style="margin-top:14px">QR codes</h4><div class="row" style="flex-wrap:wrap;gap:8px">${qrTabs().map(([k,l])=>`<button class="btn sm" type="button" data-act="qrCodes" data-arg="${k}">${svg(k==="join"?"pc":k==="user"?"qr":"link",14)}${esc(l)}</button>`).join("")}</div>`})};
+
+// ---------- QR codes (0.8.9) ----------
+// Shortcuts on Deployment (page and Deploy On…): the site's address, a sign-in code for an
+// account (the master and admins choose any account; the master account only by the master)
+// and the code a new PC, NAS, Pi or phone joins with.
+const qrTabs=()=>[["site","Site address"]].concat(canVouch()?[["user","Sign in as a user"]]:[]).concat(canAny("devices.pair")?[["join","Join a device"]]:[]);
+ACT.qrCodes=async a=>{const t=qrTabs().some(x=>x[0]===a)?a:"site";
+ await dialog({title:"QR codes",cancel:"Done",wide:true,body:`<div id="qrtabs"></div><div id="qrbody" style="margin-top:12px;min-height:240px"></div>`,init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);qrShow(d,t)}})};
+ACT.qrAdmin=()=>{const c=$("#dlg").querySelector("[data-close]");if(c)c.click();location.hash="#/admin/users"};
+ACT.qrTab=(a,b)=>{const d=b.closest("dialog")||$("#dlg");qrShow(d,a)};
+const qrOrigin=()=>{const o=location.origin||"";return /^https?:\/\//.test(o)&&!/\/\/(localhost|127\.|\[::1\])/.test(o)&&!/appassets|\.invalid/.test(o)?o:""};
+async function qrShow(d,t){d.querySelector("#qrtabs").innerHTML=tabs(qrTabs(),t,"qrTab");const box=d.querySelector("#qrbody");box.innerHTML='<p class="small muted"><span class="spin"></span> Loading…</p>';
+ try{if(t==="site")await qrSite(box);else if(t==="user")await qrUser(box);else if(t==="join")await qrJoin(box)}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`}}
+async function qrSite(box,pick){let r=await api("/api/site/qr"+(pick?"?addr="+encodeURIComponent(pick):""));const here=qrOrigin(),all=[...new Set((here?[here]:[]).concat(r.addrs||[]))];
+ if(!pick&&here&&!(r.addrs||[]).includes(here))r=await api("/api/site/qr?addr="+encodeURIComponent(r.addr||here));
+ if(!r.qr){box.innerHTML='<p class="small muted">No address for the site is known yet. Set up internet access in Settings › Connection.</p>';return}
+ box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap"><button class="qrbtn" type="button" data-act="qrZoom" data-arg="${r.qr}" title="Enlarge"><img src="${r.qr}" width="220" height="220" alt="Site address QR code"></button>
+  <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><p class="small">Scan with any phone's camera to open the web interface of <b>${esc(r.site||S.me.site||"the cluster")}</b>. It holds no password: the page still asks to sign in.</p>
+  ${copyField("Address",r.addr,r.addr)}${all.length>1?`<label class="f">Show the address<select id="qraddr">${all.map(x=>`<option value="${esc(x)}"${x===r.addr?" selected":""}>${esc(x)}</option>`).join("")}</select></label><p class="xs muted">An internet name works anywhere; a home address only on your home network.</p>`:""}</div></div>`;
+ const sel=box.querySelector("#qraddr");if(sel)sel.onchange=()=>qrSite(box,sel.value).catch(e=>toast(e.message))}
+async function qrUser(box){let users=[];try{users=((await api("/api/users")).users||[]).filter(u=>u.status==="active"&&(!u.master||S.me.master)).map(u=>u.name)}catch(e){}
+ if(!users.length)users=[S.me.user];
+ const sel=(k,o,v)=>`<select name="${k}">${o.map(x=>`<option value="${esc(x[0])}"${x[0]===v?" selected":""}>${esc(x[1])}</option>`).join("")}</select>`;
+ box.innerHTML=`<p class="small">A sign-in code signs in as the account below on any device's sign-in screen (<b>Sign in with a QR code</b>). Treat it like a password. Changing settings or saving schedules still asks for that account's password once. Codes are listed, and can be revoked, under <a href="#/admin/users" data-act="qrAdmin">Admin › Users</a>.</p>
+  <div class="row end" style="flex-wrap:wrap;gap:10px"><label class="f">Account${sel("user",users.map(u=>[u,u+(u===S.me.user?" (you)":"")]),S.me.user&&users.includes(S.me.user)?S.me.user:users[0])}</label>
+  <label class="f">Label (optional)<input type="text" name="label" placeholder="e.g. kitchen tablet"></label>
+  <label class="f">QR code works for${sel("days",SQ_SCAN,"m30")}</label><label class="f">Sign-ins last${sel("login",SQ_LOGIN,"30")}</label>
+  <label class="f">Number of uses<input type="number" name="uses" min="0" placeholder="No limit"></label></div>
+  <p class="xs muted">“Works for” is how long the code can be scanned. “Sign-ins last” counts from the scan; then that device is signed out, even if it stays signed in. Forever: until the code is revoked.</p>
+  <div class="row"><button class="btn pri" type="button" id="qrmk">${svg("qr",16)}Make the code</button></div><p class="small crit hide" id="qrerr"></p>`;
+ const v=k=>box.querySelector(`[name="${k}"]`).value;
+ box.querySelector("#qrmk").onclick=async e=>{const b=e.currentTarget,err=box.querySelector("#qrerr");b.disabled=true;err.classList.add("hide");
+  try{const r=await api("/api/signinqr","POST",{user:v("user"),label:v("label"),minutes:+v("days").slice(1),loginMinutes:+v("login"),uses:Math.max(0,parseInt(v("uses"))||0)});
+   box.innerHTML=sqResultHTML(r)+`<div class="row" style="margin-top:10px"><button class="btn sm ghost" type="button" id="qragain">${svg("plus",14)}Another code</button></div>`;
+   sqResultInit(box,r);box.querySelector("#qragain").onclick=()=>qrUser(box)}
+  catch(x){err.textContent=x.message;err.classList.remove("hide");b.disabled=false}}}
+async function qrJoin(box){const q=await api("/api/site/joinqr");
+ box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap"><button class="qrbtn" type="button" data-act="qrZoom" data-arg="${q.png}" title="Enlarge"><img src="${q.png}" width="220" height="220" alt="Join QR code"></button>
+  <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><p class="small">Install Action Tunnel on the new PC, NAS or Pi and open it. On its setup screen choose <b>QR code</b> and scan this, or open a photo or screenshot of it. It then signs in with your account.</p>
+  <p class="xs muted">The code holds this cluster's addresses and certificate, no password.</p>
+  <div class="row" style="flex-wrap:wrap"><button class="btn sm" type="button" data-act="pairPhone">${svg("phone",14)}Pair a phone instead</button><button class="btn sm ghost" type="button" data-act="addNode">Add by setup code…</button></div></div></div>`}
 
 // ---------- VPN ----------
 VIEWS.vpn=async V=>{V.innerHTML=head("VPN","Reach your home network from anywhere, through the Cluster Master.")+`<div id="vpnv"><section class="card"><p class="empty">Loading…</p></section></div>`;

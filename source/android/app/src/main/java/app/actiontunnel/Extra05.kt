@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -391,10 +393,24 @@ fun DeployScreen() {
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { try { data = AppState.api("GET", "/api/deploy") } catch (e: Exception) { err = e.message ?: "" } }
     DeploySigninDialog()
+    if (deployQr.isNotEmpty()) ProfileQrDialog(deployQr) { deployQr = "" }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Setting up another device? Download its package here, or share a link and open it on the new device. Links work for 24 hours.", color = muted(), fontSize = 13.sp) }
         val e = err.ifEmpty { data?.s("error") ?: "" }
         if (e.isNotEmpty()) item { Banner(e, warnC()) }
+        // 0.8.9: shortcuts to the QR codes a new device needs: the site's address, a sign-in
+        // code (the master and admins choose the account) and the join code
+        item {
+            Card(padding = 14) {
+                Text("QR codes", fontWeight = FontWeight.SemiBold)
+                Text("After installing, the new device needs the cluster's address and someone to sign in.", color = muted(), fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ deployQr = "site" }) { Text("Site address") }
+                    OutlinedButton({ deployQr = "login" }) { Text("Sign in as a user") }
+                    if (AppState.canAny("devices.pair")) OutlinedButton({ deployQr = "pair" }) { Text("Join a device") }
+                }
+            }
+        }
         if (data == null && e.isEmpty()) item { Empty("Loading the packages…") }
         items(data?.a("items")?.objs() ?: emptyList(), key = { it.s("path") }) { it ->
             val dir = it.s("type") == "dir"; val single = it.b("single")
@@ -417,6 +433,7 @@ fun DeployScreen() {
 }
 
 private var signinPick by mutableStateOf<Pair<String, String>?>(null)
+private var deployQr by mutableStateOf("")
 
 /** Who the sign-in link signs in as; then the usual share sheet. */
 @Composable

@@ -144,6 +144,17 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
     var sqLogin by remember { mutableStateOf("30") }
     var sqUses by remember { mutableStateOf("") }
     val canPair = AppState.canAny("devices.pair")
+    // 0.8.9: the master and admins (anyone who may vouch) make sign-in codes for any account;
+    // only the master for the master account
+    val canVouch = AppState.me.b("master") || AppState.canAny("users.manage") || canPair
+    var sqUser by remember { mutableStateOf(AppState.me.s("user")) }
+    var users by remember { mutableStateOf(listOf<String>()) }
+    LaunchedEffect(canVouch) {
+        if (canVouch) try {
+            users = AppState.api("GET", "/api/users").a("users").objs()
+                .filter { it.s("status", "active") == "active" && (!it.b("master") || AppState.me.b("master")) }.map { it.s("name") }
+        } catch (_: Exception) {}
+    }
     val tabs = buildList { add("site" to "Site address"); add("login" to "Sign in"); if (canPair) add("pair" to "Pair a device") }
     LaunchedEffect(tab) {
         err = ""
@@ -160,7 +171,11 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
                 "login" -> {
                     val s = signin
                     if (s == null) {
-                        Text("Makes a code that signs in as ${AppState.me.s("user")} on another device: on its sign-in screen press Sign in with a QR code and show it this. Treat it like a password.", fontSize = 13.sp)
+                        Text("Makes a code that signs in as ${sqUser} on another device: on its sign-in screen press Sign in with a QR code and show it this. Treat it like a password.", fontSize = 13.sp)
+                        if (users.size > 1) {
+                            SelectField("Account", sqUser, users.map { it to it + if (it == AppState.me.s("user")) " (you)" else "" }) { sqUser = it }
+                            if (sqUser != AppState.me.s("user")) Text("Changing settings or saving schedules still asks for that account's password once.", color = muted(), fontSize = 12.sp)
+                        }
                         SelectField("QR code works for", sqScan, Profile.SQ_SCAN) { sqScan = it }
                         Text("How long the code can be scanned. After that it no longer signs anyone in.", color = muted(), fontSize = 12.sp)
                         SelectField("Sign-ins last", sqLogin, Profile.SQ_LOGIN) { sqLogin = it }
@@ -171,7 +186,7 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
                         OutlinedButton({
                             busy = true
                             AppState.scope.launchSafe {
-                                val body = jobj("user" to AppState.me.s("user"), "label" to "Made on ${android.os.Build.MODEL}", "loginMinutes" to sqLogin.toInt(),
+                                val body = jobj("user" to sqUser, "label" to "Made on ${android.os.Build.MODEL}", "loginMinutes" to sqLogin.toInt(),
                                     "minutes" to sqScan.drop(1).toInt(), "uses" to (sqUses.toIntOrNull() ?: 0))
                                 try { signin = AppState.api("POST", "/api/signinqr", body) }
                                 catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
