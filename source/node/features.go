@@ -104,32 +104,41 @@ func (a *App) hRcloneInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rcloneInstall.busy = true
 	rcloneInstall.Unlock()
 	defer func() { rcloneInstall.Lock(); rcloneInstall.busy = false; rcloneInstall.Unlock() }()
+	line, dst, code, err := a.installRclone()
+	if err != nil {
+		a.auditLog(c, "rclone.install", err.Error(), false)
+		fail(w, code, err.Error())
+		return
+	}
+	a.auditLog(c, "rclone.install", line, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "version": line, "path": dst})
+}
+
+// installRclone downloads rclone into the data folder and points this device at it. It
+// answers rclone's version line, the path and, on failure, the HTTP status to report
+// (0.8.8: shared with Install missing programs on a device's page).
+func (a *App) installRclone() (line, dst string, code int, err error) {
 	osn := map[string]string{"windows": "windows", "linux": "linux"}[runtime.GOOS]
 	arch := map[string]string{"amd64": "amd64", "arm64": "arm64", "arm": "arm-v7", "386": "386"}[runtime.GOARCH]
 	if osn == "" || arch == "" {
-		fail(w, 400, "no rclone download for this system")
-		return
+		return "", "", 400, errors.New("no rclone download for this system")
 	}
 	u := fmt.Sprintf("https://downloads.rclone.org/rclone-current-%s-%s.zip", osn, arch)
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Get(u)
 	if err != nil {
-		fail(w, 502, "cannot download rclone: "+err.Error())
-		return
+		return "", "", 502, errors.New("cannot download rclone: " + err.Error())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		fail(w, 502, fmt.Sprintf("rclone.org answered %d", resp.StatusCode))
-		return
+		return "", "", 502, fmt.Errorf("rclone.org answered %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
 	if err != nil {
-		fail(w, 502, err.Error())
-		return
+		return "", "", 502, err
 	}
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		fail(w, 502, "the rclone download is not a zip file")
-		return
+		return "", "", 502, errors.New("the rclone download is not a zip file")
 	}
 	name := "rclone"
 	if runtime.GOOS == "windows" {
@@ -137,7 +146,7 @@ func (a *App) hRcloneInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	dir := filepath.Join(a.dir, "bin")
 	os.MkdirAll(dir, 0o755)
-	dst := filepath.Join(dir, name)
+	dst = filepath.Join(dir, name)
 	for _, f := range zr.File {
 		if path.Base(f.Name) != name {
 			continue
@@ -158,20 +167,19 @@ func (a *App) hRcloneInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			err = os.Rename(tmp, dst)
 		}
 		if err != nil {
-			fail(w, 500, err.Error())
-			return
+			return "", "", 500, err
 		}
 		a.mu.Lock()
 		a.node.RclonePath = dst
 		a.saveNode()
 		a.mu.Unlock()
-		ver, _ := exec.Command(dst, "version").Output()
-		line, _, _ := strings.Cut(string(ver), "\n")
-		a.auditLog(c, "rclone.install", line, true)
-		writeJSON(w, 200, map[string]any{"ok": true, "version": strings.TrimSpace(line), "path": dst})
-		return
+		cmd := exec.Command(dst, "version")
+		hideWindow(cmd)
+		ver, _ := cmd.Output()
+		line, _, _ = strings.Cut(string(ver), "\n")
+		return strings.TrimSpace(line), dst, 200, nil
 	}
-	fail(w, 502, "rclone was not found in the download")
+	return "", "", 502, errors.New("rclone was not found in the download")
 }
 
 func (a *App) rcloneReady() (string, bool) {

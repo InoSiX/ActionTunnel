@@ -889,6 +889,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("GET /api/ffmpeg/install", node("", a.hFfmpegStatus))
+	m.HandleFunc("GET /api/deps/catalog", site("", a.hDepsCatalog)) // 0.8.8: third-party programs
+	m.HandleFunc("GET /api/deps", node("", a.hDeps))
+	m.HandleFunc("POST /api/deps/install", node("devices.config", a.hDepInstall))
+	m.HandleFunc("GET /api/deps/install", node("", a.hDepInstallStatus))
 	m.HandleFunc("POST /api/cloud/login", node("nas.edit", a.hCloudLogin))
 	m.HandleFunc("GET /api/cloud/login", node("", a.hCloudLoginStatus))
 	m.HandleFunc("POST /api/cloud/login/answer", node("", a.hCloudLoginAnswer))
