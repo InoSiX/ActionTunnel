@@ -18,3 +18,9 @@
 
 ## Fixes
 - The media player's play/pause button now shows what the video is really doing. It used to show Pause when a video opened but did not start (for example on the Pi), and stayed wrong until the video was played or paused.
+## Direct connections from away from home: UPnP on by default
+- **UPnP is on by default**, and every device that is set to "Direct" opens its own port on the router and announces its outside port to the cluster. Phones and PCs away from home then connect straight to that device instead of going through the Cluster Master. Before, a new device started as "Home network only" with UPnP off.
+- Updating turns UPnP on and moves devices on "Home network only" to "Direct", once. Devices on "Through the Cluster Master" or "Only on the adapters I pick" keep their setting, and anything changed afterwards in Settings › Connection is kept.
+- **Install setup asks about it**: Create a new cluster, Join, and the Synology install wizard have "Open the port on the router automatically (UPnP)", ticked by default. Unticked, the device is reached on the home network, and from outside through the Cluster Master.
+- Several devices behind one router no longer pick an outside port that leads elsewhere: a device skips the ports the other devices at home announce and the Cluster Master's service ports (main port + 1 to + 4, often forwarded by hand), and after mapping a port it checks through the router that the port answers as itself. A port forwarded by hand to another device (e.g. 47110–47112 to the NAS) is given back and the next one is used.
+- Devices only offer an outside address that leads to them: mapped by UPnP, an outside port or own internet name set by hand, set to "Direct" (a forward made by hand), or the Cluster Master. A device on "Home network only" without a mapping no longer lists the cluster's name with its own port, which only led to the Cluster Master.

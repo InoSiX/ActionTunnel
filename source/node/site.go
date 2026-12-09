@@ -190,6 +190,23 @@ func sameSubnet(x, y ifInfo) bool {
 	return ix.Mask(m).Equal(iy.Mask(m))
 }
 
+// announcesOutsideLocked (0.8.8): the device can be reached from outside on its own
+// outside port, so devices away from home connect straight to it instead of through the
+// Cluster Master: the router mapped its port by UPnP, its outside port or its own name
+// was set by hand, it is set to "Direct" (a forward made by hand on the router), or it is
+// the Cluster Master, which the cluster's name leads to. A device on "Home network only"
+// or "Through the Cluster Master" without a mapping is not offered an outside address:
+// the cluster's name and its port would only lead to the Cluster Master. Caller holds a.mu.
+func (a *App) announcesOutsideLocked(id string, n *NodeRec) bool {
+	switch {
+	case n.Mode == "vpn":
+		return false
+	case id == a.relayHolder(), n.UPnP == "ok", n.PubPort > 0, n.DDNS != "", n.Mode == "direct":
+		return true
+	}
+	return false
+}
+
 // outsidePort: the port to use with the device's public address or dynamic DNS name.
 func (n *NodeRec) outsidePort() int {
 	if n.PubPort > 0 && n.PubPort < 65536 {

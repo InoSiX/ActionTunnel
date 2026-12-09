@@ -133,16 +133,19 @@ type NodeConf struct {
 	Laptop      bool             `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
 	DeviceType  string           `json:"deviceType,omitempty"`  // 0.8.7: nas, server, desktop or laptop set by hand; "" = detected (portable.go)
 
-	Mode        string   `json:"mode"` // lan, direct, vpn, relay
-	ListenIPs   []string `json:"listenIps"`
-	UPnP        bool     `json:"upnp"`
-	DDNSProv    string   `json:"ddnsProvider"` // duckdns, url
-	DDNSDomain  string   `json:"ddnsDomain"`
-	PublicPort  int      `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
-	DDNSToken   string   `json:"ddnsToken"`
-	DDNSURL     string   `json:"ddnsUrl"`
-	PublicIPURL string   `json:"publicIpUrl"`
-	HomeNet     string   `json:"homeNet"`
+	Mode      string   `json:"mode"` // lan, direct, vpn, relay
+	ListenIPs []string `json:"listenIps"`
+	UPnP      bool     `json:"upnp"`
+	// NetDefaults (0.8.8): 1 once UPnP was turned on and "Home network only" moved to
+	// "Direct" by default, so a later choice of the user is never overridden again
+	NetDefaults int    `json:"netDefaults,omitempty"`
+	DDNSProv    string `json:"ddnsProvider"` // duckdns, url
+	DDNSDomain  string `json:"ddnsDomain"`
+	PublicPort  int    `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
+	DDNSToken   string `json:"ddnsToken"`
+	DDNSURL     string `json:"ddnsUrl"`
+	PublicIPURL string `json:"publicIpUrl"`
+	HomeNet     string `json:"homeNet"`
 
 	SampleSec     int                      `json:"sampleSec"`
 	HistoryDays   int                      `json:"historyDays"`
@@ -299,8 +302,19 @@ func (a *App) defaults() {
 			n.Kind = "agent"
 		}
 	}
+	// 0.8.8: UPnP is on by default and every device announces its own outside port, so
+	// devices away from home reach it directly instead of through the Cluster Master.
+	// Before, new devices started as "Home network only" with UPnP off. This runs once:
+	// "Through the Cluster Master" and "Only on the adapters I pick" are kept as chosen.
+	if n.NetDefaults < 1 {
+		n.NetDefaults = 1
+		n.UPnP = true
+		if n.Mode == "" || n.Mode == "lan" {
+			n.Mode = "direct"
+		}
+	}
 	if n.Mode == "" {
-		n.Mode = "lan"
+		n.Mode = "direct"
 	}
 	if n.SampleSec == 0 {
 		n.SampleSec = 2

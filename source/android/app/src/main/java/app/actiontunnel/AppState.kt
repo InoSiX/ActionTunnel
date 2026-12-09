@@ -255,8 +255,11 @@ object AppState {
                     val pub = mutableListOf<String>()
                     // the router's outside port can differ (UPnP picks a free one when another device has it, 0.6.2)
                     val outside = n.i("pubPort", port).takeIf { it > 0 } ?: port
-                    if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$outside"
-                    else if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$outside" // the IP only without a name
+                    // 0.8.8: only an outside address that leads to this device ("ext"; older devices do not say)
+                    if (n.optBoolean("ext", true)) {
+                        if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$outside"
+                        else if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$outside" // the IP only without a name
+                    }
                     val macs = n.a("wakeMacs").objs().map { it.s("mac") to it.s("broadcast") }
                     // a laptop away from home is not on the home network: only its own address works (0.6.3)
                     val lanAddrs = if (n.optBoolean("atHome", true)) nets.map { "${it.s("ip")}:$port" } else emptyList()

@@ -482,6 +482,7 @@ function joinScreen(a,st,tgt){
   <label class="f">Your user name on that cluster<input type="text" name="user" autocomplete="username" required></label>
   <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
   <label class="f hide" id="jtotp">Two-factor code<input type="text" name="totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+  <label class="chk"><input type="checkbox" name="upnp" checked><span>Open this device's port on the router automatically (UPnP), so phones and PCs away from home connect to it directly</span></label>
   <p class="xs muted">Your account needs permission to add devices (the master and admins have it).</p>
   <button class="btn pri">Join</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
   a.querySelector("input[name=user]").focus();
@@ -564,6 +565,7 @@ function setupScreen(a,st,step,pre){
  ${codeField(st)}
  <div class="row end"><label class="f grow">Cluster name<input type="text" name="site" value="Home cluster" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
  <div class="row end"><label class="f grow">Master user name<input type="text" name="user" autocomplete="username" required></label><label class="f grow">Password (10+ characters)<input type="password" name="password" autocomplete="new-password" minlength="10" required></label></div>
+ <label class="chk"><input type="checkbox" name="upnp" checked><span>Open this device's port on the router automatically (UPnP), so phones and PCs away from home connect to it directly</span></label>
  <label class="chk"><input type="checkbox" id="use2fa"><span>Turn on two-factor sign-in now (recommended)</span></label>
  <div id="tfa" class="hide col"></div>
  <button class="btn pri">Create cluster</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;

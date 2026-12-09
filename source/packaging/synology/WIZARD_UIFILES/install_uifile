@@ -8,6 +8,12 @@
       {"key": "wiz_create", "desc": "Create a new cluster with this NAS", "defaultValue": false},
       {"key": "wiz_later", "desc": "Set up later from the Action Tunnel window", "defaultValue": false}
     ]
+  }, {
+    "type": "multiselect",
+    "desc": "Away from home, phones and PCs connect straight to this NAS when the router passes its port to it. With UPnP, Action Tunnel asks the router to do that and tells the other devices which outside port to use.",
+    "subitems": [
+      {"key": "wiz_upnp", "desc": "Open the port on the router automatically (UPnP)", "defaultValue": true}
+    ]
   }]
 }, {
   "step_title": "Your Action Tunnel account",
