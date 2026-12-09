@@ -11,5 +11,10 @@
 - **Full screen covers the whole screen again**, in the Windows app and the Pi/Linux app, for the media player (Watch Together and Files' viewer) and the WebRTC remote screen. Windows now tells the taskbar the window is full screen (as browsers do) so the taskbar no longer stays over the picture, the window loses its rounded corners while full screen, and a window that was maximised first still ends up covering its monitor. The Pi/Linux app makes the window itself full screen when the page asks.
 - **An Exit Fullscreen button** sits at the far left of the picture while full screen: small and see-through, solid when the pointer is over it. It always works, even on a remote screen where Esc goes to the remote PC (Keyboard Lock).
 
+## Monitor tiles fit every size
+- **More tiles can be resized**, and each lays itself out for the size it is given: the Fan tile works as 1×1 or 2×1 (fan and RPM side by side), the Clock goes from 1×1 to 4×2 with the time growing to fill it and the date shortening on small tiles, and the Performance dashboard comes as low as 3×2 (rings beside the graphs on wide, low tiles). Network speed, Up for, Single sensor, Hottest sensor, the rings and gauges, Minimal bars, CPU core grid (cells stay close to square), History chart, Quick actions, Note, To-do list, the Top apps tiles, CPU, Memory, Fans, GPU and the phone tiles got more sizes too. Memory, Battery, Storage and Phone memory at one square high show the value and its bar on one line.
+- **No more scroll bars that do not scroll**: tiles that show a fixed set of values (Clock, Performance dashboard, Fan, gauges, rings and the like) scale their content to the tile instead, and a list gets a scroll bar only when it really overflows. The CPU tile's per-core bars no longer push a sideways scroll bar on 2-square-wide tiles.
+- The Size menu lists sizes smallest first and marks the default; "Next size" steps through them in that order.
+
 ## Fixes
 - The media player's play/pause button now shows what the video is really doing. It used to show Pause when a video opened but did not start (for example on the Pi), and stayed wrong until the video was played or paused.

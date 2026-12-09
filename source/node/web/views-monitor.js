@@ -6,13 +6,18 @@
 const CELL=100,GAP=8;
 // Tile catalog: sizes are [w,h] in squares (first is the default); items lists the line
 // items the user can show or hide (a function when they depend on the device).
+// 0.8.8: a tile one square high (two with its title bar) shows its value and bar on one line
+const low=t=>!!t&&t.h===1;
+const lowRow=(big,v,sub,cls)=>`<div class="lowrow"><span class="big ${cls||""}">${big}</span><div class="grow">${barHTML(v)}${sub?`<span class="xs muted ell">${sub}</span>`:""}</div></div>`;
+// sizes smallest first, for the size menu and the "Next size" button
+const sizesBy=T=>T.sizes.slice().sort((a,b)=>a[0]*a[1]-b[0]*b[1]||a[1]-b[1]);
 const TILES={
- cpu:{name:"CPU",sizes:[[3,2],[2,2],[4,2],[4,3]],items:[["spark","Usage graph"],["cores","Per-core bars"],["model","Processor name"],["temp","Temperature"]],
-  draw:(m,on)=>`<div class="row between"><span class="big">${pct(m.cpu)}</span>${on("temp")&&cpuTemp(m)!=null?`<span class="num">${temp(cpuTemp(m))}</span>`:""}</div>
-   ${on("spark")?sparkSVG(m.cpuHist,100):""}${on("model")?`<p class="xs muted ell">${esc(m.cpuName||"")} · ${m.threads} threads</p>`:""}
+ cpu:{name:"CPU",sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],items:[["spark","Usage graph"],["cores","Per-core bars"],["model","Processor name"],["temp","Temperature"]],
+  draw:(m,on,t)=>`<div class="row between"><span class="big">${pct(m.cpu)}</span>${on("temp")&&cpuTemp(m)!=null?`<span class="num">${temp(cpuTemp(m))}</span>`:""}</div>
+   ${on("spark")?sparkSVG(m.cpuHist,100,t&&t.h>=3?"spark sgrow":"spark"):""}${on("model")?`<p class="xs muted ell">${esc(m.cpuName||"")} · ${m.threads} threads</p>`:""}
    ${on("cores")&&(m.cores||[]).length?`<div class="cores">${m.cores.map((c,i)=>`<div title="Core ${i}: ${pct(c)}">${barHTML(c)}</div>`).join("")}</div>`:""}`},
- mem:{name:"Memory",sizes:[[2,2],[3,2],[2,3]],items:[["bar","Usage bar"],["avail","Available"],["commit","Committed"],["page","Page file"],["swap","Swap"],["cache","Cache"]],
-  draw:(m,on)=>{const x=m.mem||{};return `<div class="row between"><span class="big">${pct(memPct(m))}</span><span class="xs muted">${bytes(m.memUsed)} / ${bytes(m.memTotal)}</span></div>${on("bar")?barHTML(memPct(m)):""}
+ mem:{name:"Memory",sizes:[[2,2],[2,1],[3,1],[3,2],[2,3],[3,3]],items:[["bar","Usage bar"],["avail","Available"],["commit","Committed"],["page","Page file"],["swap","Swap"],["cache","Cache"]],
+  draw:(m,on,t)=>{const x=m.mem||{};if(low(t))return lowRow(pct(memPct(m)),memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`);return `<div class="row between"><span class="big">${pct(memPct(m))}</span><span class="xs muted">${bytes(m.memUsed)} / ${bytes(m.memTotal)}</span></div>${on("bar")?barHTML(memPct(m)):""}
    <dl class="kv">${on("avail")?`<dt>Available</dt><dd>${bytes(x.available)}</dd>`:""}${on("commit")&&x.commitLimit?`<dt>Committed</dt><dd>${bytes(x.commitUsed)} / ${bytes(x.commitLimit)}</dd>`:""}${on("page")&&x.pageFile?`<dt>Page file</dt><dd>${bytes(x.pageFile)}</dd>`:""}${on("swap")&&x.swapTotal?`<dt>Swap</dt><dd>${bytes(x.swapUsed)} / ${bytes(x.swapTotal)}</dd>`:""}${on("cache")&&x.cached?`<dt>Cache</dt><dd>${bytes(x.cached)}</dd>`:""}</dl>`}},
  temps:{name:"Temperatures",sizes:[[2,3],[2,2],[3,3],[3,4]],items:m=>sensorsOf(m,"temp").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
   draw:(m,on)=>{if(needDriver(m))return noDriver();const l=sensorsOf(m,"temp").filter(s=>on(s.hw+"|"+s.name)&&s.value>0&&s.value<150);
@@ -20,9 +25,9 @@ const TILES={
    return ["CPU","GPU","Disks","Motherboard","Other"].filter(k=>g[k]).map(k=>{const mx=Math.max(...g[k].map(s=>s.value));
     return `<details class="fold" data-fold="temps.${k}" ${(S.prefs.collapsed||{})["temps."+k]?"":"open"}><summary><span class="lbl">${k}</span><span class="num small ${mx>85?"crit":mx>70?"warn":""}">${temp(mx)}</span><span class="chev">${svg("chev",14)}</span></summary>
     ${g[k].map(s=>`<div class="li"><span class="ell" title="${esc(s.name+" · "+s.hw)}">${esc(tempName(S.node,s.name))}</span><span class="num ${s.value>85?"crit":s.value>70?"warn":""}">${temp(s.value)}</span></div>`).join("")}</details>`}).join("")}},
- fans:{name:"Fans",sizes:[[2,2],[2,3],[3,2]],items:m=>sensorsOf(m,"fan").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
+ fans:{name:"Fans",sizes:[[2,2],[2,1],[3,1],[2,3],[3,2],[3,3]],items:m=>sensorsOf(m,"fan").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
   draw:(m,on)=>{if(needDriver(m))return noDriver();return sensorsOf(m,"fan").filter(s=>on(s.hw+"|"+s.name)).map(s=>`<div class="li"><span class="ell" title="${esc(s.name)}">${esc(fanName(S.node,s.name))}</span><span class="num ${s.value===0?"muted":""}">${Math.round(s.value)} rpm</span></div>`).join("")||'<p class="xs muted">No fans reported.</p>'}},
- gpu:{name:"GPU",sizes:[[2,2],[3,2],[3,3]],items:m=>gpuOf(m).map(s=>[s.kind+"|"+s.name,s.name+" ("+s.kind+")"]),
+ gpu:{name:"GPU",sizes:[[2,2],[3,2],[2,3],[3,3],[4,2]],items:m=>gpuOf(m).map(s=>[s.kind+"|"+s.name,s.name+" ("+s.kind+")"]),
   draw:(m,on)=>{const g=gpuOf(m).filter(s=>on(s.kind+"|"+s.name));if(!gpuOf(m).length)return '<p class="xs muted">No GPU sensors.</p>';
    const ct=gpuTemp(m),cl=gpuLoad(m);
    return `<p class="xs muted ell">${esc(gpuOf(m)[0].hw)}</p><div class="row nowrap" style="gap:14px;align-items:baseline">${ct!=null?`<span><span class="big ${ct>85?"crit":ct>75?"warn":""}">${temp(ct)}</span> <span class="xs muted">core</span></span>`:""}${cl!=null?`<span><span class="big">${pct(cl)}</span> <span class="xs muted">use</span></span>`:""}</div>${cl!=null?barHTML(cl):""}`+g.filter(s=>!(/^gpu core$/i.test(s.name)&&(s.kind==="load"||s.kind==="temp"))).map(s=>s.kind==="load"?`<div><div class="li small"><span>${esc(s.name)}</span><span>${pct(s.value)}</span></div>${barHTML(s.value)}</div>`:`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.kind==="temp"?temp(s.value):s.value.toFixed(1)}</span></div>`).join("")}},
@@ -37,61 +42,66 @@ const TILES={
   draw:(m,on)=>{const s=m.sys||{};return `<dl class="kv">${on("device")?`<dt>Device</dt><dd>${esc(m.name)}</dd>`:""}${on("os")?`<dt>System</dt><dd>${esc(m.os)} · ${esc(m.arch)}</dd>`:""}${on("up")?`<dt>Up for</dt><dd>${dur(m.uptime)}</dd>`:""}
    ${on("users")&&s.users?`<dt>Signed in</dt><dd>${(s.users||[]).map(u=>esc(u.user||u)).join(", ")||"nobody"}</dd>`:""}${on("reboot")?`<dt>Restart pending</dt><dd>${s.rebootPending?'<span class="warn">Yes</span>':"No"}</dd>`:""}
    ${on("battery")&&s.battery?`<dt>Battery</dt><dd>${esc(s.battery.percent)}%</dd>`:""}${on("wol")?`<dt>Wake-on-LAN</dt><dd title="${esc(m.wakeWhy||"")}">${wakeLabel((nodeById(S.node)||{}).wake||m.wake)}</dd>`:""}</dl>`}},
- power:{name:"Power and voltages",sizes:[[2,3],[3,3]],items:m=>(m.sensors||[]).filter(s=>s.kind==="volt"||s.kind==="power").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
+ power:{name:"Power and voltages",sizes:[[2,3],[2,2],[3,2],[3,3]],items:m=>(m.sensors||[]).filter(s=>s.kind==="volt"||s.kind==="power").map(s=>[s.hw+"|"+s.name,s.name+" · "+s.hw]),
   draw:(m,on)=>(m.sensors||[]).filter(s=>(s.kind==="volt"||s.kind==="power")&&on(s.hw+"|"+s.name)).map(s=>`<div class="li small"><span class="ell">${esc(s.name)}</span><span class="num">${s.value.toFixed(s.kind==="volt"?3:1)} ${s.kind==="volt"?"V":"W"}</span></div>`).join("")||'<p class="xs muted">No readings.</p>'},
  // ---- widgets ----
- dash:{name:"Performance dashboard",modern:1,widget:1,sizes:[[5,3],[4,3],[6,3]],items:[["cpu","CPU"],["mem","Memory"],["fan","Fan or temperature"],["graph","Usage graph"]],
-  draw:(m,on,tile)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash"><div class="dashr">${on("cpu")?`<div>${ringSVG(m.cpu,pct(m.cpu),m.threads?m.threads+" threads":"","cpu","CPU")}</div>`:""}${on("mem")?`<div>${ringSVG(fm,pct(fm),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`:""}
+ dash:{name:"Performance dashboard",modern:1,widget:1,fit:1,sizes:[[5,3],[3,2],[4,2],[5,2],[6,2],[3,3],[4,3],[6,3],[4,4],[6,4]],items:[["cpu","CPU"],["mem","Memory"],["fan","Fan or temperature"],["graph","Usage graph"]],
+  draw:(m,on,tile)=>{const f=fanMain(m),t=cpuTemp(m),fm=memPct(m);return `<div class="dash${tile&&tile.h<=2&&tile.w>=tile.h*2.5&&on("graph")?" side":""}"><div class="dashr">${on("cpu")?`<div>${ringSVG(m.cpu,pct(m.cpu),m.threads?m.threads+" threads":"","cpu","CPU")}</div>`:""}${on("mem")?`<div>${ringSVG(fm,pct(fm),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`:""}
    ${on("fan")?(f>0?`<div>${ringSVG(Math.min(100,f/30),String(Math.round(f)),"RPM","fan","Fan")}</div>`:t!=null?`<div>${ringSVG(t,temp(t),"CPU","temp","Temp")}</div>`:""):""}</div>${on("graph")?dashStack(m,tile):""}</div>`}},
- bars:{name:"Minimal bars",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3]],items:[["cpu","CPU"],["mem","Memory"],["gpu","GPU"],["disk","Fullest disk"]],
+ bars:{name:"Minimal bars",modern:1,widget:1,fit:1,sizes:[[3,2],[2,2],[2,3],[4,2],[3,3],[4,3]],items:[["cpu","CPU"],["mem","Memory"],["gpu","GPU"],["disk","Fullest disk"]],
   draw:(m,on)=>{const gl=gpuLoad(m),g=gl==null?null:{value:gl},d=(m.disks||[]).filter(x=>x.total).map(x=>100*(x.total-x.free)/x.total);
    const row=(l,v,txt,c)=>`<div class="mbar"><div class="row between"><span>${l}</span><span class="num">${txt}</span></div><div class="mtrack"><i style="width:${Math.max(0,Math.min(100,v)).toFixed(1)}%;background:linear-gradient(90deg,${c[0]},${c[1]})"></i></div></div>`;
-   return (on("cpu")?row("CPU",m.cpu,pct(m.cpu),RINGC.cpu):"")+(on("mem")?row("RAM",memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`,RINGC.mem):"")+(on("gpu")&&g?row("GPU",g.value,pct(g.value),RINGC.gpu):"")+(on("disk")&&d.length?row("Disk",Math.max(...d),pct(Math.max(...d)),RINGC.disk):"")}},
- coreGrid:{name:"CPU core grid",modern:1,widget:1,sizes:[[3,2],[4,3],[2,2]],draw:m=>{const c=m.cores||[];if(!c.length)return '<p class="xs muted">No per-core readings.</p>';
-   return `<div class="cgrid" style="grid-template-columns:repeat(${Math.ceil(Math.sqrt(c.length*1.6))},1fr)">${c.map((v,i)=>`<div title="Core ${i}: ${pct(v)}" style="--v:${Math.max(4,v).toFixed(0)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>`}},
- cpuRing:{name:"CPU ring",modern:1,widget:1,sizes:[[2,2],[1,1],[3,3]],draw:m=>`<div class="center">${ringSVG(m.cpu,pct(m.cpu),cpuTemp(m)!=null?temp(cpuTemp(m)):"","cpu","CPU")}</div>`},
- memRing:{name:"Memory ring",modern:1,widget:1,sizes:[[2,2],[1,1],[3,3]],draw:m=>`<div class="center">${ringSVG(memPct(m),pct(memPct(m)),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`},
- fanRing:{name:"Fan",modern:1,widget:1,sizes:[[2,2],[3,2]],draw:m=>{const f=fanMain(m);if(needDriver(m))return noDriver();return `<div class="center col" style="gap:6px"><span style="color:#22d3ee">${fanSVG(f,56)}</span><b class="big num">${f>0?Math.round(f):"–"}</b><span class="xs muted">RPM</span></div>`}},
- cpuGauge:{name:"CPU gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(m.cpu,"CPU")},
- memGauge:{name:"Memory gauge",widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge(memPct(m),"Memory")},
- hottest:{name:"Hottest sensor",widget:1,sizes:[[1,1],[2,1]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
- sensor:{name:"Single sensor",widget:1,sizes:[[1,1],[2,1]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
+   return `<div class="mbars">${(on("cpu")?row("CPU",m.cpu,pct(m.cpu),RINGC.cpu):"")+(on("mem")?row("RAM",memPct(m),`${bytes(m.memUsed)} / ${bytes(m.memTotal)}`,RINGC.mem):"")+(on("gpu")&&g?row("GPU",g.value,pct(g.value),RINGC.gpu):"")+(on("disk")&&d.length?row("Disk",Math.max(...d),pct(Math.max(...d)),RINGC.disk):"")}</div>`}},
+ coreGrid:{name:"CPU core grid",modern:1,widget:1,fit:1,sizes:[[3,2],[2,2],[3,3],[4,2],[4,3],[6,2],[6,3]],draw:(m,on,t)=>{const c=m.cores||[];if(!c.length)return '<p class="xs muted">No per-core readings.</p>';
+   // as many columns as keep the cells closest to square in this tile's shape, with few empty cells
+   const W=((t&&t.w)||3)*(CELL+GAP)-GAP-24,H=((t&&t.h)||2)*(CELL+GAP)-GAP-20;let cols=1,best=1e9;for(let k=1;k<=c.length;k++){const r=Math.ceil(c.length/k),sc=Math.abs(Math.log((W/k)/(H/r)))+(r*k-c.length)/c.length;if(sc<best){best=sc;cols=k}}
+   return `<div class="cgrid" style="grid-template-columns:repeat(${cols},1fr)">${c.map((v,i)=>`<div title="Core ${i}: ${pct(v)}" style="--v:${Math.max(4,v).toFixed(0)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>`}},
+ cpuRing:{name:"CPU ring",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[3,3],[4,4]],draw:m=>`<div class="center">${ringSVG(m.cpu,pct(m.cpu),cpuTemp(m)!=null?temp(cpuTemp(m)):"","cpu","CPU")}</div>`},
+ memRing:{name:"Memory ring",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[3,3],[4,4]],draw:m=>`<div class="center">${ringSVG(memPct(m),pct(memPct(m)),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`},
+ fanRing:{name:"Fan",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3]],draw:function(m){const f=fanMain(m);if(needDriver(m))return noDriver();const t=arguments[2]||{w:2,h:2};return `<div class="fanw${t.w>t.h?" row":""}"><span class="fanico">${fanSVG(f,"100%")}</span><span class="fanv"><b class="num">${f>0?Math.round(f):"–"}</b><span class="muted">RPM</span></span></div>`}},
+ cpuGauge:{name:"CPU gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(m.cpu,"CPU")},
+ memGauge:{name:"Memory gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(memPct(m),"Memory")},
+ hottest:{name:"Hottest sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox xl"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
+ sensor:{name:"Single sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
   draw:(m,on,t)=>{const s=(m.sensors||[]).find(s=>t.pick===s.hw+"|"+s.name+"|"+s.kind);if(!s)return '<p class="xs muted">Choose a sensor from the tile menu.</p>';
-   const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center"><span class="big">${v}</span><span class="xs muted ell">${esc(s.name)}</span></div>`}},
- speed:{name:"Network speed",widget:1,sizes:[[2,1],[3,1]],draw:m=>`<div class="li" style="height:100%"><span class="num" style="font-size:18px">↓ ${fmtRate(m.rx)}</span><span class="num" style="font-size:18px">↑ ${fmtRate(m.tx)}</span></div>`},
- uptime:{name:"Up for",widget:1,sizes:[[2,1]],draw:m=>`<div class="center"><span class="big" style="font-size:22px">${dur(m.uptime)}</span><span class="xs muted">since the last start</span></div>`},
- clock:{name:"Clock",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const d=new Date();return `<div class="center"><span class="big" style="font-size:26px">${d.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))}</span><span class="xs muted">${d.toLocaleDateString([],{weekday:"long",day:"numeric",month:"long"})}</span></div>`}},
- procs:{name:"Top processes",widget:1,sizes:[[3,3],[4,3],[3,4]],items:[["cpu","CPU"],["mem","Memory"]],perm:"procs.view",
+   const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center fitbox xl"><span class="fitv">${v}</span><span class="fitl muted" title="${esc(s.name+" · "+s.hw)}">${esc(s.name)}</span></div>`}},
+ speed:{name:"Network speed",widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[4,1],[2,2],[3,2]],draw:(m,on,t)=>`<div class="center fitbox spd${t&&t.w>=t.h*3?" row":""}"><span class="fitv" title="In">↓ ${fmtRate(m.rx)}</span><span class="fitv" title="Out">↑ ${fmtRate(m.tx)}</span></div>`},
+ uptime:{name:"Up for",widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[2,2]],draw:(m,on,t)=>`<div class="center fitbox xl"><span class="fitv">${dur(m.uptime)}</span><span class="fitl muted">${t&&t.w<2?"up":"since the last start"}</span></div>`},
+ clock:{name:"Clock",widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[4,1],[2,2],[3,2],[4,2]],draw:(m,on,t)=>{const d=new Date(),w=(t&&t.w)||2,h=(t&&t.h)||1;
+  // the date shortens to fit: "Tue 9" on one square, "Tue, 9 Dec" on two, the full date from three
+  const df=w<2?{weekday:"short",day:"numeric"}:w<3&&h<2?{weekday:"short",day:"numeric",month:"short"}:{weekday:"long",day:"numeric",month:"long"};
+  return `<div class="center fitbox xl clk"><span class="fitv">${d.toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))}</span><span class="fitl muted">${d.toLocaleDateString([],df)}</span></div>`}},
+ procs:{name:"Top processes",widget:1,sizes:[[3,3],[2,3],[3,2],[4,3],[3,4],[4,4]],items:[["cpu","CPU"],["mem","Memory"]],perm:"procs.view",
   draw:(m,on)=>{const l=(MG.procs||[]).slice().sort((a,b)=>(b.cpu||0)-(a.cpu||0)).slice(0,8);return l.map(p=>`<div class="li small"><span class="ell">${esc(p.name)}</span><span class="row" style="gap:8px">${on("cpu")?`<span class="num">${(p.cpu||0).toFixed(1)}%</span>`:""}${on("mem")?`<span class="muted">${bytes(p.mem)}</span>`:""}</span></div>`).join("")||'<p class="xs muted">Loading…</p>'}},
- history:{name:"History chart",widget:1,sizes:[[4,2],[6,3],[3,2]],items:[["cpu","CPU"],["mem","Memory"],["temp","Hottest sensor"],["rx","Network in"]],single:true,perm:"metrics.history",
+ history:{name:"History chart",widget:1,fit:1,sizes:[[4,2],[3,2],[5,2],[6,2],[4,3],[6,3],[8,3]],items:[["cpu","CPU"],["mem","Memory"],["temp","Hottest sensor"],["rx","Network in"]],single:true,perm:"metrics.history",
   draw:(m,on,t)=>{const k=t.pick||"cpu",f={cpu:pct,mem:pct,temp,rx:fmtRate}[k];return MG.hist?`<p class="xs muted">${{cpu:"CPU",mem:"Memory",temp:"Hottest sensor",rx:"Network in"}[k]} · last 24 h</p>`+lineChart(MG.hist.points,k,f,k==="cpu"||k==="mem"?100:0):'<p class="xs muted">Loading…</p>'}},
- actions:{name:"Quick actions",widget:1,sizes:[[2,1],[3,1]],draw:()=>{const id=S.node;return `<div class="row" style="gap:6px;height:100%;align-items:center">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
- note:{name:"Note",widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
+ actions:{name:"Quick actions",widget:1,fit:1,sizes:[[2,1],[1,2],[3,1],[2,2]],draw:()=>{const id=S.node;return `<div class="qact">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${id}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${id}">Power…</button>`:""}</div>`}},
+ note:{name:"Note",widget:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3],[4,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
  // 0.7.7: the busiest apps, measured on the device only while one of these tiles is shown
- topCpu:{name:"Top CPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("cpu",MG.top)},
- topGpu:{name:"Top GPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("gpu",MG.top)},
- topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3]],perm:"procs.view",draw:()=>topRows("net",MG.top)},
- topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[3,3]],perm:"procs.view",draw:()=>topRows("disk",MG.top)},
- todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[3,3],[3,2]],draw:(m,on,t)=>todoHTML(t)},
+ topCpu:{name:"Top CPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("cpu",MG.top)},
+ topGpu:{name:"Top GPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("gpu",MG.top)},
+ topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3],[4,3]],perm:"procs.view",draw:()=>topRows("net",MG.top)},
+ topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("disk",MG.top)},
+ todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[2,4],[3,2],[3,3],[4,3],[4,4]],draw:(m,on,t)=>todoHTML(t)},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
- pbattery:{name:"Battery",phone:1,sizes:[[2,2],[3,2],[2,1]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
-  draw:(m,on)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${b.percent}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
+ pbattery:{name:"Battery",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
+  draw:(m,on,t)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';if(low(t))return lowRow(b.percent+"%",b.percent,b.charging?"charging":"on battery",b.percent<15&&!b.charging?"crit":"");return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${b.percent}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
    ${on("bar")?barHTML(b.percent,100,101):""}<dl class="kv">${on("temp")&&b.temp?`<dt>Temperature</dt><dd>${temp(b.temp)}</dd>`:""}${on("health")?`<dt>Health</dt><dd>${esc(cap(b.health||"unknown"))}</dd>`:""}${on("volt")&&b.voltage?`<dt>Voltage</dt><dd>${b.voltage.toFixed(2)} V</dd>`:""}</dl>`}},
- pstorage:{name:"Storage",phone:1,sizes:[[2,2],[3,2],[2,1]],draw:m=>{const st=m.storage||{};if(!st.total)return '<p class="xs muted">No storage reading.</p>';const u=100*(st.total-st.free)/st.total;
+ pstorage:{name:"Storage",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const st=m.storage||{};if(!st.total)return '<p class="xs muted">No storage reading.</p>';const u=100*(st.total-st.free)/st.total;if(low(t))return lowRow(pct(u),u,bytes(st.free)+" free");
   return `<div class="row between"><span class="big">${pct(u)}</span><span class="xs muted">used</span></div>${barHTML(u)}<p class="xs muted">${bytes(st.total-st.free)} of ${bytes(st.total)} · ${bytes(st.free)} free</p>`}},
- pmemory:{name:"Phone memory",phone:1,sizes:[[2,2],[3,2],[2,1]],draw:m=>{const me=m.memory||{};if(!me.total)return '<p class="xs muted">No memory reading.</p>';const u=100*(me.total-me.available)/me.total;
+ pmemory:{name:"Phone memory",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const me=m.memory||{};if(!me.total)return '<p class="xs muted">No memory reading.</p>';const u=100*(me.total-me.available)/me.total;if(low(t))return lowRow(pct(u),u,me.low?"low":bytes(me.available)+" free",me.low?"warn":"");
   return `<div class="row between"><span class="big">${pct(u)}</span>${me.low?'<span class="pill warn">Low</span>':""}</div>${barHTML(u)}<p class="xs muted">${bytes(me.total-me.available)} of ${bytes(me.total)}</p>`}},
- pnetwork:{name:"Phone network",phone:1,sizes:[[3,2],[3,3],[2,2]],items:[["type","Connection"],["wifi","Wi-Fi signal and speed"],["rate","Traffic"],["app","Used by Action Tunnel"]],
+ pnetwork:{name:"Phone network",phone:1,sizes:[[3,2],[2,3],[3,3]],items:[["type","Connection"],["wifi","Wi-Fi signal and speed"],["rate","Traffic"],["app","Used by Action Tunnel"]],
   draw:(m,on)=>{const n=m.network||{};return `${on("type")?`<div class="li"><b>${esc(n.type||"—")}</b><span class="small">${n.metered?'<span class="warn">metered</span>':""}${n.validated===false?' <span class="crit">no internet</span>':""}${n.vpn?" · VPN":""}</span></div>`:""}
    <dl class="kv">${on("wifi")&&n.rssi?`<dt>Signal</dt><dd>${n.rssi} dBm${n.ghz?" · "+n.ghz+" GHz":""}</dd><dt>Link</dt><dd>${n.linkMbps} Mb/s</dd>`:""}${on("rate")&&n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}${on("app")?`<dt>Action Tunnel</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>`:""}</dl>`}},
  psite:{name:"Connection to the cluster",phone:1,sizes:[[3,2],[2,2]],draw:m=>{const si=m.site||{};const p={LAN:"Home network",relay:"Through the Cluster Master"}[si.path]||si.path||"—";
   return `<dl class="kv"><dt>Path</dt><dd>${esc(p)}</dd>${si.via?`<dt>Via</dt><dd>${esc(si.via)}</dd>`:""}<dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>${PH.dev&&PH.dev.ip?`<dt>Address</dt><dd>${esc(PH.dev.ip)}</dd>`:""}</dl>`}},
- ppower:{name:"Power and heat",phone:1,sizes:[[2,2],[3,1]],draw:m=>`<dl class="kv"><dt>Battery saver</dt><dd>${m.powerSave?'<span class="warn">On</span>':"Off"}</dd><dt>Heat</dt><dd class="${/severe|critical|shutdown/.test(m.thermal)?"crit":/moderate/.test(m.thermal)?"warn":""}">${esc(cap(m.thermal||"?"))}</dd><dt>Screen</dt><dd>${m.screenOn===false?"Off":"On"}</dd></dl>`},
+ ppower:{name:"Power and heat",phone:1,sizes:[[2,2],[3,1],[3,2]],draw:(m,on,t)=>`<dl class="kv${low(t)?" kvrow":""}"><dt>Battery saver</dt><dd>${m.powerSave?'<span class="warn">On</span>':"Off"}</dd><dt>Heat</dt><dd class="${/severe|critical|shutdown/.test(m.thermal)?"crit":/moderate/.test(m.thermal)?"warn":""}">${esc(cap(m.thermal||"?"))}</dd><dt>Screen</dt><dd>${m.screenOn===false?"Off":"On"}</dd></dl>`},
  pdevice:{name:"Phone",phone:1,sizes:[[3,2],[2,2]],draw:m=>`<dl class="kv"><dt>Model</dt><dd>${esc(m.model||"")}</dd><dt>Android</dt><dd>${esc(m.android||"")}${m.sdk?" (API "+m.sdk+")":""}</dd><dt>App</dt><dd>${esc(m.app||"")}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd>${m.cores?`<dt>Cores</dt><dd>${m.cores}</dd>`:""}</dl>`},
- pbatGauge:{name:"Battery gauge",phone:1,widget:1,sizes:[[1,1],[2,2]],draw:m=>gauge((m.battery||{}).percent,"Battery")},
- pstoreGauge:{name:"Storage gauge",phone:1,widget:1,sizes:[[1,1],[2,2]],draw:m=>{const st=m.storage||{};return gauge(st.total?100*(st.total-st.free)/st.total:0,"Storage")}},
- pclock:{name:"Clock",phone:1,widget:1,sizes:[[2,1],[3,1]],draw:()=>TILES.clock.draw()},
- pnote:{name:"Note",phone:1,widget:1,sizes:[[2,2],[2,1],[3,2]],draw:(m,on,t)=>TILES.note.draw(m,on,t)},
+ pbatGauge:{name:"Battery gauge",phone:1,widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge((m.battery||{}).percent,"Battery")},
+ pstoreGauge:{name:"Storage gauge",phone:1,widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>{const st=m.storage||{};return gauge(st.total?100*(st.total-st.free)/st.total:0,"Storage")}},
+ pclock:{name:"Clock",phone:1,widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[4,1],[2,2],[3,2],[4,2]],draw:(m,on,t)=>TILES.clock.draw(m,on,t)},
+ pnote:{name:"Note",phone:1,widget:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3],[4,2]],draw:(m,on,t)=>TILES.note.draw(m,on,t)},
 };
 // a phone is picked on Monitor (0.6.9): its own tiles, keyed "p:<device>"
 const PH={dev:null,st:null};
@@ -159,7 +169,7 @@ VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))retur
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
 function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
  g.classList.toggle("editing",!!MG.edit);
- g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}" data-tile="${t.id}"><header class="th" data-grip="${t.id}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(t.title||T.name)}</h3>
+ g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${t.id}"><header class="th" data-grip="${t.id}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(t.title||T.name)}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${t.id}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${t.id}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
   <button class="btn icon ghost sm" data-act="monTile" data-arg="${t.id}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit&&T.sizes.length>1?`<span class="rz" data-rz="${t.id}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles()}
@@ -201,14 +211,14 @@ function moveResize(e){const r=MG.rs,T=TILES[r.t.type],step=CELL+GAP;
  const best=T.sizes.filter(s=>s[0]<=MG.cols).reduce((b,s)=>{const d=Math.hypot(s[0]-ww,s[1]-hh);return !b||d<b.d?{s,d}:b},null);if(!best)return;
  if(best.s[0]===r.t.w&&best.s[1]===r.t.h)return;
  MG.tiles.forEach((x,i)=>{x.x=r.orig[i].x;x.y=r.orig[i].y});r.t.w=best.s[0];r.t.h=best.s[1];packTiles(MG.tiles,MG.cols,r.t);placeAll()}
-ACT.monSize=a=>{const t=MG.tiles.find(x=>x.id===a);if(!t)return;const L=TILES[t.type].sizes;const i=L.findIndex(s=>s[0]===t.w&&s[1]===t.h);const n=L[(i+1)%L.length];t.w=n[0];t.h=n[1];packTiles(MG.tiles,MG.cols,t);placeAll();fillTiles();saveLayout()};
+ACT.monSize=a=>{const t=MG.tiles.find(x=>x.id===a);if(!t)return;const L=sizesBy(TILES[t.type]).filter(s=>s[0]<=MG.cols);const i=L.findIndex(s=>s[0]===t.w&&s[1]===t.h);const n=L[(i+1)%L.length];t.w=n[0];t.h=n[1];packTiles(MG.tiles,MG.cols,t);placeAll();fillTiles();saveLayout()};
 ACT.monEdit=()=>{MG.edit=!MG.edit;if(!MG.edit)saveLayout();route()};
 ACT.monReset=async()=>{if(!await confirmDo("Put this device's Monitor back to the default tiles?","Reset"))return;if(S.prefs.mon){delete S.prefs.mon[monKey()];delete S.prefs.mon[S.phone?"_phone":"_default"]}MG.tiles=monLayout();saveLayout();route()};
 addEventListener("hashchange",()=>{if(S.view!=="monitor"&&MG.edit){MG.edit=false;saveLayout()}});
 
 // ---- tile menu, adding tiles, options ----
 ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const items=typeof T.items==="function"?T.items(MG.m||{}):(T.items||[]);
- const f=[{key:"size",label:"Size (squares)",type:"select",value:t.w+"x"+t.h,options:T.sizes.map(s=>[s[0]+"x"+s[1],s[0]+" × "+s[1]])}];
+ const f=[{key:"size",label:"Size (squares)",type:"select",value:t.w+"x"+t.h,options:sizesBy(T).map(s=>[s[0]+"x"+s[1],s[0]+" × "+s[1]+(s===T.sizes[0]?" (default)":"")])}];
  if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items});
  else if(items.length)items.forEach((it,i)=>f.push({key:"i"+i,label:it[1],type:"check",value:!(t.hide||{})[it[0]]}));
  if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
@@ -282,14 +292,14 @@ const SAMPLE_TOP={cpu:[{name:"chrome",count:9,pct:12.4},{name:"Code",count:4,pct
  gpu:[{name:"Game",count:1,pct:64},{name:"dwm",count:1,pct:7.5},{name:"chrome",count:2,pct:3.1}],
  net:[{name:"qbittorrent",count:1,pct:71,rate:9.1e6,rx:8.6e6,tx:5e5},{name:"chrome",count:9,pct:22,rate:2.8e6,rx:2.7e6,tx:1e5},{name:"OneDrive",count:1,pct:7,rate:9e5,rx:1e5,tx:8e5}],
  disk:[{name:"MsMpEng",count:1,pct:48,rate:4.2e7},{name:"chrome",count:9,pct:30,rate:2.6e7},{name:"System",count:1,pct:22,rate:1.9e7}]};
-function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";const mt=MG.top;if(/^top/.test(k)&&!MG.top)MG.top=SAMPLE_TOP;try{body=T.draw(m,()=>true,{id:"preview",hide:{}})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}MG.top=mt;
+function monPreview(el,k){const T=TILES[k];if(!T||!el)return;const sz=T.sizes[0],p=px({x:0,y:0,w:sz[0],h:sz[1]}),m=MG.m||(S.phone?null:SAMPLE_M)||SAMPLE_M;let body="";const mt=MG.top;if(/^top/.test(k)&&!MG.top)MG.top=SAMPLE_TOP;try{body=T.draw(m,()=>true,{id:"preview",hide:{},w:sz[0],h:sz[1]})}catch(e){body=`<p class="xs muted">Shows live readings once added.</p>`}MG.top=mt;
  const k2=Math.min(1,340/p.width,300/p.height);
- el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
+ el.innerHTML=`<div class="tprevbox" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><header class="th"><h3>${esc(T.name)}</h3></header><div class="tb2">${body}</div></section></div><p class="xs muted" style="margin-top:6px">${sz[0]}×${sz[1]} squares${MG.m?"":" · sample readings"}</p>`}
 
 // ---------- 0.7.6 ----------
 // scroll bars: a tile whose content scrolls keeps a gap between the bar and its values;
 // a to-do item too long for its row scrolls its text
-function tileFit(el){el.classList.toggle("sc",el.scrollHeight>el.clientHeight+1);
+function tileFit(el){const over=el.scrollHeight-el.clientHeight;el.classList.toggle("sc",over>4);el.classList.toggle("nosc",over>0&&over<=4);
  el.querySelectorAll(".tdx").forEach(x=>{const i=x.firstElementChild;if(!i)return;const over=i.scrollWidth-x.clientWidth;x.classList.toggle("ov",over>2);if(over>2){x.style.setProperty("--ov",-over+"px");x.style.setProperty("--ovs",Math.max(4,over/22)+"s")}})}
 // Performance dashboard: the readings as stacked graphs, one under the other (CPU, memory,
 // GPU or temperature), over the last minutes this page has seen
