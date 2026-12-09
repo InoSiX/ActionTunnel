@@ -67,7 +67,7 @@ func (a *App) webUIRelayLoop() {
 	wui.Unlock()
 	for {
 		if upnp {
-			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0)
+			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0, nil, nil)
 			wui.Lock()
 			if err == nil {
 				wui.port, wui.mapped, wui.err = ext, true, ""

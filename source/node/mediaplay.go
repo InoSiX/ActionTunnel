@@ -538,16 +538,25 @@ func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "only the master or a user who may add storage can install ffmpeg")
 		return
 	}
-	u, err := ffmpegDownload()
+	already, err := a.startFfmpegInstall(c)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
+	writeJSON(w, 200, map[string]any{"ok": true, "already": already})
+}
+
+// startFfmpegInstall starts the download in the background (0.8.8: shared with Install
+// missing programs on a device's page); already is true when one is running.
+func (a *App) startFfmpegInstall(c *Ctx) (already bool, err error) {
+	u, err := ffmpegDownload()
+	if err != nil {
+		return false, err
+	}
 	ffmpegInstall.Lock()
 	if s := ffmpegInstall.st.State; s == "downloading" || s == "unpacking" {
 		ffmpegInstall.Unlock()
-		writeJSON(w, 200, map[string]any{"ok": true, "already": true})
-		return
+		return true, nil
 	}
 	ffmpegInstall.st = ffmpegState{State: "downloading", Started: time.Now().Unix()}
 	ffmpegInstall.Unlock()
@@ -583,7 +592,7 @@ func (a *App) hFfmpegInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		ffmpegSet(func(s *ffmpegState) { s.State, s.Version = "done", line })
 		a.auditLog(c, "ffmpeg.install", line, true)
 	}()
-	writeJSON(w, 200, map[string]any{"ok": true})
+	return false, nil
 }
 
 // progressReader counts what was read, for the install's progress.

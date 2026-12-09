@@ -795,7 +795,20 @@ fun TalkButton(modifier: Modifier = Modifier, onDark: Boolean = false) {
     val bg = if (active) MaterialTheme.colorScheme.primary else if (onDark) Color(0x33FFFFFF) else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (active) MaterialTheme.colorScheme.onPrimary else if (onDark) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier.clip(RoundedCornerShape(24.dp)).background(bg)
-        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); NativeVoice.talk(true); waitForUpOrCancellation(); NativeVoice.talk(false) } }
+        // 0.8.9: held until the finger lifts, wherever it slides: the press is taken before a
+        // scrolling list or the room's screen can claim it, so a small move no longer lets go
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false); down.consume()
+                NativeVoice.talk(true)
+                try {
+                    do {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        e.changes.forEach { it.consume() }
+                    } while (e.changes.any { it.pressed })
+                } finally { NativeVoice.talk(false) }
+            }
+        }
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Icon(if (v.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))

@@ -84,6 +84,23 @@ func (a *App) createSiteLocked(user, pw, siteName, devName, totpSecret string) (
 	return u, key, nil
 }
 
+// installNetLocked applies the install's choice for the router (0.8.8). On (the default):
+// the router opens this device's port by UPnP and the device announces its outside port,
+// so devices away from home connect to it directly. Off: it is reached on the home
+// network, and from outside through the Cluster Master. nil keeps the defaults.
+// Caller holds a.mu.
+func (a *App) installNetLocked(upnp *bool) {
+	if upnp == nil {
+		return
+	}
+	a.node.UPnP = *upnp
+	if *upnp && a.node.Mode == "lan" {
+		a.node.Mode = "direct"
+	} else if !*upnp && a.node.Mode == "direct" {
+		a.node.Mode = "lan"
+	}
+}
+
 func (a *App) finishSetupLocked() {
 	a.publishSelfLocked()
 	a.saveNode()
@@ -108,7 +125,10 @@ func (a *App) hSetup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "missing request header")
 		return
 	}
-	var in struct{ Code, User, Password, Name, Site, Totp, TotpSecret string }
+	var in struct {
+		Code, User, Password, Name, Site, Totp, TotpSecret string
+		UPnP                                               *bool
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -126,6 +146,7 @@ func (a *App) hSetup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, err.Error())
 		return
 	}
+	a.installNetLocked(in.UPnP)
 	u, key, err := a.createSiteLocked(in.User, in.Password, in.Site, in.Name, in.TotpSecret)
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -242,7 +263,10 @@ func (a *App) hSetupJoin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "missing request header")
 		return
 	}
-	var in struct{ Address, User, Password, Totp, Code, FP string }
+	var in struct {
+		Address, User, Password, Totp, Code, FP string
+		UPnP                                    *bool
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -257,6 +281,7 @@ func (a *App) hSetupJoin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, err.Error())
 		return
 	}
+	a.installNetLocked(in.UPnP)
 	a.mu.Unlock()
 	if err := a.joinSite(in.Address, strings.TrimSpace(in.User), in.Password, in.Totp, in.FP); err != nil {
 		if errors.Is(err, errTotpNeeded) {
@@ -378,9 +403,16 @@ func (a *App) firstRun() {
 		return
 	}
 	os.Remove(p)
-	var f struct{ Mode, Site, Name, User, Password, Address, Totp string }
+	var f struct{ Mode, Site, Name, User, Password, Address, Totp, UPnP string }
 	if json.Unmarshal(b, &f) != nil {
 		return
+	}
+	if f.UPnP == "true" || f.UPnP == "false" { // the install wizard's choice (0.8.8)
+		on := f.UPnP == "true"
+		a.mu.Lock()
+		a.installNetLocked(&on)
+		a.saveNode()
+		a.mu.Unlock()
 	}
 	result := "ok"
 	switch f.Mode {

@@ -638,7 +638,13 @@ func upnpMap(port int, proto, desc string) error {
 // holds it (several PCs behind one router all listen on 47110), the next free one of
 // the ten after it is used (0.6.2). Before, the second device's mapping simply failed,
 // and its dynamic DNS name led to the first device. prefer is the port used last time.
-func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
+//
+// 0.8.8: avoid lists outside ports that lead elsewhere (another device's announced port,
+// the cluster's service ports that are often forwarded by hand), and check, when set,
+// tells whether a mapped port really reaches this device: false means it answers as
+// another device (a forward set by hand on the router wins over the UPnP one), so the
+// mapping is removed and the next port tried. prefer is never skipped by avoid.
+func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool) (int, error) {
 	g, err := findIGD()
 	if err != nil {
 		return 0, err
@@ -655,6 +661,9 @@ func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
 	var last error
 	taken := []string{}
 	for _, ext := range cands {
+		if ext != prefer && avoid[ext] {
+			continue
+		}
 		if m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}}); err == nil && m["NewInternalClient"] != "" {
 			if m["NewInternalClient"] != g.local || m["NewInternalPort"] != strconv.Itoa(internal) {
 				taken = append(taken, fmt.Sprintf("%d (%s)", ext, m["NewInternalClient"]))
@@ -669,6 +678,12 @@ func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
 		err := add("3600")
 		if err != nil {
 			err = add("0") // some routers only accept permanent leases
+		}
+		if err == nil && check != nil && !check(ext) {
+			g.soap("DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
+			taken = append(taken, fmt.Sprintf("%d (forwarded to another device)", ext))
+			last = errors.New("every free outside port leads to another device")
+			continue
 		}
 		if err == nil {
 			return ext, nil
@@ -845,7 +860,8 @@ func (a *App) netOnce(reset bool) {
 		if prefer == 0 && had {
 			prefer = oldPort
 		}
-		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer)
+		avoid, check := a.outsidePortGuards(port)
+		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check)
 		if had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
 		}
@@ -911,6 +927,53 @@ func (a *App) netOnce(reset bool) {
 	netState.Lock()
 	netState.checkedAt = time.Now()
 	netState.Unlock()
+}
+
+// outsidePortGuards (0.8.8): with UPnP on for every device, several devices behind one
+// router ask for outside ports at once, and the router may also forward some by hand
+// (e.g. 47110-47112 to the Cluster Master). avoid holds the outside ports other devices
+// at home announce, and this device's port + 1..4 (discovery, VPN, web interface relay,
+// remote screen relay), which the Cluster Master uses. check asks the public address
+// whether a port answers as this device; when the router cannot loop back (no answer),
+// the port is kept.
+func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool) {
+	avoid := map[int]bool{}
+	for i := 1; i <= 4; i++ {
+		avoid[port+i] = true
+	}
+	a.mu.Lock()
+	me := a.node.NodeID
+	for _, r := range a.recList("node") {
+		if r.ID == me {
+			continue
+		}
+		if n := decode[NodeRec](r); n != nil && a.atHomeLocked(n) && a.announcesOutsideLocked(r.ID, n) {
+			avoid[n.outsidePort()] = true
+		}
+	}
+	a.mu.Unlock()
+	ip, _ := upnpExternalIP()
+	if x := net.ParseIP(ip); x == nil || x.IsPrivate() {
+		return avoid, nil
+	}
+	check := func(ext int) bool {
+		cl := insecureClient(3 * time.Second)
+		resp, err := cl.Get("https://" + net.JoinHostPort(ip, strconv.Itoa(ext)) + "/api/status")
+		if err != nil {
+			return true // no loopback on this router: nothing to tell
+		}
+		defer resp.Body.Close()
+		var st struct{ Node string }
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || st.Node == "" {
+			return true
+		}
+		if st.Node != me {
+			logf("UPnP: outside port %d answers as another device (forwarded by hand?); trying the next one", ext)
+			return false
+		}
+		return true
+	}
+	return avoid, check
 }
 
 // unmapIfMapped removes this node's router port mapping, if it made one.

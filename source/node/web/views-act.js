@@ -242,7 +242,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
    <button class="btn sm ghost icon" data-act="mbAudio" title="Microphone, speakers and push-to-talk key" aria-label="Audio settings">${svg("settings",16)}</button><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="mbPop" title="Pop out: voice moves to a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</div></div>`;
  const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;
  $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
- const b=$("#mbptt");const dn=e=>{e.preventDefault();mbTalk(true)},up=()=>mbTalk(false);b.addEventListener("pointerdown",dn);b.addEventListener("pointerup",up);b.addEventListener("pointerleave",()=>{if(MB.held)up()})}
+ pttBind($("#mbptt"),()=>mbTalk(true),()=>mbTalk(false))}
 // Mumble messages are HTML: only text, line breaks, links and pictures are kept. 0.7.7: pictures
 // (an <img> with a data: URL, as Mumla on Android and Mumble send them) show; before, only
 // the text was kept, so a picture from a phone arrived as an empty line.

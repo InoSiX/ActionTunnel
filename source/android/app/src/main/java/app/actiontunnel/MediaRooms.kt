@@ -641,7 +641,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 if (cover != null) Box(Modifier.align(Alignment.Center).padding(24.dp)) { cover() }
                 if ((controls || r?.b("playing") != true) && r != null && r.s("loc").isNotEmpty() && s.ended.isEmpty())
                     RoomBar(s, r, full, Modifier.align(Alignment.BottomCenter), onFull = { full = !full; touched = System.currentTimeMillis() }) { touched = System.currentTimeMillis() }
-                if (immersive && controls && NativeVoice.owner == "room:$id" && NativeVoice.connected) TalkButton(Modifier.align(Alignment.TopEnd).padding(12.dp), onDark = true)
+                if (immersive && (controls || NativeVoice.held) && NativeVoice.owner == "room:$id" && NativeVoice.connected) TalkButton(Modifier.align(Alignment.TopEnd).padding(12.dp), onDark = true)
                 if (immersive) IconButton(onClose, Modifier.align(Alignment.TopStart).padding(4.dp)) { if (controls) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Leave the room", tint = Color.White) }
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.TopCenter).padding(12.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
             }

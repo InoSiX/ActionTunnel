@@ -14,8 +14,8 @@ can host your own push gateway.
 | `windows/ActionTunnel-0.7.3-Setup.exe` | Windows installer: service, app and sensor helper | Run it and follow the wizard (Windows asks once for administrator rights). It updates an earlier version in place and keeps your settings. Remove it in Settings › Apps, like any program. `windows/app/` holds the same files, used by devices that update themselves. |
 | `android/ActionTunnel-0.7.3.apk` | Android app (Android 10+) | Open the APK on the phone. It installs over earlier versions. |
 | `synology/ActionTunnel-0.7.3-x86_64.spk` | DSM 7 package (x86-64, e.g. DS1019+) | Package Center › Manual Install. |
-| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary | `sudo apt install ./actiontunnel_0.7.3_arm64.deb` |
-| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary | `sudo apt install ./actiontunnel_0.7.3_amd64.deb` |
+| `raspberry-pi-arm64/` | `.deb` for Raspberry Pi OS 64-bit, plus the bare binary: the service, and (0.8.8) the desktop app, Menu › Internet › Action Tunnel | `sudo apt install ./actiontunnel_0.7.3_arm64.deb` |
+| `linux-x64/` | `.deb` for Debian/Ubuntu x64, plus the bare binary: the service and the desktop app | `sudo apt install ./actiontunnel_0.7.3_amd64.deb` |
 | `updates/stable/manifest.json` | Signed list of this release's files | Read by the **Check for updates** button on every device |
 | `source/` | Everything needed to rebuild | `source/build.sh` |
 | `mockups/` | Design screens | — |
