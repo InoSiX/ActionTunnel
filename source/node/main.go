@@ -474,13 +474,14 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	if a.node.NodeID == "" {
 		a.migrate()
 	}
+	log.Printf("Action Tunnel %s starting", version) // 0.8.8: which program a failed start was
 	if err := v.Load("site.dat", &a.db); err != nil && !errors.Is(err, os.ErrNotExist) {
 		// 0.8.8: a damaged cluster database (a crash while it was being saved) used to stop the
 		// service at every start. It is set aside and this device starts with an empty one,
 		// which it fills again from the other devices of the cluster (found on the network by
 		// their beacons; sync.go). Only a device that belongs to a cluster can do that.
 		if !a.inSite() {
-			log.Fatalf("cannot read the cluster database: %v", err)
+			log.Fatalf("cannot read the cluster database: %v (this device is not in a cluster, so it cannot get it again)", err)
 		}
 		bad := filepath.Join(dataDir, "site.dat.damaged-"+time.Now().Format("20060102-150405"))
 		if rerr := os.Rename(filepath.Join(dataDir, "site.dat"), bad); rerr != nil {
