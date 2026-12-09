@@ -92,7 +92,13 @@ namespace ActionTunnel.Desktop
                     (cert != null && PinnedFingerprint() != "" && Sha256Hex(cert.GetRawCertData()) == PinnedFingerprint());
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                // 0.8.8: how the app ended, next to its browser's log (webview2.log)
+                AppDomain.CurrentDomain.UnhandledException += (o, e) => WebViewDiag.Log("UNHANDLED " + e.ExceptionObject);
+                Application.ThreadException += (o, e) => WebViewDiag.Log("UI thread exception " + e.Exception);
+                Microsoft.Win32.SystemEvents.SessionEnding += (o, e) => WebViewDiag.Log("Windows session ending: " + e.Reason);
+                WebViewDiag.Log("tray app started");
                 Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true)));
+                WebViewDiag.Log("tray app exiting");
             }
         }
 
@@ -124,8 +130,11 @@ namespace ActionTunnel.Desktop
                 // (remote screen › settings). With some drivers its H.264 decoder hung the whole
                 // app on the remote screen's video; the processor decodes 1080p60 with ease.
                 var hw = WinStore.Get("app", "hwdecode") == "1";
-                var opts = new CoreWebView2EnvironmentOptions(hw ? "" : "--disable-accelerated-video-decode");
+                var args = hw ? "" : "--disable-accelerated-video-decode";
+                var opts = new CoreWebView2EnvironmentOptions(args);
+                WebViewDiag.Log($"creating environment (hardware video decoding {(hw ? "on" : "off")})");
                 env = CoreWebView2Environment.CreateAsync(null, data, opts);
+                env.ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion) WebViewDiag.Watch(t.Result, args); else WebViewDiag.Log("environment failed: " + t.Exception?.GetBaseException().Message); });
             }
             return env;
         }
@@ -209,7 +218,7 @@ namespace ActionTunnel.Desktop
             if (!System.Text.RegularExpressions.Regex.IsMatch(route, @"^[a-z]+(/[A-Za-z0-9_.\-]+){0,3}$")) return;
             Ui(() =>
             {
-                if (pops.TryGetValue(route, out var f) && !f.IsDisposed) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
+                if (pops.TryGetValue(route, out var f) && !f.IsDisposed && !f.Ending) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
                 f = new PopForm(route);
                 pops[route] = f;
                 f.Show();
@@ -217,7 +226,12 @@ namespace ActionTunnel.Desktop
             });
         }
 
-        public void PopClosed(string route) { pops.Remove(route); SavePops(); }
+        public void PopClosed(string route, PopForm form)
+        {
+            // a window still blanking its page can close after a new one for the same route opened
+            if (pops.TryGetValue(route, out var cur) && cur != form) return;
+            pops.Remove(route); SavePops();
+        }
         void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/")))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
@@ -243,10 +257,11 @@ namespace ActionTunnel.Desktop
             if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
             Ui(() =>
             {
-                if (dsms.TryGetValue(key, out var f) && !f.IsDisposed) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
+                if (dsms.TryGetValue(key, out var f) && !f.IsDisposed && !f.Ending) { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); return; }
                 f = new DsmForm(url, title, key, insecure);
                 dsms[key] = f;
-                f.FormClosed += (o, e) => dsms.Remove(key);
+                var mine = f;
+                f.FormClosed += (o, e) => { if (dsms.TryGetValue(key, out var cur) && cur == mine) dsms.Remove(key); };
                 f.Show();
             });
         }
@@ -317,22 +332,55 @@ namespace ActionTunnel.Desktop
             var r = MessageBox.Show("Close the Action Tunnel tray app?\n\nThe Action Tunnel service keeps running. Until the tray app starts again, remote lock, display off, shut-down countdowns and scripts that run as you are not available.",
                 "Action Tunnel", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (r != DialogResult.OK) return;
+            QuitNow();
+        }
+
+        /// <summary>Closes the tray app without asking (the page's own Quit, or after the question above).</summary>
+        public async void QuitNow()
+        {
+            if (Quitting) return;
             icon.Visible = false;
             Quitting = true;
-            helper.Stop();
+            try { helper.Stop(); } catch { }
+            await ShutdownAsync("quit");
             Application.Exit();
         }
 
         /// <summary>0.8.2: closes the tray app and its browser completely and opens it again, with its window
         /// (video decoding settings and newly installed Windows video extensions apply only to a new browser).</summary>
-        public void Restart()
+        public async void Restart()
         {
+            if (Quitting) return;
             try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--relaunch " + Process.GetCurrentProcess().Id) { UseShellExecute = false }); }
             catch { return; }
             icon.Visible = false;
             Quitting = true;
             try { helper.Stop(); } catch { }
+            await ShutdownAsync("restart");
             Application.Exit();
+        }
+
+        /// <summary>
+        /// 0.8.8: closes the app in order before it exits, so its browser (msedgewebview2.exe) takes down
+        /// its graphics work itself instead of being cut off. Application.Exit alone neither closes nor
+        /// disposes the windows: every WebView2 controller was still open, with remote screen video or a
+        /// Watch Together film possibly playing, when the process ended, and the browser and its GPU
+        /// process then went down together while the graphics driver was busy (a VIDEO_SCHEDULER_INTERNAL_ERROR
+        /// blue screen was seen in msedgewebview2.exe as it exited). Steps: stop screen sharing served by
+        /// this app, blank every page (stops video, WebRTC and animation), close each WebView2 controller
+        /// while its window still exists, then wait for the browser process to end. About 7 s at most.
+        /// </summary>
+        async Task ShutdownAsync(string why)
+        {
+            var sw = Stopwatch.StartNew();
+            WebViewDiag.Log($"shutdown ({why}): start");
+            try { await RtcStreamer.StopAllAsync(2000); } catch { }
+            var forms = Application.OpenForms.OfType<WebForm>().ToList();
+            try { await Task.WhenAll(forms.Select(f => f.DrainAsync(1000))); } catch { }
+            WebViewDiag.Log($"shutdown: {forms.Count} page(s) blanked after {sw.ElapsedMilliseconds} ms");
+            foreach (var f in forms) { try { f.ReleaseWeb(); f.Close(); } catch { } }
+            await WebViewDiag.WaitForBrowserExitAsync(4000);
+            WebViewDiag.Log($"shutdown ({why}): done after {sw.ElapsedMilliseconds} ms");
         }
     }
 
@@ -549,6 +597,8 @@ namespace ActionTunnel.Desktop
             try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
             catch { return false; }
             await web.EnsureCoreWebView2Async(await Program.EnvAsync());
+            WebViewDiag.Attach(web.CoreWebView2, Describe());
+            web.CoreWebView2.ProcessFailed += OnProcessFailed;
             var st = web.CoreWebView2.Settings;
             st.AreDevToolsEnabled = false;
             st.IsStatusBarEnabled = false;
@@ -585,6 +635,86 @@ namespace ActionTunnel.Desktop
                 if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && IsOwnPage(e.Uri)) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
+        }
+
+        protected string Describe() => GetType().Name + (Key != "" ? " " + Key : "");
+
+        /// <summary>
+        /// 0.8.8: what the browser reports when one of its processes fails. Everything is logged
+        /// (webview2.log). The GPU process is restarted by WebView2 itself; a page whose renderer
+        /// ended is reloaded once it can be (at most every 10 s, so a page that crashes at once does
+        /// not loop); when the browser process itself is gone this window's browser cannot recover,
+        /// and the tray app says so (Restart the tray app).
+        /// </summary>
+        DateTime lastRecover = DateTime.MinValue;
+        void OnProcessFailed(object s, CoreWebView2ProcessFailedEventArgs e)
+        {
+            if (IsDisposed || releasing) return;
+            switch (e.ProcessFailedKind)
+            {
+                case CoreWebView2ProcessFailedKind.RenderProcessExited:
+                    if (DateTime.UtcNow - lastRecover < TimeSpan.FromSeconds(10)) { WebViewDiag.Log(Describe() + ": renderer failed again within 10 s; not reloading"); return; }
+                    lastRecover = DateTime.UtcNow;
+                    BeginInvoke((Action)(async () => { await Task.Delay(500); if (!IsDisposed && !releasing) try { web.CoreWebView2?.Reload(); WebViewDiag.Log(Describe() + ": reloaded after renderer failure"); } catch { } }));
+                    break;
+                case CoreWebView2ProcessFailedKind.BrowserProcessExited:
+                    TrayContext.Current?.Toast("Action Tunnel", "The app's browser stopped unexpectedly. Right-click the tray icon › Restart the tray app.", ToolTipIcon.Warning);
+                    break;
+            }
+        }
+
+        // 0.8.8: an orderly end for this window's browser. Closing a window first blanks its page
+        // (video, WebRTC, WebGL and animations stop and let go of the graphics card), then closes
+        // its WebView2 controller while the window still exists, instead of leaving the controller
+        // to be torn down with the window or with the process.
+        bool drained, releasing;
+        /// <summary>True from the moment the window started closing: it is not shown again.</summary>
+        public bool Ending => drained || releasing;
+
+        /// <summary>Navigates to about:blank and waits for it (at most ms), so the page's media and GPU work stop.</summary>
+        public async Task DrainAsync(int ms)
+        {
+            var core = web.CoreWebView2;
+            if (core == null || drained) return;
+            drained = true;
+            var done = new TaskCompletionSource<bool>();
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> h = (o, a) => done.TrySetResult(true);
+            try
+            {
+                core.NavigationCompleted += h;
+                core.Navigate("about:blank");
+                await Task.WhenAny(done.Task, Task.Delay(ms));
+            }
+            catch { }
+            finally { try { core.NavigationCompleted -= h; } catch { } }
+        }
+
+        /// <summary>Closes this window's WebView2 controller (WebView2.Dispose) while the window handle is alive. Once.</summary>
+        public void ReleaseWeb()
+        {
+            if (releasing) return;
+            releasing = true;
+            try { pttTimer?.Stop(); } catch { }
+            var had = web.CoreWebView2 != null;
+            try { web.Dispose(); } catch (Exception e) { WebViewDiag.Log(Describe() + ": closing the browser failed: " + e.Message); }
+            if (had) WebViewDiag.Log(Describe() + ": browser closed");
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            // a window the person closes: hide it, blank its page, then close it for real.
+            // Not when Windows or the app is ending (the app's own shutdown blanks every page first).
+            if (e.Cancel || drained || web.CoreWebView2 == null || e.CloseReason != CloseReason.UserClosing || TrayContext.Quitting) return;
+            e.Cancel = true;
+            Hide();
+            BeginInvoke((Action)(async () => { await DrainAsync(1000); if (!IsDisposed) Close(); }));
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            ReleaseWeb();
+            base.OnFormClosed(e);
         }
 
         /// <summary>
@@ -745,7 +875,9 @@ namespace ActionTunnel.Desktop
                 case "win:min": WindowState = FormWindowState.Minimized; return true;
                 case "win:max": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return true;
                 case "win:close": Close(); return true;
-                case "win:quit": Application.Exit(); return true;
+                case "win:quit": // 0.8.8: the same orderly close as the tray's "Close the tray app"
+                    if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();
+                    return true;
             }
             if (msg.StartsWith("win:glass:")) { SetGlass(msg.EndsWith("1")); return true; }
             if (msg.StartsWith("win:bg:") && glass) return true;
@@ -1040,7 +1172,7 @@ namespace ActionTunnel.Desktop
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.UserClosing)
+            if (e.CloseReason == CloseReason.UserClosing && !TrayContext.Quitting)
             {
                 e.Cancel = true; // minimise to the tray
                 Hide();
@@ -1118,7 +1250,7 @@ namespace ActionTunnel.Desktop
         {
             base.OnFormClosed(e);
             // closed by the person: it does not come back at the next start
-            if (!TrayContext.Quitting) TrayContext.Current?.PopClosed(route);
+            if (!TrayContext.Quitting) TrayContext.Current?.PopClosed(route, this);
         }
     }
 

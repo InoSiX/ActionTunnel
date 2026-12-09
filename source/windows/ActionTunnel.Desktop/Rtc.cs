@@ -70,6 +70,15 @@ namespace ActionTunnel.Desktop
         public static readonly ConcurrentDictionary<string, string> AgentSessions = new ConcurrentDictionary<string, string>();
         public static int Count => Active.Count + AgentSessions.Count;
         public static void StopAll() { foreach (var s in Active.Values.ToList()) s.Stop(); }
+        /// <summary>0.8.8: stops screen sharing served by this app and waits (at most ms) until each has let go of its capture device.</summary>
+        public static async Task StopAllAsync(int ms)
+        {
+            var all = Active.Values.ToList();
+            if (all.Count == 0) return;
+            foreach (var s in all) s.Stop();
+            await Task.WhenAny(Task.WhenAll(all.Select(s => s.ended.Task)), Task.Delay(ms));
+        }
+        readonly TaskCompletionSource<bool> ended = new TaskCompletionSource<bool>();
         public void Stop() { try { stop.Cancel(); } catch { } }
 
         public async Task RunAsync(TrayContext tray)
@@ -98,6 +107,10 @@ namespace ActionTunnel.Desktop
                 tray?.RtcChanged();
                 tray?.Toast("Action Tunnel", why == null ? "Screen sharing has ended." : "Screen sharing has ended: " + why);
                 desk.Dispose();
+                // 0.8.8: the capture device (D3D11, desktop duplication) is released on the desktop thread;
+                // wait for it, so neither the agent process nor the app ends with it still open
+                await Task.Run(() => desk.Join(3000));
+                ended.TrySetResult(true);
             }
         }
 
@@ -503,5 +516,7 @@ namespace ActionTunnel.Desktop
         }
 
         public void Dispose() { try { q.CompleteAdding(); } catch { } }
+        /// <summary>Waits until the queued work (such as releasing the capture device) has run.</summary>
+        public bool Join(int ms) { try { return t.Join(ms); } catch { return true; } }
     }
 }

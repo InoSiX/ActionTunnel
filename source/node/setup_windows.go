@@ -133,11 +133,19 @@ func startAgentInSession(exe, args string, session uint32) (windows.Handle, erro
 	return pi.Process, nil
 }
 
+// stopAgent ends the remote screen's agent. 0.8.8: by the time this runs the session has closed
+// the agent's WebSocket, which makes the agent release its capture device (D3D11 desktop
+// duplication) and exit by itself; it gets 3 s for that before it is terminated. Terminating
+// it at once cut it off while its graphics work was still being torn down.
 func stopAgent(h windows.Handle) {
-	if h != 0 {
-		windows.TerminateProcess(h, 0)
-		windows.CloseHandle(h)
+	if h == 0 {
+		return
 	}
+	if ev, _ := windows.WaitForSingleObject(h, 3000); ev != windows.WAIT_OBJECT_0 {
+		logf("remote screen: the agent did not end within 3 s; terminating it")
+		windows.TerminateProcess(h, 0)
+	}
+	windows.CloseHandle(h)
 }
 
 // consoleSession: the session shown on the PC's screen, signed in or not (the sign-in screen

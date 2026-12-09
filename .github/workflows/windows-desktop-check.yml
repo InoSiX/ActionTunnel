@@ -1,0 +1,21 @@
+# Compiles the Windows tray app (ActionTunnel.Desktop) on Claude's branches, so changes to it
+# are known to build before they reach main. Nothing is signed or published.
+name: Windows desktop compile check
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["source/windows/**", ".github/workflows/windows-desktop-check.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build ActionTunnel.Desktop
+        run: dotnet build source/windows/ActionTunnel.Desktop -c Release -o out -nologo -warnaserror:CS4014
