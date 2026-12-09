@@ -144,6 +144,7 @@ func (a *App) wipeSite(why string) {
 	a.mu.Unlock()
 	for _, f := range []string{"jobs.dat", "history.dat", "notes.dat", sessionsFile} {
 		os.Remove(filepath.Join(a.dir, f))
+		os.Remove(filepath.Join(a.dir, f+".bak")) // 0.8.8: Vault.Save keeps the previous copy
 	}
 	logf("cluster configuration wiped: %s; restarting", why)
 	time.Sleep(500 * time.Millisecond)

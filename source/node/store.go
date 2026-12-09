@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -66,6 +67,11 @@ func unseal(key, b []byte) ([]byte, error) {
 	return g.Open(nil, b[4:16], b[16:], magic)
 }
 
+// Save writes a sealed file so that a crash or power cut at any moment leaves either the
+// old or the new copy readable. 0.8.8: the new copy is flushed to the disk before it replaces
+// the old one (a rename without that could leave an empty or garbled file after a blue screen:
+// SiX-MegaServer's site.dat, 2026-12-08), and the copy it replaces is kept as name.bak, which
+// Load falls back to.
 func (v *Vault) Save(name string, obj any) error {
 	b, err := json.Marshal(obj)
 	if err != nil {
@@ -73,22 +79,59 @@ func (v *Vault) Save(name string, obj any) error {
 	}
 	p := filepath.Join(v.dir, name)
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, seal(v.key, b), 0o600); err != nil {
+	if err := writeSynced(tmp, seal(v.key, b)); err != nil {
 		return err
+	}
+	if _, err := os.Stat(p); err == nil {
+		os.Rename(p, p+".bak")
 	}
 	return os.Rename(tmp, p)
 }
 
+// writeSynced writes a file and flushes it to the disk before returning.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (v *Vault) loadRaw(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return unseal(v.key, b)
+}
+
+// Load reads a sealed file. When it is damaged, the previous copy (name.bak) is used instead,
+// if that one is good. When it is missing but a finished new copy (name.tmp) is there, the
+// device stopped between the two renames of Save, and that copy is used. A file that was
+// deleted on purpose stays deleted (its .bak is not brought back). The error is the file's own.
 func (v *Vault) Load(name string, obj any) error {
-	b, err := os.ReadFile(filepath.Join(v.dir, name))
-	if err != nil {
-		return err
+	p := filepath.Join(v.dir, name)
+	pl, err := v.loadRaw(p)
+	if err == nil {
+		return json.Unmarshal(pl, obj)
 	}
-	pl, err := unseal(v.key, b)
-	if err != nil {
-		return err
+	alt := p + ".bak"
+	if errors.Is(err, os.ErrNotExist) {
+		alt = p + ".tmp"
 	}
-	return json.Unmarshal(pl, obj)
+	if bp, aerr := v.loadRaw(alt); aerr == nil && json.Unmarshal(bp, obj) == nil {
+		log.Printf("%s could not be read (%v); using %s", name, err, filepath.Base(alt))
+		return nil
+	}
+	return err
 }
 
 // passKey derives a key from a passphrase (config export, user key wrapping).
