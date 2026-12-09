@@ -1094,7 +1094,9 @@ func (a *App) nodeDirectory() []map[string]any {
 			addrs = append(addrs, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 		}
 		pub := []string{}
-		if dn := a.ddnsForLocked(n); dn != "" {
+		if !a.announcesOutsideLocked(r.ID, n) {
+			// 0.8.8: only an outside address that leads to this device
+		} else if dn := a.ddnsForLocked(n); dn != "" {
 			pub = append(pub, net.JoinHostPort(dn, strconv.Itoa(n.outsidePort())))
 		} else if n.PublicIP != "" { // the public IP only for a device without a name (0.6.2)
 			pub = append(pub, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.outsidePort())))
@@ -1645,9 +1647,11 @@ func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
 		cands = append(cands, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 	}
 	a.mu.Lock()
-	dn := a.ddnsForLocked(n)
+	dn, ext := a.ddnsForLocked(n), a.announcesOutsideLocked(id, n)
 	a.mu.Unlock()
-	if dn != "" {
+	if !ext {
+		// 0.8.8: no outside address of its own; the home addresses above, or the Cluster Master
+	} else if dn != "" {
 		cands = append(cands, net.JoinHostPort(dn, strconv.Itoa(n.outsidePort())))
 	} else if n.PublicIP != "" { // the public IP only for a device without a name (0.6.2)
 		cands = append(cands, net.JoinHostPort(n.PublicIP, strconv.Itoa(n.outsidePort())))

@@ -244,7 +244,7 @@ func writeFirstRunFromEnv(dataDir string) error {
 		return nil // set up later in the browser
 	}
 	f := map[string]string{"mode": mode, "site": env("wiz_site"), "name": env("wiz_name"), "user": env("wiz_user"),
-		"password": os.Getenv("wiz_password"), "address": env("wiz_address"), "totp": env("wiz_totp")}
+		"password": os.Getenv("wiz_password"), "address": env("wiz_address"), "totp": env("wiz_totp"), "upnp": env("wiz_upnp")}
 	if f["name"] == "" {
 		h, _ := os.Hostname()
 		f["name"] = h

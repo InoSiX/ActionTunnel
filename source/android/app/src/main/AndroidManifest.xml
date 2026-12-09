@@ -34,6 +34,15 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- 0.8.8: to see whether a VNC viewer (AVNC) is installed before offering to get one -->
+    <queries>
+        <package android:name="com.gaurav.avnc" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="vnc" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"

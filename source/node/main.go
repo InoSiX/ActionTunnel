@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	version       = "0.8.7"
+	version       = "0.8.8"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -134,16 +134,19 @@ type NodeConf struct {
 	Laptop      bool             `json:"laptop,omitempty"`      // often away from home: reached by its own address, not the home network (0.6.3)
 	DeviceType  string           `json:"deviceType,omitempty"`  // 0.8.7: nas, server, desktop or laptop set by hand; "" = detected (portable.go)
 
-	Mode        string   `json:"mode"` // lan, direct, vpn, relay
-	ListenIPs   []string `json:"listenIps"`
-	UPnP        bool     `json:"upnp"`
-	DDNSProv    string   `json:"ddnsProvider"` // duckdns, url
-	DDNSDomain  string   `json:"ddnsDomain"`
-	PublicPort  int      `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
-	DDNSToken   string   `json:"ddnsToken"`
-	DDNSURL     string   `json:"ddnsUrl"`
-	PublicIPURL string   `json:"publicIpUrl"`
-	HomeNet     string   `json:"homeNet"`
+	Mode      string   `json:"mode"` // lan, direct, vpn, relay
+	ListenIPs []string `json:"listenIps"`
+	UPnP      bool     `json:"upnp"`
+	// NetDefaults (0.8.8): 1 once UPnP was turned on and "Home network only" moved to
+	// "Direct" by default, so a later choice of the user is never overridden again
+	NetDefaults int    `json:"netDefaults,omitempty"`
+	DDNSProv    string `json:"ddnsProvider"` // duckdns, url
+	DDNSDomain  string `json:"ddnsDomain"`
+	PublicPort  int    `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
+	DDNSToken   string `json:"ddnsToken"`
+	DDNSURL     string `json:"ddnsUrl"`
+	PublicIPURL string `json:"publicIpUrl"`
+	HomeNet     string `json:"homeNet"`
 
 	SampleSec     int                      `json:"sampleSec"`
 	HistoryDays   int                      `json:"historyDays"`
@@ -306,8 +309,19 @@ func (a *App) defaults() {
 			n.Kind = "agent"
 		}
 	}
+	// 0.8.8: UPnP is on by default and every device announces its own outside port, so
+	// devices away from home reach it directly instead of through the Cluster Master.
+	// Before, new devices started as "Home network only" with UPnP off. This runs once:
+	// "Through the Cluster Master" and "Only on the adapters I pick" are kept as chosen.
+	if n.NetDefaults < 1 {
+		n.NetDefaults = 1
+		n.UPnP = true
+		if n.Mode == "" || n.Mode == "lan" {
+			n.Mode = "direct"
+		}
+	}
 	if n.Mode == "" {
-		n.Mode = "lan"
+		n.Mode = "direct"
 	}
 	if n.SampleSec == 0 {
 		n.SampleSec = 2
@@ -890,11 +904,17 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
+	m.HandleFunc("GET /api/vnc/setup", node("remote.desktop", a.hVNCSetupGet)) // 0.8.8: VNC state, Pi VNC / Pi Connect job
+	m.HandleFunc("POST /api/vnc/setup", node("devices.config", a.hVNCSetup))
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("GET /api/ffmpeg/install", node("", a.hFfmpegStatus))
+	m.HandleFunc("GET /api/deps/catalog", site("", a.hDepsCatalog)) // 0.8.8: third-party programs
+	m.HandleFunc("GET /api/deps", node("", a.hDeps))
+	m.HandleFunc("POST /api/deps/install", node("devices.config", a.hDepInstall))
+	m.HandleFunc("GET /api/deps/install", node("", a.hDepInstallStatus))
 	m.HandleFunc("POST /api/cloud/login", node("nas.edit", a.hCloudLogin))
 	m.HandleFunc("GET /api/cloud/login", node("", a.hCloudLoginStatus))
 	m.HandleFunc("POST /api/cloud/login/answer", node("", a.hCloudLoginAnswer))

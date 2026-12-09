@@ -845,7 +845,6 @@ func secureDataDir(dir string) { os.Chmod(dir, 0o700) }
 
 func helperSession(r *http.Request) (int, error) { return 0, nil }
 func activeSession() int                         { return 0 }
-func publishFingerprint(fp string)               {}
 func showMessage(title, text string)             { fmt.Println(text) }
 func attachConsole()                             {}
 func setClipboard(text string) bool              { return false }
@@ -854,3 +853,21 @@ func pawnIOState() string       { return "" } // sensors come from the kernel; n
 func netProfileWarning() string { return "" }
 
 func firewallAtStart(a *App) {}
+
+// publishFingerprint (0.8.8): the desktop app (actiontunnel-desktop) pins this service's
+// certificate. Only root can write /run/actiontunnel, and every user can read it, so a
+// program that grabs the port while the service restarts is refused, as on Windows.
+func publishFingerprint(fp string) {
+	if os.Geteuid() != 0 || os.Getenv("SYNOPKG_PKGVAR") != "" {
+		return
+	}
+	dir := "/run/actiontunnel"
+	if os.MkdirAll(dir, 0o755) != nil {
+		return
+	}
+	os.Chmod(dir, 0o755)
+	tmp := filepath.Join(dir, ".cert-fingerprint")
+	if os.WriteFile(tmp, []byte(fp+"\n"), 0o644) == nil {
+		os.Rename(tmp, filepath.Join(dir, "cert-fingerprint"))
+	}
+}

@@ -150,7 +150,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  box.addEventListener("click",e=>{const b=e.target.closest("[data-wt]");if(!b)return;e.preventDefault();const f=act[b.dataset.wt];if(f)f(b)});
  // a click on the picture plays or pauses (the host's)
  vid.addEventListener("click",()=>act.pp());
- vid.addEventListener("play",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("pause",16));vid.addEventListener("pause",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("play",16));
+ wtPpSync(vid,box.querySelector("[data-wt=pp]"));
  // keys, while this window is in front and no text box has the focus
  W.keys=e=>{if(W.closed)return;
   // 0.8.2b: Alt+Enter, as in other players, while this window has the focus
@@ -181,10 +181,18 @@ function wtFsWire(g,vid,closed,changed){let t=0;
    const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
  const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
- document.addEventListener("fullscreenchange",fs);
+ document.addEventListener("fullscreenchange",fs);fsExitBtn(g);
  ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
  vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
  return idle}
+// 0.8.8: the play/pause button shows what the video is really doing. It used to change only on the
+// play and pause events, so a player that opened with "autoplay" showed Pause while the browser held
+// the video back (autoplay refused, still loading, or a stream swapped in), most often on the first open.
+// Now it is drawn from vid.paused on every event that can change it, and checked twice a second.
+function wtPpSync(vid,b){if(!b)return;let was=null;
+ const draw=()=>{if(!b.isConnected){clearInterval(t);return}const p=vid.paused||vid.ended;if(p===was)return;was=p;b.innerHTML=svg(p?"play":"pause",16);b.setAttribute("aria-label",p?"Play":"Pause")};
+ ["play","playing","pause","ended","emptied","loadstart","loadedmetadata","canplay","waiting","error","abort"].forEach(x=>vid.addEventListener(x,draw));
+ const t=setInterval(draw,500);draw()}
 const wtFull=g=>{document.fullscreenElement?document.exitFullscreen().catch(()=>{}):g.requestFullscreen&&g.requestFullscreen().catch(()=>{})};
 
 // 0.8.2b: which overlays are tucked away (people, chat, voice), remembered on this computer
@@ -200,7 +208,7 @@ function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}i
 // 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
 // browser: the app closes completely and opens again (a page reload or the service restart is not enough)
 async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${why||"This applies once the app restarts."} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
-const wtHwHtml=()=>WV?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
+const wtHwHtml=()=>WV&&window.AT_DESKTOP!=="linux"?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
 const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
 // a video that loads with sound and no picture: its format cannot be decoded here; say why, and how.
@@ -212,6 +220,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
  if(vid.videoWidth>0||stage.querySelector(".wtnovid"))return;
  let tips="";
  if(!WV)tips=`<p class="xs muted">Open it in the Windows app, or convert it to H.264.</p>`;
+ else if(window.AT_DESKTOP==="linux")tips=ext?`<p class="xs muted">This computer cannot decode this video. Right-click it in Files and open it in a player on this PC.</p>`:`<p class="xs muted">Install the HEVC decoder (<code>sudo apt install gstreamer1.0-libav</code>), then restart the app and play this again.</p><button type="button" class="btn sm" data-nv="restart">Restart the app</button>`;
  else{
   if(!ext)tips+=`<p class="xs muted">Windows needs Microsoft's <b>HEVC Video Extensions</b> for this (about $1 in the Microsoft Store). The free "from Device Manufacturer" edition installs only on PCs whose maker includes it. Install it, then restart the app and play this again.</p><div class="row"><button type="button" class="btn sm pri" data-nv="paid">Open Microsoft Store</button><button type="button" class="btn sm ghost" data-nv="store" title="Installs only on PCs whose maker includes it">Free edition</button><button type="button" class="btn sm ghost" data-nv="restart">Restart the app</button></div>`;
   if(!hw)tips+=`<p class="xs muted">The graphics card must also decode video; it applies after Action Tunnel restarts.</p><button type="button" class="btn sm${ext?" pri":""}" data-nv="hw">Use the graphics card</button>`;
@@ -221,7 +230,7 @@ async function wtNoPicture(stage,vid,audio){const old=stage.querySelector(".wtno
   if(v==="hw"){wtHwSet(true);return}if(v==="restart"){WV.postMessage("win:relaunch");return}
   else WV.postMessage("win:hevcstore"+(v==="paid"?":paid":""))});
  n.querySelector(".wtnox").onclick=e=>{e.stopPropagation();n.remove()};
- stage.appendChild(n);if(WV&&!ext)wtHevcCheck()}
+ stage.appendChild(n);if(WV&&!ext&&window.AT_DESKTOP!=="linux")wtHevcCheck()}
 
 // ---------- 0.8.2: questions to the Windows app (its answer comes back as "kind:id:value") ----------
 const WVASK={n:0,w:{}};
@@ -252,8 +261,8 @@ async function wtHevcCheck(){if(!WV||typeof POP!=="undefined"&&POP)return;const 
 // from here (seeking works); the Windows app passes it on with this window's sign-in.
 async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk("players"))||[]}catch(e){toast(e.message,5000);return}
  let last="";try{last=localStorage.getItem("at_openwith")||""}catch(e){}
- if(last&&!list.some(p=>p.exe===last))list.push({name:last.split("\\").pop().replace(/\.exe$/i,""),exe:last});
- const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split("\\").pop(),err?6000:3000)};
+ if(last&&!list.some(p=>p.exe===last))list.push({name:last.split(/[\\/]/).pop().replace(/\.exe$/i,""),exe:last});
+ const pick=async exe=>{try{localStorage.setItem("at_openwith",exe)}catch(e){}const err=await wvAsk("openwith",{loc,name,exe}).catch(e=>e.message);toast(err?"Could not open it: "+err:"Opening in "+exe.split(/[\\/]/).pop(),err?6000:3000)};
  const r=await dialog({title:"Open in an app on this PC",ok:list.length?"Open":"",cancel:"Cancel",
   body:`<p class="small muted">${esc(name)}</p>`+(list.length?`<div class="col">${list.map((p,i)=>`<label class="row small"><input type="radio" name="exe" value="${esc(p.exe)}" ${p.exe===last||!last&&i===0?"checked":""}> ${esc(p.name)} <span class="xs muted">${esc(p.exe)}</span></label>`).join("")}</div>`
    :`<p class="small">No video player was found on this PC (VLC, MPC-HC, MPC-BE, PotPlayer, mpv). Install one, or choose its program.</p>`),
@@ -363,7 +372,7 @@ function wtSolo(host,o){
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
- vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
+ wtPpSync(vid,pp);
  const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
  const so={};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h}))return;soloErr(vid.error&&vid.error.message)});
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
@@ -499,7 +508,7 @@ function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;const W=WT.
   <div class="row nowrap" style="gap:6px;padding:6px 6px 2px"><button class="btn sm pri mbptt" id="wtptt" title="${MB.open?"Open microphone: you are heard whenever you speak":"Hold to talk (or hold "+esc(keyName(MBDEV.ptt))+")"}">${svg("audio",14)}${MB.open?"Open mic":"Hold to talk"}</button>
   <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><span class="grow"></span>
   <button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>`;
-  const b=el.querySelector("#wtptt");b.addEventListener("pointerdown",e=>{e.preventDefault();if(!MB.open)mbTalk(true)});b.addEventListener("pointerup",()=>{if(!MB.open)mbTalk(false)});b.addEventListener("pointerleave",()=>{if(MB.held&&!MB.open)mbTalk(false)});mbPtt()}
+  pttBind(el.querySelector("#wtptt"),()=>{if(!MB.open)mbTalk(true)},()=>{if(!MB.open)mbTalk(false)});mbPtt()}
  if(on)wtVoicePeople()}
 // who is in the room's voice channel, each with a microphone that lights up while they talk
 function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(!el||!MB.me)return;const now=Date.now(),me=MB.users[MB.me]||{};

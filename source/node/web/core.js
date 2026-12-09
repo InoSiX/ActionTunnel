@@ -482,6 +482,7 @@ function joinScreen(a,st,tgt){
   <label class="f">Your user name on that cluster<input type="text" name="user" autocomplete="username" required></label>
   <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
   <label class="f hide" id="jtotp">Two-factor code<input type="text" name="totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+  <label class="chk"><input type="checkbox" name="upnp" checked><span>Open this device's port on the router automatically (UPnP), so phones and PCs away from home connect to it directly</span></label>
   <p class="xs muted">Your account needs permission to add devices (the master and admins have it).</p>
   <button class="btn pri">Join</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
   a.querySelector("input[name=user]").focus();
@@ -564,6 +565,7 @@ function setupScreen(a,st,step,pre){
  ${codeField(st)}
  <div class="row end"><label class="f grow">Cluster name<input type="text" name="site" value="Home cluster" maxlength="60"></label><label class="f grow">Name of this device<input type="text" name="name" value="${esc(st.name)}" maxlength="40"></label></div>
  <div class="row end"><label class="f grow">Master user name<input type="text" name="user" autocomplete="username" required></label><label class="f grow">Password (10+ characters)<input type="password" name="password" autocomplete="new-password" minlength="10" required></label></div>
+ <label class="chk"><input type="checkbox" name="upnp" checked><span>Open this device's port on the router automatically (UPnP), so phones and PCs away from home connect to it directly</span></label>
  <label class="chk"><input type="checkbox" id="use2fa"><span>Turn on two-factor sign-in now (recommended)</span></label>
  <div id="tfa" class="hide col"></div>
  <button class="btn pri">Create cluster</button><p class="crit small" id="aerr"></p><a href="#" data-act="setupback" class="small">Back</a></form>`;
@@ -930,3 +932,18 @@ function hoverPreview(root,sel,key,render){let bub=null,cur=null;
   place(e.clientX,e.clientY)});
  root.addEventListener("pointerleave",hide);
  const d=root.closest("dialog");if(d)d.addEventListener("close",hide,{once:true})}
+// 0.8.9: a hold-to-talk button that stays held on phones: the press is captured, so sliding the
+// finger, the page scrolling or a long-press menu no longer lets go; only lifting the finger does
+function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b.style;st.touchAction="none";st.userSelect=st.webkitUserSelect="none";st.webkitTouchCallout="none";
+ b.addEventListener("contextmenu",e=>e.preventDefault());let id=null;
+ b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
+ const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
+
+// 0.8.8: a way out of full screen that always works, even when the keys go to a remote PC (Keyboard
+// Lock takes Esc) or the player's controls have hidden: a small see-through button at the far left
+// of the full-screen element, solid under the pointer. Shown only while el is full screen (CSS).
+function fsExitBtn(el){if(!el||el.querySelector(":scope>.fsexit"))return;const b=document.createElement("button");b.type="button";b.className="fsexit";b.title="Exit Fullscreen";b.setAttribute("aria-label","Exit Fullscreen");
+ b.innerHTML=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M3 21l5.5-5.5M4.5 15.5h4v4"/></svg>`;
+ ["pointerdown","pointerup","mousedown","mouseup","dblclick"].forEach(x=>b.addEventListener(x,e=>e.stopPropagation()));
+ b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
+ el.appendChild(b);return b}
