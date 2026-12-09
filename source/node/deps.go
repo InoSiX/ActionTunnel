@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -156,28 +155,11 @@ func programFiles(rel ...string) bool {
 	return false
 }
 
-// depVNCServer names the VNC server installed on this device, or "". Something that
-// accepts on port 5900 counts too (a server installed somewhere unusual).
+// depVNCServer names the VNC server installed on this device, or "" (vnc.go: its service,
+// program files or package, or anything accepting on port 5900).
 func depVNCServer() string {
-	if runtime.GOOS == "windows" {
-		for _, s := range [][2]string{{`TightVNC\tvnserver.exe`, "TightVNC"}, {`uvnc bvba\UltraVNC\winvnc.exe`, "UltraVNC"}, {`UltraVNC\winvnc.exe`, "UltraVNC"},
-			{`RealVNC\VNC Server\vncserver.exe`, "RealVNC"}, {`TigerVNC Server\winvnc4.exe`, "TigerVNC"}} {
-			if programFiles(s[0]) {
-				return s[1]
-			}
-		}
-	} else {
-		for _, s := range [][2]string{{"wayvnc", "wayvnc"}, {"vncserver-x11-serviced", "RealVNC"}, {"x11vnc", "x11vnc"}, {"x0vncserver", "TigerVNC"}, {"rpi-connect", "Raspberry Pi Connect"}} {
-			if lookPath(s[0]) {
-				return s[1]
-			}
-		}
-	}
-	if c, err := net.DialTimeout("tcp", "127.0.0.1:5900", 400*time.Millisecond); err == nil {
-		c.Close()
-		return "VNC server"
-	}
-	return ""
+	name, _ := vncServer()
+	return name
 }
 
 // linuxDesktop: the Linux desktop app is installed, so this device has a screen.
