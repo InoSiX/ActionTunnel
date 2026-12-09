@@ -260,6 +260,9 @@ object AppState {
                         if (n.s("ddns").isNotEmpty()) pub += "${n.s("ddns")}:$outside"
                         else if (n.s("publicIp").isNotEmpty()) pub += "${n.s("publicIp")}:$outside" // the IP only without a name
                     }
+                    // 0.8.9: the Cluster Master's front door (port 443, a certificate the phone trusts for that name):
+                    // one more way in, tried with the others, for routers that forward only that port
+                    n.s("front").takeIf { it.isNotEmpty() && it !in pub }?.let { pub += it }
                     val macs = n.a("wakeMacs").objs().map { it.s("mac") to it.s("broadcast") }
                     // a laptop away from home is not on the home network: only its own address works (0.6.3)
                     val lanAddrs = if (n.optBoolean("atHome", true)) nets.map { "${it.s("ip")}:$port" } else emptyList()

@@ -214,6 +214,9 @@ type App struct {
 	helper *HelperQueue
 	power  *PowerState
 	conns  map[string]*connRuntime
+	// 0.8.9: the front door (frontdoor.go): the request handler and its routes
+	rootH http.Handler
+	mux   *http.ServeMux
 	// chat (0.7.0): the IRC hub, on the Cluster Master
 	chatOnce sync.Once
 	// the voice server on the Cluster Master (0.7.2)
@@ -562,6 +565,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.keepAwakeLoop()
 	go a.latestLoop()
 	go a.webUIRelayLoop()
+	go a.frontDoorLoop() // 0.8.9
 	go firewallAtStart(a)
 	go a.vpnLoop()
 	go a.relaunchTray()
@@ -606,6 +610,9 @@ func (a *App) listen() []*http.Server {
 	}
 	var out []*http.Server
 	h := a.routes()
+	a.mu.Lock()
+	a.rootH = h
+	a.mu.Unlock()
 	for _, ad := range addrs {
 		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 		out = append(out, s)
@@ -623,6 +630,7 @@ func (a *App) listen() []*http.Server {
 
 func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
+	a.mux = m
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := webFS.ReadFile("web/index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -728,6 +736,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
+	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))             // 0.8.9: the front door (frontdoor.go)
+	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))        // its settings (the master)
+	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch)) // the router's certificate, now
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
 	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
 	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))

@@ -204,6 +204,8 @@ let booting=null;
 async function boot(){if(booting)return booting;booting=boot1().finally(()=>booting=null);return booting}
 async function boot1(){
  S.timers.forEach(clearInterval);S.timers=[];
+ // 0.8.9: the front door sent a signed-out visitor of a home web page here (/?next=/dsm/): back there after signing in
+ try{const nx=new URLSearchParams(location.search).get("next");if(nx!==null){if(/^\/[a-z0-9][a-z0-9_-]*\/$/.test(nx))sessionStorage.setItem("atNext",nx);history.replaceState(null,"",location.pathname+location.hash)}}catch(_){}
  // 0.7.2: a link from Deployment › Deploy On that signs in: once, then the package downloads
  const inv=/^#\/invite\/([0-9a-f]{48})(?:\?dl=(.*))?$/.exec(location.hash);
  if(inv){history.replaceState(null,"",location.pathname+"#/");let msg="";
@@ -218,7 +220,8 @@ async function boot1(){
  if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."+(r.until?" You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":"")}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
  S.status=st;
- if(st.loggedIn){try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
+ if(st.loggedIn){try{const nx=sessionStorage.getItem("atNext");if(nx){sessionStorage.removeItem("atNext");location.href=nx;return}}catch(_){}
+  try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
   if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;

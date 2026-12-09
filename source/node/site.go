@@ -684,6 +684,9 @@ func (a *App) validKind(r, prev *Record) error {
 			}
 		}
 	case "settings":
+		if r.ID == "frontdoor" && !su.Master { // 0.8.9: the front door's certificate and pages
+			return errors.New("only the master can change the front door")
+		}
 		if !su.Master {
 			if o, n := decode[SiteSettings](prev), decode[SiteSettings](r); n != nil && n.LaptopMaster && (o == nil || !o.LaptopMaster) {
 				return errors.New("only the master can let laptops be the Cluster Master")
