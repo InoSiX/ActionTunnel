@@ -6,3 +6,10 @@
 - It connects only to this device's own service, by the certificate the service publishes in `/run/actiontunnel/cert-fingerprint` (readable by everyone, writable only by root), as the Windows app does through the registry.
 - It uses the system's GTK and WebKitGTK (`gir1.2-webkit2-4.1`). Raspberry Pi OS with desktop has GTK; if WebKitGTK is missing, the app asks once to install it (about 50 MB, administrator password) and meanwhile opens the web interface in the browser. A Pi or server with no desktop is unchanged: the package installs nothing extra.
 - HEVC (H.265) videos need `gstreamer1.0-libav`; the player says so when a video has sound but no picture.
+
+## Full screen in the media player and remote screens
+- **Full screen covers the whole screen again**, in the Windows app and the Pi/Linux app, for the media player (Watch Together and Files' viewer) and the WebRTC remote screen. Windows now tells the taskbar the window is full screen (as browsers do) so the taskbar no longer stays over the picture, the window loses its rounded corners while full screen, and a window that was maximised first still ends up covering its monitor. The Pi/Linux app makes the window itself full screen when the page asks.
+- **An Exit Fullscreen button** sits at the far left of the picture while full screen: small and see-through, solid when the pointer is over it. It always works, even on a remote screen where Esc goes to the remote PC (Keyboard Lock).
+
+## Fixes
+- The media player's play/pause button now shows what the video is really doing. It used to show Pause when a video opened but did not start (for example on the Pi), and stayed wrong until the video was played or paused.

@@ -49,6 +49,15 @@ namespace ActionTunnel.Desktop
         [StructLayout(LayoutKind.Sequential)] public struct AccentPolicy { public int AccentState, AccentFlags, GradientColor, AnimationId; }
         [StructLayout(LayoutKind.Sequential)] public struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
         [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr h, ref WinCompAttrData d);
+        // 0.8.8: tells the taskbar a window is full screen, so it stays out of the way (as browsers do);
+        // a window that only covers its monitor is not always taken for full screen and the taskbar stayed on top
+        [ComImport, Guid("602D4995-B13A-429b-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList2 { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h); void MarkFullscreenWindow(IntPtr h, [MarshalAs(UnmanagedType.Bool)] bool on); }
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")] class TaskbarList { }
+        public static void MarkFullScreen(IntPtr h, bool on)
+        {
+            try { var t = (ITaskbarList2)new TaskbarList(); t.HrInit(); t.MarkFullscreenWindow(h, on); Marshal.ReleaseComObject(t); } catch { }
+        }
         public static void DisplayOff() => SendMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
     }
 
@@ -421,11 +430,17 @@ namespace ActionTunnel.Desktop
                 UpdateStyles();
                 ApplyPadding();
                 Bounds = screen;
+                int square = 1; Native.DwmSetWindowAttribute(Handle, 33, ref square, 4); // no rounded corners
+                Native.MarkFullScreen(Handle, true);
                 Activate();
+                // a window leaving the maximised state can be put back a moment later; make sure it covers the monitor
+                BeginInvoke((Action)(() => { if (fullScreen && !IsDisposed && Bounds != screen) { WindowState = FormWindowState.Normal; Bounds = screen; } }));
             }
             else
             {
                 fullScreen = false;
+                Native.MarkFullScreen(Handle, false);
+                int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
                 UpdateStyles();
                 ApplyPadding();
                 Bounds = fullFrom;

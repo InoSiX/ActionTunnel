@@ -380,6 +380,10 @@ class WebWindow(Gtk.ApplicationWindow):
         self.web.connect("permission-request", self.on_permission)
         self.web.connect("create", self.on_create)
         self.web.connect("decide-policy", self.on_policy)
+        # 0.8.8: a page's full screen (the media player, a remote screen) covers the whole monitor,
+        # not only this window; some Pi compositors ignored WebKit's own request
+        self.web.connect("enter-fullscreen", lambda w: (self.fullscreen(), True)[1])
+        self.web.connect("leave-fullscreen", lambda w: (self.unfullscreen(), True)[1])
         self.web.connect("notify::title", lambda w, p: self.set_title(w.get_title() or title))
         self.add(self.web)
         self.connect("configure-event", self.save_bounds)

@@ -936,3 +936,12 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  b.addEventListener("contextmenu",e=>e.preventDefault());let id=null;
  b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
+
+// 0.8.8: a way out of full screen that always works, even when the keys go to a remote PC (Keyboard
+// Lock takes Esc) or the player's controls have hidden: a small see-through button at the far left
+// of the full-screen element, solid under the pointer. Shown only while el is full screen (CSS).
+function fsExitBtn(el){if(!el||el.querySelector(":scope>.fsexit"))return;const b=document.createElement("button");b.type="button";b.className="fsexit";b.title="Exit Fullscreen";b.setAttribute("aria-label","Exit Fullscreen");
+ b.innerHTML=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M3 21l5.5-5.5M4.5 15.5h4v4"/></svg>`;
+ ["pointerdown","pointerup","mousedown","mouseup","dblclick"].forEach(x=>b.addEventListener(x,e=>e.stopPropagation()));
+ b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
+ el.appendChild(b);return b}

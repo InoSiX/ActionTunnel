@@ -150,7 +150,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  box.addEventListener("click",e=>{const b=e.target.closest("[data-wt]");if(!b)return;e.preventDefault();const f=act[b.dataset.wt];if(f)f(b)});
  // a click on the picture plays or pauses (the host's)
  vid.addEventListener("click",()=>act.pp());
- vid.addEventListener("play",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("pause",16));vid.addEventListener("pause",()=>box.querySelector("[data-wt=pp]").innerHTML=svg("play",16));
+ wtPpSync(vid,box.querySelector("[data-wt=pp]"));
  // keys, while this window is in front and no text box has the focus
  W.keys=e=>{if(W.closed)return;
   // 0.8.2b: Alt+Enter, as in other players, while this window has the focus
@@ -181,10 +181,18 @@ function wtFsWire(g,vid,closed,changed){let t=0;
    const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
  const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
- document.addEventListener("fullscreenchange",fs);
+ document.addEventListener("fullscreenchange",fs);fsExitBtn(g);
  ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
  vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
  return idle}
+// 0.8.8: the play/pause button shows what the video is really doing. It used to change only on the
+// play and pause events, so a player that opened with "autoplay" showed Pause while the browser held
+// the video back (autoplay refused, still loading, or a stream swapped in), most often on the first open.
+// Now it is drawn from vid.paused on every event that can change it, and checked twice a second.
+function wtPpSync(vid,b){if(!b)return;let was=null;
+ const draw=()=>{if(!b.isConnected){clearInterval(t);return}const p=vid.paused||vid.ended;if(p===was)return;was=p;b.innerHTML=svg(p?"play":"pause",16);b.setAttribute("aria-label",p?"Play":"Pause")};
+ ["play","playing","pause","ended","emptied","loadstart","loadedmetadata","canplay","waiting","error","abort"].forEach(x=>vid.addEventListener(x,draw));
+ const t=setInterval(draw,500);draw()}
 const wtFull=g=>{document.fullscreenElement?document.exitFullscreen().catch(()=>{}):g.requestFullscreen&&g.requestFullscreen().catch(()=>{})};
 
 // 0.8.2b: which overlays are tucked away (people, chat, voice), remembered on this computer
@@ -364,7 +372,7 @@ function wtSolo(host,o){
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
- vid.addEventListener("play",()=>pp.innerHTML=svg("pause",16));vid.addEventListener("pause",()=>pp.innerHTML=svg("play",16));
+ wtPpSync(vid,pp);
  const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
  const so={};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h}))return;soloErr(vid.error&&vid.error.message)});
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
