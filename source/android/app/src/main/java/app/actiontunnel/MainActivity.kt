@@ -116,7 +116,7 @@ class App : Application() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED && Store.bool("push", false)) PushService.start(c)
+        if (i.action == Intent.ACTION_BOOT_COMPLETED && Store.bool("push", true)) PushService.start(c)
     }
 }
 
@@ -505,6 +505,8 @@ fun MainScaffold() {
     // this phone's own numbers for Monitor on other devices: only while someone looks (0.6.9)
     LaunchedEffect(Unit) { PhoneStats.watchLoop() }
     LaunchedEffect(Unit) { firstRunPermissions(AppState.ctx) }
+    // push alerts are on unless turned off; start the connection to the Cluster Master's gateway (0.8.9)
+    LaunchedEffect(Unit) { if (Store.bool("push", true)) PushService.start(AppState.ctx) }
     UpdateOffer()
     Notes.popup?.let { n ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { Notes.popup = null }, title = { Text(n.s("title")) },

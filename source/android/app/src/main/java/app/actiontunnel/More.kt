@@ -122,7 +122,7 @@ fun MoreScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(AppState.me.s("user"), fontWeight = FontWeight.SemiBold)
                     Text("  ${if (AppState.me.b("master")) "Master" else cap(AppState.me.s("role", "custom"))}", color = muted(), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    if (Store.bool("push", false)) Icon(Icons.Outlined.Notifications, "Push alerts on", Modifier.size(16.dp), tint = good())
+                    if (Store.bool("push", true)) Icon(Icons.Outlined.Notifications, "Push alerts on", Modifier.size(16.dp), tint = good())
                 }
                 items.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -298,7 +298,7 @@ fun SettingsScreen() {
         item { MySessionsCard() }
         item {
             Card(padding = 12) {
-                Toggle("Push alerts while the app is closed", Store.bool("push", false)) {
+                Toggle("Push alerts while the app is closed", Store.bool("push", true)) {
                     Store.putBool("push", it); if (it) PushService.start(ctx) else ctx.stopService(Intent(ctx, PushService::class.java))
                 }
                 Toggle("Confirm risky actions with fingerprint or screen lock", Store.bool("biometric", true)) { Store.putBool("biometric", it) }

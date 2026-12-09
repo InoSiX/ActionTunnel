@@ -1000,6 +1000,29 @@ func pushMAC(key, s string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// pushGatewayLocked is the device that runs the push gateway in "node" mode: the one
+// chosen in Settings › Notifications, else the Cluster Master (the default since 0.8.9
+// says so plainly). Caller holds a.mu.
+func (a *App) pushGatewayLocked(st *SiteSettings) string {
+	if gw := st.PushNode; gw != "" && a.recGet("node", gw) != nil {
+		return gw
+	}
+	return a.relayHolder()
+}
+
+// stillPushGateway: a site device whose phones hold a push stream ends it once another
+// device has become the gateway (the Cluster Master moved), so the phones reconnect to the
+// new one instead of waiting on a device that no longer gets the alerts (0.8.9).
+func (a *App) stillPushGateway() bool {
+	if !a.inSite() {
+		return true // the standalone gateway outside the home
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.settings()
+	return st.PushMode != "node" || a.pushGatewayLocked(st) == a.node.NodeID
+}
+
 func (a *App) hPushToken(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	key := a.pushKey()
 	if key == "" {
@@ -1022,11 +1045,7 @@ func (a *App) hPushToken(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	case "external":
 		out["url"] = st.PushURL
 	case "node":
-		gw := st.PushNode
-		if gw == "" || a.recGet("node", gw) == nil {
-			gw = a.relayHolder()
-		}
-		out["node"] = gw
+		out["node"] = a.pushGatewayLocked(st)
 	}
 	a.mu.Unlock()
 	writeJSON(w, 200, out)
@@ -1094,7 +1113,7 @@ func (a *App) hPushStream(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, m)
 			fl.Flush()
 		case <-time.After(25 * time.Second):
-			if !devLive() {
+			if !devLive() || !a.stillPushGateway() {
 				return
 			}
 			fmt.Fprintf(w, ": keep-alive\n\n")
@@ -1141,10 +1160,7 @@ func (a *App) deliverPushKind(users []string, kind string) {
 	a.mu.Lock()
 	st := a.settings()
 	self := a.node.NodeID
-	gw := st.PushNode
-	if gw == "" || a.recGet("node", gw) == nil {
-		gw = a.relayHolder()
-	}
+	gw := a.pushGatewayLocked(st)
 	a.mu.Unlock()
 	if st.PushMode == "off" || st.PushKey == "" {
 		return

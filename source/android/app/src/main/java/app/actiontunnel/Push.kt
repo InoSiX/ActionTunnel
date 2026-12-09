@@ -28,7 +28,9 @@ import java.util.concurrent.TimeUnit
  */
 class PushService : Service() {
     companion object {
-        fun start(c: Context) = c.startForegroundService(Intent(c, PushService::class.java))
+        // on by default since 0.8.9: the Cluster Master runs the gateway, so a signed-in phone
+        // connects without anyone turning it on (Settings › Push alerts turns it off)
+        fun start(c: Context) { try { c.startForegroundService(Intent(c, PushService::class.java)) } catch (_: Exception) {} }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -49,7 +51,7 @@ class PushService : Service() {
 
     private suspend fun loop() {
         var backoff = 5_000L
-        while (scope.isActive && Store.bool("push", false)) {
+        while (scope.isActive && Store.bool("push", true)) {
             val site = Store.site()
             if (site == null || site.token.isEmpty()) { delay(60_000); continue }
             try {
@@ -80,6 +82,8 @@ class PushService : Service() {
                             line.startsWith("event:") -> event = line.substringAfter(":").trim()
                             line.isEmpty() -> {
                                 when (event) {
+                                    // (re)connected, perhaps to a new Cluster Master: show alerts sent meanwhile
+                                    "hello" -> fetchAndNotify(conn)
                                     "alert" -> fetchAndNotify(conn)
                                     // someone looks at this phone on Monitor (0.6.9)
                                     "metrics" -> scope.launch { PhoneStats.maybeReportVia(this@PushService, conn) }
@@ -99,6 +103,10 @@ class PushService : Service() {
     private suspend fun fetchAndNotify(conn: SiteConn) {
         val last = Store.long("push.last")
         val notes = conn.call("GET", "/api/notifications?since=${last + 1}").a("notes").objs().sortedBy { it.l("t") }
+        if (last == 0L) { // first connection on this phone: remember where we are, don't replay old alerts
+            Store.putLong("push.last", maxOf(notes.maxOfOrNull { it.l("t") } ?: 0L, System.currentTimeMillis() / 1000))
+            return
+        }
         val nm = getSystemService(NotificationManager::class.java)
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         notes.forEach { n ->
