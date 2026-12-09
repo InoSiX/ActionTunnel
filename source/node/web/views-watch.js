@@ -282,7 +282,10 @@ function wtMse(vid,loc,fail){
  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
  const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
  let sb=null,ms=null,vm="",am="";
- const wait=()=>new Promise(ok=>{if(!sb||!sb.updating)return ok();sb.addEventListener("updateend",ok,{once:true})});
+ // WebKitGTK (the Linux/Pi app) clears "updating" before it fires the last job's updateend, so
+ // an append can start in between and that late updateend then arrives while it runs: wait until
+ // the buffer is really free, not just for the next updateend.
+ const wait=async()=>{while(sb&&sb.updating)await new Promise(ok=>sb.addEventListener("updateend",ok,{once:true}))};
  const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
  const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
  const onSeek=()=>{if(!stopped&&!has(vid.currentTime))run(vid.currentTime)};
