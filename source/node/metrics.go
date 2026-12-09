@@ -511,6 +511,12 @@ func caps(kind string) []string {
 		if os.Geteuid() == 0 {
 			c = append(c, "processes", "services", "power")
 		}
+		// 0.8.9: a Raspberry Pi or Linux PC runs as the agent (the .deb's service), so it
+		// never said "remote" and Windows devices offered no VNC button for it, even with
+		// its VNC server on
+		if o := osName(); o == "linux" || o == "raspberrypi" {
+			c = append(c, "remote")
+		}
 		return c
 	}
 	c = append(c, "processes", "services", "power", "eventlog")

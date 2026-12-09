@@ -45,6 +45,9 @@ var depCatalog = []depSpec{
 	{ID: "pawnio", Name: "PawnIO", Adds: "Temperatures, fan speeds and GPU data", Lic: "GPL", URL: "https://pawnio.eu", OS: []string{"windows"}},
 	{ID: "rclone", Name: "rclone", Adds: "Cloud storage accounts (Google Drive, OneDrive, Dropbox…)", Lic: "MIT", URL: "https://rclone.org/downloads/", OS: []string{"windows", "linux", "raspberrypi", "synology"}, Where: "master"},
 	{ID: "smartctl", Name: "smartmontools", Adds: "Disk health (SMART) in Monitor", Lic: "GPL", URL: "https://www.smartmontools.org/", OS: []string{"linux", "raspberrypi"}},
+	// 0.8.9: Raspberry Pi OS and minimal Debian lack ethtool, so the Wake-on-LAN check could
+	// not read or switch the adapter's wake setting
+	{ID: "ethtool", Name: "ethtool", Adds: "Wake-on-LAN: checking and turning on this device's network adapter wake setting", Lic: "GPL", URL: "https://www.kernel.org/pub/software/network/ethtool/", OS: []string{"linux", "raspberrypi"}},
 	{ID: "webkit", Name: "WebKitGTK", Adds: "The Action Tunnel desktop window (without it the app opens in the browser)", Lic: "LGPL", URL: "https://webkitgtk.org/", OS: []string{"linux", "raspberrypi"}, Desktop: true},
 	{ID: "gstlibav", Name: "GStreamer libav", Adds: "HEVC (H.265) videos in the desktop window", Lic: "LGPL", URL: "https://gstreamer.freedesktop.org/modules/gst-libav.html", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
 	{ID: "remmina", Name: "Remmina", Adds: "Opening other PCs' Remote Desktop from this device", Lic: "GPL", URL: "https://remmina.org/how-to-install-remmina/", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
@@ -211,6 +214,11 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		installed = lookPath("smartctl")
 		if canInstall = aptReady(); !canInstall {
 			why = "Install smartmontools by hand"
+		}
+	case "ethtool":
+		installed = lookPath("ethtool")
+		if canInstall = aptReady(); !canInstall {
+			why = "Install ethtool by hand (sudo apt install ethtool)"
 		}
 	case "webkit":
 		installed = dpkgInstalled("gir1.2-webkit2-4.1")
@@ -391,6 +399,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return aptInstallVNC(id)
 	case "smartctl":
 		return aptInstall(id, "smartmontools")
+	case "ethtool":
+		return aptInstall(id, "ethtool")
 	case "webkit":
 		return aptInstall(id, "gir1.2-webkit2-4.1", "gir1.2-ayatanaappindicator3-0.1")
 	case "gstlibav":

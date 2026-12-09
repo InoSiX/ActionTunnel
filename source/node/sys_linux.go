@@ -564,14 +564,27 @@ func cancelPower() { exec.Command("shutdown", "-c").Run() }
 
 func wolReadiness() WolReport {
 	r := WolReport{FastStartup: "n/a", Firmware: "Check the firmware (BIOS) wake setting manually."}
+	// 0.8.9: Raspberry Pi OS has no ethtool by default. Without it every adapter read as
+	// "unknown", which counted as ready; now it says so and offers to install it.
+	haveEthtool := lookPath("ethtool")
+	cannot := false // a wired adapter without magic-packet wake (a Raspberry Pi's own Ethernet)
 	for _, n := range localNets() {
 		ad := WolAdapter{Name: n.Name, MAC: n.MAC, Up: true, Magic: "unknown", AllowWak: "unknown"}
 		_, err := os.Stat("/sys/class/net/" + n.Name + "/wireless")
 		ad.Wired = err != nil
+		if !haveEthtool {
+			r.Adapters = append(r.Adapters, ad)
+			continue
+		}
 		if o, err := runCmd(5*time.Second, "ethtool", n.Name); err == nil {
 			for _, l := range strings.Split(o, "\n") {
 				l = strings.TrimSpace(l)
-				if strings.HasPrefix(l, "Wake-on:") {
+				if strings.HasPrefix(l, "Supports Wake-on:") && !strings.Contains(l[len("Supports Wake-on:"):], "g") {
+					ad.Magic, ad.AllowWak = "off", "off"
+					if ad.Wired {
+						cannot = true
+					}
+				} else if strings.HasPrefix(l, "Wake-on:") && ad.Magic == "unknown" {
 					if strings.Contains(l, "g") {
 						ad.Magic, ad.AllowWak = "on", "on"
 					} else {
@@ -583,10 +596,30 @@ func wolReadiness() WolReport {
 		r.Adapters = append(r.Adapters, ad)
 	}
 	finishWolReport(&r)
+	for i, c := range r.Checks {
+		if c.Name != "Adapter wakes on magic packet" {
+			continue
+		}
+		switch {
+		case !haveEthtool:
+			r.Checks[i] = WolCheck{Name: "ethtool", State: "blocks", Text: "ethtool is not installed, so the adapter's wake setting can't be read or turned on. Fix installs it (or Deployment › Other programs).", Fix: "ethtool"}
+			r.Summary, r.Why = "unknown", "ethtool is not installed, so the wake setting is unknown."
+		case cannot && c.State == "blocks":
+			r.Checks[i] = WolCheck{Name: c.Name, State: "warn", Text: "This network adapter cannot wake the device from off. A Raspberry Pi's built-in Ethernet has no Wake-on-LAN; the Pi can still wake other devices."}
+			r.Why = "The network adapter cannot wake this device."
+		}
+	}
 	return r
 }
 
 func wolFix(what string) error {
+	if what == "ethtool" {
+		if !aptReady() {
+			return errors.New("install ethtool by hand: sudo apt install ethtool")
+		}
+		_, err := aptInstall("ethtool", "ethtool")
+		return err
+	}
 	if what != "adapter" {
 		return errors.New("nothing to fix on this system")
 	}

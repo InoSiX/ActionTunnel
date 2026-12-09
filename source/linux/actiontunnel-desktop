@@ -561,6 +561,8 @@ class WebWindow(Gtk.ApplicationWindow):
         elif msg.startswith("vnc:"):
             # 0.8.8: no viewer: offer to install Remmina, then open it
             rid, _, addr = msg[4:].partition(":")
+            if addr.endswith(":u"):  # 0.8.9: user-name sign-in hint (Windows app picks a viewer by it)
+                addr = addr[:-2]
             # (the page is told "ok" either way: the offer shows the address too)
             ok = open_vnc(addr)
             self.reply("clip:%s:ok" % rid)

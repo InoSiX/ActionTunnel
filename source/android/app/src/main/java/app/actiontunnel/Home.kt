@@ -148,7 +148,9 @@ fun wakeLabel(w: String) = when (w) { "ready" -> "Wakes from sleep and off"; "sl
 
 /** What a device supports, so the interface only offers what works there. */
 fun isNas(n: JSONObject?) = n?.s("os") == "synology"
-fun canRemote(n: JSONObject?) = n != null && !isNas(n) && ("remote" in n.a("caps").strs() || n.s("os") == "windows")
+// 0.8.9: a device reporting a VNC server counts too (a Pi on 0.8.8 never said "remote")
+fun canRemote(n: JSONObject?) = n != null && !isNas(n) && ("remote" in n.a("caps").strs() || n.s("os") == "windows" ||
+    n.optJSONObject("vnc")?.let { it.optBoolean("on") || it.optString("server").isNotEmpty() } == true)
 fun hasPower(n: JSONObject?) = n != null && "power" in n.a("caps").strs()
 
 fun fanName(node: String, orig: String) = AppState.prefs.o("fanNames").o(node).s(orig).ifEmpty { orig }

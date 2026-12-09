@@ -729,21 +729,25 @@ namespace ActionTunnel.Desktop
             "emoji", "spellCheck", "spellCheckSuggestion", "spellCheckAddToDictionary", "spellCheckIgnore", "spellCheckLanguage", "other"
         };
 
-        protected static bool OpenVnc(string addr)
+        // 0.8.9: userAuth: the server signs in only with a user name and password (a Raspberry
+        // Pi's wayvnc: RSA-AES / VeNCrypt). TightVNC Viewer and UltraVNC can't, so only TigerVNC
+        // and RealVNC Viewer are tried, before a registered vnc:// handler.
+        protected static bool OpenVnc(string addr, bool userAuth = false)
         {
             var host = addr.Split(':')[0]; var port = addr.Split(':')[1];
             var pf = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) };
-            var known = new (string path, string args)[]
+            var known = new (string path, string args, bool user)[]
             {
-                (@"TightVNC\tvnviewer.exe", host + "::" + port),
-                (@"TigerVNC\vncviewer.exe", host + "::" + port),
-                (@"RealVNC\VNC Viewer\vncviewer.exe", host + ":" + port),
-                (@"uvnc bvba\UltraVNC\vncviewer.exe", host + ":" + port),
-                (@"UltraVNC\vncviewer.exe", host + ":" + port),
+                (@"TightVNC\tvnviewer.exe", host + "::" + port, false),
+                (@"TigerVNC\vncviewer.exe", host + "::" + port, true),
+                (@"RealVNC\VNC Viewer\vncviewer.exe", host + ":" + port, true),
+                (@"uvnc bvba\UltraVNC\vncviewer.exe", host + ":" + port, false),
+                (@"UltraVNC\vncviewer.exe", host + ":" + port, false),
             };
             foreach (var dir in pf.Where(d => !string.IsNullOrEmpty(d)).Distinct())
                 foreach (var k in known)
                 {
+                    if (userAuth && !k.user) continue;
                     var exe = Path.Combine(dir, k.path);
                     if (!File.Exists(exe)) continue;
                     try { Process.Start(new ProcessStartInfo(exe, k.args) { UseShellExecute = false }); return true; } catch { }
@@ -1139,10 +1143,13 @@ namespace ActionTunnel.Desktop
             if (msg != null && msg.StartsWith("vnc:"))
             {
                 var parts = msg.Split(new[] { ':' }, 3);
+                // 0.8.9: a trailing ":u" asks for a viewer that signs in with user name + password
+                var userAuth = parts.Length == 3 && parts[2].EndsWith(":u");
+                if (userAuth) parts[2] = parts[2].Substring(0, parts[2].Length - 2);
                 if (parts.Length == 3 && System.Text.RegularExpressions.Regex.IsMatch(parts[2], @"^127\.0\.0\.1:\d{1,5}$"))
                 {
                     var rid = parts[1]; var vaddr = parts[2];
-                    var ok = await Task.Run(() => OpenVnc(vaddr));
+                    var ok = await Task.Run(() => OpenVnc(vaddr, userAuth));
                     try { web.CoreWebView2.PostWebMessageAsString("clip:" + rid + ":" + (ok ? "ok" : "none")); } catch { }
                 }
                 return;
