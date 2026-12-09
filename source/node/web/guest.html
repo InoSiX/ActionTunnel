@@ -37,6 +37,12 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 <script>
 "use strict";
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+// 0.8.9: a hold-to-talk button that stays held on phones: the press is captured, so sliding the
+// finger, the page scrolling or a long-press menu no longer lets go; only lifting the finger does
+function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b.style;st.touchAction="none";st.userSelect=st.webkitUserSelect="none";st.webkitTouchCallout="none";
+ b.addEventListener("contextmenu",e=>e.preventDefault());let id=null;
+ b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
+ const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
 const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_guest_tok")||"";try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
 const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||""};
 const can=typeof AudioEncoder!=="undefined"&&typeof AudioDecoder!=="undefined"&&!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
@@ -68,10 +74,15 @@ function draw(){const el=$("#app");
  $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";send({t:"text",text:esc(t),channel:cur});G.log.push({from:me.name,text:t});draw()};
  $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};ctl()}
 function ctl(){const c=$("#ctl");if(!c)return;const talking=G.open?G.vadOn||G.held:G.tx;
+ const lbl="🎙 "+(G.muted?"Muted":G.open?(talking?"Speaking…":"Open mic · quiet"):talking?"Talking…":"Hold to talk");
+ // 0.8.9: the talk button is kept, not drawn again, while the settings are the same: drawing it
+ // again under the finger let go of it on phones
+ const sig=`${G.open}|${G.muted}|${G.deaf}`,old=$("#ptt");
+ if(old&&c.dataset.sig===sig){old.classList.toggle("on",!!talking);if(old.textContent!==lbl)old.textContent=lbl;return}c.dataset.sig=sig;
  c.innerHTML=`<button class="btn pri ptt${talking?" on":""}" id="ptt">🎙 ${G.muted?"Muted":G.open?(talking?"Speaking…":"Open mic · quiet"):talking?"Talking…":"Hold to talk"}</button>
   <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label><span class="grow"></span>
   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
- const b=$("#ptt");b.onpointerdown=e=>{e.preventDefault();talk(true)};b.onpointerup=()=>talk(false);b.onpointerleave=()=>{if(G.held)talk(false)};
+ pttBind($("#ptt"),()=>talk(true),()=>talk(false));
  $("#om").onchange=e=>{G.open=e.target.checked;G.held=false;G.vadOn=false;G.hang=0;if(G.open)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}};
  $("#mu").onclick=()=>{G.muted=!G.muted;send({t:"mute",on:G.muted});if(G.muted){G.stopAfter=2;G.tx=false}ctl()};
  $("#de").onclick=()=>{G.deaf=!G.deaf;G.muted=G.deaf||G.muted;send({t:"deaf",on:G.deaf});ctl()}}

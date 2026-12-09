@@ -500,7 +500,7 @@ function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;const W=WT.
   <div class="row nowrap" style="gap:6px;padding:6px 6px 2px"><button class="btn sm pri mbptt" id="wtptt" title="${MB.open?"Open microphone: you are heard whenever you speak":"Hold to talk (or hold "+esc(keyName(MBDEV.ptt))+")"}">${svg("audio",14)}${MB.open?"Open mic":"Hold to talk"}</button>
   <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><span class="grow"></span>
   <button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>`;
-  const b=el.querySelector("#wtptt");b.addEventListener("pointerdown",e=>{e.preventDefault();if(!MB.open)mbTalk(true)});b.addEventListener("pointerup",()=>{if(!MB.open)mbTalk(false)});b.addEventListener("pointerleave",()=>{if(MB.held&&!MB.open)mbTalk(false)});mbPtt()}
+  pttBind(el.querySelector("#wtptt"),()=>{if(!MB.open)mbTalk(true)},()=>{if(!MB.open)mbTalk(false)});mbPtt()}
  if(on)wtVoicePeople()}
 // who is in the room's voice channel, each with a microphone that lights up while they talk
 function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(!el||!MB.me)return;const now=Date.now(),me=MB.users[MB.me]||{};

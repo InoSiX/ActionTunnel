@@ -930,3 +930,9 @@ function hoverPreview(root,sel,key,render){let bub=null,cur=null;
   place(e.clientX,e.clientY)});
  root.addEventListener("pointerleave",hide);
  const d=root.closest("dialog");if(d)d.addEventListener("close",hide,{once:true})}
+// 0.8.9: a hold-to-talk button that stays held on phones: the press is captured, so sliding the
+// finger, the page scrolling or a long-press menu no longer lets go; only lifting the finger does
+function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b.style;st.touchAction="none";st.userSelect=st.webkitUserSelect="none";st.webkitTouchCallout="none";
+ b.addEventListener("contextmenu",e=>e.preventDefault());let id=null;
+ b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
+ const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
