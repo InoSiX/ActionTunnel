@@ -164,7 +164,7 @@ func runCGI(dataDir string) {
 	}
 	for _, kv := range os.Environ() {
 		k, v, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "HTTP_") && k != "HTTP_HOST" && !strings.HasPrefix(k, "HTTP_X_AT_") {
+		if strings.HasPrefix(k, "HTTP_") && k != "HTTP_HOST" && dsmPassHeader(k) {
 			req.Header.Set(strings.ReplaceAll(k[5:], "_", "-"), v)
 		}
 	}
@@ -232,6 +232,16 @@ func runCGI(dataDir string) {
 
 // writeFirstRunFromEnv turns the DSM install wizard's answers (environment variables)
 // into firstrun.json, read once by the agent when it starts.
+// dsmPassHeader: which of the browser's headers (as CGI variables) the DSM window relay passes on.
+// Action Tunnel's own X-AT-* headers stay behind (the page must not claim to be a forwarded or
+// peer call), except X-AT-Node: which device a call is for. 0.8.9: before, it was dropped too,
+// so every call the DSM window addressed to another device (Update, power, Files on a PC...)
+// was answered by the NAS itself and refused as "<NAS> answered instead of <device>".
+// The agent still checks the signed-in user's permission on the target device.
+func dsmPassHeader(k string) bool {
+	return !strings.HasPrefix(k, "HTTP_X_AT_") || k == "HTTP_X_AT_NODE"
+}
+
 func writeFirstRunFromEnv(dataDir string) error {
 	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	mode := ""
