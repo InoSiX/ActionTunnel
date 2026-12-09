@@ -538,7 +538,7 @@ func (a *App) installTightVNC(pw string) (string, error) {
 		"ADDLOCAL=Server", "SERVER_REGISTER_AS_SERVICE=1", "SERVER_ADD_FIREWALL_EXCEPTION=1", "SERVER_ALLOW_SAS=1",
 		"SET_USEVNCAUTHENTICATION=1", "VALUE_OF_USEVNCAUTHENTICATION=1", "SET_PASSWORD=1", "VALUE_OF_PASSWORD="+pw,
 		"SET_USECONTROLAUTHENTICATION=1", "VALUE_OF_USECONTROLAUTHENTICATION=1", "SET_CONTROLPASSWORD=1", "VALUE_OF_CONTROLPASSWORD="+pw))
-	if err != nil {
+	if err != nil && !msiRebootOnly(err) {
 		return "", errors.New("the TightVNC installer failed (log: " + logFile + "): " + err.Error())
 	}
 	os.Remove(logFile)
@@ -565,8 +565,11 @@ func (a *App) installVLC() (string, error) {
 	}
 	defer os.Remove(msi)
 	depStep("vlc", "Installing VLC")
-	if err := runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart")); err != nil {
+	if err := runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart")); err != nil && !msiRebootOnly(err) {
 		return "", errors.New("the VLC installer failed: " + err.Error())
 	}
 	return "VLC is installed.", nil
 }
+
+// msiRebootOnly: msiexec's 3010 means installed, restart to finish.
+func msiRebootOnly(err error) bool { return strings.Contains(err.Error(), "exit status 3010") }
