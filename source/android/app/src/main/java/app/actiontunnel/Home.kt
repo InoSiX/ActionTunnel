@@ -506,7 +506,18 @@ fun openRtc(id: String, monitor: Int = 0) = AppState.go("more", "rtc/$id/$monito
 
 /** RDP asks once per PC for the Windows user name Windows App should start with (0.8.3); long-press RDP to change it. */
 fun remote(n: JSONObject, port: Int) {
+    if (port == 5900) RemoteDesktop.vncProblem(n)?.let { RemoteDesktop.vncWarn = n to it; return }
     if (port == 3389 && RemoteDesktop.user(n.s("id")) == null) RemoteDesktop.ask = n else connectRemote(n, port)
+}
+
+/** 0.8.8: explains why VNC to a device will fail before AVNC says only "authentication error". */
+@Composable
+fun VncWarnDialog() {
+    val (n, why) = RemoteDesktop.vncWarn ?: return
+    AppDialog(onDismissRequest = { RemoteDesktop.vncWarn = null }, title = { Text("VNC: ${n.s("name")}") }, text = {
+        Text(why, fontSize = 14.sp)
+    }, confirmButton = { TextButton({ RemoteDesktop.vncWarn = null }) { Text("Close") } },
+        dismissButton = { TextButton({ RemoteDesktop.vncWarn = null; connectRemote(n, 5900) }) { Text("Try anyway") } })
 }
 
 private fun connectRemote(n: JSONObject, port: Int) = AppState.scope.launchSafe {

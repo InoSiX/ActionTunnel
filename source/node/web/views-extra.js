@@ -248,21 +248,28 @@ VIEWS.remote=async V=>{
   const tile=n=>{const rd=canRemote(n)&&can("remote.desktop",n.id),rtc=rd&&n.os==="windows",m=S.rdMon[n.id]||1,on=n.online;
    const rows=[];
    // 0.7.8: one row and one button per way in: WebRTC (the screen inside Action Tunnel, was
-   // called "Screen"), Windows Remote Desktop, VNC; the buttons are one size, on the right
-   const rr=(k,ic,btns,hint)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs">${btns}</span></div>`;
-   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${n.id}/${i}" title="Opens in a window of its own (or brings it to the front), nothing to install">${m>1?"Screen "+(i+1):"Open"}</button><span class="rdsp"></span>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
-   if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="3389">Connect</button><span class="rdsp"></span>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
-   if(rd&&on)rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="5900">Connect</button><button class="btn sm ghost icon" data-act="toolInfo" data-arg="tightvnc" data-on="${esc(n.name)}" title="About VNC on ${esc(n.name)}" aria-label="About VNC">${svg("info",14)}</button>`,"A VNC viewer, through Action Tunnel"));
-   if(n.webUi&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("window",15)} ${isNas(n)?"DSM":"Web page"}</span><span class="rdbs"><button class="btn sm rdb" data-act="dsmWindow" data-arg="${n.id}">Window</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a></span></div>`);
-   if(can("scripts.run",n.id)&&on)rows.push(`<div class="rdrow"><span class="rdk">${svg("code",15)} Shell</span><span class="rdbs"><button class="btn sm rdb" data-act="rdShell" data-arg="${n.id}">Open</button><span class="rdsp"></span></span></div>`);
-   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><button class="btn sm pri rdb" data-act="wake" data-arg="${n.id}">${svg("bolt",14)} Wake</button><span class="rdsp"></span></span>`:""}</div>`);
+   // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of
+   // the buttons, and the buttons stretch over the rest of the row
+   const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
+   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${n.id}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("monitor",13)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
+   if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
+   if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${n.id}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
+    `<button type="button" class="btn sm ghost icon${vs.level==="warn"?" warnc":""}" data-act="vncInfo" data-arg="${n.id}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg(vs.level==="warn"?"warn":"info",14)}</button>`))}
+   // 0.8.8: Raspberry Pi Connect, Raspberry Pi's own remote screen and shell (connect.raspberrypi.com)
+   if(on&&n.vnc&&n.vnc.pi&&(rd||can("devices.config",n.id))){const pc=n.vnc.piConnect;
+    rows.push(rr("Pi Connect","globe",pc==="on"?`<a class="btn sm rdb" href="https://connect.raspberrypi.com/devices" target="_blank" rel="noopener">Open</a>`:`<button class="btn sm rdb" data-act="piConnect" data-arg="${n.id}">Set up</button>`,"Raspberry Pi Connect: the Pi's screen and shell in a browser, through Raspberry Pi's own service",
+     `<button type="button" class="btn sm ghost icon" data-act="piConnect" data-arg="${n.id}" title="About Raspberry Pi Connect on ${esc(n.name)}" aria-label="About Raspberry Pi Connect">${svg("info",14)}</button>`))}
+   if(n.webUi&&on)rows.push(rr(isNas(n)?"DSM":"Web page","window",`<button class="btn sm rdb" data-act="dsmWindow" data-arg="${n.id}">Window</button>`,"",
+    `<a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${n.id}" title="Open in a browser tab" aria-label="Browser tab">${svg("link",14)}</a>`));
+   if(can("scripts.run",n.id)&&on)rows.push(rr("Shell","code",`<button class="btn sm rdb" data-act="rdShell" data-arg="${n.id}">Open</button>`));
+   if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="wake" data-arg="${n.id}">${svg("bolt",14)} Wake</button></span>`:""}</div>`);
    return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div></section>`};
   const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
-   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen and control</span><span class="rdbs"><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}">Open</button><span class="rdsp"></span></span></div>
+   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen</span><span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div>
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
   $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
- const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,S.rdMon[n.id]||1]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
+ const rdSig=()=>JSON.stringify([S.site.nodes.map(n=>[n.id,n.online,n.webUi,n.os,S.rdMon[n.id]||1,n.vnc||null]),(S.site.devices||[]).map(d=>[d.id,d.online])]);
  V.innerHTML=head("Remote Desktop","Each device with every way in: WebRTC (its screen inside Action Tunnel, nothing to install), Windows Remote Desktop, VNC, its web page and its shell.",`<button class="btn" data-act="vncGet">${svg("download",16)}Get VNC</button>`)+`<div id="rdv"></div>`;
  draw();
  // how many screens each PC has (known once it has shared its screen)
@@ -278,6 +285,46 @@ ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;c
  await dialog({title:"VNC for your devices",cancel:"Close",wide:true,body:`<p class="small">A VNC server on the PC lets you see its desktop from any VNC viewer, inside Action Tunnel's connection (Remote connections › VNC). Windows Remote Desktop needs no extra software on Windows Pro.</p>
   ${[["windows","Windows (server)"],["linux","Linux and Raspberry Pi (server)"],["android","Android (viewer)"]].map(([k,t])=>`<h4 class="lbl">${t}${k===mine?' <span class="pill acc xs">this device</span>':""}</h4><div class="col" style="gap:6px">${p[k].map(row).join("")}</div>`).join("")}`});
  const first=p[mine].find(x=>x.kind==="download");if(first){const a=document.createElement("a");a.href=first.url;a.download="";document.body.appendChild(a);a.click();a.remove();toast("Download started: "+first.label)}};
+
+// 0.8.8: what the device itself reports about VNC (vnc.go): which server, whether port 5900
+// answers and which sign-in it offers. Before this the (i) always said "TightVNC is not
+// installed", even where TightVNC was running.
+function vncNote(n){const v=n.vnc,srv=v&&v.server;
+ if(!v)return {level:"info",short:"About VNC on "+n.name,text:`${esc(n.name)} runs an older version of Action Tunnel that does not say whether a VNC server is installed. Update it to see.`};
+ if(!v.on&&!srv)return {level:"warn",short:"No VNC server on "+n.name,text:`No VNC server is installed on <b>${esc(n.name)}</b>, so VNC connections to it have nothing to reach.`,missing:true};
+ if(!v.on)return {level:"warn",short:srv+" is installed but not running",text:`<b>${esc(srv)}</b> is installed on ${esc(n.name)} but nothing answers on port 5900. Start its service, or check that it listens on port 5900.`,off:true};
+ if(v.auth==="refused")return {level:"warn",short:srv+" refuses connections",text:`<b>${esc(srv)}</b> on ${esc(n.name)} turns every connection away before sign-in. This usually means no VNC password is set yet: open ${esc(srv)}'s server settings on that PC and set one.`};
+ if(v.auth==="other")return {level:"warn",short:srv+" uses a sign-in most viewers can't do",text:`<b>${esc(srv)}</b> on ${esc(n.name)} only offers a sign-in that most VNC viewers do not know, so they stop with "authentication error" before asking for a password. AVNC on Android is one of them. ${/tightvnc/i.test(srv)?`TightVNC 4 added its own sign-in (SRP). In TightVNC Server's settings on ${esc(n.name)}, turn classic VNC authentication back on and set a VNC password; TightVNC 4 keeps it for older viewers.`:`In the server's settings, allow classic VNC password authentication.`}`};
+ const how=v.auth==="vnc"?"It asks for its VNC password when you connect.":v.auth==="user"?"It asks for a user name and password of that device when you connect.":v.auth==="none"?"It lets anyone in without a password; set one in its settings.":"";
+ return {level:"info",short:srv+" is running on "+n.name,text:`<b>${esc(srv)}</b> is running on ${esc(n.name)} and accepts connections. ${how}`}}
+ACT.vncInfo=async id=>{const n=nodeById(id);if(!n)return;const vs=vncNote(n),v=n.vnc||{},win=n.os==="windows",cfg=can("devices.config",id);
+ let act="";
+ if((vs.missing||vs.off)&&v.pi&&cfg)act=`<button type="button" class="btn pri" data-act="vncPiOn" data-arg="${id}" style="align-self:flex-start">Turn on VNC on ${esc(n.name)}</button><p class="xs muted">The same switch as raspi-config › Interface Options › VNC. Raspberry Pi OS then asks for the Pi's user name and password.</p>`;
+ else if(vs.missing&&win&&cfg)act=`<button type="button" class="btn pri" data-act="vncInstall" data-arg="${id}" style="align-self:flex-start">${svg("download",16)}Install TightVNC on ${esc(n.name)}</button><p class="xs muted">TightVNC is free (GPL). It installs as a service on ${esc(n.name)}; Action Tunnel shows the VNC password it sets.</p>`;
+ else if(vs.missing&&!win)act=`<p class="small">On a Linux PC, install a VNC server, for example:</p>${copyField("x11vnc (X11 desktops)","sudo apt install -y x11vnc && x11vnc -storepasswd","sudo apt install -y x11vnc && x11vnc -storepasswd")}${copyField("wayvnc (Wayland desktops)","sudo apt install -y wayvnc","sudo apt install -y wayvnc")}`;
+ if(vs.missing&&!act)act=`<a class="btn" href="https://www.tightvnc.com/download.php" target="_blank" rel="noopener" style="align-self:flex-start">${svg("link",16)}TightVNC download page</a>`;
+ await dialog({title:"VNC on "+n.name,cancel:"Close",body:`<p class="small">${vs.text}</p>${act}${v.types&&v.types.length?`<p class="xs muted">Sign-in types offered: ${v.types.join(", ")}</p>`:""}`})};
+ACT.vncInstall=async id=>{const n=nodeById(id);
+ try{const r=await api("/api/deps/install","POST",{id:"tightvnc"},id);
+  await dialog({title:"Installing TightVNC on "+n.name,cancel:"Close",body:`<p class="small">${esc(r.message||"TightVNC is being installed. The VNC row updates by itself once it runs.")}</p>${r.password?copyField("VNC password",r.password,r.password)+'<p class="xs muted">Keep it: VNC viewers ask for it. You can change it in TightVNC Server settings on the PC.</p>':""}`})}
+ catch(e){await dialog({title:"TightVNC on "+n.name,cancel:"Close",body:`<p class="small">${esc(e.message)}</p><p class="small">Install it by hand instead: run the installer on ${esc(n.name)} and set a password.</p><a class="btn" href="https://www.tightvnc.com/download.php" target="_blank" rel="noopener" style="align-self:flex-start">${svg("link",16)}TightVNC download page</a>`})}};
+// a Pi's VNC switch and Pi Connect run as a job on the Pi; this waits for its answer
+async function vncJob(id,action,title){await api("/api/vnc/setup","POST",{action},id);toast(title+"…",4000);
+ for(let i=0;i<240;i++){await new Promise(ok=>setTimeout(ok,i<10?1000:2500));const r=await api("/api/vnc/setup",undefined,undefined,id);if(r.action===action&&r.state!=="running"){await refreshSite();return r}}
+ throw new Error("No answer from the device yet. Look again in a minute.")}
+ACT.vncPiOn=async id=>{const n=nodeById(id);try{const r=await vncJob(id,"vnc-on","Turning on VNC on "+n.name);toast(r.state==="done"?r.message:r.message,8000)}catch(e){toast(e.message,8000)}};
+ACT.piConnect=async id=>{const n=nodeById(id);if(!n)return;const pc=(n.vnc||{}).piConnect||"",cfg=can("devices.config",id);
+ const st=pc==="on"?'<span class="good">Installed and on</span>':pc==="off"?'<span class="warn">Installed, not running</span>':"Not installed";
+ const r=await dialog({title:"Raspberry Pi Connect · "+n.name,cancel:"Close",wide:true,body:`<p class="small">Raspberry Pi Connect is Raspberry Pi's own free remote access: the Pi's screen and a shell in any browser at connect.raspberrypi.com, signed in with a Raspberry Pi ID. It works without Action Tunnel, for example when the Action Tunnel service on the Pi is down. Screen sharing needs Raspberry Pi OS Bookworm or later (Wayland).</p>
+  <dl class="kv"><dt>On ${esc(n.name)}</dt><dd>${st}</dd></dl>
+  ${cfg?`<div class="row">${pc===""?`<button type="button" class="btn pri" data-close data-act="piConnectDo" data-arg="${id}" data-do="piconnect-install">${svg("download",16)}Install</button>`:""}${pc==="off"?`<button type="button" class="btn pri" data-close data-act="piConnectDo" data-arg="${id}" data-do="piconnect-on">Turn on</button>`:""}${pc!==""?`<button type="button" class="btn" data-close data-act="piConnectDo" data-arg="${id}" data-do="piconnect-signin">Sign in to a Raspberry Pi ID</button>`:""}<a class="btn ghost" href="https://connect.raspberrypi.com/devices" target="_blank" rel="noopener">${svg("link",16)}connect.raspberrypi.com</a></div>`
+   :`<a class="btn" href="https://connect.raspberrypi.com/devices" target="_blank" rel="noopener" style="align-self:flex-start">${svg("link",16)}connect.raspberrypi.com</a>`}
+  <p class="xs muted">By hand on the Pi: <span class="mono">sudo apt install rpi-connect</span>, then <span class="mono">rpi-connect on</span> and <span class="mono">rpi-connect signin</span>.</p>`})};
+ACT.piConnectDo=async(id,b)=>{const n=nodeById(id),what=b&&b.dataset.do;const label={"piconnect-install":"Installing Raspberry Pi Connect on ","piconnect-on":"Turning on Raspberry Pi Connect on ","piconnect-signin":"Starting the sign-in on "}[what]+n.name;
+ try{const r=await vncJob(id,what,label);
+  if(r.state==="error"){await dialog({title:"Raspberry Pi Connect",cancel:"Close",body:`<p class="small crit">${esc(r.message)}</p>`});return}
+  if(r.url){await dialog({title:"Sign in Raspberry Pi Connect",cancel:"Close",body:`<p class="small">${esc(r.message)}</p><a class="btn pri" href="${esc(r.url)}" target="_blank" rel="noopener" style="align-self:flex-start">${svg("link",16)}Open the sign-in page</a>${copyField("Sign-in page",r.url,r.url)}<p class="xs muted">The page stays valid for about 10 minutes.</p>`});return}
+  toast(r.message,8000);if(what==="piconnect-install")ACT.piConnect(id)}catch(e){toast(e.message,8000)}};
 
 // ---------- PC backups (a saved job and a schedule) ----------
 // Backups (0.6.9): a section of its own for Windows PCs. The backup goes to any device of the

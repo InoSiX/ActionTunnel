@@ -463,6 +463,8 @@ fun RemoteScreen() {
     val nodes = AppState.nodes().filter { canRemote(it) && AppState.can("remote.desktop", it.s("id")) }
     val webs = AppState.nodes().filter { it.s("webUi").isNotEmpty() }
     var pick by remember { mutableStateOf<JSONObject?>(null) }
+    // looked at again whenever the screen comes back (AVNC may have been installed meanwhile)
+    val hasViewer = remember(AppState.foreground) { RemoteDesktop.vncViewerInstalled() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Open a PC's desktop or a device's own web page. Everything goes through Action Tunnel's encrypted connection.", color = muted(), fontSize = 13.sp) }
         items(nodes.chunked(2)) { row ->
@@ -483,7 +485,8 @@ fun RemoteScreen() {
             }
         }
         if (nodes.isEmpty() && webs.isEmpty()) item { Empty("No device offers remote desktop yet. Turn it on in Settings › General on a PC.") }
-        item {
+        // 0.8.8: only while no VNC viewer is installed on the phone
+        if (!hasViewer) item {
             OutlinedButton({ openUrl("https://play.google.com/store/apps/details?id=com.gaurav.avnc") }, Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Download, null, Modifier.size(18.dp)); Gap(); Text("Get a VNC viewer (AVNC, free)")
             }
@@ -501,6 +504,9 @@ fun RemoteScreen() {
                     if (RemoteDesktop.user(n.s("id")) != null) TextButton({ pick = null; RemoteDesktop.ask = n }, Modifier.fillMaxWidth()) { Text("Remote Desktop user name: " + RemoteDesktop.user(n.s("id")).orEmpty().ifEmpty { "none" }) }
                 }
                 OutlinedButton({ pick = null; remote(n, 5900) }, Modifier.fillMaxWidth()) { Text("VNC") }
+                // 0.8.8: Raspberry Pi Connect, in the browser (connect.raspberrypi.com)
+                if (n.optJSONObject("vnc")?.optBoolean("pi") == true && n.optJSONObject("vnc")?.optString("piConnect") == "on")
+                    OutlinedButton({ pick = null; openUrl("https://connect.raspberrypi.com/devices") }, Modifier.fillMaxWidth()) { Text("Raspberry Pi Connect") }
                 Text(if (win) "WebRTC needs nothing installed. Remote Desktop needs Windows Pro on the PC; VNC needs a VNC server on it." else "VNC needs a VNC server on the device.", fontSize = 12.sp, color = muted())
             }
         }, confirmButton = { TextButton({ pick = null }) { Text("Cancel") } })

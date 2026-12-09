@@ -292,7 +292,7 @@ func (a *App) hRDPStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		out[strconv.Itoa(p)] = map[string]any{"name": name, "open": err == nil}
 	}
-	writeJSON(w, 200, map[string]any{"ports": out, "os": runtime.GOOS})
+	writeJSON(w, 200, map[string]any{"ports": out, "os": runtime.GOOS, "vnc": detectVNC()})
 }
 
 // dialDesktopPort connects to this device's own Remote Desktop or VNC server. 0.8.0: VNC is

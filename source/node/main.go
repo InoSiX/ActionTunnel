@@ -884,6 +884,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
+	m.HandleFunc("GET /api/vnc/setup", node("remote.desktop", a.hVNCSetupGet)) // 0.8.8: VNC state, Pi VNC / Pi Connect job
+	m.HandleFunc("POST /api/vnc/setup", node("devices.config", a.hVNCSetup))
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))

@@ -855,7 +855,9 @@ var vncPackages = map[string][]map[string]string{
 	},
 	"linux": {
 		{"label": "x11vnc (Debian, Ubuntu, Raspberry Pi OS)", "cmd": "sudo apt install -y x11vnc && x11vnc -storepasswd", "kind": "command"},
-		{"label": "RealVNC Server for Raspberry Pi", "cmd": "sudo apt install -y realvnc-vnc-server && sudo systemctl enable --now vncserver-x11-serviced", "kind": "command"},
+		{"label": "Raspberry Pi OS: turn on its own VNC server (wayvnc)", "cmd": "sudo raspi-config nonint do_vnc 0", "kind": "command"},
+		{"label": "Raspberry Pi Connect (screen and shell in a browser)", "cmd": "sudo apt install -y rpi-connect && rpi-connect on && rpi-connect signin", "kind": "command"},
+		{"label": "Remmina, to connect from Linux (VNC and Remote Desktop)", "cmd": "sudo apt install -y remmina remmina-plugin-vnc remmina-plugin-rdp", "kind": "command"},
 	},
 	"android": {
 		{"label": "AVNC (free VNC viewer, Google Play)", "url": "https://play.google.com/store/apps/details?id=com.gaurav.avnc", "kind": "store"},

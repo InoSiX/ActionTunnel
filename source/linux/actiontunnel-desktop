@@ -559,8 +559,13 @@ class WebWindow(Gtk.ApplicationWindow):
         elif msg.startswith("win:openwith:"):
             self.open_with(json.loads(msg[13:]))
         elif msg.startswith("vnc:"):
+            # 0.8.8: no viewer: offer to install Remmina, then open it
             rid, _, addr = msg[4:].partition(":")
-            self.reply("clip:%s:%s" % (rid, "ok" if open_vnc(addr) else ""))
+            # (the page is told "ok" either way: the offer shows the address too)
+            ok = open_vnc(addr)
+            self.reply("clip:%s:ok" % rid)
+            if not ok:
+                GLib.idle_add(lambda: offer_viewer(self, "vnc", addr) and False)
         elif msg.startswith("rdp:"):
             open_rdp(msg[4:], self)
         # win:glass, win:bg, win:drag, win:ptt: the window has the desktop's own title bar and
@@ -624,7 +629,42 @@ def open_rdp(addr, parent):
         if shutil.which(exe):
             subprocess.Popen([exe] + a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return
-    message(parent, "No Remote Desktop program", "Install Remmina (sudo apt install remmina remmina-plugin-rdp) or FreeRDP, then try again.\n\nAddress: " + addr)
+    offer_viewer(parent, "rdp", addr)
+
+
+VIEWER_PKGS = ["remmina", "remmina-plugin-vnc", "remmina-plugin-rdp"]
+
+
+def offer_viewer(parent, kind, addr):
+    """0.8.8: no VNC or Remote Desktop viewer on this Linux PC or Pi: offer to install Remmina
+    (one program for both) through apt, then connect. The install runs off the GTK thread."""
+    what = "VNC" if kind == "vnc" else "Windows Remote Desktop"
+    d = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.QUESTION,
+                          buttons=Gtk.ButtonsType.NONE, text="Install a %s viewer?" % what)
+    d.format_secondary_text("No program for %s connections is installed on this computer. Action Tunnel can install "
+                            "Remmina (%s), which opens both VNC and Remote Desktop.\n\n"
+                            "Address, for a viewer of your own: %s" % (what, " ".join(VIEWER_PKGS), addr))
+    d.add_buttons("Not now", 0, "Install Remmina", 1)
+    d.set_icon_name(ICON)
+    r = d.run()
+    d.destroy()
+    if r != 1:
+        return
+
+    def work():
+        res = run_admin(["sh", "-c", "apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q " + " ".join(VIEWER_PKGS)])
+
+        def done():
+            if res.returncode == 0:
+                if kind == "vnc":
+                    open_vnc(addr)
+                else:
+                    open_rdp(addr, parent)
+            elif res.returncode not in (126, 127):  # 126/127: the password prompt was cancelled
+                message(parent, "Could not install Remmina", (res.stderr or res.stdout or "apt-get failed").strip()[-800:], Gtk.MessageType.ERROR)
+            return False
+        GLib.idle_add(done)
+    threading.Thread(target=work, daemon=True).start()
 
 
 class MainWindow(WebWindow):
