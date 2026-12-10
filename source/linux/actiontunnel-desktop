@@ -14,6 +14,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -22,6 +23,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 
 APP_ID = "io.actiontunnel.Desktop"
@@ -47,10 +49,14 @@ BASE = "https://localhost:%d" % PORT
 
 
 def open_in_browser(url=None):
+    target = url or BASE + "/"
+    u = urllib.parse.urlparse(target)
+    if u.scheme.lower() not in ("http", "https") or not u.netloc:
+        return
     try:
-        subprocess.Popen(["xdg-open", url or BASE + "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
-        print("Open " + (url or BASE + "/") + " in a browser.")
+        print("Open " + target + " in a browser.")
 
 
 try:
@@ -202,8 +208,82 @@ def explain_html(title, text, buttons):
 
 # ---------- "Open in an app on this PC": the player reads the file from here (0.8.2 on Windows) ----------
 class PlayerRelay:
+    IDLE_TIMEOUT = 6 * 3600
+    lock = threading.Lock()
     routes = {}
+    picked = set()
     server = None
+    _reaper_started = False
+
+    @classmethod
+    def _prune_locked(cls):
+        now = time.monotonic()
+        expired = [k for k, v in cls.routes.items() if now - v[2] > cls.IDLE_TIMEOUT]
+        for k in expired:
+            cls.routes.pop(k, None)
+
+    @classmethod
+    def _picked_paths(cls):
+        saved = Settings.get("pickedPlayers", [])
+        if not isinstance(saved, list):
+            saved = []
+        return set(cls.picked) | {p for p in saved if isinstance(p, str)}
+
+    @classmethod
+    def allow_picked(cls, path):
+        if not path or not os.path.isfile(path) or not os.access(path, os.X_OK):
+            return
+        real = os.path.realpath(path)
+        with cls.lock:
+            cls.picked.add(real)
+            saved = sorted(cls._picked_paths())
+            Settings.set("pickedPlayers", saved)
+
+    @classmethod
+    def is_allowed_exe(cls, exe):
+        if not exe:
+            return None
+        resolved = shutil.which(exe)
+        if not resolved or not os.path.isfile(resolved) or not os.access(resolved, os.X_OK):
+            return None
+        real = os.path.realpath(resolved)
+        allowed = {os.path.realpath(p["exe"]) for p in players() if p.get("exe")}
+        with cls.lock:
+            for p in cls._picked_paths():
+                if os.path.isfile(p) and os.access(p, os.X_OK):
+                    allowed.add(os.path.realpath(p))
+        return real if real in allowed else None
+
+    @classmethod
+    def clear(cls):
+        with cls.lock:
+            cls.routes.clear()
+
+    @classmethod
+    def remove_session(cls, session):
+        with cls.lock:
+            stale = [k for k, v in cls.routes.items() if v[1] == session]
+            for k in stale:
+                cls.routes.pop(k, None)
+
+    @classmethod
+    def keep_only_session(cls, session):
+        with cls.lock:
+            stale = [k for k, v in cls.routes.items() if v[1] != session]
+            for k in stale:
+                cls.routes.pop(k, None)
+
+    @classmethod
+    def stop(cls):
+        cls.clear()
+        with cls.lock:
+            srv = cls.server
+            cls.server = None
+        if srv is not None:
+            try:
+                srv.server_close()
+            except OSError:
+                pass
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -219,14 +299,18 @@ class PlayerRelay:
 
         def relay(self, head):
             parts = self.path.lstrip("/").split("/")
-            r = PlayerRelay.routes.get(parts[0])
+            with PlayerRelay.lock:
+                PlayerRelay._prune_locked()
+                r = PlayerRelay.routes.get(parts[0])
+                if r:
+                    r[2] = time.monotonic()
+                    loc, session = r[0], r[1]
             if not r:
                 self.send_response(404)
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
                 self.end_headers()
                 return
-            loc, session = r
             try:
                 conn = pinned_connection(timeout=60)
                 hdr = {"Cookie": "at_session=" + session, "X-AT": "1"}
@@ -235,6 +319,8 @@ class PlayerRelay:
                     hdr["Range"] = rng
                 conn.request("HEAD" if head else "GET", "/api/fs/read?preview=1&loc=" + urllib.parse.quote(loc, safe=""), headers=hdr)
                 resp = conn.getresponse()
+                if resp.status == 401:
+                    PlayerRelay.remove_session(session)
                 self.send_response(resp.status, resp.reason)
                 for k in ("Content-Type", "Content-Length", "Content-Range", "Last-Modified"):
                     v = resp.getheader(k)
@@ -255,20 +341,37 @@ class PlayerRelay:
 
     @classmethod
     def open(cls, exe, loc, name, session):
-        if not exe or not shutil.which(exe):
-            return "That program was not found."
+        allowed = cls.is_allowed_exe(exe)
+        if not allowed:
+            return "That program is not an allowed player. Choose it with Browse first."
         if not session:
             return "Not signed in in this window."
-        if cls.server is None:
-            cls.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), cls.Handler)
-            cls.server.daemon_threads = True
-            threading.Thread(target=cls.server.serve_forever, daemon=True).start()
-        rid = secrets.token_hex(16)
-        cls.routes[rid] = (loc, session)
-        url = "http://127.0.0.1:%d/%s/%s" % (cls.server.server_address[1], rid, urllib.parse.quote(name or "video"))
+        with cls.lock:
+            if cls.server is None:
+                cls.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), cls.Handler)
+                cls.server.daemon_threads = True
+                threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+            if not cls._reaper_started:
+                cls._reaper_started = True
+                def _reap():
+                    while True:
+                        time.sleep(900)
+                        with cls.lock:
+                            cls._prune_locked()
+                threading.Thread(target=_reap, daemon=True).start()
+            cls._prune_locked()
+            stale = [k for k, v in cls.routes.items() if v[1] != session]
+            for k in stale:
+                cls.routes.pop(k, None)
+            rid = secrets.token_hex(16)
+            cls.routes[rid] = [loc, session, time.monotonic()]
+            port = cls.server.server_address[1]
+        url = "http://127.0.0.1:%d/%s/%s" % (port, rid, urllib.parse.quote(name or "video"))
         try:
-            subprocess.Popen([shutil.which(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            subprocess.Popen([allowed, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as e:
+            with cls.lock:
+                cls.routes.pop(rid, None)
             return str(e)
         return ""
 
@@ -323,8 +426,27 @@ class Web:
             cls.ctx.set_tls_errors_policy(WebKit2.TLSErrorsPolicy.FAIL)
         cm = dm.get_cookie_manager() if hasattr(dm, "get_cookie_manager") else cls.ctx.get_cookie_manager()
         cm.set_persistent_storage(os.path.join(DATA, "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+        cm.connect("changed", cls.on_cookies_changed)
         cls.ctx.connect("download-started", cls.on_download)
         return cls.ctx
+
+    @staticmethod
+    def on_cookies_changed(cm):
+        def got(cm_, res):
+            try:
+                cookies = cm_.get_cookies_finish(res)
+            except GLib.Error:
+                return
+            sess = ""
+            for c in cookies:
+                if c.get_name() == "at_session":
+                    sess = c.get_value() or ""
+            if not sess:
+                PlayerRelay.clear()
+            else:
+                PlayerRelay.keep_only_session(sess)
+
+        cm.get_cookies(BASE + "/", None, got)
 
     @staticmethod
     def on_download(ctx, dl):
@@ -461,23 +583,30 @@ class WebWindow(Gtk.ApplicationWindow):
         return False
 
     def on_create(self, web, action):
-        uri = action.get_request().get_uri()
-        if self.home and urllib.parse.urlparse(uri).netloc == urllib.parse.urlparse(self.home).netloc:
+        uri = action.get_request().get_uri() or ""
+        u = urllib.parse.urlparse(uri)
+        if u.scheme.lower() not in ("http", "https") or not u.netloc:
+            return None
+        if self.home and u.netloc == urllib.parse.urlparse(self.home).netloc:
             self.app.open_site(uri, self.get_title(), self.key + "-" + secrets.token_hex(3), self.insecure)
-        elif uri and not uri.startswith("about:"):
+        else:
             open_in_browser(uri)
         return None
 
     def on_policy(self, web, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
-            uri = decision.get_navigation_action().get_request().get_uri()
-            if uri.startswith("atdesktop:"):
+            uri = decision.get_navigation_action().get_request().get_uri() or ""
+            if uri.startswith("atdesktop:") and not self.home and (web.get_uri() or "") in ("", "about:blank"):
                 decision.ignore()
                 self.app.page_button(uri[10:], self)
                 return True
             if uri.startswith(("vnc:", "rdp:", "mailto:", "tel:")):
+                # these fixed schemes go to the desktop's handler, as before (no others)
                 decision.ignore()
-                open_in_browser(uri)
+                try:
+                    subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
                 return True
         return False
 
@@ -555,6 +684,8 @@ class WebWindow(Gtk.ApplicationWindow):
             d.set_current_folder("/usr/bin")
             path = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else ""
             d.destroy()
+            if path:
+                PlayerRelay.allow_picked(path)
             self.reply("pickexe:%s:%s" % (rid, path or ""))
         elif msg.startswith("win:openwith:"):
             self.open_with(json.loads(msg[13:]))
@@ -563,13 +694,18 @@ class WebWindow(Gtk.ApplicationWindow):
             rid, _, addr = msg[4:].partition(":")
             if addr.endswith(":u"):  # 0.8.9: user-name sign-in hint (Windows app picks a viewer by it)
                 addr = addr[:-2]
+            if not valid_local_addr(addr):
+                return
             # (the page is told "ok" either way: the offer shows the address too)
             ok = open_vnc(addr)
             self.reply("clip:%s:ok" % rid)
             if not ok:
                 GLib.idle_add(lambda: offer_viewer(self, "vnc", addr) and False)
         elif msg.startswith("rdp:"):
-            open_rdp(msg[4:], self)
+            addr = msg[4:]
+            if not valid_local_addr(addr):
+                return
+            open_rdp(addr, self)
         # win:glass, win:bg, win:drag, win:ptt: the window has the desktop's own title bar and
         # no see-through glass; global push-to-talk is not possible under Wayland
 
@@ -617,7 +753,17 @@ def hevc_decoder():
         return False
 
 
+_LOCAL_ADDR_RE = re.compile(r"^127\.0\.0\.1:(\d{1,5})$")
+
+
+def valid_local_addr(addr):
+    m = _LOCAL_ADDR_RE.match(addr or "")
+    return bool(m and 1 <= int(m.group(1)) <= 65535)
+
+
 def open_vnc(addr):
+    if not valid_local_addr(addr):
+        return False
     for exe, a in (("vncviewer", [addr]), ("remmina", ["-c", "vnc://" + addr]), ("vinagre", [addr]), ("krdc", ["vnc://" + addr])):
         if shutil.which(exe):
             subprocess.Popen([exe] + a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -626,6 +772,8 @@ def open_vnc(addr):
 
 
 def open_rdp(addr, parent):
+    if not valid_local_addr(addr):
+        return
     for exe, a in (("remmina", ["-c", "rdp://" + addr]), ("xfreerdp3", ["/v:" + addr, "/dynamic-resolution"]),
                    ("xfreerdp", ["/v:" + addr, "/dynamic-resolution"]), ("krdc", ["rdp://" + addr])):
         if shutil.which(exe):
@@ -640,6 +788,8 @@ VIEWER_PKGS = ["remmina", "remmina-plugin-vnc", "remmina-plugin-rdp"]
 def offer_viewer(parent, kind, addr):
     """0.8.8: no VNC or Remote Desktop viewer on this Linux PC or Pi: offer to install Remmina
     (one program for both) through apt, then connect. The install runs off the GTK thread."""
+    if not valid_local_addr(addr):
+        return
     what = "VNC" if kind == "vnc" else "Windows Remote Desktop"
     d = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.QUESTION,
                           buttons=Gtk.ButtonsType.NONE, text="Install a %s viewer?" % what)
@@ -893,6 +1043,7 @@ class App(Gtk.Application):
         self.quit_all(keep_pops=True)
 
     def quit_all(self, keep_pops=False):
+        PlayerRelay.stop()
         if keep_pops:
             Settings.set("pops", [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/", "site:"))])
         for w in list(self.get_windows()):

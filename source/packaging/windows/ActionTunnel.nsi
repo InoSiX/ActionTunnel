@@ -66,16 +66,58 @@ Function OpenApp
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\ActionTunnel.Desktop.exe"'
 FunctionEnd
 
+!macro WaitOrKill PROC
+  ; wait up to ~10 s (20 x 500 ms) for ${PROC} to exit cleanly, then force-kill as a last resort
+  StrLen $2 "${PROC}"
+  StrCpy $5 "0"
+  ${For} $R0 1 20
+    nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /fo csv /nh /fi "imagename eq ${PROC}"'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      StrCpy $5 "1"
+      ${Break}
+    ${EndIf}
+    StrLen $3 $1
+    IntOp $7 $3 - $2
+    StrCpy $5 "0"
+    IntOp $4 0 + 0
+    ${While} $4 <= $7
+      StrCpy $6 $1 $2 $4
+      ${If} $6 == "${PROC}"
+        StrCpy $5 "1"
+        ${Break}
+      ${EndIf}
+      IntOp $4 $4 + 1
+    ${EndWhile}
+    ${If} $5 == "0"
+      ${Break}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+  ${If} $5 == "1"
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /im "${PROC}" /f'
+    Pop $0
+  ${EndIf}
+!macroend
+
 !macro StopAll
   DetailPrint "Stopping Action Tunnel…"
   ; "net stop" waits until the service has saved its state and stopped
   nsExec::Exec '"$SYSDIR\net.exe" stop ActionTunnel'
   Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Desktop.exe /f'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Sensors.exe /f'
-  Pop $0
-  Sleep 1500
+  ; ask the tray app (running in a user session) for an orderly WebView2 shutdown instead of a hard kill
+  ClearErrors
+  FileOpen $0 "$INSTDIR\quit-for-update" w
+  ${If} $0 != ""
+    FileWrite $0 "update$\r$\n"
+    FileClose $0
+  ${EndIf}
+  ClearErrors
+  !insertmacro WaitOrKill "ActionTunnel.Desktop.exe"
+  Delete "$INSTDIR\quit-for-update"
+  !insertmacro WaitOrKill "ActionTunnel.Sensors.exe"
+  Sleep 500
   ; still running (an older version that did not stop in time): end it
   nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.exe /f'
   Pop $0
@@ -119,15 +161,22 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext all
   SetRegView 64
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Desktop.exe /f'
-  Pop $0
+  !insertmacro StopAll
   nsExec::ExecToLog '"$INSTDIR\ActionTunnel.exe" -uninstall'
   Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /im ActionTunnel.Sensors.exe /f'
-  Pop $0
-  Sleep 1000
+  Sleep 500
   Delete "$SMPROGRAMS\Action Tunnel.lnk"
-  RMDir /r "$INSTDIR"
+  ; remove the install folder only when it really is Action Tunnel's (never a drive root,
+  ; Program Files, Windows, or a folder without ActionTunnel.exe)
+  StrLen $0 "$INSTDIR"
+  ${If} $0 > 3
+  ${AndIf} "$INSTDIR" != "$PROGRAMFILES"
+  ${AndIf} "$INSTDIR" != "$PROGRAMFILES64"
+  ${AndIf} "$INSTDIR" != "$WINDIR"
+  ${AndIf} "$INSTDIR" != "$SYSDIR"
+  ${AndIf} ${FileExists} "$INSTDIR\ActionTunnel.exe"
+    RMDir /r "$INSTDIR"
+  ${EndIf}
   DeleteRegKey HKLM "${REGKEY}"
   ; settings stay in C:\ProgramData\ActionTunnel, so a reinstall keeps the site
   MessageBox MB_ICONINFORMATION "Action Tunnel was removed. Your settings stay in $APPDATA\ActionTunnel (ProgramData); delete that folder too for a clean removal." /SD IDOK

@@ -59,6 +59,82 @@ namespace ActionTunnel.Desktop
             try { var t = (ITaskbarList2)new TaskbarList(); t.HrInit(); t.MarkFullscreenWindow(h, on); Marshal.ReleaseComObject(t); } catch { }
         }
         public static void DisplayOff() => SendMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+
+        // Authenticode verification (WinVerifyTrust with WINTRUST_ACTION_GENERIC_VERIFY_V2)
+        [StructLayout(LayoutKind.Sequential)]
+        struct WINTRUST_FILE_INFO
+        {
+            public uint cbStruct;
+            public IntPtr pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct WINTRUST_DATA
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+        }
+        [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
+        static extern uint WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+        public static bool VerifyAuthenticode(string filePath)
+        {
+            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
+            IntPtr pathPtr = IntPtr.Zero, filePtr = IntPtr.Zero;
+            var data = new WINTRUST_DATA();
+            bool opened = false;
+            try
+            {
+                pathPtr = Marshal.StringToCoTaskMemUni(filePath);
+                var fileInfo = new WINTRUST_FILE_INFO
+                {
+                    cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)),
+                    pcwszFilePath = pathPtr
+                };
+                filePtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)));
+                Marshal.StructureToPtr(fileInfo, filePtr, false);
+                data = new WINTRUST_DATA
+                {
+                    cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA)),
+                    dwUIChoice = 2, // WTD_UI_NONE
+                    fdwRevocationChecks = 0, // WTD_REVOKE_NONE
+                    dwUnionChoice = 1, // WTD_CHOICE_FILE
+                    pFile = filePtr,
+                    dwStateAction = 1, // WTD_STATEACTION_VERIFY
+                    dwProvFlags = 0,
+                    dwUIContext = 0
+                };
+                uint res = WinVerifyTrust(new IntPtr(-1), ref action, ref data);
+                opened = true;
+                return res == 0;
+            }
+            catch { return false; }
+            finally
+            {
+                if (opened)
+                {
+                    try
+                    {
+                        data.dwStateAction = 2; // WTD_STATEACTION_CLOSE
+                        WinVerifyTrust(new IntPtr(-1), ref action, ref data);
+                    }
+                    catch { }
+                }
+                if (filePtr != IntPtr.Zero) Marshal.FreeHGlobal(filePtr);
+                if (pathPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(pathPtr);
+            }
+        }
     }
 
     internal static class Program
@@ -86,10 +162,16 @@ namespace ActionTunnel.Desktop
                     return;
                 }
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                // the remote-screen WebSocket to this PC's service (0.6.8): pinned like the helper
+                // the remote-screen WebSocket to this PC's service (0.6.8): pin 127.0.0.1:Port only;
+                // normal OS TLS validation for everything else (and never accept an HKCU-trusted cert for the local service)
                 ServicePointManager.ServerCertificateValidationCallback = (o, cert, chain, err) =>
-                    err == System.Net.Security.SslPolicyErrors.None ||
-                    (cert != null && PinnedFingerprint() != "" && Sha256Hex(cert.GetRawCertData()) == PinnedFingerprint());
+                {
+                    var req = o as HttpWebRequest;
+                    var u = req?.Address ?? req?.RequestUri;
+                    if (u == null) return err == System.Net.Security.SslPolicyErrors.None || MatchesPin(cert); // no address known: as before
+                    if (IsLocalServiceUri(u)) return MatchesPin(cert);
+                    return err == System.Net.Security.SslPolicyErrors.None;
+                };
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 // 0.8.8: how the app ended, next to its browser's log (webview2.log)
@@ -97,9 +179,19 @@ namespace ActionTunnel.Desktop
                 Application.ThreadException += (o, e) => WebViewDiag.Log("UI thread exception " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (o, e) => WebViewDiag.Log("Windows session ending: " + e.Reason);
                 WebViewDiag.Log("tray app started");
-                Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true)));
+                try { Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true))); }
+                finally { LocalPlayer.Stop(); }
                 WebViewDiag.Log("tray app exiting");
             }
+        }
+
+        static bool IsLocalServiceUri(Uri u) => u != null && u.Host == "127.0.0.1" && u.Port == Port;
+
+        static bool MatchesPin(X509Certificate cert)
+        {
+            if (cert == null) return false;
+            var pin = PinnedFingerprint();
+            return pin != "" && Sha256Hex(cert.GetRawCertData()) == pin;
         }
 
         /// <summary>
@@ -114,7 +206,11 @@ namespace ActionTunnel.Desktop
             string B64(string v) { try { return Encoding.UTF8.GetString(Convert.FromBase64String(v)); } catch { return ""; } }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             ServicePointManager.ServerCertificateValidationCallback = (o, cert, chain, err) =>
-                cert != null && PinnedFingerprint() != "" && Sha256Hex(cert.GetRawCertData()) == PinnedFingerprint();
+            {
+                var req = o as HttpWebRequest;
+                var u = req?.Address ?? req?.RequestUri;
+                return (u == null || IsLocalServiceUri(u)) && MatchesPin(cert);
+            };
             var st = new RtcStreamer(A("--sid"), Port, B64(A("--opts")), B64(A("--viewer"))) { Agent = true };
             try { st.RunAsync(null).Wait(); } catch { }
         }
@@ -168,6 +264,11 @@ namespace ActionTunnel.Desktop
         public static bool Quitting;
         readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
         readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
+        readonly DateTime startedUtc = DateTime.UtcNow;
+        readonly string updateFlagPath = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? "", "quit-for-update");
+        DateTime ignoredFlagUtc = DateTime.MinValue;
+        FileSystemWatcher updateWatcher;
+        System.Windows.Forms.Timer updateTimer;
 
         public TrayContext(bool startHidden)
         {
@@ -206,6 +307,7 @@ namespace ActionTunnel.Desktop
             clip = new ClipWindow(helper);
             helper.Start();
             new Thread(() => { while (true) { showEvent.WaitOne(); Ui(ShowWindow); } }) { IsBackground = true }.Start();
+            StartUpdateWatch();
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
             foreach (var r in WinStore.Get("pops", "open").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) OpenPop(r);
@@ -335,15 +437,71 @@ namespace ActionTunnel.Desktop
             QuitNow();
         }
 
-        /// <summary>Closes the tray app without asking (the page's own Quit, or after the question above).</summary>
-        public async void QuitNow()
+        /// <summary>Closes the tray app without asking (the page's own Quit, installer update, or after the question above).</summary>
+        public async void QuitNow(string why = "quit")
         {
             if (Quitting) return;
             icon.Visible = false;
             Quitting = true;
+            StopUpdateWatch();
             try { helper.Stop(); } catch { }
-            await ShutdownAsync("quit");
+            await ShutdownAsync(why);
             Application.Exit();
+        }
+
+        // Watches for the installer's "quit-for-update" flag in our install folder so an installer
+        // running as SYSTEM in session 0 can ask us for an orderly WebView2 shutdown instead of taskkill /f.
+        bool CheckUpdateFlag()
+        {
+            try
+            {
+                if (!File.Exists(updateFlagPath)) return false;
+                var mtime = File.GetLastWriteTimeUtc(updateFlagPath);
+                if (ignoredFlagUtc != DateTime.MinValue && mtime <= ignoredFlagUtc) return false;
+                if (mtime < startedUtc && (startedUtc - mtime) > TimeSpan.FromMinutes(2))
+                {
+                    ignoredFlagUtc = mtime;
+                    try { File.Delete(updateFlagPath); } catch { }
+                    return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        void StartUpdateWatch()
+        {
+            if (CheckUpdateFlag())
+            {
+                marshal.BeginInvoke((Action)(() => QuitNow("update")));
+                return;
+            }
+            var dir = Path.GetDirectoryName(updateFlagPath);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                try
+                {
+                    updateWatcher = new FileSystemWatcher(dir, "quit-for-update")
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime
+                    };
+                    FileSystemEventHandler onFlag = (s, e) => Ui(() => { if (!Quitting && CheckUpdateFlag()) QuitNow("update"); });
+                    updateWatcher.Created += onFlag;
+                    updateWatcher.Changed += onFlag;
+                    updateWatcher.Renamed += (s, e) => Ui(() => { if (!Quitting && CheckUpdateFlag()) QuitNow("update"); });
+                    updateWatcher.EnableRaisingEvents = true;
+                }
+                catch { }
+            }
+            updateTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            updateTimer.Tick += (s, e) => { if (!Quitting && CheckUpdateFlag()) QuitNow("update"); };
+            updateTimer.Start();
+        }
+
+        void StopUpdateWatch()
+        {
+            try { updateTimer?.Stop(); updateTimer?.Dispose(); updateTimer = null; } catch { }
+            try { if (updateWatcher != null) { updateWatcher.EnableRaisingEvents = false; updateWatcher.Dispose(); updateWatcher = null; } } catch { }
         }
 
         /// <summary>0.8.2: closes the tray app and its browser completely and opens it again, with its window
@@ -355,6 +513,7 @@ namespace ActionTunnel.Desktop
             catch { return; }
             icon.Visible = false;
             Quitting = true;
+            StopUpdateWatch();
             try { helper.Stop(); } catch { }
             await ShutdownAsync("restart");
             Application.Exit();
@@ -374,6 +533,7 @@ namespace ActionTunnel.Desktop
         {
             var sw = Stopwatch.StartNew();
             WebViewDiag.Log($"shutdown ({why}): start");
+            try { LocalPlayer.Stop(); } catch { }
             try { await RtcStreamer.StopAllAsync(2000); } catch { }
             var forms = Application.OpenForms.OfType<WebForm>().ToList();
             try { await Task.WhenAll(forms.Select(f => f.DrainAsync(1000))); } catch { }
@@ -406,9 +566,15 @@ namespace ActionTunnel.Desktop
             Controls.Add(web);
         }
 
-        static bool IsOwnPage(string uri)
+        protected virtual bool EnableBridge => true;
+        protected virtual bool AllowLocalExplainMessage(string source, string msg) => false;
+
+        protected static bool IsOwnPage(string uri)
         {
-            try { var u = new Uri(uri); return (u.Host == "localhost" || u.Host == "127.0.0.1") && u.Port == Program.Port; } catch { return false; }
+            return Uri.TryCreate(uri, UriKind.Absolute, out var u)
+                && string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(u.Host, "localhost", StringComparison.OrdinalIgnoreCase) || u.Host == "127.0.0.1")
+                && u.Port == Program.Port;
         }
 
         // 0.7.6: push to talk anywhere. While voice is connected the page names its key; the key's
@@ -544,7 +710,7 @@ namespace ActionTunnel.Desktop
         {
             base.OnResize(e);
             ApplyPadding();
-            try { web.CoreWebView2?.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "win:maximized" : "win:normal"); } catch { }
+            if (EnableBridge) try { web.CoreWebView2?.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "win:maximized" : "win:normal"); } catch { }
             SaveBounds();
         }
 
@@ -602,37 +768,56 @@ namespace ActionTunnel.Desktop
             var st = web.CoreWebView2.Settings;
             st.AreDevToolsEnabled = false;
             st.IsStatusBarEnabled = false;
+            st.IsWebMessageEnabled = EnableBridge;
             // "app-region: drag" in the page becomes the window's caption (WebView2 1.0.2420+)
             try { if (frameless) st.IsNonClientRegionSupportEnabled = true; } catch { }
             web.CoreWebView2.ServerCertificateErrorDetected += OnCertError;
             web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; OnNewWindow(e.Uri); };
-            web.CoreWebView2.WebMessageReceived += (s, e) =>
+            if (EnableBridge)
             {
-                string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { }
-                // 0.7.6: files dropped on Files: where they are on this computer (for Move)
-                if (msg != null && msg.StartsWith("win:paths:"))
+                web.CoreWebView2.WebMessageReceived += (s, e) =>
                 {
-                    var paths = new List<string>();
+                    string msg = null; try { msg = e.TryGetWebMessageAsString(); } catch { }
+                    if (msg == null) return;
+                    bool own = IsOwnPage(e.Source);
+                    if (!own && !AllowLocalExplainMessage(e.Source, msg)) return;
+                    // 0.7.6: files dropped on Files: where they are on this computer (for Move)
+                    if (own && msg.StartsWith("win:paths:"))
+                    {
+                        var paths = new List<string>();
+                        try
+                        {
+                            if (e.AdditionalObjects != null)
+                                foreach (var o in e.AdditionalObjects) if (o is Microsoft.Web.WebView2.Core.CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+                        }
+                        catch { }
+                        try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(10) + ":" + new JavaScriptSerializer().Serialize(paths)); } catch { }
+                        return;
+                    }
+                    OnPageMessage(msg);
+                };
+                // clear LocalPlayer relay routes (which hold at_session) when the user signs out
+                web.CoreWebView2.WebResourceResponseReceived += (s, e) =>
+                {
                     try
                     {
-                        if (e.AdditionalObjects != null)
-                            foreach (var o in e.AdditionalObjects) if (o is Microsoft.Web.WebView2.Core.CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+                        if (!IsOwnPage(e.Request.Uri)) return;
+                        var path = new Uri(e.Request.Uri).AbsolutePath;
+                        if (string.Equals(path, "/api/logout", StringComparison.OrdinalIgnoreCase)) LocalPlayer.ClearRoutes();
                     }
                     catch { }
-                    try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(10) + ":" + new JavaScriptSerializer().Serialize(paths)); } catch { }
-                    return;
-                }
-                OnPageMessage(msg);
-            };
+                };
+            }
             web.CoreWebView2.DocumentTitleChanged += (s, e) => { var t = web.CoreWebView2.DocumentTitle; if (!string.IsNullOrWhiteSpace(t) && !frameless) Text = t; };
             web.CoreWebView2.ContextMenuRequested += OnContextMenu;
             web.CoreWebView2.ContainsFullScreenElementChanged += (s, e) => { try { SetFullScreen(web.CoreWebView2.ContainsFullScreenElement); } catch { } };
             // our own pages may use the clipboard without WebView2 asking (0.7.5)
             web.CoreWebView2.PermissionRequested += (s, e) =>
             {
+                if (!EnableBridge || !IsOwnPage(e.Uri)) return;
                 if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
                 // 0.7.6: voice chat in our own pages uses the microphone without asking every time
-                if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && IsOwnPage(e.Uri)) e.State = CoreWebView2PermissionState.Allow;
+                if (e.PermissionKind == CoreWebView2PermissionKind.Microphone) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
         }
@@ -801,12 +986,16 @@ namespace ActionTunnel.Desktop
                 var cert = e.ServerCertificate.ToX509Certificate2();
                 var fp = Program.Sha256Hex(cert.RawData);
                 var u = new Uri(e.RequestUri);
-                if ((u.Host == "localhost" || u.Host == "127.0.0.1") && fp == Program.Fingerprint && fp != "")
+                bool local = string.Equals(u.Host, "localhost", StringComparison.OrdinalIgnoreCase) || u.Host == "127.0.0.1";
+                if (local)
                 {
-                    e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                    var pin = Program.PinnedFingerprint();
+                    if (pin != "") Program.Fingerprint = pin;
+                    e.Action = u.Port == Program.Port && pin != "" && fp == pin
+                        ? CoreWebView2ServerCertificateErrorAction.AlwaysAllow
+                        : CoreWebView2ServerCertificateErrorAction.Cancel;
                     return;
                 }
-                if (u.Host == "localhost" || u.Host == "127.0.0.1") { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; return; }
                 var hp = u.Host + ":" + u.Port;
                 if (WinStore.Get("certs", hp) == fp) { e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow; return; }
                 var d = e.GetDeferral();
@@ -858,7 +1047,10 @@ namespace ActionTunnel.Desktop
         /// <summary>Downloads and previews open in the person's browser.</summary>
         protected virtual void OnNewWindow(string uri)
         {
-            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+            if (!Uri.TryCreate(uri, UriKind.Absolute, out var u)) return;
+            if (!string.Equals(u.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return;
+            try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch { }
         }
 
         protected virtual void OnPageMessage(string msg)
@@ -949,7 +1141,11 @@ namespace ActionTunnel.Desktop
                 {
                     string path = "";
                     using (var d = new OpenFileDialog { Title = "Choose a player", Filter = "Programs (*.exe)|*.exe", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
-                        if (d.ShowDialog(this) == DialogResult.OK) path = d.FileName;
+                        if (d.ShowDialog(this) == DialogResult.OK)
+                        {
+                            path = d.FileName;
+                            LocalPlayer.AllowPicked(path);
+                        }
                     Reply("pickexe:" + id + ":" + path);
                 }));
                 return true;
@@ -1015,7 +1211,12 @@ namespace ActionTunnel.Desktop
         }
 
         readonly Label splash;
+        bool showingExplain;
         void Step(string text) { if (!splash.IsDisposed) splash.Text = "Action Tunnel\n\n" + text; }
+
+        protected override bool AllowLocalExplainMessage(string source, string msg) =>
+            showingExplain && string.Equals(source, "about:blank", StringComparison.OrdinalIgnoreCase) &&
+            (msg == "win:min" || msg == "win:close" || msg == "install" || msg == "start" || msg == "retry");
 
         // ShowPage swaps the splash for the browser once the first page has drawn.
         void ShowPage()
@@ -1042,7 +1243,15 @@ namespace ActionTunnel.Desktop
                 Close();
                 return;
             }
+            web.CoreWebView2.NavigationStarting += (s2, e2) =>
+            {
+                if (Uri.TryCreate(e2.Uri, UriKind.Absolute, out var nu) &&
+                    (string.Equals(nu.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(nu.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+                    showingExplain = false;
+            };
             web.CoreWebView2.NavigationCompleted += (s2, e2) => ShowPage();
+            showingExplain = false;
             web.CoreWebView2.NavigateToString(Busy("Looking for the Action Tunnel service…"));
             // The fingerprint comes from the running service; there is nothing to wait for
             // when the service is not installed, so the explanation shows at once.
@@ -1055,6 +1264,7 @@ namespace ActionTunnel.Desktop
         public async void Reconnect()
         {
             if (web.CoreWebView2 == null) return;
+            showingExplain = false;
             try { web.CoreWebView2.NavigateToString(Busy("Restarting the Action Tunnel service…")); } catch { }
             await Task.Delay(3000);
             for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++) await Task.Delay(1000);
@@ -1085,6 +1295,7 @@ namespace ActionTunnel.Desktop
         {
             if (await Task.Run(() => ServiceAnswers()))
             {
+                showingExplain = false;
                 try { web.CoreWebView2.NavigateToString(Busy("Opening Action Tunnel…")); } catch { }
                 if (string.IsNullOrEmpty(Program.Fingerprint)) Program.Fingerprint = Program.PinnedFingerprint();
                 web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/");
@@ -1118,6 +1329,7 @@ namespace ActionTunnel.Desktop
                 (button != "" ? $"<button onclick=\"chrome.webview.postMessage('{action}')\" style=\"background:#55D2F1;color:#091F25;border:0;border-radius:10px;padding:12px 18px;font-weight:600;font-size:15px;cursor:pointer\">{button}</button> " : "") +
                 "<button onclick=\"chrome.webview.postMessage('retry')\" style=\"background:#202830;color:#E8EDF2;border:1px solid #2A3540;border-radius:10px;padding:12px 18px;font-size:15px;cursor:pointer\">Try again</button>" +
                 "</div></body></html>";
+            showingExplain = true;
             web.CoreWebView2.NavigateToString(html);
         }
 
@@ -1172,6 +1384,7 @@ namespace ActionTunnel.Desktop
             }
             catch { /* the user declined the administrator prompt */ }
             // give the service a moment, then look again
+            showingExplain = false;
             try { web.CoreWebView2.NavigateToString(Busy(msg == "install" ? "Waiting for the installer to finish…" : "Waiting for the service to start…")); } catch { }
             for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++) await Task.Delay(1000);
             await OpenOrExplainAsync();
@@ -1272,6 +1485,8 @@ namespace ActionTunnel.Desktop
         readonly string home, title, key;
         readonly bool insecure;
 
+        protected override bool EnableBridge => false;
+
         /// <summary>
         /// "Accept its certificate when self-signed or expired" (0.6.9, chosen per device):
         /// the DSM's own certificate is accepted without asking, for its own address only.
@@ -1346,7 +1561,7 @@ namespace ActionTunnel.Desktop
             Controls.Add(text);
             Controls.Add(row);
             AcceptButton = withMsg;
-            timer.Tick += (o, e) => { if (--left <= 0) { timer.Stop(); Close(); } Draw(); };
+            timer.Tick += (o, e) => { if (--left <= 0) { timer.Stop(); Close(); return; } Draw(); };
             Draw();
             timer.Start();
         }
@@ -1384,7 +1599,7 @@ namespace ActionTunnel.Desktop
                 {
                     // pinned to the fingerprint the service published in HKLM: a program that
                     // grabs the port while the service restarts is refused
-                    if (msg.RequestUri.Host != "127.0.0.1") return false;
+                    if (msg.RequestUri.Host != "127.0.0.1" || msg.RequestUri.Port != Program.Port) return false;
                     var pin = Program.PinnedFingerprint();
                     if (string.IsNullOrEmpty(pin)) return false;
                     Program.Fingerprint = pin;
@@ -1554,26 +1769,64 @@ namespace ActionTunnel.Desktop
             }
         }
 
+        static bool ValidPawnIOUrl(string url, out Uri uri)
+        {
+            uri = null;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return false;
+            if (!string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!string.Equals(u.Host, "github.com", StringComparison.OrdinalIgnoreCase) || !u.IsDefaultPort) return false;
+            if (!string.IsNullOrEmpty(u.UserInfo)) return false;
+            var rawPath = u.AbsolutePath;
+            string unescaped = rawPath;
+            for (int i = 0; i < 3; i++)
+            {
+                var next = Uri.UnescapeDataString(unescaped);
+                if (next == unescaped) break;
+                unescaped = next;
+            }
+            if (unescaped.IndexOf('\\') >= 0 || unescaped.IndexOf('\0') >= 0) return false;
+            if (!rawPath.StartsWith("/namazso/PawnIO.Setup/", StringComparison.Ordinal) ||
+                !unescaped.StartsWith("/namazso/PawnIO.Setup/", StringComparison.Ordinal)) return false;
+            foreach (var seg in unescaped.Split('/'))
+                if (seg == "..") return false;
+            var origPath = u.GetComponents(UriComponents.Path, UriFormat.Unescaped);
+            if (origPath.IndexOf('\\') >= 0) return false;
+            foreach (var seg in origPath.Split('/'))
+                if (seg == "..") return false;
+            uri = u;
+            return true;
+        }
+
         // Downloads PawnIO's official installer and starts it. Windows shows its
         // administrator prompt with the publisher's name; the person at the PC decides.
         void InstallPawnIO(string url)
         {
-            if (!url.StartsWith("https://github.com/namazso/PawnIO.Setup/", StringComparison.Ordinal)) return;
-            var file = Path.Combine(Path.GetTempPath(), "PawnIO_setup.exe");
+            if (!ValidPawnIOUrl(url, out var uri)) return;
+            var dir = Path.Combine(Path.GetTempPath(), "at-pawnio-" + Guid.NewGuid().ToString("N"));
+            var file = Path.Combine(dir, "PawnIO-" + Guid.NewGuid().ToString("N") + ".exe");
+            bool started = false;
             try
             {
+                Directory.CreateDirectory(dir);
                 tray.Toast("Action Tunnel", "Downloading the PawnIO sensor driver installer…");
                 using (var h = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
                 {
                     h.DefaultRequestHeaders.UserAgent.ParseAdd("ActionTunnel");
-                    var b = h.GetByteArrayAsync(url).Result;
+                    var b = h.GetByteArrayAsync(uri).Result;
                     File.WriteAllBytes(file, b);
                 }
+                if (!Native.VerifyAuthenticode(file))
+                    throw new InvalidOperationException("the installer's digital signature could not be verified.");
                 Process.Start(new ProcessStartInfo(file) { UseShellExecute = true, Verb = "runas" });
+                started = true;
             }
             catch (Exception e)
             {
                 tray.Toast("Action Tunnel", "PawnIO could not be installed: " + (e.InnerException ?? e).Message + " Download it from pawnio.eu instead.", ToolTipIcon.Warning);
+            }
+            finally
+            {
+                if (!started) { try { Directory.Delete(dir, true); } catch { } }
             }
         }
 
@@ -1582,8 +1835,13 @@ namespace ActionTunnel.Desktop
             try
             {
                 // strip the program from the command line to get the arguments
-                var args = cmd.TrimStart();
+                var args = (cmd ?? "").TrimStart();
                 if (args.StartsWith("\"")) { int i = args.IndexOf('"', 1); args = i > 0 ? args.Substring(i + 1) : ""; }
+                else if (!string.IsNullOrEmpty(exe) && args.StartsWith(exe, StringComparison.OrdinalIgnoreCase) &&
+                         (args.Length == exe.Length || char.IsWhiteSpace(args[exe.Length])))
+                {
+                    args = args.Substring(exe.Length);
+                }
                 else { int i = args.IndexOf(' '); args = i > 0 ? args.Substring(i + 1) : ""; }
                 Process.Start(new ProcessStartInfo(exe, args.Trim()) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) ?? "" });
             }
@@ -1661,6 +1919,7 @@ namespace ActionTunnel.Desktop
                 psi.UseShellExecute = false; psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
                 psi.StandardOutputEncoding = Encoding.UTF8;
+                psi.StandardErrorEncoding = Encoding.UTF8;
                 if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value?.ToString() ?? "";
                 using (var p = Process.Start(psi))
                 {

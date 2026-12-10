@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 
@@ -53,8 +54,102 @@ namespace ActionTunnel.Desktop
     /// </summary>
     internal static class LocalPlayer
     {
+        sealed class Route
+        {
+            public readonly string Loc, Session;
+            public long LastUsedTicks;
+            public Route(string loc, string session) { Loc = loc; Session = session; LastUsedTicks = DateTime.UtcNow.Ticks; }
+        }
+
+        static readonly object gate = new object();
         static TcpListener listener;
-        static readonly ConcurrentDictionary<string, Tuple<string, string>> routes = new ConcurrentDictionary<string, Tuple<string, string>>();
+        static Timer pruneTimer;
+        static readonly ConcurrentDictionary<string, Route> routes = new ConcurrentDictionary<string, Route>();
+        static readonly TimeSpan RouteIdleTimeout = TimeSpan.FromHours(6);
+        static readonly HashSet<string> picked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static bool pickedLoaded;
+
+        static string NormalizeExe(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path)) return null;
+                var full = Path.GetFullPath(path.Trim());
+                return full.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch { return null; }
+        }
+
+        static void LoadPickedLocked()
+        {
+            if (pickedLoaded) return;
+            pickedLoaded = true;
+            foreach (var line in WinStore.Get("app", "pickedPlayers").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var norm = NormalizeExe(line);
+                if (norm != null) picked.Add(norm);
+            }
+        }
+
+        /// <summary>Records an executable chosen in the app's own file picker.</summary>
+        public static void AllowPicked(string exe)
+        {
+            var norm = NormalizeExe(exe);
+            if (norm == null || !File.Exists(norm)) return;
+            lock (gate)
+            {
+                LoadPickedLocked();
+                if (picked.Add(norm))
+                    WinStore.Set("app", "pickedPlayers", string.Join("\n", picked));
+            }
+        }
+
+        static string ResolveAllowedExe(string exe)
+        {
+            var norm = NormalizeExe(exe);
+            if (norm == null || !File.Exists(norm)) return null;
+            foreach (var p in Players())
+            {
+                var known = NormalizeExe(p.Value);
+                if (known != null && string.Equals(known, norm, StringComparison.OrdinalIgnoreCase))
+                    return known;
+            }
+            lock (gate)
+            {
+                LoadPickedLocked();
+                if (picked.Contains(norm)) return norm;
+            }
+            return null;
+        }
+
+        static void PruneExpired()
+        {
+            var cutoff = DateTime.UtcNow.Ticks - RouteIdleTimeout.Ticks;
+            foreach (var kv in routes)
+                if (Interlocked.Read(ref kv.Value.LastUsedTicks) < cutoff)
+                    routes.TryRemove(kv.Key, out _);
+        }
+
+        static void RemoveSession(string session)
+        {
+            foreach (var kv in routes)
+                if (kv.Value.Session == session)
+                    routes.TryRemove(kv.Key, out _);
+        }
+
+        public static void ClearRoutes() => routes.Clear();
+
+        public static void Stop()
+        {
+            routes.Clear();
+            lock (gate)
+            {
+                try { pruneTimer?.Dispose(); } catch { }
+                pruneTimer = null;
+                try { listener?.Stop(); } catch { }
+                listener = null;
+            }
+        }
 
         /// <summary>Video players found on this PC: (name, program).</summary>
         public static List<KeyValuePair<string, string>> Players()
@@ -99,23 +194,35 @@ namespace ActionTunnel.Desktop
         /// <summary>Starts the player with the file's local address. Returns an error to show, or "".</summary>
         public static string Open(string exe, string loc, string name, string session)
         {
-            if (string.IsNullOrEmpty(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exe)) return "That program was not found.";
+            var allowed = ResolveAllowedExe(exe);
+            if (allowed == null) return "That program is not an allowed player. Choose it with Browse first.";
             if (string.IsNullOrEmpty(session)) return "Not signed in in this window.";
             try
             {
-                if (listener == null)
+                TcpListener l;
+                lock (gate)
                 {
-                    var l = new TcpListener(IPAddress.Loopback, 0);
-                    l.Start(64);
-                    listener = l;
-                    Task.Run(async () => { while (true) { TcpClient c; try { c = await l.AcceptTcpClientAsync(); } catch { return; } var _ = Task.Run(() => Serve(c)); } });
+                    if (listener == null)
+                    {
+                        l = new TcpListener(IPAddress.Loopback, 0);
+                        l.Start(64);
+                        listener = l;
+                        Task.Run(async () => { while (true) { TcpClient c; try { c = await l.AcceptTcpClientAsync(); } catch { return; } var _ = Task.Run(() => Serve(c)); } });
+                    }
+                    else l = listener;
+                    if (pruneTimer == null)
+                        pruneTimer = new Timer(_ => PruneExpired(), null, TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15));
                 }
+                PruneExpired();
+                foreach (var kv in routes)
+                    if (kv.Value.Session != session) routes.TryRemove(kv.Key, out _);
                 var b = new byte[16];
                 using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(b);
                 var id = string.Concat(b.Select(x => x.ToString("x2")));
-                routes[id] = Tuple.Create(loc, session);
-                var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/{id}/{Uri.EscapeDataString(name)}";
-                Process.Start(new ProcessStartInfo(exe, "\"" + url + "\"") { UseShellExecute = false });
+                routes[id] = new Route(loc, session);
+                var url = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}/{id}/{Uri.EscapeDataString(name)}";
+                try { Process.Start(new ProcessStartInfo(allowed, "\"" + url + "\"") { UseShellExecute = false }); }
+                catch { routes.TryRemove(id, out _); throw; }
                 return "";
             }
             catch (Exception e) { return e.Message; }
@@ -137,24 +244,50 @@ namespace ActionTunnel.Desktop
                     var first = lines[0].Split(' ');
                     if (first.Length < 2) return;
                     var parts = first[1].TrimStart('/').Split('/');
+                    PruneExpired();
                     if (!routes.TryGetValue(parts[0], out var r)) { Write(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
+                    var now = DateTime.UtcNow.Ticks;
+                    if (now - Interlocked.Read(ref r.LastUsedTicks) > RouteIdleTimeout.Ticks)
+                    {
+                        routes.TryRemove(parts[0], out _);
+                        Write(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    Interlocked.Exchange(ref r.LastUsedTicks, now);
                     string range = lines.Skip(1).FirstOrDefault(x => x.StartsWith("range:", StringComparison.OrdinalIgnoreCase));
-                    var req = (HttpWebRequest)WebRequest.Create($"https://127.0.0.1:{Program.Port}/api/fs/read?preview=1&loc={Uri.EscapeDataString(r.Item1)}");
+                    var req = (HttpWebRequest)WebRequest.Create($"https://127.0.0.1:{Program.Port}/api/fs/read?preview=1&loc={Uri.EscapeDataString(r.Loc)}");
                     req.Method = first[0] == "HEAD" ? "HEAD" : "GET";
-                    req.Headers["Cookie"] = "at_session=" + r.Item2;
+                    req.Headers["Cookie"] = "at_session=" + r.Session;
                     req.Headers["X-AT"] = "1";
-                    req.Timeout = 30000; req.ReadWriteTimeout = 60000; req.Proxy = null;
+                    req.Timeout = 30000; req.ReadWriteTimeout = 60000; req.Proxy = null; req.AllowAutoRedirect = false;
                     req.ServerCertificateValidationCallback = (o, cert, chain, err) => cert != null && Program.PinnedFingerprint() != "" && Program.Sha256Hex(cert.GetRawCertData()) == Program.PinnedFingerprint();
                     if (range != null)
                     {
-                        var m = System.Text.RegularExpressions.Regex.Match(range, @"bytes=(\d+)-(\d*)");
-                        if (m.Success) { var from = long.Parse(m.Groups[1].Value); if (m.Groups[2].Value.Length > 0) req.AddRange(from, long.Parse(m.Groups[2].Value)); else req.AddRange(from); }
+                        var m = System.Text.RegularExpressions.Regex.Match(range, @"bytes=(\d*)-(\d*)");
+                        if (m.Success)
+                        {
+                            var g1 = m.Groups[1].Value;
+                            var g2 = m.Groups[2].Value;
+                            if (g1.Length > 0 && g2.Length > 0)
+                            {
+                                if (long.TryParse(g1, out var from) && long.TryParse(g2, out var to) && to >= from) req.AddRange(from, to);
+                            }
+                            else if (g1.Length > 0)
+                            {
+                                if (long.TryParse(g1, out var from)) req.AddRange(from);
+                            }
+                            else if (g2.Length > 0)
+                            {
+                                if (long.TryParse(g2, out var suffix) && suffix > 0) req.AddRange(-suffix);
+                            }
+                        }
                     }
                     HttpWebResponse resp;
                     try { resp = (HttpWebResponse)req.GetResponse(); }
                     catch (WebException we) when (we.Response is HttpWebResponse wr) { resp = wr; }
                     using (resp)
                     {
+                        if (resp.StatusCode == HttpStatusCode.Unauthorized) RemoveSession(r.Session);
                         var h = new StringBuilder($"HTTP/1.1 {(int)resp.StatusCode} {resp.StatusDescription}\r\n");
                         foreach (var k in new[] { "Content-Type", "Content-Length", "Content-Range", "Last-Modified" }) if (!string.IsNullOrEmpty(resp.Headers[k])) h.Append(k + ": " + resp.Headers[k] + "\r\n");
                         h.Append("Accept-Ranges: bytes\r\nConnection: close\r\n\r\n");
