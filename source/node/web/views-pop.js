@@ -108,7 +108,7 @@ VIEWS.addon=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">L
  const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}
  V.innerHTML=`<div id="popaddon"></div>`;const el=$("#popaddon");
  const draw=async()=>{if(!el.isConnected)return;const h=nodeById(c.host);
-  if(h&&!h.online){el.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
+  if(h&&!h.online){el.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${esc(h.id)}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
   try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);addonBody(el,c,v)}catch(e){el.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
  every(5000,draw)};
 // what an addon shows in a window: its own screen (qBittorrent, OctoPrint), or the generic one
@@ -133,7 +133,7 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
  const src=n=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(d.loc,n));
  const show=()=>{const n=d.names[d.k],k=fkind(n),sz=(d.sizes||{})[n];try{localStorage.setItem("at_media_"+id,JSON.stringify(d))}catch(e){}
   const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}document.title=n+" · Action Tunnel";
-  V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"||k==="audio"?`<div class="mpplay"></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div>
+  V.innerHTML=`<div class="mpop"><div class="mpbody">${k==="image"?`<img src="${src(n)}" alt="${esc(n)}">`:k==="video"||k==="audio"?`<div class="mpplay"></div>`:/\.pdf$/i.test(n)?`<iframe src="${src(n)}" title="${esc(n)}" referrerpolicy="no-referrer"></iframe>`:`<pre class="ftext" tabindex="0"><span class="spin"></span></pre>`}</div>
    <div class="mpbar"><button class="btn sm ghost" data-mp="p" aria-label="Previous" ${d.names.length>1?"":"disabled"}>${svg("back",16)}</button><span class="ell small grow">${esc(n)} <span class="muted">· ${d.k+1} of ${d.names.length}${sz?" · "+bytes(sz):""}</span></span>${(k==="video"||k==="audio")&&d.loc.startsWith("n/")?`<button class="btn sm ghost" data-act="watchFile" data-arg="${esc(joinLoc(d.loc,n))}" title="Create a room where others watch or listen with you, in step">${svg("play",14)}Watch together</button>`:""}<a class="btn sm ghost" href="${src(n).replace("preview=1&","")}" download="${esc(n)}" title="Download" aria-label="Download">${svg("download",16)}</a><button class="btn sm ghost" data-mp="n" aria-label="Next" ${d.names.length>1?"":"disabled"} style="transform:scaleX(-1)">${svg("back",16)}</button></div></div>`;
   // 0.8.2b: video and music play in the media player (its bar, keys and full screen), without a room
   const pl=V.querySelector(".mpplay");if(pl)wtSolo(pl,{src:src(n),name:n,loc:joinLoc(d.loc,n),audio:k==="audio"});
@@ -149,6 +149,6 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
 VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Opening the saved copy…</p>';document.body.classList.add("mediapop");
  let t;try{t=await api("/api/webcopies/open","POST",{id})}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(POP){POP.title=t.title;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}}
- V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(t.url)}" title="${esc(t.title)}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
+ V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title)}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
   <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted">Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
- const f=V.querySelector("iframe");V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=t.url;else history.back()}};
+ const f=V.querySelector("iframe");V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};

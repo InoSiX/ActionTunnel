@@ -278,7 +278,7 @@ func (a *App) keepAwakeLoop() {
 	held := false
 	for range time.Tick(15 * time.Second) {
 		a.mu.Lock()
-		want := a.node.KeepAwake || true
+		want := !a.node.KeepAwakeOff
 		a.mu.Unlock()
 		a.power.mu.Lock()
 		h := a.power.holds

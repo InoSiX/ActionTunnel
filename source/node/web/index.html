@@ -632,10 +632,20 @@ if(window.AT_BASE){(function(B){
  // DSM confirms who is signed in only with its SynoToken: take it from the DSM desktop
  // around this window, or ask DSM for it.
  const f0=window.fetch;
- const tok=(async()=>{try{const t=window.parent&&window.parent.SYNO&&window.parent.SYNO.SDS&&window.parent.SYNO.SDS.Session&&window.parent.SYNO.SDS.Session.SynoToken;if(t)return t}catch(e){}
-  try{const j=await f0("/webman/login.cgi",{credentials:"same-origin"}).then(r=>r.json());return j.SynoToken||""}catch(e){return ""}})();
+ let tokVal="";try{tokVal=window.parent&&window.parent.SYNO&&window.parent.SYNO.SDS&&window.parent.SYNO.SDS.Session&&window.parent.SYNO.SDS.Session.SynoToken||""}catch(e){}
+ const tok=tokVal?Promise.resolve(tokVal):(async()=>{try{const j=await f0("/webman/login.cgi",{credentials:"same-origin"}).then(r=>r.json());return tokVal=j.SynoToken||""}catch(e){return ""}})();
  window.fetch=async(u,o)=>{o=Object.assign({credentials:"same-origin"},o||{});const t=await tok;if(t){const h=new Headers(o.headers||{});h.set("X-SYNO-TOKEN",t);o.headers=h}return f0(fix(u),o)};
  if(window.EventSource){const E=window.EventSource;window.EventSource=function(u,o){return new E(fix(u),o)}}
+ if(window.XMLHttpRequest){const xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m,u,...a){const su=u instanceof URL?u.href:u;const fu=fix(su);this._atRel=fu!==su;return xo.call(this,m,fu,...a)};
+  XMLHttpRequest.prototype.send=function(...a){if(this._atRel){this.withCredentials=true;if(tokVal){try{this.setRequestHeader("X-SYNO-TOKEN",tokVal)}catch(e){}}else{tok.then(t=>{if(t)try{this.setRequestHeader("X-SYNO-TOKEN",t)}catch(e){}xs.apply(this,a)});return}}return xs.apply(this,a)}}
+ if(window.WebSocket){const W=window.WebSocket;
+  const toWs=f=>{try{const x=new URL(f,location.href);x.protocol=x.protocol==="https:"?"wss:":"ws:";return x.href}catch(e){return f}};
+  const fixWs=u=>{if(u instanceof URL)u=u.href;if(typeof u!=="string")return u;
+   if(/^\/(api|assets)\//.test(u))return toWs(fix(u));
+   try{const p=new URL(u);if((p.protocol==="ws:"||p.protocol==="wss:")&&p.host===location.host&&/^\/(api|assets)\//.test(p.pathname))return toWs(fix(p.pathname+p.search))}catch(e){}
+   return u};
+  const W2=function(u,p){return arguments.length>1?new W(fixWs(u),p):new W(fixWs(u))};W2.prototype=W.prototype;Object.setPrototypeOf(W2,W);window.WebSocket=W2}
  const fixEl=el=>{if(el.nodeType!==1)return;for(const a of["href","src","action"]){const v=el.getAttribute&&el.getAttribute(a);if(v&&/^\/(api|assets)\//.test(v))el.setAttribute(a,fix(v))}el.querySelectorAll&&el.querySelectorAll("[href^='/api/'],[src^='/api/'],[href^='/assets/'],[src^='/assets/']").forEach(fixEl)};
  new MutationObserver(ms=>ms.forEach(m=>{if(m.type==="attributes")fixEl(m.target);else m.addedNodes.forEach(fixEl)})).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["href","src"]});
  window.AT_FIX=fix})(window.AT_BASE)}

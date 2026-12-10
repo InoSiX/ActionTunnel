@@ -19,8 +19,21 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - The list of web sign-ins (Admin) no longer shows the first characters of each sign-in token; ending a sign-in from that list works as before.
 - The local recovery code file (recover-local.txt) is now readable only by the service's own account, and one code can no longer be used twice by two requests at the same moment.
 - After a Master Recovery, the list of things to change by hand now says plainly that an external push server's key was not changed and has to be changed there.
+- **Web interface: names, addresses and links from devices and settings can no longer inject code into the page.** Every link and picture address is checked (only web addresses, the app's own pages and pictures), and names and IDs are escaped everywhere they are shown. The page's security policy also forbids plug-ins and changing the page's base address.
+- **OctoPrint webcam: only pictures and video streams are passed on** from the printer, never a page or script.
+- **Web pages of other devices and add-ons open without access back to Action Tunnel's page** (new tabs and windows are cut off from it, and add-on pages other than DSM run in a sandbox). DSM and add-on windows no longer get to read the clipboard (pasting by hand still works).
+- **The recovery phrase leaves the screen and memory sooner**: after copying it, printing the card or finishing a recovery, it is cleared from the page.
+- **Shell history no longer keeps lines that look like they hold a password or token**, and keeps 50 lines instead of 100.
 
 ## Fixes
+- **"Keep this device awake while transfers and scheduled jobs run" can be turned off.** The switch always came back on and the device was kept awake regardless.
+- A background notice (a power command that was cancelled) no longer closes a dialog you have open; it waits until you close it.
+- Floating windows (DSM, add-ons, transfers, remote desktop) saved at a position outside a now smaller screen open back on screen.
+- If the page cannot load your session at start, it shows a message with a Reload button instead of a blank page.
+- Remote desktop (WebRTC) windows end the session on the device when closed, even while still connecting, and the gamepad check runs only while a gamepad is connected.
+- Files: switching folders quickly no longer shows the listing of the folder you left.
+- DSM window: DSM pages that use older request types and live connections now work through the relay.
+- Opening a .torrent file that is damaged shows an error instead of freezing the page.
 - **Updating or removing Action Tunnel on Windows closes the app gently first.** The installer used to end the tray app at once, which skips the app's orderly browser shutdown (the cause of a rare bluescreen, VIDEO_SCHEDULER_INTERNAL_ERROR). Now it asks the app to close, waits up to 10 seconds, and only then ends it. (From 0.9.0 on; an older app that does not understand the request is ended after the wait.)
 - **Uninstalling only removes Action Tunnel's own folder**: it checks the folder really holds Action Tunnel before deleting it.
 - **Media players can read the end of MP4 and MKV files** ("bytes=-N" ranges), so VLC and mpv open them faster and seek properly from "Open in an app on this PC".

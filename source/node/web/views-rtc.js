@@ -82,8 +82,11 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
   try{if(R.inp&&R.inp.readyState==="open")R.inp.send(JSON.stringify(o))}catch(e){}};
- const close=()=>{if(closed)return;closed=true;send({t:"bye"});setTimeout(()=>{try{R.pc&&R.pc.close()}catch(e){}},200);clearInterval(R.t);R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
- if(pop)addEventListener("beforeunload",()=>send({t:"bye"}));
+ const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
+  if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
+  const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
+  clearInterval(R.t);R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+ if(pop)addEventListener("beforeunload",()=>{send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
@@ -158,19 +161,26 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const kl=()=>{try{if(document.fullscreenElement===w&&navigator.keyboard&&navigator.keyboard.lock)navigator.keyboard.lock();else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}};document.addEventListener("fullscreenchange",kl);
  // 0.7.6: game controllers: their state goes to the PC, where each appears as an Xbox controller
  const padLast={};let padRaf=0,padSeen=new Set();
- const padLoop=()=>{padRaf=requestAnimationFrame(padLoop);if(closed||!R.active||!navigator.getGamepads)return;const now=new Set();
+ const hasPad=()=>{if(!navigator.getGamepads)return false;for(const g of navigator.getGamepads())if(g&&g.connected)return true;return false};
+ const padStop=()=>{if(padRaf){cancelAnimationFrame(padRaf);padRaf=0}};
+ const padLoop=()=>{padRaf=0;if(closed||!navigator.getGamepads)return;const now=new Set();
   for(const g of navigator.getGamepads()){if(!g||!g.connected)continue;now.add(g.index);
-   const st={t:"pad",i:g.index,b:g.buttons.map(x=>Math.round(x.value*100)/100),a:g.axes.slice(0,4).map(v=>Math.abs(v)<0.08?0:Math.round(v*1000)/1000)},js=JSON.stringify(st);
-   if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}
+   if(R.active){const st={t:"pad",i:g.index,b:g.buttons.map(x=>Math.round(x.value*100)/100),a:g.axes.slice(0,4).map(v=>Math.abs(v)<0.08?0:Math.round(v*1000)/1000)},js=JSON.stringify(st);
+    if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}}
    if(!padSeen.has(g.index)){padSeen.add(g.index);toast(`Controller ${g.index+1} goes to ${n.name}`)}}
-  padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];send({t:"pad",i,gone:true})}})};
- if(!phone)padLoop();
- R.cleanup=()=>{cancelAnimationFrame(padRaf);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
+  padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];send({t:"pad",i,gone:true})}});
+  if(now.size&&!closed)padRaf=requestAnimationFrame(padLoop)};
+ const padStart=()=>{if(!closed&&!padRaf&&hasPad())padRaf=requestAnimationFrame(padLoop)};
+ const onPadConn=()=>padStart();
+ const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];send({t:"pad",i:e.gamepad.index,gone:true})}if(!hasPad())padStop()};
+ if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
+ R.cleanup=()=>{padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
  // the H.264 picture
  vid.addEventListener("timeupdate",()=>{R.lastPic=Date.now()});
  vid.addEventListener("resize",()=>{if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});
  // connect
  (async()=>{try{
+  if(closed)return;
   // 0.7.1: "Direct only" leaves out the Cluster Master's relay, so the picture never goes through it
   const direct=!!(st&&st.direct),ice=(cfg.iceServers||[]).map(x=>Object.assign({},x,{urls:(Array.isArray(x.urls)?x.urls:[x.urls]).filter(u=>!direct||!/^turns?:/.test(u))})).filter(x=>x.urls.length);
   const pc=R.pc=new RTCPeerConnection({iceServers:ice});
@@ -194,12 +204,16 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   await pc.setLocalDescription(await pc.createOffer());
-  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
+  if(closed){try{pc.close()}catch(_){}return}
+  await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
+  if(closed){try{pc.close()}catch(_){}return}
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
-  if(phone)setTimeout(()=>send(Object.assign({t:"q"},QF())),1500);
+  if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
+  if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
-  R.t=setInterval(async()=>{if(closed)return;if(R.place)R.place();
+  if(closed){try{pc.close()}catch(_){}return}
+  R.t=setInterval(async()=>{if(closed){clearInterval(R.t);return}if(R.place)R.place();
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
    if(R.up&&!R.stallTold&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
@@ -218,5 +232,5 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
      tip=`Capture: ${P.via==="dxgi"?"Desktop Duplication":"GDI"+(P.why?" ("+P.why+")":"")}, ${P.cap} ms a picture\nEncoding (${P.codec==="h264"?"H.264":"JPEG"}): ${P.enc} ms a picture\nSent ${P.sent} of ${want} a second, shown here ${shown}${+P.drop?"\nSkipped "+P.drop+" (the path was full)":""}`}
     stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
    frames=0;bytesIn=0},2000);
- }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
+ }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}

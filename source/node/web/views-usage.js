@@ -31,7 +31,8 @@ async function usageOpen(src,roots){if(POP&&POP.kind!=="usage"){ACT.popOut("usag
  if(w&&UW.U){UW.U.src=src;UW.U.stack=[];if(roots)UW.U.roots=roots;w.style.zIndex=43;usageLoad(UW.U,false);return}
  let st={};try{st=JSON.parse(localStorage.getItem("at_usagewin")||"{}")}catch(e){}
  w=document.createElement("div");w.className="awin";w.id="usagewin";w.setAttribute("role","dialog");w.setAttribute("aria-label","Disk usage");
- Object.assign(w.style,{left:(st.x!=null?Math.min(st.x,innerWidth-200):Math.max(8,innerWidth/2-490))+"px",top:(st.y!=null?Math.min(st.y,innerHeight-120):60)+"px",width:Math.min(st.w||980,innerWidth-16)+"px",height:Math.min(st.h||760,innerHeight-80)+"px",zIndex:43});
+ const pos=clampWin(st.x!=null?st.x:Math.max(8,innerWidth/2-490),st.y!=null?st.y:60,st.w||980,st.h||Math.min(760,innerHeight-80));
+ Object.assign(w.style,{left:pos.x+"px",top:pos.y+"px",width:pos.w+"px",height:pos.h+"px",zIndex:43});
  if(st.max)w.classList.add("awmax");
  w.innerHTML=`<header class="awh"><span class="awt"><span class="acc" style="display:flex">${svg("pie",18)}</span><b class="ell">Disk usage</b></span><span class="awctl"><button class="awbtn" data-aw="pop" title="Pop out into a window of its own" aria-label="Pop out">${svg("popout",14)}</button><button class="awbtn" data-aw="max" title="Maximise" aria-label="Maximise">${AWI.max}</button><button class="awbtn x" data-aw="close" title="Close" aria-label="Close">${AWI.close}</button></span></header><div class="awb" style="position:relative"></div>`;
  document.body.appendChild(w);

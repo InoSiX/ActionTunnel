@@ -54,7 +54,7 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
   if((x.kind==="join"||x.kind==="part")&&!CH.showJP)return"";
   const del=chatCanDelete()?`<button class="chdel" data-act="chatDel" data-arg="${x.seq}" title="Delete this message for everyone" aria-label="Delete message">${svg("trash",13)}</button>`:"";
   if(x.kind==="file"&&x.file){const same=false;last="";const mine=x.nick===CH.me;return `<div class="chmsg${mine?" mine":""}"><span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span>${del}</div>
-   <a class="chfile" href="/api/chat/file?id=${esc(x.file.id)}&node=${esc(roleId("chat"))}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
+   <a class="chfile" href="/api/chat/file?id=${encodeURIComponent(x.file.id)}&node=${encodeURIComponent(roleId("chat"))}" download="${esc(x.file.name)}">${svg("file",22)}<span class="col" style="min-width:0"><b class="small ell">${esc(x.file.name)}</b><span class="xs muted">${bytes(x.file.size)} · download</span></span>${svg("download",16)}</a></div></div>`}
   if(x.kind==="join"||x.kind==="part"||x.kind==="topic"){last="";return `<p class="chev xs muted">${time} · <b>${esc(x.nick)}</b> ${x.kind==="topic"?"set the topic: "+esc(x.text):x.kind==="join"?"joined":"left"+(x.text&&x.text!=="left"?" ("+esc(x.text)+")":"")}</p>`}
   const same=last===x.nick&&x.t-lastT<300;last=x.nick;lastT=x.t;const mine=x.nick===CH.me;
   return `<div class="chmsg${same?" cont":""}${mine?" mine":""}">${same?'<span class="chav"></span>':`<span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span>`}<div class="grow" style="min-width:0">${same?"":`<div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>`}
@@ -83,7 +83,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  el.innerHTML=(copies.length?webGallery(copies):`<section class="card"><p class="empty">No saved websites yet. ${canAny("files.transfer")?`Press <b>Add a website</b>: Action Tunnel asks for its address and where to keep the copy, then saves it so it opens and works without the internet.`:""}</p></section>`)+
   `<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
-   return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
+   return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??3)?(x.depth??3)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
@@ -156,10 +156,10 @@ ACT.wcView=async a=>{const host=document.getElementById("wcview");if(!host){ACT.
  host.dataset.id=a;
  host.innerHTML=`<section class="card wcv"><div class="row between nowrap wcvbar"><div class="row nowrap" style="gap:8px;min-width:0">${svg("globe",18)}<div style="min-width:0"><b class="ell" style="display:block">${esc(t.title||(c&&c.copy.title)||"Saved copy")}</b>${c?`<span class="xs muted ell" style="display:block">Saved ${day(c.copy.saved)} from ${esc(c.copy.url)}</span>`:""}</div></div>
    <div class="row nowrap" style="gap:4px"><button class="btn sm icon ghost" data-act="wcNav" data-arg="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm icon ghost" data-act="wcNav" data-arg="home" title="First page" aria-label="First page">${svg("home",16)}</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(a)}" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button><button class="btn sm icon ghost" data-act="wcClose" title="Close" aria-label="Close">${svg("x",16)}</button></div></div>
-  <div class="wcvframe"><iframe src="${esc(t.url)}" title="${esc(t.title||"Saved copy")}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
+  <div class="wcvframe"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title||"Saved copy")}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
   <p class="xs muted"><b class="crit">✕</b> marks a link to a page that is not in this copy: it was beyond the links to follow, on another site, or could not be downloaded.</p></section>`;
  host.scrollIntoView({block:"start",behavior:"smooth"})};
-ACT.wcNav=a=>{const host=document.getElementById("wcview"),f=host&&host.querySelector("iframe");if(!f)return;if(a==="home"){const t=WC.tickets[host.dataset.id];if(t)f.src=t.url}else history.back()};
+ACT.wcNav=a=>{const host=document.getElementById("wcview"),f=host&&host.querySelector("iframe");if(!f)return;if(a==="home"){const t=WC.tickets[host.dataset.id];if(t)f.src=safeUrl(t.url)}else{try{f.contentWindow.history.back()}catch(_){}}};
 ACT.wcClose=()=>{const host=document.getElementById("wcview");if(host){host.innerHTML="";delete host.dataset.id}};
 ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c)return;
  // 0.7.4: deleting a saved copy deletes its folder on disk too (unless unticked)
@@ -186,7 +186,7 @@ VIEWS.chat=V=>{document.body.classList.add("mediapop");V.innerHTML='<div id="act
 // The device this page is connected to (this PC in the Windows app) connects to the Mumble
 // server, never through the Cluster Master. Voice is Opus, encoded and decoded here.
 const MB={ws:null,users:{},chans:{},me:0,log:[],talk:{},dec:{},next:{},ctx:null,enc:null,mic:null,tx:false,open:false,last:false,ts:0,muted:false,deaf:false,cfg:{}};
-try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}")}catch(e){}
+try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}");if(MB.cfg&&"password" in MB.cfg){delete MB.cfg.password;localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}}catch(e){}
 function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></section>`;mbDraw()}
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
@@ -198,7 +198,7 @@ VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='
 // server, name and channel (and mute, deafen and open microphone). Closing the window hands it
 // back. The two windows are one browser profile, so they talk through local storage.
 MB.lastV=null;
-function mbHandGive(back){const me=MB.users[MB.me]||{};const h={v:MB.lastV||{server:""},channel:me.channel||0,open:MB.open,muted:MB.muted,deaf:MB.deaf,back:!!back,at:Date.now()};
+function mbHandGive(back){const me=MB.users[MB.me]||{},v0=MB.lastV||{server:""},v={server:v0.server||"",user:v0.user||""};const h={v,channel:me.channel||0,open:MB.open,muted:MB.muted,deaf:MB.deaf,back:!!back,at:Date.now()};
  try{localStorage.setItem("at_mbhand",JSON.stringify(h))}catch(e){}}
 function mbHandTake(){let h=null;try{h=JSON.parse(localStorage.getItem("at_mbhand")||"null");localStorage.removeItem("at_mbhand")}catch(e){}return h&&Date.now()-h.at<30000?h:null}
 const mbPopOpen=()=>{try{return Date.now()-(+localStorage.getItem("at_mbpop")||0)<6000}catch(e){return false}};
@@ -255,16 +255,17 @@ const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");let out=
   if(/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|SVG|MATH)$/.test(t))continue;walk(c)}};
  walk(d.body);return out.replace(/^(<br>)+|(<br>)+$/g,"")};
 // a picture in the messages opens bigger
-ACT.mbImg=(a,b)=>{const src=b.getAttribute("src");if(!src)return;dialog({title:"Picture",wide:true,cancel:"Close",body:`<img src="${esc(src)}" alt="Picture" style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:8px">`,
+ACT.mbImg=(a,b)=>{const src=safeUrl(b.getAttribute("src"));if(!src||src==="#")return;dialog({title:"Picture",wide:true,cancel:"Close",body:`<img src="${esc(src)}" alt="Picture" style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:8px">`,
  extra:`<a class="btn" href="${esc(src)}" download="mumble-picture.${(/^data:image\/(\w+)/.exec(src)||[,"png"])[1].replace("jpeg","jpg")}">${svg("download",16)}Save</a>`})};
 function mbSend(o){if(MB.ws&&MB.ws.readyState===1)MB.ws.send(JSON.stringify(o))}
 function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];MB.lastV=v;MB.handed=false;
  try{MB.ctx=MB.ctx||new AudioContext({sampleRate:48000})}catch(e){}if(MB.ctx&&MB.ctx.state==="suspended")MB.ctx.resume();mbSink();
  const ws=MB.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/mumble");ws.binaryType="arraybuffer";
- ws.onopen=()=>ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}));
- ws.onmessage=e=>{if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
-  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the startif(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
-   if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
+ ws.onopen=()=>{if(ws!==MB.ws)return;ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}))};
+ ws.onmessage=e=>{if(ws!==MB.ws)return;if(typeof e.data!=="string"){mbVoice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
+  switch(m.t){case"ready":MB.me=m.me;mbGlobalPtt(true);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the start
+   if(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
+   if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
    case"userGone":{const u=MB.users[m.session];if(u)MB.log.push({sys:1,text:u.name+" left"});delete MB.users[m.session];break}
@@ -273,7 +274,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    case"notice":toast(m.text,5000);break;
    case"error":MB.err=m.text;MB.me=0;break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbMicOff();mbGlobalPtt(false);break}
   if(MB.log.length>500)MB.log=MB.log.slice(-500);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
- ws.onclose=()=>{if(MB.me){MB.err="The connection closed.";MB.me=0}mbMicOff();mbGlobalPtt(false);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
+ ws.onclose=()=>{if(ws!==MB.ws)return;if(MB.me){MB.err="The connection closed.";MB.me=0}mbMicOff();mbGlobalPtt(false);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);

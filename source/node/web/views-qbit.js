@@ -95,7 +95,8 @@ function awBtns(win){return `<button class="awbtn" data-aw="pop" title="Pop out 
 function awTitle(c){const h=nodeById(c.host);return `${c.name} · addon on ${h?h.name:c.hostName||"the Cluster Master"}`}
 function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")}catch(e){}
  const w=document.createElement("div");w.className="awin";w.setAttribute("role","dialog");w.setAttribute("aria-label",awTitle(c));
- Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-450))+"px",top:(st.y!=null?st.y:80)+"px",width:(st.w||900)+"px",height:(st.h||Math.min(640,innerHeight-120))+"px"});
+ const pos=clampWin(st.x!=null?st.x:Math.max(16,innerWidth/2-450),st.y!=null?st.y:80,st.w||900,st.h||Math.min(640,innerHeight-120));
+ Object.assign(w.style,{left:pos.x+"px",top:pos.y+"px",width:pos.w+"px",height:pos.h+"px"});
  w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b class="ell">${esc(awTitle(c))}</b></span><span class="awctl">${awBtns(true)}</span></header><div class="awb"><p class="empty">Loading…</p></div>`;
  if(st.max)w.classList.add("awmax");
  document.body.appendChild(w);const rec=AW[c.id]={w,c,mode:"win",t:0};
@@ -116,7 +117,7 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
  w.querySelector("[data-aw=max]").onclick=max;
  w.querySelector("[data-aw=pop]").onclick=()=>{closeAddonWindow(c.id);ACT.popOut("addon/"+c.id)};
  const tick=async()=>{if(!AW[c.id]||AW[c.id].w!==w)return;const body=w.querySelector(".awb"),h=nodeById(c.host);
-  if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${h.id}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
+  if(h&&!h.online){body.innerHTML=`<div class="banner warn"><span class="grow">${esc(h.name)} runs ${esc(c.name)} and is asleep.</span>${can("power.wake",h.id)?`<button class="btn pri sm" data-act="wake" data-arg="${esc(h.id)}">${svg("bolt",16)}Wake ${esc(h.name)}</button>`:""}</div>`;return}
   try{const v=await api("/api/connector?id="+c.id,undefined,undefined,c.host);addonBody(body,c,v)}
   catch(e){body.innerHTML=`<p class="warn">${esc(e.message)}</p>`}};
  tick();rec.t=setInterval(tick,5000);try{localStorage.setItem("at_awmode_"+c.id,"win")}catch(e){}}
@@ -147,14 +148,22 @@ async function restoreAddonWindows(){if(!canAny("connectors.view"))return;let l=
 // Like qBittorrent's own dialog: drop .torrent files (or browse), magnet links folded away
 // below, where to save, category and tags, and qBittorrent's options. Each .torrent file's
 // contents are listed so files can be left out before the download starts.
-function bdecode(u8){let i=0;const td=new TextDecoder();
- const rd=()=>{const c=u8[i];if(c===105){i++;let j=i;while(u8[j]!==101)j++;const n=+td.decode(u8.subarray(i,j));i=j+1;return n}
-  if(c===108){i++;const l=[];while(u8[i]!==101)l.push(rd());i++;return l}
-  if(c===100){i++;const o={};while(u8[i]!==101){const k=td.decode(rd(true));o[k]=k==="pieces"?(rd(),null):rd()}i++;return o}
-  let j=i;while(u8[j]!==58)j++;const n=+td.decode(u8.subarray(i,j));const b=u8.subarray(j+1,j+1+n);i=j+1+n;return b};
- const str=b=>b instanceof Uint8Array?td.decode(b):b;
- const t=rd(),info=t.info||{};const name=str(info["name.utf-8"]||info.name)||"torrent";
- const files=info.files?info.files.map(f=>({path:(f["path.utf-8"]||f.path||[]).map(str).join("/"),size:f.length||0})):[{path:name,size:info.length||0}];
+function bdecode(u8){let i=0,steps=0;const len=u8.length,MAX_STEPS=200000,MAX_DEPTH=64,td=new TextDecoder();
+ const rd=(depth)=>{if(++steps>MAX_STEPS||depth>MAX_DEPTH)throw new Error("invalid torrent");if(i>=len)throw new Error("unexpected end");
+  const start=i,c=u8[i];
+  if(c===105){i++;let j=i;while(j<len&&u8[j]!==101)j++;if(j>=len||j===i)throw new Error("bad int");const s=td.decode(u8.subarray(i,j));if(!/^-?\d+$/.test(s))throw new Error("bad int");i=j+1;return +s}
+  if(c===108){i++;const l=[];while(i<len&&u8[i]!==101){const p=i;l.push(rd(depth+1));if(i<=p)throw new Error("stalled")}if(i>=len)throw new Error("unterminated list");i++;return l}
+  if(c===100){i++;const o={};while(i<len&&u8[i]!==101){const p=i,kb=rd(depth+1);if(!(kb instanceof Uint8Array))throw new Error("bad key");const k=td.decode(kb);o[k]=k==="pieces"?(rd(depth+1),null):rd(depth+1);if(i<=p)throw new Error("stalled")}if(i>=len)throw new Error("unterminated dict");i++;return o}
+  if(c<48||c>57)throw new Error("bad token");
+  let j=i;while(j<len&&u8[j]!==58)j++;if(j>=len||j===i)throw new Error("bad string");
+  const ls=td.decode(u8.subarray(i,j));if(!/^\d+$/.test(ls))throw new Error("bad length");
+  const n=+ls;if(!Number.isSafeInteger(n)||n<0||j+1+n>len)throw new Error("bad length");
+  const b=u8.subarray(j+1,j+1+n);i=j+1+n;if(i<=start)throw new Error("stalled");return b};
+ const str=b=>b instanceof Uint8Array?td.decode(b):String(b||"");
+ const t=rd(0);if(!t||typeof t!=="object"||Array.isArray(t)||t instanceof Uint8Array)throw new Error("invalid torrent");
+ const info=t.info&&typeof t.info==="object"&&!Array.isArray(t.info)&&!(t.info instanceof Uint8Array)?t.info:{};
+ const name=str(info["name.utf-8"]||info.name)||"torrent";
+ const files=Array.isArray(info.files)?info.files.map(f=>({path:(Array.isArray(f["path.utf-8"]||f.path)?(f["path.utf-8"]||f.path):[]).map(str).join("/"),size:+f.length||0})):[{path:name,size:+info.length||0}];
  return {name,files}}
 ACT.qbAdd=async a=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===a)||(S.cview&&S.cview.c);if(!c)return;const v=(S.cview&&S.cview.c&&S.cview.c.id===c.id?S.cview.v:null)||await api("/api/connector?id="+c.id,undefined,undefined,c.host);
  const r=v.raw||{},cats=r.categories||[];let picked=[];

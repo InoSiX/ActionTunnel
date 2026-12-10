@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -586,6 +587,25 @@ func (o *octo) Detail(item, tab string) (any, error) {
 	return map[string]any{"type": ct, "data": base64.StdEncoding.EncodeToString(b), "at": time.Now().Unix()}, nil
 }
 
+// safeOctoStreamCT checks that an OctoPrint webcam stream responds with an allowed image or
+// MJPEG media type, preserving only the boundary parameter on multipart/x-mixed-replace.
+func safeOctoStreamCT(raw string) (string, bool) {
+	mt, params, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "", false
+	}
+	switch mt {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return mt, true
+	case "multipart/x-mixed-replace":
+		if b := params["boundary"]; b != "" {
+			return mime.FormatMediaType(mt, map[string]string{"boundary": b}), true
+		}
+		return mt, true
+	}
+	return "", false
+}
+
 // Stream passes the webcam's live MJPEG stream through (0.7.0): the browser shows it in an
 // <img>, as OctoPrint's own page does, but from the Pi's real address rather than 127.0.0.1.
 func (o *octo) Stream(w http.ResponseWriter, r *http.Request) {
@@ -608,8 +628,15 @@ func (o *octo) Stream(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502, fmt.Sprintf("the webcam answered %d at %s", resp.StatusCode, su))
 		return
 	}
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	ct, ok := safeOctoStreamCT(resp.Header.Get("Content-Type"))
+	if !ok {
+		fail(w, 502, "the webcam returned an unsupported content type")
+		return
+	}
+	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
 	fl, _ := w.(http.Flusher)
 	buf := make([]byte, 32<<10)
 	for {

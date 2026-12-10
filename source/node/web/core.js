@@ -6,6 +6,16 @@ const PAL=[["Glacier",212,18,"#55D2F1","#091F25","#0B748E"],["Graphite",220,6,"#
 const ACT={};
 const NOWHERE=document.createElement("div");const $=s=>document.querySelector(s)||NOWHERE, $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function safeUrl(u){const s=String(u==null?"":u).trim();if(!s)return"#";
+ if(/^data:/i.test(s)){const c=s.replace(/[\r\n\t ]+/g,"");return /^data:image\/(png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(c)?c:"#"}
+ if(/[\x00-\x1f\x7f]/.test(s))return"#";
+ if(/^blob:/i.test(s))return s;
+ if(/^(\/(?!\/)|\.{1,2}\/|[#?])/.test(s))return s;
+ try{const p=new URL(s,"https://a.invalid/").protocol;if(p==="http:"||p==="https:")return s}catch(_){}
+ return"#"}
+function clampWin(x,y,w,h){const W=Math.min(Math.max(360,+w||600),Math.max(360,innerWidth-16)),H=Math.min(Math.max(220,+h||480),Math.max(220,innerHeight-40));
+ const maxX=Math.max(0,innerWidth-Math.min(W,240)),maxY=Math.max(0,innerHeight-48);
+ return {x:Math.max(0,Math.min(maxX,Number.isFinite(+x)?+x:16)),y:Math.max(0,Math.min(maxY,Number.isFinite(+y)?+y:64)),w:W,h:H}}
 const MARK='<span class="mark img" aria-hidden="true"><img src="/assets/icon-64.png" width="32" height="32" alt="" style="border-radius:8px;display:block"></span>';
 
 // ---------- pop-out windows (0.6.8) ----------
@@ -75,18 +85,18 @@ function canAny(perm){if(!S.me)return false;if(S.me.master)return true;return !!
 function hasCap(n,c){return n&&n.caps&&n.caps.includes(c)}
 
 // profile pictures (0.7.0): the account's picture where it has one, else its first letter
-function avatarInner(user,tag){return tag?`<img class="avimg" src="/api/avatar?user=${encodeURIComponent(user)}&v=${encodeURIComponent(tag)}" alt="" onerror="this.replaceWith(document.createTextNode('${esc((user||"?")[0].toUpperCase())}'))">`:esc((user||"?")[0].toUpperCase())}
+function avatarInner(user,tag){const ch=(user||"?")[0].toUpperCase();return tag?`<img class="avimg" src="/api/avatar?user=${encodeURIComponent(user)}&v=${encodeURIComponent(tag)}" alt="" data-fallback="${esc(ch)}" onerror="this.replaceWith(document.createTextNode(this.dataset.fallback||'?'))">`:esc(ch)}
 function avatarHTML(user,tag,size){return `<span class="av" style="${size?`width:${size}px;height:${size}px;font-size:${Math.round(size*.42)}px`:""}" aria-hidden="true">${avatarInner(user,tag)}</span>`}
 
 // ---------- dialogs ----------
 function fieldHTML(f){
- const v=f.value==null?"":f.value,id="f_"+f.key,adv=f.adv?' data-adv="1"':"";if(f.adv&&!S.adv)return"";
- if(f.type==="check")return `<label class="chk"${adv}><input type="checkbox" name="${f.key}" ${v?"checked":""}><span>${esc(f.label)}</span></label>${f.help?`<p class="small muted">${esc(f.help)}</p>`:""}`;
+ const v=f.value==null?"":f.value,k=esc(f.key),id="f_"+k,adv=f.adv?' data-adv="1"':"";if(f.adv&&!S.adv)return"";
+ if(f.type==="check")return `<label class="chk"${adv}><input type="checkbox" name="${k}" ${v?"checked":""}><span>${esc(f.label)}</span></label>${f.help?`<p class="small muted">${esc(f.help)}</p>`:""}`;
  if(f.type==="html")return f.html;
  let inp;
- if(f.type==="select")inp=`<select id="${id}" name="${f.key}">${(f.options||[]).map(o=>{const ov=Array.isArray(o)?o[0]:o,ol=Array.isArray(o)?o[1]:o;return `<option value="${esc(ov)}" ${String(ov)===String(v)?"selected":""}>${esc(ol)}</option>`}).join("")}</select>`;
- else if(f.type==="textarea")inp=`<textarea id="${id}" name="${f.key}" ${f.mono?'class="mono"':""} placeholder="${esc(f.placeholder||"")}">${esc(v)}</textarea>`;
- else inp=`<input id="${id}" type="${f.type||"text"}" name="${f.key}" value="${esc(v)}" placeholder="${esc(f.placeholder||"")}" ${f.required?"required":""} ${f.min!=null?`min="${f.min}"`:""} ${f.max!=null?`max="${f.max}"`:""} autocomplete="${f.autocomplete||"off"}">`;
+ if(f.type==="select")inp=`<select id="${id}" name="${k}">${(f.options||[]).map(o=>{const ov=Array.isArray(o)?o[0]:o,ol=Array.isArray(o)?o[1]:o;return `<option value="${esc(ov)}" ${String(ov)===String(v)?"selected":""}>${esc(ol)}</option>`}).join("")}</select>`;
+ else if(f.type==="textarea")inp=`<textarea id="${id}" name="${k}" ${f.mono?'class="mono"':""} placeholder="${esc(f.placeholder||"")}">${esc(v)}</textarea>`;
+ else inp=`<input id="${id}" type="${esc(f.type||"text")}" name="${k}" value="${esc(v)}" placeholder="${esc(f.placeholder||"")}" ${f.required?"required":""} ${f.min!=null?`min="${esc(f.min)}"`:""} ${f.max!=null?`max="${esc(f.max)}"`:""} autocomplete="${esc(f.autocomplete||"off")}">`;
  if(f.browse)inp=`<span class="row nowrap" style="gap:6px">${inp}${browseBtn(f.browse)}</span>`;
  return `<label class="f"${adv} style="${f.wide?"flex-basis:100%":""}">${esc(f.label)}${inp}${f.help?`<span class="xs muted">${esc(f.help)}</span>`:""}</label>`}
 // ---------- "Browse…" for every folder field (0.7.4) ----------
@@ -118,9 +128,23 @@ function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){
  const d=$("#dlg");d.className=o.wide?"wide":"";
+ // abort listeners from any previous dialog on the singleton #dlg before replacing it
+ if(d._ac){d._ac.abort();d._ac=null}
+ d.onpaste=null;
  // a dialog opened over another one ends the first (it answers "cancelled"): before 0.6.9 the
  // first one's action waited for ever and left the busy ring spinning in the corner
  if(d._res){const r=d._res;d._res=null;r(null)}
+ const ac=new AbortController();d._ac=ac;
+ if(!d._origAdd){
+  d._origAdd=d.addEventListener.bind(d);
+  d.addEventListener=function(type,fn,opts){
+   const sig=d._ac&&d._ac.signal;
+   if(!sig)return d._origAdd(type,fn,opts);
+   if(typeof opts==="boolean")opts={capture:opts,signal:sig};
+   else if(opts&&typeof opts==="object")opts=opts.signal?opts:Object.assign({},opts,{signal:sig});
+   else opts={signal:sig};
+   return d._origAdd(type,fn,opts)};
+ }
  d.innerHTML=`<div class="dh"><h3>${esc(o.title)}</h3><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div>
  <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row end">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
  <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.mid||""}${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
@@ -137,24 +161,24 @@ function dialog(o){
    const stop=()=>{clearTimeout(t);cancelAnimationFrame(raf);t=null;okb.style.background="";};
    const tick=()=>{const f=Math.min(1,(Date.now()-t0)/3000);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
    okb.onpointerdown=e=>{e.preventDefault();t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()};
-   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}}));
+   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
    okb.onclick=e=>e.preventDefault();
    okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();if(!t){t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()}}};
    okb.onkeyup=()=>{if(t){stop()}};
   }else if(okb)okb.onclick=go;
   d.querySelector("#dform").onsubmit=o.hold?(e=>e.preventDefault()):go;
+  if(o.init)o.init(d,ac.signal);
   // 0.7.8: the close event of the dialog this one replaced arrives after this one is shown;
   // it must not cancel it (a confirmation opened from a menu answered "no" by itself, so
   // qBittorrent's Remove and Set category did nothing)
-  d.onclose=()=>{if(d._res===res&&!d.open)res(null)};
-  if(o.init)o.init(d);
-  d.showModal()})}
+  d._origAdd("close",()=>{if(d._ac===ac&&!d.open){if(d._res===res)res(null);d._ac=null;ac.abort();d.onpaste=null;setTimeout(pwDrain,0)}},{signal:ac.signal});
+  if(!d.open)d.showModal()})}
 // 0.7.4: optional programs that are not bundled (their licences are not Apache 2.0): what each
 // adds, and where to get it
 const TOOLS={ffmpeg:{name:"ffmpeg",adds:"Video previews (thumbnails) in Files",lic:"LGPL/GPL",url:"https://ffmpeg.org/download.html",how:"Install it and make sure ffmpeg is on the PATH, or put ffmpeg(.exe) next to Action Tunnel. On Linux: sudo apt install ffmpeg"},
  tightvnc:{name:"TightVNC",adds:"Remote desktop through a VNC viewer",lic:"GPL",url:"https://www.tightvnc.com/download.php",how:"Run the installer on the PC and set a password; Action Tunnel finds it by itself"},
  pawnio:{name:"PawnIO",adds:"Temperatures, fan speeds and GPU data on Windows",lic:"GPL",url:"https://pawnio.eu",how:"Monitor › the PC › Install PawnIO, or run the installer from pawnio.eu on the PC"}};
-function missingTool(k,on){const t=TOOLS[k];return `<div class="col" style="gap:4px;max-width:300px"><b class="small">${esc(t.name)} is not installed${on?" on "+esc(on):""}</b><span class="xs">${esc(t.adds)} needs it. ${esc(t.how)}.</span><span class="xs muted">Free, ${esc(t.lic)}; not bundled with Action Tunnel because of its licence.</span><a class="btn sm" href="${t.url}" target="_blank" rel="noopener">${svg("link",14)}Get ${esc(t.name)}</a></div>`}
+function missingTool(k,on){const t=TOOLS[k];return `<div class="col" style="gap:4px;max-width:300px"><b class="small">${esc(t.name)} is not installed${on?" on "+esc(on):""}</b><span class="xs">${esc(t.adds)} needs it. ${esc(t.how)}.</span><span class="xs muted">Free, ${esc(t.lic)}; not bundled with Action Tunnel because of its licence.</span><a class="btn sm" href="${esc(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">${svg("link",14)}Get ${esc(t.name)}</a></div>`}
 ACT.toolInfo=(a,b)=>dialog({title:TOOLS[a].name,cancel:"Close",body:missingTool(a,b&&b.dataset.on)});
 // copyField shows a value with a Copy button (and selects it on click, so it can also be copied by hand)
 function copyField(label,shown,value){return `<div class="copyf"><span class="xs muted">${esc(label)}</span><span class="mono sel" tabindex="0">${esc(shown)}</span><button class="btn sm" type="button" data-act="copy" data-arg="${esc(value)}">Copy</button></div>`}
@@ -162,7 +186,7 @@ async function copyText(t){try{await clipWrite(t);toast("Copied")}catch(e){const
 ACT.copy=a=>copyText(a);
 // 0.7.4: the enlarged code is a modal <dialog> of its own, so it sits on the browser's top
 // layer, above any open dialog, window or bar, and nothing can cover it
-ACT.qrZoom=a=>{const o=document.createElement("dialog");o.className="qrzoom";o.innerHTML=`<img src="${a}" alt="QR code, enlarged"><p>Tap anywhere or press Esc to close</p>`;
+ACT.qrZoom=a=>{const o=document.createElement("dialog");o.className="qrzoom";o.innerHTML=`<img src="${esc(safeUrl(a))}" alt="QR code, enlarged"><p>Tap anywhere or press Esc to close</p>`;
  o.onclick=()=>o.close();o.onclose=()=>o.remove();document.body.appendChild(o);o.showModal()};
 document.addEventListener("click",e=>{const s=e.target.closest(".sel");if(s){const r=document.createRange();r.selectNodeContents(s);const g=getSelection();g.removeAllRanges();g.addRange(r)}});
 async function confirmDo(text,ok,danger){return !!(await dialog({title:"Confirm",body:`<p>${text}</p>`,ok:ok||"Continue",okDanger:danger}))}
@@ -201,7 +225,11 @@ const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100))
 // ---------- auth screens ----------
 function stopBg(){(Array.isArray(S.bg)?S.bg:S.bg?[S.bg]:[]).forEach(clearInterval);S.bg=null}
 let booting=null;
-async function boot(){if(booting)return booting;booting=boot1().finally(()=>booting=null);return booting}
+function bootError(msg){stopBg();const app=$("#app");if(app!==NOWHERE)app.classList.add("hide");
+ const a=$("#auth");
+ if(a!==NOWHERE){a.classList.remove("hide");a.innerHTML=`<div class="card" style="max-width:420px"><div class="row">${MARK}<div><h2>Could not start</h2><p class="small crit">${esc(msg||"Something went wrong while loading.")}</p></div></div><div class="row"><button class="btn pri" type="button" id="bootreload">Reload</button></div></div>`;const b=a.querySelector("#bootreload");if(b)b.onclick=()=>location.reload();return}
+ document.body.innerHTML=`<div style="padding:24px;max-width:420px"><p>${esc(msg||"Cannot reach this device.")}</p><button class="btn pri" type="button" onclick="location.reload()">Reload</button></div>`}
+async function boot(){if(booting)return booting;booting=boot1().catch(e=>{console.error(e);bootError(e&&e.message||"Startup failed.")}).finally(()=>booting=null);return booting}
 async function boot1(){
  S.timers.forEach(clearInterval);S.timers=[];
  // 0.8.9: the front door sent a signed-out visitor of a home web page here (/?next=/dsm/): back there after signing in
@@ -210,7 +238,7 @@ async function boot1(){
  const inv=/^#\/invite\/([0-9a-f]{48})(?:\?dl=(.*))?$/.exec(location.hash);
  if(inv){history.replaceState(null,"",location.pathname+"#/");let msg="";
   try{const r=await api("/api/login/invite","POST",{token:inv[1]});msg=`Signed in as ${r.user}.`}catch(e){msg=e.message}
-  if(inv[2]){const dl=decodeURIComponent(inv[2]);if(dl.startsWith("/api/deploy/dl?")){const l=document.createElement("a");l.href=dl;l.download="";document.body.appendChild(l);l.click();l.remove();msg+=" The download has started."}}
+  if(inv[2]){try{const dl=decodeURIComponent(inv[2]);if(dl.startsWith("/api/deploy/dl?")){const l=document.createElement("a");l.href=dl;l.download="";document.body.appendChild(l);l.click();l.remove();msg+=" The download has started."}}catch(_){}}
   setTimeout(()=>toast(msg,9000),1500)}
  // 0.8.4: Master Recovery with the recovery key (signed in or not)
  if(/^#\/recover\/?$/.test(location.hash)){try{S.status=await fetch("/api/status").then(r=>r.json())}catch(_){S.status={}}
@@ -218,10 +246,10 @@ async function boot1(){
  // 0.7.4: a sign-in QR code opened as a link
  const sq=/^#\/qrlogin\/(sq-[0-9a-f]+\.[0-9a-f]+)$/.exec(location.hash);
  if(sq){history.replaceState(null,"",location.pathname+"#/");let msg="";try{const r=await api("/api/login/qr","POST",{code:sq[1]});msg="Signed in as "+r.user+"."+(r.until?" You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":"")}catch(e){msg=e.message}setTimeout(()=>toast(msg,9000),1500)}
- let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){document.body.innerHTML='<p style="padding:24px">Cannot reach this device.</p>';return}
+ let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){bootError("Cannot reach this device.");return}
  S.status=st;
  if(st.loggedIn){try{const nx=sessionStorage.getItem("atNext");if(nx){sessionStorage.removeItem("atNext");location.href=nx;return}}catch(_){}
-  try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){return}
+  try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){bootError(e&&e.message||"Could not load your session.");return}
   if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
@@ -258,7 +286,7 @@ async function pubPackages(){const el=document.getElementById("pubpk");if(!el)re
  // (where the app itself is what the visitor came for). Each button wraps its text, so long
  // names such as the Windows installer no longer run into the file size.
  el.innerHTML=`<details class="card fold pubpk"${mine==="android"?" open":""}><summary><span class="ico">${svg("download",16)}</span><span class="grow"><b>Deployable Packages</b><span class="xs muted" style="display:block">Action Tunnel ${esc(r.version||"")} · no account needed</span></span>${svg("chev",16).replace("<svg",'<svg class="chev"')}</summary>
-  <div class="col" style="gap:6px;margin-top:10px">${l.map(p=>`<a class="btn pk ${p.platform===mine?"pri":""}" href="${esc(p.url)}" download>${svg("download",16)}<span class="pkt"><span>${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></span></a>`).join("")}</div></details>`}
+  <div class="col" style="gap:6px;margin-top:10px">${l.map(p=>`<a class="btn pk ${p.platform===mine?"pri":""}" href="${esc(safeUrl(p.url))}" download>${svg("download",16)}<span class="pkt"><span>${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></span></a>`).join("")}</div></details>`}
 function requestScreen(a,st){
  a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
  <p class="muted small">Your request goes to the master of ${esc(st.site||"this cluster")}, who chooses what you can do.</p>
@@ -284,16 +312,21 @@ function recCardHTML(p,title){const w=p.words||String(p.phrase||"").split(" ");
  return `<div class="reccard" style="border:2px solid var(--line);border-radius:12px;padding:14px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;background:var(--bg)">
   <div class="col grow" style="gap:8px;min-width:240px"><b>${esc(title||"Action Tunnel recovery key")}</b><span class="xs muted">${esc(p.site||"")}</span>
    <ol class="mono" style="columns:3;column-gap:18px;margin:0;padding-left:26px;font-size:15px;line-height:1.7">${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>
-  ${p.qr?`<img src="${p.qr}" alt="QR code of the recovery key" width="150" height="150" style="image-rendering:pixelated;background:#fff;border-radius:8px;padding:4px">`:""}</div>`}
+  ${p.qr?`<img src="${esc(safeUrl(p.qr))}" alt="QR code of the recovery key" width="150" height="150" style="image-rendering:pixelated;background:#fff;border-radius:8px;padding:4px">`:""}</div>`}
 // printRecCard prints the card on its own page (works in browsers and the Windows app)
-function printRecCard(p){const f=document.createElement("iframe");f.style.cssText="position:fixed;width:0;height:0;border:0;right:0;bottom:0";document.body.appendChild(f);
+let _recPrintCleanup=null;
+function clearRecPrint(){if(_recPrintCleanup){const fn=_recPrintCleanup;_recPrintCleanup=null;fn()}}
+function printRecCard(p){clearRecPrint();const f=document.createElement("iframe");f.style.cssText="position:fixed;width:0;height:0;border:0;right:0;bottom:0";document.body.appendChild(f);
  const w=p.words||String(p.phrase||"").split(" "),d=new Date().toLocaleDateString();
  f.contentDocument.write(`<!doctype html><html><head><title>Action Tunnel recovery card</title><style>body{font:14px system-ui,sans-serif;margin:32px;color:#000}.c{border:2px solid #000;border-radius:14px;padding:22px;max-width:640px}
   h1{font-size:20px;margin:0 0 4px}ol{columns:3;font:16px/1.9 ui-monospace,Consolas,monospace;padding-left:28px}img{width:180px;height:180px;image-rendering:pixelated;float:right;margin:0 0 8px 16px}p{font-size:12px;margin:6px 0}</style></head>
-  <body><div class="c"><img src="${p.qr}"><h1>Action Tunnel recovery card</h1><p><b>${esc(p.site||"")}</b> · made ${esc(d)}</p><ol>${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>
+  <body><div class="c"><img src="${esc(safeUrl(p.qr))}"><h1>Action Tunnel recovery card</h1><p><b>${esc(p.site||"")}</b> · made ${esc(d)}</p><ol>${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>
   <p><b>Keep this card somewhere safe, away from your devices.</b> With it you can take the cluster back after a phone or computer is lost or stolen, or the master password is forgotten: open any Action Tunnel device's address followed by <b>/#/recover</b>.</p>
   <p>Anyone who has this card can take over the cluster. Each card works once: a recovery gives you a new one.</p></div></body></html>`);
- f.contentDocument.close();setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){toast("Printing is not available here. Write the words down instead.",7000)}setTimeout(()=>f.remove(),60000)},300)}
+ f.contentDocument.close();
+ let tid=0;const clean=()=>{clearTimeout(tid);if(_recPrintCleanup===clean)_recPrintCleanup=null;try{if(f.contentDocument&&f.contentDocument.body)f.contentDocument.body.innerHTML=""}catch(_){}f.remove()};
+ _recPrintCleanup=clean;
+ setTimeout(()=>{try{f.contentWindow.addEventListener("afterprint",clean,{once:true});f.contentWindow.focus();f.contentWindow.print()}catch(e){toast("Printing is not available here. Write the words down instead.",7000)}tid=setTimeout(clean,60000)},300)}
 // rapi: the recovery page's calls; a wrong key must not look like a signed-out session
 async function rapi(path,body){const r=await fetch(path,{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify(body),credentials:"same-origin"});let j={};try{j=await r.json()}catch(_){}
  if(!r.ok){const e=new Error(j.error||("Request failed ("+r.status+")"));e.data=j;throw e}return j}
@@ -370,15 +403,16 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
   <label class="chk small"><input type="checkbox" id="recsaved">I printed the new card or wrote the 12 words down</label>
   <div class="row" style="gap:8px"><button class="btn danger" id="recgo" disabled>Recover the cluster</button><a href="#" class="small" id="recprev">Back</a></div><p class="crit small" id="aerr"></p></form>`;
   $("#recprint").onclick=()=>printRecCard(n);$("#recsaved").onchange=e=>$("#recgo").disabled=!e.target.checked;
-  $("#recprev").onclick=e=>{e.preventDefault();step3()};
+  const rc=a.querySelector(".reccard");if(rc)rc.addEventListener("copy",()=>setTimeout(()=>{clearRecPrint();rc.innerHTML='<p class="small muted">Recovery phrase copied and cleared from screen.</p>'},0));
+  $("#recprev").onclick=e=>{e.preventDefault();clearRecPrint();step3()};
   a.querySelector("form").onsubmit=async e=>{e.preventDefault();const b=$("#recgo");b.disabled=true;b.textContent="Recovering…";
-   try{const r=await rapi("/api/recovery/run",req);history.replaceState(null,"",location.pathname+"#/");done(r)}
+   try{const r=await rapi("/api/recovery/run",req);clearRecPrint();phrase="";req.phrase="";req.newPhrase="";n.phrase="";n.words=[];n.qr="";history.replaceState(null,"",location.pathname+"#/");done(r)}
    catch(err){$("#aerr").textContent=err.message;b.disabled=false;b.textContent="Recover the cluster"}}};
  // 0.8.6: what a revoked Cluster Node knew about services outside the cluster
  const secretsHTML=r=>{const l=r.secrets||[];if(!r.nodesRevoked)return"";
   if(!l.length)return`<p class="small muted">A revoked Cluster Node had a copy of the cluster's settings, but this cluster saves no passwords or tokens for other services, so there is nothing else to change.</p>`;
   return`<div class="banner warn small">${svg("warn",16)}<span class="grow"><b>Change these too.</b> A revoked Cluster Node had a copy of the passwords and tokens this cluster uses for other services. The recovery cannot change them for you: change each one on its service, then save the new one in Action Tunnel.</span></div>
-  <div class="col" style="gap:6px" id="recsecrets">${l.map(x=>`<div class="check"><span class="ico warn">${svg("lock",16)}</span><div class="grow"><b class="small">${esc(x.what)}</b><p class="small">${esc(x.do)}.</p><p class="xs">${x.link?`<a href="${esc(x.link)}" target="_blank" rel="noopener">Open ${esc(x.link.replace(/^https?:\/\//,"").replace(/\/$/,""))}</a>`:""}${x.link&&x.in?" · ":""}${x.in?`then <a href="${esc(x.in)}" data-recin>${esc(x.txt)}</a>`:""}</p></div></div>`).join("")}</div>`};
+  <div class="col" style="gap:6px" id="recsecrets">${l.map(x=>`<div class="check"><span class="ico warn">${svg("lock",16)}</span><div class="grow"><b class="small">${esc(x.what)}</b><p class="small">${esc(x.do)}.</p><p class="xs">${x.link?`<a href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener noreferrer">Open ${esc(x.link.replace(/^https?:\/\//,"").replace(/\/$/,""))}</a>`:""}${x.link&&x.in?" · ":""}${x.in?`then <a href="${esc(safeUrl(x.in))}" data-recin>${esc(x.txt)}</a>`:""}</p></div></div>`).join("")}</div>`};
  const done=r=>{S.me=null;
   if(!r.signedIn){if(!(r.secrets||[]).length){loginScreen(a,st,r.message);return}
    a.innerHTML=`<div class="card" style="max-width:640px"><div class="row">${MARK}<h2>The cluster is yours again</h2></div>${secretsHTML(r)}<div class="row"><button class="btn pri" type="button" id="recsign">Sign in</button></div></div>`;
@@ -426,9 +460,10 @@ async function lostCard(a,st){let inf;
   <label class="chk small"><input type="checkbox" id="recsaved">I printed the new card or wrote the 12 words down</label>
   <div class="row" style="gap:8px"><button class="btn danger" id="lcgo" disabled>Ask for this new card</button>${back}</div><p class="crit small" id="aerr"></p></form>`;
   $("#recprint").onclick=()=>printRecCard(n);$("#recsaved").onchange=e=>$("#lcgo").disabled=!e.target.checked;
-  $("#lcback").onclick=e=>{e.preventDefault();lostCard(a,st)};
+  const rc=a.querySelector(".reccard");if(rc)rc.addEventListener("copy",()=>setTimeout(()=>{clearRecPrint();rc.innerHTML='<p class="small muted">Recovery phrase copied and cleared from screen.</p>'},0));
+  $("#lcback").onclick=e=>{e.preventDefault();clearRecPrint();lostCard(a,st)};
   a.querySelector("form").onsubmit=async e=>{e.preventDefault();const b=$("#lcgo");b.disabled=true;
-   try{const x=await rapi("/api/recovery/local/request",{code,newPhrase:n.phrase});history.replaceState(null,"",location.pathname+"#/");
+   try{const x=await rapi("/api/recovery/local/request",{code,newPhrase:n.phrase});clearRecPrint();n.phrase="";n.words=[];n.qr="";history.replaceState(null,"",location.pathname+"#/");
     a.innerHTML=`<div class="card" style="max-width:640px"><div class="row">${MARK}<h2>New card requested</h2></div><div class="banner good small">${svg("check",16)}<span class="grow">${esc(x.message)}</span></div>
      <p class="small">Every device now shows the request. On ${esc(new Date(x.effective*1000).toLocaleString())} open <span class="mono">/#/recover</span> and use the new card.</p><a href="#/" class="small" data-act="recback">Back to sign in</a></div>`}
    catch(err){$("#aerr").textContent=err.message;b.disabled=false}}}}
@@ -586,7 +621,7 @@ function renderPending(){const b=$("#pendbar");if(!b||!S.site)return;
  b.classList.remove("hide");
  b.innerHTML=`<h4>Settings changed · restart needed</h4>${ns.map(n=>`<div class="row between" style="align-items:flex-start"><div><b class="small">${esc(n.name)}</b>
   <table><tr class="xs muted"><td>Setting</td><td>Before</td><td>Now</td></tr>${n.pending.map(p=>`<tr><td>${esc(p.label)}</td><td class="b">${esc(p.before||"—")}</td><td><b>${esc(p.now||"—")}</b></td></tr>`).join("")}</table></div>
-  <div class="row"><button class="btn sm" data-act="pendDiscard" data-arg="${n.id}">Discard</button><button class="btn sm pri" data-act="pendApply" data-arg="${n.id}">Restart ${esc(n.name)} now</button></div></div>`).join("")}
+  <div class="row"><button class="btn sm" data-act="pendDiscard" data-arg="${esc(n.id)}">Discard</button><button class="btn sm pri" data-act="pendApply" data-arg="${esc(n.id)}">Restart ${esc(n.name)} now</button></div></div>`).join("")}
  <p class="xs muted">Keep changing settings on any page; they are applied together when you restart.</p>`}
 async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];const port=(pend.find(p=>p.label==="Port")||{}).now;
  const r=await api("/api/node/apply","POST",{},id);toast(r.message||"Restarting…",6000);
@@ -621,7 +656,7 @@ function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"
  return `<div class="sites" aria-label="Clusters"><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?`<div class="site on" title="${esc(x.url)}"><span class="dot on"></span><span class="ell grow">${esc(x.name)}</span></div>`
   :`<div class="site"><button class="sitego" data-act="siteGo" data-arg="${i}" title="Open ${esc(x.name)} (${esc(x.url)})"><span class="dot"></span><span class="ell grow">${esc(x.name)}</span></button><button class="btn icon ghost sm sitex" data-act="siteDel" data-arg="${i}" title="Forget ${esc(x.name)}" aria-label="Forget ${esc(x.name)}">${svg("x",12)}</button></div>`).join("")}
   <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add cluster</span></button></div>`}
-ACT.siteGo=a=>{const x=siteList()[+a];if(x)location.href=x.url+"/"};
+ACT.siteGo=a=>{const x=siteList()[+a];if(x){const u=safeUrl(x.url+"/");if(u!=="#")location.href=u}};
 ACT.siteDel=async a=>{const l=siteList(),x=l[+a];if(!x||!await confirmDo(`Forget <b>${esc(x.name)}</b> in this browser? Nothing changes on that cluster.`,"Forget"))return;l.splice(+a,1);try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell()};
 ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class="small">Another Action Tunnel cluster you use, such as a second home or the office. It is listed in the menu; pressing it opens that cluster, where you sign in with your account there.</p>`,
  fields:[{key:"name",label:"Name",required:true,placeholder:"e.g. Office"},{key:"url",label:"Address of one of its devices",required:true,placeholder:"office.example.com:47110 or 192.168.2.10:47110",wide:true}],
@@ -645,7 +680,7 @@ function renderUpd(){const b=$("#updbtn");if(!b||!S.site)return;const p=updPendi
  const me=nodeById(S.me&&S.me.node)||{};b.className="btn icon ghost";b.innerHTML=svg("refresh",18);b.title=`Action Tunnel ${l||me.version||""} · up to date. Check for a new release`.replace("  "," ");b.setAttribute("aria-label",b.title)}
 let updChecked=0;
 ACT.updAll=()=>{const p=updPending(),l=siteLatest();dialog({title:p.length?"Action Tunnel "+l+" is available":"Action Tunnel updates",cancel:"Close",
- body:(p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(l)}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${n.id}">Update…</button></div>`).join("")||`<p class="good">Everything is up to date${l?" (newest release "+esc(l)+")":""}.</p>`)+
+ body:(p.map(n=>`<div class="row between" style="padding:6px 0"><div><b>${esc(n.name)}</b><p class="xs muted">${esc(n.version)} → ${esc(l)}${n.online?"":" · asleep"}</p></div><button class="btn sm" type="button" data-act="devUpdate" data-arg="${esc(n.id)}">Update…</button></div>`).join("")||`<p class="good">Everything is up to date${l?" (newest release "+esc(l)+")":""}.</p>`)+
   `<p class="xs muted" id="updchk">${updChecked?"Checked "+ago(updChecked)+".":"New releases are looked for every six hours. Check now to look at once."}</p>`,
  extra:`<button class="btn" type="button" id="updnow" title="Ask the update source for the newest release now">${svg("refresh",16)}Check now</button>`,
  init:d=>{const b=d.querySelector("#updnow");b.onclick=async e=>{e.preventDefault();b.disabled=true;const t=d.querySelector("#updchk");t.innerHTML='<span class="spin"></span> Checking…';
@@ -657,7 +692,7 @@ function renderRelay(){const b=$("#relaybar"),c=S.site&&S.site.relayChange;let s
  if((!c||c.time<=seen)&&hb&&hb.kind!=="settling"&&hb.kind!=="confirming"&&hbSeen!==hb.primary+hb.holder+hb.kind){b.classList.remove("hide");
   b.innerHTML=`${svg("warn",18)}<span class="grow"><b>${esc(hb.holderName)} is the Cluster Master, not ${esc(hb.primaryName)}</b> (since ${ago(hb.since)}): ${esc(hb.why)}.${hb.fix?" "+esc(hb.fix):""}</span><button class="btn sm" data-act="go" data-arg="settings/connection">Settings</button><button class="btn sm ghost" data-act="hbHide" data-arg="${esc(hb.primary+hb.holder+hb.kind)}">Hide</button>`;return}
  if(!c||c.time<=seen){b.classList.add("hide");return}
- b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Cluster Master changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${c.time}">OK</button>`}
+ b.classList.remove("hide");b.innerHTML=`${svg("warn",18)}<span class="grow"><b>Cluster Master changed: ${esc(c.fromName)} → ${esc(c.toName)}</b>, because ${esc(c.why)} (${ago(c.time)}). Connections from outside the home move to ${esc(c.toName)}; they may drop for a moment. If your router forwards the port by hand, point it at ${esc(c.toName)}.</span><button class="btn sm" data-act="relaySeen" data-arg="${esc(c.time)}">OK</button>`}
 // configurations that clash (0.6.5): another site on the network, devices that disagree on the
 // relay holder, two devices wanting the same router port or internet name
 function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts)||[];let hide="";try{hide=sessionStorage.getItem("at_cf")||""}catch(e){}
@@ -670,7 +705,7 @@ function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);return n?n.name:id}
 function setNode(id){S.node=id;try{localStorage.setItem("at_node",id)}catch(e){}}
 function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
- return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${n.id}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
+ return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${esc(n.id)}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
 // a device that sends signs of life but does not accept connections
 const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
 // 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
@@ -682,7 +717,7 @@ ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};dialog({title:(n.name||"Device"
  <p class="small"><b>Usual causes</b></p><ul class="small">${n.netWarn?`<li><b>${esc(n.netWarn)}</b></li>`:""}<li>Windows treats the network as <b>Public</b>. Action Tunnel accepts connections on Private and domain networks only. On the PC: Settings › Network &amp; internet › the network › <b>Private</b>.</li><li>It has just woken up and the service is still starting. Wait a minute.</li><li>Another firewall or antivirus blocks TCP port ${esc(n.port||47110)}.</li><li>Its address changed (DHCP) and the old one is still cached. Admin › Devices › its entry › reconnect, or restart the service there.</li></ul>
  <p class="xs muted">The service's log is at C:\\ProgramData\\ActionTunnel\\actiontunnel.log on Windows, or <span class="mono">journalctl -u actiontunnel</span> on Linux.</p>`})};
 const head=(t,sub,right)=>`<div class="ph"><div><h2>${esc(t)}</h2>${sub?`<p class="muted small">${sub}</p>`:""}</div><div class="row">${right||""}</div></div>`;
-const tabs=(list,cur,act)=>`<div class="tabs" role="tablist">${list.map(t=>`<button role="tab" aria-selected="${t[0]===cur}" data-act="${act||"tab"}" data-arg="${t[0]}">${esc(t[1])}${t[2]!=null&&typeof t[2]!=="boolean"?` <span class="pill">${t[2]}</span>`:""}</button>`).join("")}</div>`;
+const tabs=(list,cur,act)=>`<div class="tabs" role="tablist">${list.map(t=>`<button role="tab" aria-selected="${t[0]===cur}" data-act="${esc(act||"tab")}" data-arg="${esc(t[0])}">${esc(t[1])}${t[2]!=null&&typeof t[2]!=="boolean"?` <span class="pill">${esc(t[2])}</span>`:""}</button>`).join("")}</div>`;
 
 // ---------- router ----------
 const VIEWS={};
@@ -824,10 +859,15 @@ function pwDraw(){let el=document.getElementById("pwstat");const ids=Object.keys
   else line='<span class="spin"></span> Sending…';
   return `<div class="pwrow"><span class="${cls||"acc"}">${svg("power",18)}</span><div class="grow"><b class="small">${esc(act)} · ${esc(name)}</b><div class="xs ${cls?cls:"muted"}">${line}</div></div>${cancel&&can("power.sleep",nid)?`<button class="btn sm" data-act="cancelpower" data-arg="${esc(nid)}">Cancel</button>`:""}<button class="btn icon ghost sm" data-pwx="${esc(nid)}" aria-label="Hide">${svg("x",14)}</button></div>`}).join("");
  el.onclick=e=>{const x=e.target.closest("[data-pwx]");if(x){delete PWW[x.dataset.pwx];pwDraw()}}}
-const PW_SHOWN=new Set();
-function pwPopup(nid,o){const key=o.id||o.noteId;if(PW_SHOWN.has(key))return;PW_SHOWN.add(key);if(o.noteId)PW_SHOWN.add(o.noteId);const n=nodeById(nid),name=n?n.name:(o.node||"the device");
+const PW_SHOWN=new Set(),PW_Q=[];
+function pwDrain(){if(!PW_Q.length)return;const d=$("#dlg");if(d!==NOWHERE&&(d.open||d._res))return;const [nid,o]=PW_Q.shift();pwShow(nid,o)}
+function pwPopup(nid,o){const key=o.id||o.noteId;if(PW_SHOWN.has(key))return;PW_SHOWN.add(key);if(o.noteId)PW_SHOWN.add(o.noteId);
+ const d=$("#dlg");if(d!==NOWHERE&&(d.open||d._res)){PW_Q.push([nid,o]);return}
+ pwShow(nid,o)}
+function pwShow(nid,o){const n=nodeById(nid),name=n?n.name:(o.node||"the device");
  dialog({title:(PW_ACT[o.action]||"Power action")+" cancelled · "+name,cancel:"OK",body:`<div class="row nowrap" style="gap:12px;align-items:flex-start"><span class="warn">${svg("power",28)}</span><div><p>Someone at <b>${esc(name)}</b> cancelled it${o.msg?" and wrote:":"."}</p>${o.msg?`<blockquote class="pwmsg">${esc(o.msg)}</blockquote>`:""}<p class="xs muted">${new Date((o.t||Date.now()/1000)*1000).toLocaleTimeString()}</p></div></div>`,
-  extra:n&&can("power.sleep",n.id)?`<button class="btn" type="button" onclick="document.getElementById('dlg').close();powerMenu('${esc(n.id)}')">Send again…</button>`:""})}
+  extra:n&&can("power.sleep",n.id)?`<button class="btn" type="button" id="pwagain">Send again…</button>`:"",
+  init:d=>{const b=d.querySelector("#pwagain");if(b)b.onclick=()=>{d.close();powerMenu(n.id)}}})}
 // notes that answer this window (its power actions) pop up too, for ones it no longer watches
 function notePopups(notes){(notes||[]).filter(x=>x.type==="power_cancelled"&&x.client&&x.client===S.cid&&Date.now()/1000-x.t<3600).forEach(x=>{if(PW_SHOWN.has(x.id))return;let seen=[];try{seen=JSON.parse(localStorage.getItem("at_pwseen")||"[]")}catch(e){}if(seen.includes(x.id))return;
  try{localStorage.setItem("at_pwseen",JSON.stringify(seen.concat(x.id).slice(-100)))}catch(e){}const m=/wrote: "([\s\S]*)"$/.exec(x.body||"");const nd=(S.site&&S.site.nodes||[]).find(y=>y.name===x.node);
@@ -857,8 +897,10 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
  if(wv&&o.port&&r.port==="5900"){const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("vnc:"+rid+":"+o.address+(uo?":u":""));setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},6000)});
   if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);return}}
  const url=URL.createObjectURL(new Blob([o.rdp],{type:"application/x-rdp"}));
- await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
-  ${r.port==="3389"?`<a class="btn pri" download="${esc(n.name)}.rdp" href="${url}" style="align-self:flex-start">Download the connection file</a>`:`<a class="btn pri" href="vnc://${esc(o.address)}" style="align-self:flex-start">Open in my VNC viewer</a>${uo?`<p class="xs muted">${esc(n.name)} signs in with its user name and password (${esc((n.vnc&&n.vnc.server)||"VNC")}), which TightVNC Viewer and UltraVNC can't do. Install <a href="https://github.com/TigerVNC/tigervnc/releases" target="_blank" rel="noopener">TigerVNC Viewer</a> or <a href="https://www.realvnc.com/en/connect/download/viewer/" target="_blank" rel="noopener">RealVNC Viewer</a>; they open by themselves once installed.</p>`:`<p class="xs muted">No VNC viewer was found on this PC. TightVNC Viewer, TigerVNC, RealVNC Viewer and UltraVNC open by themselves once installed.</p>`}`}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`})};
+ try{await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
+  ${r.port==="3389"?`<a class="btn pri" id="rdpdl" download="${esc(n.name)}.rdp" href="${esc(safeUrl(url))}" style="align-self:flex-start">Download the connection file</a>`:`<a class="btn pri" href="vnc://${esc(o.address)}" style="align-self:flex-start">Open in my VNC viewer</a>${uo?`<p class="xs muted">${esc(n.name)} signs in with its user name and password (${esc((n.vnc&&n.vnc.server)||"VNC")}), which TightVNC Viewer and UltraVNC can't do. Install <a href="https://github.com/TigerVNC/tigervnc/releases" target="_blank" rel="noopener noreferrer">TigerVNC Viewer</a> or <a href="https://www.realvnc.com/en/connect/download/viewer/" target="_blank" rel="noopener noreferrer">RealVNC Viewer</a>; they open by themselves once installed.</p>`:`<p class="xs muted">No VNC viewer was found on this PC. TightVNC Viewer, TigerVNC, RealVNC Viewer and UltraVNC open by themselves once installed.</p>`}`}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`,
+  init:d=>{const a=d.querySelector("#rdpdl");if(a)a.addEventListener("click",()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true})}})}
+ finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}};
 ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast(r.message,8000)};
 
 // a device's own web interface (DSM), 0.6.3: at home its home address; away, the site's internet
@@ -888,10 +930,11 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
  const old=document.querySelector(`.awin[data-dsm="${CSS.escape(n.id)}"]`);if(old){old.style.zIndex=42;return}
  let r;try{r=await api("/api/webui/ticket","POST",{node:n.id})}catch(e){toast(e.message,6000);return}
  const w=document.createElement("div");w.className="awin dsm";w.dataset.dsm=n.id;w.setAttribute("role","dialog");w.setAttribute("aria-label","DSM · "+n.name);
- Object.assign(w.style,{left:(st.x!=null?st.x:Math.max(16,innerWidth/2-560))+"px",top:(st.y!=null?st.y:64)+"px",width:(st.w||1120)+"px",height:(st.h||Math.min(760,innerHeight-90))+"px",zIndex:42});
+ const pos=clampWin(st.x!=null?st.x:Math.max(16,innerWidth/2-560),st.y!=null?st.y:64,st.w||1120,st.h||Math.min(760,innerHeight-90));
+ Object.assign(w.style,{left:pos.x+"px",top:pos.y+"px",width:pos.w+"px",height:pos.h+"px",zIndex:42});
  w.innerHTML=`<header class="awh"><span class="awt">${svg(devIcon(n),16)}<b>${isNas(n)?"DSM":"Web interface"} · ${esc(n.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-act="dsmCert" data-arg="${esc(n.id)}" title="Certificate: ${dsmAnyCert(n.id)?"self-signed and expired accepted":"checked"}">${svg("lock",16)}</button><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="pop" title="Pop out into a window of its own">${svg("popout",16)}</button><button class="btn sm ghost" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</button><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
-  <div class="awb"><iframe class="dsmf" src="${esc(r.url)}" title="DSM of ${esc(n.name)}" allow="clipboard-read; clipboard-write; fullscreen" referrerpolicy="no-referrer"></iframe></div>
-  <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If DSM stays blank: the browser has not accepted this device's certificate yet (<a href="${esc(r.url.replace(/__at\/open.*$/,""))}" target="_blank" rel="noopener">open it once</a>), or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>.</p>`;
+  <div class="awb"><iframe class="dsmf" src="${esc(safeUrl(r.url))}" title="DSM of ${esc(n.name)}" allow="clipboard-write; fullscreen" referrerpolicy="no-referrer"></iframe></div>
+  <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If DSM stays blank: the browser has not accepted this device's certificate yet (<a href="${esc(safeUrl(r.url.replace(/__at\/open.*$/,"")))}" target="_blank" rel="noopener noreferrer">open it once</a>), or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>.</p>`;
  document.body.appendChild(w);
  const save=()=>{try{localStorage.setItem("at_aw_"+key,JSON.stringify({x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight}))}catch(e){}};
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;w.classList.add("moving");const fr=w.querySelector("iframe");fr.style.pointerEvents="none";
@@ -900,14 +943,14 @@ async function openDsmFrame(n){const key="dsm_"+n.id;let st={};try{st=JSON.parse
  new ResizeObserver(()=>{clearTimeout(w._rs);w._rs=setTimeout(save,400)}).observe(w);
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=42});
  w.querySelector("[data-dw=close]").onclick=()=>w.remove();
- w.querySelector("[data-dw=reload]").onclick=async()=>{try{const t=await api("/api/webui/ticket","POST",{node:n.id});w.querySelector("iframe").src=t.url}catch(e){toast(e.message)}};
+ w.querySelector("[data-dw=reload]").onclick=async()=>{try{const t=await api("/api/webui/ticket","POST",{node:n.id});w.querySelector("iframe").src=safeUrl(t.url)}catch(e){toast(e.message)}};
  w.querySelector("[data-dw=tab]").onclick=()=>{w.remove();ACT.openWebUi(n.id)};
- w.querySelector("[data-dw=pop]").onclick=async()=>{const pw=window.open("about:blank","dsm_"+n.id,`popup,width=${w.offsetWidth},height=${w.offsetHeight}`);
-  try{const t=await api("/api/webui/ticket","POST",{node:n.id});if(pw){pw.opener=null;pw.location.href=t.url;w.remove()}else toast("The browser blocked the window: allow pop-ups for this page")}catch(e){if(pw)pw.close();toast(e.message)}}}
+ w.querySelector("[data-dw=pop]").onclick=async()=>{const pw=window.open("about:blank","dsm_"+n.id,`popup,width=${w.offsetWidth},height=${w.offsetHeight}`);if(pw)pw.opener=null;
+  try{const t=await api("/api/webui/ticket","POST",{node:n.id});if(pw){pw.opener=null;pw.location.href=safeUrl(t.url);w.remove()}else toast("The browser blocked the window: allow pop-ups for this page")}catch(e){if(pw)pw.close();toast(e.message)}}}
 
-ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");
+ACT.openWebUi=async id=>{const n=nodeById(id);if(!n||!n.webUi)return;const w=window.open("about:blank","_blank");if(w)w.opener=null;
  const local=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost)/.test(location.hostname);
- const go=u=>{if(w)w.location=u;else location.href=u};
+ const go=u=>{const su=safeUrl(u);if(su==="#"){if(w)w.close();return}if(w){w.opener=null;w.location.href=su}else{if(!window.open(su,"_blank","noopener,noreferrer"))location.href=su}};
  const base=await webResolve({node:n.id},n.webUi);
  if(local){go(base);return}
  const u=new URL(base),dd=n.ddns||(S.site.settings||{}).ddns||"";

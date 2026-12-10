@@ -85,6 +85,20 @@ func showSetting(k string, raw json.RawMessage) string {
 	return strings.Trim(string(raw), `"`)
 }
 
+func applyKeepAwake(nn *NodeConf, in map[string]json.RawMessage) {
+	raw, ok := in["keepAwake"]
+	if !ok {
+		return
+	}
+	if _, hasOff := in["keepAwakeOff"]; hasOff {
+		return
+	}
+	var on bool
+	if json.Unmarshal(raw, &on) == nil {
+		nn.KeepAwakeOff = !on
+	}
+}
+
 func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in map[string]json.RawMessage
 	if !readJSON(w, r, &in) {
@@ -132,6 +146,7 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 		return
 	}
 	nn.SiteKey, nn.Pending, nn.VPN = a.node.SiteKey, a.node.Pending, a.node.VPN
+	applyKeepAwake(&nn, in)
 	fwChanged := nn.FwPrivateOnly != a.node.FwPrivateOnly
 	nn.Name = strings.TrimSpace(nn.Name)
 	if nn.Name == "" || len(nn.Name) > 40 {

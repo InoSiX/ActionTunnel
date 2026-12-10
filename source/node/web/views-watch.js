@@ -131,8 +131,8 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   back:()=>{if(!W.room||!W.room.amHost)return hostOnly();ctl("seek",{pos:Math.max(0,vid.currentTime-10)})},
   fwd:()=>{if(!W.room||!W.room.amHost)return hostOnly();ctl("seek",{pos:Math.min(vid.duration||1e9,vid.currentTime+10)})},
   // 0.8.2: the people overlay: the host hands the room on, or removes someone
-  mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${m.nick.split("@")[0]} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
-  kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${m.nick.split("@")[0]} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
+  mkhost:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Make ${esc(m.nick.split("@")[0])} the host? They will play, pause and choose what plays for everyone; you will follow like the others.`,"Make host"))ctl("host",{nick:m.nick})},
+  kick:async b=>{const m=who(b);if(!m||!W.room.amHost)return;if(await confirmDo(`Remove ${esc(m.nick.split("@")[0])} from the room? They leave its picture, chat and voice, and cannot come back to this room.`,"Remove",true))ctl("kick",{nick:m.nick})},
   mute:()=>{vid.muted=!vid.muted;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1},
   full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
@@ -207,7 +207,7 @@ const wtHw=()=>{try{return localStorage.getItem("at_hwdec")==="1"}catch(e){retur
 function wtHwSet(on){try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(e){}if(WV)WV.postMessage("win:hwdecode:"+(on?1:0));wvRestartAsk()}
 // 0.8.2: video decoding changes (and newly installed Windows video extensions) apply only to a new
 // browser: the app closes completely and opens again (a page reload or the service restart is not enough)
-async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${why||"This applies once the app restarts."} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
+async function wvRestartAsk(why){if(!WV)return;const r=await dialog({title:"Restart the app?",ok:"Restart now",cancel:"Later",body:`<p>${esc(why||"This applies once the app restarts.")} The app closes completely and opens again in a few seconds.</p><p class="xs muted">Later: tray icon › Restart the tray app.</p>`});if(r)WV.postMessage("win:relaunch")}
 const wtHwHtml=()=>WV&&window.AT_DESKTOP!=="linux"?`<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Video</b><label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="wthw" ${wtHw()?"checked":""}><span>Graphics card decodes video <span class="xs muted">(after a restart)</span><br><span class="xs muted">Needed for HEVC (H.265) videos, which otherwise play their sound with no picture. Off by default: with some graphics drivers it hangs remote screens. The same setting as in a remote screen's settings.</span></span></label><p class="xs ${wtHevcOk()?"":"muted"}">HEVC (H.265) videos: ${wtHevcOk()?"this window can play them":"this window cannot play them yet"}</p></div>`:"";
 const wtHevcOk=()=>{try{return !!(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"'))}catch(e){return false}};
 function wtHwWire(d){const c=d.querySelector("#wthw");if(c)c.onchange=()=>wtHwSet(c.checked)}
