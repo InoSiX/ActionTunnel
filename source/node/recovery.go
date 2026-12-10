@@ -489,6 +489,7 @@ func (a *App) applyRecoveryLocked() {
 		st.Epoch, o.ByName, len(o.RevokedNodes), len(o.RevokedDevices), len(o.RevokedVPN), q)
 	revDevs := append([]string{}, o.RevokedDevices...)
 	go closeTunnels()                 // remote desktop tunnels opened before the recovery
+	go closeShells()                  // remote shells opened before the recovery
 	go a.dropLiveConnections(revDevs) // (the alert comes from the device that ran it, once)
 }
 
@@ -813,6 +814,11 @@ func (a *App) hRecoveryRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "choose a master password of at least 10 characters")
 		return
 	}
+	rk, ok := a.recOpen(w, ip, in.Phrase)
+	if !ok {
+		return
+	}
+	defer wipe(rk)
 	a.mu.Lock()
 	mu := a.masterRec()
 	site := a.node.SiteID
@@ -822,14 +828,15 @@ func (a *App) hRecoveryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.NewPassword && !mu.checkPw(in.Password) {
+		a.mu.Lock()
+		if a.recordFailLocked(ip, 5, 10*time.Minute) {
+			go a.raise("recovery_failed", "", "Wrong recovery keys", "Five wrong recovery attempts were entered from "+ip+" on "+a.node.Name+". The recovery page is locked for that address for ten minutes.", "warning")
+		}
+		a.mu.Unlock()
+		time.Sleep(700 * time.Millisecond)
 		fail(w, 401, "that is not the current master password. If it is forgotten, tick \"Set a new master password\".")
 		return
 	}
-	rk, ok := a.recOpen(w, ip, in.Phrase)
-	if !ok {
-		return
-	}
-	defer wipe(rk)
 	nk := recoveryKey(site, next)
 	nextPub := b64(nk.Public().(ed25519.PublicKey))
 	wipe(nk)
@@ -850,6 +857,7 @@ func (a *App) hRecoveryRun(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	res, err := a.runRecoveryLocked(&in, rk, nextPub, &nm, newPriv)
 	if err == nil {
+		delete(a.fails, ip)
 		// 0.8.5: the master is signed in on this browser, to pair phones and add PCs again
 		s := a.newSessionStay(&nm, "web", "", append(ed25519.PrivateKey(nil), newPriv...), r, false)
 		setCookie(w, s)
@@ -860,7 +868,6 @@ func (a *App) hRecoveryRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	delete(a.fails, ip)
 	go a.auditLog(&Ctx{Name: strings.ToLower(nm.Name), IP: ip}, "recovery.run", fmt.Sprintf("epoch %v", res["epoch"]), true)
 	go a.raise("master_recovery", "", "Master Recovery", fmt.Sprintf("The cluster was recovered with the recovery key from %s on %s. Everyone was signed out; revoked: %d Cluster Node(s), %d phone(s), %d VPN key(s).",
 		ip, a.node.Name, len(in.RevokeNodes), len(in.RevokeDevices), len(in.RevokeVPN)), "critical")

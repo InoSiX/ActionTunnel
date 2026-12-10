@@ -653,13 +653,13 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
 	m.HandleFunc("GET /api/status", a.hStatus)
-	m.HandleFunc("GET /api/peer/hop", a.hPeerHop)
+	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
 	m.HandleFunc("POST /api/setup", a.hSetup)
 	m.HandleFunc("GET /api/setup/sites", a.hSetupSites)
 	m.HandleFunc("POST /api/setup/join", a.hSetupJoin)
 	m.HandleFunc("POST /api/setup/probe", a.hSetupProbe)
 	m.HandleFunc("POST /api/setup/restore", a.hSetupRestore)
-	m.HandleFunc("POST /api/site/admit", a.hAdmit)
+	m.HandleFunc("POST /api/site/admit", a.unlessLocked(a.hAdmit))
 	m.HandleFunc("POST /api/join", a.hJoin)
 	m.HandleFunc("POST /api/login", a.unlessLocked(a.hLogin))
 	m.HandleFunc("POST /api/login/device", a.unlessLocked(a.hLoginDevice))
@@ -672,7 +672,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/account/request", a.unlessLocked(a.hAccountRequest))
 	m.HandleFunc("POST /api/pair", a.unlessLocked(a.hPair))
 	m.HandleFunc("GET /api/push/stream", a.unlessLocked(a.hPushStream))
-	m.HandleFunc("POST /api/push/send", a.hPushSend)
+	m.HandleFunc("POST /api/push/send", a.unlessLocked(a.hPushSend))
 	// node to node
 	m.HandleFunc("POST /api/peer/sync", a.peer(a.hPeerSync))
 	m.HandleFunc("POST /api/peer/sync2", a.peer(a.hPeerSync2))

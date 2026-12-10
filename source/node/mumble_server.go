@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const mumblePort = 64738
@@ -195,17 +196,35 @@ func mumlaTicketV2(key []byte, user, dev string, exp int64) string {
 	return "at2:" + user + ":" + dev + ":" + es + ":" + hex.EncodeToString(m.Sum(nil))
 }
 
+// mumbleDisplay builds a display name from the authenticated account name and an optional
+// sanitized @device suffix so clients cannot impersonate other accounts.
+func mumbleDisplay(account, dev string) string {
+	dev = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' || r == ' ' || r == '(' || r == ')' {
+			return r
+		}
+		return -1
+	}, strings.TrimSpace(dev))
+	if len([]rune(dev)) > 32 {
+		dev = string([]rune(dev)[:32])
+	}
+	if dev == "" {
+		return account
+	}
+	return account + "@" + dev
+}
+
 // authenticate checks a ticket from a cluster device, or an account password.
 func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display string, err error) {
 	a := ms.a
+	if a.locked() {
+		return "", "", errors.New(lockMsg)
+	}
 	if strings.HasPrefix(pass, "atg:") {
 		// 0.8.7: a guest who came by a guest link (checked again here: links can be ended)
 		id, ok := a.guestTicketOK(pass)
 		if !ok {
 			return "", "", errors.New("this guest link has ended")
-		}
-		if a.locked() {
-			return "", "", errors.New(lockMsg)
 		}
 		disp := guestName(strings.TrimSuffix(name, " (guest)"))
 		return "guest:" + id, disp, nil
@@ -238,11 +257,11 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || u.Status != "active" || a.devRevokedLocking(p[2], d) || !strings.EqualFold(d.Owner, u.Name) {
 			return "", "", errors.New("not signed in")
 		}
-		disp := strings.TrimSpace(name)
-		if disp == "" {
-			disp = u.Name
+		_, dev, _ := strings.Cut(name, "@")
+		if strings.TrimSpace(dev) == "" && d != nil {
+			dev = strings.SplitN(d.Name, " (", 2)[0]
 		}
-		return u.Name, disp, nil
+		return u.Name, mumbleDisplay(u.Name, dev), nil
 	}
 	if strings.HasPrefix(pass, "at1:") {
 		p := strings.Split(pass, ":")
@@ -263,11 +282,11 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		if !hmac.Equal([]byte(want), []byte(p[4])) || u == nil || u.Status != "active" {
 			return "", "", errors.New("not signed in")
 		}
-		disp := strings.TrimSpace(name)
-		if disp == "" {
-			disp = u.Name + "@" + p[2]
+		dev := p[2]
+		if dev == "" {
+			_, dev, _ = strings.Cut(name, "@")
 		}
-		return u.Name, disp, nil
+		return u.Name, mumbleDisplay(u.Name, dev), nil
 	}
 	ircFails.Lock()
 	recent := 0
@@ -291,9 +310,6 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(acct))
 	a.mu.Unlock()
-	if a.locked() {
-		return "", "", errors.New(lockMsg)
-	}
 	if recent >= 5 || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
 		ircFails.Lock()
 		ircFails.m[ip] = append(ircFails.m[ip], time.Now())
@@ -301,11 +317,11 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		time.Sleep(time.Second)
 		return "", "", errors.New("wrong password. Use your Action Tunnel account: name:password (name:password:code with two-factor sign-in)")
 	}
-	disp := strings.TrimSpace(name)
-	if disp == "" || strings.EqualFold(disp, acct) {
-		disp = u.Name + "@mumble"
+	_, dev, _ := strings.Cut(name, "@")
+	if strings.TrimSpace(dev) == "" {
+		dev = "mumble"
 	}
-	return u.Name, disp, nil
+	return u.Name, mumbleDisplay(u.Name, dev), nil
 }
 
 func (ms *mumbleServer) serve(c net.Conn) {
@@ -372,9 +388,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		ms.a.mu.Unlock()
 	}
 	ms.mu.Lock()
-	// the same name again (an app reconnecting): the old connection gives way
+	// the same user and name again (an app reconnecting): the old connection gives way
 	for _, o := range ms.sess {
-		if strings.EqualFold(o.name, disp) {
+		if strings.EqualFold(o.user, user) && strings.EqualFold(o.name, disp) {
 			o.close()
 		}
 	}

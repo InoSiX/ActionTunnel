@@ -40,8 +40,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// cardSigV2Version is the first version that verifies V=2 (hashed) card replacement records.
+const cardSigV2Version = "0.9.0"
 
 const cardWait = 72 * time.Hour
 
@@ -135,14 +139,32 @@ func (a *App) breakGlassWhyLocked(id string) string {
 	return ""
 }
 
-// nodeSigOK: sig is the device's own certificate signature of d. Caller holds a.mu.
-func (a *App) nodeSigOK(id string, d, sig []byte) bool {
+// hasLegacyCardNodeLocked reports whether any non-deleted node in the cluster reports
+// a version older than cardSigV2Version. Caller holds a.mu.
+func (a *App) hasLegacyCardNodeLocked() bool {
+	for _, rr := range a.recList("node") {
+		n := decode[NodeRec](rr)
+		if n == nil || newerVersion(cardSigV2Version, n.Version) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeSigOK: sig is the device's own certificate signature of d. When hashed is true (V=2),
+// ECDSA and RSA keys verify over sha256(d) while Ed25519 verifies over d directly.
+// Caller holds a.mu.
+func (a *App) nodeSigOK(id string, d, sig []byte, hashed bool) bool {
 	n := decode[NodeRec](a.recGet("node", id))
 	if n == nil {
 		return false
 	}
 	s := base64.StdEncoding.EncodeToString(sig)
-	return (n.PubKey != "" && verifyNodeSig(n.PubKey, s, d)) || (n.NextPub != "" && verifyNodeSig(n.NextPub, s, d))
+	check := verifyNodeSig
+	if hashed {
+		check = verifyNodeSigMsg
+	}
+	return (n.PubKey != "" && check(n.PubKey, s, d)) || (n.NextPub != "" && check(n.NextPub, s, d))
 }
 
 // validCardRec: the rules for rcard and rcardx records. Caller holds a.mu.
@@ -163,7 +185,7 @@ func (a *App) validCardRec(r, prev *Record) error {
 		if err != nil {
 			return err
 		}
-		if q.V != 1 || q.Site != a.node.SiteID || !strings.HasPrefix(r.ID, orderID(q.Epoch)+"-") || len(r.ID) != 6+1+16 {
+		if (q.V != 1 && q.V != 2) || q.Site != a.node.SiteID || !strings.HasPrefix(r.ID, orderID(q.Epoch)+"-") || len(r.ID) != 6+1+16 {
 			return errors.New("bad card request")
 		}
 		if q.Epoch < a.node.Epoch {
@@ -181,8 +203,14 @@ func (a *App) validCardRec(r, prev *Record) error {
 		if why := a.breakGlassWhyLocked(q.Node); why != "" {
 			return errors.New(why)
 		}
-		if !a.nodeSigOK(q.Node, append([]byte(cardReqDomain), raw...), sig) {
+		if q.V == 1 && !a.hasLegacyCardNodeLocked() {
+			return errors.New("legacy v1 card request is no longer accepted")
+		}
+		if !a.nodeSigOK(q.Node, append([]byte(cardReqDomain), raw...), sig, q.V == 2) {
 			return errors.New("the request is not signed by " + q.NodeName)
+		}
+		if q.V == 1 {
+			logf("card replacement: accepted legacy v1 request %s signed by %s", r.ID, q.NodeName)
 		}
 		return nil
 	case "rcardx":
@@ -191,7 +219,7 @@ func (a *App) validCardRec(r, prev *Record) error {
 		if err != nil {
 			return err
 		}
-		if x.V != 1 || x.Site != a.node.SiteID || x.ID != r.ID {
+		if (x.V != 1 && x.V != 2) || x.Site != a.node.SiteID || x.ID != r.ID {
 			return errors.New("bad cancellation")
 		}
 		q, qr := a.cardReqLocked(r.ID)
@@ -204,6 +232,9 @@ func (a *App) validCardRec(r, prev *Record) error {
 		if time.Now().Unix() >= a.cardEffectiveLocked(r.ID, q) {
 			return errors.New("too late: the new card is already in force")
 		}
+		if x.V == 1 && !a.hasLegacyCardNodeLocked() {
+			return errors.New("legacy v1 card cancellation is no longer accepted")
+		}
 		d := append([]byte(cardCancelDomain), raw...)
 		switch x.By {
 		case "card":
@@ -211,12 +242,18 @@ func (a *App) validCardRec(r, prev *Record) error {
 			if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, d, sig) {
 				return errors.New("the cancellation is not signed by the current recovery card")
 			}
+			if x.V == 1 {
+				logf("card replacement: accepted legacy v1 cancellation %s signed by card", r.ID)
+			}
 		case "node":
 			if why := a.breakGlassWhyLocked(x.Node); why != "" {
 				return errors.New(why)
 			}
-			if !a.nodeSigOK(x.Node, d, sig) {
+			if !a.nodeSigOK(x.Node, d, sig, x.V == 2) {
 				return errors.New("the cancellation is not signed by " + x.NodeName)
+			}
+			if x.V == 1 {
+				logf("card replacement: accepted legacy v1 cancellation %s signed by %s", r.ID, x.NodeName)
 			}
 		default:
 			return errors.New("bad cancellation")
@@ -405,6 +442,8 @@ func (a *App) cardPendingLocked() []cardPending {
 
 const breakGlassFile = "recover-local.txt"
 
+var breakGlassMu sync.Mutex
+
 // runRecoverLocal is `actiontunnel -recover-local`: a code for the recovery page of this
 // device, valid for five minutes and once. Writing it takes administrator rights (the data
 // folder is the service's own).
@@ -437,7 +476,10 @@ func newBreakGlassCode(dataDir string) (string, error) {
 	}
 	h := sha256.Sum256([]byte(normBreakGlass(code.String())))
 	line := hex.EncodeToString(h[:]) + " " + strconv.FormatInt(time.Now().Add(5*time.Minute).Unix(), 10) + "\n"
-	if err := os.WriteFile(filepath.Join(dataDir, breakGlassFile), []byte(line), 0o644); err != nil {
+	breakGlassMu.Lock()
+	err := os.WriteFile(filepath.Join(dataDir, breakGlassFile), []byte(line), 0o600)
+	breakGlassMu.Unlock()
+	if err != nil {
 		return "", err
 	}
 	return code.String(), nil
@@ -467,20 +509,27 @@ func (a *App) breakGlassOK(r *http.Request, code string, consume bool) error {
 		return errors.New("too many attempts; wait ten minutes")
 	}
 	a.mu.Unlock()
+	breakGlassMu.Lock()
 	p := filepath.Join(a.dir, breakGlassFile)
 	b, err := os.ReadFile(p)
 	hash, exp, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
 	t, _ := strconv.ParseInt(exp, 10, 64)
 	if err != nil || hash == "" {
+		breakGlassMu.Unlock()
 		return errors.New("no local recovery code is waiting: run  actiontunnel -recover-local  on this device as administrator")
 	}
 	if time.Now().Unix() > t {
 		os.Remove(p)
+		breakGlassMu.Unlock()
 		return errors.New("the local recovery code expired: run  actiontunnel -recover-local  again")
 	}
 	h := sha256.Sum256([]byte(normBreakGlass(code)))
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(hash)) != 1 {
 		a.mu.Lock()
+		if a.fails == nil {
+			a.fails = map[string]*failRec{}
+		}
+		f = a.fails[ip]
 		if f == nil {
 			f = &failRec{}
 			a.fails[ip] = f
@@ -490,12 +539,14 @@ func (a *App) breakGlassOK(r *http.Request, code string, consume bool) error {
 			os.Remove(p)
 		}
 		a.mu.Unlock()
+		breakGlassMu.Unlock()
 		time.Sleep(700 * time.Millisecond)
 		return errors.New("that is not the local recovery code")
 	}
 	if consume {
 		os.Remove(p)
 	}
+	breakGlassMu.Unlock()
 	return nil
 }
 
@@ -599,11 +650,22 @@ func (a *App) hRecLocalRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	q := CardReq{V: 1, Site: site, Epoch: a.node.Epoch, Prev: st.link, NewPub: pub, Node: a.node.NodeID, NodeName: a.node.Name,
+	v := 2
+	if a.hasLegacyCardNodeLocked() {
+		v = 1
+	}
+	q := CardReq{V: v, Site: site, Epoch: a.node.Epoch, Prev: st.link, NewPub: pub, Node: a.node.NodeID, NodeName: a.node.Name,
 		Time: now.Unix(), Effective: now.Add(cardWaitNow()).Unix()}
 	raw, _ := json.Marshal(q)
-	sig, _ := base64.StdEncoding.DecodeString(a.nodeSign(append([]byte(cardReqDomain), raw...)))
+	d := append([]byte(cardReqDomain), raw...)
 	id := orderID(a.node.Epoch) + "-" + randHex(8)
+	var sig []byte
+	if v == 2 {
+		sig, _ = base64.StdEncoding.DecodeString(a.nodeSignMsg(d))
+	} else {
+		logf("card replacement: signing request %s with legacy v1 form (older peer in cluster)", id)
+		sig, _ = base64.StdEncoding.DecodeString(a.nodeSign(d))
+	}
 	err = a.recPut("rcard", id, cardEnv{Body: b64(raw), Sig: b64(sig)}, false, "", nil)
 	name := a.node.Name
 	a.mu.Unlock()
@@ -628,12 +690,16 @@ func (a *App) hRecCancel(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	q, _ := a.cardReqLocked(in.ID)
 	site := a.node.SiteID
+	v := 2
+	if a.hasLegacyCardNodeLocked() {
+		v = 1
+	}
 	a.mu.Unlock()
 	if q == nil {
 		fail(w, 404, "no such request")
 		return
 	}
-	x := CardCancel{V: 1, Site: site, ID: in.ID, Time: time.Now().Unix()}
+	x := CardCancel{V: v, Site: site, ID: in.ID, Time: time.Now().Unix()}
 	var sig []byte
 	if strings.TrimSpace(in.Phrase) != "" {
 		ip, ok := a.recGate(w, r)
@@ -667,7 +733,21 @@ func (a *App) hRecCancel(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(x)
 	a.mu.Lock()
 	if x.By == "node" {
-		sig, _ = base64.StdEncoding.DecodeString(a.nodeSign(append([]byte(cardCancelDomain), raw...)))
+		v = 2
+		if a.hasLegacyCardNodeLocked() {
+			v = 1
+		}
+		x.V = v
+		raw, _ = json.Marshal(x)
+		d := append([]byte(cardCancelDomain), raw...)
+		if v == 2 {
+			sig, _ = base64.StdEncoding.DecodeString(a.nodeSignMsg(d))
+		} else {
+			logf("card replacement: signing cancellation %s with legacy v1 form (older peer in cluster)", in.ID)
+			sig, _ = base64.StdEncoding.DecodeString(a.nodeSign(d))
+		}
+	} else if x.V == 1 {
+		logf("card replacement: signing cancellation %s with legacy v1 form (older peer in cluster)", in.ID)
 	}
 	err := a.recPut("rcardx", in.ID, cardEnv{Body: b64(raw), Sig: b64(sig)}, false, "", nil)
 	a.mu.Unlock()

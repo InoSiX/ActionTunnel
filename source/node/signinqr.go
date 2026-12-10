@@ -268,12 +268,18 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	ip := clientIP(r)
+	a.mu.Lock()
+	if a.failBlockedLocked(ip) {
+		a.mu.Unlock()
+		fail(w, 429, "too many attempts; wait five minutes")
+		return
+	}
 	devID, devOK := "", false
 	if h := r.Header.Get("X-AT-Device"); h != "" {
-		a.mu.Lock()
 		devID, devOK = a.deviceOK(h)
-		a.mu.Unlock()
 	}
+	a.mu.Unlock()
 	if in.Kind == "app" && !devOK {
 		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
 		return
@@ -284,8 +290,10 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 		code = code[i+len("#/qrlogin/"):]
 	}
 	id, secret, _ := strings.Cut(code, ".")
-	ip := clientIP(r)
 	bad := func(msg string) {
+		a.mu.Lock()
+		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
+		a.mu.Unlock()
 		time.Sleep(700 * time.Millisecond) // slows down guessing
 		fail(w, 401, msg)
 	}
@@ -338,6 +346,7 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	delete(a.fails, ip)
 	// 0.8.5: the sign-in lasts the code's login length from now, whatever the code's expiry
 	var until time.Time
 	if x.Login > 0 {
@@ -375,6 +384,18 @@ func (a *App) delegIssued(cert string) int64 {
 		return x.Created
 	}
 	return 0
+}
+
+// delegCertEnd: the latest end the signed delegation certificate allows (0 if none).
+func delegCertEnd(cert string) int64 {
+	p, _, _ := strings.Cut(cert, ".")
+	pb, err := base64.RawURLEncoding.DecodeString(p)
+	var d delegCert
+	if err != nil || json.Unmarshal(pb, &d) != nil {
+		return 0
+	}
+	return d.E
+
 }
 
 // setUntil (0.8.5): the session ends at t for good (renewing never passes it). Zero: no end of

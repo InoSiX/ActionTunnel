@@ -5,7 +5,7 @@ package main
 // Tools › Shell: a command line on a PC or agent, in the browser. PowerShell or the
 // command prompt on Windows, sh or bash on Linux and Synology. It runs as the service
 // (SYSTEM on Windows, root on Linux), like saved scripts, so only the master and those who
-// may write scripts can open one. Every line typed is written to the audit log.
+// may write scripts can open one. Shell activity is recorded in the audit log (without typed text).
 //
 // 0.7.4: a terminal (open question 26). The shell runs on a pseudo-terminal (a PTY on Linux,
 // ConPTY on Windows) and the page emulates the screen, so full-screen programs and prompts that
@@ -30,7 +30,7 @@ type shellSess struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser
 	term           *ptyTerm // nil in line mode
-	typed          []byte   // what was typed since the last Enter, for the audit log (terminal)
+	hasTyped       bool     // whether input was typed since the last Enter (audit log, without text)
 	mu             sync.Mutex
 	buf            []byte // output; base is the offset of buf[0] in the whole output
 	base           int64
@@ -58,7 +58,7 @@ func (s *shellSess) add(b []byte) {
 }
 
 func (s *shellSess) kill() {
-	if s.cmd.Process == nil {
+	if s.cmd == nil || s.cmd.Process == nil {
 		return
 	}
 	if runtime.GOOS == "windows" {
@@ -67,6 +67,49 @@ func (s *shellSess) kill() {
 		k.Run()
 	}
 	s.cmd.Process.Kill()
+}
+
+// closeShells ends every open remote shell (called on Lockdown and Master Recovery).
+func closeShells() int {
+	n := 0
+	shells.Range(func(k, v any) bool {
+		s := v.(*shellSess)
+		shells.Delete(k)
+		s.mu.Lock()
+		wasDone := s.done
+		s.done = true
+		if s.exit == "" {
+			s.exit = "the shell was closed"
+		}
+		w := s.wake
+		s.wake = make(chan struct{})
+		s.mu.Unlock()
+		if w != nil {
+			close(w)
+		}
+		if !wasDone {
+			s.kill()
+			n++
+		}
+		return true
+	})
+	return n
+}
+
+var (
+	errShellDenied = errors.New("only the master and people who may write scripts can open a shell")
+	errShellLocked = errors.New(lockMsg)
+)
+
+func shellErrCode(err error) int {
+	switch {
+	case errors.Is(err, errShellLocked):
+		return 423
+	case errors.Is(err, errShellDenied):
+		return 403
+	default:
+		return 404
+	}
 }
 
 func shellKinds() [][2]string {
@@ -86,6 +129,10 @@ func (a *App) shellAllowed(c *Ctx) bool {
 
 // POST /api/shell/start {kind}
 func (a *App) hShellStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if a.locked() {
+		fail(w, 423, lockMsg)
+		return
+	}
 	if !a.shellAllowed(c) {
 		fail(w, 403, "only the master and people who may write scripts can open a shell")
 		return
@@ -204,6 +251,12 @@ func (a *App) hShellStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) shellGet(c *Ctx, id string) (*shellSess, error) {
+	if a.locked() {
+		return nil, errShellLocked
+	}
+	if !a.shellAllowed(c) {
+		return nil, errShellDenied
+	}
 	v, ok := shells.Load(id)
 	if !ok {
 		return nil, errors.New("this shell has ended")
@@ -223,7 +276,7 @@ func (a *App) hShellWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	s, err := a.shellGet(c, in.ID)
 	if err != nil {
-		fail(w, 404, err.Error())
+		fail(w, shellErrCode(err), err.Error())
 		return
 	}
 	s.mu.Lock()
@@ -234,28 +287,28 @@ func (a *App) hShellWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 410, "the shell has ended")
 		return
 	}
-	if s.term != nil { // a terminal: keys as typed; Enter logs the line
+	if s.term != nil { // a terminal: keys as typed; Enter logs that input was sent (not its text)
 		if len(in.Data) > 64<<10 {
 			fail(w, 400, "too long")
 			return
 		}
 		s.mu.Lock()
+		sent := false
 		for _, ch := range []byte(in.Data) {
 			switch {
 			case ch == '\r' || ch == '\n':
-				if line := strings.TrimSpace(string(s.typed)); line != "" {
-					go a.auditLog(c, "shell", s.kind+": "+truncate(line, 300), true)
+				if s.hasTyped {
+					sent = true
 				}
-				s.typed = s.typed[:0]
-			case ch == 0x7f || ch == 8:
-				if len(s.typed) > 0 {
-					s.typed = s.typed[:len(s.typed)-1]
-				}
-			case ch >= 32 && len(s.typed) < 4096:
-				s.typed = append(s.typed, ch)
+				s.hasTyped = false
+			case ch >= 32:
+				s.hasTyped = true
 			}
 		}
 		s.mu.Unlock()
+		if sent {
+			go a.auditLog(c, "shell", s.kind+": input sent", true)
+		}
 		if _, err := s.term.Write([]byte(in.Data)); err != nil {
 			fail(w, 500, err.Error())
 			return
@@ -272,8 +325,8 @@ func (a *App) hShellWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "too long")
 		return
 	}
-	if line := strings.TrimSpace(in.Data); line != "" {
-		go a.auditLog(c, "shell", s.kind+": "+truncate(line, 300), true)
+	if strings.TrimSpace(in.Data) != "" {
+		go a.auditLog(c, "shell", s.kind+": input sent", true)
 	}
 	if _, err := io.WriteString(s.stdin, in.Data); err != nil {
 		fail(w, 500, err.Error())
@@ -293,12 +346,16 @@ func truncate(s string, n int) string {
 func (a *App) hShellRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	s, err := a.shellGet(c, r.URL.Query().Get("id"))
 	if err != nil {
-		fail(w, 404, err.Error())
+		fail(w, shellErrCode(err), err.Error())
 		return
 	}
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 	deadline := time.After(20 * time.Second)
 	for {
+		if a.locked() {
+			fail(w, 423, lockMsg)
+			return
+		}
 		s.mu.Lock()
 		end := s.base + int64(len(s.buf))
 		if from < s.base {
@@ -349,7 +406,7 @@ func (a *App) hShellResize(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	s, err := a.shellGet(c, in.ID)
 	if err != nil {
-		fail(w, 404, err.Error())
+		fail(w, shellErrCode(err), err.Error())
 		return
 	}
 	if s.term != nil {

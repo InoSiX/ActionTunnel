@@ -104,6 +104,7 @@ func (a *App) applyLockdownLocked() {
 	go func() {
 		vpnDown()
 		closeTunnels()
+		closeShells()
 		a.dropLiveConnections(nil)
 		time.Sleep(3 * time.Second) // the alert reaches the phones first
 		if a.push != nil {
@@ -166,6 +167,7 @@ func (a *App) hLockdown(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "already": true, "since": l.Time})
 		return
 	}
+	hasCard := a.recov().Pub != nil
 	a.mu.Unlock()
 	how, user := "", ""
 	if c, _, _ := a.authenticate(r); c != nil {
@@ -175,6 +177,10 @@ func (a *App) hLockdown(w http.ResponseWriter, r *http.Request) {
 		}
 		how, user = "account", c.Name
 	} else if lanCaller(r) {
+		if !hasCard {
+			fail(w, 409, "set up a recovery card first; until then the master can lock down from a signed-in session")
+			return
+		}
 		if !lockRate(ip) {
 			fail(w, 429, "too many attempts; wait ten minutes")
 			return

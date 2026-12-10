@@ -141,6 +141,16 @@ func (a *App) hPeerHop(w http.ResponseWriter, r *http.Request) {
 	from, target := r.Header.Get("X-AT-From"), r.URL.Query().Get("to")
 	a.mu.Lock()
 	ok := a.inSite() && from != "" && a.peerOK(from, r)
+	if ok && !a.peerEpochOK(r) {
+		a.mu.Unlock()
+		fail(w, 409, errBehindRecovery)
+		return
+	}
+	if ok && a.lockedLocked() != nil {
+		a.mu.Unlock()
+		fail(w, 423, lockMsg)
+		return
+	}
 	known := a.recGet("node", target) != nil
 	self := a.node.NodeID
 	a.mu.Unlock()

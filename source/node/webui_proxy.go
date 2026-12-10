@@ -148,6 +148,10 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
+	if a.locked() {
+		http.Error(w, lockMsg, 423)
+		return
+	}
 	if r.URL.Path == "/__at/open" {
 		t := r.URL.Query().Get("t")
 		wui.Lock()

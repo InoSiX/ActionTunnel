@@ -716,6 +716,33 @@ func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, out)
 }
 
+// failBlockedLocked reports whether ip is currently locked out. Caller holds a.mu.
+func (a *App) failBlockedLocked(ip string) bool {
+	f := a.fails[ip]
+	return f != nil && time.Now().Before(f.until)
+}
+
+// recordFailLocked counts a failed attempt for ip and returns true when it trips a lockout.
+// Caller holds a.mu.
+func (a *App) recordFailLocked(ip string, limit int, dur time.Duration) bool {
+	if a.fails == nil {
+		a.fails = map[string]*failRec{}
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	f := a.fails[ip]
+	if f == nil {
+		f = &failRec{}
+		a.fails[ip] = f
+	}
+	if f.n++; f.n >= limit {
+		f.n, f.until = 0, time.Now().Add(dur)
+		return true
+	}
+	return false
+}
+
 func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		User, Password, Totp, Kind string
@@ -871,23 +898,31 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	// 0.8.3: signed out from "Where you are signed in": the saved key no longer signs in,
 	// unless it comes from a sign-in QR code made after the sign-out
-	if d := decode[DeviceRec](a.recGet("device", devID)); d != nil && d.SignedOut > 0 {
+	d := decode[DeviceRec](a.recGet("device", devID))
+	if d != nil && d.SignedOut > 0 {
 		if !deleg || a.delegIssued(in.Cert) <= d.SignedOut {
 			fail(w, 401, "this phone was signed out; sign in again")
 			return
 		}
 	}
 	delete(a.fails, ip)
+	now := time.Now()
 	var s *Session
 	if deleg {
-		if in.Until > 0 && !time.Now().Before(time.Unix(in.Until, 0)) {
+		// the client keeps its own end; never later than the latest end the signed
+		// certificate allows (the code's expiry plus the login length)
+		until := in.Until
+		if e := delegCertEnd(in.Cert); e > 0 && (until == 0 || until > e) {
+			until = e
+		}
+		if until > 0 && !now.Before(time.Unix(until, 0)) {
 			fail(w, 401, "the sign-in time set on the QR code has ended; sign in again")
 			return
 		}
 		s = a.newSession(u, "app", devID, nil, r)
 		s.DPriv, s.DCert = key, in.Cert
-		if in.Until > 0 {
-			s.setUntil(time.Unix(in.Until, 0))
+		if until > 0 {
+			s.setUntil(time.Unix(until, 0))
 		}
 	} else {
 		s = a.newSession(u, "app", devID, key, r)
@@ -921,33 +956,68 @@ func (a *App) hAccountRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "choose a user name (no spaces) and a password of at least 10 characters")
 		return
 	}
+	ip := clientIP(r)
+	id := strings.ToLower(in.User)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if !a.inSite() {
+		a.mu.Unlock()
 		fail(w, 409, "this device is not set up yet")
 		return
 	}
-	if a.db.Recs[rkey("user", strings.ToLower(in.User))] != nil {
+	if a.failBlockedLocked(ip) {
+		a.mu.Unlock()
+		fail(w, 429, "too many attempts; wait five minutes")
+		return
+	}
+	if a.db.Recs[rkey("user", id)] != nil {
+		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
+		a.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
 		fail(w, 409, "that user name is taken")
 		return
 	}
 	pending := 0
-	for _, r := range a.recList("user") {
-		if u := decode[UserRec](r); u != nil && u.Status == "pending" {
+	for _, rr := range a.recList("user") {
+		if u := decode[UserRec](rr); u != nil && u.Status == "pending" {
 			pending++
 		}
 	}
 	if pending >= 10 {
+		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
+		a.mu.Unlock()
 		fail(w, 429, "too many open account requests")
 		return
 	}
-	u := &UserRec{Name: in.User, Status: "pending", Created: time.Now().Unix(), Requested: a.node.Name + " · " + clientIP(r), Note: in.Note}
+	nodeName := a.node.Name
+	a.mu.Unlock()
+	// Argon2 work outside the global lock
+	u := &UserRec{Name: in.User, Status: "pending", Created: time.Now().Unix(), Requested: nodeName + " · " + ip, Note: in.Note}
 	setPassword(u, in.Password, nil)
-	if err := a.recPut("user", strings.ToLower(in.User), u, false, "", nil); err != nil {
+	a.mu.Lock()
+	if a.db.Recs[rkey("user", id)] != nil {
+		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
+		a.mu.Unlock()
+		fail(w, 409, "that user name is taken")
+		return
+	}
+	pending = 0
+	for _, rr := range a.recList("user") {
+		if eu := decode[UserRec](rr); eu != nil && eu.Status == "pending" {
+			pending++
+		}
+	}
+	if pending >= 10 {
+		a.mu.Unlock()
+		fail(w, 429, "too many open account requests")
+		return
+	}
+	err := a.recPut("user", id, u, false, "", nil)
+	a.mu.Unlock()
+	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
-	go a.raise("account_request", "", "Account request", in.User+" asked for an account from "+a.node.Name+".", "info")
+	go a.raise("account_request", "", "Account request", in.User+" asked for an account from "+nodeName+".", "info")
 	writeJSON(w, 200, map[string]any{"ok": true, "message": "Request sent. The master must approve it before you can sign in."})
 }
 
@@ -1235,12 +1305,21 @@ func (a *App) hMyPassword(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "the new password needs at least 10 characters")
 		return
 	}
+	if c.Sess == nil || c.Sess.Priv == nil {
+		fail(w, 400, "sign in again on this device to change your account")
+		return
+	}
 	if !c.U.checkPw(in.Old) {
 		fail(w, 403, "the current password is wrong")
 		return
 	}
+	// Argon2 work outside the global lock
+	var tmp UserRec
+	setPassword(&tmp, in.New, c.Sess.Priv)
 	a.mu.Lock()
-	err := a.selfUpdate(c, func(u *UserRec) { setPassword(u, in.New, c.Sess.Priv) })
+	err := a.selfUpdate(c, func(u *UserRec) {
+		u.Salt, u.Hash, u.PrivEnc = tmp.Salt, tmp.Hash, tmp.PrivEnc
+	})
 	a.mu.Unlock()
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -1370,39 +1449,76 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	id := trimLower(in.Name)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	key, err := a.signer(c)
 	if err != nil {
+		a.mu.Unlock()
 		fail(w, 400, err.Error())
 		return
 	}
-	id := trimLower(in.Name)
 	u := a.userRec(id)
+	var oldKey ed25519.PrivateKey
+	needPw := false
 	if in.New {
 		if u != nil || len(id) < 2 || strings.ContainsAny(id, "/:* ") || len(in.Password) < 10 {
+			a.mu.Unlock()
 			fail(w, 400, "choose a new user name and a password of at least 10 characters")
 			return
 		}
-		u = &UserRec{Name: strings.TrimSpace(in.Name), Status: "active", Created: time.Now().Unix()}
-		setPassword(u, in.Password, nil)
+		needPw = true
+	} else if u == nil {
+		a.mu.Unlock()
+		fail(w, 404, "user not found")
+		return
+	} else {
+		if u.Master && !c.U.Master {
+			a.mu.Unlock()
+			fail(w, 403, "only the master can change the master account")
+			return
+		}
+		if in.Password != "" {
+			if len(in.Password) < 10 {
+				a.mu.Unlock()
+				fail(w, 400, "password too short")
+				return
+			}
+			needPw = true
+			if id == c.Name {
+				oldKey = c.Sess.Priv // keep the own key (the master's is the site root)
+			}
+		}
+	}
+	a.mu.Unlock()
+	// Argon2 work outside the global lock
+	var pwRec UserRec
+	if needPw {
+		setPassword(&pwRec, in.Password, oldKey)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	u = a.userRec(id)
+	if in.New {
+		if u != nil {
+			fail(w, 400, "choose a new user name and a password of at least 10 characters")
+			return
+		}
+		u = &UserRec{Name: strings.TrimSpace(in.Name), Status: "active", Created: time.Now().Unix(),
+			Salt: pwRec.Salt, Hash: pwRec.Hash, PubKey: pwRec.PubKey, PrivEnc: pwRec.PrivEnc}
 	} else if u == nil {
 		fail(w, 404, "user not found")
 		return
-	} else if in.Password != "" {
-		if len(in.Password) < 10 {
-			fail(w, 400, "password too short")
+	} else {
+		if u.Master && !c.U.Master {
+			fail(w, 403, "only the master can change the master account")
 			return
 		}
-		if id == c.Name {
-			setPassword(u, in.Password, c.Sess.Priv) // keep the own key (the master's is the site root)
-		} else {
-			setPassword(u, in.Password, nil) // new key pair; the user's old key no longer opens
+		if needPw {
+			u.Salt, u.Hash, u.PrivEnc = pwRec.Salt, pwRec.Hash, pwRec.PrivEnc
+			if oldKey == nil {
+				u.PubKey = pwRec.PubKey // new key pair; the user's old key no longer opens
+			}
 		}
-	}
-	if u.Master && !c.U.Master {
-		fail(w, 403, "only the master can change the master account")
-		return
 	}
 	if !u.Master {
 		if in.Role != "" {
@@ -1570,10 +1686,15 @@ func (a *App) hDeviceRevoke(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if in.Session != "" {
+		removed := false
 		for k, s := range a.sessions {
-			if strings.HasPrefix(k, in.Session) && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
+			if sessID(k) == in.Session && (s.User == c.Name || c.U.can("devices.pair", a.node.NodeID)) {
 				delete(a.sessions, k)
+				removed = true
 			}
+		}
+		if removed {
+			a.sessionsChanged()
 		}
 		okJSON(w)
 		return

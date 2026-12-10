@@ -27,7 +27,7 @@ func (a *App) externalSecretsLocked() []extSecret {
 			Link: "https://github.com/settings/personal-access-tokens", In: "#/settings/updates", Txt: "Settings › Updates"})
 	}
 	if st.PushMode == "external" {
-		out = append(out, extSecret{What: "Your push server", Do: "The recovery gave the cluster a new push key: put it on your push server outside the home and restart it (until then alerts do not reach the phones)",
+		out = append(out, extSecret{What: "Your push server", Do: "The external push gateway key was not rotated by the recovery: change the push key by hand on your push server and restart it",
 			In: "#/settings/notifications", Txt: "Settings › Notifications"})
 	}
 	if st.DDNSToken != "" || a.node.DDNSToken != "" {

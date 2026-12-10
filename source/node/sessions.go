@@ -18,7 +18,7 @@ func (a *App) routesSessions(m *http.ServeMux, site func(string, ctxHandler) htt
 	m.HandleFunc("POST /api/me/sessions/end", site("", a.hMySessionsEnd))
 	m.HandleFunc("GET /api/peer/sessions", a.peer(a.hPeerSessions))
 	m.HandleFunc("POST /api/peer/sessions/end", a.peer(a.hPeerSessionsEnd))
-	m.HandleFunc("POST /api/account/reset", a.hResetRequest)
+	m.HandleFunc("POST /api/account/reset", a.unlessLocked(a.hResetRequest))
 	m.HandleFunc("POST /api/users/reset", site("users.manage", a.hResetApprove))
 	m.HandleFunc("POST /api/users/reset/decline", site("users.manage", a.hResetDecline))
 }

@@ -63,6 +63,20 @@ func (a *App) nodeSign(d []byte) string {
 	return base64.StdEncoding.EncodeToString(sig)
 }
 
+// nodeSignMsg signs a message of arbitrary length with this device's certificate key:
+// SHA-256 digest for ECDSA/RSA keys, and the raw message for Ed25519 keys.
+func (a *App) nodeSignMsg(msg []byte) string {
+	s, ok := a.cert.PrivateKey.(crypto.Signer)
+	if !ok {
+		return ""
+	}
+	if _, ed := s.(ed25519.PrivateKey); ed {
+		return a.nodeSign(msg)
+	}
+	h := sha256.Sum256(msg)
+	return a.nodeSign(h[:])
+}
+
 func verifyNodeSig(pubB64, sigB64 string, d []byte) bool {
 	pb, err := base64.StdEncoding.DecodeString(pubB64)
 	if err != nil {
@@ -83,6 +97,34 @@ func verifyNodeSig(pubB64, sigB64 string, d []byte) bool {
 		return rsa.VerifyPKCS1v15(k, crypto.SHA256, d, sig) == nil
 	case ed25519.PublicKey:
 		return ed25519.Verify(k, d, sig)
+	}
+	return false
+}
+
+// verifyNodeSigMsg verifies a signature created by nodeSignMsg (SHA-256 for ECDSA/RSA,
+// raw message for Ed25519).
+func verifyNodeSigMsg(pubB64, sigB64 string, msg []byte) bool {
+	pb, err := base64.StdEncoding.DecodeString(pubB64)
+	if err != nil {
+		return false
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		return false
+	}
+	pub, err := x509.ParsePKIXPublicKey(pb)
+	if err != nil {
+		return false
+	}
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		h := sha256.Sum256(msg)
+		return ecdsa.VerifyASN1(k, h[:], sig)
+	case *rsa.PublicKey:
+		h := sha256.Sum256(msg)
+		return rsa.VerifyPKCS1v15(k, crypto.SHA256, h[:], sig) == nil
+	case ed25519.PublicKey:
+		return ed25519.Verify(k, msg, sig)
 	}
 	return false
 }
