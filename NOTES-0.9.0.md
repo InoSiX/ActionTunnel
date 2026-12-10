@@ -24,8 +24,23 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - **Web pages of other devices and add-ons open without access back to Action Tunnel's page** (new tabs and windows are cut off from it, and add-on pages other than DSM run in a sandbox). DSM and add-on windows no longer get to read the clipboard (pasting by hand still works).
 - **The recovery phrase leaves the screen and memory sooner**: after copying it, printing the card or finishing a recovery, it is cleared from the page.
 - **Shell history no longer keeps lines that look like they hold a password or token**, and keeps 50 lines instead of 100.
+- **VPN clients can no longer reach services that only listen on the device itself** (127.0.0.1) or link-local addresses. Action Tunnel's own page over the VPN still works: it is reached on the device's network address.
+- **Website Backup and the voice bridge cannot be pointed at the device's own internal services.** They refuse loopback, link-local (including cloud metadata) and multicast addresses, also after redirects. Sites and Mumble servers on your network and on the internet work as before.
+- **Saved website copies cannot be used to read files outside the copy** (a crafted address with encoded backslashes), and they are not served during Lockdown.
+- **File preview no longer works as a download for users without download permission.** Without it, only text and pictures can be previewed, and only their first 2 MB. Users who may download see no change.
+- **Moving or copying files into a folder now checks that you may write there**, also when a transfer asks where a missing file went.
+- **Synology DSM window: tighter checks.** The DSM sign-in shortcut is only accepted from the NAS itself, the sign-in cache also checks the browser's cookie, and the window talks to the agent only if the agent shows this NAS's own certificate. Very large DSM pages are refused instead of filling memory.
+- **Damaged or huge pictures can no longer exhaust memory** when making thumbnails (over 100 megapixels is refused), and file indexes received from other devices are size-limited.
+- **No more injection through names and settings:** chat (IRC) messages and channel names, e-mail alert sender and subject, storage connection fields (user, password, share), archive file names given to 7-Zip, Linux service and network adapter names, schedule and folder-sync IDs, and UPnP router answers are all checked or cleaned before use.
+- **Archives built with the system's tar (zip/tar from Files) only contain the files you chose**, never folders that are excluded or hidden from you, and no links that point elsewhere.
+- **The TURN relay used by remote desktop only relays to normal addresses**, and stops during Lockdown.
+- **Push alerts to a gateway in your own cluster check the gateway's certificate.**
+- Temporary files that hold passwords for cloud storage are created in Action Tunnel's own folder, readable only by the service.
 
 ## Fixes
+- **UPnP port forwarding no longer drops a working mapping** when one renewal with the router fails.
+- Folder size view (Usage): two views of the same folder with different exclusions no longer share one cached result.
+- Deleting from the disk usage view checks the real location behind a linked folder before deleting.
 - **"Keep this device awake while transfers and scheduled jobs run" can be turned off.** The switch always came back on and the device was kept awake regardless.
 - A background notice (a power command that was cancelled) no longer closes a dialog you have open; it waits until you close it.
 - Floating windows (DSM, add-ons, transfers, remote desktop) saved at a position outside a now smaller screen open back on screen.

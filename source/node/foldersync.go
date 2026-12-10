@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -72,7 +73,19 @@ var fsync = struct {
 	kick chan string
 }{st: map[string]*fsyncStatus{}, kick: make(chan string, 8)}
 
+var folderSyncIDRe = regexp.MustCompile(`^fs-[0-9a-f]{12}$`)
+
+func (a *App) validFolderSyncIDLocked(id string) bool {
+	if folderSyncIDRe.MatchString(id) {
+		return true
+	}
+	return validSafeID(id) && a.recGet("foldersync", id) != nil
+}
+
 func (a *App) fsyncStateFile(id string) string {
+	if !validSafeID(id) {
+		return ""
+	}
 	return filepath.Join(a.dir, "foldersync", id+".json")
 }
 
@@ -162,6 +175,14 @@ func (a *App) hFolderSyncSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if in.ID == "" {
 		in.ID = "fs-" + randHex(6)
+	} else {
+		a.mu.Lock()
+		ok := a.validFolderSyncIDLocked(in.ID)
+		a.mu.Unlock()
+		if !ok {
+			fail(w, 400, "invalid folder sync id")
+			return
+		}
 	}
 	spec := JobSpec{Src: locs, Dst: locs[0]}
 	grant, err := a.makeGrant(c, spec, 365, "foldersync:"+in.ID)
@@ -197,6 +218,10 @@ func (a *App) hFolderSyncSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func (a *App) hFolderSyncDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id := r.URL.Query().Get("id")
+	if !validSafeID(id) {
+		fail(w, 400, "invalid folder sync id")
+		return
+	}
 	a.mu.Lock()
 	s := decode[FolderSyncRec](a.recGet("foldersync", id))
 	if s == nil || (s.Owner != c.Name && !c.U.Master) {
@@ -210,7 +235,9 @@ func (a *App) hFolderSyncDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
-	os.Remove(a.fsyncStateFile(id))
+	if sf := a.fsyncStateFile(id); sf != "" {
+		os.Remove(sf)
+	}
 	a.auditLog(c, "folder sync removed", s.Name, true)
 	okJSON(w)
 }
@@ -388,8 +415,11 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 	}
 	// what was seen last time, per file and place
 	prev := map[string]map[string]fsyncSeen{}
-	if b, e := os.ReadFile(a.fsyncStateFile(id)); e == nil {
-		json.Unmarshal(b, &prev)
+	sf := a.fsyncStateFile(id)
+	if sf != "" {
+		if b, e := os.ReadFile(sf); e == nil {
+			json.Unmarshal(b, &prev)
+		}
 	}
 	if s.Flat {
 		// files in subfolders are not looked at, so they must not count as deleted either
@@ -402,11 +432,13 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 	next, r2 := fsyncReconcile(places, prev, s.Deletes, func(m string) { a.fsyncSet(id, func(st *fsyncStatus) { st.Current = m }) }, logf)
 	res = r2
 	res.Files = len(next)
-	os.MkdirAll(filepath.Dir(a.fsyncStateFile(id)), 0o700)
-	if b, e := json.Marshal(next); e == nil {
-		tmp := a.fsyncStateFile(id) + ".tmp"
-		if os.WriteFile(tmp, b, 0o600) == nil {
-			os.Rename(tmp, a.fsyncStateFile(id))
+	if sf != "" {
+		os.MkdirAll(filepath.Dir(sf), 0o700)
+		if b, e := json.Marshal(next); e == nil {
+			tmp := sf + ".tmp"
+			if os.WriteFile(tmp, b, 0o600) == nil {
+				os.Rename(tmp, sf)
+			}
 		}
 	}
 	if res.Copied+res.Deleted > 0 {

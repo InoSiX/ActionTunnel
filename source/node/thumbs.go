@@ -79,6 +79,19 @@ func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	w.Write(b)
 }
 
+const thumbMaxPixels int64 = 100_000_000
+
+func checkImageSize(r io.Reader) error {
+	cfg, _, err := image.DecodeConfig(r)
+	if err != nil {
+		return errors.New("this picture cannot be previewed")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width) > thumbMaxPixels || int64(cfg.Height) > thumbMaxPixels || int64(cfg.Width) > thumbMaxPixels/int64(cfg.Height) {
+		return errors.New("the picture is too large for a preview")
+	}
+	return nil
+}
+
 func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 	ext := strings.ToLower(path.Ext(l.Path))
 	switch ext {
@@ -91,7 +104,17 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 			return nil, err
 		}
 		defer rd.Close()
-		img, _, err := image.Decode(io.LimitReader(rd, 60<<20))
+		raw, err := io.ReadAll(io.LimitReader(rd, 60<<20+1))
+		if err != nil {
+			return nil, errors.New("this picture cannot be previewed")
+		}
+		if len(raw) > 60<<20 {
+			return nil, errors.New("the picture is too large for a preview")
+		}
+		if err := checkImageSize(bytes.NewReader(raw)); err != nil {
+			return nil, err
+		}
+		img, _, err := image.Decode(bytes.NewReader(raw))
 		if err != nil {
 			return nil, errors.New("this picture cannot be previewed")
 		}

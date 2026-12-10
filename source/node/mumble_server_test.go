@@ -15,6 +15,7 @@ import (
 )
 
 func TestMumbleServerRelaysVoice(t *testing.T) {
+	allowLoopbackDial(t)
 	cert, err := selfSignedForTest()
 	if err != nil {
 		t.Fatal(err)

@@ -210,15 +210,25 @@ func walkArchive(file, name string, fn func(e arcEntry, r io.Reader) error) erro
 	return errors.New("not an archive Action Tunnel can open (zip, tar, tar.gz, tar.bz2, gz, 7z, rar and its parts)")
 }
 
+func safe7zArg(s string) bool {
+	return s != "" && !strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "@") && !strings.ContainsAny(s, "\x00\r\n")
+}
+
 // walk7z lists with 7-Zip, then streams each file entry it is asked for.
 func walk7z(bin, file string, fn func(e arcEntry, r io.Reader) error) error {
-	out, err := exec.Command(bin, "l", "-slt", "-ba", "-sccUTF-8", file).Output()
+	if !safe7zArg(file) {
+		return errors.New("invalid archive file name")
+	}
+	out, err := exec.Command(bin, "l", "-slt", "-ba", "-sccUTF-8", "--", file).Output()
 	if err != nil {
 		return fmt.Errorf("7-Zip cannot read it: %v", err)
 	}
 	var cur map[string]string
 	flush := func() error {
 		if cur == nil || cur["Path"] == "" {
+			return nil
+		}
+		if !safe7zArg(cur["Path"]) { // a name 7-Zip would read as a switch or a list file: left out
 			return nil
 		}
 		n := arcName(cur["Path"])
@@ -265,7 +275,10 @@ type lazy7z struct {
 
 func (l *lazy7z) Read(p []byte) (int, error) {
 	if l.r == nil {
-		l.cmd = exec.Command(l.bin, "x", "-so", "-sccUTF-8", l.file, l.entry)
+		if !safe7zArg(l.file) || !safe7zArg(l.entry) {
+			return 0, errors.New("unsafe archive entry name")
+		}
+		l.cmd = exec.Command(l.bin, "x", "-so", "-sccUTF-8", "--", l.file, l.entry)
 		hideWindow(l.cmd)
 		r, err := l.cmd.StdoutPipe()
 		if err != nil {

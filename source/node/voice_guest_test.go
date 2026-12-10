@@ -10,6 +10,7 @@ import (
 // 0.8.7: the three permanent rooms are there, a guest link lets someone in (into its room,
 // marked as a guest, unable to make channels), and ending the link removes them.
 func TestVoiceGuestLink(t *testing.T) {
+	allowLoopbackDial(t)
 	cert, err := selfSignedForTest()
 	if err != nil {
 		t.Fatal(err)

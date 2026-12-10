@@ -10,6 +10,7 @@ import (
 )
 
 func TestWebsiteDepthZero(t *testing.T) {
+	allowLoopbackDial(t)
 	n := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

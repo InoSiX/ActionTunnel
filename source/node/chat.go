@@ -311,7 +311,7 @@ func (a *App) hChatSend(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		arg = strings.TrimSpace(arg)
 		switch strings.ToLower(cmd) {
 		case "/me":
-			kind, text = "action", arg
+			kind, text = "action", stripCRLF(arg)
 		case "/join":
 			if !strings.HasPrefix(arg, "#") {
 				arg = "#" + arg
@@ -332,6 +332,7 @@ func (a *App) hChatSend(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			writeJSON(w, 200, map[string]any{"ok": true, "left": in.Chan})
 			return
 		case "/topic":
+			arg = stripCRLF(arg)
 			h.topics[in.Chan] = arg
 			kind, text = "topic", arg
 		default:
@@ -392,12 +393,17 @@ type ircConn struct {
 	out        chan string // lines to send, written by their own goroutine (never under the hub's lock)
 }
 
-func ircNick(full string) string { return strings.Replace(full, "@", "|", 1) }
+func stripCRLF(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+}
+
+func ircNick(full string) string { return strings.Replace(stripCRLF(full), "@", "|", 1) }
 
 func (ic *ircConn) send(f string, v ...any) {
 	defer func() { recover() }() // the connection closed meanwhile
+	line := strings.NewReplacer("\r", "", "\n", "").Replace(fmt.Sprintf(f, v...))
 	select {
-	case ic.out <- fmt.Sprintf(f, v...):
+	case ic.out <- line:
 	default: // a client that does not read: drop rather than hold everyone up
 	}
 }
@@ -416,6 +422,7 @@ func (ic *ircConn) writer() {
 }
 
 func (ic *ircConn) prefix(full string) string {
+	full = strings.NewReplacer("\r", "", "\n", "").Replace(full)
 	u, d, _ := strings.Cut(full, "@")
 	return ircNick(full) + "!" + u + "@" + d
 }
@@ -424,21 +431,21 @@ func (ic *ircConn) sendMsg(m chatMsg) {
 	switch m.Kind {
 	case "msg":
 		for _, l := range strings.Split(m.Text, "\n") {
-			ic.send(":%s PRIVMSG %s :%s", ic.prefix(m.Nick), m.Chan, l)
+			ic.send(":%s PRIVMSG %s :%s", ic.prefix(m.Nick), m.Chan, strings.TrimRight(l, "\r"))
 		}
 	case "action":
-		ic.send(":%s PRIVMSG %s :\x01ACTION %s\x01", ic.prefix(m.Nick), m.Chan, m.Text)
+		ic.send(":%s PRIVMSG %s :\x01ACTION %s\x01", ic.prefix(m.Nick), m.Chan, stripCRLF(m.Text))
 	case "notice":
-		ic.send(":%s NOTICE %s :%s", ic.prefix(m.Nick), m.Chan, m.Text)
+		ic.send(":%s NOTICE %s :%s", ic.prefix(m.Nick), m.Chan, stripCRLF(m.Text))
 	case "join":
 		ic.send(":%s JOIN %s", ic.prefix(m.Nick), m.Chan)
 	case "part":
-		ic.send(":%s PART %s :%s", ic.prefix(m.Nick), m.Chan, m.Text)
+		ic.send(":%s PART %s :%s", ic.prefix(m.Nick), m.Chan, stripCRLF(m.Text))
 	case "topic":
-		ic.send(":%s TOPIC %s :%s", ic.prefix(m.Nick), m.Chan, m.Text)
+		ic.send(":%s TOPIC %s :%s", ic.prefix(m.Nick), m.Chan, stripCRLF(m.Text))
 	case "file":
 		if m.File != nil {
-			ic.send(":%s PRIVMSG %s :\x01ACTION shares a file: %s (%s). It is offered to you by DCC.\x01", ic.prefix(m.Nick), m.Chan, m.File.Name, humanBytes(m.File.Size))
+			ic.send(":%s PRIVMSG %s :\x01ACTION shares a file: %s (%s). It is offered to you by DCC.\x01", ic.prefix(m.Nick), m.Chan, stripCRLF(m.File.Name), humanBytes(m.File.Size))
 			ic.dccOffer(m)
 		}
 	}
@@ -632,7 +639,7 @@ func (a *App) ircServe(c net.Conn) {
 					hist = hist[len(hist)-15:]
 				}
 				for _, m := range hist {
-					ic.send(":%s NOTICE %s :[%s] <%s> %s", srv, ch, time.Unix(m.T, 0).Format("15:04"), m.Nick, m.Text)
+					ic.send(":%s NOTICE %s :[%s] <%s> %s", srv, ch, time.Unix(m.T, 0).Format("15:04"), stripCRLF(m.Nick), stripCRLF(m.Text))
 				}
 			}
 		case "PART":
@@ -671,17 +678,25 @@ func (a *App) ircServe(c net.Conn) {
 			h.mu.Unlock()
 		case "TOPIC":
 			ch := arg(0)
+			if !chatNameRe.MatchString(ch) {
+				ic.send(":%s 403 %s %s :No such channel", srv, ic.nick, ch)
+				continue
+			}
+			t := stripCRLF(trail)
 			h.mu.Lock()
 			if len(args) >= 1 && (trail != "" || strings.Contains(line, " :")) {
-				h.topics[ch] = trail
-				h.addLocked(chatMsg{Chan: ch, Nick: ic.full, User: ic.user, Kind: "topic", Text: trail})
-				ic.send(":%s TOPIC %s :%s", ic.prefix(ic.full), ch, trail)
+				h.topics[ch] = t
+				h.addLocked(chatMsg{Chan: ch, Nick: ic.full, User: ic.user, Kind: "topic", Text: t})
+				ic.send(":%s TOPIC %s :%s", ic.prefix(ic.full), ch, t)
 			} else {
 				ic.send(":%s 332 %s %s :%s", srv, ic.nick, ch, h.topics[ch])
 			}
 			h.mu.Unlock()
 		case "NAMES":
 			ch := arg(0)
+			if !chatNameRe.MatchString(ch) {
+				continue
+			}
 			h.mu.Lock()
 			names := []string{}
 			for _, mb := range h.members[ch] {

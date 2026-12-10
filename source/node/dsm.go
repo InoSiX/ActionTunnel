@@ -7,10 +7,14 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,9 +38,13 @@ func (a *App) writeDSMKey() {
 	a.dsmKey = hex.EncodeToString(b)
 	os.WriteFile(filepath.Join(a.dir, "dsm.key"), []byte(a.dsmKey), 0o600)
 	os.WriteFile(filepath.Join(a.dir, "port.txt"), []byte(strconv.Itoa(a.node.Port)), 0o644) // the DSM relay may run as another user
+	os.Chmod(filepath.Join(a.dir, "cert.pem"), 0o644)                                        // the relay pins this certificate (a public file)
 }
 
 func (a *App) dsmAdmin(r *http.Request) bool {
+	if !isLoopback(r) {
+		return false
+	}
 	f := r.Header.Get("X-AT-Forwarded")
 	if a.dsmKey != "" && strings.HasPrefix(f, "dsm-admin:") &&
 		subtle.ConstantTimeCompare([]byte(f[len("dsm-admin:"):]), []byte(a.dsmKey)) == 1 {
@@ -55,21 +63,23 @@ var dsmCache = struct {
 	m map[string]time.Time
 }{m: map[string]time.Time{}}
 
+func dsmCacheKey(cookie, token, remote string) string {
+	h := sha256.Sum256([]byte(cookie))
+	return token + "|" + remote + "|" + hex.EncodeToString(h[:])
+}
+
 // dsmCheckAdmin: DSM 7 tells who is signed in only with the session cookie AND its
-// SynoToken. The answer is cached for a minute per token.
+// SynoToken. The answer is cached for a minute per token, remote and cookie.
 func dsmCheckAdmin(cookie, token, remote string) bool {
 	if cookie == "" || token == "" || len(token) > 200 || len(cookie) > 8192 {
 		return false
 	}
-	key := token + "|" + remote
+	key := dsmCacheKey(cookie, token, remote)
 	dsmCache.Lock()
 	t, ok := dsmCache.m[key]
 	dsmCache.Unlock()
 	if ok && time.Since(t) < time.Minute {
 		return true
-	}
-	if p := os.Getenv("AT_TEST_DSM_AUTH"); p != "" { // tests only
-		dsmAuthCGI = p
 	}
 	if _, err := os.Stat(dsmAuthCGI); err != nil {
 		return false
@@ -173,9 +183,17 @@ func runCGI(dataDir string) {
 	}
 	req.Header.Set("X-AT-Forwarded", "dsm")
 	req.Header.Set("X-AT-DSM-Remote", os.Getenv("REMOTE_ADDR"))
-	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // loopback to our own agent
-	if p == "/__diag" {                                                           // the logs, for a DSM administrator, even while the agent is down (0.6.5)
+	if p == "/__diag" { // the logs, for a DSM administrator, even while the agent is down (0.6.5)
 		cgiDiag(out, dataDir, q.Get("SynoToken"))
+		return
+	}
+	tr, err := dsmLoopbackTransport(dataDir)
+	if err != nil {
+		if strings.HasPrefix(p, "/api/") {
+			bad(502, "The Action Tunnel agent on this NAS is not answering. Start the package in Package Center.")
+			return
+		}
+		cgiDown(out, dataDir, err, q.Get("SynoToken"))
 		return
 	}
 	resp, err := (&http.Client{Transport: tr, Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
@@ -205,7 +223,12 @@ func runCGI(dataDir string) {
 	isHTML := strings.HasPrefix(h.Get("Content-Type"), "text/html")
 	var page []byte
 	if isHTML {
-		page, _ = io.ReadAll(resp.Body)
+		var rerr error
+		page, rerr = readDSMHTML(resp.Body)
+		if rerr != nil {
+			bad(502, rerr.Error())
+			return
+		}
 		page = bytes.ReplaceAll(page, []byte(`"/assets/`), []byte(`"`+dsmBase+`?p=/assets/`))
 		page = bytes.Replace(page, []byte("<head>"), []byte(`<head><script>window.AT_BASE="`+dsmBase+`"</script>`), 1)
 		h.Set("Content-Length", strconv.Itoa(len(page)))
@@ -228,6 +251,55 @@ func runCGI(dataDir string) {
 			return
 		}
 	}
+}
+
+const dsmMaxHTML = 16 << 20
+
+func localCertFP(dataDir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dataDir, "cert.pem"))
+	if err != nil {
+		return "", err
+	}
+	block, _ := pem.Decode(b)
+	if block == nil || len(block.Bytes) == 0 {
+		return "", errors.New("invalid local certificate")
+	}
+	h := sha256.Sum256(block.Bytes)
+	return hex.EncodeToString(h[:]), nil
+}
+
+func dsmLoopbackTransport(dataDir string) (*http.Transport, error) {
+	fp, err := localCertFP(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
+			MinVersion:         tls.VersionTLS12,
+			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if len(raw) == 0 {
+					return errors.New("no certificate")
+				}
+				h := sha256.Sum256(raw[0])
+				if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(fp)) != 1 {
+					return errors.New("unexpected local agent certificate")
+				}
+				return nil
+			},
+		},
+	}, nil
+}
+
+func readDSMHTML(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, dsmMaxHTML+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > dsmMaxHTML {
+		return nil, errors.New("response too large")
+	}
+	return b, nil
 }
 
 // writeFirstRunFromEnv turns the DSM install wizard's answers (environment variables)

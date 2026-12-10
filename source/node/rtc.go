@@ -595,11 +595,34 @@ var turnSrv struct {
 	mapped bool
 }
 
+func turnPeerAllowed(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	return true
+}
+
+func turnDown() {
+	turnSrv.Lock()
+	s := turnSrv.srv
+	turnSrv.srv = nil
+	turnSrv.Unlock()
+	if s != nil {
+		s.Close()
+	}
+}
+
 // turnLoop keeps the TURN server running while this device holds the relay.
 func (a *App) turnLoop() {
 	for {
 		a.mu.Lock()
-		holder := a.inSite() && a.relayHolder() == a.node.NodeID
+		holder := a.inSite() && a.relayHolder() == a.node.NodeID && a.lockedLocked() == nil
 		port, upnp := a.turnPort(), a.node.UPnP
 		ip := ""
 		var nets []ifInfo
@@ -623,10 +646,7 @@ func (a *App) turnLoop() {
 				turnSrv.mapped = upnpMap(port, "UDP", "Action Tunnel remote screen") == nil
 			}
 		} else if !holder && running {
-			turnSrv.Lock()
-			turnSrv.srv.Close()
-			turnSrv.srv = nil
-			turnSrv.Unlock()
+			turnDown()
 		}
 		time.Sleep(time.Minute)
 	}
@@ -640,6 +660,9 @@ func (a *App) startTURN(port int, relayIP string) error {
 	srv, err := turn.NewServer(turn.ServerConfig{
 		Realm: turnRealm,
 		AuthHandler: func(user, realm string, src net.Addr) ([]byte, bool) {
+			if a.locked() {
+				return nil, false
+			}
 			exp, _, _ := strings.Cut(user, ":")
 			t, err := strconv.ParseInt(exp, 10, 64)
 			if err != nil || time.Now().Unix() > t || t-time.Now().Unix() > 13*3600 {
@@ -647,8 +670,15 @@ func (a *App) startTURN(port int, relayIP string) error {
 			}
 			return turn.GenerateAuthKey(user, realm, turnPassword(a.rtcTurnSecret(), user)), true
 		},
-		PacketConnConfigs: []turn.PacketConnConfig{{PacketConn: conn, RelayAddressGenerator: &turn.RelayAddressGeneratorPortRange{
-			RelayAddress: net.ParseIP(relayIP), Address: "0.0.0.0", MinPort: 49200, MaxPort: 49400}}},
+		PacketConnConfigs: []turn.PacketConnConfig{{
+			PacketConn: conn,
+			RelayAddressGenerator: &turn.RelayAddressGeneratorPortRange{
+				RelayAddress: net.ParseIP(relayIP), Address: "0.0.0.0", MinPort: 49200, MaxPort: 49400,
+			},
+			PermissionHandler: func(_ net.Addr, peerIP net.IP) bool {
+				return !a.locked() && turnPeerAllowed(peerIP)
+			},
+		}},
 	})
 	if err != nil {
 		conn.Close()

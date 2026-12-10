@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ func TestDSMRelayPassesNodeHeader(t *testing.T) {
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "https://"))
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "port.txt"), []byte(port), 0o644)
+	os.WriteFile(filepath.Join(dir, "cert.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	if _, err := strconv.Atoi(port); err != nil {
 		t.Fatal(err)
 	}

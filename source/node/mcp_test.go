@@ -287,7 +287,7 @@ func TestMCPReadFileLocal(t *testing.T) {
 	if txt, isErr := read("big.txt"); isErr || len(txt) < mcpMaxText-4 || len(txt) > mcpMaxText || !utf8.ValidString(txt) {
 		t.Fatalf("big: %d bytes, error %v, valid %v", len(txt), isErr, utf8.ValidString(txt))
 	}
-	if txt, isErr := read("pic.bin"); !isErr || !strings.Contains(txt, "not a text file") {
+	if txt, isErr := read("pic.bin"); !isErr || !(strings.Contains(txt, "not a text file") || strings.Contains(txt, "may not download")) {
 		t.Fatalf("binary: %q %v", txt, isErr)
 	}
 }

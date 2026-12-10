@@ -340,26 +340,60 @@ func newFwdTun(local netip.Addr, mtu int, a *App) (*fwdTun, error) {
 	return t, nil
 }
 
+// vpnDestAllowed refuses loopback, unspecified and link-local destinations so a VPN
+// client cannot reach loopback-only local endpoints or link-local metadata services.
+func vpnDestAllowed(host string) bool {
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() {
+		return false
+	}
+	return true
+}
+
 // target is where a flow from a client goes: the holder's own address inside the
-// tunnel means the holder itself (its web interface, or any of its LAN services).
-func (t *fwdTun) target(ip tcpip.Address, port uint16) string {
+// tunnel means the holder itself (its web interface, or any of its LAN services),
+// routed to a non-loopback address so loopback-only checks stay false for VPN clients.
+func (t *fwdTun) target(ip tcpip.Address, port uint16) (string, bool) {
 	host := ip.String()
 	if host == vpnServer {
 		t.app.mu.Lock()
 		own := t.app.node.Port
+		listenIPs := append([]string(nil), t.app.node.ListenIPs...)
 		self := ""
 		if n := decode[NodeRec](t.app.recGet("node", t.app.node.NodeID)); n != nil {
 			self = firstLANIP(n)
 		}
 		t.app.mu.Unlock()
-		switch {
-		case int(port) == own || self == "":
-			host = "127.0.0.1"
-		default:
-			host = self
+		if int(port) == own {
+			// the service may listen on chosen addresses only: one of those (not 0.0.0.0)
+			for _, lip := range listenIPs {
+				if vpnDestAllowed(lip) {
+					self = lip
+					break
+				}
+			}
 		}
+		if !vpnDestAllowed(self) {
+			self = ""
+			for _, n := range localNets() {
+				if vpnDestAllowed(n.IP) {
+					self = n.IP
+					break
+				}
+			}
+		}
+		if !vpnDestAllowed(self) {
+			return "", false
+		}
+		host = self
+	} else if !vpnDestAllowed(host) {
+		return "", false
 	}
-	return net.JoinHostPort(host, strconv.Itoa(int(port)))
+	return net.JoinHostPort(host, strconv.Itoa(int(port))), true
 }
 
 func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
@@ -370,7 +404,12 @@ func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true) // TCP is turned off for this device
 		return
 	}
-	dst := t.target(id.LocalAddress, id.LocalPort)
+	dst, ok := t.target(id.LocalAddress, id.LocalPort)
+	if !ok {
+		vpnNote(client, "tcp", net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), "blocked")
+		r.Complete(true)
+		return
+	}
 	go func() {
 		out, err := net.DialTimeout("tcp", dst, 10*time.Second)
 		if err != nil {
@@ -409,7 +448,12 @@ func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 		go serveVPNDNS(in, client) // the holder answers name lookups itself (0.6.2)
 		return
 	}
-	dst := t.target(id.LocalAddress, id.LocalPort)
+	dst, ok := t.target(id.LocalAddress, id.LocalPort)
+	if !ok {
+		vpnNote(client, "udp", net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), "blocked")
+		in.Close()
+		return
+	}
 	vpnNote(client, "udp", dst, "ok")
 	go func() {
 		defer in.Close()

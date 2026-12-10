@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -212,10 +213,17 @@ func (m *mumbleConn) send(t uint16, payload []byte) error {
 }
 
 func mumbleDial(addr, user, pass, pin string) (*mumbleConn, error) {
+	return mumbleDialWith(addr, user, pass, pin, false)
+}
+
+func mumbleDialWith(addr, user, pass, pin string, allowLocal bool) (*mumbleConn, error) {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
-		addr = net.JoinHostPort(addr, "64738")
+		addr = net.JoinHostPort(addr, strconv.Itoa(mumblePort))
 	}
 	d := &net.Dialer{Timeout: 10 * time.Second}
+	if !allowLocal {
+		d.Control = safeDialControl
+	}
 	c, err := tls.DialWithDialer(d, "tcp", addr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the Mumble server at %s: %v", addr, err)
@@ -544,7 +552,7 @@ func (m *mumbleConn) voiceOut(frame []byte, last bool) {
 // · {"t":"rmchan",channel} · {"t":"perm",channel}; binary = an Opus frame of 20 ms (first
 // byte 1 on the last frame of a sentence).
 func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, err error) {
+	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, local bool, err error) {
 		user = strings.TrimSpace(in.User)
 		if user == "" {
 			user = c.Name
@@ -564,7 +572,12 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				return
 			}
 			pin = a.mumblePins(host)
+			local = server == net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort))
+			return
 		}
+		// another Mumble server the person chose: dialled with safeDialControl (local is
+		// false), so it can be any LAN or internet server but never this device's loopback
+		// services, link-local or metadata addresses
 		return
 	})
 }
@@ -574,7 +587,7 @@ type mumbleConnect struct{ Server, User, Password, Pin, Device string }
 
 // mumbleWS (0.8.7: shared by signed-in people and guests) passes a Mumble connection over
 // a WebSocket; resolve says where to connect and as whom.
-func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in mumbleConnect) (server, user, pass, pin string, err error)) {
+func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in mumbleConnect) (server, user, pass, pin string, local bool, err error)) {
 	websocket.Server{Handshake: func(cfg *websocket.Config, req *http.Request) error {
 		// only this page, never another website the person has open
 		if o := req.Header.Get("Origin"); o != "" {
@@ -640,12 +653,12 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				if mc != nil {
 					mc.close()
 				}
-				server, user, pass, pin, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device})
+				server, user, pass, pin, local, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device})
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
 					continue
 				}
-				mc, err = mumbleDial(server, user, pass, pin)
+				mc, err = mumbleDialWith(server, user, pass, pin, local)
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
 					mc = nil

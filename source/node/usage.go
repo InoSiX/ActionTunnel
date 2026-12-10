@@ -53,11 +53,35 @@ var usageCache = struct {
 	m map[string]*usageResult
 }{m: map[string]*usageResult{}}
 
+func usageCacheKey(dir, scope string, noSub bool, exclude []string) string {
+	if scope == "" && !noSub && len(exclude) == 0 {
+		return dir
+	}
+	var b strings.Builder
+	b.WriteString(dir)
+	b.WriteByte('\x00')
+	b.WriteString(scope)
+	b.WriteByte('\x00')
+	if noSub {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
+	}
+	for _, e := range exclude {
+		b.WriteByte('\x00')
+		b.WriteString(e)
+	}
+	return b.String()
+}
+
 // scanUsage sizes every item directly in dir; skip(rel) leaves out excluded subfolders.
-func scanUsage(dir string, skip func(rel string) bool, budget time.Duration, fresh bool) (*usageResult, error) {
+func scanUsage(dir, cacheKey string, skip func(rel string) bool, budget time.Duration, fresh bool) (*usageResult, error) {
+	if cacheKey == "" {
+		cacheKey = dir
+	}
 	if !fresh {
 		usageCache.Lock()
-		if r := usageCache.m[dir]; r != nil && time.Since(time.Unix(r.At, 0)) < time.Minute {
+		if r := usageCache.m[cacheKey]; r != nil && time.Since(time.Unix(r.At, 0)) < time.Minute {
 			usageCache.Unlock()
 			return r, nil
 		}
@@ -147,7 +171,7 @@ func scanUsage(dir string, skip func(rel string) bool, budget time.Duration, fre
 	if len(usageCache.m) > 200 {
 		usageCache.m = map[string]*usageResult{}
 	}
-	usageCache.m[dir] = res
+	usageCache.m[cacheKey] = res
 	usageCache.Unlock()
 	return res, nil
 }
@@ -188,7 +212,8 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		return excludedPath(ls.exclude, full)
 	}
-	res, err := scanUsage(dir, skip, 25*time.Second, r.URL.Query().Get("fresh") == "1")
+	key := usageCacheKey(dir, l.Root()+"/"+base, ls.noSub, ls.exclude)
+	res, err := scanUsage(dir, key, skip, 25*time.Second, r.URL.Query().Get("fresh") == "1")
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -213,7 +238,7 @@ func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	p = filepath.Clean(p)
-	res, err := scanUsage(p, nil, 30*time.Second, r.URL.Query().Get("fresh") == "1")
+	res, err := scanUsage(p, usageCacheKey(p, "disk", false, nil), nil, 30*time.Second, r.URL.Query().Get("fresh") == "1")
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -277,7 +302,25 @@ func (a *App) hDiskDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "not deleted: "+err.Error())
 		return
 	}
-	err := os.RemoveAll(p)
+	realParent, err := filepath.EvalSymlinks(filepath.Dir(p))
+	if err != nil {
+		fail(w, 400, "cannot resolve parent folder")
+		return
+	}
+	realPath := filepath.Join(realParent, filepath.Base(p))
+	if err := a.protectedPath(realPath); err != nil {
+		fail(w, 403, "not deleted: "+err.Error())
+		return
+	}
+	if fi, lerr := os.Lstat(realPath); lerr == nil && fi.Mode()&os.ModeSymlink == 0 {
+		if resolved, rerr := filepath.EvalSymlinks(realPath); rerr == nil {
+			if err := a.protectedPath(resolved); err != nil {
+				fail(w, 403, "not deleted: "+err.Error())
+				return
+			}
+		}
+	}
+	err = os.RemoveAll(realPath)
 	a.auditLog(c, "disk.delete", p, err == nil)
 	if err != nil {
 		fail(w, 400, err.Error())

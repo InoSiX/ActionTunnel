@@ -16,7 +16,7 @@ func TestScanUsage(t *testing.T) {
 	os.WriteFile(filepath.Join(d, "z"), make([]byte, 500), 0o644)
 	os.MkdirAll(filepath.Join(d, "skip"), 0o755)
 	os.WriteFile(filepath.Join(d, "skip", "big"), make([]byte, 9000), 0o644)
-	r, err := scanUsage(d, func(rel string) bool { return rel == "skip" }, 5*time.Second, true)
+	r, err := scanUsage(d, "", func(rel string) bool { return rel == "skip" }, 5*time.Second, true)
 	if err != nil {
 		t.Fatal(err)
 	}

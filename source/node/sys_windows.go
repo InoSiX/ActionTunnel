@@ -1092,6 +1092,9 @@ func runScript(shell, body string, env map[string]string, timeout time.Duration)
 
 // setWakeTimer creates a scheduled task that wakes the PC (wake timers work even where Wake-on-LAN does not).
 func setWakeTimer(id string, at time.Time) error {
+	if !validSafeID(id) {
+		return errors.New("invalid schedule id")
+	}
 	xml := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Action Tunnel schedule wake timer</Description></RegistrationInfo>
@@ -1121,6 +1124,9 @@ func setWakeTimer(id string, at time.Time) error {
 }
 
 func clearWakeTimer(id string) {
+	if !validSafeID(id) {
+		return
+	}
 	runCmd(20*time.Second, "schtasks", "/Delete", "/F", "/TN", `ActionTunnel\Wake-`+id)
 }
 

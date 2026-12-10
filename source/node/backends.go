@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -493,15 +494,40 @@ type rcloneStore struct {
 	base string
 }
 
+func validateStorageFields(r *StorageRec) error {
+	for _, v := range []string{r.Host, r.User, r.Pass, r.Share} {
+		if strings.ContainsAny(v, "\r\n") {
+			return errors.New("storage fields cannot contain line breaks")
+		}
+	}
+	if r.Type == "cloud" {
+		for k, v := range r.Opts {
+			if k == "folders" || strings.HasPrefix(k, "__") {
+				continue
+			}
+			if strings.ContainsAny(v, "\r\n") {
+				return errors.New("cloud storage settings cannot contain line breaks")
+			}
+		}
+	}
+	return nil
+}
+
+func rcloneObscure(bin, pass string) (string, error) {
+	obs, err := exec.Command(bin, "obscure", "--", pass).Output()
+	if err != nil {
+		return "", fmt.Errorf("rclone obscure failed: %v", err)
+	}
+	return strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(string(obs))), nil
+}
+
 func openRclone(r *StorageRec, bin string) (Store, error) {
 	if _, err := exec.LookPath(bin); err != nil && !fileExists(bin) {
 		return nil, errors.New("cloud storage needs rclone on the Cluster Master: Remote Storage › Cloud › Add a cloud account installs it there (or put rclone next to Action Tunnel on that device)")
 	}
-	f, err := os.CreateTemp("", "at-rclone-*.conf")
-	if err != nil {
+	if err := validateStorageFields(r); err != nil {
 		return nil, err
 	}
-	var b strings.Builder
 	prov := r.Opts["provider"]
 	if prov == "" || prov == "other" {
 		prov = r.Opts["type"] // master-only (enforced when the record is signed)
@@ -509,15 +535,43 @@ func openRclone(r *StorageRec, bin string) (Store, error) {
 	if prov == "local" || prov == "alias" || prov == "" || !optKey.MatchString(prov) {
 		return nil, errors.New("that cloud storage type is not allowed")
 	}
+	tmpDir := ""
+	if app != nil && app.dir != "" {
+		tmpDir = filepath.Join(app.dir, "rclone-tmp")
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.CreateTemp(tmpDir, "at-rclone-*.conf")
+	if err != nil {
+		return nil, err
+	}
+	os.Chmod(f.Name(), 0o600)
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}()
+	var b strings.Builder
 	if prov == "nextcloud" {
-		obs, _ := exec.Command(bin, "obscure", r.Pass).Output()
+		obs, err := rcloneObscure(bin, r.Pass)
+		if err != nil {
+			return nil, err
+		}
 		host := normalizeURL(r.Host)
 		if host != "" && !strings.Contains(host, "/remote.php/") {
 			host += "/remote.php/dav/files/" + url.PathEscape(r.User)
 		}
-		fmt.Fprintf(&b, "[at]\ntype = webdav\nvendor = nextcloud\nurl = %s\nuser = %s\npass = %s\n", host, r.User, strings.TrimSpace(string(obs)))
-		f.WriteString(b.String())
-		f.Close()
+		fmt.Fprintf(&b, "[at]\ntype = webdav\nvendor = nextcloud\nurl = %s\nuser = %s\npass = %s\n", host, r.User, obs)
+		if _, err := f.WriteString(b.String()); err != nil {
+			return nil, err
+		}
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+		ok = true
 		return &rcloneStore{bin: bin, conf: f.Name(), rec: r, base: r.Share}, nil
 	}
 	fmt.Fprintf(&b, "[at]\ntype = %s\n", prov)
@@ -527,7 +581,7 @@ func openRclone(r *StorageRec, bin string) (Store, error) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if k == "provider" || k == "type" || k == "hostkey" || k == "seenHostkey" || strings.HasPrefix(k, "__") {
+		if k == "provider" || k == "type" || k == "hostkey" || k == "seenHostkey" || k == "folders" || strings.HasPrefix(k, "__") {
 			continue
 		}
 		if !optKey.MatchString(k) || blockedOpt(k) {
@@ -548,19 +602,30 @@ func openRclone(r *StorageRec, bin string) (Store, error) {
 	case "b2":
 		fmt.Fprintf(&b, "account = %s\nkey = %s\n", r.User, r.Pass)
 	case "mega", "protondrive", "koofr", "seafile":
-		obs, _ := exec.Command(bin, "obscure", r.Pass).Output()
-		fmt.Fprintf(&b, "user = %s\npass = %s\n", r.User, strings.TrimSpace(string(obs)))
+		obs, err := rcloneObscure(bin, r.Pass)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&b, "user = %s\npass = %s\n", r.User, obs)
 		if prov == "seafile" && r.Host != "" {
 			fmt.Fprintf(&b, "url = %s\n", normalizeURL(r.Host))
 		}
 	case "opendrive":
-		obs, _ := exec.Command(bin, "obscure", r.Pass).Output()
-		fmt.Fprintf(&b, "username = %s\npassword = %s\n", r.User, strings.TrimSpace(string(obs)))
+		obs, err := rcloneObscure(bin, r.Pass)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&b, "username = %s\npassword = %s\n", r.User, obs)
 	case "azureblob":
 		fmt.Fprintf(&b, "account = %s\nkey = %s\n", r.User, r.Pass)
 	}
-	f.WriteString(b.String())
-	f.Close()
+	if _, err := f.WriteString(b.String()); err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	ok = true
 	return &rcloneStore{bin: bin, conf: f.Name(), rec: r, base: r.Share}, nil
 }
 

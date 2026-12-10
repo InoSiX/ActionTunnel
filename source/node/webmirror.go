@@ -30,12 +30,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/html"
@@ -392,6 +394,37 @@ func (m *mirror) rewriteM3U8(body string, base *url.URL, self string, depth int,
 	return strings.Join(lines, "\n")
 }
 
+// dialAddrAllowed refuses loopback, unspecified, link-local (incl. 169.254.169.254)
+// and multicast addresses; RFC1918 LAN and public addresses stay allowed.
+// dialLoopbackForTests lets tests reach their own 127.0.0.1 servers; never set otherwise.
+var dialLoopbackForTests bool
+
+func dialAddrAllowed(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if dialLoopbackForTests && addr.IsLoopback() {
+		return true
+	}
+	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return false
+	}
+	return true
+}
+
+func safeDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errors.New("address not allowed")
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !dialAddrAllowed(addr) {
+		return fmt.Errorf("address %s is not allowed", host)
+	}
+	return nil
+}
+
 func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(string, string)) {
 	root, err := url.Parse(strings.TrimSpace(j.Src[0]))
 	if err != nil || (root.Scheme != "http" && root.Scheme != "https") || root.Host == "" {
@@ -402,11 +435,14 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	m := &mirror{q: q, j: j, root: root, subs: j.Subs, depth: max(0, min(20, derefInt(j.Depth, 3))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
 		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
+			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: safeDialControl}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
 			ResponseHeaderTimeout: 45 * time.Second, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second, ForceAttemptHTTP2: true},
 			CheckRedirect: func(r *http.Request, via []*http.Request) error {
 				if len(via) > 10 {
 					return errors.New("too many redirects")
+				}
+				if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
+					return errors.New("redirect scheme not allowed")
 				}
 				return nil
 			}},
@@ -930,7 +966,42 @@ func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"url": "/webcopy/" + t + "/" + strings.Join(p, "/"), "title": x.Title})
 }
 
+// safeWebCopyRel normalises a relative webcopy path, rejecting any ".." traversal
+// (including encoded backslashes) before joining it to the saved site folder.
+func safeWebCopyRel(rel string) (string, bool) {
+	if rel == "" || strings.HasSuffix(rel, "/") || strings.HasSuffix(rel, "\\") {
+		rel += "index.html"
+	}
+	norm := strings.ReplaceAll(rel, "\\", "/")
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	crel := cleanRel(norm)
+	if crel == "" {
+		return "", false
+	}
+	return crel, true
+}
+
+func joinWebCopyPath(basePath, crel string) (string, bool) {
+	base := cleanRel(basePath)
+	if base == "" {
+		return crel, true
+	}
+	p := cleanRel(base + "/" + crel)
+	if !strings.HasPrefix(p, base+"/") {
+		return "", false
+	}
+	return p, true
+}
+
 func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
+	if a.locked() {
+		http.Error(w, lockMsg, 423)
+		return
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/webcopy/")
 	tok, rel, _ := strings.Cut(rest, "/")
 	pb, mac, ok := strings.Cut(tok, ".")
@@ -952,8 +1023,15 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad location", 400)
 		return
 	}
-	if rel == "" || strings.HasSuffix(rel, "/") {
-		rel += "index.html"
+	crel, ok := safeWebCopyRel(rel)
+	if !ok {
+		http.Error(w, "bad path", 400)
+		return
+	}
+	p, ok := joinWebCopyPath(l.Path, crel)
+	if !ok {
+		http.Error(w, "bad path", 400)
+		return
 	}
 	// the files are on another device: it checks the ticket itself
 	a.mu.Lock()
@@ -1007,7 +1085,6 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer st.Close()
-	p := cleanRel(l.Path + "/" + rel)
 	e, err := st.Stat(p)
 	if err != nil || e.Dir {
 		http.Error(w, "This part of the website was not saved.", 404)
@@ -1028,7 +1105,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	// 0.7.3: links to pages that are not in the copy get a red ✕ (and do not leave the copy)
 	if strings.HasPrefix(ct, "text/html") && e.Size < 16<<20 && r.Header.Get("Range") == "" {
 		if raw, err := io.ReadAll(rd); err == nil {
-			raw = markMissingLinks(raw, cleanRel(rel), dirLister(st, cleanRel(l.Path)))
+			raw = markMissingLinks(raw, crel, dirLister(st, cleanRel(l.Path)))
 			body, size = bytes.NewReader(raw), int64(len(raw))
 		}
 	}

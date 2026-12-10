@@ -282,7 +282,7 @@ func (a *App) hCertImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := os.WriteFile(filepath.Join(a.dir, "cert-new.pem"), []byte(in.Cert), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(a.dir, "cert-new.pem"), []byte(in.Cert), 0o644); err != nil {
 		fail(w, 500, err.Error())
 		return
 	}

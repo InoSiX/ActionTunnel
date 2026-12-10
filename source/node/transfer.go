@@ -407,8 +407,16 @@ func (q *JobQueue) exec(j *Job) {
 			j.Skip = append(j.Skip, l.String())
 		case "choose":
 			if nl, err := parseLoc(ans[1]); err == nil && nl.Root() == l.Root() {
+				if err := a.fsAuth(gc, nl, j.Mode == "move"); err != nil {
+					q.set(j, func() { j.logf("chosen path %s refused: %v", nl.String(), err) })
+					i--
+					continue
+				}
 				srcs[i] = nl
 				j.Src[i] = nl.String()
+				i--
+			} else {
+				q.set(j, func() { j.logf("chosen path %s is not valid", ans[1]) })
 				i--
 			}
 		default:

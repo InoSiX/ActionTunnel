@@ -103,6 +103,7 @@ func (a *App) applyLockdownLocked() {
 		l.How, l.NodeNm, map[bool]string{true: " by " + l.User, false: ""}[l.User != ""])
 	go func() {
 		vpnDown()
+		turnDown()
 		closeTunnels()
 		closeShells()
 		a.dropLiveConnections(nil)

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,7 +501,16 @@ func listServices() ([]Svc, error) {
 	return out, nil
 }
 
+var linuxNameRe = regexp.MustCompile(`^[A-Za-z0-9@._:-]+$`)
+
+func validLinuxName(name string) bool {
+	return linuxNameRe.MatchString(name) && !strings.HasPrefix(name, "-")
+}
+
 func serviceAction(name, action, startType string) error {
+	if !validLinuxName(name) {
+		return errors.New("invalid service name")
+	}
 	var args []string
 	switch action {
 	case "start", "stop", "restart":
@@ -794,6 +804,9 @@ func adapterDetails() any {
 }
 
 func adapterAction(name, action string) error {
+	if action != "flushdns" && !validLinuxName(name) {
+		return errors.New("invalid adapter name")
+	}
 	var err error
 	switch action {
 	case "renew":

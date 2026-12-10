@@ -155,11 +155,14 @@ func (s *localStore) abs(p string) (string, error) {
 	if rel == "" {
 		return full, nil
 	}
-	cur := s.base
-	for _, part := range strings.Split(rel, "/") {
-		if strings.Contains(part, ":") || reservedName(part) {
+	parts := strings.Split(rel, "/")
+	for _, part := range parts {
+		if part == ".." || strings.Contains(part, ":") || reservedName(part) {
 			return "", errors.New("that name is not allowed")
 		}
+	}
+	cur := s.base
+	for _, part := range parts {
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
 		if err != nil {

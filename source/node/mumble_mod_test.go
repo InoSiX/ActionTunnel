@@ -11,6 +11,7 @@ import (
 // 0.8.7: the master (or an account that manages users) moves, mutes and removes people in
 // the cluster's voice; everyone else is refused.
 func TestMumbleServerModeration(t *testing.T) {
+	allowLoopbackDial(t)
 	cert, err := selfSignedForTest()
 	if err != nil {
 		t.Fatal(err)

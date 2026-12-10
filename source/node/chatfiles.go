@@ -205,7 +205,7 @@ func (ic *ircConn) dccOffer(m chatMsg) {
 		return
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	ic.send(":%s PRIVMSG %s :\x01DCC SEND %s %s %d %d\x01", ic.prefix(m.Nick), ic.nick, dccQuote(f.Name), ipTxt, port, f.Size)
+	ic.send(":%s PRIVMSG %s :\x01DCC SEND %s %s %d %d\x01", ic.prefix(m.Nick), ic.nick, dccQuote(stripCRLF(f.Name)), ipTxt, port, f.Size)
 	go func() {
 		defer ln.Close()
 		ln.SetDeadline(time.Now().Add(3 * time.Minute))
@@ -260,7 +260,12 @@ func (ic *ircConn) dccReceive(target, ctcp string) {
 	token := x[6]
 	h := ic.h
 	ch := target
-	if !strings.HasPrefix(ch, "#") { // to a person: a channel both are in, else #general
+	if strings.HasPrefix(ch, "#") {
+		if !chatNameRe.MatchString(ch) {
+			ic.send(":actiontunnel 403 %s %s :No such channel", ic.nick, stripCRLF(ch))
+			return
+		}
+	} else { // to a person: a channel both are in, else #general
 		ch = "#general"
 		h.mu.Lock()
 		for c := range ic.chans {

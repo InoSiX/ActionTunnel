@@ -212,12 +212,43 @@ func (q *JobQueue) execCompress(j *Job, open func(Loc) (Store, error), srcs []Lo
 	finish("done", "")
 }
 
+// collectBsdtarFiles builds an explicit relative file list for bsdtar from the already-walked
+// items, re-checking each path through localStore.abs and Lstat so excluded subfolders,
+// NoSub folders, symlinks and junctions are never packed.
+func collectBsdtarFiles(dir string, items []jobItem, open func(Loc) (Store, error)) ([]string, bool) {
+	files := make([]string, 0, len(items))
+	for _, it := range items {
+		st, err := open(it.src)
+		if err != nil {
+			return nil, false
+		}
+		ls, ok := st.(*localStore)
+		if !ok {
+			return nil, false
+		}
+		p, err := ls.abs(it.src.Path)
+		if err != nil {
+			continue
+		}
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || fi.IsDir() {
+			continue
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, false
+		}
+		files = append(files, filepath.ToSlash(rel))
+	}
+	return files, true
+}
+
 // pack writes the archive: with bsdtar when the files are on this device, else in Go
 // (zip or tar.gz) through the stores.
 func (q *JobQueue) pack(j *Job, flag string, srcs []Loc, items []jobItem, open func(Loc) (Store, error), w io.Writer, read *atomic.Int64) error {
 	local := true
+	restricted := false
 	dir := ""
-	names := []string{}
 	for _, l := range srcs {
 		st, err := open(l)
 		if err != nil {
@@ -227,6 +258,9 @@ func (q *JobQueue) pack(j *Job, flag string, srcs []Loc, items []jobItem, open f
 		if !ok {
 			local = false
 			break
+		}
+		if ls.noSub || len(ls.exclude) > 0 {
+			restricted = true
 		}
 		p, err := ls.abs(l.Path)
 		if err != nil {
@@ -238,67 +272,89 @@ func (q *JobQueue) pack(j *Job, flag string, srcs []Loc, items []jobItem, open f
 			local = false // one folder at a time for bsdtar's -C
 			break
 		}
-		names = append(names, filepath.Base(p))
 	}
-	if bin := bsdtar(); local && bin != "" && len(names) > 0 {
-		// to a file, not a pipe: bsdtar pads what it writes to a pipe to whole blocks
-		tmpDir := filepath.Join(q.a.dir, "pack-tmp")
-		os.MkdirAll(tmpDir, 0o700)
-		tf, err := os.CreateTemp(tmpDir, "pack-*")
-		if err != nil {
-			return err
+	goFmt := j.Format == "zip" || j.Format == "store" || j.Format == "tgz" || j.Format == ""
+	if restricted && goFmt {
+		local = false
+	}
+	if bin := bsdtar(); local && bin != "" && len(items) > 0 {
+		files, ok := collectBsdtarFiles(dir, items, open)
+		if ok && len(files) == 0 && !goFmt {
+			return errors.New("no eligible files to pack")
 		}
-		tmp := tf.Name()
-		tf.Close()
-		defer os.Remove(tmp)
-		args := []string{"-c", "-f", tmp}
-		if flag != "" {
-			args = append(args, flag)
-		}
-		if j.Format == "store" {
-			args = append(args, "--options", "zip:compression=store")
-		}
-		args = append(args, "-C", dir, "--")
-		args = append(args, names...)
-		cmd := exec.Command(bin, args...)
-		hideWindow(cmd)
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-	wait:
-		for {
-			select {
-			case err := <-done:
-				if err != nil {
-					if s := strings.TrimSpace(stderr.String()); s != "" {
-						return errors.New("libarchive: " + s)
-					}
+		if ok && len(files) > 0 {
+			// to a file, not a pipe: bsdtar pads what it writes to a pipe to whole blocks
+			tmpDir := filepath.Join(q.a.dir, "pack-tmp")
+			os.MkdirAll(tmpDir, 0o700)
+			tf, err := os.CreateTemp(tmpDir, "pack-*")
+			if err != nil {
+				return err
+			}
+			tmp := tf.Name()
+			tf.Close()
+			defer os.Remove(tmp)
+			lf, err := os.CreateTemp(tmpDir, "list-*")
+			if err != nil {
+				return err
+			}
+			listPath := lf.Name()
+			for _, rel := range files {
+				if _, err := lf.WriteString(rel + "\x00"); err != nil {
+					lf.Close()
+					os.Remove(listPath)
 					return err
 				}
-				break wait
-			case <-time.After(500 * time.Millisecond):
-				if j.cancel {
-					cmd.Process.Kill()
-					<-done
-					return errors.New("canceled")
-				}
-				// bsdtar reads the files itself: the archive's growth stands in for the progress
-				if fi, err := os.Stat(tmp); err == nil {
-					read.Store(fi.Size())
+			}
+			lf.Close()
+			defer os.Remove(listPath)
+			args := []string{"-c", "-f", tmp}
+			if flag != "" {
+				args = append(args, flag)
+			}
+			if j.Format == "store" {
+				args = append(args, "--options", "zip:compression=store")
+			}
+			args = append(args, "--no-recursion", "-C", dir, "--null", "-T", listPath)
+			cmd := exec.Command(bin, args...)
+			hideWindow(cmd)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+		wait:
+			for {
+				select {
+				case err := <-done:
+					if err != nil {
+						if s := strings.TrimSpace(stderr.String()); s != "" {
+							return errors.New("libarchive: " + s)
+						}
+						return err
+					}
+					break wait
+				case <-time.After(500 * time.Millisecond):
+					if j.cancel {
+						cmd.Process.Kill()
+						<-done
+						return errors.New("canceled")
+					}
+					// bsdtar reads the files itself: the archive's growth stands in for the progress
+					if fi, err := os.Stat(tmp); err == nil {
+						read.Store(fi.Size())
+					}
 				}
 			}
-		}
-		f, err := os.Open(tmp)
-		if err != nil {
+			f, err := os.Open(tmp)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			_, err = io.CopyBuffer(w, f, make([]byte, 1<<20))
 			return err
 		}
-		defer f.Close()
-		_, err = io.CopyBuffer(w, f, make([]byte, 1<<20))
-		return err
 	}
 	// Go's own code: zip, or tar.gz for the tar formats
 	if j.Format != "zip" && j.Format != "store" && j.Format != "tgz" && j.Format != "" {

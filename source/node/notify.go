@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,8 +16,10 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -160,6 +163,10 @@ func sendMail(s map[string]string, to []string, subject, body string) error {
 	if from == "" {
 		from = s["user"]
 	}
+	from = strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(from))
+	if from == "" {
+		return errors.New("missing sender address")
+	}
 	clean := []string{}
 	for _, t := range to {
 		if t = strings.TrimSpace(t); strings.Contains(t, "@") && !strings.ContainsAny(t, "\r\n") {
@@ -169,7 +176,8 @@ func sendMail(s map[string]string, to []string, subject, body string) error {
 	if len(clean) == 0 {
 		return nil
 	}
-	msg := "From: " + from + "\r\nTo: " + strings.Join(clean, ", ") + "\r\nSubject: " + strings.ReplaceAll(subject, "\n", " ") +
+	subj := strings.NewReplacer("\r", " ", "\n", " ").Replace(subject)
+	msg := "From: " + from + "\r\nTo: " + strings.Join(clean, ", ") + "\r\nSubject: " + subj +
 		"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
 	var c *smtp.Client
 	var err error
@@ -676,6 +684,22 @@ func (a *App) hSchedules(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"schedules": out})
 }
 
+var (
+	scheduleIDRe = regexp.MustCompile(`^sc-[0-9a-f]{12}$`)
+	safeLegacyID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
+func validSafeID(id string) bool {
+	return safeLegacyID.MatchString(id) && !strings.Contains(id, "..")
+}
+
+func (a *App) validScheduleIDLocked(id string) bool {
+	if scheduleIDRe.MatchString(id) {
+		return true
+	}
+	return validSafeID(id) && a.recGet("schedule", id) != nil
+}
+
 func (a *App) hScheduleSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		ID string
@@ -703,6 +727,14 @@ func (a *App) hScheduleSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if in.ID == "" {
 		in.ID = "sc-" + randHex(6)
+	} else {
+		a.mu.Lock()
+		ok := a.validScheduleIDLocked(in.ID)
+		a.mu.Unlock()
+		if !ok {
+			fail(w, 400, "invalid schedule id")
+			return
+		}
 	}
 	in.Owner = c.Name
 	in.Grant = signAssertion(c.Sess.Priv, assertion{U: c.Name, N: "*", E: time.Now().AddDate(1, 0, 0).Unix(), M: "*", P: "*", D: c.Dev, J: "schedule:" + in.ID, Sc: sc})
@@ -722,6 +754,10 @@ func (a *App) hScheduleSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func (a *App) hScheduleDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id := r.URL.Query().Get("id")
+	if !validSafeID(id) {
+		fail(w, 400, "invalid schedule id")
+		return
+	}
 	if !a.delSigned(w, c, "schedule", id) {
 		return
 	}
@@ -1187,18 +1223,25 @@ func (a *App) deliverPushKind(users []string, kind string) {
 	mac := pushMAC(st.PushKey, ts+"|"+string(body))
 	var req *http.Request
 	var cl *http.Client
+	var err error
 	if st.PushMode == "external" {
 		if st.PushURL == "" {
 			return
 		}
-		req, _ = http.NewRequest("POST", strings.TrimRight(st.PushURL, "/")+"/api/push/send", bytes.NewReader(body))
-		cl = insecureClient(10 * time.Second)
-	} else {
-		c, addr, err := a.peerClient(gw, 10*time.Second)
+		req, err = http.NewRequest("POST", strings.TrimRight(st.PushURL, "/")+"/api/push/send", bytes.NewReader(body))
 		if err != nil {
 			return
 		}
-		req, _ = http.NewRequest("POST", "https://"+addr+"/api/push/send", bytes.NewReader(body))
+		cl = a.pushExternalClient(st.PushURL, 10*time.Second)
+	} else {
+		c, addr, perr := a.peerClient(gw, 10*time.Second)
+		if perr != nil {
+			return
+		}
+		req, err = http.NewRequest("POST", "https://"+addr+"/api/push/send", bytes.NewReader(body))
+		if err != nil {
+			return
+		}
 		cl = c
 	}
 	req.Header.Set("X-AT-Push-TS", ts)
@@ -1206,6 +1249,88 @@ func (a *App) deliverPushKind(users []string, kind string) {
 	if resp, err := cl.Do(req); err == nil {
 		resp.Body.Close()
 	}
+}
+
+// pushExternalClient returns an HTTP client for an external push gateway URL. If the URL
+// matches a known cluster device with a recorded certificate fingerprint, that fingerprint
+// is pinned; otherwise the old unverified client is kept, so push servers with their own
+// certificates keep working (the push key authenticates the call).
+func (a *App) pushExternalClient(rawURL string, timeout time.Duration) *http.Client {
+	u, err := url.Parse(rawURL)
+	if err == nil && u.Host != "" {
+		host := strings.ToLower(u.Hostname())
+		portStr := u.Port()
+		if portStr == "" {
+			if u.Scheme == "https" {
+				portStr = "443"
+			} else {
+				portStr = "80"
+			}
+		}
+		port, _ := strconv.Atoi(portStr)
+		var fp1, fp2 string
+		a.mu.Lock()
+		self := a.node.NodeID
+		for _, rr := range a.recList("node") {
+			n := decode[NodeRec](rr)
+			if n == nil || n.CertFP == "" {
+				continue
+			}
+			matched := false
+			if rr.ID == self && n.Port == port && (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+				matched = true
+			}
+			if !matched && (n.Port == port || (n.PubPort > 0 && n.PubPort == port)) {
+				for _, x := range n.Nets {
+					if strings.EqualFold(x.IP, host) {
+						matched = true
+						break
+					}
+				}
+				if !matched && n.PublicIP != "" && strings.EqualFold(n.PublicIP, host) {
+					matched = true
+				}
+				if !matched {
+					if dn := a.ddnsForLocked(n); dn != "" && strings.EqualFold(dn, host) {
+						matched = true
+					}
+				}
+				if !matched {
+					if pa := a.addrs[rr.ID]; pa != "" {
+						if ph, _, err := net.SplitHostPort(pa); err == nil && strings.EqualFold(ph, host) {
+							matched = true
+						}
+					}
+				}
+			}
+			if matched {
+				fp1, fp2 = n.CertFP, n.NextFP
+				break
+			}
+		}
+		a.mu.Unlock()
+		if fp1 != "" {
+			return &http.Client{Timeout: timeout, Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{
+					InsecureSkipVerify: true,
+					MinVersion:         tls.VersionTLS12,
+					VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+						if len(raw) == 0 {
+							return errors.New("no certificate")
+						}
+						h := sha256.Sum256(raw[0])
+						got := hex.EncodeToString(h[:])
+						if got == fp1 || (fp2 != "" && got == fp2) {
+							return nil
+						}
+						return errors.New("unexpected peer certificate")
+					},
+				},
+			}}
+		}
+	}
+	// another push server (often another Action Tunnel with its own certificate): as before
+	return insecureClient(timeout)
 }
 
 // runPushGateway runs only the push gateway, for a small server outside the home

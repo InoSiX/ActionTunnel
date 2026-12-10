@@ -503,6 +503,67 @@ var igdCache struct {
 	err error
 }
 
+var (
+	upnpSvcRe    = regexp.MustCompile(`^urn:[A-Za-z0-9:._-]+$`)
+	upnpActionRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+func upnpNoRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func upnpValidLocation(fromIP, rawLoc string) (*url.URL, net.IP, bool) {
+	srcIP := net.ParseIP(fromIP)
+	if srcIP == nil || !srcIP.IsPrivate() {
+		return nil, nil, false
+	}
+	u, err := url.Parse(rawLoc)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, nil, false
+	}
+	locIP := net.ParseIP(u.Hostname())
+	if locIP == nil || !locIP.Equal(srcIP) {
+		return nil, nil, false
+	}
+	return u, srcIP, true
+}
+
+func upnpResolveControl(locU *url.URL, urlBase, cu string, srcIP net.IP) (string, bool) {
+	bu := locU
+	if urlBase != "" {
+		if u, err := url.Parse(urlBase); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			if ip := net.ParseIP(u.Hostname()); ip != nil && ip.Equal(srcIP) {
+				bu = u
+			}
+		}
+	}
+	cuu, err := url.Parse(cu)
+	if err != nil {
+		return "", false
+	}
+	ctrl := bu.ResolveReference(cuu)
+	if (ctrl.Scheme != "http" && ctrl.Scheme != "https") || ctrl.Host == "" {
+		return "", false
+	}
+	ctrlIP := net.ParseIP(ctrl.Hostname())
+	if ctrlIP == nil || !ctrlIP.Equal(srcIP) {
+		return "", false
+	}
+	return ctrl.String(), true
+}
+
+func upnpDialHost(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
 func findIGD() (*igd, error) {
 	igdCache.Lock()
 	defer igdCache.Unlock()
@@ -513,18 +574,27 @@ func findIGD() (*igd, error) {
 	for k, h := range ssdpSearch("urn:schemas-upnp-org:service:WANIPConnection:1", 2*time.Second) {
 		res[k] = h
 	}
-	for _, h := range res {
+	for k, h := range res {
+		fromIP, _, _ := strings.Cut(k, "|")
 		loc := h.Get("Location")
-		if loc == "" {
+		locU, srcIP, ok := upnpValidLocation(fromIP, loc)
+		if !ok {
 			continue
 		}
-		cl := &http.Client{Timeout: 4 * time.Second}
-		resp, err := cl.Get(loc)
+		cl := &http.Client{Timeout: 4 * time.Second, CheckRedirect: upnpNoRedirect}
+		req, err := http.NewRequest("GET", locU.String(), nil)
+		if err != nil {
+			continue
+		}
+		resp, err := cl.Do(req)
 		if err != nil {
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			continue
+		}
 		var d struct {
 			URLBase string `xml:"URLBase"`
 		}
@@ -553,18 +623,17 @@ func findIGD() (*igd, error) {
 			case xml.EndElement:
 				cur = ""
 				if e.Name.Local == "service" && (strings.Contains(st, "WANIPConnection") || strings.Contains(st, "WANPPPConnection")) && cu != "" {
-					base := d.URLBase
-					if base == "" {
-						base = loc
+					if !upnpSvcRe.MatchString(st) {
+						continue
 					}
-					bu, _ := url.Parse(base)
-					cuu, _ := url.Parse(cu)
-					g := &igd{control: bu.ResolveReference(cuu).String(), svc: st}
-					if u, err := url.Parse(loc); err == nil {
-						if c, err := net.DialTimeout("udp", u.Host, time.Second); err == nil {
-							g.local = c.LocalAddr().(*net.UDPAddr).IP.String()
-							c.Close()
-						}
+					ctrl, ok := upnpResolveControl(locU, d.URLBase, cu, srcIP)
+					if !ok {
+						continue
+					}
+					g := &igd{control: ctrl, svc: st}
+					if c, err := net.DialTimeout("udp", upnpDialHost(locU), time.Second); err == nil {
+						g.local = c.LocalAddr().(*net.UDPAddr).IP.String()
+						c.Close()
 					}
 					igdCache.g, igdCache.at = g, time.Now()
 					return g, nil
@@ -576,19 +645,27 @@ func findIGD() (*igd, error) {
 }
 
 func (g *igd) soap(action string, args [][2]string) (map[string]string, error) {
+	if !upnpSvcRe.MatchString(g.svc) || !upnpActionRe.MatchString(action) {
+		return nil, errors.New("invalid UPnP service or action")
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
-	b.WriteString(`<u:` + action + ` xmlns:u="` + g.svc + `">`)
+	b.WriteString(`<u:` + action + ` xmlns:u="`)
+	xml.EscapeText(&b, []byte(g.svc))
+	b.WriteString(`">`)
 	for _, kv := range args {
 		b.WriteString("<" + kv[0] + ">")
 		xml.EscapeText(&b, []byte(kv[1]))
 		b.WriteString("</" + kv[0] + ">")
 	}
 	b.WriteString(`</u:` + action + `></s:Body></s:Envelope>`)
-	req, _ := http.NewRequest("POST", g.control, strings.NewReader(b.String()))
+	req, err := http.NewRequest("POST", g.control, strings.NewReader(b.String()))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
 	req.Header.Set("SOAPAction", `"`+g.svc+`#`+action+`"`)
-	resp, err := (&http.Client{Timeout: 6 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -870,18 +947,22 @@ func (a *App) netOnce(reset bool) {
 		}
 		avoid, check := a.outsidePortGuards(port)
 		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check)
-		if had && oldPort != ext {
+		if err == nil && had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
 		}
 		netState.Lock()
-		changed := netState.mapped != (err == nil) || netState.port != ext
-		netState.mapped = err == nil
-		netState.port = ext
-		if err != nil {
-			netState.port = port
-		}
-		netState.mapErr = ""
-		if err != nil {
+		changed := false
+		if err == nil {
+			changed = !netState.mapped || netState.port != ext
+			netState.mapped = true
+			netState.port = ext
+			netState.mapErr = ""
+		} else {
+			if !had {
+				changed = netState.mapped || netState.port != port
+				netState.mapped = false
+				netState.port = port
+			}
 			netState.mapErr = err.Error()
 		}
 		netState.Unlock()

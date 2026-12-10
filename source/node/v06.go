@@ -175,15 +175,24 @@ func rcloneAuthTemplate(bin string) string {
 		if !strings.Contains(string(out), "--template") {
 			return
 		}
-		p := filepath.Join(os.TempDir(), "actiontunnel-signin.html")
+		f, err := os.CreateTemp("", "actiontunnel-signin-*.html")
+		if err != nil {
+			return
+		}
+		p := f.Name()
 		page := `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Action Tunnel</title>
 <style>body{font-family:system-ui,sans-serif;background:#16121a;color:#eee;display:grid;place-items:center;min-height:100vh;margin:0}
 .c{max-width:420px;padding:32px;border:1.5px solid #c46bb5;border-radius:20px;background:#211b26;text-align:center}h1{font-size:22px;margin:0 0 8px}p{color:#bbb}</style></head>
 <body><div class="c">{{if .OK}}<h1>You're signed in</h1><p>Action Tunnel has access now. You can close this page and go back to Action Tunnel.</p>
 {{else}}<h1>The sign-in didn't finish</h1><p>{{.Name}}: {{.Description}}</p><p>Go back to Action Tunnel and try again.</p>{{end}}</div></body></html>`
-		if os.WriteFile(p, []byte(page), 0o644) == nil {
-			rcloneTmpl.path = p
+		_, werr := f.WriteString(page)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			os.Remove(p)
+			return
 		}
+		os.Chmod(p, 0o600)
+		rcloneTmpl.path = p
 	})
 	return rcloneTmpl.path
 }

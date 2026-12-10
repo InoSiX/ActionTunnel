@@ -278,7 +278,7 @@ func (a *App) hGuestPage(w http.ResponseWriter, r *http.Request) {
 // {"t":"connect","token":…,"user":name}; after that it is the same as /api/mumble.
 func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, err error) {
+	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, local bool, err error) {
 		guestFails.Lock()
 		recent := 0
 		for _, t := range guestFails.m[ip] {
@@ -288,7 +288,7 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 		}
 		guestFails.Unlock()
 		if recent >= 10 {
-			return "", "", "", "", errors.New("too many tries: wait a few minutes")
+			return "", "", "", "", false, errors.New("too many tries: wait a few minutes")
 		}
 		sum := sha256.Sum256([]byte(in.Password))
 		h := hex.EncodeToString(sum[:])
@@ -310,7 +310,7 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 			guestFails.m[ip] = append(guestFails.m[ip], time.Now())
 			guestFails.Unlock()
 			time.Sleep(time.Second)
-			return "", "", "", "", errors.New("this guest link has ended or is not valid: ask for a new one")
+			return "", "", "", "", false, errors.New("this guest link has ended or is not valid: ask for a new one")
 		}
 		a.mu.Lock()
 		key := a.node.SiteKey
@@ -318,9 +318,9 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 		off := a.settings().MumbleOff
 		a.mu.Unlock()
 		if off || !self {
-			return "", "", "", "", errors.New("voice chat is not available here right now")
+			return "", "", "", "", false, errors.New("voice chat is not available here right now")
 		}
 		logf("voice: guest %q joined by link %s from %s", guestName(in.User), g.ID, ip)
-		return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), guestName(in.User), guestTicket(key, g.ID, g.Exp), a.mumblePins(a.node.Name), nil
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), guestName(in.User), guestTicket(key, g.ID, g.Exp), a.mumblePins(a.node.Name), true, nil
 	})
 }

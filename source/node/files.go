@@ -242,6 +242,35 @@ func sortEntries(e []Entry) {
 
 // ---------- read (download, resumable) ----------
 
+const (
+	previewNoDownloadCap int64 = 2 << 20
+	maxPeerIndexBytes    int64 = 64 << 20
+)
+
+func isPreviewableType(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	switch ext {
+	case ".txt", ".md", ".log", ".json", ".xml", ".yaml", ".yml", ".ini", ".conf", ".cfg",
+		".csv", ".toml", ".sh", ".py", ".go", ".js", ".ts", ".css", ".html", ".htm", ".sql",
+		".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".ico", ".svg", ".avif":
+		return true
+	}
+	ct := mime.TypeByExtension(ext)
+	return strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "text/") ||
+		ct == "application/json" || ct == "application/xml" || ct == "application/javascript"
+}
+
+func parseOff(raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	off, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || off < 0 {
+		return 0, errors.New("invalid offset")
+	}
+	return off, nil
+}
+
 func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	l, ok := a.locFromReq(w, r)
 	if !ok {
@@ -251,16 +280,25 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, err.Error())
 		return
 	}
+	previewLimited := false
 	if len(c.Scope) == 0 {
 		a.mu.Lock()
 		dl := c.U.can("files.download", a.node.NodeID) || c.U.can("files.download", l.ID)
 		a.mu.Unlock()
-		if !dl && r.URL.Query().Get("preview") != "1" {
-			fail(w, 403, "your account may not download files")
-			return
+		if !dl {
+			if r.URL.Query().Get("preview") != "1" || !isPreviewableType(l.Base()) {
+				fail(w, 403, "your account may not download files")
+				return
+			}
+			previewLimited = true
 		}
 	}
 	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	off, err := parseOff(r.URL.Query().Get("off"))
+	if err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
 	st, err := a.openStore(l, nil)
@@ -287,14 +325,31 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 400, "not a file")
 			return
 		}
-		setDownloadHeaders(w, r, name)
-		if off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64); off > 0 {
-			f.Seek(off, io.SeekStart)
-			w.Header().Set("Content-Length", strconv.FormatInt(fi.Size()-off, 10))
-			io.Copy(w, f)
+		if off > fi.Size() {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", fi.Size()))
+			fail(w, 416, "offset past end of file")
 			return
 		}
-		http.ServeContent(w, r, "", fi.ModTime(), f)
+		lim := fi.Size()
+		if previewLimited && lim > previewNoDownloadCap {
+			lim = previewNoDownloadCap
+		}
+		if previewLimited && off > lim {
+			fail(w, 403, "preview is limited to 2 MB without download permission")
+			return
+		}
+		setDownloadHeaders(w, r, name)
+		if off > 0 {
+			if _, err := f.Seek(off, io.SeekStart); err != nil {
+				fail(w, 500, "cannot seek file")
+				return
+			}
+			n := lim - off
+			w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+			io.Copy(w, io.LimitReader(f, n))
+			return
+		}
+		http.ServeContent(w, r, "", fi.ModTime(), io.NewSectionReader(f, 0, lim))
 		return
 	}
 	e, err := st.Stat(l.Path)
@@ -302,12 +357,26 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "not a file")
 		return
 	}
-	off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64)
 	if rg := r.Header.Get("Range"); strings.HasPrefix(rg, "bytes=") && strings.HasSuffix(rg, "-") {
-		off, _ = strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"), 10, 64)
+		roff, rerr := parseOff(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+		if rerr != nil {
+			fail(w, 400, "invalid range")
+			return
+		}
+		off = roff
 	}
-	if off > e.Size {
-		off = 0
+	if off > e.Size || (r.Header.Get("Range") != "" && e.Size > 0 && off >= e.Size) {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", e.Size))
+		fail(w, 416, "offset past end of file")
+		return
+	}
+	lim := e.Size
+	if previewLimited && lim > previewNoDownloadCap {
+		lim = previewNoDownloadCap
+	}
+	if previewLimited && (off > lim || (r.Header.Get("Range") != "" && lim > 0 && off >= lim)) {
+		fail(w, 403, "preview is limited to 2 MB without download permission")
+		return
 	}
 	rd, err := st.Open(l.Path, off)
 	if err != nil {
@@ -317,12 +386,13 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	defer rd.Close()
 	setDownloadHeaders(w, r, name)
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("Content-Length", strconv.FormatInt(e.Size-off, 10))
+	n := lim - off
+	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	if off > 0 && r.Header.Get("Range") != "" {
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, e.Size-1, e.Size))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, lim-1, lim))
 		w.WriteHeader(206)
 	}
-	io.CopyBuffer(w, rd, make([]byte, 512<<10))
+	io.CopyBuffer(w, io.LimitReader(rd, n), make([]byte, 512<<10))
 }
 
 func setDownloadHeaders(w http.ResponseWriter, r *http.Request, name string) {
@@ -382,7 +452,11 @@ func (a *App) hFsWrite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	defer st.Close()
-	off, _ := strconv.ParseInt(r.URL.Query().Get("off"), 10, 64)
+	off, err := parseOff(r.URL.Query().Get("off"))
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
 	if off > 0 {
 		if e, err := st.Stat(l.Path); err != nil || e.Size != off {
 			cur := int64(0)
@@ -480,6 +554,12 @@ func (a *App) hFsOp(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if to == "" {
 			err = errors.New("missing new name")
 		} else {
+			dstLoc := l
+			dstLoc.Path = to
+			if aerr := a.fsAuth(c, dstLoc, true); aerr != nil {
+				fail(w, 403, aerr.Error())
+				return
+			}
 			err = st.Rename(l.Path, to)
 		}
 	default:
@@ -713,8 +793,9 @@ func (a *App) fetchIndex(id string) {
 	if err != nil {
 		return
 	}
+	defer gz.Close()
 	var ix FolderIndex
-	if json.NewDecoder(gz).Decode(&ix) != nil || ix.Node != id {
+	if json.NewDecoder(io.LimitReader(gz, maxPeerIndexBytes)).Decode(&ix) != nil || ix.Node != id {
 		return
 	}
 	a.mu.Lock()
@@ -766,13 +847,14 @@ func (a *App) fetchStoredIndexes(peers []string) {
 			if resp.StatusCode == 200 {
 				if gz, err := gzip.NewReader(resp.Body); err == nil {
 					var ix FolderIndex
-					if json.NewDecoder(gz).Decode(&ix) == nil && ix.Node == id && ix.At > at {
+					if json.NewDecoder(io.LimitReader(gz, maxPeerIndexBytes)).Decode(&ix) == nil && ix.Node == id && ix.At > at {
 						a.mu.Lock()
 						a.indexes[id] = &ix
 						a.mu.Unlock()
 						a.vault.Save("index-"+id+".dat", &ix)
 						ok = true
 					}
+					gz.Close()
 				}
 			}
 			resp.Body.Close()
@@ -1074,6 +1156,10 @@ func (a *App) hStorageSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if s.Opts == nil {
 		s.Opts = map[string]string{}
 	}
+	if err := validateStorageFields(&s); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	id := in.ID
@@ -1147,6 +1233,10 @@ func (a *App) hStorageTest(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if s.Opts == nil {
 		s.Opts = map[string]string{}
+	}
+	if err := validateStorageFields(&s); err != nil {
+		fail(w, 400, err.Error())
+		return
 	}
 	start := time.Now()
 	s.Opts["folders"] = "" // the test lists every folder, for choosing which the site may use
