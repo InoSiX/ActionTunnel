@@ -98,7 +98,7 @@ func (c *FrontDoorCfg) path(name string) *FDPath {
 
 // fdViews: the web interface's screens by the names the front door knows them by.
 var fdViews = map[string]string{"voice": "voice", "watch_together": "watch", "watch-together": "watch", "watch": "watch", "watchtogether": "watch",
-	"rooms": "rooms", "files": "files", "home": "home", "monitor": "monitor", "remote": "remote", "remote_desktop": "remote", "chat": "chat",
+	"rooms": "rooms", "files": "files", "home": "home", "monitor": "monitor", "remote": "remote", "remote_desktop": "remote", "chat": "chat", "irc": "chat",
 	"clipboard": "clip", "clip": "clip", "transfers": "transfers", "tasks": "tasks", "map": "map", "network": "map", "tools": "tools",
 	"settings": "settings", "admin": "admin", "deploy": "deploy", "deployment": "deploy", "vpn": "vpn", "wake": "wol", "addons": "addons",
 	"activities": "activities", "usage": "usage", "media": "media", "backups": "backups", "connectors": "connectors"}
@@ -175,6 +175,7 @@ var fd = struct {
 	mapped    bool
 	mapErr    string
 	mappedExt int
+	mapVia    string // "upnp", "router" (the router's own port forward)
 	srv       *http.Server
 }{}
 
@@ -185,6 +186,7 @@ func (a *App) frontDoorPort() int { return a.node.Port + 5 }
 func (a *App) frontDoorLoop() {
 	time.Sleep(5 * time.Second)
 	lastMap := time.Time{}
+	mapEvery := 20 * time.Minute
 	for {
 		a.mu.Lock()
 		on := a.inSite() && a.frontDoorCfgLocked().On
@@ -204,9 +206,13 @@ func (a *App) frontDoorLoop() {
 		}
 		if on && holder {
 			a.frontDoorCert(&cfg, false)
-			if upnp && time.Since(lastMap) > 20*time.Minute {
+			// every 20 minutes when open, every 2 while it is not
+			if upnp && time.Since(lastMap) > mapEvery {
 				lastMap = time.Now()
-				a.frontDoorMap(port, cfg.outPort())
+				mapEvery = 2 * time.Minute
+				if a.frontDoorMap(port, cfg.outPort(), cfg.Conn) {
+					mapEvery = 20 * time.Minute
+				}
 			}
 		} else if on && cfg.certSrc() == "paste" {
 			a.frontDoorCert(&cfg, false) // a pasted certificate costs nothing to load anywhere
@@ -214,10 +220,12 @@ func (a *App) frontDoorLoop() {
 		if !holder || !on {
 			fd.Lock()
 			if fd.mapped {
-				ext := fd.mappedExt
-				fd.mapped, fd.mappedExt = false, 0
+				ext, via := fd.mappedExt, fd.mapVia
+				fd.mapped, fd.mappedExt, fd.mapVia = false, 0, ""
 				fd.Unlock()
-				upnpUnmap(ext, "TCP") // another device holds the role now: it maps the port
+				if via == "upnp" {
+					upnpUnmap(ext, "TCP")
+				} // a router rule stays: the next master points it at itself // another device holds the role now: it maps the port
 				lastMap = time.Time{}
 			} else {
 				fd.Unlock()
@@ -278,19 +286,28 @@ func (a *App) frontDoorStop() {
 	}
 }
 
-func (a *App) frontDoorMap(port, ext int) {
-	_, err := upnpMapFree(port, "TCP", "Action Tunnel front door", ext, nil, nil)
+// frontDoorMap opens the outside port: UPnP first (only that outside port: another one is no
+// use to names without a port number), then, when the router refuses it, the router's own
+// port forward through the ASUS router addon. Reports whether the port is open.
+func (a *App) frontDoorMap(port, ext int, connID string) bool {
+	err := upnpMapExact(ext, port, "TCP", "Action Tunnel front door")
+	via := "upnp"
+	if err != nil {
+		upErr := err
+		if ferr := a.asusForward(connID, ext, port); ferr == nil {
+			err, via = nil, "router"
+		} else {
+			err = fmt.Errorf("UPnP: %v; router port forward: %v", upErr, ferr)
+		}
+	}
 	fd.Lock()
 	defer fd.Unlock()
-	// upnpMapFree tries other ports when ext is taken; only ext itself is any use here
 	if err == nil {
-		if e := upnpEntry(ext, "TCP"); e != nil && e["to"] != "" && strings.HasSuffix(e["to"], ":"+strconv.Itoa(port)) {
-			fd.mapped, fd.mappedExt, fd.mapErr = true, ext, ""
-			return
-		}
-		err = fmt.Errorf("the router has outside port %d in use for something else", ext)
+		fd.mapped, fd.mappedExt, fd.mapErr, fd.mapVia = true, ext, "", via
+		return true
 	}
-	fd.mapped, fd.mapErr = false, err.Error()
+	fd.mapped, fd.mapErr, fd.mapVia = false, err.Error(), ""
+	return false
 }
 
 // frontDoorCert loads or refreshes the certificate. now: fetch from the router even when
@@ -432,10 +449,9 @@ func saveFrontDoorCopy(dir string, c, k []byte) {
 
 // ---------- the certificate from the ASUS router ----------
 
-// asusFetchCert copies the router's HTTPS certificate and key: the file its web page's
-// Export button downloads (cert_key.tar, holding cert.pem and key.pem). The router keeps
-// it renewed with Let's Encrypt for its ASUS DDNS name.
-func (a *App) asusFetchCert(connID string) ([]byte, []byte, error) {
+// asusRouter: the ASUS router addon's connection (its own sign-in when it runs on this
+// device: ASUS routers allow one session at a time). connID "" = the first one.
+func (a *App) asusRouter(connID string) (*asusConn, error) {
 	a.mu.Lock()
 	var rec *ConnRec
 	var rt *connRuntime
@@ -452,9 +468,8 @@ func (a *App) asusFetchCert(connID string) ([]byte, []byte, error) {
 	}
 	a.mu.Unlock()
 	if rec == nil {
-		return nil, nil, errors.New("add the ASUS router addon (Addons › Add) with the router's user name and password first; the certificate is copied through it")
+		return nil, errors.New("add the ASUS router addon (Addons › Add) with the router's user name and password first; the certificate is copied through it")
 	}
-	// the addon's own sign-in when it runs on this device: ASUS routers allow one session at a time
 	var r *asusConn
 	if rt != nil {
 		rt.mu.Lock()
@@ -463,9 +478,20 @@ func (a *App) asusFetchCert(connID string) ([]byte, []byte, error) {
 	}
 	if r == nil {
 		if rec.Settings["url"] == "" {
-			return nil, nil, errors.New("the ASUS router addon has no router address")
+			return nil, errors.New("the ASUS router addon has no router address")
 		}
 		r = newAsus(rec.Settings)
+	}
+	return r, nil
+}
+
+// asusFetchCert copies the router's HTTPS certificate and key: the file its web page's
+// Export button downloads (cert_key.tar, holding cert.pem and key.pem). The router keeps
+// it renewed with Let's Encrypt for its ASUS DDNS name.
+func (a *App) asusFetchCert(connID string) ([]byte, []byte, error) {
+	r, err := a.asusRouter(connID)
+	if err != nil {
+		return nil, nil, err
 	}
 	b, err := r.req("GET", "/cert_key.tar", nil)
 	if err != nil {
@@ -780,7 +806,7 @@ func (a *App) hFrontDoor(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		cfg.KeyPEM = "set"
 	}
 	fd.Lock()
-	st := map[string]any{"listening": fd.listening, "listenErr": fd.listenErr, "mapped": fd.mapped, "mapErr": fd.mapErr, "source": fd.source, "certErr": fd.certErr,
+	st := map[string]any{"listening": fd.listening, "listenErr": fd.listenErr, "mapped": fd.mapped, "mapErr": fd.mapErr, "mapVia": fd.mapVia, "source": fd.source, "certErr": fd.certErr,
 		"names": fd.names, "fetched": unixOr0(fd.fetched)}
 	if fd.cert != nil {
 		st["notAfter"] = fd.notAfter.Unix()
