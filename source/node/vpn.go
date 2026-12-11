@@ -432,6 +432,10 @@ func (t *fwdTun) onTCP(r *tcp.ForwarderRequest) {
 	}()
 }
 
+const vpnMaxUDPFlows = 512
+
+var vpnUDPSem = make(chan struct{}, vpnMaxUDPFlows)
+
 func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 	id := r.ID()
 	client := id.RemoteAddress.String()
@@ -455,14 +459,21 @@ func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 		in.Close()
 		return
 	}
+	select {
+	case vpnUDPSem <- struct{}{}:
+	default:
+		vpnNote(client, "udp", dst, "dropped")
+		in.Close()
+		return
+	}
 	vpnNote(client, "udp", dst, "ok")
 	go func() {
-		defer in.Close()
+		defer func() { <-vpnUDPSem }()
 		out, err := net.Dial("udp", dst)
 		if err != nil {
+			in.Close()
 			return
 		}
-		defer out.Close()
 		done := make(chan struct{}, 2)
 		cp := func(w net.Conn, rd net.Conn) {
 			buf := make([]byte, 65535)
@@ -480,6 +491,9 @@ func (t *fwdTun) onUDP(r *udp.ForwarderRequest) {
 		}
 		go cp(out, in)
 		go cp(in, out)
+		<-done
+		in.Close()
+		out.Close()
 		<-done
 	}()
 }

@@ -250,7 +250,15 @@ func mcpCall(h http.Handler, orig *http.Request, method, path, node string, hdr 
 	h.ServeHTTP(rec, req)
 	out := rec.buf.Bytes()
 	if rec.cut {
-		out = append(out[:len(out):len(out)], []byte(mcpCutMark)...)
+		if strings.Contains(strings.ToLower(rec.hdr.Get("Content-Type")), "json") && !strings.HasPrefix(path, "/api/fs/read") {
+			b, _ := json.Marshal(map[string]any{
+				"truncated": true,
+				"error":     fmt.Sprintf("response exceeded %d bytes and was truncated", mcpMaxText),
+			})
+			out = b
+		} else {
+			out = append(out[:len(out):len(out)], []byte(mcpCutMark)...)
+		}
 	}
 	if rec.code == 0 {
 		rec.code = 200

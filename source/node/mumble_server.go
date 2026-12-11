@@ -315,27 +315,40 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	return u.Name, mumbleDisplay(u.Name, dev), nil
 }
 
+const (
+	mumblePreAuthMaxFrame  = 64 << 10
+	mumblePreAuthMaxFrames = 50
+	mumblePreAuthTimeout   = 30 * time.Second
+	mumblePostAuthMaxFrame = 2 << 20
+)
+
 func (ms *mumbleServer) serve(c net.Conn) {
 	defer c.Close()
 	ip, _, _ := net.SplitHostPort(c.RemoteAddr().String())
-	read := func() (uint16, []byte, error) {
+	read := func(maxFrame uint32, refresh bool) (uint16, []byte, error) {
 		h := make([]byte, 6)
-		c.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if refresh {
+			c.SetReadDeadline(time.Now().Add(90 * time.Second))
+		}
 		if _, err := io.ReadFull(c, h); err != nil {
 			return 0, nil, err
 		}
 		n := binary.BigEndian.Uint32(h[2:])
-		if n > 2<<20 { // a picture message is up to 1 MiB (0.7.7)
+		if n > maxFrame {
 			return 0, nil, errors.New("too large")
 		}
 		b := make([]byte, n)
 		_, err := io.ReadFull(c, b)
 		return binary.BigEndian.Uint16(h), b, err
 	}
-	// the client's Version, then Authenticate
+	// the client's Version, then Authenticate (bounded size, frame count and total time)
+	c.SetReadDeadline(time.Now().Add(mumblePreAuthTimeout))
 	var name, pass string
-	for name == "" && pass == "" {
-		t, b, err := read()
+	for frames := 0; name == "" && pass == ""; frames++ {
+		if frames >= mumblePreAuthMaxFrames {
+			return
+		}
+		t, b, err := read(mumblePreAuthMaxFrame, false)
 		if err != nil {
 			return
 		}
@@ -427,7 +440,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		ms.mu.Unlock()
 	}()
 	for {
-		t, b, err := read()
+		t, b, err := read(mumblePostAuthMaxFrame, true)
 		if err != nil {
 			return
 		}

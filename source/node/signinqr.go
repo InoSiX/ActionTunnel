@@ -459,9 +459,19 @@ func (a *App) validSQUse(r, prev *Record) error {
 	if u == nil || !strings.HasPrefix(r.ID, u.Q+".") {
 		return errors.New("bad sign-in code use")
 	}
+	now := time.Now().Unix()
+	if now-u.At > (sqMaxDays+7)*86400 {
+		return errors.New("sign-in code use expired")
+	}
+	if qr := a.db.Recs[rkey("signinqr", u.Q)]; qr != nil && qr.Del && now-qr.Ver/1e9 > 86400 {
+		return errors.New("sign-in code was revoked")
+	}
 	x := decode[SigninQRRec](a.recGet("signinqr", u.Q))
 	if x == nil {
 		return nil
+	}
+	if now > x.Exp+86400 {
+		return errors.New("sign-in code expired")
 	}
 	p, _, _ := strings.Cut(x.Cert, ".")
 	pb, _ := base64.RawURLEncoding.DecodeString(p)
@@ -473,4 +483,37 @@ func (a *App) validSQUse(r, prev *Record) error {
 		return errors.New("sign-in code use not signed by its code")
 	}
 	return nil
+}
+
+// pruneSQUseLocked drops scan records belonging to expired or long-revoked sign-in codes.
+// Caller holds a.mu.
+func (a *App) pruneSQUseLocked() {
+	now := time.Now().Unix()
+	const maxAge = (sqMaxDays + 7) * 86400
+	changed := false
+	for k, rr := range a.db.Recs {
+		if rr.Kind != "squse" {
+			continue
+		}
+		u := decode[SQUseRec](rr)
+		stale := u == nil || now-u.At > maxAge
+		if !stale {
+			if qr := a.db.Recs[rkey("signinqr", u.Q)]; qr != nil {
+				if qr.Del {
+					if now-qr.Ver/1e9 > 86400 {
+						stale = true
+					}
+				} else if x := decode[SigninQRRec](qr); x != nil && now > x.Exp+86400 {
+					stale = true
+				}
+			}
+		}
+		if stale {
+			delete(a.db.Recs, k)
+			changed = true
+		}
+	}
+	if changed {
+		a.dirtyDB()
+	}
 }

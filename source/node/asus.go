@@ -31,6 +31,8 @@ import (
 
 const asusUA = "asusrouter-Android-DUTUtil-1.0.0.245"
 
+var asusUptimeRe = regexp.MustCompile(`\((\d+) secs`)
+
 type asusConn struct {
 	base, user, pass string
 	cl               *http.Client
@@ -259,7 +261,7 @@ func (r *asusConn) View() (*ConnView, error) {
 	model, fw := rawStr(m, "productid"), strings.Trim(rawStr(m, "firmver")+"."+rawStr(m, "buildno")+"_"+rawStr(m, "extendno"), "._")
 	// uptime: "Thu, 01 Jan 1970 …(12345 secs since boot)"
 	up := 0.0
-	if x := regexp.MustCompile(`\((\d+) secs`).FindStringSubmatch(string(m["uptime"])); x != nil {
+	if x := asusUptimeRe.FindStringSubmatch(string(m["uptime"])); x != nil {
 		up, _ = strconv.ParseFloat(x[1], 64)
 	}
 	var mem map[string]any

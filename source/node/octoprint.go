@@ -215,6 +215,15 @@ func (o *octo) View() (*ConnView, error) {
 			State string `json:"state"`
 			Port  string `json:"port"`
 		} `json:"current"`
+		Options struct {
+			Ports    []string         `json:"ports"`
+			Bauds    []int            `json:"baudrates"`
+			Profiles []map[string]any `json:"printerProfiles"`
+			PortPref string           `json:"portPreference"`
+			BaudPref int              `json:"baudratePreference"`
+			ProfPref string           `json:"printerProfilePreference"`
+			Auto     bool             `json:"autoconnect"`
+		} `json:"options"`
 	}
 	o.do("GET", "/api/connection", nil, &conn)
 	var pr struct {
@@ -253,18 +262,6 @@ func (o *octo) View() (*ConnView, error) {
 		streamU = o.local(o.camFixed)
 	}
 	psu := o.psuState()
-	var conn2 struct {
-		Options struct {
-			Ports    []string         `json:"ports"`
-			Bauds    []int            `json:"baudrates"`
-			Profiles []map[string]any `json:"printerProfiles"`
-			PortPref string           `json:"portPreference"`
-			BaudPref int              `json:"baudratePreference"`
-			ProfPref string           `json:"printerProfilePreference"`
-			Auto     bool             `json:"autoconnect"`
-		} `json:"options"`
-	}
-	o.do("GET", "/api/connection", nil, &conn2)
 	state := job.State
 	if prErr != nil || state == "" {
 		state = conn.Current.State
@@ -326,7 +323,7 @@ func (o *octo) View() (*ConnView, error) {
 	}
 	snap := snapU != "" || streamU != ""
 	profiles := []map[string]string{}
-	for _, p := range conn2.Options.Profiles {
+	for _, p := range conn.Options.Profiles {
 		profiles = append(profiles, map[string]string{"id": fmt.Sprint(p["id"]), "name": fmt.Sprint(p["name"])})
 	}
 	// 0.7.2: say what is actually going on, from OctoPrint's connection state and the power
@@ -357,8 +354,8 @@ func (o *octo) View() (*ConnView, error) {
 		Raw: map[string]any{"kind": "octoprint", "state": state, "flags": pr.State.Flags, "temps": temps, "file": job.Job.File.Name, "filePath": job.Job.File.Path,
 			"progress": pct, "left": left, "elapsed": elapsed, "estimated": job.Job.Estimated, "port": conn.Current.Port, "free": fl.Free, "total": fl.Total, "webcam": snap, "stream": streamU != "",
 			"printerError": errStr(prErr), "psu": psu,
-			"conn": map[string]any{"ports": conn2.Options.Ports, "bauds": conn2.Options.Bauds, "profiles": profiles, "auto": conn2.Options.Auto,
-				"port": firstNE(o.port, conn2.Options.PortPref), "baud": firstNE(o.baud, strconv.Itoa(conn2.Options.BaudPref)), "profile": firstNE(o.profile, conn2.Options.ProfPref)}},
+			"conn": map[string]any{"ports": conn.Options.Ports, "bauds": conn.Options.Bauds, "profiles": profiles, "auto": conn.Options.Auto,
+				"port": firstNE(o.port, conn.Options.PortPref), "baud": firstNE(o.baud, strconv.Itoa(conn.Options.BaudPref)), "profile": firstNE(o.profile, conn.Options.ProfPref)}},
 		Columns: []map[string]any{{"key": "name", "label": "File"}, {"key": "size", "label": "Size"}, {"key": "date", "label": "Uploaded"}},
 		Items:   items,
 		Actions: []map[string]any{{"id": "webui", "label": "Open OctoPrint"}, {"id": "pause", "label": "Pause"}, {"id": "resume", "label": "Resume"}, {"id": "cancel", "label": "Cancel print", "confirm": "Cancel the print in progress?", "danger": true},

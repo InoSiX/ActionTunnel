@@ -192,7 +192,8 @@ func (a *App) hServiceAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if strings.EqualFold(in.Name, "ActionTunnel") && in.Action != "restart" {
+	base := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Name)), ".service")
+	if base == "actiontunnel" && in.Action != "restart" {
 		fail(w, 403, "Action Tunnel cannot stop itself remotely")
 		return
 	}

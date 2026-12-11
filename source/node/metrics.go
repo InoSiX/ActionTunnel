@@ -319,6 +319,37 @@ func (m *Metrics) slowLoop() {
 	}
 }
 
+// parseSensorLine decodes one JSON line from ActionTunnel.Sensors.exe, skipping any
+// individual sensor sample that fails to decode or carries a missing/non-finite reading.
+func parseSensorLine(line []byte) ([]Sensor, bool) {
+	var msg struct {
+		Sensors []json.RawMessage `json:"sensors"`
+	}
+	if json.Unmarshal(line, &msg) != nil || msg.Sensors == nil {
+		return nil, false
+	}
+	live := make([]Sensor, 0, len(msg.Sensors))
+	for _, raw := range msg.Sensors {
+		var s struct {
+			HW    string   `json:"hw"`
+			Name  string   `json:"name"`
+			Kind  string   `json:"kind"`
+			Value *float64 `json:"value"`
+		}
+		if json.Unmarshal(raw, &s) != nil || s.Value == nil {
+			continue
+		}
+		if math.IsNaN(*s.Value) || math.IsInf(*s.Value, 0) {
+			continue // a reading JSON cannot carry (0.6.6)
+		}
+		sens := Sensor{HW: s.HW, Name: s.Name, Kind: s.Kind, Value: *s.Value}
+		if !notLive(sens) {
+			live = append(live, sens)
+		}
+	}
+	return live, true
+}
+
 // sensorHelper runs ActionTunnel.Sensors.exe (LibreHardwareMonitor) on Windows and reads its JSON lines.
 func (m *Metrics) sensorHelper() {
 	if runtime.GOOS != "windows" {
@@ -343,17 +374,7 @@ func (m *Metrics) sensorHelper() {
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 1<<20), 4<<20)
 		for sc.Scan() {
-			var msg struct{ Sensors []Sensor }
-			if json.Unmarshal(sc.Bytes(), &msg) == nil {
-				live := msg.Sensors[:0]
-				for _, s := range msg.Sensors {
-					if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) {
-						continue // a reading JSON cannot carry (0.6.6)
-					}
-					if !notLive(s) {
-						live = append(live, s)
-					}
-				}
+			if live, ok := parseSensorLine(sc.Bytes()); ok {
 				m.mu.Lock()
 				m.helperS, m.helperT = live, time.Now()
 				m.mu.Unlock()

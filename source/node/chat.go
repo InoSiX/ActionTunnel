@@ -523,6 +523,50 @@ func ircFailClear(ip string, ts time.Time) {
 	}
 }
 
+var ircDevRe = regexp.MustCompile(`[^\p{L}\p{N}_\-.]`)
+
+func pruneIRCFails() {
+	now := time.Now()
+	ircFails.Lock()
+	for ip, l := range ircFails.m {
+		kept := l[:0]
+		for _, t := range l {
+			if now.Sub(t) < 5*time.Minute {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(ircFails.m, ip)
+		} else {
+			ircFails.m[ip] = kept
+		}
+	}
+	ircFails.Unlock()
+}
+
+func isSixDigits(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < 6; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// splitPwTOTP splits a trailing :123456 TOTP code off raw only when hasTOTP is true
+// and the part after the last ':' is six digits, so passwords containing ':' still work.
+func splitPwTOTP(raw string, hasTOTP bool) (pw, code string) {
+	if hasTOTP {
+		if i := strings.LastIndexByte(raw, ':'); i >= 0 && isSixDigits(raw[i+1:]) {
+			return raw[:i], raw[i+1:]
+		}
+	}
+	return raw, ""
+}
+
 func (a *App) ircServe(c net.Conn) {
 	defer c.Close()
 	ip, _, _ := net.SplitHostPort(c.RemoteAddr().String())
@@ -588,11 +632,11 @@ func (a *App) ircServe(c net.Conn) {
 			case "USER":
 				// the server password is account:password[:2fa-code]; the nick picks the device name
 				ts, allowed := ircFailTake(ip)
-				user, pw, _ := strings.Cut(pass, ":")
-				pw, code, _ := strings.Cut(pw, ":")
+				user, restPw, _ := strings.Cut(pass, ":")
 				a.mu.Lock()
 				u := a.userRec(strings.ToLower(user))
 				a.mu.Unlock()
+				pw, code := splitPwTOTP(restPw, u != nil && u.TOTP != "")
 				ok := allowed && u != nil && u.Status == "active" && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
 				if !ok {
 					time.Sleep(time.Second)
@@ -608,7 +652,7 @@ func (a *App) ircServe(c net.Conn) {
 				if dev == "" || strings.EqualFold(dev, u.Name) {
 					dev = "irc"
 				}
-				ic.user, ic.dev = u.Name, regexp.MustCompile(`[^\p{L}\p{N}_\-.]`).ReplaceAllString(dev, "")
+				ic.user, ic.dev = u.Name, ircDevRe.ReplaceAllString(dev, "")
 				ic.full = u.Name + "@" + ic.dev
 				ic.nick = ircNick(ic.full)
 				registered = true

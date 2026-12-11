@@ -1831,9 +1831,13 @@ func (a *App) hSavedJobSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
-	for _, x := range append(append([]string{}, in.Src...), in.Dst) {
+	locs := append(append([]string{}, in.Src...), in.Dst)
+	if in.Mode == "website" { // only the destination is a location
+		locs = []string{in.Dst}
+	}
+	for i, x := range locs {
 		l, _ := parseLoc(x)
-		if err := a.fsAuth(c, l, x == in.Dst); err != nil {
+		if err := a.fsAuth(c, l, i == len(locs)-1 || in.Mode == "move"); err != nil {
 			fail(w, 403, err.Error())
 			return
 		}

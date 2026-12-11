@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -343,6 +344,8 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+var speedRunning atomic.Bool
+
 func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Target string
@@ -352,6 +355,10 @@ func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if !speedRunning.CompareAndSwap(false, true) {
+		fail(w, 429, "a speed test is already running")
+		return
+	}
 	if in.MB <= 0 || in.MB > 2000 {
 		in.MB = 200
 	}
@@ -359,6 +366,7 @@ func (a *App) hSpeed(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id := randHex(6)
 	speedTests.Store(id, t)
 	go func() {
+		defer speedRunning.Store(false)
 		defer time.AfterFunc(10*time.Minute, func() { speedTests.Delete(id) })
 		set := func(f func()) { t.mu.Lock(); f(); t.mu.Unlock() }
 		// latency: the best of five round trips
@@ -487,16 +495,23 @@ func (a *App) hAdapterAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		ch := make(chan struct{})
 		revertMu.Lock()
+		if old, ok := reverts[in.Name]; ok {
+			close(old)
+		}
 		reverts[in.Name] = ch
 		revertMu.Unlock()
 		go func() {
+			t := time.NewTimer(time.Duration(in.Revert) * time.Second)
+			defer t.Stop()
 			select {
 			case <-ch:
-			case <-time.After(time.Duration(in.Revert) * time.Second):
+			case <-t.C:
 				logf("safety timer: re-enabling adapter %s", in.Name)
 				adapterAction(in.Name, "enable")
 				revertMu.Lock()
-				delete(reverts, in.Name)
+				if reverts[in.Name] == ch {
+					delete(reverts, in.Name)
+				}
 				revertMu.Unlock()
 			}
 		}()

@@ -85,13 +85,16 @@ type WakeMAC struct {
 	Wired bool   `json:"wired"`
 }
 
-var virtualAdapter = regexp.MustCompile(`(?i)vethernet|vmware|virtualbox|hyper-v|loopback|bluetooth|tap|wireguard|tailscale|zerotier|docker|^veth|^br-|^virbr|^wg|^tun|^utun|npcap|vpn`)
+var (
+	virtualAdapter    = regexp.MustCompile(`(?i)vethernet|vmware|virtualbox|hyper-v|loopback|bluetooth|tap|wireguard|tailscale|zerotier|docker|^veth|^br-|^virbr|^wg|^tun|^utun|npcap|vpn`)
+	wirelessAdapterRe = regexp.MustCompile(`(?i)wi-?fi|wireless|wlan|^wl`)
+)
 
 func wirelessAdapter(name string) bool {
 	if fileExists("/sys/class/net/" + name + "/wireless") {
 		return true
 	}
-	return regexp.MustCompile(`(?i)wi-?fi|wireless|wlan|^wl`).MatchString(name)
+	return wirelessAdapterRe.MatchString(name)
 }
 
 // updateWakeMACs merges the current physical adapters into the remembered list. Caller holds a.mu.
@@ -142,6 +145,33 @@ func (a *App) beaconMAC(b beacon) string {
 	m := hmac.New(sha256.New, a.node.SiteKey)
 	fmt.Fprintf(m, "%s|%s|%d|%s|%d", b.ID, b.Name, b.Port, b.Site, b.TS)
 	return hex.EncodeToString(m.Sum(nil))
+}
+
+// recordBeaconLocked stores an unpaired LAN beacon, pruning stale entries and evicting
+// the oldest entry at cap instead of refusing new devices. Caller holds a.mu.
+func (a *App) recordBeaconLocked(b beacon, from string, now time.Time) {
+	if a.beacons == nil {
+		a.beacons = map[string]beacon{}
+	}
+	for id, old := range a.beacons {
+		if now.Sub(old.seen) >= 30*time.Second {
+			delete(a.beacons, id)
+		}
+	}
+	if _, exists := a.beacons[b.ID]; !exists && len(a.beacons) >= 64 {
+		oldestID := ""
+		var oldestTime time.Time
+		for id, old := range a.beacons {
+			if oldestID == "" || old.seen.Before(oldestTime) {
+				oldestID, oldestTime = id, old.seen
+			}
+		}
+		if oldestID != "" {
+			delete(a.beacons, oldestID)
+		}
+	}
+	b.from, b.seen = from, now
+	a.beacons[b.ID] = b
 }
 
 // discoveryRestart reopens the discovery socket, e.g. after a wake from sleep.
@@ -245,9 +275,8 @@ func (a *App) discoveryOn(c *net.UDPConn) {
 				s.Ports[b.Name] = b.Port
 			}
 			s.Seen = time.Now()
-		case b.Site == "" && len(a.beacons) < 64:
-			b.from, b.seen = from.IP.String(), time.Now()
-			a.beacons[b.ID] = b
+		case b.Site == "":
+			a.recordBeaconLocked(b, from.IP.String(), time.Now())
 		case a.inSite() && b.Site == a.node.SiteID && hmac.Equal([]byte(b.MAC), []byte(a.beaconMAC(b))) && time.Since(time.Unix(b.TS, 0)).Abs() < 2*time.Minute:
 			if a.recGet("node", b.ID) != nil {
 				a.online[b.ID] = time.Now()
@@ -864,7 +893,14 @@ func (a *App) netChangeLoop() {
 		return b.String()
 	}
 	last := sig()
-	for range time.Tick(15 * time.Second) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+		case <-a.stopCh:
+			return
+		}
 		now := sig()
 		if now == last {
 			continue

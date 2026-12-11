@@ -218,6 +218,8 @@ func asDNSErr(err error, de **net.DNSError) bool {
 	return false
 }
 
+var vpnDNSSem = make(chan struct{}, 64)
+
 // serveVPNDNS answers lookups sent to the holder's tunnel address on one UDP flow.
 func serveVPNDNS(in net.Conn, client string) {
 	defer in.Close()
@@ -229,7 +231,13 @@ func serveVPNDNS(in net.Conn, client string) {
 			return
 		}
 		q := append([]byte(nil), buf[:n]...)
+		select {
+		case vpnDNSSem <- struct{}{}:
+		default:
+			continue
+		}
 		go func() {
+			defer func() { <-vpnDNSSem }()
 			r, name, ok := vpnDNSAnswer(q)
 			res := "ok"
 			if !ok {

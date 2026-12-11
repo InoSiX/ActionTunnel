@@ -114,6 +114,41 @@ func (a *App) hRcloneInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"ok": true, "version": line, "path": dst})
 }
 
+// parseSHA256Sums finds the expected lowercase hex SHA-256 for filename in a SHA256SUMS file.
+func parseSHA256Sums(sums []byte, filename string) (string, bool) {
+	sc := bufio.NewScanner(bytes.NewReader(sums))
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		h := strings.ToLower(fields[0])
+		if len(h) != 64 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./")
+		if name == filename {
+			return h, true
+		}
+	}
+	return "", false
+}
+
+// verifySHA256Sums verifies data against filename's hash in sums.
+func verifySHA256Sums(sums []byte, filename string, data []byte) error {
+	want, ok := parseSHA256Sums(sums, filename)
+	if !ok {
+		return fmt.Errorf("rclone SHA256SUMS has no entry for %s", filename)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != want {
+		return fmt.Errorf("rclone download checksum mismatch for %s", filename)
+	}
+	return nil
+}
+
+var rcloneVerRe = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
 // installRclone downloads rclone into the data folder and points this device at it. It
 // answers rclone's version line, the path and, on failure, the HTTP status to report
 // (0.8.8: shared with Install missing programs on a device's page).
@@ -123,8 +158,19 @@ func (a *App) installRclone() (line, dst string, code int, err error) {
 	if osn == "" || arch == "" {
 		return "", "", 400, errors.New("no rclone download for this system")
 	}
-	u := fmt.Sprintf("https://downloads.rclone.org/rclone-current-%s-%s.zip", osn, arch)
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Get(u)
+	// the versioned file: SHA256SUMS lives next to it (the rclone-current-* files have none)
+	vresp, err := httpsGet("https://downloads.rclone.org/version.txt", 30*time.Second)
+	if err != nil {
+		return "", "", 502, errors.New("cannot reach rclone.org: " + err.Error())
+	}
+	vb, _ := io.ReadAll(io.LimitReader(vresp.Body, 256))
+	vresp.Body.Close()
+	ver := strings.TrimPrefix(strings.TrimSpace(string(vb)), "rclone ")
+	if vresp.StatusCode != 200 || !rcloneVerRe.MatchString(ver) {
+		return "", "", 502, errors.New("rclone.org did not say which version is current")
+	}
+	u := fmt.Sprintf("https://downloads.rclone.org/%s/rclone-%s-%s-%s.zip", ver, ver, osn, arch)
+	resp, err := httpsGet(u, 10*time.Minute)
 	if err != nil {
 		return "", "", 502, errors.New("cannot download rclone: " + err.Error())
 	}
@@ -134,6 +180,23 @@ func (a *App) installRclone() (line, dst string, code int, err error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
 	if err != nil {
+		return "", "", 502, err
+	}
+	finalURL := resp.Request.URL
+	sumsURL := finalURL.ResolveReference(&url.URL{Path: "SHA256SUMS"}).String()
+	sresp, err := httpsGet(sumsURL, 30*time.Second)
+	if err != nil {
+		return "", "", 502, errors.New("cannot fetch rclone SHA256SUMS: " + err.Error())
+	}
+	sumsBody, serr := io.ReadAll(io.LimitReader(sresp.Body, 4<<20))
+	sresp.Body.Close()
+	if serr != nil {
+		return "", "", 502, errors.New("cannot read rclone SHA256SUMS: " + serr.Error())
+	}
+	if sresp.StatusCode != 200 {
+		return "", "", 502, fmt.Errorf("rclone SHA256SUMS answered %d", sresp.StatusCode)
+	}
+	if err := verifySHA256Sums(sumsBody, path.Base(finalURL.Path), body); err != nil {
 		return "", "", 502, err
 	}
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
@@ -155,11 +218,17 @@ func (a *App) installRclone() (line, dst string, code int, err error) {
 		if err != nil {
 			break
 		}
-		tmp := dst + ".new"
-		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		out, err := os.CreateTemp(dir, name+"-*.tmp")
+		var tmp string
 		if err == nil {
+			tmp = out.Name()
 			_, err = io.Copy(out, io.LimitReader(rc, 200<<20))
-			out.Close()
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if err == nil {
+				_ = os.Chmod(tmp, 0o755)
+			}
 		}
 		rc.Close()
 		if err == nil {
@@ -167,6 +236,9 @@ func (a *App) installRclone() (line, dst string, code int, err error) {
 			err = os.Rename(tmp, dst)
 		}
 		if err != nil {
+			if tmp != "" {
+				os.Remove(tmp)
+			}
 			return "", "", 500, err
 		}
 		a.mu.Lock()
@@ -904,11 +976,15 @@ func (a *App) hPublicPackages(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			for _, k := range kids {
-				if k.Type == "file" && pkg.MatchString(k.Name) {
-					out = append(out, map[string]any{"label": lb[0], "icon": lb[1], "platform": e.Name, "name": k.Name, "path": k.Path, "size": k.Size})
-					break
+			var best *ghEntry
+			for i := range kids {
+				k := &kids[i]
+				if k.Type == "file" && pkg.MatchString(k.Name) && (best == nil || deployNewer(k.Name, best.Name)) {
+					best = k
 				}
+			}
+			if best != nil {
+				out = append(out, map[string]any{"label": lb[0], "icon": lb[1], "platform": e.Name, "name": best.Name, "path": best.Path, "size": best.Size})
 			}
 		}
 		pubPkgs.out, pubPkgs.at = out, time.Now()

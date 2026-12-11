@@ -66,8 +66,11 @@ func main() {
 			fail(err.Error())
 		}
 		h := sha256.New()
-		n, _ := io.Copy(h, fh)
+		n, err := io.Copy(h, fh)
 		fh.Close()
+		if err != nil {
+			fail("reading " + full + ": " + err.Error())
+		}
 		e := map[string]string{"url": filepath.ToSlash(p), "sha256": hex.EncodeToString(h.Sum(nil)), "size": strconv.FormatInt(n, 10)}
 		if label != "" {
 			e["label"] = label
@@ -78,8 +81,14 @@ func main() {
 		out[k] = e
 	}
 	for _, l := range links {
-		k, rest, _ := strings.Cut(l, "=")
+		k, rest, ok := strings.Cut(l, "=")
+		if !ok || k == "" {
+			fail("bad -link " + l + " (want key=url:label)")
+		}
 		i := strings.LastIndex(rest, ":")
+		if i <= 0 || i == len(rest)-1 || strings.HasPrefix(rest[i+1:], "//") {
+			fail("bad -link " + l + " (want key=url:label)")
+		}
 		out[k] = map[string]string{"link": rest[:i], "label": rest[i+1:]}
 	}
 	m := map[string]any{"version": *ver, "channel": *ch, "expires": time.Now().Add(time.Duration(*days) * 24 * time.Hour).Unix(), "notes": *notes, "files": out}

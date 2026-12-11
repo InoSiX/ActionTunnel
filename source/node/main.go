@@ -180,6 +180,7 @@ type NodeConf struct {
 type failRec struct {
 	n     int
 	until time.Time
+	last  time.Time
 }
 
 type App struct {
@@ -600,15 +601,25 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	select {}
 }
 
+// listenAddrs returns the host:port addresses to bind. When ListenIPs is set, it binds
+// loopback plus those addresses; otherwise all interfaces.
+func listenAddrs(mode string, listenIPs []string, port int) []string {
+	ps := strconv.Itoa(port)
+	if len(listenIPs) > 0 {
+		addrs := []string{net.JoinHostPort("127.0.0.1", ps)}
+		for _, ip := range listenIPs {
+			addrs = append(addrs, net.JoinHostPort(ip, ps))
+		}
+		return addrs
+	}
+	// VPN mode without chosen addresses keeps listening everywhere: binding only to the VPN
+	// adapters found at start would lock out the LAN and peers when the VPN comes up later
+	return []string{":" + ps}
+}
+
 func (a *App) listen() []*http.Server {
 	tc := &tls.Config{Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS12}
-	addrs := []string{fmt.Sprintf(":%d", a.node.Port)}
-	if (a.node.Mode == "vpn" || len(a.node.ListenIPs) > 0) && len(a.node.ListenIPs) > 0 {
-		addrs = []string{fmt.Sprintf("127.0.0.1:%d", a.node.Port)}
-		for _, ip := range a.node.ListenIPs {
-			addrs = append(addrs, net.JoinHostPort(ip, fmt.Sprint(a.node.Port)))
-		}
-	}
+	addrs := listenAddrs(a.node.Mode, a.node.ListenIPs, a.node.Port)
 	var out []*http.Server
 	h := a.routes()
 	a.mu.Lock()
@@ -1003,6 +1014,8 @@ func clientIP(r *http.Request) string {
 	return h
 }
 
+var _, cgnatNet, _ = net.ParseCIDR("100.64.0.0/10")
+
 func privateIP(s string) bool {
 	ip := net.ParseIP(s)
 	if ip == nil {
@@ -1012,8 +1025,7 @@ func privateIP(s string) bool {
 		return true
 	}
 	// carrier-grade NAT range used by Tailscale and other VPNs
-	_, cg, _ := net.ParseCIDR("100.64.0.0/10")
-	return cg.Contains(ip)
+	return cgnatNet.Contains(ip)
 }
 
 var theApp *App

@@ -471,8 +471,13 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if nv == nil {
 				nv = map[string]string{}
 			}
-			if nv["pass"] == "" && st.SMTP != nil {
-				nv["pass"] = st.SMTP["pass"]
+			if nv["pass"] == "" && st.SMTP != nil && st.SMTP["pass"] != "" {
+				if sameSMTPServer(st.SMTP, nv) {
+					nv["pass"] = st.SMTP["pass"]
+				} else if strings.TrimSpace(nv["host"]) != "" {
+					fail(w, 400, "enter the password again for the new mail server")
+					return
+				}
 			}
 			v, _ = json.Marshal(nv)
 		}
@@ -512,6 +517,12 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	go a.auditLog(c, "site.settings", "", true)
 	okJSON(w)
+}
+
+func sameSMTPServer(old, nv map[string]string) bool {
+	return strings.EqualFold(strings.TrimSpace(old["host"]), strings.TrimSpace(nv["host"])) &&
+		strings.TrimSpace(old["port"]) == strings.TrimSpace(nv["port"]) &&
+		strings.TrimSpace(old["user"]) == strings.TrimSpace(nv["user"])
 }
 
 func (a *App) hWakeDevAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -817,11 +828,19 @@ func (a *App) onlinePeers() []string {
 // ---------- housekeeping ----------
 
 func (a *App) housekeeping() {
-	for range time.Tick(5 * time.Minute) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+		case <-a.stopCh:
+			return
+		}
+		now := time.Now()
 		a.mu.Lock()
 		removed := false
 		for k, v := range a.sessions {
-			if time.Now().After(v.Exp) {
+			if now.After(v.Exp) {
 				delete(a.sessions, k)
 				removed = true
 			}
@@ -830,17 +849,30 @@ func (a *App) housekeeping() {
 			a.sessionsChanged()
 		}
 		for k, v := range a.pairs {
-			if time.Now().After(v.Exp) {
+			if now.After(v.Exp) {
 				delete(a.pairs, k)
 			}
 		}
 		for k, v := range a.fails {
-			if time.Now().After(v.until) && v.n == 0 {
+			if now.After(v.until) && (v.n == 0 || now.Sub(v.last) > 30*time.Minute) {
 				delete(a.fails, k)
 			}
 		}
+		for k, v := range a.beacons {
+			if now.Sub(v.seen) >= 30*time.Second {
+				delete(a.beacons, k)
+			}
+		}
+		a.pruneSQUseLocked()
 		days := a.settings().AuditDays
 		a.mu.Unlock()
+		if a.helper != nil {
+			a.helper.prune()
+		}
+		pruneDSMCache()
+		pruneClipSkip()
+		pruneIRCFails()
+		pruneGuestFails()
 		a.pruneAudit(days)
 	}
 }

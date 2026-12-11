@@ -715,7 +715,7 @@ func traceCmd(host string) (string, []string) {
 }
 
 func installService(exe, dataDir string, port int) error {
-	unit := fmt.Sprintf("[Unit]\nDescription=Action Tunnel\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=%s -data %s\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n", exe, dataDir)
+	unit := fmt.Sprintf("[Unit]\nDescription=Action Tunnel\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=%s -data %s\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n", exe, dataDir) // no -port: it would override the port saved in Settings on every start
 	if err := os.WriteFile("/etc/systemd/system/actiontunnel.service", []byte(unit), 0o644); err != nil {
 		return err
 	}

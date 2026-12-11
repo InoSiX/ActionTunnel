@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -283,7 +284,7 @@ func (a *App) hLocalClip(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "the universal clipboard is off on this PC: choose an account in Settings › General")
 		return
 	}
-	clipSkip.Store(in.Text, in.Text) // do not put it back on this PC when it comes round
+	clipSkipAdd(in.Text) // do not put it back on this PC when it comes round
 	if err := a.clipToHolder(holder, self, ClipItem{Text: in.Text, From: name, FromID: self}, user); err != nil {
 		fail(w, 502, err.Error())
 		return
@@ -291,7 +292,64 @@ func (a *App) hLocalClip(w http.ResponseWriter, r *http.Request) {
 	okJSON(w)
 }
 
-var clipSkip sync.Map // last text sent from here; not applied back
+var clipSkip = struct {
+	sync.Mutex
+	m map[[32]byte]time.Time
+}{m: map[[32]byte]time.Time{}}
+
+const clipSkipTTL = 2 * time.Minute
+
+func pruneClipSkipLocked(now time.Time) {
+	for k, t := range clipSkip.m {
+		if now.Sub(t) >= clipSkipTTL {
+			delete(clipSkip.m, k)
+		}
+	}
+}
+
+func pruneClipSkip() {
+	clipSkip.Lock()
+	pruneClipSkipLocked(time.Now())
+	clipSkip.Unlock()
+}
+
+func clipSkipAdd(text string) {
+	h := sha256.Sum256([]byte(text))
+	now := time.Now()
+	clipSkip.Lock()
+	pruneClipSkipLocked(now)
+	if _, exists := clipSkip.m[h]; !exists && len(clipSkip.m) >= 64 {
+		var oldestK [32]byte
+		var oldestT time.Time
+		first := true
+		for k, t := range clipSkip.m {
+			if first || t.Before(oldestT) {
+				oldestK, oldestT, first = k, t, false
+			}
+		}
+		if !first {
+			delete(clipSkip.m, oldestK)
+		}
+	}
+	clipSkip.m[h] = now
+	clipSkip.Unlock()
+}
+
+func clipSkipHas(text string) bool {
+	h := sha256.Sum256([]byte(text))
+	now := time.Now()
+	clipSkip.Lock()
+	defer clipSkip.Unlock()
+	t, ok := clipSkip.m[h]
+	if !ok {
+		return false
+	}
+	if now.Sub(t) >= clipSkipTTL {
+		delete(clipSkip.m, h)
+		return false
+	}
+	return true
+}
 
 func (a *App) clipToHolder(holder, self string, it ClipItem, user string) error {
 	if holder == self || holder == "" {
@@ -378,10 +436,10 @@ func (a *App) clipFollow() {
 				if it.FromID == self || (it.To != "" && it.To != self) {
 					continue
 				}
-				if v, ok := clipSkip.Load(it.Text); ok && v == it.Text {
+				if clipSkipHas(it.Text) {
 					continue
 				}
-				clipSkip.Store(it.Text, it.Text)
+				clipSkipAdd(it.Text)
 				a.helper.add(HelperCmd{Type: "clip-set", Text: it.Text})
 			}
 		}

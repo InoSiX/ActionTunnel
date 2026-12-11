@@ -42,8 +42,21 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - **Android: Quick Settings tiles (VPN, Wake) ask you to unlock the phone first** when it is locked.
 - **Android: confirmation with fingerprint or face falls back to the screen lock** when the sensor is unavailable, instead of letting the action through. Phones without any screen lock keep working as before.
 - Android: app web pages can no longer open local files.
+- **The TightVNC password is shown only to the person who installed it, once**, and no longer appears in the device list or an install log.
+- **Programs installed for you (TightVNC, VLC, rclone) are checked first:** downloads must stay on https, TightVNC and VLC installers must carry a valid Windows signature, and rclone must match its published checksum.
+- **Saved passwords are not sent to a different server:** changing the mail server (host, port or user) or a connector's address asks for its password again, instead of sending the saved one to the new address.
+- The voice server limits what an unauthenticated connection can send, and VPN forwarding, VPN DNS and speed tests are limited so they cannot exhaust the device.
 
 ## Fixes
+- Long-running devices no longer slowly use more memory: failed sign-in counters, discovery beacons, helper commands, process names, DSM sign-ins, clipboard history and voice/IRC counters are now cleaned up. Background loops stop cleanly when the service stops.
+- IRC chat sign-in with two-factor works for passwords that contain ":".
+- Pi-hole: "Update gravity" signs in again if needed and gets enough time to finish.
+- Downloads page: the newest app package is offered for each system, not the oldest.
+- Linux: the Action Tunnel service can no longer be stopped or disabled from its own Services page (as on Windows).
+- Lockout and backup alerts reach phones with high priority like other warnings.
+- Remote desktop status finds a VNC server that listens only on the network address.
+- Windows: the firewall rule for the remote-screen relay (TURN) is added.
+- OctoPrint: one request per refresh instead of two; the sensor helper no longer drops all sensors because of one bad reading; Assistant (MCP) answers that are too long stay valid JSON.
 - **Windows remote screen: HDR screens and screen mode changes no longer give a garbled picture or crash** the capture; it falls back to the slower capture instead. H.264 encoding no longer drops frames or leaks memory, and large screens convert faster.
 - Windows: the sensor helper keeps reporting when one sensor fails, and no longer reports "Infinity".
 - Windows: game controllers sent from a browser no longer crash the helper with unusual values; WebRTC sessions clean up after themselves; long control messages are no longer cut.

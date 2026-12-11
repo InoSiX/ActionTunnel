@@ -278,7 +278,17 @@ func hasCap(c string) bool {
 // keepAwakeLoop holds the system awake while transfers or scheduled jobs run.
 func (a *App) keepAwakeLoop() {
 	held := false
-	for range time.Tick(15 * time.Second) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+		case <-a.stopCh:
+			if held {
+				keepAwake(false)
+			}
+			return
+		}
 		a.mu.Lock()
 		want := !a.node.KeepAwakeOff
 		a.mu.Unlock()
@@ -654,17 +664,41 @@ type HelperCmd struct {
 	Env     map[string]string `json:"env,omitempty"`
 }
 
+type issuedCmd struct {
+	sess int
+	at   time.Time
+}
+
 type HelperQueue struct {
 	mu      sync.Mutex
 	cmds    []HelperCmd
 	seen    map[int]time.Time
 	results map[string]chan string
-	issued  map[string]int // command ID -> session it was delivered to
+	issued  map[string]issuedCmd // command ID -> session it was delivered to, and when
 	wake    chan struct{}
 }
 
 func newHelperQueue() *HelperQueue {
-	return &HelperQueue{seen: map[int]time.Time{}, results: map[string]chan string{}, issued: map[string]int{}, wake: make(chan struct{}, 1)}
+	return &HelperQueue{seen: map[int]time.Time{}, results: map[string]chan string{}, issued: map[string]issuedCmd{}, wake: make(chan struct{}, 1)}
+}
+
+func (h *HelperQueue) pruneLocked(now time.Time) {
+	for id, it := range h.issued {
+		if now.Sub(it.at) > 15*time.Minute {
+			delete(h.issued, id)
+		}
+	}
+	for s, t := range h.seen {
+		if now.Sub(t) > time.Hour {
+			delete(h.seen, s)
+		}
+	}
+}
+
+func (h *HelperQueue) prune() {
+	h.mu.Lock()
+	h.pruneLocked(time.Now())
+	h.mu.Unlock()
 }
 
 func (h *HelperQueue) add(c HelperCmd) string {
@@ -741,11 +775,15 @@ func (a *App) hHelperPoll(w http.ResponseWriter, r *http.Request) {
 	end := time.Now().Add(25 * time.Second)
 	for {
 		h.mu.Lock()
-		h.seen[sess] = time.Now()
+		now := time.Now()
+		h.seen[sess] = now
+		if len(h.issued) > 256 {
+			h.pruneLocked(now)
+		}
 		var mine, rest []HelperCmd
 		for _, c := range h.cmds {
 			if c.Session == 0 || c.Session == sess {
-				h.issued[c.ID] = sess
+				h.issued[c.ID] = issuedCmd{sess: sess, at: now}
 				mine = append(mine, c)
 			} else {
 				rest = append(rest, c)
@@ -794,7 +832,8 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 	}
 	// a result counts only from the session the command was delivered to
 	a.helper.mu.Lock()
-	want, known := a.helper.issued[in.ID]
+	ent, known := a.helper.issued[in.ID]
+	want := ent.sess
 	if in.Result != "paused" { // a pause is followed by the final answer
 		delete(a.helper.issued, in.ID)
 	}

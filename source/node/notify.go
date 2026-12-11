@@ -439,7 +439,14 @@ func cachedServices() []Svc {
 
 func (a *App) alertLoop() {
 	prevOnline := map[string]bool{}
-	for range time.Tick(15 * time.Second) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+		case <-a.stopCh:
+			return
+		}
 		a.mu.Lock()
 		if !a.inSite() {
 			a.mu.Unlock()
@@ -800,7 +807,14 @@ func (a *App) scheduler() {
 	schedMu.Unlock()
 	idleSince := time.Time{}
 	timerAt := map[string]int64{}
-	for range time.Tick(20 * time.Second) {
+	t := time.NewTicker(20 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+		case <-a.stopCh:
+			return
+		}
 		a.mu.Lock()
 		if !a.inSite() {
 			a.mu.Unlock()

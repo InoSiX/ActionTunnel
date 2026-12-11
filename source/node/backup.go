@@ -89,7 +89,7 @@ func (a *App) runBackup() (string, error) {
 	}
 	a.vault.Save("backup.dat", bc)
 	if err != nil {
-		a.raise("backup_failed", "", "Backup failed", a.node.Name+" could not write its backup to "+bc.Dir+": "+err.Error(), "warn")
+		a.raise("backup_failed", "", "Backup failed", a.node.Name+" could not write its backup to "+bc.Dir+": "+err.Error(), "warning")
 		return "", err
 	}
 	logf("backup written to %s", file)

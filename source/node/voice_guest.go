@@ -264,6 +264,25 @@ var guestFails = struct {
 	m map[string][]time.Time
 }{m: map[string][]time.Time{}}
 
+func pruneGuestFails() {
+	now := time.Now()
+	guestFails.Lock()
+	for ip, l := range guestFails.m {
+		kept := l[:0]
+		for _, t := range l {
+			if now.Sub(t) < 10*time.Minute {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(guestFails.m, ip)
+		} else {
+			guestFails.m[ip] = kept
+		}
+	}
+	guestFails.Unlock()
+}
+
 // GET /guest: the page a guest link opens (no sign-in).
 func (a *App) hGuestPage(w http.ResponseWriter, r *http.Request) {
 	b, _ := webFS.ReadFile("web/guest.html")
@@ -280,12 +299,19 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, local bool, err error) {
 		guestFails.Lock()
-		recent := 0
+		now := time.Now()
+		kept := guestFails.m[ip][:0]
 		for _, t := range guestFails.m[ip] {
-			if time.Since(t) < 10*time.Minute {
-				recent++
+			if now.Sub(t) < 10*time.Minute {
+				kept = append(kept, t)
 			}
 		}
+		if len(kept) == 0 {
+			delete(guestFails.m, ip)
+		} else {
+			guestFails.m[ip] = kept
+		}
+		recent := len(kept)
 		guestFails.Unlock()
 		if recent >= 10 {
 			return "", "", "", "", false, errors.New("too many tries: wait a few minutes")

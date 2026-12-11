@@ -338,27 +338,38 @@ func (p *piholeConn) Action(action string, items []string, args map[string]strin
 			// streams the log while it works; the call returns when it is done
 			cl := *p.cl
 			cl.Timeout = 10 * time.Minute
-			p.mu.Lock()
-			req, err := http.NewRequest("POST", p.base+"/api/action/gravity", nil)
-			if err != nil {
+			for try := 0; try < 2; try++ {
+				p.mu.Lock()
+				sid := p.sid
 				p.mu.Unlock()
-				return explainNetErr(err, "Pi-hole")
+				req, err := http.NewRequest("POST", p.base+"/api/action/gravity", nil)
+				if err != nil {
+					return explainNetErr(err, "Pi-hole")
+				}
+				if sid != "" {
+					req.Header.Set("X-FTL-SID", sid)
+				}
+				resp, err := cl.Do(req)
+				if err != nil {
+					return explainNetErr(err, "Pi-hole")
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode == 401 && try == 0 {
+					p.mu.Lock()
+					err = p.auth6()
+					p.mu.Unlock()
+					if err != nil {
+						return err
+					}
+					continue
+				}
+				if resp.StatusCode >= 400 {
+					return fmt.Errorf("Pi-hole answered %d (the API may need webserver.api.app_sudo or an app password)", resp.StatusCode)
+				}
+				return nil
 			}
-			req.Header.Set("X-FTL-SID", p.sid)
-			p.mu.Unlock()
-			resp, err := cl.Do(req)
-			if err != nil {
-				return explainNetErr(err, "Pi-hole")
-			}
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode == 401 {
-				return p.call6("POST", "/api/action/gravity", nil, nil)
-			}
-			if resp.StatusCode >= 400 {
-				return fmt.Errorf("Pi-hole answered %d (the API may need webserver.api.app_sudo or an app password)", resp.StatusCode)
-			}
-			return nil
+			return errors.New("Pi-hole refused the password")
 		}
 		return errors.New("on Pi-hole 5, update the blocklists from its own page (Tools › Update Gravity)")
 	case "restartdns":

@@ -152,7 +152,7 @@ func (a *App) holderWatch() {
 				}
 				body += "."
 			}
-			a.raiseFor(users, "relay_changed", "", "Cluster Master changed", body, "warn")
+			a.raiseFor(users, "relay_changed", "", "Cluster Master changed", body, "warning")
 		}
 		time.Sleep(5 * time.Second)
 	}

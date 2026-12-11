@@ -197,5 +197,5 @@ func (a *App) alertHoldBackLocked(p, h string) {
 	if f := holdBackFix[a.hb.kind]; f != "" {
 		body += " " + f
 	}
-	go a.raise("relay_held", "", "Cluster Master not handed back", body, "warn")
+	go a.raise("relay_held", "", "Cluster Master not handed back", body, "warning")
 }

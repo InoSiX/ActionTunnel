@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"os"
 	"os/exec"
 	"path"
 	"sort"
@@ -76,16 +78,54 @@ type connEvent struct {
 	Detail   string
 }
 
+type connViewCall struct {
+	done chan struct{}
+	v    *ConnView
+	err  error
+}
+
 type connRuntime struct {
-	id      string
-	rec     ConnRec
-	c       Connector
-	last    *ConnView
-	err     string
-	started time.Time // when this device began talking to the service
-	everOK  bool      // the service has answered at least once
-	lastOK  time.Time // 0.7.6: when it last answered
-	mu      sync.Mutex
+	id           string
+	rec          ConnRec
+	c            Connector
+	last         *ConnView
+	err          string
+	started      time.Time // when this device began talking to the service
+	everOK       bool      // the service has answered at least once
+	lastOK       time.Time // 0.7.6: when it last answered
+	viewInFlight *connViewCall
+	mu           sync.Mutex
+}
+
+// viewCall runs or joins a single in-flight View() call for this connector.
+func (rt *connRuntime) viewCall(fresh bool) *connViewCall {
+	rt.mu.Lock()
+	if call := rt.viewInFlight; call != nil {
+		rt.mu.Unlock()
+		return call
+	}
+	call := &connViewCall{done: make(chan struct{})}
+	rt.viewInFlight = call
+	rt.mu.Unlock()
+	go func() {
+		if fresh { // Refresh: sign in again before asking
+			if rs, ok := rt.c.(interface{ Reset() }); ok {
+				rs.Reset()
+			}
+		}
+		v, err := rt.c.View()
+		rt.mu.Lock()
+		if err == nil && v != nil && v.Status != "connecting" {
+			rt.last = v
+			rt.everOK = true
+			rt.lastOK = time.Now()
+		}
+		rt.viewInFlight = nil
+		rt.mu.Unlock()
+		call.v, call.err = v, err
+		close(call.done)
+	}()
+	return call
 }
 
 // connGrace: a service that answered within this long and fails one refresh keeps showing
@@ -611,6 +651,7 @@ func (e *execConn) call(verb string, req any) ([]byte, error) {
 	defer cancel()
 	c := exec.CommandContext(ctx, e.cmd, verb)
 	hideWindow(c)
+	c.Env = os.Environ()
 	for k, v := range e.settings {
 		c.Env = append(c.Env, "AT_SETTING_"+strings.ToUpper(k)+"="+v)
 	}
@@ -860,6 +901,50 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 var connTypes = map[string]bool{"qbittorrent": true, "synology": true, "octoprint": true, "asus": true, "pihole": true, "exec": true}
 
+// connectorOrigin normalizes a connector URL to scheme://host:port for comparison.
+func connectorOrigin(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", true
+	}
+	u, err := url.Parse(normalizeURL(raw))
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+// sameConnectorServer reports whether saved connector secrets may be reused: the target
+// URL (scheme+host+port), host node, and user must all be unchanged.
+func sameConnectorServer(o, n *ConnRec) bool {
+	if o.Type != n.Type || o.Host != n.Host {
+		return false
+	}
+	if o.Type == "exec" {
+		return o.Settings["command"] == n.Settings["command"]
+	}
+	ou, ok1 := connectorOrigin(o.Settings["url"])
+	nu, ok2 := connectorOrigin(n.Settings["url"])
+	if !ok1 || !ok2 || ou != nu {
+		return false
+	}
+	return strings.TrimSpace(o.Settings["user"]) == strings.TrimSpace(n.Settings["user"]) &&
+		strings.TrimSpace(o.Settings["username"]) == strings.TrimSpace(n.Settings["username"]) &&
+		strings.EqualFold(strings.TrimSpace(o.Settings["host"]), strings.TrimSpace(n.Settings["host"])) &&
+		o.Settings["hosted"] == n.Settings["hosted"]
+}
+
 func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		ID string
@@ -887,21 +972,6 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for i := range in.Rules { // grants and owners are never taken from the client
 		in.Rules[i].Grant, in.Rules[i].Owner = "", ""
 	}
-	var old *ConnRec
-	if in.ID == "" {
-		in.ID = "cn-" + randHex(6)
-	} else if old = decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
-		for _, k := range []string{"pass", "password", "token", "apikey"} {
-			if in.Settings[k] == "" && old.Settings[k] != "" {
-				in.Settings[k] = old.Settings[k]
-			}
-		}
-		for i := range in.Rules {
-			if i < len(old.Rules) && in.Rules[i].Grant == "" && in.Rules[i].Dst == old.Rules[i].Dst && in.Rules[i].SrcLoc == old.Rules[i].SrcLoc {
-				in.Rules[i].Grant, in.Rules[i].Owner = old.Rules[i].Grant, old.Rules[i].Owner
-			}
-		}
-	}
 	// 0.7.6: a Pi-hole run by Action Tunnel lives on the Primary or the Secondary Cluster
 	// Master (always on, the devices everyone else already relies on), with a password made here
 	if in.Type == "pihole" && in.Settings["hosted"] == "1" {
@@ -913,11 +983,28 @@ func (a *App) hConnectorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 400, "Pi-hole runs on the Primary or the Secondary Cluster Master")
 			return
 		}
-		if in.Settings["pass"] == "" {
-			in.Settings["pass"] = randHex(12)
-		}
 		// its web interface, on the device that runs it (for "Open web interface")
 		in.Settings["url"] = fmt.Sprintf("http://localhost:%d/admin/", piholeWebPort)
+	}
+	var old *ConnRec
+	if in.ID == "" {
+		in.ID = "cn-" + randHex(6)
+	} else if old = decode[ConnRec](a.recGet("connector", in.ID)); old != nil {
+		if sameConnectorServer(old, &in.ConnRec) {
+			for _, k := range []string{"pass", "password", "token", "apikey"} {
+				if in.Settings[k] == "" && old.Settings[k] != "" {
+					in.Settings[k] = old.Settings[k]
+				}
+			}
+		}
+		for i := range in.Rules {
+			if i < len(old.Rules) && in.Rules[i].Grant == "" && in.Rules[i].Dst == old.Rules[i].Dst && in.Rules[i].SrcLoc == old.Rules[i].SrcLoc {
+				in.Rules[i].Grant, in.Rules[i].Owner = old.Rules[i].Grant, old.Rules[i].Owner
+			}
+		}
+	}
+	if in.Type == "pihole" && in.Settings["hosted"] == "1" && in.Settings["pass"] == "" {
+		in.Settings["pass"] = randHex(12)
 	}
 	for i := range in.Rules {
 		ru := &in.Rules[i]
@@ -977,52 +1064,32 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// A slow or unreachable service must not hold the request open: browsers, the DSM
 	// window relay and proxies give up and show "Failed to fetch". Answer within a few
 	// seconds with the last good view (or "connecting") and let the call finish behind.
-	type res struct {
-		v   *ConnView
-		err error
-	}
-	if r.URL.Query().Get("fresh") == "1" { // Refresh: sign in again before asking
-		if rs, ok := rt.c.(interface{ Reset() }); ok {
-			rs.Reset()
-		}
-	}
-	ch := make(chan res, 1)
-	go func() {
-		v, err := rt.c.View()
-		if err == nil && v != nil && v.Status != "connecting" {
-			rt.mu.Lock()
-			rt.last = v
-			rt.everOK = true
-			rt.lastOK = time.Now()
-			rt.mu.Unlock()
-		}
-		ch <- res{v, err}
-	}()
+	call := rt.viewCall(r.URL.Query().Get("fresh") == "1")
 	warming := func() bool {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
 		return !rt.everOK && time.Since(rt.started) < connWarmup
 	}
 	select {
-	case x := <-ch:
-		if x.err != nil {
+	case <-call.done:
+		if call.err != nil {
 			rt.mu.Lock()
 			last, ok := rt.last, time.Since(rt.lastOK) < connGrace
 			rt.mu.Unlock()
 			if last != nil && ok {
 				st := *last
-				st.Stale = x.err.Error()
+				st.Stale = call.err.Error()
 				writeJSON(w, 200, &st)
 				return
 			}
 			if warming() {
-				writeJSON(w, 200, connecting(x.err.Error()))
+				writeJSON(w, 200, connecting(call.err.Error()))
 				return
 			}
-			writeJSON(w, 200, &ConnView{Status: "error", Error: x.err.Error()})
+			writeJSON(w, 200, &ConnView{Status: "error", Error: call.err.Error()})
 			return
 		}
-		writeJSON(w, 200, x.v)
+		writeJSON(w, 200, call.v)
 	case <-time.After(6 * time.Second):
 		rt.mu.Lock()
 		last, perr := rt.last, rt.err

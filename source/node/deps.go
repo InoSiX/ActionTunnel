@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +72,7 @@ type depJob struct {
 	Error    string `json:"error,omitempty"`
 	Password string `json:"password,omitempty"` // TightVNC: the VNC password it was set up with
 	Started  int64  `json:"started,omitempty"`
+	starter  string
 }
 
 var depJobs struct {
@@ -104,9 +106,32 @@ func depJobGet(id string) depJob {
 	depJobs.Lock()
 	defer depJobs.Unlock()
 	if j := depJobs.m[id]; j != nil {
-		return *j
+		out := *j
+		out.Password = ""
+		return out
 	}
 	return depJob{}
+}
+
+// depJobGetFor returns a job's status for user, delivering any generated password only
+// to the account that started the install and only once.
+func depJobGetFor(id, user string) depJob {
+	if id == "ffmpeg" {
+		return depJobGet(id)
+	}
+	depJobs.Lock()
+	defer depJobs.Unlock()
+	j := depJobs.m[id]
+	if j == nil {
+		return depJob{}
+	}
+	out := *j
+	if user != "" && j.starter != "" && strings.EqualFold(j.starter, user) && j.Password != "" {
+		j.Password = ""
+	} else {
+		out.Password = ""
+	}
+	return out
 }
 
 func depJobSet(id string, f func(j *depJob)) {
@@ -293,7 +318,7 @@ func (a *App) hDeps(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // hDepInstallStatus follows an install.
 func (a *App) hDepInstallStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	writeJSON(w, 200, depJobGet(r.URL.Query().Get("id")))
+	writeJSON(w, 200, depJobGetFor(r.URL.Query().Get("id"), c.Name))
 }
 
 // hDepInstall installs one program on this device. Downloads run in the background;
@@ -358,7 +383,9 @@ func (a *App) hDepInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 	}
-	depJobSet(d.ID, func(j *depJob) { *j = depJob{State: "working", Message: "Starting", Started: time.Now().Unix()} })
+	depJobSet(d.ID, func(j *depJob) {
+		*j = depJob{State: "working", Message: "Starting", Started: time.Now().Unix(), starter: c.Name}
+	})
 	go func() {
 		msg, err := a.runDepInstall(d.ID, pw)
 		if err != nil {
@@ -463,10 +490,39 @@ func aptInstallVNC(id string) (string, error) {
 	return "x11vnc is installed. Start it in the desktop session (x11vnc -usepw -forever) to share the screen.", nil
 }
 
-// downloadTo saves a URL into the data folder's bin folder.
+// httpsGet fetches u, requiring https:// initially, across redirects, and on the final URL.
+func httpsGet(u string, timeout time.Duration) (*http.Response, error) {
+	parsed, err := url.Parse(u)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") {
+		return nil, errors.New("download URL must use https://")
+	}
+	cl := &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			if !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("download redirected away from https://")
+			}
+			return nil
+		},
+	}
+	resp, err := cl.Get(u)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Request == nil || resp.Request.URL == nil || !strings.EqualFold(resp.Request.URL.Scheme, "https") {
+		resp.Body.Close()
+		return nil, errors.New("download did not finish over https://")
+	}
+	return resp, nil
+}
+
+// downloadTo saves a URL into the data folder's bin folder using a random temp file name.
 func (a *App) downloadTo(id, u, name string) (string, error) {
 	depStep(id, "Downloading "+name)
-	resp, err := (&http.Client{Timeout: 15 * time.Minute}).Get(u)
+	resp, err := httpsGet(u, 15*time.Minute)
 	if err != nil {
 		return "", err
 	}
@@ -476,13 +532,17 @@ func (a *App) downloadTo(id, u, name string) (string, error) {
 	}
 	dir := filepath.Join(a.dir, "bin")
 	os.MkdirAll(dir, 0o755)
-	dst := filepath.Join(dir, name)
-	f, err := os.Create(dst)
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	f, err := os.CreateTemp(dir, stem+"-*"+ext)
 	if err != nil {
 		return "", err
 	}
+	dst := f.Name()
 	_, err = io.Copy(f, io.LimitReader(resp.Body, 300<<20))
-	f.Close()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		os.Remove(dst)
 		return "", err
@@ -492,23 +552,29 @@ func (a *App) downloadTo(id, u, name string) (string, error) {
 
 // latestLink finds the first link matching re on a download page, or fallback.
 func latestLink(page string, re *regexp.Regexp, base, fallback string) string {
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(page)
+	resp, err := httpsGet(page, 30*time.Second)
 	if err != nil {
 		return fallback
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fallback
+	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	m := re.FindString(string(b))
 	if m == "" {
 		return fallback
 	}
-	if strings.HasPrefix(m, "http") {
+	if strings.HasPrefix(m, "https://") {
 		return m
+	}
+	if strings.Contains(m, "://") {
+		return fallback
 	}
 	return base + strings.TrimPrefix(m, "/")
 }
 
-var tightvncMSI = regexp.MustCompile(`(https?://www\.tightvnc\.com/)?/?download/[0-9.]+/tightvnc-[0-9.]+-gpl-setup-64bit\.msi`)
+var tightvncMSI = regexp.MustCompile(`(https://www\.tightvnc\.com/)?/?download/[0-9.]+/tightvnc-[0-9.]+-gpl-setup-64bit\.msi`)
 
 // installTightVNC installs TightVNC Server as a service (the Action Tunnel service runs as
 // LocalSystem, so msiexec needs no prompt), with VNC authentication on and the password
@@ -524,16 +590,18 @@ func (a *App) installTightVNC(pw string) (string, error) {
 		return "", errors.New("cannot download TightVNC: " + err.Error())
 	}
 	defer os.Remove(msi)
+	depStep("tightvnc", "Verifying TightVNC installer")
+	if err := verifyAuthenticode(msi); err != nil {
+		return "", errors.New("refused TightVNC installer: " + err.Error())
+	}
 	depStep("tightvnc", "Installing TightVNC Server")
-	logFile := filepath.Join(a.dir, "bin", "tightvnc-install.log")
-	err = runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart", "/l*v", logFile,
+	err = runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart",
 		"ADDLOCAL=Server", "SERVER_REGISTER_AS_SERVICE=1", "SERVER_ADD_FIREWALL_EXCEPTION=1", "SERVER_ALLOW_SAS=1",
 		"SET_USEVNCAUTHENTICATION=1", "VALUE_OF_USEVNCAUTHENTICATION=1", "SET_PASSWORD=1", "VALUE_OF_PASSWORD="+pw,
 		"SET_USECONTROLAUTHENTICATION=1", "VALUE_OF_USECONTROLAUTHENTICATION=1", "SET_CONTROLPASSWORD=1", "VALUE_OF_CONTROLPASSWORD="+pw))
 	if err != nil && !msiRebootOnly(err) {
-		return "", errors.New("the TightVNC installer failed (log: " + logFile + "): " + err.Error())
+		return "", errors.New("the TightVNC installer failed: " + err.Error())
 	}
-	os.Remove(logFile)
 	if !programFiles(`TightVNC\tvnserver.exe`) {
 		return "", errors.New("the installer finished but TightVNC Server was not found")
 	}
@@ -556,6 +624,10 @@ func (a *App) installVLC() (string, error) {
 		return "", errors.New("cannot download VLC: " + err.Error())
 	}
 	defer os.Remove(msi)
+	depStep("vlc", "Verifying VLC installer")
+	if err := verifyAuthenticode(msi); err != nil {
+		return "", errors.New("refused VLC installer: " + err.Error())
+	}
 	depStep("vlc", "Installing VLC")
 	if err := runOut(exec.Command("msiexec", "/i", msi, "/quiet", "/norestart")); err != nil && !msiRebootOnly(err) {
 		return "", errors.New("the VLC installer failed: " + err.Error())

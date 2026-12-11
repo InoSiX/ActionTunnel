@@ -63,6 +63,20 @@ var dsmCache = struct {
 	m map[string]time.Time
 }{m: map[string]time.Time{}}
 
+func pruneDSMCacheLocked(now time.Time) {
+	for k, t := range dsmCache.m {
+		if now.Sub(t) >= time.Minute {
+			delete(dsmCache.m, k)
+		}
+	}
+}
+
+func pruneDSMCache() {
+	dsmCache.Lock()
+	pruneDSMCacheLocked(time.Now())
+	dsmCache.Unlock()
+}
+
 func dsmCacheKey(cookie, token, remote string) string {
 	h := sha256.Sum256([]byte(cookie))
 	return token + "|" + remote + "|" + hex.EncodeToString(h[:])
@@ -101,7 +115,9 @@ func dsmCheckAdmin(cookie, token, remote string) bool {
 		return false
 	}
 	dsmCache.Lock()
-	dsmCache.m[key] = time.Now()
+	now := time.Now()
+	pruneDSMCacheLocked(now)
+	dsmCache.m[key] = now
 	dsmCache.Unlock()
 	return true
 }

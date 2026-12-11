@@ -747,6 +747,7 @@ func (a *App) recordFailLocked(ip string, limit int, dur time.Duration) bool {
 		f = &failRec{}
 		a.fails[ip] = f
 	}
+	f.last = time.Now()
 	if f.n++; f.n >= limit {
 		f.n, f.until = 0, time.Now().Add(dur)
 		return true
@@ -809,14 +810,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	if !ok {
-		f := a.fails[ip]
-		if f == nil {
-			f = &failRec{}
-			a.fails[ip] = f
-		}
-		f.n++
-		if f.n >= st.LockoutN {
-			f.n, f.until = 0, time.Now().Add(5*time.Minute)
+		if a.recordFailLocked(ip, st.LockoutN, 5*time.Minute) {
 			go a.raise("login_failed", "", "Repeated failed sign-ins", fmt.Sprintf("Sign-in was locked for five minutes for %s after %d wrong attempts (user %q) on %s.", ip, st.LockoutN, in.User, a.node.Name), "warning")
 		}
 		a.mu.Unlock()
@@ -892,14 +886,7 @@ func (a *App) hLoginDevice(w http.ResponseWriter, r *http.Request) {
 		ok = subtle.ConstantTimeCompare(pk, key.Public().(ed25519.PublicKey)) == 1
 	}
 	if !ok {
-		f := a.fails[ip]
-		if f == nil {
-			f = &failRec{}
-			a.fails[ip] = f
-		}
-		if f.n++; f.n >= 5 {
-			f.n, f.until = 0, time.Now().Add(5*time.Minute)
-		}
+		a.recordFailLocked(ip, 5, 5*time.Minute)
 		fail(w, 401, "sign in with your password again")
 		return
 	}
@@ -1116,15 +1103,7 @@ func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
 	}
 	pc, ok := a.pairs[code]
 	if !ok || time.Now().After(pc.Exp) {
-		f := a.fails[clientIP(r)]
-		if f == nil {
-			f = &failRec{}
-			a.fails[clientIP(r)] = f
-		}
-		f.n++
-		if f.n >= 5 {
-			f.n, f.until = 0, time.Now().Add(10*time.Minute)
-		}
+		a.recordFailLocked(clientIP(r), 5, 10*time.Minute)
 		// many wrong guesses from anywhere: void every open code
 		if pairFails++; pairFails >= 20 {
 			a.pairs = map[string]pairCode{}

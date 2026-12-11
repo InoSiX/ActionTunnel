@@ -545,6 +545,7 @@ func procList() []Proc {
 		return out
 	}
 	defer windows.CloseHandle(snap)
+	seen := make(map[string]struct{}, 256)
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
@@ -573,11 +574,21 @@ func procList() []Proc {
 			if pc, err := windows.GetPriorityClass(h); err == nil {
 				p.Prio = prioNames[pc]
 			}
-			p.User = procUser(h, fmt.Sprintf("%d|%d", e.ProcessID, ft(c)))
+			key := fmt.Sprintf("%d|%d", e.ProcessID, ft(c))
+			seen[key] = struct{}{}
+			p.User = procUser(h, key)
 			windows.CloseHandle(h)
 		}
 		out = append(out, p)
 	}
+	userCache.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok {
+			if _, alive := seen[ks]; !alive {
+				userCache.Delete(k)
+			}
+		}
+		return true
+	})
 	return out
 }
 

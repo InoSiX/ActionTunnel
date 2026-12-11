@@ -289,7 +289,13 @@ func (a *App) hRDPEnable(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hRDPStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := map[string]any{}
 	for p, name := range tunnelPorts {
-		d, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)), 1500*time.Millisecond)
+		var d net.Conn
+		var err error
+		if p == 5900 {
+			d, err = dialDesktopPort(5900)
+		} else {
+			d, err = net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)), 1500*time.Millisecond)
+		}
 		if err == nil {
 			d.Close()
 		}
