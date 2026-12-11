@@ -259,7 +259,15 @@ func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return pkgs[i]["mine"] > pkgs[j]["mine"] || (pkgs[i]["mine"] == pkgs[j]["mine"] && pkgs[i]["label"] < pkgs[j]["label"])
 	})
 	out["packages"] = pkgs
+	out["signed"] = m.signedField()
 	writeJSON(w, 200, out)
+}
+
+func (m *manifest) signedField() map[string]string {
+	return map[string]string{
+		"payload": base64.StdEncoding.EncodeToString(m.payload()),
+		"sig":     m.Sig,
+	}
 }
 
 // hUpdateDownload passes a package through to the browser or the phone, so a

@@ -31,16 +31,20 @@ fun jobj(vararg p: Pair<String, Any?>): JSONObject = JSONObject().apply { p.forE
 /** Everything sensitive (device secret, session token) is encrypted with an AES key held in the Android Keystore. */
 object Vault {
     private const val ALIAS = "actiontunnel.vault"
+    @Volatile private var cached: SecretKey? = null
+
+    @Synchronized
     private fun key(): SecretKey {
+        cached?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { cached = it; return it }
         val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256)
-        try { spec.setIsStrongBoxBacked(true); g.init(spec.build()); return g.generateKey() } catch (_: Exception) {}
+        try { spec.setIsStrongBoxBacked(true); g.init(spec.build()); return g.generateKey().also { cached = it } } catch (_: Exception) {}
         spec.setIsStrongBoxBacked(false)
         g.init(spec.build())
-        return g.generateKey()
+        return g.generateKey().also { cached = it }
     }
 
     fun seal(plain: String): String {
@@ -50,12 +54,14 @@ object Vault {
         return Base64.encodeToString(out, Base64.NO_WRAP)
     }
 
-    fun open(sealed: String): String? = try {
+    fun openStrict(sealed: String): String {
         val b = Base64.decode(sealed, Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12))
-        String(c.doFinal(b, 12, b.size - 12))
-    } catch (_: Exception) { null }
+        return String(c.doFinal(b, 12, b.size - 12))
+    }
+
+    fun open(sealed: String): String? = try { openStrict(sealed) } catch (_: Exception) { null }
 }
 
 data class NodeEntry(
@@ -101,16 +107,45 @@ object Store {
     private val prefs by lazy { ctx.getSharedPreferences("at", Context.MODE_PRIVATE) }
     var sites: MutableList<SiteEntry> = mutableListOf()
         private set
+    @Volatile var loadError: String? = null
+        private set
+    @Volatile private var locked = false
 
     fun init(c: Context) {
         ctx = c.applicationContext
+        reload()
+    }
+
+    fun reload(): Boolean {
         val sealed = prefs.getString("sites", null)
-        sites = sealed?.let { Vault.open(it) }?.let { txt ->
-            JSONArray(txt).objs().map { SiteEntry.from(it) }.toMutableList()
-        } ?: mutableListOf()
+        if (sealed == null) {
+            sites = mutableListOf(); locked = false; loadError = null
+            return true
+        }
+        return try {
+            val txt = Vault.openStrict(sealed)
+            sites = JSONArray(txt).objs().map { SiteEntry.from(it) }.toMutableList()
+            locked = false; loadError = null
+            true
+        } catch (e: Exception) {
+            android.util.Log.e("ActionTunnel", "failed to unlock saved clusters from Android Keystore", e)
+            sites = mutableListOf(); locked = true
+            loadError = "Could not unlock saved clusters from Android Keystore (${e.message ?: e.javaClass.simpleName}). Your saved data was kept: tap Retry, or Start over to pair again."
+            false
+        }
+    }
+
+    /** Gives up on saved clusters that cannot be unlocked (e.g. restored onto another phone): pair again. */
+    fun discardLocked() {
+        prefs.edit().remove("sites").apply()
+        sites = mutableListOf(); locked = false; loadError = null
     }
 
     fun save() {
+        if (locked) {
+            android.util.Log.w("ActionTunnel", "refusing to overwrite saved clusters while Keystore is locked")
+            return
+        }
         prefs.edit().putString("sites", Vault.seal(JSONArray(sites.map { it.toJson() }).toString())).apply()
     }
 

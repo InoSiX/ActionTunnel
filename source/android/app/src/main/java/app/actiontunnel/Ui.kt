@@ -70,7 +70,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.rememberUpdatedState
 import org.json.JSONObject
 import kotlin.math.max
 
@@ -266,10 +271,19 @@ fun IconLabelButton(icon: ImageVector, text: String, modifier: Modifier = Modifi
     }
 }
 
-/** Refreshes while the composable is on screen. */
+/** Refreshes while the composable is on screen and the lifecycle is at least STARTED. */
 @Composable
 fun Every(ms: Long, key: Any? = Unit, block: suspend () -> Unit) {
-    LaunchedEffect(key) { while (true) { try { block() } catch (_: Exception) {}; delay(ms) } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latest by rememberUpdatedState(block)
+    LaunchedEffect(key, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                try { latest() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                delay(ms)
+            }
+        }
+    }
 }
 
 // ---------- form dialogs ----------

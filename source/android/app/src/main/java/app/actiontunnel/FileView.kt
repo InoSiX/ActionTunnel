@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,6 +73,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URLEncoder
@@ -162,6 +165,88 @@ object FileView {
     }
 }
 
+/** Lazy PDF page renderer with a small LRU bitmap cache (at most 4 pages in memory). */
+private class PdfDoc(private val pfd: ParcelFileDescriptor, private val renderer: PdfRenderer) {
+    val pageCount: Int = renderer.pageCount
+    private val lock = Any()
+    @Volatile private var closed = false
+    private val cache = LinkedHashMap<Int, Bitmap>(8, 0.75f, true)
+    private val inUse = HashSet<Int>()
+
+    private fun trimLocked() {
+        val it = cache.entries.iterator()
+        while (cache.size > 4 && it.hasNext()) {
+            val e = it.next()
+            if (e.key !in inUse) {
+                it.remove()
+                try { if (!e.value.isRecycled) e.value.recycle() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun acquire(index: Int): Bitmap? = synchronized(lock) {
+        if (closed) return null
+        inUse.add(index)
+        cache[index]?.takeIf { !it.isRecycled }
+    }
+
+    fun release(index: Int) = synchronized(lock) {
+        inUse.remove(index)
+        trimLocked()
+    }
+
+    suspend fun render(index: Int, wide: Int): Bitmap? = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (closed || index !in 0 until pageCount) return@withContext null
+            cache[index]?.takeIf { !it.isRecycled }?.let { return@withContext it }
+            renderer.openPage(index).use { pg ->
+                val w = wide.coerceIn(720, 1600)
+                val h = maxOf(1, (w.toFloat() * pg.height / maxOf(1, pg.width)).toInt())
+                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                b.eraseColor(android.graphics.Color.WHITE)
+                pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                if (closed) { b.recycle(); return@withContext null }
+                cache[index] = b
+                trimLocked()
+                b
+            }
+        }
+    }
+
+    fun close() {
+        closed = true
+        AppState.scope.launch(Dispatchers.IO) {
+            synchronized(lock) {
+                cache.values.forEach { try { if (!it.isRecycled) it.recycle() } catch (_: Exception) {} }
+                cache.clear()
+                inUse.clear()
+                try { renderer.close() } catch (_: Exception) {}
+                try { pfd.close() } catch (_: Exception) {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfPageItem(doc: PdfDoc, index: Int, wide: Int) {
+    var bmp by remember(doc, index) { mutableStateOf(doc.acquire(index)) }
+    DisposableEffect(doc, index) {
+        doc.acquire(index)?.let { bmp = it }
+        onDispose { bmp = null; doc.release(index) }
+    }
+    LaunchedEffect(doc, index) {
+        if (bmp == null) bmp = doc.render(index, wide)
+    }
+    val b = bmp
+    if (b != null && !b.isRecycled) {
+        Image(b.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+    } else {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF1A1A1A)), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+    }
+}
+
 /** The viewer, over everything, while a file is open. */
 @Composable
 fun FileViewHost() {
@@ -171,9 +256,10 @@ fun FileViewHost() {
         var error by remember(loc) { mutableStateOf("") }
         var image by remember(loc) { mutableStateOf<Bitmap?>(null) }
         var text by remember(loc) { mutableStateOf<String?>(null) }
-        var pages by remember(loc) { mutableStateOf<List<Bitmap>?>(null) }
+        var pdf by remember(loc) { mutableStateOf<PdfDoc?>(null) }
         val kind = FileView.kind(name)
         val wide = ctx.resources.displayMetrics.widthPixels
+        DisposableEffect(pdf) { onDispose { pdf?.close() } }
         LaunchedEffect(loc) {
             try {
                 when (kind) {
@@ -194,16 +280,10 @@ fun FileViewHost() {
                             String(buf, 0, maxOf(0, n), Charsets.UTF_8) + if (n >= FileView.TEXT_MAX) "\n\n… (only the first megabyte is shown)" else ""
                         }
                     }
-                    "pdf" -> pages = withContext(Dispatchers.IO) {
+                    "pdf" -> pdf = withContext(Dispatchers.IO) {
                         val f = FileView.fetch(ctx, loc, name)
-                        PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { pr ->
-                            (0 until minOf(pr.pageCount, 200)).map { i ->
-                                pr.openPage(i).use { pg ->
-                                    val w = wide.coerceIn(720, 1600); val h = (w.toFloat() * pg.height / pg.width).toInt()
-                                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b -> b.eraseColor(android.graphics.Color.WHITE); pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
-                                }
-                            }
-                        }
+                        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                        try { PdfDoc(pfd, PdfRenderer(pfd)) } catch (e: Exception) { try { pfd.close() } catch (_: Exception) {}; throw e }
                     }
                 }
             } catch (e: Exception) { error = e.message ?: "The file could not be opened" }
@@ -222,8 +302,8 @@ fun FileViewHost() {
                         Text(text!!, color = Color(0xFFE6E6E6), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp,
                             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp))
                     }
-                    pages != null -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(pages!!.size) { i -> Image(pages!![i].asImageBitmap(), "Page ${i + 1}", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
+                    pdf != null -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(pdf!!.pageCount) { i -> PdfPageItem(pdf!!, i, wide) }
                     }
                     else -> CircularProgressIndicator(color = Color.White)
                 }

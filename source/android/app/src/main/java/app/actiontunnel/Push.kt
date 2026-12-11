@@ -30,7 +30,17 @@ class PushService : Service() {
     companion object {
         // on by default since 0.8.9: the Cluster Master runs the gateway, so a signed-in phone
         // connects without anyone turning it on (Settings › Push alerts turns it off)
-        fun start(c: Context) { try { c.startForegroundService(Intent(c, PushService::class.java)) } catch (_: Exception) {} }
+        fun start(c: Context) {
+            try {
+                c.startForegroundService(Intent(c, PushService::class.java))
+            } catch (e: IllegalStateException) {
+                if (android.os.Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException)
+                    android.util.Log.w("ActionTunnel", "push foreground service not allowed", e)
+                else android.util.Log.w("ActionTunnel", "push foreground service failed", e)
+            } catch (e: Exception) {
+                android.util.Log.w("ActionTunnel", "push foreground service failed", e)
+            }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -51,28 +61,44 @@ class PushService : Service() {
 
     private suspend fun loop() {
         var backoff = 5_000L
+        var conn: SiteConn? = null
+        var extKey = ""
+        var extClient: okhttp3.OkHttpClient? = null
+        var nodeKey = ""
+        var nodeProbe: SiteConn? = null
         while (scope.isActive && Store.bool("push", true)) {
             val site = Store.site()
             if (site == null || site.token.isEmpty()) { delay(60_000); continue }
             try {
-                val conn = SiteConn(site)
-                val t = conn.call("GET", "/api/push/token")
-                val (url, client) = when (t.s("mode")) {
+                val c = conn?.takeIf { it.site === site } ?: SiteConn(site).also { conn = it }
+                val t = c.call("GET", "/api/push/token")
+                val (url, streamClient) = when (t.s("mode")) {
                     "external" -> {
-                        var pin = Store.str("push.fp.${site.id}")
-                        t.s("url").trimEnd('/') to pinnedClient({ if (pin.isEmpty()) emptySet() else setOf(pin) }, 0) { pin = it; Store.putStr("push.fp.${site.id}", it) }
+                        val u = t.s("url").trimEnd('/')
+                        val k = "${site.id}|$u"
+                        val cl = if (extKey == k && extClient != null) extClient!! else {
+                            var pin = Store.str("push.fp.${site.id}")
+                            pinnedClient({ if (pin.isEmpty()) emptySet() else setOf(pin) }, 70) { pin = it; Store.putStr("push.fp.${site.id}", it) }
+                                .also { extKey = k; extClient = it }
+                        }
+                        u to cl
                     }
                     "node" -> {
                         val gw = site.nodes.find { it.id == t.s("node") } ?: throw Exception("gateway unknown")
-                        val probe = SiteConn(site.copy(lastAddr = "", nodes = listOf(gw)))
-                        if (!probe.connect()) throw Exception("gateway not reachable")
-                        "https://${probe.addr}" to probe.longClient
+                        val k = "${site.id}|${gw.id}"
+                        val probe = nodeProbe?.takeIf { nodeKey == k && it.site.token == site.token && it.site.nodes.firstOrNull() == gw }
+                            ?: SiteConn(site.copy(lastAddr = "", nodes = listOf(gw))).also { nodeKey = k; nodeProbe = it }
+                        if (probe.addr.isEmpty() && !probe.connect()) throw Exception("gateway not reachable")
+                        "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
                     }
                     else -> { delay(10 * 60_000); continue }
                 }
                 val req = Request.Builder().url("$url/api/push/stream?token=${t.s("token")}").build()
-                client.newBuilder().readTimeout(70, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) throw Exception("gateway answered ${r.code}")
+                streamClient.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        if (t.s("mode") == "node") nodeProbe?.addr = ""
+                        throw Exception("gateway answered ${r.code}")
+                    }
                     backoff = 5_000L
                     val src = r.body!!.source()
                     var event = ""
@@ -83,10 +109,10 @@ class PushService : Service() {
                             line.isEmpty() -> {
                                 when (event) {
                                     // (re)connected, perhaps to a new Cluster Master: show alerts sent meanwhile
-                                    "hello" -> fetchAndNotify(conn)
-                                    "alert" -> fetchAndNotify(conn)
+                                    "hello" -> fetchAndNotify(c)
+                                    "alert" -> fetchAndNotify(c)
                                     // someone looks at this phone on Monitor (0.6.9)
-                                    "metrics" -> scope.launch { PhoneStats.maybeReportVia(this@PushService, conn) }
+                                    "metrics" -> scope.launch { PhoneStats.maybeReportVia(this@PushService, c) }
                                 }
                                 event = ""
                             }
@@ -94,6 +120,7 @@ class PushService : Service() {
                     }
                 }
             } catch (_: Exception) {
+                nodeProbe?.addr = ""
                 delay(backoff); backoff = minOf(backoff * 2, 5 * 60_000L)
             }
         }
@@ -127,6 +154,11 @@ class WakeTileService : TileService() {
     }
 
     override fun onClick() {
+        if (isLocked) { unlockAndRun { handleClick() }; return }
+        handleClick()
+    }
+
+    private fun handleClick() {
         val id = Store.str("tile.node")
         if (id.isEmpty()) { Toast.makeText(this, "Choose the device in Action Tunnel › Settings › Wake tile", Toast.LENGTH_LONG).show(); return }
         qsTile?.let { it.state = Tile.STATE_ACTIVE; it.updateTile() }

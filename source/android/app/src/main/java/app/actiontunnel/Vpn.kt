@@ -63,6 +63,8 @@ object Vpn {
     private val lock = Mutex()
     /** bumped by every connect and disconnect: a connect that finishes after the user switched off is undone */
     @Volatile private var gen = 0
+    /** false once disconnect() is called, checked under lock before bringing the tunnel back up */
+    @Volatile private var wanted = false
     private var upAt = 0L
     private var tried = mutableListOf<String>()
     private var priv = ""
@@ -98,7 +100,9 @@ object Vpn {
     /** Registers this phone's key with the account, takes the current holder's settings and starts the tunnel.
      *  Any failure takes the tunnel down again: before 0.6.2 a failed reconnect left Android's VPN up
      *  (all traffic captured, nothing passing) while the screen said "Not connected" with the switch off. */
-    suspend fun connect() = lock.withLock {
+    suspend fun connect(auto: Boolean = false) = lock.withLock {
+        if (auto && (!wanted || !VpnPrefs.wanted)) return@withLock
+        if (!auto) wanted = true
         val my = ++gen
         state = "connecting"; detail = "Getting the settings…"; warning = ""; tried.clear()
         try {
@@ -108,12 +112,12 @@ object Vpn {
             val (p, pub) = keys(); priv = p
             val r = AppState.api("POST", "/api/vpn/peer", jobj("pub" to pub, "name" to phoneName(), "all" to VpnPrefs.all,
                 "tcp" to VpnPrefs.tcp, "udp" to VpnPrefs.udp))
-            if (my != gen) return@withLock
+            if (my != gen || !wanted) return@withLock
             info = r
             val ep = candidates(r).firstOrNull()
                 ?: throw ApiError(0, "${r.s("holderName")} has no internet name or address yet. Set it up in Settings › Connection on ${r.s("holderName")}.")
             up(ep)
-            if (my != gen) { down(); return@withLock }
+            if (my != gen || !wanted) { down(); return@withLock }
             VpnPrefs.wanted = true
             state = "on"; detail = "Trying ${r.s("holderName")} at $ep…"
         } catch (e: Exception) {
@@ -145,10 +149,13 @@ object Vpn {
 
     /** Switches off at once, and stays off until switched on again. */
     suspend fun disconnect() {
+        wanted = false
         gen++
         VpnPrefs.wanted = false
         down() // at once, even while a connect is still waiting for the site
         lock.withLock {
+            wanted = false
+            VpnPrefs.wanted = false
             down()
             state = "off"; detail = ""; warning = ""; handshake = 0; endpoint = ""
         }
@@ -172,15 +179,16 @@ object Vpn {
      */
     fun startLoop() {
         if (loop?.isActive == true) return
+        wanted = VpnPrefs.wanted
         loop = AppState.scope.launch {
             while (true) {
                 try {
                     when {
-                        !VpnPrefs.wanted -> {}
+                        !VpnPrefs.wanted || !wanted -> {}
                         state == "on" -> watch()
                         (state == "off" || state == "error") && Store.site()?.token?.isNotEmpty() == true &&
                             System.currentTimeMillis() >= retryAt -> {
-                            connect()
+                            connect(auto = true)
                             if (state == "error") { failures++; retryAt = System.currentTimeMillis() + minOf(300_000L, 10_000L shl minOf(failures, 5)) }
                             else { failures = 0; retryAt = 0 }
                         }
@@ -193,14 +201,16 @@ object Vpn {
 
     /** The phone moved to another network: take the best address for the new one at once. */
     suspend fun onNetworkChanged() {
-        if (!VpnPrefs.wanted) return
+        if (!wanted || !VpnPrefs.wanted) return
         val now = System.currentTimeMillis()
         if (now - changedAt < 5_000) return // the kind and the network change together: once is enough
         changedAt = now
         failures = 0; retryAt = 0
-        if (state != "on") { if (state == "error") connect(); return }
+        val my = gen
+        if (state != "on") { if (state == "error") connect(auto = true); return }
         kotlinx.coroutines.delay(2000) // let the new network settle
         lock.withLock {
+            if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
             tried.clear()
             val best = candidates(info).firstOrNull() ?: return@withLock
             detail = "The network changed. Reconnecting to ${info.s("holderName").ifEmpty { "the Cluster Master" }} at $best…"
@@ -209,14 +219,15 @@ object Vpn {
     }
 
     /** Applies a changed option: a quick reconnect when on. */
-    suspend fun reapply() { if (state == "on" || state == "connecting") connect() }
+    suspend fun reapply() { if (wanted && (state == "on" || state == "connecting")) connect(auto = true) }
 
     /**
      * While on: traffic counters, a switch to the next address when the holder does not
      * answer, and a reconnect when the relay moved to another device.
      */
     suspend fun watch() {
-        if (state != "on" || lock.isLocked) return
+        if (!wanted || !VpnPrefs.wanted || state != "on" || lock.isLocked) return
+        val my = gen
         try {
             val s = withContext(Dispatchers.IO) { backend.getStatistics(tunnel) }
             rx = s.totalRx(); tx = s.totalTx()
@@ -231,6 +242,7 @@ object Vpn {
             val holder = info.s("holderName").ifEmpty { "the Cluster Master" }
             val port = info.i("port", 47112)
             if (next != null) lock.withLock {
+                if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
                 detail = "No answer at $endpoint. Trying $next…"
                 try { up(next) } catch (e: Exception) { detail = e.message ?: "" }
             } else {
@@ -240,6 +252,7 @@ object Vpn {
                 // back to the best address (the internet name away from home) and start over in a minute
                 val first = candidates(info).firstOrNull()
                 if (first != null && System.currentTimeMillis() - upAt > 60_000) lock.withLock {
+                    if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
                     tried.clear()
                     try { up(first); detail = "Trying $holder at $first again…" } catch (e: Exception) { detail = e.message ?: "" }
                 }
@@ -247,12 +260,13 @@ object Vpn {
         } else if (fresh()) { warning = ""; detail = "Connected through $holderName ($endpoint)"; VpnQuick.refresh(AppState.ctx) }
         try {
             val v = AppState.api("GET", "/api/vpn")
+            if (!wanted || !VpnPrefs.wanted || my != gen) return
             if (v.s("holder").isNotEmpty() && info.s("holder").isNotEmpty() && v.s("holder") != info.s("holder")) {
-                detail = "The relay moved to ${v.s("holderName")}. Reconnecting…"; connect()
+                detail = "The relay moved to ${v.s("holderName")}. Reconnecting…"; connect(auto = true)
             }
             // 0.8.6: a Master Recovery gave the Cluster Master a new VPN key
             else if (v.s("serverPub").isNotEmpty() && info.s("serverPub").isNotEmpty() && v.s("serverPub") != info.s("serverPub")) {
-                detail = "The Cluster Master has a new VPN key. Reconnecting…"; connect()
+                detail = "The Cluster Master has a new VPN key. Reconnecting…"; connect(auto = true)
             }
         } catch (_: Exception) {}
     }

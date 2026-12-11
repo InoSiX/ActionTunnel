@@ -153,7 +153,7 @@ object NativeVoice {
     private val main = Handler(Looper.getMainLooper())
     private var ws: WebSocket? = null
     private var gen = 0
-    private var stay = false
+    @Volatile internal var stay = false
     private var lastTry = 0L
     private var healAt = 0L
     private var pingAt = 0L
@@ -446,14 +446,15 @@ internal object Speaker {
     private val th = HandlerThread("voice-decode").apply { start() }
     private val h = Handler(th.looper)
     @Volatile private var mixRun = false
+    @Volatile private var stopped = true
     @Volatile private var mixGen = 0
     private var mixer: Thread? = null
 
     fun frame(s: Long, b: ByteArray, off: Int, len: Int) {
-        if (len <= 0) return
+        if (len <= 0 || stopped) return
         val data = b.copyOfRange(off, off + len)
         h.post { decode(s, data) }
-        if (!mixRun) start()
+        if (!mixRun && !stopped) start()
     }
 
     private fun opusHead(): ByteArray = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -478,6 +479,7 @@ internal object Speaker {
     }
 
     private fun decode(s: Long, data: ByteArray) {
+        if (stopped) return
         val v = synchronized(lock) { voices[s] } ?: openDec()?.also { synchronized(lock) { voices[s] = it } } ?: return
         v.last = System.currentTimeMillis()
         try {
@@ -518,6 +520,7 @@ internal object Speaker {
 
     /** Starts the player (once per time in voice): it runs until voice ends. */
     @Synchronized fun start() {
+        stopped = false
         if (mixRun) return
         mixRun = true
         val g = ++mixGen
@@ -528,6 +531,7 @@ internal object Speaker {
         var tr: AudioTrack? = null
         var stream = VoiceCfg.callStream
         var under = 0
+        var writeFails = 0
         try {
             fun open(): AudioTrack {
                 val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -542,11 +546,17 @@ internal object Speaker {
                 VLog.i("player started (${if (stream) "call" else "media"} audio)")
                 return t
             }
+            if (!mixRun || stopped || mixGen != myGen) return
             tr = open()
             val out = ShortArray(FRAME)
             val acc = IntArray(FRAME)
-            while (mixRun && mixGen == myGen) {
-                if (stream != VoiceCfg.callStream) { try { tr?.stop(); tr?.release() } catch (_: Exception) {}; tr = open() }
+            while (mixRun && !stopped && mixGen == myGen) {
+                if (stream != VoiceCfg.callStream) {
+                    try { tr?.stop(); tr?.release() } catch (_: Exception) {}
+                    tr = null
+                    if (!mixRun || stopped || mixGen != myGen) break
+                    tr = open()
+                }
                 java.util.Arrays.fill(acc, 0)
                 synchronized(lock) {
                     for ((s, v) in voices) {
@@ -561,9 +571,21 @@ internal object Speaker {
                 for (k in 0 until FRAME) out[k] = acc[k].coerceIn(-32768, 32767).toShort()
                 val t = tr ?: break
                 val w = t.write(out, 0, FRAME, AudioTrack.WRITE_BLOCKING) // paces the loop: 20 ms a frame
-                if (w < 0) { VLog.w("player write failed: $w"); try { t.stop(); t.release() } catch (_: Exception) {}; tr = open() }
-                val u = t.underrunCount
-                if (u != under) { VLog.i("player underrun (${u - under})"); under = u }
+                if (w < 0) {
+                    VLog.w("player write failed: $w")
+                    try { t.stop(); t.release() } catch (_: Exception) {}
+                    tr = null
+                    if (!mixRun || stopped || mixGen != myGen) break
+                    writeFails++
+                    val waitMs = minOf(2000L, 100L shl minOf(writeFails - 1, 5))
+                    try { Thread.sleep(waitMs) } catch (_: InterruptedException) { break }
+                    if (!mixRun || stopped || mixGen != myGen) break
+                    tr = open()
+                } else {
+                    writeFails = 0
+                    val u = t.underrunCount
+                    if (u != under) { VLog.i("player underrun (${u - under})"); under = u }
+                }
             }
         } catch (e: Exception) {
             VLog.w("player: $e")
@@ -575,8 +597,11 @@ internal object Speaker {
     }
 
     /** Ends playback and gives back every decoder (voice ended, or deafened). */
-    fun stop() {
+    @Synchronized fun stop() {
+        stopped = true
         mixRun = false
+        mixGen++
+        mixer?.interrupt()
         h.post { synchronized(lock) { voices.keys.toList() }.forEach { close(it) } }
     }
 
@@ -610,7 +635,7 @@ internal object Mic {
     /** Turns capture on or off from the voice state. */
     fun update() {
         val v = NativeVoice
-        canSend = v.connected && !v.muted
+        canSend = v.stay && v.connected && !v.muted
         val want = (canSend && (v.held || v.open)) || monitor
         sendWanted = canSend && v.held
         if (want && !run) begin() else if (!want && run) run = false // the loop ends the sentence and stops

@@ -79,6 +79,7 @@ object KeepAlive {
 class TransferService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var looping = false
+    private var loopJob: kotlinx.coroutines.Job? = null
     override fun onBind(i: Intent?): IBinder? = null
 
     private fun note(): Notification {
@@ -105,7 +106,7 @@ class TransferService : Service() {
         if (intent?.action == "cancel") Uploads.active().forEach { it.cancel = true }
         if (!looping) {
             looping = true
-            scope.launch {
+            loopJob = scope.launch {
                 val nm = getSystemService(android.app.NotificationManager::class.java)
                 delay(1500)
                 while (KeepAlive.held()) { nm.notify(4, note()); delay(1000) }
@@ -114,6 +115,13 @@ class TransferService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        looping = false
+        loopJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 
     override fun onDestroy() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
@@ -129,26 +137,41 @@ suspend fun uploadUri(ctx: Context, uri: Uri, folder: String) = withContext(Disp
     val loc = folder.trimEnd('/') + "/" + name
     val u = Up(System.nanoTime(), name, maxOf(size, 0), folder)
     withContext(Dispatchers.Main) { Uploads.list.add(u); KeepAlive.hold(ctx) }
+    var status = "running"
+    var error = ""
+    var rate = 0.0
+    var off = 0L
     try {
         ctx.contentResolver.openInputStream(uri)?.use { inp ->
-            var off = 0L
             val buf = ByteArray(8 shl 20)
             while (true) {
-                if (u.cancel) { u.status = "cancelled"; break }
+                if (u.cancel) { status = "cancelled"; break }
                 val t0 = System.currentTimeMillis()
                 val n = inp.readNBytesCompat(buf)
                 if (n <= 0 && off > 0) break
                 val body = buf.copyOf(maxOf(n, 0)).toRequestBody("application/octet-stream".toMediaType())
                 c.rawPut("/api/fs/write?loc=${enc(loc)}&off=$off", body).use { r -> if (!r.isSuccessful) throw ApiError(r.code, "Upload failed: " + (r.body?.string() ?: "")) }
-                off += n; u.done = off
+                off += n
                 val inst = n * 1000.0 / maxOf(1, System.currentTimeMillis() - t0)
-                u.rate = if (u.rate <= 0) inst else u.rate * 0.6 + inst * 0.4
+                rate = if (rate <= 0) inst else rate * 0.6 + inst * 0.4
+                val dNow = off; val rNow = rate
+                withContext(Dispatchers.Main) { u.done = dNow; u.rate = rNow }
                 if (n < buf.size) break
             }
         }
-        if (u.status == "running") u.status = "done"
-    } catch (e: Exception) { u.status = "failed"; u.error = e.message ?: "" }
-    finally { u.ended = System.currentTimeMillis(); u.rate = 0.0; KeepAlive.release() }
+        if (status == "running") status = "done"
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        status = "cancelled"
+        throw e
+    } catch (e: Exception) {
+        status = "failed"; error = e.message ?: ""
+    } finally {
+        val endedAt = System.currentTimeMillis()
+        KeepAlive.release()
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+            u.done = off; u.status = status; u.error = error; u.ended = endedAt; u.rate = 0.0
+        }
+    }
     withContext(Dispatchers.Main) {
         AppState.toast(when (u.status) {
             "done" -> "Uploaded $name · ${bytes(u.done)} in ${tookText(u.ended - u.started)}"

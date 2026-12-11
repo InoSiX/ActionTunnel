@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -138,8 +139,19 @@ object PhoneBackup {
     /** One pass. Returns a summary for the screen and the notification. */
     suspend fun run(ctx: Context): String = lock.withLock {
         withContext(Dispatchers.Main) { running = true; progress = "Looking for new photos…"; KeepAlive.hold(ctx) }
-        try { withContext(Dispatchers.IO) { pass(ctx) } } catch (e: Exception) { e.message ?: "failed" }
-            .also { msg -> update("lastRun" to System.currentTimeMillis() / 1000, "lastResult" to msg); KeepAlive.release(); withContext(Dispatchers.Main) { running = false; progress = ""; KeepAlive.backup = "" } }
+        var msg = "stopped"
+        try {
+            msg = withContext(Dispatchers.IO) { pass(ctx) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            msg = e.message ?: "failed"
+        } finally {
+            update("lastRun" to System.currentTimeMillis() / 1000, "lastResult" to msg)
+            KeepAlive.release()
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { running = false; progress = ""; KeepAlive.backup = "" }
+        }
+        msg
     }
 
     private suspend fun pass(ctx: Context): String {
@@ -158,12 +170,14 @@ object PhoneBackup {
         val listed = mutableMapOf<String, Map<String, Long>>()
         var sent = 0; var same = 0; var bytesSent = 0L; var failed = 0; var lastErr = ""
         for ((i, it) in todo.withIndex()) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             withContext(Dispatchers.Main) { progress = "Checking ${i + 1} of ${todo.size}: ${it.name}"; KeepAlive.backup = progress }
             val h = sha256(ctx, it.uri) ?: continue
             if (hashes.has(h)) { done.put(it.key, h); same++; continue }
             val folder = "$dst/${fmt.format(Date(it.taken))}"
             val there = listed.getOrPut(folder) {
                 try { AppState.api("GET", "/api/fs/list?loc=${enc(folder)}").a("entries").objs().filter { e -> !e.b("dir") }.associate { e -> e.s("name") to e.l("size") } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { emptyMap() }
             }
             var name = it.name
@@ -175,6 +189,9 @@ object PhoneBackup {
                 done.put(it.key, h); hashes.put(h, "$folder/$name"); sent++; bytesSent += it.size
                 listed[folder] = there + (name to it.size)
                 if (sent % 10 == 0) saveIndex(ctx, idx)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                saveIndex(ctx, idx)
+                throw e
             } catch (e: Exception) { failed++; lastErr = e.message ?: "" ; if (failed >= 5) break }
         }
         saveIndex(ctx, idx)
@@ -185,11 +202,12 @@ object PhoneBackup {
             if (failed > 0) "$failed failed: $lastErr" else null).joinToString(" · ").ifEmpty { "Up to date" }
     }
 
-    private fun upload(ctx: Context, conn: SiteConn, uri: Uri, loc: String) {
+    private suspend fun upload(ctx: Context, conn: SiteConn, uri: Uri, loc: String) {
         ctx.contentResolver.openInputStream(uri)?.use { inp ->
             var off = 0L
             val buf = ByteArray(8 shl 20)
             while (true) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val n = inp.readNBytesCompat(buf)
                 if (n <= 0 && off > 0) break
                 val body = buf.copyOf(maxOf(n, 0)).toRequestBody("application/octet-stream".toMediaType())
@@ -240,14 +258,20 @@ object PhoneBackup {
 }
 
 class PhoneBackupJob : JobService() {
+    private var job: kotlinx.coroutines.Job? = null
     override fun onStartJob(params: JobParameters): Boolean {
-        AppState.scope.launch {
+        job?.cancel()
+        job = AppState.scope.launch {
             val msg = PhoneBackup.run(applicationContext)
             jobFinished(params, msg.contains("failed") || msg.contains("not reachable"))
         }
         return true
     }
-    override fun onStopJob(params: JobParameters) = true
+    override fun onStopJob(params: JobParameters): Boolean {
+        job?.cancel()
+        job = null
+        return true
+    }
 }
 
 @Composable

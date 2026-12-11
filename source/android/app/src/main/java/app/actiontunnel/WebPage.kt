@@ -96,6 +96,8 @@ fun WebPageHost() {
                         web = this
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.builtInZoomControls = true
@@ -122,6 +124,8 @@ fun WebThumb(url: String, modifier: Modifier = Modifier) {
     AndroidView(modifier = modifier, factory = { ctx ->
         WebView(ctx).apply {
             settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             setInitialScale(1)

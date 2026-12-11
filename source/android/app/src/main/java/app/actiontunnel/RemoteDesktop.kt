@@ -23,7 +23,8 @@ import kotlin.concurrent.thread
  */
 object RemoteDesktop {
     private class Open(val server: ServerSocket, val node: String, val port: Int)
-    private val open = mutableMapOf<String, Open>()
+    private val open = java.util.concurrent.ConcurrentHashMap<String, Open>()
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
     /** Starts (or reuses) the local port for [node]; returns it. */
     suspend fun start(conn: SiteConn, node: String, port: Int): Int = withContext(Dispatchers.IO) {
@@ -122,7 +123,16 @@ object RemoteDesktop {
         }
     }
 
-    fun stopAll() { open.values.forEach { runCatching { it.server.close() } }; open.clear() }
+    fun stopAll() {
+        val servers = open.values.toList()
+        open.clear()
+        servers.forEach { runCatching { it.server.close() } }
+        val socks = active.toList()
+        active.clear()
+        if (socks.isNotEmpty()) thread(isDaemon = true, name = "rdp-close") {
+            socks.forEach { runCatching { it.close() } }
+        }
+    }
 
     /** One tunnel: TLS to the connected device (pinned), HTTP/1.1 upgrade, then raw bytes. */
     private fun tunnel(conn: SiteConn, node: String, port: Int): Socket {
@@ -164,7 +174,8 @@ object RemoteDesktop {
     }
 
     private fun pipe(a: Socket, b: Socket) {
-        val close = { runCatching { a.close() }; runCatching { b.close() } }
+        active.add(a); active.add(b)
+        val close = { active.remove(a); active.remove(b); runCatching { a.close() }; runCatching { b.close() } }
         thread(isDaemon = true) { try { a.getInputStream().copyTo(b.getOutputStream()) } catch (_: Exception) {}; close() }
         try { b.getInputStream().copyTo(a.getOutputStream()) } catch (_: Exception) {}
         close()

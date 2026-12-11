@@ -87,27 +87,49 @@ object ScreenShare {
         } catch (_: Exception) {}
     }
 
+    @Volatile private var addedControl = false
+
+    fun canEnableControl(c: Context): Boolean =
+        c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
     /**
      * 0.7.9: control is on by default where Android lets an app turn it on: with the
      * WRITE_SECURE_SETTINGS permission (granted once over adb, or on managed phones) the
-     * accessibility service is switched on here; otherwise the request offers it first.
+     * accessibility service is switched on only after consent, and turned back off afterwards.
      */
     fun ensureControl(c: Context): Boolean {
         if (controlEnabled(c)) return true
-        if (c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+        if (!canEnableControl(c)) return false
         return try {
             val want = ComponentName(c, ControlService::class.java).flattenToString()
             val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
             Settings.Secure.putString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, if (on.isBlank()) want else "$on:$want")
             Settings.Secure.putString(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+            addedControl = true
             true
         } catch (_: Exception) { false }
     }
 
+    /** Removes ControlService from enabled_accessibility_services if this app added it. */
+    fun restoreControl(c: Context) {
+        if (!addedControl) return
+        addedControl = false
+        if (!canEnableControl(c)) return
+        try {
+            val want = ComponentName(c, ControlService::class.java).flattenToString()
+            val wantShort = ComponentName(c, ControlService::class.java).flattenToShortString()
+            val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            val kept = on.split(':').filter { it.isNotBlank() && !it.equals(want, true) && !it.equals(wantShort, true) }
+            Settings.Secure.putString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, kept.joinToString(":"))
+            if (kept.isEmpty()) Settings.Secure.putString(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "0")
+        } catch (_: Exception) {}
+    }
+
     fun controlEnabled(c: Context): Boolean {
         val want = ComponentName(c, ControlService::class.java).flattenToString()
+        val wantShort = ComponentName(c, ControlService::class.java).flattenToShortString()
         val on = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-        return on.split(':').any { it.equals(want, true) }
+        return on.split(':').any { it.equals(want, true) || it.equals(wantShort, true) }
     }
 }
 
@@ -115,20 +137,21 @@ object ScreenShare {
 class ScreenAskActivity : Activity() {
     private var sid = ""; private var node = ""
     private val reqCapture = 41
+    private var startedService = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
         val user = intent.getStringExtra("user") ?: "Someone"
         getSystemService(NotificationManager::class.java).cancel(7001)
-        ScreenShare.ensureControl(this)
-        val control = ControlService.instance != null || ScreenShare.controlEnabled(this)
+        val control = ControlService.instance != null || ScreenShare.controlEnabled(this) || ScreenShare.canEnableControl(this)
         AlertDialog.Builder(this)
             .setTitle("Share this phone's screen?")
             .setMessage("$user asks to see this phone's screen through Action Tunnel" +
                 (if (control) " and to control it (taps, swipes and typing)." else " and to control it. Control needs Action Tunnel turned on in Android's accessibility settings (once): Turn on control opens them; Watch only shares the screen without it.") +
                 "\n\nYou can stop at any time from the notification.")
             .setPositiveButton(if (control) "Allow" else "Watch only") { _, _ ->
+                if (control) ScreenShare.ensureControl(this)
                 val mpm = getSystemService(MediaProjectionManager::class.java)
                 @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
             }
@@ -139,6 +162,7 @@ class ScreenAskActivity : Activity() {
     }
 
     private fun decline(why: String) {
+        ScreenShare.restoreControl(this)
         val s = sid; val n = node
         AppState.scope.launch(Dispatchers.IO) { ScreenShare.answer(s, n, false, why) }
         finish()
@@ -151,8 +175,19 @@ class ScreenAskActivity : Activity() {
         if (resultCode != RESULT_OK || data == null) { decline("Android's screen capture was not allowed on the phone."); return }
         val i = Intent(this, ScreenShareService::class.java).putExtra("sid", sid).putExtra("node", node)
             .putExtra("code", resultCode).putExtra("data", data)
-        startForegroundService(i)
+        try {
+            startForegroundService(i)
+            startedService = true
+        } catch (e: Exception) {
+            decline("Android would not start screen sharing (${e.message ?: e.javaClass.simpleName}).")
+            return
+        }
         finish()
+    }
+
+    override fun onDestroy() {
+        if (!startedService) ScreenShare.restoreControl(this)
+        super.onDestroy()
     }
 }
 
@@ -168,6 +203,7 @@ class ScreenShareService : Service() {
     @Volatile private var maxW = 720; @Volatile private var quality = 60; @Volatile private var fps = 8
     @Volatile private var capW = 0; @Volatile private var capH = 0
     @Volatile private var stopping = false
+    @Volatile private var lastEncAt = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -182,9 +218,19 @@ class ScreenShareService : Service() {
         startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         val code = intent?.getIntExtra("code", 0) ?: 0
         @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
-        if (data == null || sid.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+        if (data == null || sid.isEmpty()) { ScreenShare.restoreControl(this); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         ScreenShare.active = sid
-        val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+        val mp = try { getSystemService(MediaProjectionManager::class.java)?.getMediaProjection(code, data) } catch (_: Exception) { null }
+        if (mp == null) {
+            val s = sid; val n2 = node
+            AppState.toast("Could not start screen sharing.")
+            AppState.scope.launch(Dispatchers.IO) { ScreenShare.answer(s, n2, false, "Android could not start screen capture on the phone.") }
+            ScreenShare.active = ""
+            ScreenShare.restoreControl(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         projection = mp
         thread = HandlerThread("capture").also { it.start() }
         mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopAll(true) } }, Handler(thread.looper))
@@ -206,10 +252,14 @@ class ScreenShareService : Service() {
         val (rw, rh) = realSize()
         val k = minOf(1f, maxW.toFloat() / minOf(rw, rh).coerceAtLeast(1))
         capW = (rw * k).toInt() / 2 * 2; capH = (rh * k).toInt() / 2 * 2
+        lastEncAt = 0L
         val r = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
         r.setOnImageAvailableListener({ ir ->
             val img = try { ir.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
             try {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastEncAt < 1000L / fps.coerceAtLeast(1)) return@setOnImageAvailableListener
+                lastEncAt = now
                 val p = img.planes[0]; val rowPad = p.rowStride - p.pixelStride * img.width
                 val bmp = Bitmap.createBitmap(img.width + rowPad / p.pixelStride, img.height, Bitmap.Config.ARGB_8888)
                 bmp.copyPixelsFromBuffer(p.buffer)
@@ -302,6 +352,7 @@ class ScreenShareService : Service() {
         val s = sid; val n = node
         if (tell) CoroutineScope(Dispatchers.IO).launch { try { ScreenShare.conn()?.call("POST", "/api/phonertc/stop", jobj("sid" to s), n) } catch (_: Exception) {} }
         ScreenShare.active = ""
+        ScreenShare.restoreControl(this)
         try { display?.release() } catch (_: Exception) {}
         try { reader?.close() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}

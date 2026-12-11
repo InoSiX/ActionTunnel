@@ -314,7 +314,7 @@ fun SettingsScreen() {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton({ pw = true }) { Text("Change password", fontSize = 13.sp) }
                     TextButton({ AppState.scope.launchSafe { AppState.logout() } }) { Text("Sign out", fontSize = 13.sp) }
-                    TextButton({ Store.site()?.let { Store.remove(it.id) }; AppState.screen = Screen.Sites }) { Text("Forget cluster", color = crit(), fontSize = 13.sp) }
+                    TextButton({ AppState.closeProxies(); Store.site()?.let { Store.remove(it.id) }; AppState.screen = Screen.Sites }) { Text("Forget cluster", color = crit(), fontSize = 13.sp) }
                 }
             }
         }

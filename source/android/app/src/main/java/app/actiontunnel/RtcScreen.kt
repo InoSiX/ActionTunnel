@@ -265,7 +265,10 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         val a = withTimeoutOrNull(20_000) { AppState.api("POST", "/api/rtc/offer", body, node) }
             ?: throw Exception("$name did not answer the screen request within 20 seconds.")
         id = a.s("id")
-        if (closed) return
+        if (closed) {
+            if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
+            return
+        }
         set { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, a.s("sdp"))) }
         stats(p)
     }
@@ -387,7 +390,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     fun fail(why: String) {
         main.removeCallbacks(giveUp)
         error = why; status = "Stopped"
-        if (id.isNotEmpty()) { val i = id; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
+        if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
         val p = pc; pc = null; inp = null
         if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
     }
@@ -399,7 +402,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         main.removeCallbacks(giveUp)
         scope.cancel()
         decoder.shutdown()
-        val p = pc; pc = null
+        if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
+        val p = pc; pc = null; inp = null; track = null
         if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
     }
 
@@ -694,18 +698,22 @@ private fun RtcPicture(s: RtcSession) {
             val r = fit()
             val pic = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }.size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
             val t = s.track
-            if (t != null && s.askedVideo) AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
-                VideoTextureViewRenderer(ctx).apply {
-                    init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
-                        override fun onFirstFrameRendered() { post { s.videoShown = true } }
-                        override fun onFrameResolutionChanged(w: Int, h: Int, rot: Int) {
-                            post { if (rot % 180 == 0) { s.picW = w; s.picH = h } else { s.picW = h; s.picH = w } }
-                        }
-                    })
-                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                    t.addSink(this)
-                }
-            }, onRelease = { v -> try { t.removeSink(v) } catch (_: Exception) {} })
+            if (t != null && s.askedVideo) androidx.compose.runtime.key(t) {
+                AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
+                    VideoTextureViewRenderer(ctx).apply {
+                        init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
+                            override fun onFirstFrameRendered() { post { s.videoShown = true } }
+                            override fun onFrameResolutionChanged(w: Int, h: Int, rot: Int) {
+                                post { if (rot % 180 == 0) { s.picW = w; s.picH = h } else { s.picW = h; s.picH = w } }
+                            }
+                        })
+                        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                        t.addSink(this)
+                    }
+                }, onRelease = { v ->
+                    try { t.removeSink(v) } catch (_: Exception) {}
+                })
+            }
             val f = s.frame
             if (f != null && !s.videoShown) Image(f, null, pic, contentScale = ContentScale.FillBounds)
         }

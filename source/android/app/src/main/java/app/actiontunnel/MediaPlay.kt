@@ -56,19 +56,24 @@ object MediaPlay {
 
     var cur by mutableStateOf<Pair<String, String>?>(null) // loc to name
 
+    private const val ROUTE_IDLE_MS = 6 * 3600_000L
+    private class Route(val loc: String, @Volatile var touched: Long = System.currentTimeMillis())
+
     private var server: ServerSocket? = null
-    private val routes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val routes = java.util.concurrent.ConcurrentHashMap<String, Route>()
 
     fun play(loc: String, name: String) { cur = loc to name }
 
-    /** A local address for loc that lives until the player is closed. */
+    /** A local address for loc that lives until the player is closed or idle for 6 hours. */
     fun url(loc: String): String {
+        val now = System.currentTimeMillis()
+        routes.entries.removeIf { now - it.value.touched > ROUTE_IDLE_MS }
         val s = server ?: ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also { sv ->
             server = sv
             thread(isDaemon = true, name = "at-media") { while (!sv.isClosed) try { val c = sv.accept(); thread(isDaemon = true) { serve(c) } } catch (_: Exception) {} }
         }
         val id = randomId()
-        routes[id] = loc
+        routes[id] = Route(loc, now)
         val ext = loc.substringAfterLast('.', "bin")
         return "http://127.0.0.1:${s.localPort}/$id.$ext"
     }
@@ -85,7 +90,16 @@ object MediaPlay {
             while (true) { val l = inp.readLine() ?: break; if (l.isEmpty()) break
                 if (l.startsWith("range:", true)) Regex("bytes=(\\d+)-").find(l)?.let { from = it.groupValues[1].toLong() } }
             val path = first.split(" ").getOrNull(1) ?: return
-            val loc = routes[path.trimStart('/').substringBefore('.')]
+            val id = path.trimStart('/').substringBefore('.')
+            val route = routes[id]
+            val now = System.currentTimeMillis()
+            val loc = if (route != null && now - route.touched <= ROUTE_IDLE_MS) {
+                route.touched = now
+                route.loc
+            } else {
+                if (route != null) routes.remove(id, route)
+                null
+            }
             val out = s.getOutputStream()
             val c = AppState.conn
             if (loc == null || c == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return }

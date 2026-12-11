@@ -97,10 +97,12 @@ class PinnedTrust(private val pins: () -> Set<String>, private val tofu: ((Strin
     override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
 }
 
-fun pinnedClient(pins: () -> Set<String>, timeoutSec: Long = 20, tofu: ((String) -> Unit)? = null): OkHttpClient {
+private val sharedOkHttp by lazy { OkHttpClient() }
+
+fun pinnedClient(pins: () -> Set<String>, timeoutSec: Long = 20, base: OkHttpClient = sharedOkHttp, tofu: ((String) -> Unit)? = null): OkHttpClient {
     val tm = PinnedTrust(pins, tofu)
     val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }
-    return OkHttpClient.Builder()
+    return base.newBuilder()
         .sslSocketFactory(ctx.socketFactory, tm)
         .hostnameVerifier { _, _ -> true } // identity is the pinned certificate, not the name
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -263,10 +265,12 @@ class SiteConn(val site: SiteEntry) {
         withContext(Dispatchers.IO) {
             if (addr.isEmpty() && !connect()) throw ApiError(0, "Can't reach ${site.name} right now. Check your connection, or wake one of your devices.")
             val rb = body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(JSON) else null
-            var req = build(method, p, rb, node)
             val cl = if (p.contains("wait=1")) waitClient else client
-            if (extraHeaders.isNotEmpty()) req = req.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
-            val resp = try { cl.newCall(req).execute() } catch (e: IOException) {
+            fun makeReq(): Request {
+                val q = build(method, p, rb, node)
+                return if (extraHeaders.isEmpty()) q else q.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build()
+            }
+            val resp = try { cl.newCall(makeReq()).execute() } catch (e: IOException) {
                 // the path went away (left home Wi-Fi, device slept or stopped answering, or
                 // the app was in the background): find another and retry. Right after the app
                 // comes back, the phone's network may need a few seconds, so keep trying for
@@ -278,7 +282,7 @@ class SiteConn(val site: SiteEntry) {
                 var wait = 500L
                 while (r == null) {
                     try {
-                        if (connect()) r = cl.newCall(build(method, p, rb, node)).execute()
+                        if (connect()) r = cl.newCall(makeReq()).execute()
                     } catch (x: IOException) { last = x }
                     if (r == null) {
                         if (System.currentTimeMillis() + wait > until) throw ApiError(0, "Cannot reach ${site.name}: ${last.message}")
@@ -294,7 +298,7 @@ class SiteConn(val site: SiteEntry) {
                 else if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o)
                 else o
             }
-            first ?: client.newCall(build(method, p, rb, node).let { q -> if (extraHeaders.isEmpty()) q else q.newBuilder().apply { extraHeaders.forEach { (k, v) -> header(k, v) } }.build() })
+            first ?: cl.newCall(makeReq())
                 .execute().use { r ->
                     val txt = r.body?.string() ?: ""
                     val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }

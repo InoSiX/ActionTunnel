@@ -75,6 +75,11 @@ class VpnTileService : TileService() {
     }
 
     override fun onClick() {
+        if (isLocked) { unlockAndRun { handleClick() }; return }
+        handleClick()
+    }
+
+    private fun handleClick() {
         if (!VpnQuick.toggle(this)) {
             // Android's VPN permission was never given: ask it in a see-through window
             val i = Intent(this, VpnToggleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

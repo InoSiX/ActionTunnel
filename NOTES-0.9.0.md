@@ -36,8 +36,20 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - **The TURN relay used by remote desktop only relays to normal addresses**, and stops during Lockdown.
 - **Push alerts to a gateway in your own cluster check the gateway's certificate.**
 - Temporary files that hold passwords for cloud storage are created in Action Tunnel's own folder, readable only by the service.
+- **Android app updates are checked before they install.** The app checks the release signature of the update information (Android 13 and newer; older Android still checks the checksum), and refuses a downloaded APK that is for another app, is not newer than the installed one, or is signed with a different certificate. Updating from a 0.8.8 server keeps working.
+- **Android: signing out, switching cluster or a Lockdown closes the phone's local Remote Desktop and media tunnels**, and media links stop working after 6 hours without use.
+- **Android: screen sharing turns on the control service only after you tap Allow**, and turns it back off afterwards if the app turned it on.
+- **Android: Quick Settings tiles (VPN, Wake) ask you to unlock the phone first** when it is locked.
+- **Android: confirmation with fingerprint or face falls back to the screen lock** when the sensor is unavailable, instead of letting the action through. Phones without any screen lock keep working as before.
+- Android: app web pages can no longer open local files.
 
 ## Fixes
+- **Android: the VPN stays off after you turn it off**; a network change could bring it back.
+- Android: if Android's key store fails for a moment at start, saved clusters are kept (Retry, or Start over to pair again) instead of being erased.
+- Android: large PDFs open page by page instead of running out of memory; chat attachments are sent without loading the whole file into memory; shared text over 256 KB shows a message.
+- Android: fewer battery drains and leaks: screen sharing encodes only the frames it sends, screens stop refreshing in the background, voice no longer restarts audio after you leave, remote desktop ends the session on the PC when closed, and push reconnects reuse one connection pool.
+- Android: downloads stop cleanly at Android 15's background time limit, phone backup stops when Android asks it to, and the app no longer crashes when Android refuses a background start at boot or when screen capture cannot start.
+- Android: a request retried after signing in again keeps its headers and time limit.
 - **UPnP port forwarding no longer drops a working mapping** when one renewal with the router fails.
 - Folder size view (Usage): two views of the same folder with different exclusions no longer share one cached result.
 - Deleting from the disk usage view checks the real location behind a linked folder before deleting.

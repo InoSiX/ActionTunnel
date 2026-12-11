@@ -60,6 +60,7 @@ object AppState {
     fun init(c: Context) {
         ctx = c.applicationContext
         Store.init(ctx)
+        Store.loadError?.let { message = it }
         Theme.load()
         val s = Store.site()
         screen = when {
@@ -145,6 +146,9 @@ object AppState {
     fun onForeground() {
         val away = System.currentTimeMillis() - backgroundAt
         foreground = true
+        if (Store.loadError != null && Store.reload()) {
+            Store.site()?.let { selectSite(it) }
+        }
         AppUpdate.resume(ctx) // back from "install unknown apps": the update goes on (0.7.0)
         if (backgroundAt == 0L) return
         resumedAt = System.currentTimeMillis()
@@ -157,7 +161,14 @@ object AppState {
         }
     }
 
+    fun closeProxies() {
+        RemoteDesktop.stopAll()
+        MediaPlay.cur = null
+        MediaPlay.forget()
+    }
+
     fun selectSite(s: SiteEntry) {
+        closeProxies()
         Store.current = s.id
         conn = SiteConn(s)
         me = JSONObject(); site = JSONObject(); node = ""
@@ -171,7 +182,9 @@ object AppState {
             return c.call(method, p, body, node)
         } catch (e: ApiError) {
             // 423 (0.8.5): the cluster is in Lockdown; every session ended, the phone stays paired
+            if (e.code == 423) closeProxies()
             if ((e.code == 401 || e.code == 423) && !p.startsWith("/api/login")) {
+                closeProxies()
                 c.site.token = ""; Store.upsert(c.site)
                 screen = Screen.Login
             }
@@ -220,6 +233,7 @@ object AppState {
 
     /** Signs out at once on the phone, even when no device answers; the session is ended on the device in the background. */
     suspend fun logout() {
+        closeProxies()
         val c = conn
         val token = c?.site?.token ?: ""
         c?.site?.let { it.token = ""; it.keySeed = ""; it.keyCert = ""; it.keyUntil = 0; Store.upsert(it) }
@@ -350,14 +364,17 @@ object AppState {
             if (hw.size != 6) return@withContext false
             val pkt = ByteArray(6) { 0xFF.toByte() } + (1..16).flatMap { hw }.toByteArray()
             val wifi = ctx.getSystemService(WifiManager::class.java)
-            val lock = wifi.createMulticastLock("at-wake").apply { acquire() }
-            DatagramSocket().use { s ->
-                s.broadcast = true
-                val targets = mutableSetOf("255.255.255.255")
-                if (bcast.isNotEmpty()) targets += bcast
-                repeat(3) { for (t in targets) for (port in listOf(9, 7)) s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(t), port)) }
+            val lock = wifi?.createMulticastLock("at-wake")?.apply { acquire() }
+            try {
+                DatagramSocket().use { s ->
+                    s.broadcast = true
+                    val targets = mutableSetOf("255.255.255.255")
+                    if (bcast.isNotEmpty()) targets += bcast
+                    repeat(3) { for (t in targets) for (port in listOf(9, 7)) s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(t), port)) }
+                }
+            } finally {
+                if (lock?.isHeld == true) try { lock.release() } catch (_: Exception) {}
             }
-            lock.release()
             true
         } catch (_: Exception) { false }
     }
@@ -365,7 +382,7 @@ object AppState {
     /** Destructive actions ask for fingerprint, face or the screen lock first. */
     suspend fun confirmBiometric(what: String): Boolean {
         if (!Store.bool("biometric", true)) return true
-        return biometric?.invoke(what) ?: true
+        return biometric?.invoke(what) ?: false
     }
 
     fun jsonArr(l: List<String>) = JSONArray(l)

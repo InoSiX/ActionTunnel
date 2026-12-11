@@ -23,6 +23,11 @@ class ClipShareActivity : Activity() {
                 .joinToString("\n").trim()
         }.orEmpty()
         if (text.isEmpty()) { Toast.makeText(this, "Only text and links can go to the clipboard", Toast.LENGTH_LONG).show(); finish(); return }
+        if (text.length > 256 * 1024 || text.toByteArray(Charsets.UTF_8).size > 256 * 1024) {
+            Toast.makeText(this, "Too long for the clipboard (256 KB at most); send it as a file instead", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         if (AppState.conn == null || Store.site()?.token.isNullOrEmpty()) { Toast.makeText(this, "Sign in to Action Tunnel first", Toast.LENGTH_LONG).show(); finish(); return }
         val app = applicationContext
         AppState.scope.launch {

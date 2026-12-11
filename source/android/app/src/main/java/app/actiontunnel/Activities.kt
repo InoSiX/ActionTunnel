@@ -106,12 +106,31 @@ fun ChatScreen() {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
             try {
-                val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null } ?: "file"
+                val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (c.moveToFirst() && ni >= 0 && !c.isNull(ni)) c.getString(ni) else null
+                } ?: "file"
                 AppState.toast("Sending $name…")
                 withContext(Dispatchers.IO) {
-                    val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                    val len = try { ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L } catch (_: Exception) { -1L }
+                    val mt = "application/octet-stream".toMediaType()
+                    val body = object : okhttp3.RequestBody() {
+                        override fun contentType() = mt
+                        override fun contentLength() = if (len >= 0) len else -1L
+                        override fun writeTo(sink: okio.BufferedSink) {
+                            val inp = ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Cannot read $name")
+                            inp.use { src ->
+                                val buf = ByteArray(64 shl 10)
+                                while (true) {
+                                    val n = src.read(buf)
+                                    if (n < 0) break
+                                    sink.write(buf, 0, n)
+                                }
+                            }
+                        }
+                    }
                     val c = AppState.conn ?: throw ApiError(0, "Not connected")
-                    c.rawPost("/api/chat/file?chan=${enc(cur)}&name=${enc(name)}", bytes.toRequestBody("application/octet-stream".toMediaType()), master).use { r ->
+                    c.rawPost("/api/chat/file?chan=${enc(cur)}&name=${enc(name)}", body, master).use { r ->
                         if (!r.isSuccessful) throw ApiError(r.code, try { JSONObject(r.body?.string() ?: "{}").s("error", "Could not send it") } catch (_: Exception) { "Could not send it" })
                     }
                 }

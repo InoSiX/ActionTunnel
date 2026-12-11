@@ -619,18 +619,25 @@ class Dl(val id: Long, val siteId: String, val loc: String, val name: String, va
 }
 
 object Downloads {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun onMain(f: () -> Unit) { if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) f() else main.post(f) }
     val list = mutableStateListOf<Dl>()
     fun add(ctx: Context, loc: String, name: String, size: Long, dest: String = "") {
-        list.add(Dl(System.nanoTime(), Store.current, loc, name, size, dest))
-        ctx.startForegroundService(Intent(ctx, DownloadService::class.java))
+        val d = Dl(System.nanoTime(), Store.current, loc, name, size, dest)
+        onMain {
+            list.add(d)
+            try { ctx.startForegroundService(Intent(ctx, DownloadService::class.java)) } catch (_: Exception) {}
+        }
     }
     /** A download from an API address instead of a file location (Deployment packages). */
     fun addRaw(ctx: Context, apiPath: String, name: String) = add(ctx, apiPath, name, 0)
     fun cancel(ctx: Context, id: Long) {
-        val d = list.find { it.id == id } ?: return
-        d.cancel = true
-        if (d.status == "queued" || d.status == "waiting") { d.status = "cancelled"; d.error = "" }
-        ctx.startService(Intent(ctx, DownloadService::class.java).setAction("cancel").putExtra("id", id))
+        onMain {
+            val d = list.find { it.id == id } ?: return@onMain
+            d.cancel = true
+            if (d.status == "queued" || d.status == "waiting") { d.status = "cancelled"; d.error = "" }
+            try { ctx.startService(Intent(ctx, DownloadService::class.java).setAction("cancel").putExtra("id", id)) } catch (_: Exception) {}
+        }
     }
 }
 
@@ -646,8 +653,10 @@ fun tookText(ms: Long): String { val s = maxOf(1, ms / 1000); return when { s < 
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var running = false
+    private var workJob: kotlinx.coroutines.Job? = null
     override fun onBind(i: Intent?): IBinder? = null
     private val nm get() = getSystemService(android.app.NotificationManager::class.java)
+    private suspend fun ui(f: () -> Unit) = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) { f() }
 
     private fun pi(i: Intent, code: Int) = android.app.PendingIntent.getService(this, code, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
     private fun appPi(code: Int) = android.app.PendingIntent.getActivity(this, code,
@@ -706,68 +715,87 @@ class DownloadService : Service() {
             val id = intent.getLongExtra("id", 0)
             Downloads.list.find { it.id == id }?.let { d -> d.cancel = true; if (d.status != "running") { d.status = "cancelled"; nm.cancel(d.note) } }
         }
-        if (!running) { running = true; scope.launch { try { work() } finally { running = false; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } } }
+        if (!running) {
+            running = true
+            workJob = scope.launch { try { work() } finally { running = false; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } }
+        }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        running = false
+        workJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 
     private class Cancelled : Exception("cancelled")
 
     private suspend fun work() {
         while (true) {
-            val d = Downloads.list.firstOrNull { (it.status == "queued" || it.status == "waiting") && !it.cancel } ?: break
-            val site = Store.sites.find { it.id == d.siteId } ?: run { d.status = "failed"; d.error = "cluster removed"; null } ?: continue
+            val d = withContext(Dispatchers.Main) { Downloads.list.firstOrNull { (it.status == "queued" || it.status == "waiting") && !it.cancel } } ?: break
+            val site = Store.sites.find { it.id == d.siteId } ?: run { ui { d.status = "failed"; d.error = "cluster removed" }; null } ?: continue
             val conn = if (AppState.conn?.site?.id == site.id) AppState.conn!! else SiteConn(site)
             val part = File(getExternalFilesDir("partial"), sha256Hex(d.loc.toByteArray()).take(24))
             var attempts = 0
             if (d.started == 0L) d.started = System.currentTimeMillis()
-            while (d.active) {
+            var active = true
+            var curRate = 0.0
+            while (active) {
                 try {
-                    d.status = "running"
+                    ui { d.status = "running" }
                     if (conn.addr.isEmpty()) conn.connect()
                     val from = if (part.exists()) part.length() else 0L
+                    var have = 0L
                     conn.rawGet(if (d.loc.startsWith("/api/")) d.loc else "/api/fs/read?loc=${enc(d.loc)}", from).use { r ->
                         if (!r.isSuccessful && r.code != 206) throw ApiError(r.code, r.body?.string() ?: "HTTP ${r.code}")
                         val append = r.code == 206
                         FileOutputStream(part, append).use { out ->
                             val inp = r.body!!.byteStream(); val buf = ByteArray(256 shl 10)
-                            var have = if (append) from else 0L
+                            have = if (append) from else 0L
                             var last = 0L; var lastHave = have
                             while (true) {
                                 if (d.cancel) throw Cancelled()
                                 val n = inp.read(buf); if (n < 0) break
-                                out.write(buf, 0, n); have += n; d.done = have; d.sent += n
+                                out.write(buf, 0, n); have += n; d.sent += n
                                 val now = System.currentTimeMillis()
                                 if (now - last >= 1000) {
-                                    if (last > 0) { val inst = (have - lastHave) * 1000.0 / (now - last); d.rate = if (d.rate <= 0) inst else d.rate * 0.7 + inst * 0.3 }
+                                    if (last > 0) { val inst = (have - lastHave) * 1000.0 / (now - last); curRate = if (curRate <= 0) inst else curRate * 0.7 + inst * 0.3 }
                                     last = now; lastHave = have
-                                    nm.notify(2, progressNote(d))
+                                    val hNow = have; val rNow = curRate
+                                    ui { d.done = hNow; d.rate = rNow; nm.notify(2, progressNote(d)) }
                                 }
                             }
                         }
                     }
                     if (d.dest.isNotEmpty()) saveTo(part, d) else publish(part, d)
                     part.delete()
-                    d.status = "done"
+                    val hDone = have
+                    ui { d.done = hDone; d.status = "done" }
+                    active = false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    ui { if (d.status == "running") { d.status = "queued"; d.rate = 0.0 } }
+                    throw e
                 } catch (e: Cancelled) {
-                    part.delete(); d.status = "cancelled"; d.error = ""
+                    part.delete(); ui { d.status = "cancelled"; d.error = "" }; active = false
                 } catch (e: ApiError) {
-                    if (e.code in 400..499) { d.status = "failed"; d.error = e.message ?: "" } else retry(d, ++attempts, e)
+                    if (e.code in 400..499) { ui { d.status = "failed"; d.error = e.message ?: "" }; active = false } else active = retry(d, ++attempts, e)
                 } catch (e: IOException) {
                     // network lost: keep the partial file and continue from it
                     conn.addr = ""
-                    if (d.cancel) { part.delete(); d.status = "cancelled" } else retry(d, ++attempts, e)
+                    if (d.cancel) { part.delete(); ui { d.status = "cancelled" }; active = false } else active = retry(d, ++attempts, e)
                 }
             }
-            d.ended = System.currentTimeMillis(); d.rate = 0.0
-            endNote(d)
+            val endedAt = System.currentTimeMillis()
+            ui { d.ended = endedAt; d.rate = 0.0; endNote(d) }
         }
     }
 
-    private suspend fun retry(d: Dl, attempts: Int, e: Exception) {
-        if (attempts > 30) { d.status = "failed"; d.error = e.message ?: "network"; return }
-        d.status = "waiting"; d.error = "Waiting for the network… (${e.message})"
-        nm.notify(2, progressNote(d))
+    private suspend fun retry(d: Dl, attempts: Int, e: Exception): Boolean {
+        if (attempts > 30) { ui { d.status = "failed"; d.error = e.message ?: "network" }; return false }
+        ui { d.status = "waiting"; d.error = "Waiting for the network… (${e.message})"; nm.notify(2, progressNote(d)) }
         delay(minOf(60_000L, 2000L * attempts))
+        return true
     }
 
     /** Into a phone folder the user picked (or anywhere, with all-files access). An existing file of that name is replaced. */

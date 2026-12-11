@@ -116,31 +116,48 @@ class App : Application() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED && Store.bool("push", true)) PushService.start(c)
+        if (i.action == Intent.ACTION_BOOT_COMPLETED && Store.bool("push", true)) {
+            try {
+                PushService.start(c)
+            } catch (e: IllegalStateException) {
+                if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException)
+                    android.util.Log.w("ActionTunnel", "push service blocked at boot", e)
+                else android.util.Log.w("ActionTunnel", "push service could not start at boot", e)
+            } catch (e: Exception) {
+                android.util.Log.w("ActionTunnel", "boot receiver failed", e)
+            }
+        }
     }
 }
 
 class MainActivity : FragmentActivity() {
     private var scanResult: CompletableDeferred<String?>? = null
-    private val scanner = registerForActivityResult(ScanContract()) { r -> scanResult?.complete(r.contents) }
+    private val scanner = registerForActivityResult(ScanContract()) { r -> val d = scanResult; scanResult = null; d?.complete(r.contents) }
     private var notifDone: CompletableDeferred<Boolean>? = null
-    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { notifDone?.complete(it) }
-    suspend fun notifyPermission(): Boolean { val d = CompletableDeferred<Boolean>(); notifDone = d; notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS); return d.await() }
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { val d = notifDone; notifDone = null; d?.complete(it) }
+    suspend fun notifyPermission(): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        notifDone?.complete(false); notifDone = d
+        notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return d.await()
+    }
     // 0.7.5: Android asks the person before an app removes photos it did not take
     private var delDone: CompletableDeferred<Boolean>? = null
-    private val delReq = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { delDone?.complete(it.resultCode == RESULT_OK) }
+    private val delReq = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { val d = delDone; delDone = null; d?.complete(it.resultCode == RESULT_OK) }
     suspend fun deleteMedia(uris: List<android.net.Uri>): Boolean {
         if (uris.isEmpty()) return true
         if (android.os.Build.VERSION.SDK_INT < 30) // Android 10: no system request; works with all-files access
             return uris.count { u -> try { contentResolver.delete(u, null, null) > 0 } catch (_: Exception) { false } } > 0
-        val d = CompletableDeferred<Boolean>(); delDone = d
+        val d = CompletableDeferred<Boolean>()
+        delDone?.complete(false); delDone = d
         val pi = android.provider.MediaStore.createDeleteRequest(contentResolver, uris)
         delReq.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
         return d.await()
     }
     private var photoResult: CompletableDeferred<String?>? = null
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val d = photoResult ?: return@registerForActivityResult
+        val d = photoResult; photoResult = null
+        if (d == null) return@registerForActivityResult
         if (uri == null) { d.complete(null); return@registerForActivityResult }
         Thread { d.complete(decodeQr(uri)) }.start() // a large photo takes a moment: not on the screen's thread
     }
@@ -148,7 +165,7 @@ class MainActivity : FragmentActivity() {
     /** Reads a QR code from a photo or screenshot (the phone's own camera app focuses better on some tablets). */
     suspend fun qrFromPhoto(): String? {
         val d = CompletableDeferred<String?>()
-        photoResult = d
+        photoResult?.complete(null); photoResult = d
         photoPicker.launch("image/*")
         return d.await()
     }
@@ -194,55 +211,76 @@ class MainActivity : FragmentActivity() {
 
     suspend fun scanQr(): String? {
         val d = CompletableDeferred<String?>()
-        scanResult = d
+        scanResult?.complete(null); scanResult = d
         scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Hold the code inside the frame. Too small? Tap \"Enlarge the code\" on the PC.")
             .setBeepEnabled(false).setOrientationLocked(false).setCameraId(0).addExtra("SCAN_TYPE", 0))
         return d.await()
     }
 
     private var storagePerm: CompletableDeferred<Boolean>? = null
-    private val storageLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> storagePerm?.complete(r.values.all { it }) }
+    private val storageLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> val d = storagePerm; storagePerm = null; d?.complete(r.values.all { it }) }
 
     /** Android 10: the storage permission for all-files access (Android 11 and later use a settings page). */
     suspend fun storagePermission(): Boolean {
-        val d = CompletableDeferred<Boolean>()
-        storagePerm = d
         if (!Explain.ask("Access to this phone's files", Explain.ALL_FILES_10)) return false
+        val d = CompletableDeferred<Boolean>()
+        storagePerm?.complete(false); storagePerm = d
         storageLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
         return d.await()
     }
 
     private var mediaPerm: CompletableDeferred<Boolean>? = null
-    private val mediaLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> mediaPerm?.complete(r.values.all { it }) }
+    private val mediaLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> val d = mediaPerm; mediaPerm = null; d?.complete(r.values.all { it }) }
     /** Photos and videos, for phone backup (0.7.4). */
     suspend fun mediaPermission(): Boolean {
         if (!Explain.ask("Photos and videos", Explain.MEDIA)) return false
-        val d = CompletableDeferred<Boolean>(); mediaPerm = d
+        val d = CompletableDeferred<Boolean>()
+        mediaPerm?.complete(false); mediaPerm = d
         mediaLauncher.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
         return d.await()
     }
 
     private var micPerm: CompletableDeferred<Boolean>? = null
-    private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { micPerm?.complete(it) }
+    private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { val d = micPerm; micPerm = null; d?.complete(it) }
     /** The microphone, for voice chat in the full interface (0.7.2). */
     suspend fun micPermission(): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
         if (!Explain.ask("Microphone", Explain.MIC)) return false
-        val d = CompletableDeferred<Boolean>(); micPerm = d; micLauncher.launch(Manifest.permission.RECORD_AUDIO); return d.await()
+        val d = CompletableDeferred<Boolean>()
+        micPerm?.complete(false); micPerm = d
+        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        return d.await()
     }
 
     private var vpnPerm: CompletableDeferred<Boolean>? = null
-    private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> vpnPerm?.complete(r.resultCode == RESULT_OK) }
+    private val vpnLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> val d = vpnPerm; vpnPerm = null; d?.complete(r.resultCode == RESULT_OK) }
 
     /** Asks Android once for permission to set up a VPN (the system shows its own dialog). */
     suspend fun vpnPermission(): Boolean {
         val i = android.net.VpnService.prepare(this) ?: return true
         if (!Explain.ask("VPN connection", Explain.VPN)) return false
         val d = CompletableDeferred<Boolean>()
-        vpnPerm = d
+        vpnPerm?.complete(false); vpnPerm = d
         vpnLauncher.launch(i)
         return d.await()
     }
+
+    private var credDone: CompletableDeferred<Boolean>? = null
+    private val credLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = credDone; credDone = null; if (bioDone === d) bioDone = null; d?.complete(r.resultCode == RESULT_OK)
+    }
+    private var bioDone: CompletableDeferred<Boolean>? = null
+    private var bioPrompt: BiometricPrompt? = null
+
+    private val hookVpn: suspend () -> Boolean = { vpnPermission() }
+    private val hookMic: suspend () -> Boolean = { micPermission() }
+    private val hookStorage: suspend () -> Boolean = { storagePermission() }
+    private val hookMedia: suspend () -> Boolean = { mediaPermission() }
+    private val hookNotify: suspend () -> Boolean = { notifyPermission() }
+    private val hookBiometric: suspend (String) -> Boolean = { what -> biometric(what) }
+    private val hookScan: suspend () -> String? = { scanQr() }
+    private val hookDeleteMedia: suspend (List<android.net.Uri>) -> Boolean = { deleteMedia(it) }
+    private val hookPhoto: suspend () -> String? = { qrFromPhoto() }
 
     /** 0.8.7: with the voice setting on, the volume-down key is the talk button while the app is open. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -261,18 +299,42 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Act.vpn = { vpnPermission() }
-        Act.mic = { micPermission() }
-        Act.storage = { storagePermission() }
+        Act.vpn = hookVpn
+        Act.mic = hookMic
+        Act.storage = hookStorage
         enableEdgeToEdge()
-        Act.media = { mediaPermission() }
-        Act.notify = { notifyPermission() } // asked after sign-in, explained first (0.7.4)
-        AppState.biometric = { what -> biometric(what) }
-        Act.scan = { scanQr() }
-        Act.deleteMedia = { deleteMedia(it) }
-        Act.photo = { qrFromPhoto() }
+        Act.media = hookMedia
+        Act.notify = hookNotify // asked after sign-in, explained first (0.7.4)
+        AppState.biometric = hookBiometric
+        Act.scan = hookScan
+        Act.deleteMedia = hookDeleteMedia
+        Act.photo = hookPhoto
         setContent { AppTheme { Root() } }
         openFrom(intent)
+    }
+
+    override fun onDestroy() {
+        if (Act.vpn === hookVpn) Act.vpn = null
+        if (Act.mic === hookMic) Act.mic = null
+        if (Act.storage === hookStorage) Act.storage = null
+        if (Act.media === hookMedia) Act.media = null
+        if (Act.notify === hookNotify) Act.notify = null
+        if (AppState.biometric === hookBiometric) AppState.biometric = null
+        if (Act.scan === hookScan) Act.scan = null
+        if (Act.deleteMedia === hookDeleteMedia) Act.deleteMedia = null
+        if (Act.photo === hookPhoto) Act.photo = null
+        scanResult?.complete(null); scanResult = null
+        notifDone?.complete(false); notifDone = null
+        delDone?.complete(false); delDone = null
+        photoResult?.complete(null); photoResult = null
+        storagePerm?.complete(false); storagePerm = null
+        mediaPerm?.complete(false); mediaPerm = null
+        micPerm?.complete(false); micPerm = null
+        vpnPerm?.complete(false); vpnPerm = null
+        credDone?.complete(false); credDone = null
+        bioPrompt?.cancelAuthentication(); bioPrompt = null
+        bioDone?.complete(false); bioDone = null
+        super.onDestroy()
     }
 
     /** A notification that names a screen ("transfers") opens it (0.7.5). */
@@ -284,16 +346,73 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun noScreenLock(): Boolean = getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == false
+
+    private fun confirmDeviceCredential(what: String, d: CompletableDeferred<Boolean>) {
+        if (noScreenLock()) { if (bioDone === d) { bioDone = null; bioPrompt = null }; d.complete(true); return }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val p = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        if (bioDone === d) { bioDone = null; bioPrompt = null }
+                        d.complete(true)
+                    }
+                    override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                        if (bioDone === d) { bioDone = null; bioPrompt = null }
+                        if (code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL) AppState.toast("Set up a screen lock, or turn off confirmation in Settings.")
+                        d.complete(false)
+                    }
+                })
+                bioPrompt = p
+                p.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirm").setSubtitle(what).setAllowedAuthenticators(DEVICE_CREDENTIAL).build())
+                return
+            } catch (_: Exception) {}
+        }
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val ci = km?.createConfirmDeviceCredentialIntent("Confirm", what)
+        if (ci == null) {
+            if (bioDone === d) { bioDone = null; bioPrompt = null }
+            AppState.toast("Set up a screen lock, or turn off confirmation in Settings.")
+            d.complete(false)
+            return
+        }
+        credDone?.complete(false)
+        credDone = d
+        credLauncher.launch(ci)
+    }
+
     private suspend fun biometric(what: String): Boolean {
+        bioPrompt?.cancelAuthentication()
+        bioDone?.complete(false)
         val d = CompletableDeferred<Boolean>()
+        bioDone = d
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { d.complete(true) }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                if (bioDone === d) { bioDone = null; bioPrompt = null }
+                d.complete(true)
+            }
             override fun onAuthenticationError(code: Int, msg: CharSequence) {
-                // no lock screen set up: allow, as the app itself is signed in
-                d.complete(code == BiometricPrompt.ERROR_NO_BIOMETRICS || code == BiometricPrompt.ERROR_HW_NOT_PRESENT || code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL || code == BiometricPrompt.ERROR_HW_UNAVAILABLE)
+                if (bioDone === d) bioPrompt = null
+                if (noScreenLock() && (code == BiometricPrompt.ERROR_NO_BIOMETRICS || code == BiometricPrompt.ERROR_HW_NOT_PRESENT || code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL)) {
+                    // no lock screen set up at all: allow, as before (the app itself is signed in)
+                    if (bioDone === d) bioDone = null
+                    d.complete(true)
+                } else if (code == BiometricPrompt.ERROR_HW_UNAVAILABLE || code == BiometricPrompt.ERROR_NO_BIOMETRICS || code == BiometricPrompt.ERROR_HW_NOT_PRESENT) {
+                    confirmDeviceCredential(what, d)
+                } else {
+                    if (bioDone === d) bioDone = null
+                    if (code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL) AppState.toast("Set up a screen lock, or turn off confirmation in Settings.")
+                    d.complete(false)
+                }
             }
         })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirm").setSubtitle(what).setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+        bioPrompt = prompt
+        try {
+            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Confirm").setSubtitle(what).setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+        } catch (_: Exception) {
+            confirmDeviceCredential(what, d)
+        }
         return d.await()
     }
 }
@@ -339,9 +458,17 @@ fun Logo() = androidx.compose.foundation.Image(androidx.compose.ui.res.painterRe
 
 @Composable
 fun SitesScreen() = Centered {
+    var reloadTick by remember { mutableStateOf(0) }
+    @Suppress("UNUSED_EXPRESSION") reloadTick
     Logo()
     Text("Action Tunnel", style = MaterialTheme.typography.headlineSmall)
     Text("To get started, open Action Tunnel on a PC and go to Admin › Devices › Pair a phone. It shows a code to scan.", color = muted(), fontSize = 14.sp)
+    Store.loadError?.let { e ->
+        Banner(e, warnC()) {
+            TextButton({ if (Store.reload()) Store.site()?.let { AppState.selectSite(it) }; reloadTick++ }) { Text("Retry") }
+            TextButton({ Store.discardLocked(); reloadTick++ }) { Text("Start over") }
+        }
+    }
     Store.sites.forEach { s ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -3,13 +3,17 @@
 package app.actiontunnel
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +57,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.LaunchedEffect
 import org.json.JSONObject
 import java.io.File
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 
 // ---------- device states ----------
 
@@ -207,10 +215,98 @@ fun ProfileCard() {
  * itself then checks that it is signed with the same key as the installed app.
  */
 object AppUpdate {
-    suspend fun check(): JSONObject = AppState.api("GET", "/api/update/check?for=android")
+    // Public half of the Action Tunnel release signing key (from source/node/releasekey.go).
+    private const val RELEASE_PUBLIC_KEY = "ci0/ZNmyOJ8MonF/BXJWwbNwPtgwzaveg73H9CTlZjQ="
+    private val ED25519_SPKI_PREFIX = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
+
+    suspend fun check(): JSONObject {
+        val r = AppState.api("GET", "/api/update/check?for=android")
+        if (r.has("signed") && !r.isNull("signed")) {
+            val signed = r.optJSONObject("signed") ?: throw ApiError(0, "The update release signature is invalid. Update refused.")
+            verifySigned(r, signed)
+        }
+        return r
+    }
+
+    private fun verifySigned(r: JSONObject, signed: JSONObject) {
+        val payloadB64 = signed.s("payload")
+        val sigB64 = signed.s("sig")
+        if (payloadB64.isEmpty() || sigB64.isEmpty()) throw ApiError(0, "The update manifest signature is missing. Update refused.")
+        val payloadBytes = try { Base64.decode(payloadB64, Base64.DEFAULT) } catch (_: Exception) { throw ApiError(0, "The update manifest payload could not be decoded. Update refused.") }
+        val sigBytes = try { Base64.decode(sigB64, Base64.DEFAULT) } catch (_: Exception) { throw ApiError(0, "The update manifest signature could not be decoded. Update refused.") }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val ok = try {
+                val rawKey = Base64.decode(RELEASE_PUBLIC_KEY, Base64.DEFAULT)
+                val pub = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(ED25519_SPKI_PREFIX + rawKey))
+                Signature.getInstance("Ed25519").run { initVerify(pub); update(payloadBytes); verify(sigBytes) }
+            } catch (e: NoSuchAlgorithmException) {
+                Log.w("ActionTunnel", "Ed25519 unavailable on API ${Build.VERSION.SDK_INT}; skipping release signature check", e)
+                true
+            } catch (_: Exception) {
+                throw ApiError(0, "The update manifest is not signed by the Action Tunnel release key. Update refused.")
+            }
+            if (!ok) throw ApiError(0, "The update manifest is not signed by the Action Tunnel release key. Update refused.")
+        } else {
+            Log.i("ActionTunnel", "Ed25519 unavailable on API ${Build.VERSION.SDK_INT}; skipping release signature check")
+        }
+        val payload = try { JSONObject(String(payloadBytes, Charsets.UTF_8)) } catch (_: Exception) {
+            throw ApiError(0, "The signed update manifest could not be read. Update refused.")
+        }
+        val exp = payload.optLong("expires", 0L)
+        if (exp <= System.currentTimeMillis() / 1000L) throw ApiError(0, "The signed update manifest has expired. Update refused.")
+        val ver = payload.s("version")
+        if (ver.isEmpty()) throw ApiError(0, "The signed update manifest is missing a version. Update refused.")
+        r.put("latest", ver)
+        if (payload.has("notes")) r.put("notes", payload.s("notes"))
+        val signedSha = payload.optJSONObject("files")?.optJSONObject("pkg-android")?.s("sha256") ?: ""
+        val pkgs = r.optJSONArray("packages")
+        if (pkgs != null) {
+            for (i in 0 until pkgs.length()) {
+                val p = pkgs.optJSONObject(i) ?: continue
+                if (p.s("key") == "pkg-android") {
+                    if (signedSha.isEmpty()) throw ApiError(0, "The signed update manifest has no checksum for the Android app. Update refused.")
+                    p.put("sha256", signedSha)
+                }
+            }
+        }
+    }
+
+    private fun signingCerts(pi: PackageInfo): Set<String> {
+        if (Build.VERSION.SDK_INT < 28) return emptySet()
+        val si = pi.signingInfo ?: return emptySet()
+        val sigs = if (si.hasMultipleSigners()) si.apkContentsSigners else (si.apkContentsSigners ?: si.signingCertificateHistory)
+        return sigs?.map { sha256Hex(it.toByteArray()) }?.toSet() ?: emptySet()
+    }
+
+    private fun verifyApk(ctx: Context, f: File) {
+        val pm = ctx.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
+        @Suppress("DEPRECATION")
+        val archive = (if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(f.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        else pm.getPackageArchiveInfo(f.absolutePath, flags))
+            ?: throw ApiError(0, "The downloaded file is not a valid Android package. Nothing was installed.")
+        if (archive.packageName != ctx.packageName) {
+            throw ApiError(0, "The downloaded update is for a different app (${archive.packageName}). Nothing was installed.")
+        }
+        @Suppress("DEPRECATION")
+        val installed = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        else pm.getPackageInfo(ctx.packageName, flags)
+        if (archive.longVersionCode <= installed.longVersionCode) {
+            throw ApiError(0, "The downloaded update is not newer than the installed app. Downgrades are refused.")
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            val want = signingCerts(installed)
+            val got = signingCerts(archive)
+            if (want.isEmpty() || got != want) {
+                throw ApiError(0, "The downloaded update is not signed with the same certificate as this app. Nothing was installed.")
+            }
+        }
+    }
 
     suspend fun download(ctx: Context, pkg: JSONObject, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val c = AppState.conn ?: throw ApiError(0, "Not connected")
+        val wantSha = pkg.s("sha256")
+        if (wantSha.isEmpty()) throw ApiError(0, "The release checksum is missing. Nothing was installed.")
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val f = File(dir, pkg.s("file").ifEmpty { "ActionTunnel.apk" }.replace(Regex("[^A-Za-z0-9._-]"), "_"))
         c.rawGet("/api/update/download?key=" + Uri.encode(pkg.s("key"))).use { r ->
@@ -224,8 +320,9 @@ object AppUpdate {
                 while (true) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n); md.update(buf, 0, n); got += n; if (total > 0) progress(got.toFloat() / total) }
             } }
             val hex = md.digest().joinToString("") { "%02x".format(it) }
-            if (!hex.equals(pkg.s("sha256"), true)) { f.delete(); throw ApiError(0, "The download does not match the signed release. Nothing was installed.") }
+            if (!hex.equals(wantSha, true)) { f.delete(); throw ApiError(0, "The download does not match the signed release. Nothing was installed.") }
         }
+        try { verifyApk(ctx, f) } catch (e: Exception) { f.delete(); throw e }
         f
     }
 
@@ -240,6 +337,11 @@ object AppUpdate {
      * continues by itself when the person comes back with it on.
      */
     fun install(ctx: Context, f: File) {
+        try { verifyApk(ctx, f) } catch (e: Exception) {
+            f.delete(); pending = null
+            AppState.toast(e.message ?: "The update could not be verified. Nothing was installed.")
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             pending = f
             AppState.scope.launchSafe {
