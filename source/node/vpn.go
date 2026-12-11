@@ -308,6 +308,7 @@ type fwdTun struct {
 	events chan tun.Event
 	notify *channel.NotificationHandle
 	in     chan *buffer.View
+	done   chan struct{}
 	mtu    int
 	app    *App
 	once   sync.Once
@@ -320,7 +321,7 @@ func newFwdTun(local netip.Addr, mtu int, a *App) (*fwdTun, error) {
 		// off: with a promiscuous NIC every source address would count as our own and be dropped
 		HandleLocal: false,
 	})
-	t := &fwdTun{ep: channel.New(1024, uint32(mtu), ""), st: st, events: make(chan tun.Event, 4), in: make(chan *buffer.View, 64), mtu: mtu, app: a}
+	t := &fwdTun{ep: channel.New(1024, uint32(mtu), ""), st: st, events: make(chan tun.Event, 4), in: make(chan *buffer.View, 64), done: make(chan struct{}), mtu: mtu, app: a}
 	sack := tcpip.TCPSACKEnabled(true)
 	st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
 	t.notify = t.ep.AddNotify(t)
@@ -507,16 +508,21 @@ func (t *fwdTun) MTU() (int, error)        { return t.mtu, nil }
 func (t *fwdTun) BatchSize() int           { return 1 }
 
 func (t *fwdTun) Read(buf [][]byte, sizes []int, offset int) (int, error) {
-	v, ok := <-t.in
-	if !ok {
+	select {
+	case <-t.done:
 		return 0, os.ErrClosed
+	case v, ok := <-t.in:
+		if !ok {
+			return 0, os.ErrClosed
+		}
+		defer v.Release()
+		n, err := v.Read(buf[0][offset:])
+		if err != nil {
+			return 0, err
+		}
+		sizes[0] = n
+		return 1, nil
 	}
-	n, err := v.Read(buf[0][offset:])
-	if err != nil {
-		return 0, err
-	}
-	sizes[0] = n
-	return 1, nil
 }
 
 func (t *fwdTun) Write(bufs [][]byte, offset int) (int, error) {
@@ -527,7 +533,7 @@ func (t *fwdTun) Write(bufs [][]byte, offset int) (int, error) {
 		}
 		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(p)})
 		t.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
-
+		pkb.DecRef()
 	}
 	return len(bufs), nil
 }
@@ -540,18 +546,30 @@ func (t *fwdTun) WriteNotify() {
 	}
 	v := pkt.ToView()
 	pkt.DecRef()
-	defer func() { recover() }() // closed while stopping
-	t.in <- v
+	defer func() {
+		if recover() != nil {
+			v.Release()
+		}
+	}()
+	select {
+	case <-t.done:
+		v.Release()
+	case t.in <- v:
+	}
 }
 
 func (t *fwdTun) Close() error {
 	t.once.Do(func() {
+		close(t.done)
+		t.ep.RemoveNotify(t.notify)
 		t.st.RemoveNIC(1)
 		t.st.Close()
-		t.ep.RemoveNotify(t.notify)
 		t.ep.Close()
 		close(t.events)
 		close(t.in)
+		for v := range t.in {
+			v.Release()
+		}
 	})
 	return nil
 }

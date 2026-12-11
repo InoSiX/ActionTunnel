@@ -296,7 +296,10 @@ func (a *App) folderSyncLoop() {
 		case now = <-fsync.kick:
 		}
 		a.mu.Lock()
-		mine := a.roleHolder("storage") == a.node.NodeID
+		if a.roleHolder("storage") != a.node.NodeID {
+			a.mu.Unlock()
+			continue
+		}
 		type item struct {
 			id string
 			s  FolderSyncRec
@@ -314,15 +317,17 @@ func (a *App) folderSyncLoop() {
 			if st != nil {
 				last = st.Last
 			}
-			fsync.Unlock()
 			if !busy && (rr.ID == now || time.Since(time.Unix(last, 0)) >= time.Duration(s.Every)*time.Minute) {
+				if st == nil {
+					st = &fsyncStatus{}
+					fsync.st[rr.ID] = st
+				}
+				st.Running = true
 				due = append(due, item{rr.ID, *s})
 			}
+			fsync.Unlock()
 		}
 		a.mu.Unlock()
-		if !mine {
-			continue
-		}
 		for _, x := range due {
 			go a.folderSyncRound(x.id, x.s)
 		}
@@ -371,7 +376,10 @@ func (a *App) folderSyncRound(id string, s FolderSyncRec) {
 		})
 	}()
 	auth := func(target, method, p string) string { return s.Grant }
-	if _, _, e := a.verifyAssertion(s.Grant, "*", "*"); e != nil {
+	a.mu.Lock()
+	_, _, verr := a.verifyAssertion(s.Grant, "*", "*")
+	a.mu.Unlock()
+	if verr != nil {
 		err = errors.New("the permission saved with this sync is no longer valid: open it and save it again")
 		return
 	}

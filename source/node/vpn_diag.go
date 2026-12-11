@@ -282,7 +282,11 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		out["holderAddrs"] = nets
 	}
 	if h != me {
-		out["note"] = "This device is not the Cluster Master; ask " + out["holderName"].(string) + " for its view."
+		hnName, _ := out["holderName"].(string)
+		if hnName == "" {
+			hnName = h
+		}
+		out["note"] = "This device is not the Cluster Master; ask " + hnName + " for its view."
 		writeJSON(w, 200, out)
 		return
 	}

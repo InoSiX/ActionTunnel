@@ -148,7 +148,11 @@ func (a *App) hShellStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	in.Cols, in.Rows = clampInt(in.Cols, 20, 400, 100), clampInt(in.Rows, 5, 200, 30)
 	n := 0
 	shells.Range(func(_, v any) bool {
-		if !v.(*shellSess).done {
+		s := v.(*shellSess)
+		s.mu.Lock()
+		done := s.done
+		s.mu.Unlock()
+		if !done {
 			n++
 		}
 		return true

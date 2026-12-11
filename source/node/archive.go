@@ -548,7 +548,7 @@ func (q *JobQueue) execExtract(j *Job, open func(Loc) (Store, error), src, dst L
 		if !arcWanted(j.Entries, e.Name) {
 			return nil
 		}
-		if j.cancel {
+		if q.isCanceled(j) {
 			return errStop
 		}
 		target := cleanRel(dst.Path + "/" + e.Name)
@@ -593,11 +593,11 @@ func (q *JobQueue) execExtract(j *Job, open func(Loc) (Store, error), src, dst L
 			return fmt.Errorf("%s: %v", e.Name, err)
 		}
 		for {
-			for j.pause && !j.cancel {
+			for q.isPaused(j) && !q.isCanceled(j) {
 				q.set(j, func() { j.Status, j.Speed = "paused", 0 })
 				time.Sleep(500 * time.Millisecond)
 			}
-			if j.cancel {
+			if q.isCanceled(j) {
 				wr.Close()
 				dstStore.Remove(part)
 				return errStop
@@ -637,7 +637,7 @@ func (q *JobQueue) execExtract(j *Job, open func(Loc) (Store, error), src, dst L
 		q.set(j, func() { j.FilesDone++; j.Done = doneB })
 		return nil
 	})
-	if werr == errStop || j.cancel {
+	if werr == errStop || q.isCanceled(j) {
 		finish("canceled", "")
 		return
 	}

@@ -424,12 +424,14 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if s != nil && s.DCert != "" && s.Priv == nil {
 			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
 				delete(a.sessions, s.Token)
+				a.sessionsChanged()
 				return nil, 401, err.Error()
 			}
 		}
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
 				delete(a.sessions, s.Token)
+				a.sessionsChanged()
 				return nil, 401, "this device has been removed from the cluster"
 			}
 		}
@@ -439,6 +441,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if s != nil && s.DCert != "" && s.Priv == nil {
 			if _, err := a.verifyDelegation(s.DCert, s.User); err != nil {
 				delete(a.sessions, s.Token)
+				a.sessionsChanged()
 				return nil, 401, err.Error()
 			}
 		}
@@ -450,6 +453,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 		if s != nil && s.Kind == "app" {
 			if dv := decode[DeviceRec](a.recGet("device", s.Device)); a.devRevoked(s.Device, dv) {
 				delete(a.sessions, s.Token)
+				a.sessionsChanged()
 				return nil, 401, "this device has been removed from the cluster"
 			}
 		} else if s != nil && !privateIP(ip) && !a.settings().WebInternet {
@@ -459,6 +463,7 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	if s == nil || time.Now().After(s.Exp) {
 		if s != nil {
 			delete(a.sessions, s.Token)
+			a.sessionsChanged()
 			if !s.Until.IsZero() && !time.Now().Before(s.Until) {
 				return nil, 401, "the sign-in time set on the QR code has ended; you were signed out"
 			}
@@ -467,11 +472,13 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	}
 	if s.Epoch != a.node.Epoch {
 		delete(a.sessions, s.Token)
+		a.sessionsChanged()
 		return nil, 401, "the cluster was recovered with its recovery key; sign in again"
 	}
 	u := a.userRec(s.User)
 	if u == nil || u.Status != "active" {
 		delete(a.sessions, s.Token)
+		a.sessionsChanged()
 		return nil, 401, "your account is disabled"
 	}
 	now := time.Now()
@@ -678,7 +685,11 @@ func (a *App) hNodeAdopt(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Unlock()
 	sealed := base64.StdEncoding.EncodeToString(sealWithPass(strings.ReplaceAll(strings.TrimSpace(in.Code), "-", ""), bundle))
 	body, _ := json.Marshal(map[string]string{"sealed": sealed})
-	req, _ := http.NewRequest("POST", "https://"+addr+"/api/join", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", "https://"+addr+"/api/join", bytes.NewReader(body))
+	if err != nil {
+		fail(w, 400, "invalid address "+addr+": "+err.Error())
+		return
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := insecureClient(20 * time.Second).Do(req)
 	if err != nil {
@@ -1667,10 +1678,15 @@ func (a *App) hUserDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	a.recPut("user", id, u, true, c.Name, key)
+	removed := false
 	for k, s := range a.sessions {
 		if s.User == id {
 			delete(a.sessions, k)
+			removed = true
 		}
+	}
+	if removed {
+		a.sessionsChanged()
 	}
 	go a.auditLog(c, "user.delete", id, true)
 	okJSON(w)
@@ -1713,10 +1729,15 @@ func (a *App) hDeviceRevoke(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
+	removed := false
 	for k, s := range a.sessions {
 		if s.Device == in.ID {
 			delete(a.sessions, k)
+			removed = true
 		}
+	}
+	if removed {
+		a.sessionsChanged()
 	}
 	go a.auditLog(c, "device.revoke", d.Name, true)
 	okJSON(w)
@@ -1873,7 +1894,11 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 		fail(w, 502, err.Error()+a.notAnsweringHint(target))
 		return
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), r.Method, "https://"+addr+r.URL.RequestURI(), r.Body)
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, "https://"+addr+r.URL.RequestURI(), r.Body)
+	if err != nil {
+		fail(w, 502, "cannot build proxy request: "+err.Error())
+		return
+	}
 	for _, h := range []string{"Content-Type", "Range", "If-Range", "Content-Length"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)

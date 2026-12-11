@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -369,7 +370,10 @@ func systemInfo() map[string]any {
 	return out
 }
 
-var uidNames = map[string]string{}
+var (
+	uidNamesMu sync.Mutex
+	uidNames   = map[string]string{}
+)
 
 func procList() []Proc {
 	out := []Proc{}
@@ -412,10 +416,15 @@ func procList() []Proc {
 			for _, ln := range strings.Split(string(stt), "\n") {
 				if strings.HasPrefix(ln, "Uid:") {
 					if ff := strings.Fields(ln); len(ff) > 1 {
-						if n, ok := uidNames[ff[1]]; ok {
+						uidNamesMu.Lock()
+						n, ok := uidNames[ff[1]]
+						uidNamesMu.Unlock()
+						if ok {
 							p.User = n
 						} else if u, err := user.LookupId(ff[1]); err == nil {
+							uidNamesMu.Lock()
 							uidNames[ff[1]] = u.Username
+							uidNamesMu.Unlock()
 							p.User = u.Username
 						}
 					}
@@ -427,12 +436,45 @@ func procList() []Proc {
 	return out
 }
 
+// parseProcStat extracts starttime (field 22) and state (field 3) from /proc/<pid>/stat.
+func parseProcStat(s string) (start, state string, ok bool) {
+	r := strings.LastIndex(s, ")")
+	if r < 0 {
+		return "", "", false
+	}
+	f := strings.Fields(s[r+1:])
+	if len(f) < 20 {
+		return "", "", false
+	}
+	return f[19], f[0], true
+}
+
 func killProc(pid int) error {
+	if pid <= 0 {
+		return errors.New("invalid pid")
+	}
+	statPath := fmt.Sprintf("/proc/%d/stat", pid)
+	var origStart string
+	var hasStat bool
+	if b, err := os.ReadFile(statPath); err == nil {
+		origStart, _, hasStat = parseProcStat(string(b))
+	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		return err
 	}
+	if !hasStat {
+		return nil
+	}
 	go func() {
 		time.Sleep(5 * time.Second)
+		b, err := os.ReadFile(statPath)
+		if err != nil {
+			return
+		}
+		curStart, curState, ok := parseProcStat(string(b))
+		if !ok || curStart != origStart || curState == "Z" {
+			return
+		}
 		syscall.Kill(pid, syscall.SIGKILL)
 	}()
 	return nil
@@ -639,16 +681,25 @@ func wolFix(what string) error {
 	return nil
 }
 
-var inhibit *exec.Cmd
+var (
+	inhibitMu sync.Mutex
+	inhibit   *exec.Cmd
+)
 
 func keepAwake(on bool) {
+	inhibitMu.Lock()
+	defer inhibitMu.Unlock()
 	if on && inhibit == nil {
 		if _, err := exec.LookPath("systemd-inhibit"); err == nil {
-			inhibit = exec.Command("systemd-inhibit", "--what=sleep:idle", "--who=Action Tunnel", "--why=Transfer running", "sleep", "infinity")
-			inhibit.Start()
+			cmd := exec.Command("systemd-inhibit", "--what=sleep:idle", "--who=Action Tunnel", "--why=Transfer running", "sleep", "infinity")
+			if cmd.Start() == nil {
+				inhibit = cmd
+			}
 		}
 	} else if !on && inhibit != nil {
-		inhibit.Process.Kill()
+		if inhibit.Process != nil {
+			inhibit.Process.Kill()
+		}
 		inhibit.Wait()
 		inhibit = nil
 	}
@@ -838,24 +889,29 @@ func runScript(shell, body string, env map[string]string, timeout time.Duration)
 		sh = "/bin/bash"
 	}
 	c := exec.Command(sh, "-c", body)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Env = os.Environ()
 	for k, v := range env {
 		c.Env = append(c.Env, k+"="+v)
 	}
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		return "", err
+	}
 	done := make(chan struct{})
-	var out []byte
 	var err error
-	go func() { out, err = c.CombinedOutput(); close(done) }()
+	go func() { err = c.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(timeout):
 		if c.Process != nil {
-			c.Process.Kill()
+			syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
 		}
 		<-done
-		return string(out), errors.New("the script ran too long and was stopped")
+		return out.String(), errors.New("the script ran too long and was stopped")
 	}
-	return string(out), err
+	return out.String(), err
 }
 
 func setWakeTimer(id string, at time.Time) error {

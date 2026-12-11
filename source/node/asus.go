@@ -73,7 +73,10 @@ func (r *asusConn) login() error {
 // router page is opened signed in (0.7.8), so the router sees an ordinary web sign-in.
 func asusLogin(cl *http.Client, base, user, pass, ua string) (string, error) {
 	form := url.Values{"login_authorization": {base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))}}
-	req, _ := http.NewRequest("POST", base+"/login.cgi", strings.NewReader(form.Encode()))
+	req, err := http.NewRequest("POST", base+"/login.cgi", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", explainNetErr(err, "the router")
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Referer", base+"/Main_Login.asp")
@@ -123,7 +126,10 @@ func (r *asusConn) req(method, p string, form url.Values) ([]byte, error) {
 		if form != nil {
 			body = strings.NewReader(form.Encode())
 		}
-		req, _ := http.NewRequest(method, r.base+p, body)
+		req, err := http.NewRequest(method, r.base+p, body)
+		if err != nil {
+			return nil, explainNetErr(err, "the router")
+		}
 		if form != nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}

@@ -161,7 +161,7 @@ func (m *Metrics) sample() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	dt := now.Sub(m.prevAt).Seconds()
-	if err == nil && m.prevTot != 0 && tot > m.prevTot {
+	if err == nil && m.prevTot != 0 && tot > m.prevTot && idle >= m.prevIdle {
 		m.cpu = 100 * (1 - float64(idle-m.prevIdle)/float64(tot-m.prevTot))
 		if m.cpu < 0 {
 			m.cpu = 0
@@ -175,9 +175,13 @@ func (m *Metrics) sample() {
 	if len(cores) > 0 && len(cores) == len(m.prevCores) {
 		m.cores = make([]float64, len(cores))
 		for i, c := range cores {
-			di, dtot := c[0]-m.prevCores[i][0], c[1]-m.prevCores[i][1]
-			if dtot > 0 {
-				m.cores[i] = 100 * (1 - float64(di)/float64(dtot))
+			if c[1] > m.prevCores[i][1] && c[0] >= m.prevCores[i][0] {
+				di, dtot := c[0]-m.prevCores[i][0], c[1]-m.prevCores[i][1]
+				v := 100 * (1 - float64(di)/float64(dtot))
+				if v < 0 {
+					v = 0
+				}
+				m.cores[i] = v
 			}
 		}
 	} else if runtime.GOOS == "windows" {
@@ -193,8 +197,8 @@ func (m *Metrics) sample() {
 	for i := range ads {
 		p, ok := m.prevAd[ads[i].Name]
 		if ok && dt > 0 {
-			ads[i].RXps = float64(sub32(ads[i].RX, p[0])) / dt
-			ads[i].TXps = float64(sub32(ads[i].TX, p[1])) / dt
+			ads[i].RXps = float64(subCounter(ads[i].RX, p[0])) / dt
+			ads[i].TXps = float64(subCounter(ads[i].TX, p[1])) / dt
 		}
 		m.prevAd[ads[i].Name] = [2]uint64{ads[i].RX, ads[i].TX}
 		rx += ads[i].RXps
@@ -204,8 +208,8 @@ func (m *Metrics) sample() {
 	for i := range disks {
 		if c, ok := io[disks[i].Name]; ok {
 			if p, ok := m.prevIO[disks[i].Name]; ok && dt > 0 {
-				disks[i].Read = float64(c[0]-p[0]) / dt
-				disks[i].Write = float64(c[1]-p[1]) / dt
+				disks[i].Read = float64(subCounter(c[0], p[0])) / dt
+				disks[i].Write = float64(subCounter(c[1], p[1])) / dt
 			}
 			m.prevIO[disks[i].Name] = c
 		}
@@ -273,11 +277,12 @@ func (m *Metrics) sample() {
 	m.accN++
 }
 
-func sub32(cur, prev uint64) uint64 {
-	if cur >= prev {
-		return cur - prev
+// subCounter returns cur-prev, or 0 when a counter reset/decreased.
+func subCounter(cur, prev uint64) uint64 {
+	if cur < prev {
+		return 0
 	}
-	return cur + (1 << 32) - prev // 32-bit counter wrapped
+	return cur - prev
 }
 
 // slowLoop refreshes things that are expensive to read.
@@ -329,12 +334,12 @@ func (m *Metrics) sensorHelper() {
 		}
 		cmd := exec.Command(p, "--interval", "2")
 		hideWindow(cmd)
-		sensorCmd.Store(cmd)
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
 			time.Sleep(60 * time.Second)
 			continue
 		}
+		sensorCmd.Store(cmd)
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 1<<20), 4<<20)
 		for sc.Scan() {
@@ -355,6 +360,7 @@ func (m *Metrics) sensorHelper() {
 			}
 		}
 		cmd.Wait()
+		sensorCmd.Store((*exec.Cmd)(nil))
 		if pawnRestart.Swap(false) {
 			logf("sensor helper restarted: PawnIO was installed")
 			time.Sleep(2 * time.Second)

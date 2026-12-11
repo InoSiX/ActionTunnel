@@ -13,6 +13,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
+	"sync"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -20,8 +23,24 @@ import (
 var magic = []byte("ATv2")
 
 type Vault struct {
-	dir string
-	key []byte
+	dir   string
+	key   []byte
+	mu    sync.Mutex
+	locks map[string]*sync.RWMutex
+}
+
+func (v *Vault) pathLock(name string) *sync.RWMutex {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.locks == nil {
+		v.locks = map[string]*sync.RWMutex{}
+	}
+	lk := v.locks[name]
+	if lk == nil {
+		lk = &sync.RWMutex{}
+		v.locks[name] = lk
+	}
+	return lk
 }
 
 func openVault(dir string) (*Vault, error) {
@@ -32,13 +51,15 @@ func openVault(dir string) (*Vault, error) {
 		if err != nil {
 			return nil, errors.New("cannot unlock the vault key: " + err.Error())
 		}
-		return &Vault{dir, k}, nil
+		return &Vault{dir: dir, key: k}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	k := make([]byte, 32)
-	rand.Read(k)
+	if _, err := rand.Read(k); err != nil {
+		return nil, err
+	}
 	pk, err := protectKey(k)
 	if err != nil {
 		return nil, err
@@ -46,24 +67,46 @@ func openVault(dir string) (*Vault, error) {
 	if err := os.WriteFile(kf, pk, 0o600); err != nil {
 		return nil, err
 	}
-	return &Vault{dir, k}, nil
+	return &Vault{dir: dir, key: k}, nil
+}
+
+func sealErr(key, plain []byte) ([]byte, error) {
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	g, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, g.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	out := append(append([]byte{}, magic...), nonce...)
+	return g.Seal(out, nonce, plain, magic), nil
 }
 
 func seal(key, plain []byte) []byte {
-	blk, _ := aes.NewCipher(key)
-	g, _ := cipher.NewGCM(blk)
-	nonce := make([]byte, g.NonceSize())
-	rand.Read(nonce)
-	out := append(append([]byte{}, magic...), nonce...)
-	return g.Seal(out, nonce, plain, magic)
+	out, err := sealErr(key, plain)
+	if err != nil {
+		panic(err)
+	}
+	return out
 }
 
 func unseal(key, b []byte) ([]byte, error) {
 	if len(b) < 4+12+16 || string(b[:4]) != string(magic) {
 		return nil, errors.New("not an Action Tunnel sealed file")
 	}
-	blk, _ := aes.NewCipher(key)
-	g, _ := cipher.NewGCM(blk)
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	g, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
 	return g.Open(nil, b[4:16], b[16:], magic)
 }
 
@@ -77,32 +120,66 @@ func (v *Vault) Save(name string, obj any) error {
 	if err != nil {
 		return err
 	}
+	sealed, err := sealErr(v.key, b)
+	if err != nil {
+		return err
+	}
+	lk := v.pathLock(name)
+	lk.Lock()
+	defer lk.Unlock()
 	p := filepath.Join(v.dir, name)
-	tmp := p + ".tmp"
-	if err := writeSynced(tmp, seal(v.key, b)); err != nil {
+	tmp, err := writeTempSynced(filepath.Dir(p), filepath.Base(p)+".tmp-*", sealed)
+	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(p); err == nil {
 		os.Rename(p, p+".bak")
 	}
-	return os.Rename(tmp, p)
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
-// writeSynced writes a file and flushes it to the disk before returning.
-func writeSynced(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+// modTime is the file's modification time (zero if it cannot be read).
+func modTime(p string) time.Time {
+	if fi, err := os.Stat(p); err == nil {
+		return fi.ModTime()
+	}
+	return time.Time{}
+}
+
+// writeTempSynced writes data into a unique temp file in dir, flushes it to disk, and returns its path.
+func writeTempSynced(dir, pattern string, data []byte) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
-		return err
+		return "", err
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return "", err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		return err
+		return "", err
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
-		return err
+		return "", err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	ok = true
+	return tmp, nil
 }
 
 func (v *Vault) loadRaw(path string) ([]byte, error) {
@@ -118,17 +195,31 @@ func (v *Vault) loadRaw(path string) ([]byte, error) {
 // device stopped between the two renames of Save, and that copy is used. A file that was
 // deleted on purpose stays deleted (its .bak is not brought back). The error is the file's own.
 func (v *Vault) Load(name string, obj any) error {
+	lk := v.pathLock(name)
+	lk.RLock()
+	defer lk.RUnlock()
 	p := filepath.Join(v.dir, name)
 	pl, err := v.loadRaw(p)
 	if err == nil {
 		return json.Unmarshal(pl, obj)
 	}
-	alt := p + ".bak"
 	if errors.Is(err, os.ErrNotExist) {
-		alt = p + ".tmp"
+		alts := []string{p + ".tmp"}
+		if ms, gerr := filepath.Glob(p + ".tmp-*"); gerr == nil {
+			// newest first: an older leftover may be from an earlier interrupted save
+			sort.Slice(ms, func(i, j int) bool { return modTime(ms[i]).After(modTime(ms[j])) })
+			alts = append(alts, ms...)
+		}
+		for _, alt := range alts {
+			if bp, aerr := v.loadRaw(alt); aerr == nil && json.Unmarshal(bp, obj) == nil {
+				log.Printf("%s could not be read (%v); using %s", name, err, filepath.Base(alt))
+				return nil
+			}
+		}
+		return err
 	}
-	if bp, aerr := v.loadRaw(alt); aerr == nil && json.Unmarshal(bp, obj) == nil {
-		log.Printf("%s could not be read (%v); using %s", name, err, filepath.Base(alt))
+	if bp, aerr := v.loadRaw(p + ".bak"); aerr == nil && json.Unmarshal(bp, obj) == nil {
+		log.Printf("%s could not be read (%v); using %s", name, err, filepath.Base(p+".bak"))
 		return nil
 	}
 	return err
@@ -143,7 +234,9 @@ func passKey(pass string, salt []byte) []byte {
 
 func sealWithPass(pass string, plain []byte) []byte {
 	salt := make([]byte, 16)
-	rand.Read(salt)
+	if _, err := rand.Read(salt); err != nil {
+		panic(err)
+	}
 	return append(salt, seal(passKey(pass, salt), plain)...)
 }
 

@@ -55,7 +55,7 @@ func TestMumbleLive(t *testing.T) {
 	defer a.close()
 	b, rb := open("bob")
 	defer b.close()
-	if !wait(ra, func() bool { return a.session != 0 }) || !wait(rb, func() bool { return b.session != 0 }) {
+	if !wait(ra, func() bool { return a.session.Load() != 0 }) || !wait(rb, func() bool { return b.session.Load() != 0 }) {
 		t.Fatal("no ServerSync")
 	}
 	if !wait(ra, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.users) >= 2 && len(a.chans) >= 1 }) {

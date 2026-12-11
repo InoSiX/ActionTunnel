@@ -97,6 +97,20 @@ type JobQueue struct {
 	bw   *limiter
 }
 
+func (q *JobQueue) isCanceled(j *Job) bool {
+	q.mu.Lock()
+	c := j.cancel
+	q.mu.Unlock()
+	return c
+}
+
+func (q *JobQueue) isPaused(j *Job) bool {
+	q.mu.Lock()
+	p := j.pause
+	q.mu.Unlock()
+	return p
+}
+
 func newJobQueue(a *App) *JobQueue {
 	q := &JobQueue{a: a, wake: make(chan struct{}, 1), bw: &limiter{}}
 	var saved []jobDisk
@@ -404,7 +418,7 @@ func (q *JobQueue) exec(j *Job) {
 		q.set(j, func() { j.Attention, j.Status = nil, "running" })
 		switch ans[0] {
 		case "skip":
-			j.Skip = append(j.Skip, l.String())
+			q.set(j, func() { j.Skip = append(append([]string(nil), j.Skip...), l.String()) })
 		case "choose":
 			if nl, err := parseLoc(ans[1]); err == nil && nl.Root() == l.Root() {
 				if err := a.fsAuth(gc, nl, j.Mode == "move"); err != nil {
@@ -413,7 +427,11 @@ func (q *JobQueue) exec(j *Job) {
 					continue
 				}
 				srcs[i] = nl
-				j.Src[i] = nl.String()
+				q.set(j, func() {
+					src := append([]string(nil), j.Src...)
+					src[i] = nl.String()
+					j.Src = src
+				})
 				i--
 			} else {
 				q.set(j, func() { j.logf("chosen path %s is not valid", ans[1]) })
@@ -575,10 +593,10 @@ func (q *JobQueue) exec(j *Job) {
 			if !ok {
 				return true
 			}
-			if j.cancel {
+			if q.isCanceled(j) {
 				return false
 			}
-			for j.pause && !j.cancel {
+			for q.isPaused(j) && !q.isCanceled(j) {
 				q.set(j, func() { j.Status, j.Speed = "paused", 0 })
 				time.Sleep(time.Second)
 			}
@@ -601,7 +619,7 @@ func (q *JobQueue) exec(j *Job) {
 			}
 			skipped, err := q.copyOne(j, srcStore, it, dstStore, dl, atomic.LoadInt64(&doneBefore), later)
 			if err != nil {
-				if j.cancel {
+				if q.isCanceled(j) {
 					return false
 				}
 				d := atomic.LoadInt64(&doneBefore)
@@ -633,7 +651,7 @@ func (q *JobQueue) exec(j *Job) {
 			}
 			w := walking
 			lmu.Unlock()
-			if !w || j.cancel {
+			if !w || q.isCanceled(j) {
 				return jobItem{}, false
 			}
 			q.set(j, func() { j.Current = "Listing the files…" })
@@ -645,7 +663,7 @@ func (q *JobQueue) exec(j *Job) {
 			pvmu.Lock()
 			n := pendingVerify
 			pvmu.Unlock()
-			if n <= 0 || j.cancel {
+			if n <= 0 || q.isCanceled(j) {
 				break
 			}
 			q.set(j, func() { j.Phase, j.Current, j.Speed = "verifying", fmt.Sprintf("Checking %d copied file(s)…", n), 0 })
@@ -679,7 +697,7 @@ func (q *JobQueue) exec(j *Job) {
 		vwg.Wait()
 		drainMoved()
 	}
-	if !ok || j.cancel {
+	if !ok || q.isCanceled(j) {
 		finish("canceled", "")
 		return
 	}
@@ -848,11 +866,11 @@ func (q *JobQueue) copyOne(j *Job, src Store, it jobItem, dst Store, dl Loc, bef
 	done := off
 	lastT, lastB := time.Now(), done
 	for {
-		if j.cancel {
+		if q.isCanceled(j) {
 			w.Close()
 			return false, errors.New("canceled")
 		}
-		for j.pause && !j.cancel {
+		for q.isPaused(j) && !q.isCanceled(j) {
 			q.set(j, func() { j.Status, j.Speed = "paused", 0 })
 			time.Sleep(500 * time.Millisecond)
 		}
@@ -1691,47 +1709,57 @@ func (a *App) hJobAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		})
 	case "cancel":
+		var ans chan [2]string
+		attn := false
 		q.set(j, func() {
 			j.cancel = true
 			if j.Status == "queued" || j.Status == "paused" && j.Started == 0 {
 				j.Status, j.Finished = "canceled", time.Now().Unix()
 			}
+			if j.answer != nil && j.Status == "attention" {
+				ans, attn = j.answer, true
+			}
 		})
-		if j.answer != nil && j.Status == "attention" {
+		if attn {
 			select {
-			case j.answer <- [2]string{"cancel", ""}:
+			case ans <- [2]string{"cancel", ""}:
 			default:
 			}
 		}
 	case "skip", "choose", "retry":
-		if j.Status != "attention" || j.answer == nil {
+		q.mu.Lock()
+		st, ans := j.Status, j.answer
+		q.mu.Unlock()
+		if st != "attention" || ans == nil {
 			fail(w, 400, "the job is not waiting for an answer")
 			return
 		}
 		select {
-		case j.answer <- [2]string{in.Action, in.Path}:
+		case ans <- [2]string{in.Action, in.Path}:
 		default:
 			fail(w, 409, "the job already has an answer")
 			return
 		}
 	case "rerun":
+		q.mu.Lock()
 		if j.Finished == 0 {
+			q.mu.Unlock()
 			fail(w, 400, "the job is still running")
 			return
 		}
-		q.set(j, func() {
-			j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
-		})
+		j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
+		q.mu.Unlock()
 		select {
 		case q.wake <- struct{}{}:
 		default:
 		}
 	case "remove":
+		q.mu.Lock()
 		if j.Finished == 0 {
+			q.mu.Unlock()
 			fail(w, 400, "cancel the job first")
 			return
 		}
-		q.mu.Lock()
 		kept := []*Job{}
 		for _, x := range q.jobs {
 			if x != j {

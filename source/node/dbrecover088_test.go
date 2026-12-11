@@ -34,7 +34,7 @@ func TestVaultSurvivesDamage(t *testing.T) {
 	}
 	// stopped between the renames: x.dat moved to .bak, x.dat.tmp not yet renamed
 	os.Rename(p, p+".bak")
-	writeSynced(p+".tmp", seal(v.key, []byte(`{"N":4}`)))
+	os.WriteFile(p+".tmp", seal(v.key, []byte(`{"N":4}`)), 0o600)
 	d = doc{}
 	if err := v.Load("x.dat", &d); err != nil || d.N != 4 {
 		t.Fatalf("interrupted save: want the new copy (4), got %d, %v", d.N, err)

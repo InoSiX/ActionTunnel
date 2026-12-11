@@ -97,7 +97,10 @@ func (p *piholeConn) call6(method, path string, body any, out any) error {
 			b, _ := json.Marshal(body)
 			rd = bytes.NewReader(b)
 		}
-		req, _ := http.NewRequest(method, p.base+path, rd)
+		req, err := http.NewRequest(method, p.base+path, rd)
+		if err != nil {
+			return explainNetErr(err, "Pi-hole")
+		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -336,7 +339,11 @@ func (p *piholeConn) Action(action string, items []string, args map[string]strin
 			cl := *p.cl
 			cl.Timeout = 10 * time.Minute
 			p.mu.Lock()
-			req, _ := http.NewRequest("POST", p.base+"/api/action/gravity", nil)
+			req, err := http.NewRequest("POST", p.base+"/api/action/gravity", nil)
+			if err != nil {
+				p.mu.Unlock()
+				return explainNetErr(err, "Pi-hole")
+			}
 			req.Header.Set("X-FTL-SID", p.sid)
 			p.mu.Unlock()
 			resp, err := cl.Do(req)

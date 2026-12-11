@@ -102,11 +102,15 @@ func (h *chatHub) loop() {
 		var save any
 		if h.dirty {
 			h.dirty = false
+			topics := make(map[string]string, len(h.topics))
+			for k, v := range h.topics {
+				topics[k] = v
+			}
 			save = struct {
 				Seq    int64
 				Msgs   []chatMsg
 				Topics map[string]string
-			}{h.seq, append([]chatMsg{}, h.msgs...), h.topics}
+			}{h.seq, append([]chatMsg{}, h.msgs...), topics}
 		}
 		h.mu.Unlock()
 		if save != nil {
@@ -487,6 +491,38 @@ var ircFails = struct {
 	m map[string][]time.Time
 }{m: map[string][]time.Time{}}
 
+// ircFailTake checks the 5-attempt window and reserves a failure slot under one lock so
+// concurrent sign-in attempts cannot bypass the lockout. Call ircFailClear on success.
+func ircFailTake(ip string) (time.Time, bool) {
+	now := time.Now()
+	ircFails.Lock()
+	defer ircFails.Unlock()
+	keep := ircFails.m[ip][:0]
+	for _, t := range ircFails.m[ip] {
+		if now.Sub(t) < 5*time.Minute {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) >= 5 {
+		ircFails.m[ip] = keep
+		return time.Time{}, false
+	}
+	ircFails.m[ip] = append(keep, now)
+	return now, true
+}
+
+func ircFailClear(ip string, ts time.Time) {
+	ircFails.Lock()
+	defer ircFails.Unlock()
+	l := ircFails.m[ip]
+	for i, t := range l {
+		if t.Equal(ts) {
+			ircFails.m[ip] = append(l[:i], l[i+1:]...)
+			return
+		}
+	}
+}
+
 func (a *App) ircServe(c net.Conn) {
 	defer c.Close()
 	ip, _, _ := net.SplitHostPort(c.RemoteAddr().String())
@@ -551,30 +587,20 @@ func (a *App) ircServe(c net.Conn) {
 				nickWanted = arg(0)
 			case "USER":
 				// the server password is account:password[:2fa-code]; the nick picks the device name
-				ircFails.Lock()
-				l := ircFails.m[ip]
-				recent := 0
-				for _, t := range l {
-					if time.Since(t) < 5*time.Minute {
-						recent++
-					}
-				}
-				ircFails.Unlock()
+				ts, allowed := ircFailTake(ip)
 				user, pw, _ := strings.Cut(pass, ":")
 				pw, code, _ := strings.Cut(pw, ":")
 				a.mu.Lock()
 				u := a.userRec(strings.ToLower(user))
 				a.mu.Unlock()
-				ok := recent < 5 && u != nil && u.Status == "active" && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
+				ok := allowed && u != nil && u.Status == "active" && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
 				if !ok {
-					ircFails.Lock()
-					ircFails.m[ip] = append(l, time.Now())
-					ircFails.Unlock()
 					time.Sleep(time.Second)
 					ic.send(":%s 464 * :Password incorrect. Use your Action Tunnel account as the server password: name:password (name:password:code with two-factor sign-in)", srv)
 					go a.auditLog(&Ctx{Name: strings.ToLower(user), IP: ip}, "chat.irc", "sign-in failed", false)
 					return
 				}
+				ircFailClear(ip, ts)
 				dev := nickWanted
 				if i := strings.IndexAny(dev, "|@"); i >= 0 {
 					dev = dev[i+1:]

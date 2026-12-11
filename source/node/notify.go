@@ -132,13 +132,16 @@ func (a *App) raiseForClient(users []string, client, typ, node, title, body, lev
 			if st.NtfyContent {
 				msg, t = body, title
 			}
-			req, _ := http.NewRequest("POST", st.Ntfy, strings.NewReader(msg))
-			req.Header.Set("Title", t)
-			if level == "critical" || level == "warning" {
-				req.Header.Set("Priority", "high")
-			}
-			if resp, err := alertClient(st.AlertsTLSAny).Do(req); err == nil {
-				resp.Body.Close()
+			if req, err := http.NewRequest("POST", st.Ntfy, strings.NewReader(msg)); err != nil {
+				logf("ntfy failed: %v", err)
+			} else {
+				req.Header.Set("Title", t)
+				if level == "critical" || level == "warning" {
+					req.Header.Set("Priority", "high")
+				}
+				if resp, err := alertClient(st.AlertsTLSAny).Do(req); err == nil {
+					resp.Body.Close()
+				}
 			}
 		}
 		to := extraEmail

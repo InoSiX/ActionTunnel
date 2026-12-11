@@ -58,9 +58,11 @@ func (a *App) runBackup() (string, error) {
 	if err == nil {
 		data, name := a.backupBytes(bc.Pass)
 		file = filepath.Join(bc.Dir, name)
-		tmp := file + ".tmp"
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
-			err = os.Rename(tmp, file)
+		var tmp string
+		if tmp, err = writeTempSynced(bc.Dir, name+".tmp-*", data); err == nil {
+			if err = os.Rename(tmp, file); err != nil {
+				os.Remove(tmp)
+			}
 		}
 	}
 	bc.Last = time.Now().Unix()

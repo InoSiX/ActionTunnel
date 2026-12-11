@@ -151,7 +151,10 @@ func (o *octo) do(method, p string, body any, out any) error {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	r, _ := http.NewRequest(method, o.base+p, rd)
+	r, err := http.NewRequest(method, o.base+p, rd)
+	if err != nil {
+		return explainNetErr(err, "OctoPrint")
+	}
 	r.Header.Set("X-Api-Key", o.key)
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
@@ -504,7 +507,10 @@ func (o *octo) Action(action string, items []string, args map[string]string) err
 			mw.WriteField("print", "true")
 		}
 		mw.Close()
-		r, _ := http.NewRequest("POST", o.base+"/api/files/local", &b)
+		r, err := http.NewRequest("POST", o.base+"/api/files/local", &b)
+		if err != nil {
+			return explainNetErr(err, "OctoPrint")
+		}
 		r.Header.Set("X-Api-Key", o.key)
 		r.Header.Set("Content-Type", mw.FormDataContentType())
 		cl := *o.cl
@@ -617,7 +623,11 @@ func (o *octo) Stream(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "OctoPrint has no webcam stream address (Settings › Webcam & Timelapse), and none is set in the addon's settings")
 		return
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", su, nil)
+	req, err := http.NewRequestWithContext(r.Context(), "GET", su, nil)
+	if err != nil {
+		fail(w, 502, explainNetErr(err, "the webcam").Error())
+		return
+	}
 	resp, err := o.stream.Do(req)
 	if err != nil {
 		fail(w, 502, explainNetErr(err, "the webcam").Error())
@@ -668,7 +678,10 @@ func (o *octo) icon() ([]byte, string, error) {
 	}
 	o.iconAt = time.Now()
 	for _, p := range []string{"/static/img/tentacle-32x32.png", "/static/img/tentacle-20x20@2x.png", "/static/img/apple-touch-icon.png", "/static/img/tentacle-20x20.png", "/favicon.ico"} {
-		r, _ := http.NewRequest("GET", o.base+p, nil)
+		r, err := http.NewRequest("GET", o.base+p, nil)
+		if err != nil {
+			return nil, "", err
+		}
 		resp, err := o.cl.Do(r)
 		if err != nil {
 			return nil, "", err

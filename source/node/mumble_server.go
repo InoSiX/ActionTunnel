@@ -288,14 +288,7 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		}
 		return u.Name, mumbleDisplay(u.Name, dev), nil
 	}
-	ircFails.Lock()
-	recent := 0
-	for _, t := range ircFails.m[ip] {
-		if time.Since(t) < 5*time.Minute {
-			recent++
-		}
-	}
-	ircFails.Unlock()
+	ts, allowed := ircFailTake(ip)
 	// the account is the user name ("six" or "six@laptop") with the password "password[:code]";
 	// or the password holds both, "six:password[:code]", as for the IRC chat
 	acct, _, _ := strings.Cut(name, "@")
@@ -310,13 +303,11 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(acct))
 	a.mu.Unlock()
-	if recent >= 5 || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
-		ircFails.Lock()
-		ircFails.m[ip] = append(ircFails.m[ip], time.Now())
-		ircFails.Unlock()
+	if !allowed || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
 		time.Sleep(time.Second)
 		return "", "", errors.New("wrong password. Use your Action Tunnel account: name:password (name:password:code with two-factor sign-in)")
 	}
+	ircFailClear(ip, ts)
 	_, dev, _ := strings.Cut(name, "@")
 	if strings.TrimSpace(dev) == "" {
 		dev = "mumble"
@@ -514,7 +505,7 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 		// 0.8.7: a moderator moves, mutes and deafens others
 		o := ms.sess[target]
 		if !s.mod || o == nil {
-			s.queue(mPermDenied, pbuf{}.str(2, "Only the master or an administrator can change other people.").uint(6, 1))
+			s.queue(mPermDenied, pbuf{}.str(4, "Only the master or an administrator can change other people.").uint(5, 1))
 			return
 		}
 		for _, f := range pbRead(b) {
@@ -637,11 +628,11 @@ func (ms *mumbleServer) makeChannel(s *mumbleSess, b []byte) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if s.guest != "" {
-		s.queue(mPermDenied, pbuf{}.str(2, "Guests cannot make channels.").uint(6, 1))
+		s.queue(mPermDenied, pbuf{}.str(4, "Guests cannot make channels.").uint(5, 1))
 		return
 	}
 	if hasID || name == "" || len(name) > 64 || ms.chans[parent] == nil || len(ms.chans) > 200 {
-		s.queue(mPermDenied, pbuf{}.str(2, "Only new channels can be made here (a name of up to 64 characters).").uint(6, 1))
+		s.queue(mPermDenied, pbuf{}.str(4, "Only new channels can be made here (a name of up to 64 characters).").uint(5, 1))
 		return
 	}
 	for _, c := range ms.chans {
@@ -675,7 +666,7 @@ func (ms *mumbleServer) kick(s *mumbleSess, b []byte) {
 	defer ms.mu.Unlock()
 	o := ms.sess[target]
 	if !s.mod || o == nil || o == s {
-		s.queue(mPermDenied, pbuf{}.str(2, "Only the master or an administrator can remove people from voice.").uint(6, 1))
+		s.queue(mPermDenied, pbuf{}.str(4, "Only the master or an administrator can remove people from voice.").uint(5, 1))
 		return
 	}
 	if len(reason) > 200 {
@@ -729,11 +720,11 @@ func (ms *mumbleServer) removeChannel(s *mumbleSess, b []byte) {
 	defer ms.mu.Unlock()
 	c := ms.chans[id]
 	if !s.mod || c == nil || id == 0 {
-		s.queue(mPermDenied, pbuf{}.str(2, "Only the master or an administrator can remove channels.").uint(6, 1))
+		s.queue(mPermDenied, pbuf{}.str(4, "Only the master or an administrator can remove channels.").uint(5, 1))
 		return
 	}
 	if !c.temp {
-		s.queue(mPermDenied, pbuf{}.str(2, c.name+" is one of the cluster's permanent rooms and stays.").uint(6, 1))
+		s.queue(mPermDenied, pbuf{}.str(4, c.name+" is one of the cluster's permanent rooms and stays.").uint(5, 1))
 		return
 	}
 	var drop func(id uint32)

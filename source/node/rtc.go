@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -55,8 +56,8 @@ type rtcSession struct {
 	ready   chan struct{} // closed once the helper is connected
 	closed  bool
 	started time.Time
-	frames  int
-	bytes   int64
+	frames  atomic.Int64
+	bytes   atomic.Int64
 	drops   int    // 0.8.0: pictures skipped because the viewer's path was full
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
 	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
@@ -77,6 +78,13 @@ var rtcMonitors struct {
 
 // rtcOS: Windows only. AT_RTC_ANYOS=1 lets a test build on Linux answer, with a stand-in helper.
 var rtcOS = runtime.GOOS == "windows" || os.Getenv("AT_RTC_ANYOS") == "1"
+
+func (s *rtcSession) sessionID() int {
+	s.mu.Lock()
+	sess := s.session
+	s.mu.Unlock()
+	return sess
+}
 
 func (s *rtcSession) close(why string) {
 	s.mu.Lock()
@@ -103,15 +111,16 @@ func (s *rtcSession) close(why string) {
 	s.mu.Lock()
 	stopAgt := s.stopAgt
 	s.stopAgt = nil
+	sess := s.session
 	s.mu.Unlock()
 	if stopAgt != nil {
 		stopAgt()
 		if rtcApp != nil { // the tray stops showing "Stop screen sharing"
-			rtcApp.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Action: "end", Session: s.session})
+			rtcApp.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Action: "end", Session: sess})
 		}
 	}
 	rtcSessions.Delete(s.id)
-	logf("remote screen: session %s ended (%s) after %s, %d frames, %s", s.id, why, time.Since(s.started).Round(time.Second), s.frames, humanBytes(s.bytes))
+	logf("remote screen: session %s ended (%s) after %s, %d frames, %s", s.id, why, time.Since(s.started).Round(time.Second), s.frames.Load(), humanBytes(s.bytes.Load()))
 }
 
 // rtcTurnSecret: the TURN secret every device of the site computes the same way.
@@ -389,11 +398,12 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.mu.Lock()
 			stop := s.stopAgt
 			s.stopAgt = nil
+			sess := s.session
 			s.mu.Unlock()
 			if stop != nil {
 				stop()
 			}
-			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Action: "end", Session: s.session})
+			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Action: "end", Session: sess})
 			if a.helper.connected() {
 				logf("remote screen: the agent did not connect; using the tray app")
 				sess := activeSession()
@@ -505,8 +515,8 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				}
 				s.lastV = now
 				if s.video.WriteSample(media.Sample{Data: msg[1:], Duration: d}) == nil {
-					s.frames++
-					s.bytes += int64(len(msg))
+					s.frames.Add(1)
+					s.bytes.Add(int64(len(msg)))
 				}
 				continue
 			}
@@ -549,8 +559,8 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				continue // the viewer's path is slower than the screen changes: skip a frame
 			}
 			if sendChunked(dc, msg) == nil {
-				s.frames++
-				s.bytes += int64(len(msg))
+				s.frames.Add(1)
+				s.bytes.Add(int64(len(msg)))
 			}
 		}
 		s.close("the tray app stopped")
@@ -638,12 +648,16 @@ func (a *App) turnLoop() {
 		a.mu.Unlock()
 		turnSrv.Lock()
 		running := turnSrv.srv != nil
+		mapped := turnSrv.mapped
 		turnSrv.Unlock()
 		if holder && !running && ip != "" {
 			if err := a.startTURN(port, ip); err != nil {
 				logf("remote screen: TURN on UDP %d: %v", port, err)
-			} else if upnp && !turnSrv.mapped {
-				turnSrv.mapped = upnpMap(port, "UDP", "Action Tunnel remote screen") == nil
+			} else if upnp && !mapped {
+				ok := upnpMap(port, "UDP", "Action Tunnel remote screen") == nil
+				turnSrv.Lock()
+				turnSrv.mapped = ok
+				turnSrv.Unlock()
 			}
 		} else if !holder && running {
 			turnDown()

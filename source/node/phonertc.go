@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -38,8 +39,8 @@ type phoneRTC struct {
 	asked               int64
 	closed              bool
 	lastFrame           time.Time
-	frames              int
-	bytes               int64
+	frames              atomic.Int64
+	bytes               atomic.Int64
 }
 
 var phoneRTCs sync.Map // session id -> *phoneRTC
@@ -77,7 +78,7 @@ func (s *phoneRTC) close(why string) {
 	if r, ok := phoneScreenReqs.Load(s.dev); ok && r.(phoneScreenReq).SID == s.id {
 		phoneScreenReqs.Delete(s.dev)
 	}
-	logf("phone screen: session %s ended (%s), %d frames, %s", s.id, why, s.frames, humanBytes(s.bytes))
+	logf("phone screen: session %s ended (%s), %d frames, %s", s.id, why, s.frames.Load(), humanBytes(s.bytes.Load()))
 }
 
 // POST /api/phonertc/offer {dev, sdp}: a viewer asks for a phone's screen.
@@ -145,10 +146,20 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	gather := webrtc.GatheringCompletePromise(pc)
-	pc.SetLocalDescription(ans)
+	if err := pc.SetLocalDescription(ans); err != nil {
+		pc.Close()
+		fail(w, 500, err.Error())
+		return
+	}
 	select {
 	case <-gather:
 	case <-time.After(5 * time.Second):
+	}
+	ld := pc.LocalDescription()
+	if ld == nil {
+		pc.Close()
+		fail(w, 500, "could not create local description")
+		return
 	}
 	phoneRTCs.Store(s.id, s)
 	req := phoneScreenReq{SID: s.id, Node: self, User: c.Name, T: time.Now().Unix()}
@@ -173,7 +184,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.close("not accepted in time")
 		}
 	}()
-	writeJSON(w, 200, map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id})
+	writeJSON(w, 200, map[string]any{"sdp": ld.SDP, "id": s.id})
 }
 
 func (a *App) hPeerPhoneScreen(w http.ResponseWriter, r *http.Request) {
@@ -276,8 +287,8 @@ func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen && dc.BufferedAmount() < 4<<20 {
 		if sendChunked(dc, b) == nil {
-			s.frames++
-			s.bytes += int64(len(b))
+			s.frames.Add(1)
+			s.bytes.Add(int64(len(b)))
 		}
 	}
 	// the phone slows down when the viewer's path is slow

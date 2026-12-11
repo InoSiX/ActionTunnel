@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -190,7 +191,7 @@ func mvarintGet(b []byte) (uint64, int) {
 type mumbleConn struct {
 	c       *tls.Conn
 	wmu     sync.Mutex
-	session uint32
+	session atomic.Uint32
 	seq     uint64
 	out     func(v any)    // JSON to the page
 	voice   func(b []byte) // a voice frame to the page
@@ -280,7 +281,7 @@ func (m *mumbleConn) state() map[string]any {
 	for _, c := range m.chans {
 		cs = append(cs, c)
 	}
-	return map[string]any{"t": "state", "users": us, "channels": cs, "me": m.session}
+	return map[string]any{"t": "state", "users": us, "channels": cs, "me": m.session.Load()}
 }
 
 // reader handles what the server sends until the connection ends.
@@ -320,14 +321,14 @@ func (m *mumbleConn) reader() error {
 			for _, f := range pbRead(b) {
 				switch f.n {
 				case 1:
-					m.session = uint32(f.v)
+					m.session.Store(uint32(f.v))
 				case 3:
 					m.out(map[string]any{"t": "text", "from": "", "text": string(f.b), "welcome": true})
 				case 4:
 					perms = f.v
 				}
 			}
-			m.out(map[string]any{"t": "ready", "me": m.session, "fp": m.fp, "perms": perms})
+			m.out(map[string]any{"t": "ready", "me": m.session.Load(), "fp": m.fp, "perms": perms})
 			m.out(m.state())
 		case mChannelState:
 			m.mu.Lock()
@@ -684,7 +685,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 			case "join":
 				if mc != nil {
-					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).uint(5, uint64(in.Channel)))
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).uint(5, uint64(in.Channel)))
 				}
 			case "mkchan": // 0.7.9: a temporary channel under Root (a watch room's); the server moves us in
 				if n := strings.TrimSpace(in.Name); mc != nil && n != "" && len(n) <= 64 {
@@ -716,11 +717,11 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 			case "mute":
 				if mc != nil {
-					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).boolean(9, in.On))
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).boolean(9, in.On))
 				}
 			case "deaf":
 				if mc != nil {
-					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session)).boolean(10, in.On).boolean(9, in.On))
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).boolean(10, in.On).boolean(9, in.On))
 				}
 			case "bye":
 				return

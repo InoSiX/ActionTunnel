@@ -92,7 +92,7 @@ func TestVoiceGuestLink(t *testing.T) {
 	}
 	ok := false
 	for _, u := range st["users"].([]map[string]any) {
-		if u["session"] == mc.session {
+		if u["session"] == mc.session.Load() {
 			ok = u["name"] == "Bob b (guest)" && u["channel"] == uint64(2)
 			if !ok {
 				t.Fatalf("guest shown as %v in channel %v", u["name"], u["channel"])
@@ -107,7 +107,7 @@ func TestVoiceGuestLink(t *testing.T) {
 	a.guestsSaveLocked(nil)
 	guestMu.Unlock()
 	ms.endGuests("g1")
-	if !find(func(m map[string]any) bool { return m["t"] == "userGone" && m["session"] == uint64(mc.session) }) {
+	if !find(func(m map[string]any) bool { return m["t"] == "userGone" && m["session"] == uint64(mc.session.Load()) }) {
 		t.Fatal("guest not removed")
 	}
 	if _, ok := a.guestTicketOK(guestTicket(a.node.SiteKey, "g1", exp)); ok {

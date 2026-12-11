@@ -44,6 +44,16 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - Android: app web pages can no longer open local files.
 
 ## Fixes
+- **Fewer service crashes and hangs:** several spots where two parts of the service could change the same data at once (chat topics, Linux process names, folder sync, connectors, transfers, remote desktop, voice) could stop the service; they are now safe. The VPN no longer hangs when it stops, and no longer leaks memory per packet.
+- **Settings files are written safely when two saves happen at once**, and a save interrupted by a power cut is recovered from its newest temporary copy.
+- The audit log no longer loses entries while it is trimmed.
+- An update that fails halfway puts every file back (also on Windows).
+- The shutdown warning on a PC with the tray app no longer counts down twice.
+- Removed users, revoked devices and expired sign-ins are now dropped from the saved sign-in list at once.
+- Mumble voice apps now show the reason when the server refuses an action (moving, kicking, making a channel).
+- Linux: a script that runs too long is stopped together with everything it started, and stopping a process never hits a new process that got the same number.
+- Windows: network traffic graphs no longer jump or wrap on fast links (64-bit counters).
+- Phone file browsing from a PC no longer hangs when the phone goes away.
 - **Android: the VPN stays off after you turn it off**; a network change could bring it back.
 - Android: if Android's key store fails for a moment at start, saved clusters are kept (Retry, or Start over to pair again) instead of being erased.
 - Android: large PDFs open page by page instead of running out of memory; chat attachments are sent without loading the whole file into memory; shared text over 256 KB shows a message.

@@ -90,8 +90,8 @@ func TestMumbleServerRelaysVoice(t *testing.T) {
 		t.Fatal("voice not relayed")
 	}
 	v := g2.voice[0]
-	if sess := uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3]); sess != a1.session || v[4] != 1 || string(v[5:]) != "\x01\x02\x03\x04" {
-		t.Fatalf("bad frame %v (sender %d)", v, a1.session)
+	if sess := uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3]); sess != a1.session.Load() || v[4] != 1 || string(v[5:]) != "\x01\x02\x03\x04" {
+		t.Fatalf("bad frame %v (sender %d)", v, a1.session.Load())
 	}
 	g1.mu.Lock()
 	if len(g1.voice) != 0 {

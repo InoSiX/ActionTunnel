@@ -95,7 +95,10 @@ func (a *App) openTunnel(c *Ctx, target string, port int) (io.ReadWriteCloser, e
 	if err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequestWithContext(context.Background(), "GET", "https://"+addr+path+"?port="+strconv.Itoa(port), nil)
+	req, err := http.NewRequestWithContext(context.Background(), "GET", "https://"+addr+path+"?port="+strconv.Itoa(port), nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Upgrade", "at-tunnel")
 	req.Header.Set("Connection", "Upgrade")
 	a.signPeer(req)

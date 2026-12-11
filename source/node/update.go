@@ -78,24 +78,36 @@ func (a *App) updateSource() updSource {
 
 // open fetches a file of the release: a path inside the project, or a full URL.
 func (s updSource) open(p string, timeout time.Duration) (*http.Response, error) {
-	var req *http.Request
+	var (
+		req *http.Request
+		err error
+	)
 	switch {
 	case strings.HasPrefix(p, "https://"):
-		req, _ = http.NewRequest("GET", p, nil)
+		req, err = http.NewRequest("GET", p, nil)
+		if err != nil {
+			return nil, err
+		}
 		if s.token != "" && (strings.HasPrefix(p, "https://api.github.com/") || strings.HasPrefix(p, "https://github.com/")) {
 			req.Header.Set("Authorization", "Bearer "+s.token)
 		}
 	case s.owner != "":
 		// the contents API serves private repositories with a token, and public ones without
 		u := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s", s.owner, s.repo, escapePath(p), url.QueryEscape(s.ref))
-		req, _ = http.NewRequest("GET", u, nil)
+		req, err = http.NewRequest("GET", u, nil)
+		if err != nil {
+			return nil, err
+		}
 		req.Header.Set("Accept", "application/vnd.github.raw")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 		if s.token != "" {
 			req.Header.Set("Authorization", "Bearer "+s.token)
 		}
 	default:
-		req, _ = http.NewRequest("GET", s.base+"/"+escapePath(p), nil)
+		req, err = http.NewRequest("GET", s.base+"/"+escapePath(p), nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	req.Header.Set("User-Agent", "ActionTunnel/"+version)
 	req.Header.Set("Cache-Control", "no-cache") // 0.7.4: Refresh in the update dialog sees a new release at once
@@ -445,18 +457,24 @@ func (a *App) applyUpdate1() (*manifest, error) {
 		}
 		os.Chmod(tmp, 0o755)
 	}
+	rollback := func(swapped int) {
+		for j := swapped - 1; j >= 0; j-- {
+			p := done[j]
+			os.Remove(p.dst)
+			os.Rename(p.dst+".old", p.dst)
+		}
+	}
 	for i, s := range done {
 		old := s.dst + ".old"
 		os.Remove(old)
 		if err := os.Rename(s.dst, old); err != nil {
+			rollback(i)
 			cleanup()
 			return nil, err
 		}
 		if err := os.Rename(s.tmp, s.dst); err != nil {
 			os.Rename(old, s.dst)
-			for _, p := range done[:i] { // put back what was already swapped
-				os.Rename(p.dst+".old", p.dst)
-			}
+			rollback(i)
 			cleanup()
 			return nil, err
 		}

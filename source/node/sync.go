@@ -601,6 +601,7 @@ func (a *App) leaveLocked() {
 	a.saveDB()
 	a.saveNode()
 	a.sessions = map[string]*Session{}
+	a.sessionsChanged()
 	a.setupCode = randDigits(8)
 	os.WriteFile(filepath.Join(a.dir, "setup-code.txt"), []byte(a.setupCode+"\n"), 0o600)
 	logf("left the cluster; new setup code %s", a.setupCode)
@@ -818,10 +819,15 @@ func (a *App) onlinePeers() []string {
 func (a *App) housekeeping() {
 	for range time.Tick(5 * time.Minute) {
 		a.mu.Lock()
+		removed := false
 		for k, v := range a.sessions {
 			if time.Now().After(v.Exp) {
 				delete(a.sessions, k)
+				removed = true
 			}
+		}
+		if removed {
+			a.sessionsChanged()
 		}
 		for k, v := range a.pairs {
 			if time.Now().After(v.Exp) {
@@ -841,12 +847,17 @@ func (a *App) housekeeping() {
 
 func (a *App) pruneAudit(days int) {
 	p := filepath.Join(a.dir, "audit.log")
+	auditMu <- struct{}{}
+	defer func() { <-auditMu }()
 	st, err := os.Stat(p)
 	if err != nil || st.Size() < 1<<20 {
 		return
 	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
 	cut := time.Now().AddDate(0, 0, -days).Unix()
-	b, _ := os.ReadFile(p)
 	var keep bytes.Buffer
 	for _, l := range bytes.Split(b, []byte("\n")) {
 		var e auditEntry
@@ -854,9 +865,7 @@ func (a *App) pruneAudit(days int) {
 			keep.Write(append(l, '\n'))
 		}
 	}
-	auditMu <- struct{}{}
 	os.WriteFile(p, keep.Bytes(), 0o600)
-	<-auditMu
 }
 
 func urlQ(s string) string {

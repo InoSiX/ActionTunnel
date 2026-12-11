@@ -96,14 +96,14 @@ func TestMumbleServerModeration(t *testing.T) {
 		t.Fatal("an ordinary account was told it may move people")
 	}
 	// bob may not mute six
-	bob.send(mUserState, pbuf{}.uint(1, uint64(six.session)).boolean(6, true))
+	bob.send(mUserState, pbuf{}.uint(1, uint64(six.session.Load())).boolean(6, true))
 	if !wait(has(gb, func(m map[string]any) bool { return m["t"] == "notice" })) {
 		t.Fatal("bob was not refused")
 	}
 	// six mutes bob: bob's voice no longer reaches six
-	six.send(mUserState, pbuf{}.uint(1, uint64(bob.session)).boolean(6, true))
+	six.send(mUserState, pbuf{}.uint(1, uint64(bob.session.Load())).boolean(6, true))
 	if !wait(has(gs, func(m map[string]any) bool {
-		return m["t"] == "user" && m["session"] == bob.session && m["mute"] == true
+		return m["t"] == "user" && m["session"] == bob.session.Load() && m["mute"] == true
 	})) {
 		t.Fatal("server mute not shown")
 	}
@@ -130,19 +130,19 @@ func TestMumbleServerModeration(t *testing.T) {
 	}) {
 		t.Fatal("no channel")
 	}
-	six.send(mUserState, pbuf{}.uint(1, uint64(bob.session)).uint(5, games))
+	six.send(mUserState, pbuf{}.uint(1, uint64(bob.session.Load())).uint(5, games))
 	if !wait(has(gb, func(m map[string]any) bool {
 		ch, _ := m["channel"].(uint64)
-		return m["t"] == "user" && m["session"] == bob.session && ch == games
+		return m["t"] == "user" && m["session"] == bob.session.Load() && ch == games
 	})) {
 		t.Fatal("bob was not moved")
 	}
 	// six removes bob from voice, with a reason bob sees
-	six.send(mUserRemove, pbuf{}.uint(1, uint64(bob.session)).str(3, "too loud"))
+	six.send(mUserRemove, pbuf{}.uint(1, uint64(bob.session.Load())).str(3, "too loud"))
 	if !wait(has(gb, func(m map[string]any) bool { return m["t"] == "userGone" && m["reason"] == "too loud" && m["by"] != "" })) {
 		t.Fatal("bob was not told why")
 	}
-	if !wait(func() bool { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.sess[bob.session] == nil }) {
+	if !wait(func() bool { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.sess[bob.session.Load()] == nil }) {
 		t.Fatal("bob still connected")
 	}
 }

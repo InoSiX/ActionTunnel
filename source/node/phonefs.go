@@ -45,11 +45,16 @@ type phoneFsData struct {
 	done chan struct{}
 }
 
+type phoneFsWait struct {
+	ch   chan *phoneFsData
+	gone chan struct{}
+}
+
 var (
 	phoneFsMu    sync.Mutex
 	phoneFsQ     = map[string][]phoneFsReq{} // device -> requests not yet handed over
 	phoneFsWaits = map[string]chan phoneFsAns{}
-	phoneFsReads = map[string]chan *phoneFsData{}
+	phoneFsReads = map[string]*phoneFsWait{}
 )
 
 func phoneFsQueue(q phoneFsReq) {
@@ -102,23 +107,19 @@ func (a *App) hPhoneFs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Unlock()
 	req := phoneFsReq{ID: randHex(8), Dev: dev, Op: op, Path: q.Get("path"), Node: self, User: c.Name, T: time.Now().Unix()}
 	ans := make(chan phoneFsAns, 1)
-	data := make(chan *phoneFsData, 1)
+	wait := &phoneFsWait{ch: make(chan *phoneFsData), gone: make(chan struct{})}
 	phoneFsMu.Lock()
 	phoneFsWaits[req.ID] = ans
 	if op == "read" {
-		phoneFsReads[req.ID] = data
+		phoneFsReads[req.ID] = wait
 	}
 	phoneFsMu.Unlock()
 	defer func() {
+		close(wait.gone)
 		phoneFsMu.Lock()
 		delete(phoneFsWaits, req.ID)
 		delete(phoneFsReads, req.ID)
 		phoneFsMu.Unlock()
-		select { // a file that arrived as the viewer left: let the phone's upload end
-		case x := <-data:
-			close(x.done)
-		default:
-		}
 	}()
 	phoneFsQueue(req)
 	b, _ := json.Marshal(req)
@@ -142,7 +143,7 @@ func (a *App) hPhoneFs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"entries": x.Entries, "roots": x.Roots, "phone": d.Name})
-	case x := <-data:
+	case x := <-wait.ch:
 		defer close(x.done)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(x.name))
@@ -197,18 +198,31 @@ func (a *App) hPhoneFsData(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	q := r.URL.Query()
 	phoneFsMu.Lock()
-	ch := phoneFsReads[q.Get("id")]
+	pw := phoneFsReads[q.Get("id")]
 	delete(phoneFsReads, q.Get("id"))
 	phoneFsMu.Unlock()
-	if ch == nil {
+	if pw == nil {
 		fail(w, 410, "nobody waits for this any more")
 		return
 	}
 	size, _ := strconv.ParseInt(q.Get("size"), 10, 64)
 	x := &phoneFsData{name: q.Get("name"), size: size, body: r.Body, done: make(chan struct{})}
-	ch <- x
+	t := time.NewTimer(30 * time.Second)
+	defer t.Stop()
+	select {
+	case pw.ch <- x:
+	case <-pw.gone:
+		fail(w, 410, "nobody waits for this any more")
+		return
+	case <-r.Context().Done():
+		return
+	case <-t.C:
+		fail(w, 504, "the waiting download timed out")
+		return
+	}
 	select {
 	case <-x.done:
+	case <-pw.gone:
 	case <-r.Context().Done():
 	}
 	okJSON(w)

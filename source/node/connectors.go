@@ -173,8 +173,14 @@ func explainNetErr(err error, what string) error {
 	return fmt.Errorf("cannot reach %s: %v", what, err)
 }
 
+func (q *qbit) isLogged() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.logged
+}
+
 func (q *qbit) req(method, p string, form url.Values) (*http.Response, error) {
-	if !q.logged {
+	if !q.isLogged() {
 		if err := q.login(); err != nil {
 			return nil, err
 		}
@@ -184,7 +190,10 @@ func (q *qbit) req(method, p string, form url.Values) (*http.Response, error) {
 		if form != nil {
 			body = strings.NewReader(form.Encode())
 		}
-		r, _ := http.NewRequest(method, q.base+p, body)
+		r, err := http.NewRequest(method, q.base+p, body)
+		if err != nil {
+			return nil, err
+		}
 		if form != nil {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
@@ -215,11 +224,16 @@ func (q *qbit) login() error {
 		if _, err := q.getText("/api/v2/app/version"); err != nil {
 			return explainNetErr(err, "qBittorrent")
 		}
-		q.logged = true
-		q.ver, _ = q.getText("/api/v2/app/webapiVersion")
+		ver, _ := q.getText("/api/v2/app/webapiVersion")
+		q.mu.Lock()
+		q.logged, q.ver = true, ver
+		q.mu.Unlock()
 		return nil
 	}
-	r, _ := http.NewRequest("POST", q.base+"/api/v2/auth/login", strings.NewReader(url.Values{"username": {q.user}, "password": {q.pass}}.Encode()))
+	r, err := http.NewRequest("POST", q.base+"/api/v2/auth/login", strings.NewReader(url.Values{"username": {q.user}, "password": {q.pass}}.Encode()))
+	if err != nil {
+		return explainNetErr(err, "qBittorrent")
+	}
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Referer", q.base)
 	r.Header.Set("Origin", q.base)
@@ -249,15 +263,21 @@ func (q *qbit) login() error {
 	default:
 		return fmt.Errorf("unexpected answer from qBittorrent (%d %s)", resp.StatusCode, body)
 	}
+	v, verr := q.getText("/api/v2/app/webapiVersion")
+	q.mu.Lock()
 	q.logged = true
-	if v, err := q.getText("/api/v2/app/webapiVersion"); err == nil {
+	if verr == nil {
 		q.ver = v
 	}
+	q.mu.Unlock()
 	return nil
 }
 
 func (q *qbit) getText(p string) (string, error) {
-	r, _ := http.NewRequest("GET", q.base+p, nil)
+	r, err := http.NewRequest("GET", q.base+p, nil)
+	if err != nil {
+		return "", err
+	}
 	r.Header.Set("Referer", q.base)
 	resp, err := q.cl.Do(r)
 	if err != nil {
@@ -306,7 +326,12 @@ type torrent struct {
 }
 
 // newAPI: Web API 2.11 (qBittorrent 5) renamed pause/resume to stop/start.
-func (q *qbit) newAPI() bool { return newerVersion(q.ver, "2.10.99") }
+func (q *qbit) newAPI() bool {
+	q.mu.Lock()
+	v := q.ver
+	q.mu.Unlock()
+	return newerVersion(v, "2.10.99")
+}
 
 func (q *qbit) View() (*ConnView, error) {
 	var ts []torrent
@@ -465,10 +490,15 @@ func (q *qbit) Action(action string, items []string, args map[string]string) err
 			mw.WriteField("category", args["category"])
 		}
 		mw.Close()
-		if !q.logged {
-			q.login()
+		if !q.isLogged() {
+			if err := q.login(); err != nil {
+				return err
+			}
 		}
-		r, _ := http.NewRequest("POST", q.base+"/api/v2/torrents/add", &b)
+		r, err := http.NewRequest("POST", q.base+"/api/v2/torrents/add", &b)
+		if err != nil {
+			return err
+		}
 		r.Header.Set("Content-Type", mw.FormDataContentType())
 		r.Header.Set("Referer", q.base)
 		resp, err := q.cl.Do(r)
@@ -923,14 +953,15 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	id := r.URL.Query().Get("id")
 	a.mu.Lock()
 	rt := a.conns[id]
-	var rec *ConnRec
+	isMine := false
 	if rt == nil {
-		rec = decode[ConnRec](a.recGet("connector", id))
+		if rec := decode[ConnRec](a.recGet("connector", id)); rec != nil {
+			isMine = a.connectorHost(*rec) == a.node.NodeID
+		}
 	}
-	self := a.node.NodeID
 	a.mu.Unlock()
 	if rt == nil {
-		if rec != nil && a.connectorHost(*rec) == self {
+		if isMine {
 			// saved a moment ago: the addon loop picks it up within a second
 			kickConnectors()
 			writeJSON(w, 200, connecting(""))

@@ -199,11 +199,13 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 				deadline.Reset(5 * time.Minute)
 				a.stage(pp, "message", time.Now().Add(5*time.Minute).Unix())
 			case <-goNow:
+				deadline.Stop()
 				break wait
 			case <-deadline.C:
 				break wait
 			}
 		}
+		warn = 0
 	}
 	a.power.mu.Lock()
 	if a.power.pending != pp {
@@ -686,6 +688,9 @@ func (h *HelperQueue) add(c HelperCmd) string {
 }
 
 func (h *HelperQueue) connected() bool {
+	if h == nil { // no tray helper queue (Linux, tests)
+		return false
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, t := range h.seen {
@@ -780,7 +785,7 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 	if in.Result == "rtc-stop" {
 		if v, ok := rtcSessions.Load(in.ID); ok {
 			s := v.(*rtcSession)
-			if sess, err := helperSession(r); err == nil && (runtime.GOOS != "windows" || sess == s.session) {
+			if sess, err := helperSession(r); err == nil && (runtime.GOOS != "windows" || sess == s.sessionID()) {
 				go s.close("stopped at the PC")
 			}
 		}
@@ -826,9 +831,9 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 			close(a.power.cancel)
 			a.power.cancel = nil
 			pp = a.power.pending
-			logf("the signed-in user cancelled the pending %v", a.power.pending.Action)
 			a.power.pending = nil
 			if pp != nil {
+				logf("the signed-in user cancelled the pending %v", pp.Action)
 				a.power.last = &PowerOutcome{ID: pp.ID, Action: pp.Action, State: "cancelled", Msg: msg, By: pp.By, Client: pp.Client, T: time.Now().Unix()}
 			}
 		}

@@ -220,7 +220,10 @@ func (m *mirror) inScope(u *url.URL) bool {
 }
 
 func (m *mirror) fetch(u *url.URL) (*http.Response, error) {
-	req, _ := http.NewRequest("GET", u.String(), nil)
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("User-Agent", mirrorUA)
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "en,*;q=0.5")
@@ -541,10 +544,10 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}()
 	}
 	for {
-		if j.cancel {
+		if q.isCanceled(j) {
 			break
 		}
-		for j.pause && !j.cancel {
+		for q.isPaused(j) && !q.isCanceled(j) {
 			q.set(j, func() { j.Status, j.Speed = "paused", 0 })
 			time.Sleep(time.Second)
 		}
@@ -606,7 +609,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		w.Close()
 	}
 	indexDirty.Store(true)
-	if j.cancel {
+	if q.isCanceled(j) {
 		finish("canceled", "")
 		return
 	}
@@ -655,7 +658,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 // one downloads one URL, rewrites it when it is a page, a style sheet or a playlist, and saves it.
 func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	q, j := m.q, m.j
-	if j.cancel {
+	if q.isCanceled(j) {
 		return
 	}
 	resp, err := m.fetch(it.u)
@@ -1059,7 +1062,11 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 502)
 			return
 		}
-		req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://"+addr+r.URL.EscapedPath(), nil)
+		req, err := http.NewRequestWithContext(r.Context(), "GET", "https://"+addr+r.URL.EscapedPath(), nil)
+		if err != nil {
+			http.Error(w, "cannot build forward request: "+err.Error(), 502)
+			return
+		}
 		req.Header.Set("X-AT-Hop", "1")
 		if v := r.Header.Get("Range"); v != "" {
 			req.Header.Set("Range", v)

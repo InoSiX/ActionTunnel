@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -123,7 +124,7 @@ func (a *App) syncPeer(id string) {
 		return
 	}
 	if r1.Same {
-		syncStats.Same++
+		atomic.AddInt64(&syncStats.Same, 1)
 		return
 	}
 	a.mu.Lock()
@@ -131,8 +132,8 @@ func (a *App) syncPeer(id string) {
 	send := a.recsNewerLocked(r1.Have)
 	a.mu.Unlock()
 	b2, _ := json.Marshal(map[string]any{"recs": send, "have": mine})
-	syncStats.Delta++
-	syncStats.BytesOut += int64(len(b1) + len(b2))
+	atomic.AddInt64(&syncStats.Delta, 1)
+	atomic.AddInt64(&syncStats.BytesOut, int64(len(b1)+len(b2)))
 	resp, err = a.peerDo(id, "POST", "/api/peer/sync2", bytes.NewReader(b2), "", 30*time.Second)
 	if err != nil {
 		return
@@ -155,8 +156,8 @@ func (a *App) syncPeerFull(id string) {
 	}
 	a.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"recs": recs})
-	syncStats.Full++
-	syncStats.BytesOut += int64(len(body))
+	atomic.AddInt64(&syncStats.Full, 1)
+	atomic.AddInt64(&syncStats.BytesOut, int64(len(body)))
 	resp, err := a.peerDo(id, "POST", "/api/peer/sync", bytes.NewReader(body), "", 20*time.Second)
 	if err != nil {
 		return

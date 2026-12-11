@@ -53,6 +53,8 @@ var (
 	pAdjustTokenPrivileges = advapi32.NewProc("AdjustTokenPrivileges")
 	pSetSuspendState       = powrprof.NewProc("SetSuspendState")
 	pGetIfTable            = iphlpapi.NewProc("GetIfTable")
+	pGetIfTable2           = iphlpapi.NewProc("GetIfTable2")
+	pFreeMibTable          = iphlpapi.NewProc("FreeMibTable")
 	pWTSQuerySessionInfo   = wtsapi32.NewProc("WTSQuerySessionInformationW")
 	pWTSLogoffSession      = wtsapi32.NewProc("WTSLogoffSession")
 	pGetExtendedTcpTable   = iphlpapi.NewProc("GetExtendedTcpTable")
@@ -267,8 +269,107 @@ func uptimeSec() uint64 {
 	return uint64(r) / 1000
 }
 
-// netAdapters reads per-adapter byte counters from GetIfTable (MIB_IFROW, 860 bytes each).
+type mibIfRow2 struct {
+	InterfaceLuid               uint64
+	InterfaceIndex              uint32
+	InterfaceGuid               windows.GUID
+	Alias                       [257]uint16
+	Description                 [257]uint16
+	PhysicalAddressLength       uint32
+	PhysicalAddress             [32]byte
+	PermanentPhysicalAddress    [32]byte
+	Mtu                         uint32
+	Type                        uint32
+	TunnelType                  uint32
+	MediaType                   uint32
+	PhysicalMediumType          uint32
+	AccessType                  uint32
+	DirectionType               uint32
+	InterfaceAndOperStatusFlags byte
+	_                           [3]byte
+	OperStatus                  uint32
+	AdminStatus                 uint32
+	MediaConnectState           uint32
+	NetworkGuid                 windows.GUID
+	ConnectionType              uint32
+	_                           uint32
+	TransmitLinkSpeed           uint64
+	ReceiveLinkSpeed            uint64
+	InOctets                    uint64
+	InUcastPkts                 uint64
+	InNUcastPkts                uint64
+	InDiscards                  uint64
+	InErrors                    uint64
+	InUnknownProtos             uint64
+	InUcastOctets               uint64
+	InMulticastOctets           uint64
+	InBroadcastOctets           uint64
+	OutOctets                   uint64
+	OutUcastPkts                uint64
+	OutNUcastPkts               uint64
+	OutDiscards                 uint64
+	OutErrors                   uint64
+	OutUcastOctets              uint64
+	OutMulticastOctets          uint64
+	OutBroadcastOctets          uint64
+	OutQLen                     uint64
+}
+
+type mibIfTable2 struct {
+	NumEntries uint32
+	_          uint32
+	Table      [1]mibIfRow2
+}
+
+// netAdapters reads per-adapter 64-bit byte counters from GetIfTable2 (falling back to 32-bit GetIfTable).
 func netAdapters() []AdapterStat {
+	names := map[string]string{}
+	if ifs, err := net.Interfaces(); err == nil {
+		for _, i := range ifs {
+			if len(i.HardwareAddr) == 6 && i.Flags&net.FlagUp != 0 {
+				names[i.HardwareAddr.String()] = i.Name
+			}
+		}
+	}
+	if pGetIfTable2.Find() == nil && pFreeMibTable.Find() == nil {
+		var tbl *mibIfTable2
+		if r, _, _ := pGetIfTable2.Call(uintptr(unsafe.Pointer(&tbl))); r == 0 && tbl != nil {
+			defer pFreeMibTable.Call(uintptr(unsafe.Pointer(tbl)))
+			best := map[string]AdapterStat{}
+			rows := unsafe.Slice(&tbl.Table[0], tbl.NumEntries)
+			for i := range rows {
+				row := &rows[i]
+				if (row.Type != 6 && row.Type != 71) || row.PhysicalAddressLength != 6 {
+					continue
+				}
+				mac := net.HardwareAddr(row.PhysicalAddress[:6]).String()
+				name, ok := names[mac]
+				if !ok {
+					continue
+				}
+				speed := row.ReceiveLinkSpeed
+				if speed == 0 || speed == ^uint64(0) {
+					speed = row.TransmitLinkSpeed
+				}
+				if speed == ^uint64(0) {
+					speed = 0
+				}
+				a := AdapterStat{Name: name, RX: row.InOctets, TX: row.OutOctets, Speed: speed, Up: row.OperStatus == 1}
+				if row.Type == 71 {
+					a.WiFi = "Wi-Fi"
+				}
+				if cur, ok := best[mac]; !ok || a.RX+a.TX > cur.RX+cur.TX {
+					best[mac] = a
+				}
+			}
+			out := make([]AdapterStat, 0, len(best))
+			for _, a := range best {
+				out = append(out, a)
+			}
+			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+			return out
+		}
+	}
 	var size uint32
 	pGetIfTable.Call(0, uintptr(unsafe.Pointer(&size)), 0)
 	if size == 0 {
@@ -278,21 +379,17 @@ func netAdapters() []AdapterStat {
 	if r, _, _ := pGetIfTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0); r != 0 {
 		return nil
 	}
-	names := map[string]string{}
-	if ifs, err := net.Interfaces(); err == nil {
-		for _, i := range ifs {
-			if len(i.HardwareAddr) == 6 && i.Flags&net.FlagUp != 0 {
-				names[i.HardwareAddr.String()] = i.Name
-			}
-		}
+	if len(buf) < 4 {
+		return nil
 	}
 	n := binary.LittleEndian.Uint32(buf[0:4])
 	best := map[string]AdapterStat{}
 	for k := uint32(0); k < n; k++ {
-		row := buf[4+k*860:]
-		if len(row) < 860 {
+		off := 4 + uint64(k)*860
+		if off+860 > uint64(len(buf)) {
 			break
 		}
+		row := buf[off:]
 		typ := binary.LittleEndian.Uint32(row[516:])
 		speed := binary.LittleEndian.Uint32(row[524:])
 		alen := binary.LittleEndian.Uint32(row[528:])
@@ -1222,10 +1319,17 @@ func helperSession(r *http.Request) (int, error) {
 	if rc, _, _ := pGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, 2, 4, 0); rc != 0 {
 		return 0, errors.New("TCP table unavailable")
 	}
+	if len(buf) < 4 {
+		return 0, errors.New("TCP table too small")
+	}
 	n := binary.LittleEndian.Uint32(buf[0:4])
 	ntohs := func(v uint32) int { return int(v&0xff)<<8 | int(v>>8&0xff) }
 	for i := uint32(0); i < n; i++ {
-		row := buf[4+i*24:]
+		off := 4 + uint64(i)*24
+		if off+24 > uint64(len(buf)) {
+			break
+		}
+		row := buf[off:]
 		lport := ntohs(binary.LittleEndian.Uint32(row[8:]))
 		rport := ntohs(binary.LittleEndian.Uint32(row[16:]))
 		if lport == cport && (sport == 0 || rport == sport) {
