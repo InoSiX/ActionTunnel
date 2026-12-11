@@ -25,38 +25,65 @@ namespace ActionTunnel.Desktop
             Xbox360Button.Up, Xbox360Button.Down, Xbox360Button.Left, Xbox360Button.Right, Xbox360Button.Guide,
         };
 
+        static string DescribeError(Exception e)
+        {
+            var name = e.GetType().Name;
+            if (name.Contains("BusNotFound") || name.Contains("BusVersion"))
+                return "Controllers need the free ViGEmBus driver on this PC (github.com/nefarius/ViGEmBus/releases). Install it once, then reconnect.";
+            if (name.Contains("NoFreeSlot"))
+                return "All 4 Xbox controller slots are already in use on this PC.";
+            return "The controller could not be added here: " + e.Message;
+        }
+
         /// <summary>One controller's state, in the browser's standard layout: buttons 0…1, axes -1…1.</summary>
         public bool Set(int index, double[] b, double[] a)
         {
+            b = b ?? Array.Empty<double>();
+            a = a ?? Array.Empty<double>();
             try
             {
                 if (client == null) client = new ViGEmClient();
+                if (!pads.TryGetValue(index, out var p))
+                {
+                    if (pads.Count >= 4)
+                    {
+                        Error = "All 4 Xbox controller slots are already in use on this PC.";
+                        return false;
+                    }
+                    p = client.CreateXbox360Controller();
+                    p.AutoSubmitReport = false;
+                    p.Connect();
+                    pads[index] = p;
+                }
+                for (int i = 0; i < Buttons.Length && i < b.Length; i++)
+                    if (Buttons[i] != null) p.SetButtonState(Buttons[i], !double.IsNaN(b[i]) && !double.IsInfinity(b[i]) && b[i] > 0.5);
+                p.SetSliderValue(Xbox360Slider.LeftTrigger, (byte)Math.Round(Clamp(b.Length > 6 ? b[6] : 0, 0, 1) * 255));
+                p.SetSliderValue(Xbox360Slider.RightTrigger, (byte)Math.Round(Clamp(b.Length > 7 ? b[7] : 0, 0, 1) * 255));
+                short Ax(int i, bool flip) { var v = Clamp(a.Length > i ? a[i] : 0, -1, 1); if (flip) v = -v; return (short)Math.Round(v * 32767); }
+                p.SetAxisValue(Xbox360Axis.LeftThumbX, Ax(0, false));
+                p.SetAxisValue(Xbox360Axis.LeftThumbY, Ax(1, true)); // browsers: down is positive; Xbox: up is
+                p.SetAxisValue(Xbox360Axis.RightThumbX, Ax(2, false));
+                p.SetAxisValue(Xbox360Axis.RightThumbY, Ax(3, true));
+                p.SubmitReport();
+                return true;
             }
             catch (Exception e)
             {
-                Error = e.GetType().Name.Contains("BusNotFound") || e.GetType().Name.Contains("BusVersion")
-                    ? "Controllers need the free ViGEmBus driver on this PC (github.com/nefarius/ViGEmBus/releases). Install it once, then reconnect."
-                    : "The controller could not be added here: " + e.Message;
+                Error = DescribeError(e);
+                if (e.GetType().Name.Contains("Bus"))
+                {
+                    foreach (var broken in pads.Values) try { broken.Disconnect(); } catch { }
+                    pads.Clear();
+                    try { client?.Dispose(); } catch { }
+                    client = null;
+                }
+                else if (pads.TryGetValue(index, out var broken))
+                {
+                    try { broken.Disconnect(); } catch { }
+                    pads.Remove(index);
+                }
                 return false;
             }
-            if (!pads.TryGetValue(index, out var p))
-            {
-                if (pads.Count >= 4) return false;
-                p = client.CreateXbox360Controller();
-                p.AutoSubmitReport = false;
-                p.Connect();
-                pads[index] = p;
-            }
-            for (int i = 0; i < Buttons.Length && i < b.Length; i++) if (Buttons[i] != null) p.SetButtonState(Buttons[i], b[i] > 0.5);
-            p.SetSliderValue(Xbox360Slider.LeftTrigger, (byte)Math.Round(Clamp(b.Length > 6 ? b[6] : 0, 0, 1) * 255));
-            p.SetSliderValue(Xbox360Slider.RightTrigger, (byte)Math.Round(Clamp(b.Length > 7 ? b[7] : 0, 0, 1) * 255));
-            short Ax(int i, bool flip) { var v = Clamp(a.Length > i ? a[i] : 0, -1, 1); if (flip) v = -v; return (short)Math.Round(v * 32767); }
-            p.SetAxisValue(Xbox360Axis.LeftThumbX, Ax(0, false));
-            p.SetAxisValue(Xbox360Axis.LeftThumbY, Ax(1, true)); // browsers: down is positive; Xbox: up is
-            p.SetAxisValue(Xbox360Axis.RightThumbX, Ax(2, false));
-            p.SetAxisValue(Xbox360Axis.RightThumbY, Ax(3, true));
-            p.SubmitReport();
-            return true;
         }
 
         public void Remove(int index)
@@ -64,7 +91,11 @@ namespace ActionTunnel.Desktop
             if (pads.TryGetValue(index, out var p)) { try { p.Disconnect(); } catch { } pads.Remove(index); }
         }
 
-        static double Clamp(double v, double lo, double hi) => v < lo ? lo : v > hi ? hi : v;
+        static double Clamp(double v, double lo, double hi)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) v = 0;
+            return v < lo ? lo : v > hi ? hi : v;
+        }
 
         public void Dispose()
         {

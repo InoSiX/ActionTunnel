@@ -101,7 +101,16 @@ Ext.define("SYNO.SDS.ActionTunnel.MainWindow", {
                 me.on("maximize", function() { setTimeout(place, 50); });
                 me.on("restore", function() { setTimeout(place, 50); });
                 me.on("show", function() { setTimeout(place, 50); });
-                if (window.ResizeObserver) { new ResizeObserver(place).observe(head); }
+                if (window.ResizeObserver) {
+                    me._resizeObserver = new ResizeObserver(place);
+                    me._resizeObserver.observe(head);
+                    me.on("destroy", function() {
+                        if (me._resizeObserver) {
+                            me._resizeObserver.disconnect();
+                            me._resizeObserver = null;
+                        }
+                    });
+                }
             }
         } catch (e) {}
         // DSM's desktop keeps the right-click menu for itself: not over Action Tunnel

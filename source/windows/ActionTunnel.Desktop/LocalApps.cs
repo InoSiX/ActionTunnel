@@ -236,11 +236,27 @@ namespace ActionTunnel.Desktop
                 {
                     c.ReceiveTimeout = 15000;
                     var s = c.GetStream();
-                    // the request line and headers
-                    var sb = new StringBuilder();
-                    int n;
-                    while (sb.Length < 16384 && (n = s.ReadByte()) >= 0) { sb.Append((char)n); if (sb.Length >= 4 && sb.ToString(sb.Length - 4, 4) == "\r\n\r\n") break; }
-                    var lines = sb.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None);
+                    // the request line and headers (up to 16 KB)
+                    var hdrBuf = new byte[16384];
+                    int total = 0, hdrEnd = -1;
+                    while (total < hdrBuf.Length)
+                    {
+                        int got = s.Read(hdrBuf, total, hdrBuf.Length - total);
+                        if (got <= 0) break;
+                        int scan = Math.Max(0, total - 3);
+                        total += got;
+                        for (int i = scan; i <= total - 4; i++)
+                        {
+                            if (hdrBuf[i] == '\r' && hdrBuf[i + 1] == '\n' && hdrBuf[i + 2] == '\r' && hdrBuf[i + 3] == '\n')
+                            {
+                                hdrEnd = i;
+                                break;
+                            }
+                        }
+                        if (hdrEnd >= 0) break;
+                    }
+                    if (hdrEnd < 0) return;
+                    var lines = Encoding.ASCII.GetString(hdrBuf, 0, hdrEnd).Split(new[] { "\r\n" }, StringSplitOptions.None);
                     var first = lines[0].Split(' ');
                     if (first.Length < 2) return;
                     var parts = first[1].TrimStart('/').Split('/');

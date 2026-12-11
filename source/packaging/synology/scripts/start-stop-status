@@ -3,9 +3,14 @@
 BIN="$SYNOPKG_PKGDEST/bin/actiontunnel"
 DATA="$SYNOPKG_PKGVAR"
 PID="$DATA/actiontunnel.pid"
+is_at_pid() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$1/cmdline" ] || return 1
+  tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q 'actiontunnel'
+}
 case "$1" in
   start)
-    [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+    [ -f "$PID" ] && is_at_pid "$(cat "$PID" 2>/dev/null)" && exit 0
     # keep the console log small, and mark each start so a crash is easy to find
     [ -f "$DATA/console.log" ] && [ "$(wc -c < "$DATA/console.log")" -gt 2097152 ] && tail -c 1048576 "$DATA/console.log" > "$DATA/console.log.tmp" && mv "$DATA/console.log.tmp" "$DATA/console.log"
     echo "== start $(date '+%Y-%m-%d %H:%M:%S') $("$BIN" -version 2>/dev/null)" >> "$DATA/console.log"
@@ -13,7 +18,7 @@ case "$1" in
     echo $! > "$PID"
     # still running two seconds later? If not, Package Center shows the reason (View log)
     sleep 2
-    if ! kill -0 "$(cat "$PID")" 2>/dev/null; then
+    if ! is_at_pid "$(cat "$PID" 2>/dev/null)"; then
       echo "Action Tunnel stopped right after starting. Open Package Center > Action Tunnel > View log." >&2
       exit 1
     fi
@@ -22,16 +27,18 @@ case "$1" in
     # 0.8.3: wait (up to 20 s) until it has saved its state and ended, so an upgrade does
     # not start the new version while the old one is still writing (sessions, jobs)
     if [ -f "$PID" ]; then
-      P="$(cat "$PID")"
-      kill "$P" 2>/dev/null
-      i=0
-      while kill -0 "$P" 2>/dev/null && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
-      kill -0 "$P" 2>/dev/null && kill -9 "$P" 2>/dev/null
+      P="$(cat "$PID" 2>/dev/null)"
+      if is_at_pid "$P"; then
+        kill "$P" 2>/dev/null
+        i=0
+        while is_at_pid "$P" && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
+        is_at_pid "$P" && kill -9 "$P" 2>/dev/null
+      fi
     fi
     rm -f "$PID"
     exit 0 ;;
   status)
-    [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+    [ -f "$PID" ] && is_at_pid "$(cat "$PID" 2>/dev/null)" && exit 0
     exit 3 ;;
   log)
     # Package Center > Action Tunnel > View log: one file with everything needed to see
@@ -41,7 +48,7 @@ case "$1" in
       echo "Action Tunnel diagnostics, $(date '+%Y-%m-%d %H:%M:%S')"
       echo "Program: $("$BIN" -version 2>/dev/null || echo 'cannot run')"
       echo "Package: $(grep '^version=' /var/packages/ActionTunnel/INFO 2>/dev/null)"
-      if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then echo "Running: yes (pid $(cat "$PID"))"; else echo "Running: NO"; fi
+      if [ -f "$PID" ] && is_at_pid "$(cat "$PID" 2>/dev/null)"; then echo "Running: yes (pid $(cat "$PID"))"; else echo "Running: NO"; fi
       echo "Disk: $(df -h "$DATA" 2>/dev/null | tail -1)"
       for f in crash-last.log crash.log; do
         [ -s "$DATA/$f" ] && { echo; echo "===== $f ====="; tail -n 120 "$DATA/$f"; }

@@ -1,2 +1,7 @@
 #!/bin/sh
-systemctl disable --now actiontunnel.service || true
+set -e
+case "$1" in
+  remove|purge)
+    systemctl disable --now actiontunnel.service || true
+    ;;
+esac

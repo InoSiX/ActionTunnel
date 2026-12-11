@@ -8,7 +8,7 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t 
 sleep 2
 if [ -f /var/lib/actiontunnel/setup-code.txt ]; then
   echo "Action Tunnel is running. Open https://$(hostname -I | cut -d' ' -f1):47110"
-  echo "Setup code: $(cat /var/lib/actiontunnel/setup-code.txt)"
+  echo "To view the first-time setup code, run: sudo actiontunnel -data /var/lib/actiontunnel -show-code"
 fi
 if [ -d /usr/share/xsessions ] || [ -d /usr/share/wayland-sessions ]; then
   echo "On this computer's desktop: menu > Internet > Action Tunnel."

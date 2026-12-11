@@ -4,6 +4,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ActionTunnel.Desktop
 {
@@ -23,7 +25,7 @@ namespace ActionTunnel.Desktop
         int outSize;
         bool providesSamples;
         long frameNo;
-        bool forceKey = true;
+        int forceKey = 1;
 
         static bool started;
         static readonly object startLock = new object();
@@ -36,29 +38,54 @@ namespace ActionTunnel.Desktop
             Check(MF.CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out var o)); // CLSCTX_INPROC_SERVER
             mft = (IMFTransform)o;
             codec = o as ICodecAPI;
-            try { mft.GetAttributes(out var at); if (at != null) { at.SetUINT32(MF.MF_LOW_LATENCY, 1); Marshal.ReleaseComObject(at); } } catch { }
-
-            // the output first (the encoder lists its inputs only once it knows the output)
-            var ot = NewType(MF.MFVideoFormat_H264, bitrate);
-            ot.SetUINT32(MF.MF_MT_MPEG2_PROFILE, 66); // baseline: what every browser decodes
-            Check(mft.SetOutputType(0, TypePtr(ot), 0));
-            var it = NewType(MF.MFVideoFormat_NV12, 0);
-            Check(mft.SetInputType(0, TypePtr(it), 0));
-            Marshal.ReleaseComObject(ot); Marshal.ReleaseComObject(it);
-
-            if (codec != null)
+            try
             {
-                Set(MF.CODECAPI_AVLowLatencyMode, true);
-                Set(MF.CODECAPI_AVEncCommonRateControlMode, 0u); // CBR: steady over slow links
-                Set(MF.CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * 4)); // a key frame every 4 s at least
+                try
+                {
+                    mft.GetAttributes(out var at);
+                    if (at != null)
+                    {
+                        try { at.SetUINT32(MF.MF_LOW_LATENCY, 1); }
+                        finally { Marshal.ReleaseComObject(at); }
+                    }
+                }
+                catch { }
+
+                // the output first (the encoder lists its inputs only once it knows the output)
+                IMFAttributes ot = null, it = null;
+                try
+                {
+                    ot = NewType(MF.MFVideoFormat_H264, bitrate);
+                    ot.SetUINT32(MF.MF_MT_MPEG2_PROFILE, 66); // baseline: what every browser decodes
+                    Check(mft.SetOutputType(0, TypePtr(ot), 0));
+                    it = NewType(MF.MFVideoFormat_NV12, 0);
+                    Check(mft.SetInputType(0, TypePtr(it), 0));
+                }
+                finally
+                {
+                    if (it != null) Marshal.ReleaseComObject(it);
+                    if (ot != null) Marshal.ReleaseComObject(ot);
+                }
+
+                if (codec != null)
+                {
+                    Set(MF.CODECAPI_AVLowLatencyMode, true);
+                    Set(MF.CODECAPI_AVEncCommonRateControlMode, 0u); // CBR: steady over slow links
+                    Set(MF.CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
+                    Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * 4)); // a key frame every 4 s at least
+                }
+                Check(mft.GetOutputStreamInfo(0, out var info));
+                providesSamples = (info.dwFlags & 0x100) != 0; // MFT_OUTPUT_STREAM_PROVIDES_SAMPLES
+                outSize = Math.Max((int)info.cbSize, Width * Height * 3 / 2);
+                seqHeader = SequenceHeader();
+                Check(mft.ProcessMessage(0x10000000, IntPtr.Zero)); // MFT_MESSAGE_NOTIFY_BEGIN_STREAMING
+                Check(mft.ProcessMessage(0x10000003, IntPtr.Zero)); // MFT_MESSAGE_NOTIFY_START_OF_STREAM
             }
-            Check(mft.GetOutputStreamInfo(0, out var info));
-            providesSamples = (info.dwFlags & 0x100) != 0; // MFT_OUTPUT_STREAM_PROVIDES_SAMPLES
-            outSize = Math.Max((int)info.cbSize, Width * Height * 3 / 2);
-            seqHeader = SequenceHeader();
-            Check(mft.ProcessMessage(0x10000000, IntPtr.Zero)); // MFT_MESSAGE_NOTIFY_BEGIN_STREAMING
-            Check(mft.ProcessMessage(0x10000003, IntPtr.Zero)); // MFT_MESSAGE_NOTIFY_START_OF_STREAM
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         byte[] seqHeader = new byte[0], inband = new byte[0];
@@ -119,14 +146,18 @@ namespace ActionTunnel.Desktop
         {
             Check(MF.MFCreateMediaType(out var t));
             var a = (IMFAttributes)t;
-            a.SetGUID(MF.MF_MT_MAJOR_TYPE, MF.MFMediaType_Video);
-            a.SetGUID(MF.MF_MT_SUBTYPE, sub);
-            a.SetUINT64(MF.MF_MT_FRAME_SIZE, ((ulong)(uint)Width << 32) | (uint)Height);
-            a.SetUINT64(MF.MF_MT_FRAME_RATE, ((ulong)(uint)fps << 32) | 1u);
-            a.SetUINT64(MF.MF_MT_PIXEL_ASPECT_RATIO, (1ul << 32) | 1u);
-            a.SetUINT32(MF.MF_MT_INTERLACE_MODE, 2); // progressive
-            if (bitrate > 0) a.SetUINT32(MF.MF_MT_AVG_BITRATE, bitrate);
-            return a;
+            try
+            {
+                a.SetGUID(MF.MF_MT_MAJOR_TYPE, MF.MFMediaType_Video);
+                a.SetGUID(MF.MF_MT_SUBTYPE, sub);
+                a.SetUINT64(MF.MF_MT_FRAME_SIZE, ((ulong)(uint)Width << 32) | (uint)Height);
+                a.SetUINT64(MF.MF_MT_FRAME_RATE, ((ulong)(uint)fps << 32) | 1u);
+                a.SetUINT64(MF.MF_MT_PIXEL_ASPECT_RATIO, (1ul << 32) | 1u);
+                a.SetUINT32(MF.MF_MT_INTERLACE_MODE, 2); // progressive
+                if (bitrate > 0) a.SetUINT32(MF.MF_MT_AVG_BITRATE, bitrate);
+                return a;
+            }
+            catch { Marshal.ReleaseComObject(a); throw; }
         }
 
         /// <summary>The object's pointer for the exact interface (IMFMediaType), as the encoder expects.</summary>
@@ -146,13 +177,13 @@ namespace ActionTunnel.Desktop
 
         static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
 
-        public void KeyFrame() { forceKey = true; }
+        public void KeyFrame() { Interlocked.Exchange(ref forceKey, 1); }
 
         /// <summary>Encodes one picture (the size given at the start); returns the Annex B frames that came out.</summary>
         public List<byte[]> Encode(Bitmap bmp)
         {
-            if (forceKey && codec != null) { Set(MF.CODECAPI_AVEncVideoForceKeyFrame, 1u); }
-            forceKey = false;
+            if (Interlocked.Exchange(ref forceKey, 0) != 0 && codec != null) { Set(MF.CODECAPI_AVEncVideoForceKeyFrame, 1u); }
+            var outl = new List<byte[]>();
             int ySize = Width * Height, size = ySize * 3 / 2;
             Check(MF.MFCreateMemoryBuffer(size, out var buf));
             try
@@ -167,41 +198,50 @@ namespace ActionTunnel.Desktop
                     long t = frameNo * 10_000_000L / fps, d = 10_000_000L / fps; frameNo++;
                     sample.SetSampleTime(t); sample.SetSampleDuration(d);
                     int hr = mft.ProcessInput(0, SamplePtr(sample), 0);
-                    if (hr == unchecked((int)0xC00D36B5)) { Drain(); hr = mft.ProcessInput(0, SamplePtr(sample), 0); } // MF_E_NOTACCEPTING
+                    if (hr == unchecked((int)0xC00D36B5)) { Drain(outl); hr = mft.ProcessInput(0, SamplePtr(sample), 0); } // MF_E_NOTACCEPTING
                     Check(hr);
                 }
                 finally { Marshal.ReleaseComObject(sample); }
             }
             finally { Marshal.ReleaseComObject(buf); }
-            return Drain();
+            Drain(outl);
+            return outl;
         }
 
-        List<byte[]> Drain()
+        void Drain(List<byte[]> outl)
         {
-            var outl = new List<byte[]>();
             for (int i = 0; i < 8; i++)
             {
-                IMFSample s = null; IMFMediaBuffer b = null;
-                if (!providesSamples)
-                {
-                    Check(MF.MFCreateSample(out s));
-                    Check(MF.MFCreateMemoryBuffer(outSize, out b));
-                    s.AddBuffer(b);
-                }
+                bool mftProvides = providesSamples;
+                IMFSample s = null, got = null; IMFMediaBuffer b = null;
                 var db = new MFT_OUTPUT_DATA_BUFFER[1];
-                db[0].dwStreamID = 0; db[0].pSample = s != null ? SamplePtr(s) : IntPtr.Zero;
-                int hr = mft.ProcessOutput(0, 1, db, out _);
                 try
                 {
-                    if (hr == unchecked((int)0xC00D6D72)) break; // MF_E_TRANSFORM_NEED_MORE_INPUT
-                    if (hr == unchecked((int)0xC00D6D61)) // MF_E_TRANSFORM_STREAM_CHANGE: take the new output type and go on
+                    if (!mftProvides)
                     {
-                        if (mft.GetOutputAvailableType(0, 0, out var nt) >= 0 && nt != IntPtr.Zero) { mft.SetOutputType(0, nt, 0); Marshal.Release(nt); }
+                        Check(MF.MFCreateSample(out s));
+                        Check(MF.MFCreateMemoryBuffer(outSize, out b));
+                        Check(s.AddBuffer(b));
+                    }
+                    db[0].dwStreamID = 0; db[0].pSample = s != null ? SamplePtr(s) : IntPtr.Zero;
+                    int hr = mft.ProcessOutput(0, 1, db, out _);
+                    if (hr == unchecked((int)0xC00D6D72)) break; // MF_E_TRANSFORM_NEED_MORE_INPUT
+                    if (hr == unchecked((int)0xC00D6D61)) // MF_E_TRANSFORM_STREAM_CHANGE: renegotiate output type and go on
+                    {
+                        Check(mft.GetOutputAvailableType(0, 0, out var nt));
+                        if (nt == IntPtr.Zero) Marshal.ThrowExceptionForHR(unchecked((int)0x80004005));
+                        try { Check(mft.SetOutputType(0, nt, 0)); }
+                        finally { Marshal.Release(nt); }
+                        Check(mft.GetOutputStreamInfo(0, out var info));
+                        providesSamples = (info.dwFlags & 0x100) != 0;
+                        outSize = Math.Max((int)info.cbSize, Width * Height * 3 / 2);
+                        seqHeader = SequenceHeader();
+                        inband = new byte[0];
                         continue;
                     }
                     Check(hr);
-                    IMFSample got = s;
-                    if (providesSamples && db[0].pSample != IntPtr.Zero) got = (IMFSample)Marshal.GetObjectForIUnknown(db[0].pSample);
+                    got = s;
+                    if (mftProvides && db[0].pSample != IntPtr.Zero) got = (IMFSample)Marshal.GetObjectForIUnknown(db[0].pSample);
                     if (got != null)
                     {
                         Check(got.ConvertToContiguousBuffer(out var cb));
@@ -212,17 +252,17 @@ namespace ActionTunnel.Desktop
                             finally { cb.Unlock(); }
                         }
                         finally { Marshal.ReleaseComObject(cb); }
-                        if (providesSamples) { Marshal.ReleaseComObject(got); Marshal.Release(db[0].pSample); }
                     }
                 }
                 finally
                 {
+                    if (got != null && !ReferenceEquals(got, s)) Marshal.ReleaseComObject(got);
+                    if (mftProvides && db[0].pSample != IntPtr.Zero) Marshal.Release(db[0].pSample);
                     if (db[0].pEvents != IntPtr.Zero) Marshal.Release(db[0].pEvents);
                     if (b != null) Marshal.ReleaseComObject(b);
                     if (s != null) Marshal.ReleaseComObject(s);
                 }
             }
-            return outl;
         }
 
         /// <summary>BGRA (32 bpp) to NV12: full-size Y, then U and V interleaved at half size (BT.601, limited range).</summary>
@@ -231,28 +271,42 @@ namespace ActionTunnel.Desktop
             var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             try
             {
-                byte* Y = (byte*)dst, UV = Y + w * h;
-                for (int y = 0; y < h; y++)
+                long scan0 = (long)d.Scan0, dst0 = (long)dst;
+                int stride = d.Stride, pairs = (h + 1) >> 1;
+                void DoPair(int pair)
                 {
-                    byte* row = (byte*)d.Scan0 + y * d.Stride, yr = Y + y * w;
+                    int y = pair << 1;
+                    byte* Y = (byte*)dst0, UV = Y + (long)w * h;
+                    byte* row = (byte*)scan0 + (long)y * stride;
+                    byte* yr = Y + (long)y * w;
                     for (int x = 0; x < w; x++)
                     {
                         int b = row[x * 4], g = row[x * 4 + 1], r = row[x * 4 + 2];
                         yr[x] = (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
                     }
-                    if ((y & 1) == 0)
+                    int y2 = y + 1;
+                    byte* row2 = y2 < h ? row + stride : row;
+                    if (y2 < h)
                     {
-                        byte* row2 = y + 1 < h ? row + d.Stride : row, uvr = UV + (y >> 1) * w;
-                        for (int x = 0; x < w; x += 2)
+                        byte* yr2 = Y + (long)y2 * w;
+                        for (int x = 0; x < w; x++)
                         {
-                            int b = (row[x * 4] + row[x * 4 + 4] + row2[x * 4] + row2[x * 4 + 4]) >> 2;
-                            int g = (row[x * 4 + 1] + row[x * 4 + 5] + row2[x * 4 + 1] + row2[x * 4 + 5]) >> 2;
-                            int r = (row[x * 4 + 2] + row[x * 4 + 6] + row2[x * 4 + 2] + row2[x * 4 + 6]) >> 2;
-                            uvr[x] = (byte)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-                            uvr[x + 1] = (byte)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                            int b = row2[x * 4], g = row2[x * 4 + 1], r = row2[x * 4 + 2];
+                            yr2[x] = (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
                         }
                     }
+                    byte* uvr = UV + (long)pair * w;
+                    for (int x = 0; x < w; x += 2)
+                    {
+                        int b = (row[x * 4] + row[x * 4 + 4] + row2[x * 4] + row2[x * 4 + 4]) >> 2;
+                        int g = (row[x * 4 + 1] + row[x * 4 + 5] + row2[x * 4 + 1] + row2[x * 4 + 5]) >> 2;
+                        int r = (row[x * 4 + 2] + row[x * 4 + 6] + row2[x * 4 + 2] + row2[x * 4 + 6]) >> 2;
+                        uvr[x] = (byte)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+                        uvr[x + 1] = (byte)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                    }
                 }
+                if ((long)w * h >= 300_000) Parallel.For(0, pairs, DoPair);
+                else for (int pair = 0; pair < pairs; pair++) DoPair(pair);
             }
             finally { bmp.UnlockBits(d); }
         }

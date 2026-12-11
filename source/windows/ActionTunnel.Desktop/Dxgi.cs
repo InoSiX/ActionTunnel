@@ -25,7 +25,10 @@ namespace ActionTunnel.Desktop
     internal sealed class DxgiCapture : IDisposable
     {
         IntPtr device, context, dupl, staging;
+        IntPtr acqInfo, texDesc, mapInfo;
         int texW, texH;
+        int[] scaleX0, scaleX1;
+        int scaleSw, scaleDw;
         Rectangle outRect;
         public string Error = "";
         public bool HasFrame;
@@ -54,6 +57,8 @@ namespace ActionTunnel.Desktop
         const int WAIT_TIMEOUT = unchecked((int)0x887A0027), ACCESS_LOST = unchecked((int)0x887A0026);
 
         static void Rel(ref IntPtr p) { if (p != IntPtr.Zero) { Marshal.Release(p); p = IntPtr.Zero; } }
+        static IntPtr EnsureBuf(ref IntPtr p, int size) => p != IntPtr.Zero ? p : (p = Marshal.AllocHGlobal(size));
+        static void FreeBuf(ref IntPtr p) { if (p != IntPtr.Zero) { Marshal.FreeHGlobal(p); p = IntPtr.Zero; } }
 
         void Reset()
         {
@@ -129,7 +134,8 @@ namespace ActionTunnel.Desktop
                 if (DateTime.UtcNow < retryAfter) return -1;
                 if (!Open(screen)) { retryAfter = DateTime.UtcNow.AddSeconds(3); return -1; }
             }
-            var info = Marshal.AllocHGlobal(64);
+            var info = EnsureBuf(ref acqInfo, 64);
+            bool needReset = false;
             try
             {
                 int hr = Fn<D_Acq>(dupl, 8)(dupl, 0, info, out var res); // AcquireNextFrame
@@ -143,24 +149,32 @@ namespace ActionTunnel.Desktop
                     if (Marshal.QueryInterface(res, ref tiid, out var tex) < 0) return -1;
                     try
                     {
+                        var d = EnsureBuf(ref texDesc, 44);
+                        Fn<D_DescV>(tex, 10)(tex, d); // ID3D11Texture2D::GetDesc
+                        int w = Marshal.ReadInt32(d, 0), h = Marshal.ReadInt32(d, 4), fmt = Marshal.ReadInt32(d, 16);
+                        if (fmt != 87 || w <= 0 || h <= 0) // DXGI_FORMAT_B8G8R8A8_UNORM
+                        {
+                            Error = fmt != 87 ? $"unsupported DXGI format {fmt}" : "empty DXGI frame";
+                            needReset = true;
+                            return -1;
+                        }
+                        if (staging != IntPtr.Zero && (w != texW || h != texH))
+                        {
+                            Rel(ref staging);
+                            HasFrame = false;
+                        }
                         if (staging == IntPtr.Zero)
                         {
-                            var d = Marshal.AllocHGlobal(44);
-                            try
-                            {
-                                Fn<D_DescV>(tex, 10)(tex, d); // ID3D11Texture2D::GetDesc
-                                texW = Marshal.ReadInt32(d, 0); texH = Marshal.ReadInt32(d, 4);
-                                Marshal.WriteInt32(d, 8, 1);  // MipLevels
-                                Marshal.WriteInt32(d, 12, 1); // ArraySize
-                                Marshal.WriteInt32(d, 20, 1); Marshal.WriteInt32(d, 24, 0); // SampleDesc
-                                Marshal.WriteInt32(d, 28, 3); // D3D11_USAGE_STAGING
-                                Marshal.WriteInt32(d, 32, 0); // BindFlags
-                                Marshal.WriteInt32(d, 36, 0x20000); // D3D11_CPU_ACCESS_READ
-                                Marshal.WriteInt32(d, 40, 0); // MiscFlags
-                                hr = Fn<D_Tex>(device, 5)(device, d, IntPtr.Zero, out staging); // CreateTexture2D
-                                if (hr < 0) { Error = $"CreateTexture2D 0x{hr:X8}"; staging = IntPtr.Zero; return -1; }
-                            }
-                            finally { Marshal.FreeHGlobal(d); }
+                            texW = w; texH = h;
+                            Marshal.WriteInt32(d, 8, 1);  // MipLevels
+                            Marshal.WriteInt32(d, 12, 1); // ArraySize
+                            Marshal.WriteInt32(d, 20, 1); Marshal.WriteInt32(d, 24, 0); // SampleDesc
+                            Marshal.WriteInt32(d, 28, 3); // D3D11_USAGE_STAGING
+                            Marshal.WriteInt32(d, 32, 0); // BindFlags
+                            Marshal.WriteInt32(d, 36, 0x20000); // D3D11_CPU_ACCESS_READ
+                            Marshal.WriteInt32(d, 40, 0); // MiscFlags
+                            hr = Fn<D_Tex>(device, 5)(device, d, IntPtr.Zero, out staging); // CreateTexture2D
+                            if (hr < 0) { Error = $"CreateTexture2D 0x{hr:X8}"; staging = IntPtr.Zero; return -1; }
                         }
                         Fn<D_Copy>(context, 47)(context, staging, tex); // CopyResource
                         HasFrame = true;
@@ -172,17 +186,17 @@ namespace ActionTunnel.Desktop
                 {
                     Marshal.Release(res);
                     Fn<D_Void>(dupl, 14)(dupl); // ReleaseFrame
+                    if (needReset) { Reset(); retryAfter = DateTime.UtcNow.AddSeconds(3); }
                 }
             }
             catch (Exception e) { Error = e.Message; Reset(); return -1; }
-            finally { Marshal.FreeHGlobal(info); }
         }
 
         /// <summary>The last picture, scaled to w × h (an area average, so text stays legible).</summary>
         public unsafe Bitmap Read(int w, int h)
         {
-            if (!HasFrame || staging == IntPtr.Zero) return null;
-            var m = Marshal.AllocHGlobal(16);
+            if (!HasFrame || staging == IntPtr.Zero || w <= 0 || h <= 0 || texW <= 0 || texH <= 0) return null;
+            var m = EnsureBuf(ref mapInfo, 16);
             try
             {
                 int hr = Fn<D_Map>(context, 14)(context, staging, 0, 1, 0, m); // Map, D3D11_MAP_READ
@@ -191,6 +205,7 @@ namespace ActionTunnel.Desktop
                 {
                     byte* src = (byte*)Marshal.ReadIntPtr(m, 0);
                     int pitch = Marshal.ReadInt32(m, 8);
+                    if (src == null || pitch < texW * 4) { Error = "invalid DXGI surface pitch"; return null; }
                     var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
                     var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
                     try { Scale(src, pitch, texW, texH, (byte*)bd.Scan0, bd.Stride, w, h); }
@@ -200,32 +215,44 @@ namespace ActionTunnel.Desktop
                 finally { Fn<D_Unmap>(context, 15)(context, staging, 0); }
             }
             catch (Exception e) { Error = e.Message; return null; }
-            finally { Marshal.FreeHGlobal(m); }
         }
 
         /// <summary>Box filter: each picture pixel is the average of the screen pixels it covers. Rows run in parallel.</summary>
-        static unsafe void Scale(byte* src, int sp, int sw, int sh, byte* dst, int dp, int dw, int dh)
+        unsafe void Scale(byte* src, int sp, int sw, int sh, byte* dst, int dp, int dw, int dh)
         {
+            if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
             if (dw == sw && dh == sh)
             {
                 long s0 = (long)src, d0 = (long)dst;
                 Parallel.For(0, dh, y => Buffer.MemoryCopy((byte*)s0 + (long)y * sp, (byte*)d0 + (long)y * dp, dp, dw * 4));
                 return;
             }
-            var x0 = new int[dw]; var x1 = new int[dw];
-            for (int x = 0; x < dw; x++) { x0[x] = (int)((long)x * sw / dw); x1[x] = Math.Max(x0[x] + 1, (int)((long)(x + 1) * sw / dw)); }
+            if (scaleX0 == null || scaleSw != sw || scaleDw != dw)
+            {
+                if (scaleX0 == null || scaleX0.Length != dw) { scaleX0 = new int[dw]; scaleX1 = new int[dw]; }
+                for (int x = 0; x < dw; x++)
+                {
+                    int a = Math.Max(0, Math.Min(sw - 1, (int)((long)x * sw / dw)));
+                    int b = Math.Max(a, Math.Min(sw - 1, (int)((long)(x + 1) * sw / dw) - 1));
+                    scaleX0[x] = a; scaleX1[x] = b;
+                }
+                scaleSw = sw; scaleDw = dw;
+            }
+            var x0 = scaleX0; var x1 = scaleX1;
             long sa = (long)src, da = (long)dst;
             Parallel.For(0, dh, y =>
             {
                 byte* s = (byte*)sa; byte* drow = (byte*)da + (long)y * dp;
-                int y0 = (int)((long)y * sh / dh), y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * sh / dh));
+                int y0 = Math.Max(0, Math.Min(sh - 1, (int)((long)y * sh / dh)));
+                int y1 = Math.Max(y0, Math.Min(sh - 1, (int)((long)(y + 1) * sh / dh) - 1));
                 for (int x = 0; x < dw; x++)
                 {
                     int b = 0, g = 0, r = 0, n = 0;
-                    for (int yy = y0; yy < y1; yy++)
+                    int xa = x0[x], xb = x1[x];
+                    for (int yy = y0; yy <= y1; yy++)
                     {
-                        byte* p = s + (long)yy * sp + x0[x] * 4;
-                        for (int xx = x0[x]; xx < x1[x]; xx++, p += 4) { b += p[0]; g += p[1]; r += p[2]; n++; }
+                        byte* p = s + (long)yy * sp + xa * 4;
+                        for (int xx = xa; xx <= xb; xx++, p += 4) { b += p[0]; g += p[1]; r += p[2]; n++; }
                     }
                     byte* q = drow + x * 4;
                     q[0] = (byte)(b / n); q[1] = (byte)(g / n); q[2] = (byte)(r / n); q[3] = 255;
@@ -233,6 +260,10 @@ namespace ActionTunnel.Desktop
             });
         }
 
-        public void Dispose() => Reset();
+        public void Dispose()
+        {
+            Reset();
+            FreeBuf(ref acqInfo); FreeBuf(ref texDesc); FreeBuf(ref mapInfo);
+        }
     }
 }

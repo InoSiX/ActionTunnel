@@ -9,11 +9,20 @@ namespace ActionTunnel.Sensors
 {
     internal sealed class UpdateVisitor : IVisitor
     {
-        public void VisitComputer(IComputer computer) { computer.Traverse(this); }
+        public void VisitComputer(IComputer computer)
+        {
+            foreach (var hw in computer.Hardware)
+                try { hw.Accept(this); } catch { }
+        }
         public void VisitHardware(IHardware hardware)
         {
-            hardware.Update();
-            foreach (var sub in hardware.SubHardware) sub.Accept(this);
+            try { hardware.Update(); } catch { }
+            try
+            {
+                foreach (var sub in hardware.SubHardware)
+                    try { sub.Accept(this); } catch { }
+            }
+            catch { }
         }
         public void VisitSensor(ISensor sensor) { }
         public void VisitParameter(IParameter parameter) { }
@@ -54,18 +63,28 @@ namespace ActionTunnel.Sensors
 
         static void Collect(IHardware hw, StringBuilder sb, ref bool first)
         {
-            foreach (var s in hw.Sensors)
+            try
             {
-                var k = Kind(s.SensorType);
-                if (k == null || !s.Value.HasValue || float.IsNaN(s.Value.Value)) continue;
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append("{\"hw\":"); Esc(sb, hw.Name);
-                sb.Append(",\"name\":"); Esc(sb, s.Name);
-                sb.Append(",\"kind\":\"").Append(k).Append("\",\"value\":");
-                sb.Append(Math.Round(s.Value.Value, 2).ToString(CultureInfo.InvariantCulture)).Append('}');
+                foreach (var s in hw.Sensors)
+                {
+                    var k = Kind(s.SensorType);
+                    if (k == null || !s.Value.HasValue) continue;
+                    float v = s.Value.Value;
+                    if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append("{\"hw\":"); Esc(sb, hw.Name);
+                    sb.Append(",\"name\":"); Esc(sb, s.Name);
+                    sb.Append(",\"kind\":\"").Append(k).Append("\",\"value\":");
+                    sb.Append(Math.Round(v, 2).ToString(CultureInfo.InvariantCulture)).Append('}');
+                }
             }
-            foreach (var sub in hw.SubHardware) Collect(sub, sb, ref first);
+            catch { }
+            try
+            {
+                foreach (var sub in hw.SubHardware) Collect(sub, sb, ref first);
+            }
+            catch { }
         }
 
         static int Main(string[] args)

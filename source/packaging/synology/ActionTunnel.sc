@@ -22,6 +22,24 @@ desc="IRC (6697) and Mumble voice (64738) hosted by the Cluster Master"
 port_forward="no"
 dst.ports="6697,64738/tcp"
 
+[ActionTunnelVoiceUDP]
+title="Action Tunnel voice (UDP)"
+desc="Mumble voice (64738/udp) hosted by the Cluster Master"
+port_forward="no"
+dst.ports="64738/udp"
+
+[ActionTunnelWebUIRelay]
+title="Action Tunnel Web UI relay"
+desc="Relays device web interfaces through the Cluster Master"
+port_forward="no"
+dst.ports="47113/tcp"
+
+[ActionTunnelTURN]
+title="Action Tunnel TURN relay"
+desc="Relays remote-screen WebRTC connections through the Cluster Master"
+port_forward="yes"
+dst.ports="47114/udp"
+
 [ActionTunnelFrontDoor]
 title="Action Tunnel front door"
 desc="One HTTPS address with a trusted certificate (forward outside port 443 here)"

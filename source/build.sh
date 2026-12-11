@@ -32,8 +32,8 @@ GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$OUT/linux-x64/
 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDF" -o "$OUT/raspberry-pi-arm64/actiontunnel" .
 
 echo "== Windows tray app and sensor helper"
-dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -o "$OUT/windows/app" -nologo -v q
-dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -o "$OUT/windows/app" -nologo -v q
+dotnet build "$SRC/windows/ActionTunnel.Desktop" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
+dotnet build "$SRC/windows/ActionTunnel.Sensors" -c Release -p:Version="$VERSION" -o "$OUT/windows/app" -nologo -v q
 rm -f "$OUT/windows/app/"*.pdb "$OUT/windows/app/"*.config.bak
 # WebView2 loader next to the exe as well as in runtimes/
 cp "$OUT/windows/app/runtimes/win-x64/native/WebView2Loader.dll" "$OUT/windows/app/" 2>/dev/null || true

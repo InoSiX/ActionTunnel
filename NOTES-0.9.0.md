@@ -44,6 +44,13 @@ Fixes from a full review of the code (first drafts by Gemini, reviewed and teste
 - Android: app web pages can no longer open local files.
 
 ## Fixes
+- **Windows remote screen: HDR screens and screen mode changes no longer give a garbled picture or crash** the capture; it falls back to the slower capture instead. H.264 encoding no longer drops frames or leaks memory, and large screens convert faster.
+- Windows: the sensor helper keeps reporting when one sensor fails, and no longer reports "Infinity".
+- Windows: game controllers sent from a browser no longer crash the helper with unusual values; WebRTC sessions clean up after themselves; long control messages are no longer cut.
+- Windows app: fewer leaks and crashes when windows close while still loading; scripts that run too long are stopped together with what they started.
+- Synology: the package's firewall entries now include voice over UDP, the Web UI relay and the TURN relay; stopping the package only stops Action Tunnel's own process; install messages are shown in DSM.
+- Debian/Raspberry Pi: upgrading the package no longer stops the service in the middle of the upgrade, and the setup code is no longer printed to the install log (`sudo actiontunnel -data /var/lib/actiontunnel -show-code` shows it).
+- Windows app files now carry the release version number.
 - **Fewer service crashes and hangs:** several spots where two parts of the service could change the same data at once (chat topics, Linux process names, folder sync, connectors, transfers, remote desktop, voice) could stop the service; they are now safe. The VPN no longer hangs when it stops, and no longer leaks memory per packet.
 - **Settings files are written safely when two saves happen at once**, and a save interrupted by a power cut is recovered from its newest temporary copy.
 - The audit log no longer loses entries while it is trimmed.

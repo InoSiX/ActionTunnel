@@ -179,7 +179,7 @@ namespace ActionTunnel.Desktop
                 Application.ThreadException += (o, e) => WebViewDiag.Log("UI thread exception " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (o, e) => WebViewDiag.Log("Windows session ending: " + e.Reason);
                 WebViewDiag.Log("tray app started");
-                try { Application.Run(new TrayContext(tray && Settings.Get("StartMinimised", true))); }
+                try { using (var ctx = new TrayContext(tray && Settings.Get("StartMinimised", true))) Application.Run(ctx); }
                 finally { LocalPlayer.Stop(); }
                 WebViewDiag.Log("tray app exiting");
             }
@@ -215,24 +215,37 @@ namespace ActionTunnel.Desktop
             try { st.RunAsync(null).Wait(); } catch { }
         }
 
+        static readonly object envLock = new object();
         static Task<CoreWebView2Environment> env;
         /// <summary>One browser profile for every window, so they share the sign-in.</summary>
         public static Task<CoreWebView2Environment> EnvAsync()
         {
-            if (env == null)
+            lock (envLock)
             {
-                var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
-                // 0.8.0: the graphics card does not decode video in the app's browser unless chosen
-                // (remote screen › settings). With some drivers its H.264 decoder hung the whole
-                // app on the remote screen's video; the processor decodes 1080p60 with ease.
-                var hw = WinStore.Get("app", "hwdecode") == "1";
-                var args = hw ? "" : "--disable-accelerated-video-decode";
-                var opts = new CoreWebView2EnvironmentOptions(args);
-                WebViewDiag.Log($"creating environment (hardware video decoding {(hw ? "on" : "off")})");
-                env = CoreWebView2Environment.CreateAsync(null, data, opts);
-                env.ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion) WebViewDiag.Watch(t.Result, args); else WebViewDiag.Log("environment failed: " + t.Exception?.GetBaseException().Message); });
+                if (env == null || env.IsFaulted || env.IsCanceled)
+                {
+                    var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
+                    // 0.8.0: the graphics card does not decode video in the app's browser unless chosen
+                    // (remote screen › settings). With some drivers its H.264 decoder hung the whole
+                    // app on the remote screen's video; the processor decodes 1080p60 with ease.
+                    var hw = WinStore.Get("app", "hwdecode") == "1";
+                    var args = hw ? "" : "--disable-accelerated-video-decode";
+                    var opts = new CoreWebView2EnvironmentOptions(args);
+                    WebViewDiag.Log($"creating environment (hardware video decoding {(hw ? "on" : "off")})");
+                    var task = CoreWebView2Environment.CreateAsync(null, data, opts);
+                    env = task;
+                    task.ContinueWith(t =>
+                    {
+                        if (t.Status == TaskStatus.RanToCompletion) WebViewDiag.Watch(t.Result, args);
+                        else
+                        {
+                            WebViewDiag.Log("environment failed: " + t.Exception?.GetBaseException().Message);
+                            lock (envLock) { if (ReferenceEquals(env, t)) env = null; }
+                        }
+                    });
+                }
+                return env;
             }
-            return env;
         }
 
         /// <summary>The service publishes its certificate fingerprint in HKLM, which only administrators can write.</summary>
@@ -251,6 +264,7 @@ namespace ActionTunnel.Desktop
     internal sealed class TrayContext : ApplicationContext
     {
         readonly NotifyIcon icon;
+        readonly Font boldMenuFont;
         readonly ToolStripMenuItem status, autostart, minimised;
         MainForm form;
         readonly Helper helper;
@@ -280,13 +294,14 @@ namespace ActionTunnel.Desktop
             autostart.Checked = !Settings.Get("NoAutostart", false);
             minimised = new ToolStripMenuItem("Start minimised to the tray", null, (o, e) => { minimised.Checked = !minimised.Checked; Settings.Set("StartMinimised", minimised.Checked); });
             minimised.Checked = Settings.Get("StartMinimised", true);
+            boldMenuFont = new Font(SystemFonts.MenuFont, FontStyle.Bold);
             var menu = new ContextMenuStrip();
-            menu.Items.Add(new ToolStripMenuItem("Open Action Tunnel", null, (o, e) => ShowWindow()) { Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) });
+            menu.Items.Add(new ToolStripMenuItem("Open Action Tunnel", null, (o, e) => ShowWindow()) { Font = boldMenuFont });
             menu.Items.Add(new ToolStripMenuItem("Open in my browser", null, (o, e) => OpenBrowser()));
             menu.Items.Add(new ToolStripMenuItem("Send clipboard to my devices (Ctrl+Alt+C)", null, (o, e) => clip.SendNow()));
             menu.Items.Add(new ToolStripMenuItem("Show setup code (administrator)…", null, (o, e) => ShowSetupCode()));
             menu.Items.Add(new ToolStripMenuItem("Restart Action Tunnel (administrator)", null, (o, e) => RestartService()));
-            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
+            stopShare = new ToolStripMenuItem("Stop screen sharing", null, (o, e) => { RtcStreamer.StopAll(); helper?.StopAgents(); }) { Visible = false, ForeColor = Color.Firebrick, Font = boldMenuFont };
             menu.Items.Insert(0, stopShare);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(status);
@@ -306,7 +321,7 @@ namespace ActionTunnel.Desktop
             helper = new Helper(this);
             clip = new ClipWindow(helper);
             helper.Start();
-            new Thread(() => { while (true) { showEvent.WaitOne(); Ui(ShowWindow); } }) { IsBackground = true }.Start();
+            new Thread(() => { try { while (!Quitting) { showEvent.WaitOne(); if (!Quitting) Ui(ShowWindow); } } catch { } }) { IsBackground = true }.Start();
             StartUpdateWatch();
             if (!startHidden) ShowWindow();
             // pop-out windows that were open when the app last closed
@@ -390,7 +405,8 @@ namespace ActionTunnel.Desktop
         readonly Control marshal = new Control();
         public void Ui(Action a)
         {
-            if (marshal.InvokeRequired) marshal.BeginInvoke(a); else a();
+            if (Quitting || marshal.IsDisposed) return;
+            try { if (marshal.InvokeRequired) marshal.BeginInvoke(a); else a(); } catch { }
         }
 
         public void SetStatus(string s, string tooltip)
@@ -541,6 +557,21 @@ namespace ActionTunnel.Desktop
             foreach (var f in forms) { try { f.ReleaseWeb(); f.Close(); } catch { } }
             await WebViewDiag.WaitForBrowserExitAsync(4000);
             WebViewDiag.Log($"shutdown ({why}): done after {sw.ElapsedMilliseconds} ms");
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                StopUpdateWatch();
+                try { clip?.Dispose(); } catch { }
+                try { helper?.Dispose(); } catch { }
+                try { icon.Visible = false; icon.ContextMenuStrip?.Dispose(); icon.Dispose(); } catch { }
+                try { boldMenuFont?.Dispose(); } catch { }
+                try { showEvent?.Dispose(); } catch { }
+                try { marshal?.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -762,7 +793,10 @@ namespace ActionTunnel.Desktop
         {
             try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
             catch { return false; }
-            await web.EnsureCoreWebView2Async(await Program.EnvAsync());
+            var env = await Program.EnvAsync();
+            if (IsDisposed || web.IsDisposed) return false;
+            await web.EnsureCoreWebView2Async(env);
+            if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return false;
             WebViewDiag.Attach(web.CoreWebView2, Describe());
             web.CoreWebView2.ProcessFailed += OnProcessFailed;
             var st = web.CoreWebView2.Settings;
@@ -879,7 +913,7 @@ namespace ActionTunnel.Desktop
         {
             if (releasing) return;
             releasing = true;
-            try { pttTimer?.Stop(); } catch { }
+            try { pttTimer?.Stop(); pttTimer?.Dispose(); pttTimer = null; } catch { }
             var had = web.CoreWebView2 != null;
             try { web.Dispose(); } catch (Exception e) { WebViewDiag.Log(Describe() + ": closing the browser failed: " + e.Message); }
             if (had) WebViewDiag.Log(Describe() + ": browser closed");
@@ -983,8 +1017,12 @@ namespace ActionTunnel.Desktop
         {
             try
             {
-                var cert = e.ServerCertificate.ToX509Certificate2();
-                var fp = Program.Sha256Hex(cert.RawData);
+                string fp, subject;
+                using (var cert = e.ServerCertificate.ToX509Certificate2())
+                {
+                    fp = Program.Sha256Hex(cert.RawData);
+                    subject = cert.Subject;
+                }
                 var u = new Uri(e.RequestUri);
                 bool local = string.Equals(u.Host, "localhost", StringComparison.OrdinalIgnoreCase) || u.Host == "127.0.0.1";
                 if (local)
@@ -999,17 +1037,26 @@ namespace ActionTunnel.Desktop
                 var hp = u.Host + ":" + u.Port;
                 if (WinStore.Get("certs", hp) == fp) { e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow; return; }
                 var d = e.GetDeferral();
-                BeginInvoke((Action)(() =>
+                try
                 {
-                    var r = MessageBox.Show(this,
-                        $"{u.Host} shows a certificate Windows does not trust ({e.ErrorStatus}).\n\nIssued to: {cert.Subject}\nSHA-256: {fp.Substring(0, 32)}…\n\n" +
-                        "A Synology or other device on your own network usually has a certificate of its own, so this is expected there.\n\n" +
-                        "Yes: accept it and remember it for this address.\nNo: accept it this time only.\nCancel: do not connect.",
-                        "Untrusted certificate", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
-                    if (r == DialogResult.Yes) WinStore.Set("certs", hp, fp);
-                    e.Action = r == DialogResult.Cancel ? CoreWebView2ServerCertificateErrorAction.Cancel : CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
-                    d.Complete();
-                }));
+                    BeginInvoke((Action)(() =>
+                    {
+                        try
+                        {
+                            if (IsDisposed) { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; return; }
+                            var r = MessageBox.Show(this,
+                                $"{u.Host} shows a certificate Windows does not trust ({e.ErrorStatus}).\n\nIssued to: {subject}\nSHA-256: {fp.Substring(0, 32)}…\n\n" +
+                                "A Synology or other device on your own network usually has a certificate of its own, so this is expected there.\n\n" +
+                                "Yes: accept it and remember it for this address.\nNo: accept it this time only.\nCancel: do not connect.",
+                                "Untrusted certificate", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+                            if (r == DialogResult.Yes) WinStore.Set("certs", hp, fp);
+                            e.Action = r == DialogResult.Cancel ? CoreWebView2ServerCertificateErrorAction.Cancel : CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                        }
+                        catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; }
+                        finally { d.Complete(); }
+                    }));
+                }
+                catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; d.Complete(); }
             }
             catch { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; }
         }
@@ -1159,18 +1206,20 @@ namespace ActionTunnel.Desktop
 
         async void OpenWith(string json)
         {
+            if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
             string id = "", err;
             try
             {
                 var o = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(json);
                 o.TryGetValue("id", out id);
                 var cookies = await web.CoreWebView2.CookieManager.GetCookiesAsync($"https://localhost:{Program.Port}/");
+                if (IsDisposed || web.IsDisposed) return;
                 var sess = cookies.FirstOrDefault(c => c.Name == "at_session")?.Value ?? "";
                 var exe = o["exe"]; var loc = o["loc"]; var name = o.ContainsKey("name") ? o["name"] : "video";
                 err = await Task.Run(() => LocalPlayer.Open(exe, loc, name, sess));
             }
             catch (Exception e) { err = e.Message; }
-            Reply("openwith:" + id + ":" + err);
+            if (!IsDisposed && !web.IsDisposed) Reply("openwith:" + id + ":" + err);
         }
     }
 
@@ -1199,17 +1248,19 @@ namespace ActionTunnel.Desktop
             PlaceWindow(1360, 900);
             // Shown at once, before the embedded browser exists, so opening the window
             // never shows a blank black frame. It names each step while the window starts.
+            splashFont = new Font("Segoe UI", 12f);
             splash = new Label
             {
                 Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(169, 182, 194),
-                BackColor = BackColor, Font = new Font("Segoe UI", 12f), Text = "Action Tunnel\n\nStarting…",
+                BackColor = BackColor, Font = splashFont, Text = "Action Tunnel\n\nStarting…",
             };
             splash.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
             web.Visible = false;
             Controls.Add(splash);
-            Load += async (o, e) => await InitAsync();
+            Load += async (o, e) => { try { await InitAsync(); } catch { } };
         }
 
+        readonly Font splashFont;
         readonly Label splash;
         bool showingExplain;
         void Step(string text) { if (!splash.IsDisposed) splash.Text = "Action Tunnel\n\n" + text; }
@@ -1237,12 +1288,14 @@ namespace ActionTunnel.Desktop
             Step("Preparing the window…");
             if (!await InitWebAsync())
             {
+                if (IsDisposed || web.IsDisposed) return;
                 MessageBox.Show("The Microsoft Edge WebView2 Runtime is not installed, so Action Tunnel opens in your browser instead. Install the runtime from microsoft.com/edge/webview2 for the built-in window.",
                     "Action Tunnel", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 try { Process.Start(new ProcessStartInfo($"https://localhost:{Program.Port}/") { UseShellExecute = true }); } catch { }
                 Close();
                 return;
             }
+            if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
             web.CoreWebView2.NavigationStarting += (s2, e2) =>
             {
                 if (Uri.TryCreate(e2.Uri, UriKind.Absolute, out var nu) &&
@@ -1256,18 +1309,30 @@ namespace ActionTunnel.Desktop
             // The fingerprint comes from the running service; there is nothing to wait for
             // when the service is not installed, so the explanation shows at once.
             if (ServiceState() != "NotInstalled")
-                for (int i = 0; i < 20 && string.IsNullOrEmpty(Program.Fingerprint); i++) await Task.Delay(250);
+                for (int i = 0; i < 20 && string.IsNullOrEmpty(Program.Fingerprint); i++)
+                {
+                    await Task.Delay(250);
+                    if (IsDisposed || web.IsDisposed) return;
+                }
+            if (IsDisposed || web.IsDisposed) return;
             await OpenOrExplainAsync();
         }
 
         /// <summary>After the service restarted (tray › Restart Action Tunnel): wait for it, then reload.</summary>
         public async void Reconnect()
         {
-            if (web.CoreWebView2 == null) return;
+            if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
             showingExplain = false;
             try { web.CoreWebView2.NavigateToString(Busy("Restarting the Action Tunnel service…")); } catch { }
             await Task.Delay(3000);
-            for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++) await Task.Delay(1000);
+            if (IsDisposed || web.IsDisposed) return;
+            for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++)
+            {
+                if (IsDisposed || web.IsDisposed) return;
+                await Task.Delay(1000);
+                if (IsDisposed || web.IsDisposed) return;
+            }
+            if (IsDisposed || web.IsDisposed) return;
             await OpenOrExplainAsync();
         }
 
@@ -1293,14 +1358,17 @@ namespace ActionTunnel.Desktop
 
         async Task OpenOrExplainAsync()
         {
+            if (IsDisposed || web.IsDisposed) return;
             if (await Task.Run(() => ServiceAnswers()))
             {
+                if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                 showingExplain = false;
                 try { web.CoreWebView2.NavigateToString(Busy("Opening Action Tunnel…")); } catch { }
                 if (string.IsNullOrEmpty(Program.Fingerprint)) Program.Fingerprint = Program.PinnedFingerprint();
-                web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/");
+                try { web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/"); } catch { }
                 return;
             }
+            if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
             // Explain instead of showing the browser's "refused to connect" page.
             var state = ServiceState();
             var installer = FindInstaller();
@@ -1330,7 +1398,7 @@ namespace ActionTunnel.Desktop
                 "<button onclick=\"chrome.webview.postMessage('retry')\" style=\"background:#202830;color:#E8EDF2;border:1px solid #2A3540;border-radius:10px;padding:12px 18px;font-size:15px;cursor:pointer\">Try again</button>" +
                 "</div></body></html>";
             showingExplain = true;
-            web.CoreWebView2.NavigateToString(html);
+            try { web.CoreWebView2.NavigateToString(html); } catch { }
         }
 
         static string FindInstaller()
@@ -1362,7 +1430,7 @@ namespace ActionTunnel.Desktop
                 {
                     var rid = parts[1]; var vaddr = parts[2];
                     var ok = await Task.Run(() => OpenVnc(vaddr, userAuth));
-                    try { web.CoreWebView2.PostWebMessageAsString("clip:" + rid + ":" + (ok ? "ok" : "none")); } catch { }
+                    if (!IsDisposed && !web.IsDisposed) try { web.CoreWebView2?.PostWebMessageAsString("clip:" + rid + ":" + (ok ? "ok" : "none")); } catch { }
                 }
                 return;
             }
@@ -1383,10 +1451,17 @@ namespace ActionTunnel.Desktop
                     Process.Start(new ProcessStartInfo("sc.exe", "start ActionTunnel") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
             }
             catch { /* the user declined the administrator prompt */ }
+            if (IsDisposed || web.IsDisposed) return;
             // give the service a moment, then look again
             showingExplain = false;
-            try { web.CoreWebView2.NavigateToString(Busy(msg == "install" ? "Waiting for the installer to finish…" : "Waiting for the service to start…")); } catch { }
-            for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++) await Task.Delay(1000);
+            try { web.CoreWebView2?.NavigateToString(Busy(msg == "install" ? "Waiting for the installer to finish…" : "Waiting for the service to start…")); } catch { }
+            for (int i = 0; i < 60 && !await Task.Run(() => ServiceAnswers()); i++)
+            {
+                if (IsDisposed || web.IsDisposed) return;
+                await Task.Delay(1000);
+                if (IsDisposed || web.IsDisposed) return;
+            }
+            if (IsDisposed || web.IsDisposed) return;
             await OpenOrExplainAsync();
         }
 
@@ -1398,6 +1473,12 @@ namespace ActionTunnel.Desktop
                 Hide();
             }
             base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) { splashFont?.Dispose(); }
         }
     }
 
@@ -1421,11 +1502,16 @@ namespace ActionTunnel.Desktop
             ShowInTaskbar = true;
             Load += async (o, e) =>
             {
-                if (!await InitWebAsync()) { Close(); return; }
-                web.CoreWebView2.DocumentTitleChanged += (s, a) => Text = web.CoreWebView2.DocumentTitle;
-                web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
-                hover.Tick += (s, a) => SendHover();
-                hover.Start();
+                try
+                {
+                    if (!await InitWebAsync()) { if (!IsDisposed) Close(); return; }
+                    if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
+                    web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
+                    web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
+                    hover.Tick += (s, a) => SendHover();
+                    hover.Start();
+                }
+                catch { }
             };
         }
 
@@ -1453,7 +1539,7 @@ namespace ActionTunnel.Desktop
         int lastHover = -1;
         void SendHover()
         {
-            if (web?.CoreWebView2 == null) return;
+            if (IsDisposed || web == null || web.IsDisposed || web.CoreWebView2 == null) return;
             int on = Bounds.Contains(Cursor.Position) && WindowState != FormWindowState.Minimized ? 1 : 0;
             if (on == lastHover) return;
             lastHover = on;
@@ -1471,6 +1557,12 @@ namespace ActionTunnel.Desktop
             base.OnFormClosed(e);
             // closed by the person: it does not come back at the next start
             if (!TrayContext.Quitting) TrayContext.Current?.PopClosed(route, this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { hover.Stop(); hover.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 
@@ -1518,17 +1610,26 @@ namespace ActionTunnel.Desktop
             PlaceWindow(1280, 820);
             Load += async (o, e) =>
             {
-                if (!await InitWebAsync()) { Close(); return; }
-                web.CoreWebView2.Navigate(url);
+                try
+                {
+                    if (!await InitWebAsync()) { if (!IsDisposed) Close(); return; }
+                    if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
+                    web.CoreWebView2.Navigate(url);
+                }
+                catch { }
             };
         }
     }
 
     internal sealed class WarnForm : Form
     {
-        readonly Label text = new Label { AutoSize = false, Dock = DockStyle.Top, Height = 64, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 11f) };
-        readonly TextBox note = new TextBox { Dock = DockStyle.Top, Font = new Font("Segoe UI", 10f), MaxLength = 300 };
-        readonly Label hint = new Label { Dock = DockStyle.Top, Height = 22, Text = "Message to whoever asked (optional):", Font = new Font("Segoe UI", 9f), ForeColor = SystemColors.GrayText };
+        readonly Font font11 = new Font("Segoe UI", 11f);
+        readonly Font font10 = new Font("Segoe UI", 10f);
+        readonly Font font10Bold = new Font("Segoe UI", 10f, FontStyle.Bold);
+        readonly Font font9 = new Font("Segoe UI", 9f);
+        readonly Label text;
+        readonly TextBox note;
+        readonly Label hint;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         int left;
         readonly string action, by;
@@ -1539,6 +1640,9 @@ namespace ActionTunnel.Desktop
         public WarnForm(string action, int seconds, string by)
         {
             this.action = action; this.by = by; left = seconds;
+            text = new Label { AutoSize = false, Dock = DockStyle.Top, Height = 64, TextAlign = ContentAlignment.MiddleLeft, Font = font11 };
+            note = new TextBox { Dock = DockStyle.Top, Font = font10, MaxLength = 300 };
+            hint = new Label { Dock = DockStyle.Top, Height = 22, Text = "Message to whoever asked (optional):", Font = font9, ForeColor = SystemColors.GrayText };
             Text = "Action Tunnel";
             Icon = TrayContext.AppIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1548,8 +1652,8 @@ namespace ActionTunnel.Desktop
             Width = 520; Height = 250;
             Padding = new Padding(18);
             var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
-            var withMsg = new Button { Text = "Cancel with message", AutoSize = true, Height = 36, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Enabled = false };
-            var cancel = new Button { Text = "Cancel", AutoSize = true, Height = 36, Font = new Font("Segoe UI", 10f) };
+            var withMsg = new Button { Text = "Cancel with message", AutoSize = true, Height = 36, Font = font10Bold, Enabled = false };
+            var cancel = new Button { Text = "Cancel", AutoSize = true, Height = 36, Font = font10 };
             cancel.Click += (o, e) => { Cancelled = true; Close(); };
             withMsg.Click += (o, e) => { Cancelled = true; Message = note.Text.Trim(); Close(); };
             // typing stops the countdown, so the PC does not act while someone answers
@@ -1577,10 +1681,23 @@ namespace ActionTunnel.Desktop
         /// <summary>Set once typing started: the countdown waits (the service is told, up to 5 minutes).</summary>
         public bool Paused;
         public event Action OnPause;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { timer.Stop(); timer.Dispose(); }
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                font11.Dispose();
+                font10.Dispose();
+                font10Bold.Dispose();
+                font9.Dispose();
+            }
+        }
     }
 
     // Helper polls the local service for things only the signed-in session can do.
-    internal sealed class Helper
+    internal sealed class Helper : IDisposable
     {
         readonly TrayContext tray;
         readonly HttpClient http;
@@ -1618,6 +1735,7 @@ namespace ActionTunnel.Desktop
             foreach (var k in RtcStreamer.AgentSessions.Keys.ToList()) Task.Run(() => Result(k, "rtc-stop"));
         }
         public void Stop() => running = false;
+        public void Dispose() { running = false; try { http.Dispose(); } catch { } }
 
         string Base => $"https://127.0.0.1:{Program.Port}";
 
@@ -1906,6 +2024,54 @@ namespace ActionTunnel.Desktop
         static int SafeId(Process p) { try { return p.Id; } catch { return 0; } }
         static string SafeName(Process p) { try { return p.ProcessName + ".exe"; } catch { return ""; } }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+        {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct IO_COUNTERS
+        {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpInfo, uint cbInfo);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateJobObject(IntPtr hJob, uint exitCode);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr hObject);
+
+        static IntPtr CreateKillOnCloseJob()
+        {
+            var job = CreateJobObject(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return IntPtr.Zero;
+            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            {
+                BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION { LimitFlags = 0x2000 } // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            };
+            int len = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+            IntPtr ptr = Marshal.AllocHGlobal(len);
+            try
+            {
+                Marshal.StructureToPtr(info, ptr, false);
+                if (!SetInformationJobObject(job, 9, ptr, (uint)len)) { CloseHandle(job); return IntPtr.Zero; }
+                return job;
+            }
+            finally { Marshal.FreeHGlobal(ptr); }
+        }
+
         static string RunScript(string shell, string body, Dictionary<string, object> env)
         {
             var ext = shell == "cmd" ? ".cmd" : ".ps1";
@@ -1921,13 +2087,24 @@ namespace ActionTunnel.Desktop
                 psi.StandardOutputEncoding = Encoding.UTF8;
                 psi.StandardErrorEncoding = Encoding.UTF8;
                 if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value?.ToString() ?? "";
-                using (var p = Process.Start(psi))
+                IntPtr job = CreateKillOnCloseJob();
+                try
                 {
-                    var outTask = p.StandardOutput.ReadToEndAsync();
-                    var errTask = p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(30 * 60 * 1000)) { try { p.Kill(); } catch { } return "the script ran too long and was stopped"; }
-                    return outTask.Result + errTask.Result;
+                    using (var p = Process.Start(psi))
+                    {
+                        if (job != IntPtr.Zero) AssignProcessToJobObject(job, p.Handle);
+                        var outTask = p.StandardOutput.ReadToEndAsync();
+                        var errTask = p.StandardError.ReadToEndAsync();
+                        if (!p.WaitForExit(30 * 60 * 1000))
+                        {
+                            if (job != IntPtr.Zero) try { TerminateJobObject(job, 1); } catch { }
+                            try { p.Kill(); } catch { }
+                            return "the script ran too long and was stopped";
+                        }
+                        return outTask.Result + errTask.Result;
+                    }
                 }
+                finally { if (job != IntPtr.Zero) CloseHandle(job); }
             }
             catch (Exception e) { return "could not run the script: " + e.Message; }
             finally { try { File.Delete(file); } catch { } }
@@ -1939,13 +2116,16 @@ namespace ActionTunnel.Desktop
     /// "send by itself" on, every copy is sent; what arrives is put on the clipboard. A hidden
     /// message-only window receives the hot key and WM_CLIPBOARDUPDATE.
     /// </summary>
-    internal sealed class ClipWindow : NativeWindow
+    internal sealed class ClipWindow : NativeWindow, IDisposable
     {
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
         [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr h);
-        const int WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
+        [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr h);
+        const int WM_DESTROY = 0x0002, WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
         public static ClipWindow Current;
         readonly Helper helper;
+        bool hotKeyRegistered, clipListening;
         string applied = "", lastSent = "";
         DateTime appliedAt;
 
@@ -1953,8 +2133,23 @@ namespace ActionTunnel.Desktop
         {
             helper = h; Current = this;
             CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
-            RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, (uint)Keys.C); // Alt+Ctrl, no repeat
-            AddClipboardFormatListener(Handle);
+            hotKeyRegistered = RegisterHotKey(Handle, 1, 0x0001 | 0x0002 | 0x4000, (uint)Keys.C); // Alt+Ctrl, no repeat
+            clipListening = AddClipboardFormatListener(Handle);
+        }
+
+        void Unregister()
+        {
+            var h = Handle;
+            if (h == IntPtr.Zero) return;
+            if (hotKeyRegistered) { hotKeyRegistered = false; try { UnregisterHotKey(h, 1); } catch { } }
+            if (clipListening) { clipListening = false; try { RemoveClipboardFormatListener(h); } catch { } }
+        }
+
+        public void Dispose()
+        {
+            Unregister();
+            if (Handle != IntPtr.Zero) { try { DestroyHandle(); } catch { } }
+            if (ReferenceEquals(Current, this)) Current = null;
         }
 
         static string Read() { try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { return ""; } }
@@ -1990,7 +2185,8 @@ namespace ActionTunnel.Desktop
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WM_HOTKEY) SendNow();
+            if (m.Msg == WM_DESTROY) Unregister();
+            else if (m.Msg == WM_HOTKEY) SendNow();
             else if (m.Msg == WM_CLIPBOARDUPDATE && helper.ClipAuto && helper.ClipUser != "")
             {
                 var t = Read();

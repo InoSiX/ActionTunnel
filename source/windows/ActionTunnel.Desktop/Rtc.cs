@@ -87,12 +87,12 @@ namespace ActionTunnel.Desktop
             Active[sid] = this;
             tray?.RtcChanged();
             tray?.Toast("Action Tunnel", $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+            Task recv = null;
             try
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
-                var recv = Task.Run(ReceiveLoop);
+                recv = Task.Run(ReceiveLoop);
                 await CaptureLoop();
-                await Task.WhenAny(recv, Task.Delay(1000));
             }
             catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
             finally
@@ -100,6 +100,9 @@ namespace ActionTunnel.Desktop
                 // 0.7.9: say why it ended, on the PC and to the viewer (it used to end in silence)
                 if (why != null) try { if (ws.State == WebSocketState.Open) await Note(new Dictionary<string, object> { { "error", "The PC stopped sharing: " + why } }); } catch { }
                 try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+                Stop();
+                if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
+                try { ws.Dispose(); } catch { }
                 Active.TryRemove(sid, out _);
                 { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
                 desk.Post(() => pads.Dispose());
@@ -110,6 +113,7 @@ namespace ActionTunnel.Desktop
                 // 0.8.8: the capture device (D3D11, desktop duplication) is released on the desktop thread;
                 // wait for it, so neither the agent process nor the app ends with it still open
                 await Task.Run(() => desk.Join(3000));
+                try { stop.Dispose(); } catch { }
                 ended.TrySetResult(true);
             }
         }
@@ -242,8 +246,9 @@ namespace ActionTunnel.Desktop
         {
             using (var ms = new MemoryStream())
             using (var ep = new EncoderParameters(1))
+            using (var p = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality))
             {
-                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+                ep.Param[0] = p;
                 img.Save(ms, codec, ep);
                 return ms.ToArray();
             }
@@ -332,19 +337,35 @@ namespace ActionTunnel.Desktop
 
         async Task ReceiveLoop()
         {
+            const int maxMsg = 1 << 20; // 1 MB
             var buf = new byte[8192];
             var json = new JavaScriptSerializer();
-            while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
+            using (var ms = new MemoryStream())
             {
-                var sb = new StringBuilder();
-                WebSocketReceiveResult r;
-                do
+                while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
-                    r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), stop.Token);
-                    if (r.MessageType == WebSocketMessageType.Close) { Stop(); return; }
-                    sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
-                } while (!r.EndOfMessage);
-                try { var m = json.Deserialize<Dictionary<string, object>>(sb.ToString()); desk.Post(() => Input(m)); } catch { }
+                    ms.SetLength(0);
+                    WebSocketReceiveResult r;
+                    do
+                    {
+                        r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), stop.Token);
+                        if (r.MessageType == WebSocketMessageType.Close) { Stop(); return; }
+                        if (ms.Length + r.Count > maxMsg)
+                        {
+                            try { await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "message too large", CancellationToken.None); } catch { }
+                            Stop();
+                            return;
+                        }
+                        if (r.Count > 0) ms.Write(buf, 0, r.Count);
+                    } while (!r.EndOfMessage);
+                    try
+                    {
+                        var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                        var m = json.Deserialize<Dictionary<string, object>>(text);
+                        desk.Post(() => Input(m));
+                    }
+                    catch { }
+                }
             }
         }
 
@@ -481,6 +502,8 @@ namespace ActionTunnel.Desktop
         IntPtr cur = IntPtr.Zero;
         string curName = "";
 
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr GetThreadDesktop(uint threadId);
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
         [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr desk);
@@ -488,7 +511,22 @@ namespace ActionTunnel.Desktop
 
         public DeskThread()
         {
-            t = new Thread(() => { foreach (var a in q.GetConsumingEnumerable()) { Follow(); try { a(); } catch { } } }) { IsBackground = true, Name = "rtc-desktop" };
+            t = new Thread(() =>
+            {
+                var orig = GetThreadDesktop(GetCurrentThreadId());
+                try
+                {
+                    foreach (var a in q.GetConsumingEnumerable()) { Follow(); try { a(); } catch { } }
+                }
+                finally
+                {
+                    if (cur != IntPtr.Zero)
+                    {
+                        if (orig != IntPtr.Zero) SetThreadDesktop(orig);
+                        if (CloseDesktop(cur)) cur = IntPtr.Zero;
+                    }
+                }
+            }) { IsBackground = true, Name = "rtc-desktop" };
             t.SetApartmentState(ApartmentState.STA); // the clipboard needs a single-threaded apartment (0.7.4)
             t.Start();
         }
@@ -506,17 +544,34 @@ namespace ActionTunnel.Desktop
             cur = h; curName = name;
         }
 
-        public void Post(Action a) { try { q.Add(a); } catch { } }
+        public bool Post(Action a) { try { q.Add(a); return true; } catch { return false; } }
 
         public Task<T> Run<T>(Func<T> f)
         {
-            var tcs = new TaskCompletionSource<T>();
-            Post(() => { try { tcs.SetResult(f()); } catch (Exception e) { tcs.SetException(e); } });
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                q.Add(() => { try { tcs.TrySetResult(f()); } catch (Exception e) { tcs.TrySetException(e); } });
+            }
+            catch (Exception e)
+            {
+                tcs.TrySetException(e);
+            }
             return tcs.Task;
         }
 
         public void Dispose() { try { q.CompleteAdding(); } catch { } }
         /// <summary>Waits until the queued work (such as releasing the capture device) has run.</summary>
-        public bool Join(int ms) { try { return t.Join(ms); } catch { return true; } }
+        public bool Join(int ms)
+        {
+            bool done;
+            try { done = t.Join(ms); } catch { done = true; }
+            if (done)
+            {
+                if (cur != IntPtr.Zero) { CloseDesktop(cur); cur = IntPtr.Zero; }
+                try { q.Dispose(); } catch { }
+            }
+            return done;
+        }
     }
 }
