@@ -668,6 +668,9 @@ func (a *App) recGate(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return ip, false
 	}
 	_, devOK := a.deviceOK(r.Header.Get("X-AT-Device"))
+	if !devOK && a.webBlockLocked(w, ip) {
+		return ip, false
+	}
 	if !lanCaller(r) && !devOK && (!a.settings().WebInternet || a.lockedLocked() != nil) {
 		fail(w, 403, "open the recovery page from your home network (or the VPN)")
 		return ip, false
@@ -704,6 +707,7 @@ func (a *App) recOpen(w http.ResponseWriter, ip, typed string) (ed25519.PrivateK
 			f.n, f.until = 0, time.Now().Add(10*time.Minute)
 			go a.raise("recovery_failed", "", "Wrong recovery keys", "Five wrong recovery keys were entered from "+ip+" on "+a.node.Name+". The recovery page is locked for that address for ten minutes.", "warning")
 		}
+		a.noteWebFailLocked(ip, "", "recovery keys")
 	}
 	a.mu.Unlock()
 	if !good {

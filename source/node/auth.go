@@ -791,6 +791,10 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
 		return
 	}
+	if !devOK && a.webBlockLocked(w, ip) {
+		a.mu.Unlock()
+		return
+	}
 	if !privateIP(ip) && !devOK && !st.WebInternet {
 		a.mu.Unlock()
 		fail(w, 403, "sign-in from the internet needs a paired device")
@@ -823,6 +827,9 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		if a.recordFailLocked(ip, st.LockoutN, 5*time.Minute) {
 			go a.raise("login_failed", "", "Repeated failed sign-ins", fmt.Sprintf("Sign-in was locked for five minutes for %s after %d wrong attempts (user %q) on %s.", ip, st.LockoutN, in.User, a.node.Name), "warning")
 		}
+		if !devOK {
+			a.noteWebFailLocked(ip, in.User, "sign-ins")
+		}
 		a.mu.Unlock()
 		time.Sleep(500 * time.Millisecond)
 		go a.auditLog(&Ctx{Name: trimLower(in.User), IP: ip, Dev: devID}, "login", "failed", false)
@@ -830,6 +837,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(a.fails, ip)
+	delete(a.webFails, ip)
 	kind := "web"
 	if in.Kind == "app" {
 		kind = "app"

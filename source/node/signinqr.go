@@ -279,6 +279,10 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 	if h := r.Header.Get("X-AT-Device"); h != "" {
 		devID, devOK = a.deviceOK(h)
 	}
+	if !devOK && a.webBlockLocked(w, ip) {
+		a.mu.Unlock()
+		return
+	}
 	a.mu.Unlock()
 	if in.Kind == "app" && !devOK {
 		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
@@ -293,6 +297,9 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 	bad := func(msg string) {
 		a.mu.Lock()
 		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
+		if !devOK {
+			a.noteWebFailLocked(ip, "", "sign-in codes")
+		}
 		a.mu.Unlock()
 		time.Sleep(700 * time.Millisecond) // slows down guessing
 		fail(w, 401, msg)

@@ -362,6 +362,10 @@ func (a *App) hResetRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "too many attempts; wait five minutes")
 		return
 	}
+	if !devOK && a.webBlockLocked(w, ip) {
+		a.mu.Unlock()
+		return
+	}
 	open := 0
 	for _, rr := range a.recList("pwreset") {
 		if x := decode[PwResetRec](rr); x != nil && x.User != "" {

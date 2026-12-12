@@ -864,6 +864,7 @@ func (a *App) housekeeping() {
 			}
 		}
 		a.pruneSQUseLocked()
+		a.pruneIPBansLocked(now)
 		days := a.settings().AuditDays
 		a.mu.Unlock()
 		if a.helper != nil {

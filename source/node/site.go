@@ -604,6 +604,9 @@ func (a *App) validKind(r, prev *Record) error {
 	if r.Kind == "rcard" || r.Kind == "rcardx" { // 0.8.5: replacing a lost card (cardreplace.go)
 		return a.validCardRec(r, prev)
 	}
+	if r.Kind == "ipban" { // 0.9.2: blocked internet addresses (ipban.go)
+		return a.validIPBan(r, prev)
+	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
 	}

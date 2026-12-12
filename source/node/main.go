@@ -196,6 +196,7 @@ type App struct {
 
 	sessions  map[string]*Session
 	fails     map[string]*failRec
+	webFails  map[string]*webFail // 0.9.2: failed web sign-ins from the internet (ipban.go)
 	pairs     map[string]pairCode
 	syncNow   chan struct{}
 	online    map[string]time.Time // node ID -> last contact
@@ -752,6 +753,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
+	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                     // 0.9.2: blocked internet addresses (ipban.go)
+	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))            // lift a block
 	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))             // 0.8.9: the front door (frontdoor.go)
 	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))        // its settings (the master)
 	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch)) // the router's certificate, now
