@@ -1498,7 +1498,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer") PlaceWindow(1240, 780); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             Load += async (o, e) =>
             {

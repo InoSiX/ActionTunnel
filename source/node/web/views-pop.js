@@ -8,11 +8,11 @@
 ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  if(WV){WV.postMessage("win:pop:"+a);return}
  const base=location.href.split("#")[0];
- const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),"popup,width=760,height=640");
+ const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"?"popup,width=1240,height=780":"popup,width=760,height=640");
  if(!w){toast("The browser blocked the window. Allow popups for this address and try again.",6000);return}
  try{w.focus()}catch(e){}};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"]};
+const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -21,6 +21,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="clip")return "Universal clipboard";
  if(POP.kind==="transfers")return "Transfers";
  if(POP.kind==="usage")return "Disk usage";
+ if(POP.kind==="xfer")return "File transfer";
  if(POP.kind==="watch")return WT.w&&WT.w.room?wtTitle(WT.w.room):"Watch Together";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}

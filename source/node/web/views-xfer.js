@@ -1,0 +1,287 @@
+"use strict";
+// ---------- File transfer window (0.9.1): "#/pop/xfer" ----------
+// A pop-out window in the look of the Windows 11 file explorer: devices and favorites at the
+// left, a source and a destination pane with large icons (pictures show a thumbnail), an Info
+// pane for what is selected, and a status bar with the counts and an icon size slider.
+// Drag items from one pane to a folder or to the other pane to copy or move them: the devices
+// move the data directly (a transfer job). Files and folders dragged in from this computer
+// upload to wherever they are dropped: a folder tile, a folder in the sidebar, or the pane.
+// Folder sizes come from the live file index (Entry.tree).
+
+const XF={roots:null,act:0,info:true,view:"grid",zoom:96,favs:[],up:null,jobs:null,
+ panes:[0,1].map(()=>({loc:"",ents:[],sel:new Set(),anchor:"",hist:[],fwd:[],filter:"",gen:0,stamp:"",cached:false,err:""}))};
+const XD={src:null};
+try{const c=JSON.parse(localStorage.getItem("at_xfer")||"{}");["info","view","zoom"].forEach(k=>{if(c[k]!=null)XF[k]=c[k]});XF.favs=Array.isArray(c.favs)?c.favs:[];(c.locs||[]).forEach((l,i)=>{if(XF.panes[i]&&typeof l==="string")XF.panes[i].loc=l})}catch(e){}
+function xfSave(){try{localStorage.setItem("at_xfer",JSON.stringify({info:XF.info,view:XF.view,zoom:XF.zoom,favs:XF.favs,locs:XF.panes.map(p=>p.loc)}))}catch(e){}}
+ACT.xferOpen=()=>ACT.popOut("xfer");
+
+IC.fwd='<path d="M9 18l6-6-6-6"/>';IC.upw='<path d="M12 19V5M5 12l7-7 7 7"/>';IC.star='<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>';
+IC.grid='<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>';
+IC.list='<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>';IC.swap='<path d="M7 7h13l-4-4M17 17H4l4 4"/>';IC.panel='<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>';
+
+// a folder in the Windows 11 style: a back tab and a lighter front, in one colour
+function xfFolder(sz,col){col=col||"#f2b84b";const id="xg"+col.replace(/\W/g,"");
+ return `<svg width="${sz}" height="${sz}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity="1"/><stop offset="1" stop-color="${col}" stop-opacity=".82"/></linearGradient></defs>
+  <path d="M6 14a4 4 0 0 1 4-4h14l5 5h25a4 4 0 0 1 4 4v29a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="${col}" style="filter:brightness(.78)"/>
+  <path d="M6 22a4 4 0 0 1 4-4h44a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="url(#${id})"/></svg>`}
+// a file: a page with a folded corner, its kind's icon and the extension on it
+function xfPage(sz,e){const k=fkind(e.name),col=FKCOL[k]||"#8a93a0",x=fext(e.name).toUpperCase().slice(0,5);
+ return `<span class="xpage" style="width:${Math.round(sz*.78)}px;height:${sz}px;--k:${col}"><span class="xpk">${svg(k==="archive"?"archive":k==="file"?"file":k,Math.max(14,Math.round(sz*.34)))}</span>${x&&sz>=48?`<b>${esc(x)}</b>`:""}</span>`}
+const xfThumbable=n=>/\.(jpe?g|png|gif)$/i.test(n);
+const xfLocRoot=loc=>{const p=(loc||"").split("/");return p[0]==="n"?p.length>=3:p[0]==="s"&&p.length>=2};
+function xfLabel(loc){if(!loc)return"Home";const p=loc.split("/");if(p[0]==="n"&&p.length===2)return nodeName(p[1]);return locLabel(loc).split(" / ").pop()||loc}
+
+VIEWS.xfer=async V=>{if(!POP){ACT.popOut("xfer");V.innerHTML=`<p class="empty">The file transfer window opened on its own. <button class="btn" data-act="xferOpen">Open it again</button></p>`;return}
+ document.body.classList.add("mediapop","xferpop");
+ // a file dropped outside a drop place must not open in the window
+ if(!XF.guard){XF.guard=1;["dragover","drop"].forEach(t=>window.addEventListener(t,e=>{if(e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()}))}
+ V.innerHTML='<div class="xw"><p class="empty">Loading…</p></div>';
+ try{XF.roots=await api("/api/fs/roots")}catch(e){V.innerHTML=`<div class="xw"><p class="empty">${esc(e.message)}</p></div>`;return}
+ XF.panes.forEach((P,i)=>{if(P.loc&&!xfKnown(P.loc))P.loc="";if(!P.loc&&i===0){const self=XF.roots.self||(S.me||{}).node,n=XF.roots.nodes.find(x=>x.id===self&&x.folders.length);if(n)P.loc=`n/${n.id}/${pickFolder(n)}`}});
+ V.innerHTML=`<div class="xw${XF.info?"":" noinfo"}" id="xw" style="--z:${XF.zoom}px">
+  <div class="xtop">
+   <button class="xb" data-xf="back" title="Back (Alt+Left)" aria-label="Back">${svg("back",16)}</button><button class="xb" data-xf="fwd" title="Forward (Alt+Right)" aria-label="Forward">${svg("fwd",16)}</button><button class="xb" data-xf="up" title="Up (Backspace)" aria-label="Up">${svg("upw",16)}</button><button class="xb" data-xf="home" title="Home: all devices" aria-label="Home">${svg("home",16)}</button>
+   <label class="xsearch">${svg("search",14)}<input type="search" id="xq" placeholder="Filter this folder, e.g. .mkv or *2024*" aria-label="Filter the active pane"></label>
+   <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button><button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
+   <span class="xsep"></span><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>
+  </div>
+  <div class="xmid"><nav class="xside" id="xside" aria-label="Places"></nav>
+   <div class="xpanes"><section class="xpane" id="xp0" data-i="0"></section><section class="xpane" id="xp1" data-i="1"></section></div>
+   <aside class="xinfo" id="xinfo" aria-label="Info"></aside></div>
+  <div class="xstat" id="xstat"></div></div>`;
+ xfSide();xfStatus();[0,1].forEach(i=>xfLoad(i));xfWire(V);
+ S.timers.push(setInterval(()=>{if(document.hidden||XD.src)return;[0,1].forEach(xfWatch)},4000));
+ every(3000,async()=>{if(!$("#xstat").isConnected)return;try{const r=await api("/api/jobs");XF.jobs=r.jobs.filter(j=>!j.finished);xfStatus()}catch(e){}})};
+function xfKnown(loc){const p=loc.split("/");if(p[0]==="n")return XF.roots.nodes.some(n=>n.id===p[1]);if(p[0]==="s")return XF.roots.storage.some(s=>s.id===p[1]);return false}
+
+// ---- loading a pane: Home (devices and storage), a device (its shared folders), or a folder ----
+async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="";if(!quiet){P.sel=new Set();P.anchor=""}
+ const p=loc.split("/");
+ if(!loc){P.cached=false;P.stamp="";P.ents=XF.roots.nodes.map(n=>({name:n.name,dir:true,vloc:"n/"+n.id,dev:nodeById(n.id)||n,off:!n.online,none:!n.folders.length})).concat(XF.roots.storage.map(s=>({name:s.name,dir:true,vloc:"s/"+s.id,store:s,size:0})));xfPane(i);return}
+ if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet. Share one in Settings › Shared folders.";xfPane(i);return}
+ if(!quiet){P.ents=[];P.loading=true;xfPane(i)}
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
+  P.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;
+  if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)))}
+ catch(e){if(P.gen!==gen)return;P.loading=false;if(quiet)return;P.ents=[];P.err=e.message}
+ xfPane(i)}
+async function xfWatch(i){const P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached||!P.stamp||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
+ try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
+function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}P.loc=loc;P.filter="";if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
+function xfUp(i){const P=XF.panes[i],p=P.loc.split("/");if(!P.loc)return;if(p[0]==="n"&&p.length===3){xfGo(i,"n/"+p[1]);return}if(p[0]==="s"&&p.length===2||p[0]==="n"&&p.length===2){xfGo(i,"");return}xfGo(i,p.slice(0,-1).join("/"))}
+const xfEntLoc=(P,e)=>e.vloc||joinLoc(P.loc,e.name);
+const xfVisible=P=>P.ents.filter(e=>e.dir||fileMatch(P.filter,e.name));
+
+// ---- drawing a pane ----
+function xfCrumbs(i){const P=XF.panes[i],p=P.loc?P.loc.split("/"):[],c=[["","Home"]];
+ if(p[0]==="n"){c.push(["n/"+p[1],nodeName(p[1])]);let a="n/"+p[1];p.slice(2).forEach(x=>{a+="/"+x;c.push([a,x])})}
+ else if(p[0]==="s"){const s=XF.roots.storage.find(x=>x.id===p[1]);let a="s/"+p[1];c.push([a,s?s.name:p[1]]);p.slice(2).forEach(x=>{a+="/"+x;c.push([a,x])})}
+ return c.map(([l,t],k)=>`${k?`<span class="xcs">${svg("fwd",12)}</span>`:""}<button class="xcrumb" data-xgo="${esc(l)}" data-i="${i}" ${xfLocRoot(l)?`data-dloc="${esc(l)}"`:""}>${k?"":svg("home",14)}${esc(t)}</button>`).join("")}
+function xfIcon(P,e,sz){
+ if(e.dev)return `<span class="xdev${e.off?" off":""}">${svg(devIcon(e.dev),Math.round(sz*.62))}</span>`;
+ if(e.store)return `<span class="xdev">${svg(e.store.type==="cloud"?"cloud":"nas",Math.round(sz*.62))}</span>`;
+ if(e.dir)return xfFolder(sz,e.share?(e.sys?"#8a93a0":"#4a9eef"):undefined);
+ if(!P.cached&&xfThumbable(e.name)&&sz>=48)return `<span class="xthumb" style="height:${sz}px"><img loading="lazy" decoding="async" alt="" src="/api/fs/thumb?loc=${encodeURIComponent(joinLoc(P.loc,e.name))}" onerror="const c=this.closest('.xic');if(c)c.innerHTML=c.dataset.f"></span>`;
+ return xfPage(sz,e)}
+function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;const list=XF.view==="list",z=list?20:XF.zoom,vis=xfVisible(P);
+ const fav=XF.favs.includes(P.loc);
+ el.classList.toggle("act",XF.act===i);el.dataset.dloc=xfLocRoot(P.loc)&&!P.cached?P.loc:"";
+ el.innerHTML=`<div class="xph"><span class="xrole">${i?"Destination":"Source"}</span><div class="xcrumbs">${xfCrumbs(i)}</div>
+  ${xfLocRoot(P.loc)?`<button class="xb sm" data-xf="fav" data-i="${i}" aria-pressed="${fav}" title="${fav?"Remove from Favorites":"Add to Favorites"}" aria-label="Favorite">${svg("star",14)}</button>`:""}
+  <button class="xb sm" data-xf="send" data-i="${i}" title="${i?"Copy the selected items to the source pane":"Copy the selected items to the destination pane"}" aria-label="Copy to the other pane" ${P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc)?"":"disabled"}>${svg(i?"back":"fwd",14)}</button></div>
+  ${P.cached?`<div class="xnote">This device is asleep. Showing its saved index from ${ago(P.indexAt)}. Transfers wake it first.</div>`:""}
+  <div class="xbody${list?" list":""}" tabindex="0">${P.loading?'<p class="empty">Loading…</p>':P.err?`<p class="empty">${esc(P.err)}</p>`:!vis.length?`<p class="empty">${P.ents.length?"Nothing matches the filter":"This folder is empty. Drop files here to upload them."}</p>`:
+  (list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+vis.map(e=>{const sel=P.sel.has(e.name),dl=e.dir&&(e.vloc?xfLocRoot(e.vloc):!P.cached)?xfEntLoc(P,e):"",
+   sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size),fb=e.dir||e.dev||e.store?"":esc(xfPage(z,e));
+   return list?`<div class="xrow xt${sel?" sel":""}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
+    :`<div class="xtile xt${sel?" sel":""}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
+ if(XF.act===i){xfInfo();xfStatus()}}
+function xfDrawAll(){[0,1].forEach(xfPane);xfSide()}
+
+// ---- the sidebar: Home, Favorites, devices with their shared folders, storage ----
+function xfSide(){const el=$("#xside");if(!el.isConnected)return;const cur=XF.panes[XF.act].loc,self=XF.roots.self;
+ const it=(loc,ic,label,extra,cls)=>`<button class="xsi${cur===loc?" on":""} ${cls||""}" data-xgo="${esc(loc)}" ${xfLocRoot(loc)?`data-dloc="${esc(loc)}"`:""} title="${esc(label)}">${ic}<span class="ell">${esc(label)}</span>${extra||""}</button>`;
+ el.innerHTML=it("",`<span class="xsic" style="color:#f0a93b">${svg("home",16)}</span>`,"Home")+
+  (XF.favs.length?`<div class="xsh">Favorites</div>`+XF.favs.map(l=>it(l,`<span class="xsic" style="color:#f5c542">${svg("star",15)}</span>`,xfLabel(l),"","fav")).join(""):"")+
+  `<div class="xsh">Devices</div>`+XF.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).map(n=>{const nd=nodeById(n.id)||n,open=n.id===self||XF.panes.some(P=>P.loc===("n/"+n.id)||P.loc.startsWith("n/"+n.id+"/"));
+   return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,(n.id===self?'<small>this PC</small>':"")+(n.online?"":'<i class="dot off"></i>'))+(open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,"","sub")).join(""):"")}).join("")+
+  (XF.roots.storage.length?`<div class="xsh">Storage</div>`+XF.roots.storage.map(s=>it("s/"+s.id,`<span class="xsic">${svg(s.type==="cloud"?"cloud":"nas",16)}</span>`,s.name,s.free?`<small>${bytes(s.free)} free</small>`:"")).join(""):"")}
+
+// ---- the Info pane: a preview and the details of what is selected ----
+async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return;const P=XF.panes[XF.act],sel=P.ents.filter(e=>P.sel.has(e.name));
+ const kv=r=>`<dl class="xkv">${r.filter(x=>x&&x[1]!=="").map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+ let h=`<div class="xih">${svg("info",14)}<b>Info</b></div>`;
+ if(sel.length===1){const e=sel[0],loc=xfEntLoc(P,e),k=fkind(e.name);
+  const pv=!e.dir&&!P.cached&&k==="image"&&/\.(jpe?g|png|gif|webp|bmp|svg|avif)$/i.test(e.name)&&e.size<=8<<20?`<img src="/api/fs/read?preview=1&loc=${encodeURIComponent(loc)}" alt="" onerror="this.onerror=null;this.src='/api/fs/thumb?loc=${encodeURIComponent(loc)}'">`:!e.dir&&!P.cached&&(k==="video"||xfThumbable(e.name))?`<img src="/api/fs/thumb?loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:xfIcon(P,e,96);
+  h+=`<div class="xprev">${pv}</div><div class="xiname">${esc(e.name)}</div>`+kv([["Type",e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":(fext(e.name).toUpperCase()||"File")+" file"],["Size",e.dir?(e.tree?bytes(e.tree):`<span id="xisz" class="muted">${e.vloc&&!xfLocRoot(e.vloc)?"":"…"}</span>`):bytes(e.size)+` <span class="muted">(${(e.size||0).toLocaleString()} bytes)</span>`],["Modified",e.mod?esc(when(e.mod)):""],["Location",esc(e.vloc?"":locLabel(P.loc))]]);
+  if(e.dev)h+=kv([["Status",e.off?"Asleep":"Online"],["Shared folders",String((XF.roots.nodes.find(n=>"n/"+n.id===e.vloc)||{folders:[]}).folders.length)]]);
+  if(e.store&&e.store.free)h+=kv([["Free",bytes(e.store.free)]]);
+  el.innerHTML=h;
+  // a folder the index has not measured yet: ask the device (Files' "Measuring…")
+  if(e.dir&&!e.tree&&xfLocRoot(loc)&&loc.startsWith("n/")&&!P.cached){try{const u=await api("/api/fs/usage?loc="+encodeURIComponent(loc));const x=$("#xisz");if(x.isConnected){x.classList.remove("muted");x.textContent=bytes(u.total)+(u.partial?"+":"")+" · "+(u.files||0).toLocaleString()+" files"}}catch(err){const x=$("#xisz");if(x.isConnected)x.textContent=""}}
+  return}
+ if(sel.length>1){const tot=sel.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);el.innerHTML=h+`<div class="xprev multi">${xfFolder(56)}${xfPage(56,{name:"x.jpg"})}</div><div class="xiname">${sel.length} items selected</div>`+kv([["Folders",String(sel.filter(e=>e.dir).length)],["Files",String(sel.filter(e=>!e.dir).length)],["Total size",bytes(tot)+(sel.some(e=>e.dir&&!e.tree)?"+":"")]])+`<p class="xhint">Drag them to the other pane, or onto a folder, to copy or move them.</p>`;return}
+ const tot=P.ents.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);
+ el.innerHTML=h+`<div class="xprev">${!P.loc?`<span class="xdev">${svg("home",72)}</span>`:xfFolder(96,P.loc.split("/").length===2&&P.loc[0]==="n"?"#4a9eef":undefined)}</div><div class="xiname">${esc(xfLabel(P.loc))}</div>`+
+  kv([["Items",String(P.ents.length)],["Size",xfLocRoot(P.loc)?bytes(tot)+(P.ents.some(e=>e.dir&&!e.tree)?"+":""):""],["Location",xfLocRoot(P.loc)?esc(locLabel(P.loc)):""]])+
+  `<p class="xhint">Drag files from your computer onto a folder or a pane to upload them there.</p>`}
+
+// ---- the status bar: counts, transfers and uploads, view and icon size ----
+function xfStatus(){const el=$("#xstat");if(!el.isConnected)return;const P=XF.panes[XF.act],sel=P.ents.filter(e=>P.sel.has(e.name)),tot=sel.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);
+ const U=XF.up,J=XF.jobs||[];const jd=J.reduce((a,j)=>a+(j.done||0),0),jt=J.reduce((a,j)=>a+(j.total||0),0);
+ el.innerHTML=`<span>${P.ents.length} item${P.ents.length===1?"":"s"}</span>${sel.length?`<span class="xsep"></span><span>${sel.length} selected${tot?", "+bytes(tot):""}</span>`:""}
+  ${U?`<span class="xsep"></span><span class="xprog" title="${esc(U.name)}">${svg("up",14)}Uploading ${U.n}/${U.files} · ${esc(U.name)}<i style="--p:${U.total?Math.round(100*U.done/U.total):0}%"></i>${Math.round(100*U.done/Math.max(1,U.total))}%<button class="xb sm" data-xf="upcancel" title="Stop uploading" aria-label="Stop uploading">${svg("x",12)}</button></span>`:""}
+  ${J.length?`<span class="xsep"></span><button class="xlink" data-xf="jobs" title="Open Transfers">${svg("transfers",14)}${J.length} transfer${J.length===1?"":"s"} running${jt?" · "+Math.round(100*jd/jt)+"%":""}</button>`:""}
+  <span class="grow"></span>
+  <button class="xb sm" data-xf="list" aria-pressed="${XF.view==="list"}" title="Details" aria-label="Details view">${svg("list",14)}</button><button class="xb sm" data-xf="grid" aria-pressed="${XF.view==="grid"}" title="Large icons" aria-label="Icons view">${svg("grid",14)}</button>
+  <span class="xsep"></span><button class="xb sm" data-xf="zout" aria-label="Smaller icons">−</button><input type="range" id="xzoom" min="40" max="192" step="8" value="${XF.zoom}" aria-label="Icon size" ${XF.view==="list"?"disabled":""}><button class="xb sm" data-xf="zin" aria-label="Larger icons">+</button>`}
+function xfZoom(v){XF.zoom=Math.max(40,Math.min(192,v));xfSave();$("#xw").style.setProperty("--z",XF.zoom+"px");const z=$("#xzoom");if(z.isConnected)z.value=XF.zoom;clearTimeout(XF.zt);XF.zt=setTimeout(()=>[0,1].forEach(xfPane),120)}
+
+// ---- actions ----
+function xfActivate(i){if(XF.act===i)return;XF.act=i;$$(".xpane").forEach(p=>p.classList.toggle("act",+p.dataset.i===i));const q=$("#xq");if(q.isConnected)q.value=XF.panes[i].filter||"";xfSide();xfInfo();xfStatus()}
+function xfOpen(i,e){const P=XF.panes[i];if(e.dir){if(e.dev&&e.none){toast(e.name+" has no shared folders yet");return}xfGo(i,xfEntLoc(P,e));return}if(P.cached){toast("The device is asleep; open its files once it is awake");return}
+ if(!poppable(e.name)){toast("This kind of file has no viewer");return}
+ const names=P.ents.filter(x=>!x.dir&&poppable(x.name)&&fileMatch(P.filter,x.name)).map(x=>x.name),id=Math.random().toString(36).slice(2,12);
+ try{localStorage.setItem("at_media_"+id,JSON.stringify({loc:P.loc,names,k:Math.max(0,names.indexOf(e.name)),sizes:Object.fromEntries(P.ents.filter(x=>names.includes(x.name)).map(x=>[x.name,x.size]))}))}catch(err){return}
+ ACT.popOut("media/"+id)}
+async function xfTransfer(src,names,dst){const items=names.map(n=>joinLoc(src,n));if(!canAny("files.transfer")){toast("Your account cannot transfer files",5000);return}
+ const r=await moveCopyDialog(`Place in ${xfLabel(dst)}`,`<p class="small">${names.length>1?names.length+" items":`<b>${esc(names[0])}</b>`} from <b>${esc(locLabel(src))}</b><br>into <b>${esc(locLabel(dst))}</b></p><p class="xs muted">The devices move the data directly; this window can be closed while it runs.</p>`);
+ if(!r)return;try{const j=await api("/api/jobs","POST",{src:items,dst,mode:r.mode,conflict:"keepboth",verify:true,wake:true});toast((r.mode==="move"?"Moving":"Copying")+" on "+(j.nodeName||"")+". The status bar shows the progress.",5000);
+  XF.panes.forEach(P=>{if(P.loc===src)P.sel.clear()});XF.jobs=(XF.jobs||[]).concat([{}]);xfStatus();setTimeout(()=>[0,1].forEach(i=>xfLoad(i,true)),2500)}catch(err){toast(err.message,6000)}}
+ACT.xfMkdir=async()=>{const i=XF.act,P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached){toast("Open a folder first");return}const r=await dialog({title:"New folder",fields:[{key:"name",label:"Folder name",required:true}],ok:"Create"});if(!r)return;
+ try{await api("/api/fs/op","POST",{op:"mkdir",loc:P.loc,name:r.name});await xfLoad(i,true);P.sel=new Set([r.name]);xfPane(i)}catch(e){toast(e.message,6000)}};
+
+// ---- uploads from this computer: files and whole folders, to where they were dropped ----
+// The drop's items are read at once (the browser forgets them after the event); folders are
+// walked afterwards. Each file is sent in 8 MB pieces and an interrupted one resumes.
+async function xfWalk(ent,base,out){if(ent.isFile){await new Promise(ok=>ent.file(f=>{out.files.push({f,rel:base+f.name});ok()},()=>ok()));return}
+ if(!ent.isDirectory)return;const dir=base+ent.name;out.dirs.push(dir);const rd=ent.createReader();
+ for(;;){const batch=await new Promise(ok=>rd.readEntries(ok,()=>ok([])));if(!batch.length)break;for(const c of batch)await xfWalk(c,dir+"/",out)}}
+async function xfUpload(dst,list){if(XF.up){toast("An upload is already running; wait for it to finish",5000);return}
+ const out={files:[],dirs:[]};for(const x of list){if(x.f)out.files.push({f:x.f,rel:x.f.name});else if(x.e)await xfWalk(x.e,"",out)}
+ if(!out.files.length&&!out.dirs.length)return;
+ const U=XF.up={name:"",n:0,files:out.files.length,done:0,total:out.files.reduce((a,x)=>a+x.f.size,0),stop:false};xfStatus();let bad=0,last=0;
+ try{for(const d of out.dirs){const p=d.split("/");try{await api("/api/fs/op","POST",{op:"mkdir",loc:[dst].concat(p.slice(0,-1)).join("/"),name:p[p.length-1]})}catch(e){}}
+  for(const x of out.files){if(U.stop)break;U.n++;U.name=x.rel;const loc=joinLoc(dst,x.rel),f=x.f,base=U.done;let off=0;
+   while(!U.stop&&(off<f.size||(off===0&&f.size===0))){const blob=f.slice(off,Math.min(off+(8<<20),f.size));
+    const r=await fetch("/api/fs/write?loc="+encodeURIComponent(loc)+"&off="+off,{method:"PUT",headers:{"X-AT":"1"},body:blob,credentials:"same-origin"});
+    if(r.status===409){const j=await r.json().catch(()=>({}));if(typeof j.size!=="number"||j.size>f.size){bad++;break}off=j.size;continue}
+    if(!r.ok){const j=await r.json().catch(()=>({}));toast(`${x.rel}: ${j.error||"upload failed ("+r.status+")"}`,6000);bad++;break}
+    off+=blob.size;U.done=base+off;if(Date.now()-last>400){last=Date.now();xfStatus()}if(f.size===0)break}
+   U.done=base+f.size}}
+ finally{XF.up=null;xfStatus()}
+ toast(U.stop?"Upload stopped":bad?`Uploaded with ${bad} problem${bad>1?"s":""}`:`Uploaded ${out.files.length} file${out.files.length===1?"":"s"} to ${xfLabel(dst)}`,5000);
+ [0,1].forEach(i=>{const l=XF.panes[i].loc;if(l===dst||dst.startsWith(l+"/"))xfLoad(i,true)})}
+ACT.xfUploadPick=()=>{const P=XF.panes[XF.act];if(!xfLocRoot(P.loc)||P.cached){toast("Open a folder first");return}const dst=P.loc,inp=document.createElement("input");inp.type="file";inp.multiple=true;inp.onchange=()=>xfUpload(dst,[...inp.files].map(f=>({f})));inp.click()};
+
+// ---- events ----
+function xfTileAt(t){const x=t.closest&&t.closest(".xt");if(!x)return null;const i=+x.dataset.i,P=XF.panes[i];return {i,P,el:x,e:P.ents.find(e=>e.name===x.dataset.n)}}
+function xfDropAt(t){const d=t.closest&&t.closest("[data-dloc]");if(!d||!d.dataset.dloc)return null;const tile=d.classList.contains("xt")?d:null;return {loc:d.dataset.dloc,el:d,tile,pane:d.closest(".xpane")}}
+function xfWire(V){const W=$("#xw");
+ W.addEventListener("click",e=>{const b=e.target.closest("[data-xf]");if(b&&!b.disabled){const k=b.dataset.xf,i=b.dataset.i!=null?+b.dataset.i:XF.act,P=XF.panes[i];
+   if(k==="back"){if(P.hist.length){P.fwd.push(P.loc);xfGo(i,P.hist.pop(),true)}}
+   else if(k==="fwd"){if(P.fwd.length){P.hist.push(P.loc);xfGo(i,P.fwd.pop(),true)}}
+   else if(k==="up")xfUp(i);else if(k==="home")xfGo(i,"");else if(k==="refresh")xfLoad(i);
+   else if(k==="mkdir")ACT.xfMkdir();else if(k==="upload")ACT.xfUploadPick();
+   else if(k==="swap"){XF.panes.reverse();xfSave();xfDrawAll()}
+   else if(k==="info"){XF.info=!XF.info;xfSave();W.classList.toggle("noinfo",!XF.info);b.setAttribute("aria-pressed",XF.info);xfInfo()}
+   else if(k==="fav"){const l=P.loc,at=XF.favs.indexOf(l);at>=0?XF.favs.splice(at,1):XF.favs.push(l);xfSave();xfPane(i);xfSide()}
+   else if(k==="send"){const o=XF.panes[1-i];if(P.sel.size)xfTransfer(P.loc,[...P.sel],o.loc)}
+   else if(k==="list"||k==="grid"){XF.view=k;xfSave();[0,1].forEach(xfPane);xfStatus()}
+   else if(k==="zin")xfZoom(XF.zoom+16);else if(k==="zout")xfZoom(XF.zoom-16);
+   else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");return}
+  const g=e.target.closest("[data-xgo]");if(g){const i=g.dataset.i!=null?+g.dataset.i:XF.act;xfActivate(i);xfGo(i,g.dataset.xgo);return}
+  const pane=e.target.closest(".xpane");if(!pane)return;const i=+pane.dataset.i;xfActivate(i);const T=xfTileAt(e.target),P=XF.panes[i];
+  if(!T){if(e.target.closest(".xbody")&&!e.ctrlKey&&!e.shiftKey&&P.sel.size){P.sel.clear();xfPane(i)}return}
+  const vis=xfVisible(P).map(x=>x.name),n=T.e.name;
+  if(e.shiftKey&&P.anchor&&vis.includes(P.anchor)){const a=vis.indexOf(P.anchor),b2=vis.indexOf(n);P.sel=new Set(vis.slice(Math.min(a,b2),Math.max(a,b2)+1))}
+  else if(e.ctrlKey||e.metaKey){P.sel.has(n)?P.sel.delete(n):P.sel.add(n);P.anchor=n}else{P.sel=new Set([n]);P.anchor=n}
+  $$(`#xp${i} .xt`).forEach(x=>x.classList.toggle("sel",P.sel.has(x.dataset.n)));
+  const sb=$(`#xp${i} [data-xf=send]`);if(sb.isConnected)sb.disabled=!(P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc));xfInfo();xfStatus()});
+ W.addEventListener("dblclick",e=>{const T=xfTileAt(e.target);if(T&&T.e)xfOpen(T.i,T.e)});
+ W.addEventListener("input",e=>{if(e.target.id==="xq"){const P=XF.panes[XF.act];P.filter=e.target.value;xfPane(XF.act)}else if(e.target.id==="xzoom")xfZoom(+e.target.value)});
+ W.addEventListener("wheel",e=>{if(!e.ctrlKey||!e.target.closest(".xbody")||XF.view==="list")return;e.preventDefault();xfZoom(XF.zoom+(e.deltaY<0?16:-16))},{passive:false});
+ document.onkeydown=e=>{if(!W.isConnected||e.target.closest("input,textarea,select")||$("#dlg").open)return;const i=XF.act,P=XF.panes[i];
+  if(e.key==="F5"){e.preventDefault();xfLoad(i)}else if(e.key==="Backspace"||(e.altKey&&e.key==="ArrowUp")){e.preventDefault();xfUp(i)}
+  else if(e.altKey&&e.key==="ArrowLeft"){e.preventDefault();W.querySelector("[data-xf=back]").click()}else if(e.altKey&&e.key==="ArrowRight"){e.preventDefault();W.querySelector("[data-xf=fwd]").click()}
+  else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="a"){e.preventDefault();P.sel=new Set(xfVisible(P).map(x=>x.name));xfPane(i)}
+  else if(e.key==="Enter"&&P.sel.size===1){const x=P.ents.find(y=>P.sel.has(y.name));if(x)xfOpen(i,x)}
+  else if(e.key==="Tab"&&!e.ctrlKey){e.preventDefault();xfActivate(1-i)}
+  else if(e.key==="Escape"&&P.sel.size){P.sel.clear();xfPane(i)}};
+ // dragging items between the panes, onto folders, or onto the sidebar
+ W.addEventListener("dragstart",e=>{const T=xfTileAt(e.target);if(!T||!T.e||T.e.vloc||T.P.cached){e.preventDefault();return}xfActivate(T.i);
+  if(!T.P.sel.has(T.e.name)){T.P.sel=new Set([T.e.name]);T.P.anchor=T.e.name;$$(`#xp${T.i} .xt`).forEach(x=>x.classList.toggle("sel",T.P.sel.has(x.dataset.n)));xfInfo();xfStatus()}
+  XD.src={i:T.i,loc:T.P.loc,names:[...T.P.sel]};e.dataTransfer.effectAllowed="copyMove";e.dataTransfer.setData("text/plain",XD.src.names.join("\n"));
+  const g=document.createElement("div");g.className="fdghost";g.textContent=XD.src.names.length>1?XD.src.names.length+" items":XD.src.names[0];document.body.appendChild(g);e.dataTransfer.setDragImage(g,10,10);setTimeout(()=>g.remove(),0)});
+ const clear=()=>{$$("#xw .xover").forEach(x=>x.classList.remove("xover"))};
+ const target=e=>{const d=xfDropAt(e.target);if(!d)return null;
+  if(XD.src){if(d.tile&&XD.src.loc===XF.panes[+d.tile.dataset.i].loc&&XD.src.names.includes(d.tile.dataset.n))return null;if(d.loc===XD.src.loc)return null;
+   if(XD.src.names.some(n=>d.loc===joinLoc(XD.src.loc,n)||d.loc.startsWith(joinLoc(XD.src.loc,n)+"/")))return null}return d};
+ W.addEventListener("dragover",e=>{const ext=!XD.src&&[...(e.dataTransfer.types||[])].includes("Files");if(!XD.src&&!ext)return;
+  e.preventDefault();clear();const d=target(e);if(!d){e.dataTransfer.dropEffect="none";dragTip("");return}
+  e.dataTransfer.dropEffect=XD.src?"move":"copy";(d.tile||d.el.classList.contains("xsi")||d.el.classList.contains("xcrumb")?d.el:d.pane||d.el).classList.add("xover");
+  dragTip((XD.src?"Place in ":"Upload to ")+xfLabel(d.loc),e.clientX,e.clientY)});
+ W.addEventListener("dragleave",e=>{if(!e.relatedTarget||!W.contains(e.relatedTarget)){clear();dragTip("")}});
+ W.addEventListener("dragend",()=>{XD.src=null;clear();dragTip("")});
+ W.addEventListener("drop",e=>{e.preventDefault();clear();dragTip("");const d=target(e),src=XD.src;XD.src=null;if(!d)return;
+  if(src){xfTransfer(src.loc,src.names,d.loc);return}
+  const items=[...(e.dataTransfer.items||[])].filter(x=>x.kind==="file"),list=items.map(x=>{const en=x.webkitGetAsEntry&&x.webkitGetAsEntry();return en?{e:en}:{f:x.getAsFile()}}).filter(x=>x.e||x.f);
+  if(!list.length)[...(e.dataTransfer.files||[])].forEach(f=>list.push({f}));
+  xfUpload(d.loc,list)});
+}
+
+// ---- the window's look: Windows 11 dark explorer ----
+(()=>{const st=document.createElement("style");st.textContent=`
+body.xferpop{--xbg:#1c1f24;--xside:#22262c;--xpane:#1a1d22;--xinfo:#23272e;--xline:rgba(255,255,255,.075);--xtext:#e8eaed;--xmuted:#a3a9b2;--xhov:rgba(255,255,255,.06);--xsel:rgba(96,160,255,.20);--xselb:rgba(120,175,255,.75);background:var(--xbg)}
+body.xferpop #popbar{background:var(--xbg);border-bottom:0}
+body.popwin.xferpop main{padding:0;gap:0;flex:1 1 auto;min-height:0}body.xferpop .mainwrap{overflow:hidden}
+.xw{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:calc(100vh - 40px);background:var(--xbg);color:var(--xtext);font-size:13px;user-select:none}
+body:not(.popwin) .xw{height:calc(100vh - 120px);border-radius:12px;overflow:hidden}
+.xtop{display:flex;align-items:center;gap:4px;padding:6px 10px 8px}
+.xb{width:34px;height:32px;border:0;border-radius:6px;background:none;color:var(--xtext);display:inline-grid;place-items:center;flex:none;cursor:pointer}
+.xb:hover:not(:disabled){background:var(--xhov)}.xb:disabled{opacity:.35;cursor:default}.xb[aria-pressed=true]{background:var(--xhov);color:var(--accent)}.xb.sm{width:28px;height:26px}
+.xsep{width:1px;height:18px;background:var(--xline);margin:0 6px;flex:none}
+.xsearch{flex:1;max-width:520px;margin:0 auto;display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:6px;background:rgba(255,255,255,.055);border:1px solid var(--xline);border-bottom-color:rgba(255,255,255,.16);color:var(--xmuted)}
+.xsearch input{flex:1;background:none;border:0;outline:0;color:var(--xtext);min-height:0;padding:0;font-size:13px}.xsearch:focus-within{border-bottom:2px solid var(--accent)}
+.xmid{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr) 270px;min-height:0;border-top:1px solid var(--xline);border-bottom:1px solid var(--xline)}.xw.noinfo .xmid{grid-template-columns:minmax(150px,210px) minmax(0,1fr)}.xw.noinfo .xinfo{display:none}
+.xside{background:var(--xside);overflow:auto;padding:8px 6px;display:flex;flex-direction:column;gap:1px;border-right:1px solid var(--xline)}
+.xsh{font-size:11px;color:var(--xmuted);padding:12px 10px 4px;border-top:1px solid var(--xline);margin-top:6px}
+.xsi{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--xtext);text-align:left;font-size:13px;position:relative;min-width:0;cursor:pointer}
+.xsi:hover{background:var(--xhov)}.xsi.on{background:rgba(255,255,255,.09)}.xsi.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--accent)}
+.xsi.sub{padding-left:30px;height:28px}.xsi small{margin-left:auto;color:var(--xmuted);font-size:10px;white-space:nowrap}.xsi .ell{min-width:0;flex:1}.xsic{display:inline-flex;flex:none;color:#7fb7ff}
+.xpanes{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--xline);min-width:0;min-height:0}
+.xpane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--xpane);position:relative}
+.xpane::after{content:"";position:absolute;inset:0;pointer-events:none;border:2px solid transparent;border-radius:2px}.xpane.act::after{border-top-color:var(--accent)}.xpane.xover::after{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.xph{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--xline);min-width:0}
+.xrole{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--xmuted);padding:2px 6px;border:1px solid var(--xline);border-radius:4px;flex:none}.xpane.act .xrole{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.xcrumbs{display:flex;align-items:center;min-width:0;flex:1;overflow:hidden;white-space:nowrap}.xcs{color:var(--xmuted);display:inline-flex;flex:none}
+.xcrumb{border:0;background:none;color:var(--xtext);padding:3px 6px;border-radius:5px;display:inline-flex;align-items:center;gap:6px;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.xcrumb:hover,.xcrumb.xover{background:var(--xhov)}.xcrumb:last-child{font-weight:600}
+.xnote{font-size:12px;color:#f3c66b;background:rgba(243,198,107,.08);padding:6px 12px;border-bottom:1px solid var(--xline)}
+.xbody{flex:1;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--z) + 36px),1fr));align-content:start;gap:4px;outline:0}
+.xbody>.empty{grid-column:1/-1;color:var(--xmuted)}
+.xtile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 4px 6px;border-radius:6px;border:1px solid transparent;text-align:center;min-width:0;cursor:default}
+.xtile:hover{background:var(--xhov)}.xt.sel{background:var(--xsel);border-color:var(--xselb)}.xt.xover{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
+.xic{display:flex;align-items:center;justify-content:center;width:100%}
+.xnm{font-size:12.5px;line-height:1.3;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}.xsub{font-size:11px;color:var(--xmuted);margin-top:-4px}
+.xthumb{display:flex;align-items:center;justify-content:center;width:100%}.xthumb img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.45);object-fit:contain}
+.xpage{position:relative;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4%;background:linear-gradient(180deg,#f4f6f9,#dfe4ea);border-radius:3px 18% 3px 3px;box-shadow:0 1px 3px rgba(0,0,0,.4);color:var(--k)}
+.xpage::before{content:"";position:absolute;right:0;top:0;width:24%;height:18%;background:linear-gradient(225deg,transparent 50%,#b9c1cc 50%);border-radius:0 0 0 3px}
+.xpage b{font-size:9px;font-weight:700;color:#fff;background:var(--k);padding:1px 4px;border-radius:3px;max-width:90%;overflow:hidden}.xpk{display:inline-flex}
+.xdev{display:inline-flex;color:#8fc1ff}.xdev.off{opacity:.45}
+.xbody.list{display:flex;flex-direction:column;gap:0;padding:4px 6px}
+.xpane{container-type:inline-size}.xrow{display:grid;grid-template-columns:26px minmax(0,1fr) 56px 72px 96px;align-items:center;gap:8px;height:30px;padding:0 6px;border-radius:5px;border:1px solid transparent;font-size:12.5px}
+.xrow:hover:not(.xhead){background:var(--xhov)}.xrow.xhead{color:var(--xmuted);font-size:11.5px;height:26px;border-bottom:1px solid var(--xline);border-radius:0;position:sticky;top:-4px;background:var(--xpane);z-index:1}.xrow .r{text-align:right}.xrow .xic{justify-content:center}
+.xrow .xpage b{display:none}
+@container (max-width:340px){.xrow{grid-template-columns:26px minmax(0,1fr) 72px}.xrow>:nth-child(3),.xrow>:nth-child(5){display:none}}
+.xinfo{background:var(--xinfo);overflow:auto;padding:12px 14px;border-left:1px solid var(--xline)}
+.xih{display:flex;align-items:center;gap:8px;color:var(--xtext);margin-bottom:12px}.xih svg{color:var(--accent)}
+.xprev{display:flex;align-items:center;justify-content:center;min-height:120px;max-height:220px;margin-bottom:10px;border-radius:8px;overflow:hidden;background:rgba(0,0,0,.18)}.xprev img{max-width:100%;max-height:220px;object-fit:contain;display:block}.xprev.multi{gap:10px}
+.xiname{font-weight:600;word-break:break-word;margin-bottom:8px}
+.xkv{display:grid;grid-template-columns:96px 1fr;gap:6px 8px;margin:0 0 10px;font-size:12px}.xkv dt{color:var(--xmuted)}.xkv dd{margin:0;word-break:break-word}
+.xhint{font-size:11.5px;color:var(--xmuted);margin-top:8px}
+.xstat{display:flex;align-items:center;gap:4px;padding:4px 12px;min-height:34px;color:var(--xmuted);font-size:12px;white-space:nowrap;overflow:hidden}
+.xstat input[type=range]{width:110px;accent-color:var(--accent);min-height:0}.xstat .grow{flex:1}
+.xprog{display:inline-flex;align-items:center;gap:6px;color:var(--xtext);min-width:0;overflow:hidden}.xprog i{display:inline-block;width:90px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--accent) var(--p),rgba(255,255,255,.15) var(--p));flex:none}
+.xlink{border:0;background:none;color:var(--accent);display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer}
+@media (max-width:900px){.xmid{grid-template-columns:150px minmax(0,1fr)}.xinfo{display:none}}
+@media (max-width:640px){.xmid{grid-template-columns:minmax(0,1fr)}.xside{display:none}.xpanes{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}`;document.head.appendChild(st)})();
