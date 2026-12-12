@@ -568,6 +568,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.latestLoop()
 	go a.webUIRelayLoop()
 	go a.frontDoorLoop() // 0.8.9
+	go a.frontDoorHandoffLoop() // the Secondary takes the front door when the Primary is down
 	go firewallAtStart(a)
 	go a.vpnLoop()
 	go a.relaunchTray()
@@ -693,6 +694,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
+	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert)) // the front door certificate, for the Secondary
 	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
 	m.HandleFunc("GET /api/peer/clip", a.peer(a.hPeerClipGet))
 	m.HandleFunc("POST /api/peer/wipe", a.peer(a.hPeerWipe))

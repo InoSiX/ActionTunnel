@@ -59,6 +59,7 @@ type FrontDoorCfg struct {
 	CertPEM string   `json:"fdCertPem,omitempty"`
 	KeyPEM  string   `json:"fdKeyPem,omitempty"`
 	Paths   []FDPath `json:"fdPaths,omitempty"`
+	NoHandoff bool `json:"fdNoHandoff,omitempty"` // the Secondary does not take over when the Primary is down
 }
 
 // FDPath: a web page on the home network under a name of the front door.
@@ -188,10 +189,10 @@ func (a *App) frontDoorLoop() {
 	for {
 		a.mu.Lock()
 		on := a.inSite() && a.frontDoorCfgLocked().On
-		holder := a.relayHolder() == a.node.NodeID
 		upnp := a.node.UPnP
 		port := a.frontDoorPort()
 		cfg := *a.frontDoorCfgLocked()
+		holder := a.frontDoorHoldsLocked(&cfg)
 		a.mu.Unlock()
 		fd.Lock()
 		running := fd.srv != nil
@@ -204,7 +205,11 @@ func (a *App) frontDoorLoop() {
 		}
 		if on && holder {
 			a.frontDoorCert(&cfg, false)
-			if upnp && time.Since(lastMap) > 20*time.Minute {
+			fd.Lock()
+			mapped := fd.mapped
+			fd.Unlock()
+			// not mapped yet (or just taken over): every round; then every 20 minutes
+			if upnp && (!mapped || time.Since(lastMap) > 20*time.Minute) {
 				lastMap = time.Now()
 				a.frontDoorMap(port, cfg.outPort())
 			}
@@ -279,12 +284,19 @@ func (a *App) frontDoorStop() {
 }
 
 func (a *App) frontDoorMap(port, ext int) {
-	_, err := upnpMapFree(port, "TCP", "Action Tunnel front door", ext, nil, nil)
+	// the port forwarded to another device of the cluster whose front door is gone (the
+	// Primary that went down, or the Secondary that held it meanwhile): taken over
+	if e := upnpEntry(ext, "TCP"); e != nil && e["to"] != "" && e["thisDevice"] != "" && !strings.HasPrefix(e["to"], e["thisDevice"]+":") && a.frontDoorStealable(e["to"]) {
+		upnpUnmap(ext, "TCP")
+	}
+	got, err := upnpMapFree(port, "TCP", "Action Tunnel front door", ext, nil, nil)
+	if err == nil && got != ext {
+		upnpUnmap(got, "TCP") // another port is no use: the front door is on ext
+	}
 	fd.Lock()
 	defer fd.Unlock()
-	// upnpMapFree tries other ports when ext is taken; only ext itself is any use here
 	if err == nil {
-		if e := upnpEntry(ext, "TCP"); e != nil && e["to"] != "" && strings.HasSuffix(e["to"], ":"+strconv.Itoa(port)) {
+		if e := upnpEntry(ext, "TCP"); e != nil && e["to"] != "" && e["to"] == e["thisDevice"]+":"+strconv.Itoa(port) {
 			fd.mapped, fd.mappedExt, fd.mapErr = true, ext, ""
 			return
 		}
@@ -850,7 +862,7 @@ func (a *App) hFrontDoor(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"cfg": cfg, "status": st, "holder": holder, "holderName": holderName, "isHolder": holder == self, "insidePort": port,
-		"url": link, "webInternet": webInternet, "asus": asus, "views": views, "fixed": a.frontDoorFixed()})
+		"url": link, "webInternet": webInternet, "asus": asus, "views": views, "fixed": a.frontDoorFixed(), "handoff": a.frontDoorHandoffStatus()})
 }
 
 // frontDoorFixed: what the front door already answers by itself (not configurable), and
