@@ -10,8 +10,9 @@ package main
 // takes over after 3 missed answers in a row (about 30 seconds), and hands back after the
 // Primary has answered for a minute.
 //
-// The hand-off needs UPnP on the router on both devices: a forward set by hand on the
-// router leads to one device only. The Secondary keeps a copy of the Primary's certificate
+// The port moves by UPnP, or, where UPnP is off or the router refuses it, by the router's
+// own port forward through the ASUS router addon (frontdoor_asusfwd.go). A forward set by
+// hand on the router under another name leads to one device only and is left alone. The Secondary keeps a copy of the Primary's certificate
 // so it answers with the trusted one straight away.
 
 import (
@@ -298,16 +299,8 @@ func (a *App) frontDoorHandoffApply() {
 	a.mu.Unlock()
 	if holder {
 		a.frontDoorCert(&cfg, false)
-		if upnp {
-			a.frontDoorMap(port, cfg.outPort())
-		}
+		a.frontDoorMap(port, cfg.outPort(), cfg.Conn, upnp)
 		return
 	}
-	fd.Lock()
-	ext, was := fd.mappedExt, fd.mapped
-	fd.mapped, fd.mappedExt = false, 0
-	fd.Unlock()
-	if was {
-		upnpUnmap(ext, "TCP")
-	}
+	a.frontDoorRelease(cfg.Conn)
 }

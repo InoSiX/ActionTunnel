@@ -155,6 +155,11 @@ func TestFrontDoorPaths(t *testing.T) {
 	if w := req("GET", "/watch_together", ""); w.Header().Get("Location") != "/#/watch" {
 		t.Fatalf("/watch_together: %s", w.Header().Get("Location"))
 	}
+	for p, want := range map[string]string{"/files": "/#/files", "/monitor": "/#/monitor", "/remote": "/#/remote", "/chat": "/#/chat", "/clipboard": "/#/clip", "/irc": "/#/chat"} {
+		if w := req("GET", p, ""); w.Code != 302 || w.Header().Get("Location") != want {
+			t.Fatalf("%s: %d %s", p, w.Code, w.Header().Get("Location"))
+		}
+	}
 	if w := req("GET", "/dsm", ""); w.Code != 302 || w.Header().Get("Location") != "/dsm/" {
 		t.Fatalf("/dsm: %d %s", w.Code, w.Header().Get("Location"))
 	}

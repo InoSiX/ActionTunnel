@@ -817,6 +817,29 @@ func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]boo
 	return 0, last
 }
 
+// upnpMapExact maps exactly outside port ext to this device's port internal (no other port).
+func upnpMapExact(ext, internal int, proto, desc string) error {
+	g, err := findIGD()
+	if err != nil {
+		return err
+	}
+	add := func(lease string) error {
+		_, err := g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
+			{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
+		return err
+	}
+	if err = add("3600"); err != nil {
+		err = add("0") // some routers only accept permanent leases
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "718") {
+			return fmt.Errorf("the router has outside port %d in use (718)", ext)
+		}
+		return err
+	}
+	return nil
+}
+
 // upnpEntry: the router's mapping of an outside port, for diagnostics (0.6.3).
 func upnpEntry(port int, proto string) map[string]string {
 	g, err := findIGD()
