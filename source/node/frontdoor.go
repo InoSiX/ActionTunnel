@@ -534,9 +534,24 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 			a.fdProxy(w, r, p, true)
 			return
 		}
-		if v, ok := fdViews[seg]; ok && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		// a page's script asking for "/activities" or "/" (Plex does both) is not a visitor
+		// opening a screen: only a browser's own navigation gets Action Tunnel there
+		nav := fdNavigation(r)
+		if v, ok := fdViews[seg]; ok && nav && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			http.Redirect(w, r, "/#/"+v, http.StatusFound)
 			return
+		}
+		if seg == "" && !nav {
+			if p := cfg.path(fdRefererSeg(r)); p != nil {
+				a.fdProxy(w, r, p, false)
+				return
+			}
+			if ck, err := r.Cookie("at_fd_last"); err == nil && r.URL.RawQuery != "" {
+				if p := cfg.path(ck.Value); p != nil {
+					a.fdProxy(w, r, p, false)
+					return
+				}
+			}
 		}
 		if a.mux != nil && seg != "" {
 			if _, pat := a.mux.Handler(r); pat == "" {
@@ -556,6 +571,22 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 		h.ServeHTTP(w, r)
 	})
 }
+
+// fdNavigation: the browser opening a page (an address typed, a link, a redirect), not a
+// page's script fetching something. Browsers without Sec-Fetch-Mode count by Accept.
+func fdNavigation(r *http.Request) bool {
+	if m := r.Header.Get("Sec-Fetch-Mode"); m != "" {
+		return m == "navigate"
+	}
+	acc := r.Header.Get("Accept")
+	return acc == "" || strings.Contains(acc, "text/html") || strings.HasPrefix(acc, "*/*")
+}
+
+// fdBounce: a page opened from another site (Plex's sign-in at app.plex.tv sending the
+// browser back) comes without Action Tunnel's sign-in cookie, which is SameSite=Strict.
+// The page loads itself again from here, which sends it, keeping its address and #part.
+const fdBounce = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Action Tunnel</title>` +
+	`<noscript><meta http-equiv="refresh" content="0"></noscript></head><body><script>location.replace(location.href)</script></body></html>`
 
 func fdQuery(r *http.Request) string {
 	if r.URL.RawQuery != "" {
@@ -636,8 +667,23 @@ var fdTransport = func() *http.Transport {
 // with the page's name, which is taken off (unless the page is set up to keep it).
 func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip bool) {
 	if _, code, msg := a.fdSignedIn(r, p); code != 0 {
-		if code == 401 && (r.Method == http.MethodGet) && strings.Contains(r.Header.Get("Accept"), "text/html") {
-			http.Redirect(w, r, "/?next="+url.QueryEscape("/"+p.Name+"/"), http.StatusFound)
+		if code == 401 && r.Method == http.MethodGet && fdNavigation(r) && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, fdBounce)
+				return
+			}
+			// back to the same address (and its query) after signing in, not just the page's start
+			next := "/" + p.Name + "/"
+			if strip {
+				if _, rest := fdSplit(r.URL.Path); len(rest) > 1 {
+					next += strings.TrimPrefix(rest, "/")
+				}
+			}
+			next += fdQuery(r)
+			http.Redirect(w, r, "/?next="+url.QueryEscape(next), http.StatusFound)
 			return
 		}
 		http.Error(w, msg, code)

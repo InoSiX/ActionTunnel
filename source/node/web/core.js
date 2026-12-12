@@ -233,7 +233,7 @@ async function boot(){if(booting)return booting;booting=boot1().catch(e=>{consol
 async function boot1(){
  S.timers.forEach(clearInterval);S.timers=[];
  // 0.8.9: the front door sent a signed-out visitor of a home web page here (/?next=/dsm/): back there after signing in
- try{const nx=new URLSearchParams(location.search).get("next");if(nx!==null){if(/^\/[a-z0-9][a-z0-9_-]*\/$/.test(nx))sessionStorage.setItem("atNext",nx);history.replaceState(null,"",location.pathname+location.hash)}}catch(_){}
+ try{const nx=new URLSearchParams(location.search).get("next");if(nx!==null){if(/^\/[a-z0-9][a-z0-9_-]*\/[^\\\s]*$/.test(nx))sessionStorage.setItem("atNext",nx);history.replaceState(null,"",location.pathname+location.hash)}}catch(_){}
  // 0.7.2: a link from Deployment › Deploy On that signs in: once, then the package downloads
  const inv=/^#\/invite\/([0-9a-f]{48})(?:\?dl=(.*))?$/.exec(location.hash);
  if(inv){history.replaceState(null,"",location.pathname+"#/");let msg="";

@@ -154,8 +154,16 @@ func TestFrontDoorPaths(t *testing.T) {
 	if w := req("GET", "/dsm/", "", "Accept", "text/html"); w.Code != 302 || !strings.HasPrefix(w.Header().Get("Location"), "/?next=") {
 		t.Fatalf("signed out: %d %s", w.Code, w.Header().Get("Location"))
 	}
+	// signed in but back from another site (Plex's sign-in): the strict cookie is not sent; the
+	// page loads itself again rather than going to Action Tunnel's start and losing its address
+	if w := req("GET", "/dsm/web/index.html?x=1", "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "cross-site"); w.Code != 200 || !strings.Contains(w.Body.String(), "location.replace(location.href)") {
+		t.Fatalf("cross-site return: %d %s", w.Code, w.Body)
+	}
+	if w := req("GET", "/dsm/web/index.html?x=1", "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "same-origin"); w.Header().Get("Location") != "/?next="+url.QueryEscape("/dsm/web/index.html?x=1") {
+		t.Fatalf("signed out, next: %s", w.Header().Get("Location"))
+	}
 	got = nil
-	if w := req("GET", "/dsm/", "at_session=nobody"); w.Code != 401 || got != nil {
+	if w := req("GET", "/dsm/", "at_session=nobody");w.Code != 401 || got != nil {
 		t.Fatalf("bad session reached the page: %d", w.Code)
 	}
 	ck := "at_session=" + tokRoot + "; id=dsm"
@@ -195,6 +203,22 @@ func TestFrontDoorPaths(t *testing.T) {
 	got = nil
 	if w := req("GET", "/api/status", ck+"; at_fd_last=dsm", "Referer", "https://myhome.asuscomm.com/dsm/"); got != nil || w.Code != 200 {
 		t.Fatalf("API went to the page: %d", w.Code)
+	}
+	// Plex: its script asks for "/" and "/activities"; a visitor's navigation still gets Action Tunnel
+	got = nil
+	if w := req("GET", "/?X-Plex-Token=t", ck, "Referer", "https://myhome.asuscomm.com/dsm/web/index.html", "Accept", "application/json", "Sec-Fetch-Mode", "cors"); w.Code != 200 || got == nil || got.URL.Path != "/" {
+		t.Fatalf("root fetch by the page: %d %v", w.Code, got)
+	}
+	got = nil
+	if w := req("GET", "/activities", ck, "Referer", "https://myhome.asuscomm.com/dsm/web/index.html", "Accept", "application/json", "Sec-Fetch-Mode", "cors"); w.Code != 200 || got == nil || got.URL.Path != "/activities" {
+		t.Fatalf("/activities by the page: %d %v", w.Code, got)
+	}
+	if w := req("GET", "/activities", ck, "Accept", "text/html", "Sec-Fetch-Mode", "navigate"); w.Header().Get("Location") != "/#/activities" {
+		t.Fatalf("/activities opened: %d", w.Code)
+	}
+	got = nil
+	if w := req("GET", "/", ck+"; at_fd_last=dsm", "Accept", "text/html", "Sec-Fetch-Mode", "navigate"); got != nil {
+		t.Fatalf("Action Tunnel's start went to the page: %d", w.Code)
 	}
 	// master only
 	a.mu.Lock()
