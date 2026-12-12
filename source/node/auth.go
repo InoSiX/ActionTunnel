@@ -961,80 +961,12 @@ func (a *App) hLogout(w http.ResponseWriter, r *http.Request) {
 	okJSON(w)
 }
 
-// hAccountRequest records a pending account; the master approves it.
+// hAccountRequest: 0.9.2 removed asking for an account from the sign-in page, because an
+// open form invites spam and told strangers which user names exist. New people join with an
+// invite or a sign-in QR code, or an administrator creates the account. The route stays so
+// older apps get a clear answer instead of a 404.
 func (a *App) hAccountRequest(w http.ResponseWriter, r *http.Request) {
-	var in struct{ User, Password, Note string }
-	if !readJSON(w, r, &in) {
-		return
-	}
-	in.User = strings.TrimSpace(in.User)
-	if len(in.User) < 2 || len(in.User) > 40 || strings.ContainsAny(in.User, "/:* ") || len(in.Password) < 10 {
-		fail(w, 400, "choose a user name (no spaces) and a password of at least 10 characters")
-		return
-	}
-	ip := clientIP(r)
-	id := strings.ToLower(in.User)
-	a.mu.Lock()
-	if !a.inSite() {
-		a.mu.Unlock()
-		fail(w, 409, "this device is not set up yet")
-		return
-	}
-	if a.failBlockedLocked(ip) {
-		a.mu.Unlock()
-		fail(w, 429, "too many attempts; wait five minutes")
-		return
-	}
-	if a.db.Recs[rkey("user", id)] != nil {
-		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
-		a.mu.Unlock()
-		time.Sleep(500 * time.Millisecond)
-		fail(w, 409, "that user name is taken")
-		return
-	}
-	pending := 0
-	for _, rr := range a.recList("user") {
-		if u := decode[UserRec](rr); u != nil && u.Status == "pending" {
-			pending++
-		}
-	}
-	if pending >= 10 {
-		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
-		a.mu.Unlock()
-		fail(w, 429, "too many open account requests")
-		return
-	}
-	nodeName := a.node.Name
-	a.mu.Unlock()
-	// Argon2 work outside the global lock
-	u := &UserRec{Name: in.User, Status: "pending", Created: time.Now().Unix(), Requested: nodeName + " · " + ip, Note: in.Note}
-	setPassword(u, in.Password, nil)
-	a.mu.Lock()
-	if a.db.Recs[rkey("user", id)] != nil {
-		a.recordFailLocked(ip, a.settings().LockoutN, 5*time.Minute)
-		a.mu.Unlock()
-		fail(w, 409, "that user name is taken")
-		return
-	}
-	pending = 0
-	for _, rr := range a.recList("user") {
-		if eu := decode[UserRec](rr); eu != nil && eu.Status == "pending" {
-			pending++
-		}
-	}
-	if pending >= 10 {
-		a.mu.Unlock()
-		fail(w, 429, "too many open account requests")
-		return
-	}
-	err := a.recPut("user", id, u, false, "", nil)
-	a.mu.Unlock()
-	if err != nil {
-		fail(w, 500, err.Error())
-		return
-	}
-	go a.raise("account_request", "", "Account request", in.User+" asked for an account from "+nodeName+".", "info")
-	writeJSON(w, 200, map[string]any{"ok": true, "message": "Request sent. The master must approve it before you can sign in."})
+	fail(w, 410, "account requests are turned off; ask an administrator for an invite or a sign-in QR code")
 }
 
 // ---------- pairing a phone ----------

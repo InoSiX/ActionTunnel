@@ -123,7 +123,7 @@ function addonBody(el,c,v){
 // or right-click › Open in a window). The list of files to step through is kept in this
 // browser's storage under the id, so the window route stays short and plain.
 function mediaData(id){try{return JSON.parse(localStorage.getItem("at_media_"+id)||"null")}catch(e){return null}}
-function mediaPop(i,name){const P=F.panes[i],names=P.ents.filter(e=>!e.dir&&poppable(e.name)&&fileMatch(P.filter,e.name)).map(e=>e.name);
+function mediaPop(i,name){if(IN_DSM){dsmOpen(F.panes[i],name);return}const P=F.panes[i],names=P.ents.filter(e=>!e.dir&&poppable(e.name)&&fileMatch(P.filter,e.name)).map(e=>e.name);
  const k=Math.max(0,names.indexOf(name));const id=Math.random().toString(36).slice(2,12);
  try{Object.keys(localStorage).filter(x=>x.startsWith("at_media_")).slice(0,-20).forEach(x=>localStorage.removeItem(x));
   localStorage.setItem("at_media_"+id,JSON.stringify({loc:P.loc,names,k,sizes:Object.fromEntries(P.ents.filter(e=>names.includes(e.name)).map(e=>[e.name,e.size]))}))}catch(e){fviewFallback(i,name);return}
