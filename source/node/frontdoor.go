@@ -639,8 +639,34 @@ func fdNavigation(r *http.Request) bool {
 // fdBounce: a page opened from another site (Plex's sign-in at app.plex.tv sending the
 // browser back) comes without Action Tunnel's sign-in cookie, which is SameSite=Strict.
 // The page loads itself again from here, which sends it, keeping its address and #part.
+// The same address with a #part would only move within the page (Plex comes back to
+// ".../index.html#!/login?..."), so it goes once to the address marked with fdMark, which
+// is sent back to the address without it: a redirect keeps the #part.
 const fdBounce = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Action Tunnel</title>` +
-	`<noscript><meta http-equiv="refresh" content="0"></noscript></head><body><script>location.replace(location.href)</script></body></html>`
+	`<noscript><meta http-equiv="refresh" content="0"></noscript></head><body><script>` +
+	`var h=location.href,i=h.indexOf("#"),b=i<0?h:h.slice(0,i),f=i<0?"":h.slice(i);` +
+	`if(b.indexOf("` + fdMark + `")<0)location.replace(b+(b.indexOf("?")<0?"?":"&")+"` + fdMark + `"+f)` +
+	`</script></body></html>`
+
+const fdMark = "at_fdb=1"
+
+// fdUnmark: the query without fdMark, and whether it had it.
+func fdUnmark(q string) (string, bool) {
+	if q == "" {
+		return q, false
+	}
+	parts := strings.Split(q, "&")
+	out := parts[:0]
+	had := false
+	for _, p := range parts {
+		if p == fdMark {
+			had = true
+			continue
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, "&"), had
+}
 
 func fdQuery(r *http.Request) string {
 	if r.URL.RawQuery != "" {
@@ -720,6 +746,10 @@ var fdTransport = func() *http.Transport {
 // fdProxy passes a request to a web page on the home network. strip: the request came
 // with the page's name, which is taken off (unless the page is set up to keep it).
 func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip bool) {
+	q, marked := fdUnmark(r.URL.RawQuery)
+	if marked {
+		r.URL.RawQuery = q
+	}
 	user, code, msg := a.fdSignedIn(r, p)
 	if code != 0 {
 		if code == 401 && r.Method == http.MethodGet && fdNavigation(r) && strings.Contains(r.Header.Get("Accept"), "text/html") {
@@ -742,6 +772,11 @@ func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip b
 			return
 		}
 		http.Error(w, msg, code)
+		return
+	}
+	if marked {
+		// back from fdBounce with the sign-in cookie: the page's own address (the browser keeps the #part)
+		http.Redirect(w, r, r.URL.EscapedPath()+fdQuery(r), http.StatusFound)
 		return
 	}
 	target, err := url.Parse(normalizeURL(p.Target))
