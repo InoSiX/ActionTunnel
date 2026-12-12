@@ -1,0 +1,164 @@
+package main
+
+import (
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// The search box in the title bar (0.9.2) finds tabs, settings and files. Tabs and settings
+// are found by the page itself; files come from here: the folder indexes the Cluster Master
+// keeps of every device (files.go, liveindex.go), so files of a device that sleeps are found
+// too. A device that is not the Cluster Master asks it, and answers from its own copies when
+// the Cluster Master does not answer. Only folders the account may open are searched.
+
+type fileHit struct {
+	Node   string `json:"node"`
+	Device string `json:"device"`
+	Folder string `json:"folder"`
+	Path   string `json:"path"` // below the folder, starting with "/"
+	Name   string `json:"name"`
+	Dir    bool   `json:"dir,omitempty"`
+	Size   int64  `json:"size,omitempty"`
+	Mod    int64  `json:"mod,omitempty"`
+	Online bool   `json:"online"`
+	rank   int
+}
+
+const searchMaxHits = 40
+
+func (a *App) hSearchFiles(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) < 2 {
+		writeJSON(w, 200, map[string]any{"results": []fileHit{}})
+		return
+	}
+	if !c.Proxied && r.URL.Query().Get("local") == "" {
+		a.mu.Lock()
+		h, self := a.relayHolder(), a.node.NodeID
+		a.mu.Unlock()
+		if h != "" && h != self {
+			a.proxy(w, r, c, h) // the page asks again with local=1 if this fails
+			return
+		}
+	}
+	a.mu.Lock()
+	h := a.relayHolder()
+	a.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"results": a.searchFileIndexes(c, q, searchMaxHits), "from": h})
+}
+
+// searchFileIndexes: names that hold every word of q, best matches first.
+func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) == 0 {
+		return []fileHit{}
+	}
+	type src struct {
+		id, name string
+		online   bool
+		ix       *FolderIndex
+		folders  map[string]bool
+	}
+	var srcs []src
+	a.mu.Lock()
+	for _, rr := range a.recList("node") {
+		ix := a.indexes[rr.ID]
+		if ix == nil || !c.U.can("files.read", rr.ID) {
+			continue
+		}
+		n := decode[NodeRec](rr)
+		if n == nil {
+			continue
+		}
+		ok := map[string]bool{}
+		for _, f := range n.Folders {
+			if c.U.folderOK(rr.ID, f) && scopeCovers(c.Scope, Loc{Kind: "n", ID: rr.ID, Folder: f}) {
+				ok[f] = true
+			}
+		}
+		if len(ok) > 0 {
+			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ix, ok})
+		}
+	}
+	a.mu.Unlock()
+
+	out := []fileHit{}
+	worst := -1 // rank of the worst hit kept once out is full
+	for _, s := range srcs {
+		for _, e := range s.ix.Entries { // an index is replaced whole, never changed in place
+			folder, rest, ok := strings.Cut(e.P, "/")
+			if !ok || rest == "" || !s.folders[folder] {
+				continue
+			}
+			name := path.Base(rest)
+			rank := matchRank(strings.ToLower(name), words)
+			if rank < 0 {
+				continue
+			}
+			rank = rank*1000 + min(len(name), 999)
+			if worst >= 0 && len(out) >= max*4 && rank >= worst {
+				continue
+			}
+			out = append(out, fileHit{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Dir: e.D, Size: e.S, Mod: e.M, Online: s.online, rank: rank})
+			if len(out) >= max*8 { // keep the best, so a common word does not hold everything
+				sortHits(out)
+				out = out[:max*4]
+				worst = out[len(out)-1].rank
+			}
+		}
+	}
+	sortHits(out)
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+func sortHits(h []fileHit) {
+	sort.SliceStable(h, func(i, j int) bool {
+		if h[i].rank != h[j].rank {
+			return h[i].rank < h[j].rank
+		}
+		return h[i].Path < h[j].Path
+	})
+}
+
+// matchRank: -1 when a word is missing; lower is better (whole name, start of the name,
+// start of a word in the name, anywhere).
+func matchRank(name string, words []string) int {
+	best := 3
+	for _, w := range words {
+		k := strings.Index(name, w)
+		if k < 0 {
+			return -1
+		}
+		r := 3
+		switch {
+		case name == w || strings.TrimSuffix(name, path.Ext(name)) == w:
+			r = 0
+		case k == 0:
+			r = 1
+		case wordStart(name, w):
+			r = 2
+		}
+		best = min(best, r)
+	}
+	return best
+}
+
+func wordStart(name, w string) bool {
+	for i := 0; ; {
+		k := strings.Index(name[i:], w)
+		if k < 0 {
+			return false
+		}
+		k += i
+		if k == 0 || strings.ContainsRune(" ._-()[]", rune(name[k-1])) {
+			return true
+		}
+		i = k + 1
+	}
+}

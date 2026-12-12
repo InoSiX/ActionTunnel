@@ -649,6 +649,7 @@ function shell(){
   <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
  updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
+ if(window.gsMount)gsMount(); // 0.9.2: search in the title bar
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
  const fg=$("#fullgui");if(window.AT_BASE&&fg!==NOWHERE){const me=nodeById(S.me.node)||{};fg.href=`https://${location.hostname}:${me.port||47110}/`;fg.innerHTML=svg("link",16)+"<span>Full web interface</span>";fg.classList.remove("hide")}}
 // ---------- sites (0.6.9) ----------

@@ -852,6 +852,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("PUT /api/fs/write", site("", a.hFsWrite))
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
+	m.HandleFunc("GET /api/search/files", site("", a.hSearchFiles)) // 0.9.2: the title bar search
 	m.HandleFunc("GET /api/fs/usage", site("", a.hFsUsage))
 	m.HandleFunc("GET /api/fs/archive", site("", a.hFsArchive))
 	m.HandleFunc("GET /api/disk/usage", node("users.manage", a.hDiskUsage))
