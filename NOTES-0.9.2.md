@@ -18,3 +18,6 @@
 
 ## Security
 - **Three wrong web sign-ins from the internet block that address for 12 hours on every device.** Wrong passwords, sign-in codes and recovery keys all count. Administrators get a "Internet address blocked" alert, and Settings › Connection › Blocked internet addresses lists each block with a Lift button. Home network and VPN addresses are never blocked (they keep the five-minute pause), and paired phones and PCs are not affected, so the master cannot be locked out at home.
+
+## Search
+- **Search from the title bar.** Type in the box at the top (or press Ctrl+K) to find tabs, settings and files. Up to four results show at a time and the list scrolls; each says where it comes from (for example "Settings › Connection" or "Files › SiX-NAS › Media › Movies"). Arrow keys and Enter pick one. A tab opens, a setting opens its page and lights up the card or field, and a file opens its folder in Files with the file selected. Files are found in the folder indexes the Cluster Master keeps (the device you use answers from its own copies when the Cluster Master does not answer), so files of a sleeping device are found too, and only folders your account may open are searched.
