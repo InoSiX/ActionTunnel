@@ -672,17 +672,17 @@ func upnpMap(port int, proto, desc string) error {
 // holds it (several PCs behind one router all listen on 47110), the next free one of
 // the ten after it is used (0.6.2). Before, the second device's mapping simply failed,
 // and its dynamic DNS name led to the first device. prefer is the port used last time.
-func upnpMapFree(internal int, proto, desc string, prefer int) (int, error) {
+func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool) (int, error) {
 	g, err := findIGD()
 	if err != nil {
 		return 0, err
 	}
 	cands := []int{}
-	if prefer > 0 {
+	if prefer > 0 && !avoid[prefer] {
 		cands = append(cands, prefer)
 	}
-	for i := 0; i < 11; i++ {
-		if p := internal + i; p < 65536 && p != prefer {
+	for i := 0; len(cands) < 11 && i < 64; i++ {
+		if p := internal + i; p < 65536 && p != prefer && !avoid[p] {
 			cands = append(cands, p)
 		}
 	}
@@ -844,6 +844,7 @@ func (a *App) netOnce(reset bool) {
 	a.mu.Lock()
 	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
 	holder := a.relayHolder() == a.node.NodeID
+	avoid := a.clusterOutsidePortsLocked()
 	lookup := a.node.PublicIPURL
 	if reset {
 		a.pubIP = ""
@@ -879,7 +880,7 @@ func (a *App) netOnce(reset bool) {
 		if prefer == 0 && had {
 			prefer = oldPort
 		}
-		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer)
+		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid)
 		if had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
 		}
