@@ -435,7 +435,6 @@ fun Root() {
             Screen.Sites -> SitesScreen()
             Screen.Pair -> PairScreen()
             Screen.Login -> LoginScreen()
-            Screen.Request -> RequestScreen()
             Screen.Reset -> ResetScreen()
             Screen.Main -> MainScaffold()
         }
@@ -556,7 +555,7 @@ fun LoginScreen() {
             OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, enabled = !busy) { Text("From a photo") }
         }
         if (err.isNotEmpty()) Text(err, color = crit())
-        Row { TextButton({ AppState.screen = Screen.Request }) { Text("Request an account") }; Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Reset }) { Text("Forgot password?") } }
+        Row { Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Reset }) { Text("Forgot password?") } }
         TextButton({ AppState.screen = Screen.Sites }) { Text("Other clusters") }
     }
 }
@@ -589,26 +588,6 @@ fun ResetScreen() {
                 } catch (e: Exception) { e.message ?: "" } finally { busy = false }
             }
         }, Modifier.fillMaxWidth(), enabled = !busy && user.isNotBlank() && pass.length >= 10) { Text("Send request") }
-        if (msg.isNotEmpty()) Text(msg)
-        TextButton({ AppState.screen = Screen.Login }) { Text("Back to sign in") }
-    }
-}
-
-@Composable
-fun RequestScreen() {
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    Centered {
-        Text("Request an account", style = MaterialTheme.typography.headlineSmall)
-        Text("The master of ${Store.site()?.name ?: "the site"} approves it and chooses what you can do.", color = muted())
-        OutlinedTextField(user, { user = it }, label = { Text("User name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(pass, { pass = it }, label = { Text("Password (10 or more characters)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
-        OutlinedTextField(note, { note = it }, label = { Text("Note for the master") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Button({ scope.launch { msg = try { AppState.api("POST", "/api/account/request", jobj("user" to user.trim(), "password" to pass, "note" to note)).s("message") } catch (e: Exception) { e.message ?: "" } } },
-            Modifier.fillMaxWidth()) { Text("Send request") }
         if (msg.isNotEmpty()) Text(msg)
         TextButton({ AppState.screen = Screen.Login }) { Text("Back to sign in") }
     }

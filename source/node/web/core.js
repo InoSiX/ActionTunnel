@@ -275,7 +275,7 @@ function loginScreen(a,st,msg){
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
  <label class="chk small" title="Stays signed in for 30 days after you last use it, and through updates. Turn off on a shared computer: closing the browser then signs out."><input type="checkbox" name="stay" id="stayin" checked>Stay signed in</label>
  <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in with a QR code</button><p class="crit small" id="aerr"></p>
- <p class="small muted">No account? <a href="#" data-act="request">Request one</a>. The master approves it before you can sign in.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.<br>Lost a device, or the master password? <a href="#/recover">Use the recovery card</a>.<br>A device was just stolen? <a href="#" data-act="lockNow">Lock the cluster down</a> first.</p></form><div id="pubpk"></div>`;
+ <p class="small muted">No account? Ask an administrator for an invite or a sign-in QR code.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.<br>Lost a device, or the master password? <a href="#/recover">Use the recovery card</a>.<br>A device was just stolen? <a href="#" data-act="lockNow">Lock the cluster down</a> first.</p></form><div id="pubpk"></div>`;
  pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
@@ -292,14 +292,6 @@ async function pubPackages(){const el=document.getElementById("pubpk");if(!el)re
  // names such as the Windows installer no longer run into the file size.
  el.innerHTML=`<details class="card fold pubpk"${mine==="android"?" open":""}><summary><span class="ico">${svg("download",16)}</span><span class="grow"><b>Deployable Packages</b><span class="xs muted" style="display:block">Action Tunnel ${esc(r.version||"")} · no account needed</span></span>${svg("chev",16).replace("<svg",'<svg class="chev"')}</summary>
   <div class="col" style="gap:6px;margin-top:10px">${l.map(p=>`<a class="btn pk ${p.platform===mine?"pri":""}" href="${esc(safeUrl(p.url))}" download>${svg("download",16)}<span class="pkt"><span>${esc(p.label)}${p.platform===mine?" · this device":""}</span><span class="xs ${p.platform===mine?"":"muted"}">${esc(p.name)} · ${bytes(p.size)}</span></span></a>`).join("")}</div></details>`}
-function requestScreen(a,st){
- a.innerHTML=`<form class="card" id="freq"><div class="row">${MARK}<h2>Request an account</h2></div>
- <p class="muted small">Your request goes to the master of ${esc(st.site||"this cluster")}, who chooses what you can do.</p>
- <label class="f">User name<input type="text" name="user" required autocomplete="username"></label>
- <label class="f">Password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
- <label class="f">Note for the master (optional)<input type="text" name="note" maxlength="200"></label>
- <button class="btn pri">Send request</button><p class="crit small" id="aerr"></p><a href="#" data-act="tologin" class="small">Back to sign in</a></form>`;
- a.querySelector("form").onsubmit=async e=>{e.preventDefault();try{const r=await api("/api/account/request","POST",formValues(e.target));loginScreen(a,st,r.message)}catch(err){$("#aerr").textContent=err.message}}}
 // 0.8.3: forgot the password: choose a new one; the master or a user manager approves it
 function resetScreen(a,st){
  a.innerHTML=`<form class="card" id="freset"><div class="row">${MARK}<h2>Forgot your password?</h2></div>
@@ -792,7 +784,6 @@ document.addEventListener("click",async e=>{
  try{
   if(act==="go")go(arg);
   else if(act==="logout"){await api("/api/logout","POST",{});S.me=null;boot()}
-  else if(act==="request")requestScreen($("#auth"),S.status);
   else if(act==="pwreset")resetScreen($("#auth"),S.status);
   else if(act==="tologin")loginScreen($("#auth"),S.status);
   else if(act==="setupnew")setupScreen($("#auth"),S.status,1);
