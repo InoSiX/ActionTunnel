@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/ipv4"
 )
 
 type ifInfo struct {
@@ -339,34 +340,67 @@ func mdnsQuery(timeout time.Duration) map[string]*Found {
 	return out
 }
 
+// ssdpSearch sends an M-SEARCH out of every home-network adapter and collects the
+// answers. A socket left to the OS goes out only the adapter with the lowest metric,
+// which on a PC with WSL, Hyper-V or Docker is often a virtual switch with no router
+// on it, so each LAN address gets its own socket, plus one default socket as before.
 func ssdpSearch(st string, timeout time.Duration) map[string]http.Header {
 	out := map[string]http.Header{}
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
-	if err != nil {
+	req := []byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n")
+	dst := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
+	var conns []*net.UDPConn
+	if c, err := net.ListenUDP("udp4", &net.UDPAddr{}); err == nil {
+		conns = append(conns, c)
+	}
+	seen := map[string]bool{}
+	for _, n := range localNets() {
+		if seen[n.IP] {
+			continue
+		}
+		seen[n.IP] = true
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(n.IP)})
+		if err != nil {
+			continue
+		}
+		if ifc, err := net.InterfaceByName(n.Name); err == nil {
+			ipv4.NewPacketConn(c).SetMulticastInterface(ifc)
+		}
+		conns = append(conns, c)
+	}
+	if len(conns) == 0 {
 		return out
 	}
-	defer c.Close()
-	req := "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n"
-	dst := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
-	c.WriteToUDP([]byte(req), dst)
-	time.Sleep(100 * time.Millisecond)
-	c.WriteToUDP([]byte(req), dst)
-	c.SetReadDeadline(time.Now().Add(timeout))
-	buf := make([]byte, 4096)
-	for {
-		n, from, err := c.ReadFromUDP(buf)
-		if err != nil {
-			break
-		}
-		h := http.Header{}
-		for _, l := range strings.Split(string(buf[:n]), "\r\n")[1:] {
-			if k, v, ok := strings.Cut(l, ":"); ok {
-				h.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	deadline := time.Now().Add(100*time.Millisecond + timeout)
+	for _, c := range conns {
+		wg.Add(1)
+		go func(c *net.UDPConn) {
+			defer wg.Done()
+			defer c.Close()
+			c.WriteToUDP(req, dst)
+			time.Sleep(100 * time.Millisecond)
+			c.WriteToUDP(req, dst)
+			c.SetReadDeadline(deadline)
+			buf := make([]byte, 4096)
+			for {
+				n, from, err := c.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				h := http.Header{}
+				for _, l := range strings.Split(string(buf[:n]), "\r\n")[1:] {
+					if k, v, ok := strings.Cut(l, ":"); ok {
+						h.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+					}
+				}
+				mu.Lock()
+				out[from.IP.String()+"|"+h.Get("Location")] = h
+				mu.Unlock()
 			}
-		}
-		key := from.IP.String() + "|" + h.Get("Location")
-		out[key] = h
+		}(c)
 	}
+	wg.Wait()
 	return out
 }
 
