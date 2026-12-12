@@ -159,7 +159,8 @@ function xfZoom(v){XF.zoom=Math.max(40,Math.min(192,v));xfSave();$("#xw").style.
 // ---- actions ----
 function xfActivate(i){if(XF.act===i)return;XF.act=i;$$(".xpane").forEach(p=>p.classList.toggle("act",+p.dataset.i===i));const q=$("#xq");if(q.isConnected)q.value=XF.panes[i].filter||"";xfSide();xfInfo();xfStatus()}
 function xfOpen(i,e){const P=XF.panes[i];if(e.dir){if(e.dev&&e.none){toast(e.name+" has no shared folders yet");return}xfGo(i,xfEntLoc(P,e));return}if(P.cached){toast("The device is asleep; open its files once it is awake");return}
- if(!poppable(e.name)){toast("This kind of file has no viewer");return}
+ if(!poppable(e.name)){toast(IN_DSM&&/^(video|audio|image)$/.test(fkind(e.name))?"This kind of file does not play in the DSM window. Open the full web interface or the app to play it.":"This kind of file has no viewer");return}
+ if(IN_DSM){dsmOpen(P,e.name);return}
  const names=P.ents.filter(x=>!x.dir&&poppable(x.name)&&fileMatch(P.filter,x.name)).map(x=>x.name),id=Math.random().toString(36).slice(2,12);
  try{localStorage.setItem("at_media_"+id,JSON.stringify({loc:P.loc,names,k:Math.max(0,names.indexOf(e.name)),sizes:Object.fromEntries(P.ents.filter(x=>names.includes(x.name)).map(x=>[x.name,x.size]))}))}catch(err){return}
  ACT.popOut("media/"+id)}
