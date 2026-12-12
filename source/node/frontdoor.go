@@ -585,6 +585,10 @@ func certFromTar(b []byte) ([]byte, []byte, error) {
 // everything else as the device's own port answers it.
 func (a *App) frontDoor(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__at/wake" && r.Method == http.MethodPost {
+			a.fdWake(w, r) // the offline page's Wake button (offlinepage.go)
+			return
+		}
 		seg, rest := fdSplit(r.URL.Path)
 		cfg := a.frontDoorCfg()
 		if p := cfg.path(seg); p != nil {
@@ -727,7 +731,8 @@ var fdTransport = func() *http.Transport {
 // fdProxy passes a request to a web page on the home network. strip: the request came
 // with the page's name, which is taken off (unless the page is set up to keep it).
 func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip bool) {
-	if _, code, msg := a.fdSignedIn(r, p); code != 0 {
+	user, code, msg := a.fdSignedIn(r, p)
+	if code != 0 {
 		if code == 401 && r.Method == http.MethodGet && fdNavigation(r) && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -753,6 +758,15 @@ func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip b
 	target, err := url.Parse(normalizeURL(p.Target))
 	if err != nil || target.Host == "" {
 		http.Error(w, "this page's address is not valid: "+p.Target, 502)
+		return
+	}
+	title := p.Title
+	if title == "" {
+		title = p.Name
+	}
+	// 0.9.2: a device known to be off or asleep gets its page at once (offlinepage.go)
+	if a.knownDown(target) {
+		a.downPage(w, r, target, nil, title, p.Name, user)
 		return
 	}
 	prefix := "/" + p.Name
@@ -816,7 +830,7 @@ func (a *App) fdProxy(w http.ResponseWriter, r *http.Request, p *FDPath, strip b
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "Action Tunnel could not reach "+target.Host+": "+err.Error(), 502)
+			a.downPage(w, r, target, err, title, p.Name, user)
 		},
 	}
 	rp.ServeHTTP(w, r)

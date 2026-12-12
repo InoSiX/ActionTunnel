@@ -213,7 +213,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if(!POP&&MB.handed&&(!MB.ws||!MB.me)&&mbPopOpen()){el.innerHTML=`<div class="col" style="gap:10px;padding:16px"><h3>Voice is in its own window</h3><p class="small muted">Close that window to bring voice back here.</p><div><button class="btn" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Show the window</button></div></div>`;setTimeout(()=>{if($("#mbc")!==NOWHERE&&!mbPopOpen()){MB.handed=false;mbDraw()}},6500);return}
  if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
   el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">${esc(nodeName(roleId("voice")))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
-   <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="mbPop">${svg("popout",16)}Pop out</button>`}</div>
+   <div class="row" style="gap:8px"><button class="btn pri" data-act="mbCluster">${svg("audio",16)}Join cluster voice</button>${POP?"":`<button type="button" class="btn ghost" data-act="mbPop">${svg("popout",16)}Pop out</button>`}<button type="button" class="btn ghost" data-act="mbInvite" title="A link friends open in a web browser to join voice, without an account">${svg("user",16)}Invite</button></div>
    <p class="xs muted" id="mbinfo"></p>
    <details${c.server?" open":""}><summary class="small">Another Mumble server</summary>
    ${typeof AudioEncoder==="undefined"?'<div class="banner warn small">This browser cannot send or play voice (it lacks WebCodecs). Text works; use the Windows app, Chrome or Edge for voice.</div>':""}
@@ -233,7 +233,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");if(+lg.dataset.n!==MB.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=MB.log.length;if(end)lg.scrollTop=lg.scrollHeight}
   const ci=$("#mbin");if(ci!==NOWHERE)ci.placeholder="Message to "+((MB.chans[cur]||root).name||"the channel");
   [["mbMute",MB.muted,"Unmute","Mute"],["mbDeaf",MB.deaf,"Undeafen","Deafen"]].forEach(([k,on,a,b])=>{const x=document.querySelector(`[data-act="${k}"]`);if(x){x.textContent=on?a:b;x.className="btn sm "+(on?"pri":"ghost");x.setAttribute("aria-pressed",on)}});mbPtt();return}
- el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server||"Cluster voice · "+nodeName(roleId("voice")))}</b><button class="btn sm ghost" data-act="mbBye">Leave</button></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
+ el.innerHTML=`<div class="mbl"><div class="row between"><b class="small">${esc(MB.cfg.server||"Cluster voice · "+nodeName(roleId("voice")))}</b><span class="row nowrap" style="gap:4px">${MB.cfg.server?"":`<button class="btn sm ghost" data-act="mbInvite" title="Invite guests: a link friends open in a web browser to join voice">${svg("user",14)}Invite</button>`}<button class="btn sm ghost" data-act="mbBye">Leave</button></span></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
   <div class="mbm"><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold ${esc(keyName(MBDEV.ptt))})">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
@@ -243,6 +243,36 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
  const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;
  $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
  pttBind($("#mbptt"),()=>mbTalk(true),()=>mbTalk(false))}
+// ---- 0.9.2: Invite guests (voice guest links), as on Android since 0.8.7 ----
+// A link (and its QR code) friends open in a web browser to join the cluster's voice, without
+// Action Tunnel or an account. Lists the links in force (who is in by each, End) and makes new ones.
+const MBG_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 days"]];
+ACT.mbInvite=()=>dialog({title:"Invite guests",cancel:"Close",wide:true,body:'<div id="mbgv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
+ init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);mbgList(d.querySelector("#mbgv"))}});
+async function mbgList(box,err){let r;try{r=await api("/api/voice/guests")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const rooms=[[0,"Lobby"]].concat((r.rooms||[]).map(x=>[x.id,x.name])),links=r.links||[];
+ const sel=(k,o,v)=>`<select name="${k}">${o.map(x=>`<option value="${esc(x[0])}"${x[0]===v?" selected":""}>${esc(x[1])}</option>`).join("")}</select>`;
+ box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge or Safari to join voice, without Action Tunnel or an account. They type a name and talk.</p>
+  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
+  <label class="f">Lasts${sel("hours",MBG_HOURS,24)}</label><label class="f">They start in${sel("room",rooms,0)}</label></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="mbgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="mbgerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}`;
+ const v=k=>box.querySelector(`[name="${k}"]`).value;
+ box.querySelectorAll("[data-mbgend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/voice/guests?id="+encodeURIComponent(b.dataset.mbgend),"DELETE");mbgList(box)}catch(e){mbgList(box,e.message)}});
+ box.querySelector("#mbgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#mbgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
+  try{const m=await api("/api/voice/guests","POST",{hours:+v("hours"),room:+v("room"),label:v("label").trim()});await mbgMade(box,m)}
+  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
+async function mbgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest#"+m.token; // no internet address: this page's own (works at home)
+ const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="mbgback">${svg("plus",14)}Another link</button></div>`;
+ if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
+ else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
+  box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${copyField("Link",m.url,m.url)}
+   <p class="small">Friends open it (or scan the code) in Chrome, Edge or Safari, type a name and talk. It works until ${esc(when(m.exp))}. Copy it now: it is shown only this once.</p>
+   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
+   ${navigator.share?`<div><button class="btn sm" type="button" id="mbgshare">Share…</button></div>`:""}</div></div>`+back;
+  const sh=box.querySelector("#mbgshare");if(sh)sh.onclick=()=>navigator.share({title:"Voice chat",text:"Join me in voice chat: "+m.url}).catch(()=>{})}
+ box.querySelector("#mbgback").onclick=()=>mbgList(box)}
 // Mumble messages are HTML: only text, line breaks, links and pictures are kept. 0.7.7: pictures
 // (an <img> with a data: URL, as Mumla on Android and Mumble send them) show; before, only
 // the text was kept, so a picture from a phone arrived as an empty line.
