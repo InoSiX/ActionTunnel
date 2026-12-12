@@ -110,7 +110,17 @@ const FKIND=[["image",/\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|avif|raw|cr
 const fkind=n=>(FKIND.find(k=>k[1].test(n))||["file"])[0];
 const FKCOL={image:"#59b36b",video:"#c0607d",audio:"#b07cd8",archive:"#e0a33a",disk:"#d4805a",sheet:"#3f9b5f",doc:"#6f86d6",code:"#3fb3b0",app:"#8a8fd8",file:"var(--muted)"};
 const ficon=(e,s)=>e.dir?`<span style="color:var(--accent);display:inline-flex">${svg("folder",s)}</span>`:(k=>`<span style="color:${FKCOL[k]};display:inline-flex">${svg(k==="archive"?"archive":k==="file"?"file":k,s)}</span>`)(fkind(e.name));
-const viewable=n=>/^(image|video|audio)$/.test(fkind(n));
+// 0.9.2: inside the Synology DSM window (Action Tunnel in DSM's own web GUI, through the package's
+// relay) only what the browser shows by itself opens: common pictures, plain music files, PDF
+// and text. Video and the rest have no player there. The web interface is unchanged.
+const IN_DSM=!!window.AT_BASE;
+const DSM_PLAYS=/\.(jpe?g|png|gif|webp|bmp|svg|avif|ico|mp3|wav|ogg|oga|opus|m4a|aac|flac)$/i;
+const viewable=n=>/^(image|video|audio)$/.test(fkind(n))&&(!IN_DSM||DSM_PLAYS.test(n));
+// the address of a file read, also inside the DSM window (where window.open is not rewritten)
+const fsReadUrl=(loc,pv)=>{const u="/api/fs/read?"+(pv?"preview=1&":"")+"loc="+encodeURIComponent(loc);return IN_DSM&&window.AT_FIX?window.AT_FIX(u):u};
+// a file opened inside the DSM window: on the page itself (no pop-out windows there)
+function dsmOpen(P,name){const loc=joinLoc(P.loc,name),e=P.ents.find(x=>x.name===name);
+ if(viewable(name))ACT.fview(name,{dataset:{inline:1},P});else if(/\.pdf$/i.test(name))open(fsReadUrl(loc,true),"_blank","noopener,noreferrer");else textView(loc,e)}
 // 0.7.1: the extension has a column of its own; the name shows without it
 const fext=n=>{const m=/\.((tar\.(gz|bz2|xz|zst))|[^./\s]{1,8})$/i.exec(n);return m&&m.index>0?m[1]:""};
 const fstem=n=>{const x=fext(n);return x?n.slice(0,-x.length-1):n};
@@ -137,7 +147,7 @@ function paneActions(i){const P=F.panes[i],n=P.sel.size,el=$("#pact"+i);if(el===
  ${files.length&&!P.cached&&canAny("files.download")?`<button class="btn sm" data-act="paneDownload" data-arg="${i}">${svg("down",16)}Download</button>`:""}
  ${files.length===1&&n===1&&!P.cached&&openablePC(P.loc)?`<button class="btn sm" data-act="paneOpenPC" data-arg="${i}" title="Open it on that PC, as a double-click there would">${svg("play",16)}Open on ${esc(openablePC(P.loc).name)}</button>`:""}
  ${files.length===1&&n===1&&isArchive(files[0].name)?`<button class="btn sm" data-act="paneArchive" data-arg="${i}">${svg("archive",16)}Open archive</button>`:""}
- ${files.length===1&&/\.(png|jpe?g|gif|webp|txt|log|md|json|csv|pdf|mp4|mp3)$/i.test(files[0].name)?`<button class="btn sm" data-act="panePreview" data-arg="${i}">${svg("eye",16)}Preview</button>`:""}
+ ${files.length===1&&/\.(png|jpe?g|gif|webp|txt|log|md|json|csv|pdf|mp4|mp3)$/i.test(files[0].name)&&(!IN_DSM||poppable(files[0].name))?`<button class="btn sm" data-act="panePreview" data-arg="${i}">${svg("eye",16)}Preview</button>`:""}
  ${n===1&&!P.cached?`<button class="btn sm" data-act="paneRename" data-arg="${i}">Rename</button>`:""}${!P.cached?`<button class="btn sm danger" data-act="paneDelete" data-arg="${i}">Delete</button>`:""}`:"";
  const s0=F.panes[0].sel.size,s1=F.panes[1].sel.size,b=$("#copybtn");if(b){b.disabled=!(s0||s1)||!canAny("files.transfer");b.textContent=s0?"Copy to right →":s1?"← Copy to left":"Copy"}
  const si=$("#selinfo");if(si)si.textContent=""}
@@ -170,7 +180,7 @@ ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel
  loadPane(+a);if(!bad.length){toast("Deleted");return}
  dialog({title:bad.length===1&&!done?esc(bad[0][0])+" was not deleted":`${bad.length} of ${bad.length+done} not deleted`,cancel:"Close",body:`<p class="small">${done?done+" deleted. ":""}These could not be deleted:</p><ul class="small" style="margin:6px 0 8px 18px">${bad.map(([n,m])=>`<li><b>${esc(n)}</b>: ${esc(m)}</li>`).join("")}</ul><p class="xs muted">${esc(delHint(bad[0][1]))}</p>`})};
 ACT.paneDownload=a=>{const P=F.panes[+a];P.ents.filter(e=>P.sel.has(e.name)&&!e.dir).forEach((e,k)=>setTimeout(()=>{const l=document.createElement("a");l.href="/api/fs/read?loc="+encodeURIComponent(joinLoc(P.loc,e.name));l.download=e.name;document.body.appendChild(l);l.click();l.remove()},k*400))};
-ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];open("/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,nm)),"_blank","noopener,noreferrer")};
+ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];if(IN_DSM){dsmOpen(P,nm);return}open(fsReadUrl(joinLoc(P.loc,nm),true),"_blank","noopener,noreferrer")};
 ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+locLabel(P.loc),wide:true,fields:[{key:"q",label:"Name contains",required:true}],ok:"Search",
  onOk:async(v,d)=>{const r=await api("/api/fs/search?loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
   d.querySelector("#sres")?.remove();d.querySelector(".db").insertAdjacentHTML("beforeend",`<div id="sres" class="filelist"><table><tbody>${r.results.map(x=>`<tr><td>${svg(x.dir?"folder":"file",16)} <a href="#" data-act="paneJump" data-pane="${a}" data-arg="${esc(joinLoc(P.loc,(x.path||"").replace(/^\//,"").split("/").slice(0,-1).join("/")))}">${esc(x.path)}</a></td><td class="r small muted">${x.dir?"":bytes(x.size)}</td></tr>`).join("")||'<tr><td class="empty">No matches</td></tr>'}</tbody></table></div>`);return false}})};
@@ -320,8 +330,8 @@ async function sendToPhone(sp){const dev=sp.dst.split("/")[1];if(!await confirmD
 // ---------- viewer (0.6.9): photos and videos in the folder, Left and Right for the next ----------
 ACT.fview=(a,b)=>{const i=+b.dataset.pane;
  // 0.8.2b: video and music open in the media player window (as a double-click does), from the play button and right-click › Play too
- if(!b.dataset.inline&&/^(video|audio)$/.test(fkind(a))&&poppable(a)){mediaPop(i,a);return}
- const P=F.panes[i],list=P.ents.filter(e=>!e.dir&&viewable(e.name)&&fileMatch(P.filter,e.name));let k=Math.max(0,list.findIndex(e=>e.name===a));
+ if(!IN_DSM&&!b.dataset.inline&&/^(video|audio)$/.test(fkind(a))&&poppable(a)){mediaPop(i,a);return}
+ const P=b.P||F.panes[i],list=P.ents.filter(e=>!e.dir&&viewable(e.name)&&fileMatch(P.filter,e.name));let k=Math.max(0,list.findIndex(e=>e.name===a));
  let v=document.getElementById("fviewer");if(v)v.remove();v=document.createElement("div");v.id="fviewer";v.setAttribute("role","dialog");v.setAttribute("aria-label","Viewer");v.tabIndex=-1;document.body.appendChild(v);
  const src=e=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,e.name));
  const show=()=>{const e=list[k],kind=fkind(e.name);
@@ -399,11 +409,11 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
  const add=(icon,label,fn,cls)=>it.push({icon,label,fn,cls});
  if(one&&one.dir)add("folder","Open folder",()=>ACT.paneCd(joinLoc(P.loc,one.name),{dataset:{pane:i}}));
  if(one&&!one.dir&&!P.cached){
-  if(k==="video"||k==="audio")add("play","Play",()=>ACT.fview(one.name,{dataset:{pane:i}}));
-  if(k==="image")add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
+  if((k==="video"||k==="audio")&&viewable(one.name))add("play","Play",()=>ACT.fview(one.name,{dataset:{pane:i}}));
+  if(k==="image"&&viewable(one.name))add("image","Open",()=>ACT.fview(one.name,{dataset:{pane:i}}));
   if(isText(one.name)&&!/^(image|video|audio|archive|app|disk)$/.test(k))add("doc","Open",()=>textView(joinLoc(P.loc,one.name),one));
-  if(/\.pdf$/i.test(one.name))add("doc","Open",()=>mediaPop(i,one.name));
-  if(poppable(one.name))add("popout","Open in a window",()=>mediaPop(i,one.name));
+  if(/\.pdf$/i.test(one.name))add("doc","Open",()=>IN_DSM?dsmOpen(P,one.name):mediaPop(i,one.name));
+  if(poppable(one.name)&&!IN_DSM)add("popout","Open in a window",()=>mediaPop(i,one.name));
   if(isArchive(one.name))add("archive","Extract…",()=>archiveOpen(joinLoc(P.loc,one.name),F.panes[1-i].loc||P.loc));
   if(WV&&(k==="video"||k==="audio"))add("play","Open in an app on this PC…",()=>wtOpenWith(joinLoc(P.loc,one.name),one.name));
   if(openablePC(P.loc))add("pc","Open on "+openablePC(P.loc).name,()=>ACT.paneOpenPC(String(i)))}
@@ -425,8 +435,8 @@ document.addEventListener("scroll",e=>{const m=document.getElementById("fctx");i
 // a text file, read in a window (0.7.0)
 async function textView(loc,e){const name=loc.split("/").pop(),url="/api/fs/read?preview=1&loc="+encodeURIComponent(loc),big=e&&e.size>4<<20;
  await dialog({title:name,wide:true,cancel:"Close",extra:`<a class="btn" href="${url.replace("preview=1&","")}" download="${esc(name)}">${svg("download",16)}Download</a>`,
-  body:`<p class="xs muted">${esc(locLabel(loc.split("/").slice(0,-1).join("/")))}${e?" · "+bytes(e.size):""}${big?" · the first 4 MB":""}</p><pre class="ftext" tabindex="0"><span class="spin"></span></pre>`,
-  init:async d=>{const pre=d.querySelector(".ftext");try{const r=await fetch(url,{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||"Could not read it ("+r.status+")");
+  body:`<p class="xs muted">${esc(locLabel(loc.split("/").slice(0,-1).join("/")))}${e?" · "+bytes(e.size):""}${big?" · the first 4 MB":""}</p><pre class="ftext" tabindex="0"><span class="spin"></span></pre><label class="row xs muted" style="gap:6px;margin-top:6px"><input type="checkbox" data-wrap checked>Wrap long lines</label>`,
+  init:async d=>{const pre=d.querySelector(".ftext"),w=d.querySelector("[data-wrap]");w.onchange=()=>{pre.style.whiteSpace=w.checked?"pre-wrap":"pre";pre.style.wordBreak=w.checked?"break-word":"normal"};try{const r=await fetch(url,{credentials:"same-origin",headers:big?{Range:"bytes=0-4194303"}:{}});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||"Could not read it ("+r.status+")");
    let t=await r.text();if(t.length>4<<20)t=t.slice(0,4<<20);pre.textContent=t||"(empty)"}catch(err){pre.innerHTML=`<span class="crit">${esc(err.message)}</span>`}}})}
 
 // packing files into one archive (0.7.0): the device that holds them does it, with libarchive
@@ -456,4 +466,4 @@ document.addEventListener("mouseover",e=>{if(e.target.closest("#fthumb.fhelp"))r
 
 // double-click a file (0.7.1): pictures, video, music, PDF and text open in a window of their own
 document.addEventListener("dblclick",e=>{const tr=e.target.closest(".filelist tr[data-fn]");if(!tr||e.target.closest("input,button,a"))return;const i=+tr.dataset.pane,P=F.panes[i];if(!P||P.cached)return;
- const nm=tr.dataset.fn;if(poppable(nm)){e.preventDefault();mediaPop(i,nm)}else if(isArchive(nm))archiveOpen(joinLoc(P.loc,nm),F.panes[1-i].loc||P.loc);else toast("This kind of file has no viewer. Right-click it for more.")});
+ const nm=tr.dataset.fn;if(poppable(nm)){e.preventDefault();mediaPop(i,nm)}else if(isArchive(nm))archiveOpen(joinLoc(P.loc,nm),F.panes[1-i].loc||P.loc);else toast(IN_DSM&&/^(video|audio|image)$/.test(fkind(nm))?"This kind of file does not play in the DSM window. Open the full web interface or the app to play it.":"This kind of file has no viewer. Right-click it for more.")});
