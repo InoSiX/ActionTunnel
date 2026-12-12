@@ -32,6 +32,8 @@ type wuiTicket struct {
 	// 0.7.8: sign in for the user: an ASUS router addon with its user name and password
 	// signs in to the router when the page opens, so its sign-in page is skipped
 	kind, user, pass string
+	by               string // 0.9.2: the account that opened it, for the offline page's Wake button
+	title            string // the device's (or addon's) name
 }
 
 var wui = struct {
@@ -138,7 +140,7 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	n.WebUI = a.webSchemeProbe(n.WebUI, false) // 0.7.6: HTTPS or HTTP, whichever answers
 	t := randHex(16)
 	wui.Lock()
-	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start, kind: autoKind, user: autoUser, pass: autoPass}
+	wui.tickets[t] = wuiTicket{target: n.WebUI, expires: time.Now().Add(2 * time.Minute), start: start, kind: autoKind, user: autoUser, pass: autoPass, by: c.Name, title: n.Name}
 	port, mapped, err := wui.port, wui.mapped, wui.err
 	wui.Unlock()
 	host := r.Host
@@ -170,7 +172,7 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 		var sid string
 		if ok && time.Now().Before(tk.expires) {
 			sid = randHex(24)
-			wui.sessions[sid] = wuiTicket{target: tk.target, expires: time.Now().Add(8 * time.Hour)}
+			wui.sessions[sid] = wuiTicket{target: tk.target, expires: time.Now().Add(8 * time.Hour), by: tk.by, title: tk.title}
 		}
 		wui.Unlock()
 		if sid == "" {
@@ -220,7 +222,19 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad target", 500)
 		return
 	}
+	// 0.9.2: the device being off or asleep gets a page saying so, with a Wake button
+	if r.URL.Path == "/__at/wake" && r.Method == http.MethodPost {
+		a.downWake(w, r, u.Hostname(), s.by)
+		return
+	}
+	if a.knownDown(u) {
+		a.downPage(w, r, u, nil, s.title, s.target, s.by)
+		return
+	}
 	p := httputil.NewSingleHostReverseProxy(u)
+	p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		a.downPage(w, r, u, err, s.title, s.target, s.by)
+	}
 	p.Transport = wuiTransport // DSM's own certificate, on the home network; one transport for all requests (0.6.6)
 	base := p.Director
 	p.Director = func(q *http.Request) {
