@@ -72,7 +72,7 @@ func (a *App) webUIRelayLoop() {
 			if err == nil {
 				wui.port, wui.mapped, wui.err = ext, true, ""
 			} else {
-				wui.mapped, wui.err = false, err.Error()
+				wui.port, wui.mapped, wui.err = port, false, err.Error() // an old outside port no longer applies
 			}
 			wui.Unlock()
 		}
@@ -141,6 +141,13 @@ func (a *App) hWebUITicket(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	host := r.Host
 	if h, _, e := net.SplitHostPort(host); e == nil {
 		host = h
+	}
+	// 0.8.7: wui.port is the router's outside port, which only works from the internet.
+	// A page opened on this device, on the home network or in the VPN reaches the relay
+	// at its own port: the outside one is closed there ("localhost refused to connect"
+	// once another device held the outside port 47113 and this one got another number).
+	if hostInside(host) {
+		port = a.webUIPort()
 	}
 	writeJSON(w, 200, map[string]any{"url": "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/__at/open?t=" + t,
 		"mapped": mapped, "error": err, "port": port,
@@ -255,3 +262,10 @@ func (a *App) serveWebUIRelay(w http.ResponseWriter, r *http.Request) {
 }
 
 var wuiTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: nil, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}
+
+// hostInside: the page was opened by a name or address that does not come in through the
+// router (this device, a home-network address, the VPN, a .local or bare name).
+func hostInside(host string) bool {
+	h := strings.ToLower(strings.Trim(host, "[]"))
+	return privateIP(h) || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || (net.ParseIP(h) == nil && !strings.Contains(h, "."))
+}
