@@ -12,3 +12,9 @@
 - **Drag to transfer.** Drag items from one pane to the other, onto a folder in either pane, or onto a folder in the sidebar, then choose Copy or Move. The devices move the data directly, so the window can be closed while it runs. The arrow in each pane's header copies the selection to the other pane.
 - **Drop files from your computer.** Files and whole folders dragged in from the computer upload to wherever they are dropped: a folder tile, a sidebar folder, or the open folder of a pane. Progress shows in the status bar, with a button to stop.
 - Keys: Backspace goes up, Alt + arrows go back and forward, Tab switches panes, Ctrl + A selects all, Enter opens, F5 refreshes.
+
+## Network fixes
+- **UPnP searches from every home-network adapter.** A device with several network cards (or a VPN adapter) now finds the router through each of them, which fixes the yellow warning on PCs where the search went out the wrong card.
+- **Devices no longer take the Cluster Master's outside ports.** A device that once mapped one of the Cluster Master's ports through UPnP lets it go and picks another.
+- **Open router page works on the home network.** The ASUS "open router page" link uses this device's own relay port when you are at home.
+- **Front door falls back to the ASUS router's port forward**, for the hand-off too.
