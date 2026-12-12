@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,13 @@ func TestPhoneReinstallReplacesEntry(t *testing.T) {
 // Pairing the same app twice through /api/pair leaves one entry.
 func TestPairAgainSameInstall(t *testing.T) {
 	a, h := mcpTestApp(t)
-	vd := t.TempDir()
+	// Pairing saves in the background, so the folder can still be written to when the
+	// test ends: removed without failing the test (t.TempDir fails on "not empty").
+	vd, err := os.MkdirTemp("", "pairagain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { time.Sleep(200 * time.Millisecond); os.RemoveAll(vd) })
 	v, err := openVault(vd)
 	if err != nil {
 		t.Fatal(err)
