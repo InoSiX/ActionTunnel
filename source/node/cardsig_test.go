@@ -537,15 +537,14 @@ func TestAuthThrottlingAndOracles(t *testing.T) {
 	a, h := f.a, f.h
 	signedPut(t, a, "settings", "site", SiteSettings{WebInternet: true, LockoutN: 3, PushKey: "oldpushkey"}, "root", f.root)
 
-	// hAccountRequest: repeated taken-username failures trigger per-IP throttle.
-	for i := 0; i < 3; i++ {
-		w := callFrom(h, "192.168.50.2", "POST", "/api/account/request", "", `{"user":"alice","password":"some-password-1"}`)
-		if w.Code != 409 {
-			t.Fatalf("account request try %d: %d %s", i+1, w.Code, w.Body)
+	// 0.9.2: account requests are off; the endpoint never creates a user or reveals names.
+	for _, u := range []string{"alice", "brandnew"} {
+		if w := callFrom(h, "192.168.50.2", "POST", "/api/account/request", "", `{"user":"`+u+`","password":"some-password-1"}`); w.Code != 410 {
+			t.Fatalf("account request for %s: want 410, got %d %s", u, w.Code, w.Body)
 		}
 	}
-	if w := callFrom(h, "192.168.50.2", "POST", "/api/account/request", "", `{"user":"brandnew","password":"some-password-1"}`); w.Code != 429 {
-		t.Fatalf("expected 429 throttle on hAccountRequest, got %d %s", w.Code, w.Body)
+	if a.db.Recs[rkey("user", "brandnew")] != nil {
+		t.Fatal("account request created a user")
 	}
 
 	// hLoginQR: repeated invalid QR logins trigger per-IP throttle.

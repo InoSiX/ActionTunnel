@@ -19,7 +19,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
-enum class Screen { Sites, Pair, Login, Request, Reset, Main }
+enum class Screen { Sites, Pair, Login, Reset, Main }
 
 object AppState {
     lateinit var ctx: Context
