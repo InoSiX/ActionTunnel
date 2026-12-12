@@ -111,7 +111,7 @@ func fdReserved(name string) bool {
 		return true
 	}
 	switch name {
-	case "api", "assets", "guest", "mcp", "dsm.cgi", "favicon.ico", "robots.txt", ".well-known":
+	case "api", "assets", "guest", "mcp", "webcopy", "dsm.cgi", "favicon.ico", "robots.txt", ".well-known":
 		return true
 	}
 	return false
@@ -850,7 +850,45 @@ func (a *App) hFrontDoor(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{"cfg": cfg, "status": st, "holder": holder, "holderName": holderName, "isHolder": holder == self, "insidePort": port,
-		"url": link, "webInternet": webInternet, "asus": asus, "views": views})
+		"url": link, "webInternet": webInternet, "asus": asus, "views": views, "fixed": a.frontDoorFixed()})
+}
+
+// frontDoorFixed: what the front door already answers by itself (not configurable), and
+// what keeps its own port, as listed under the front door's settings.
+func (a *App) frontDoorFixed() map[string]any {
+	a.mu.Lock()
+	p := a.node.Port
+	a.mu.Unlock()
+	web := "TCP " + strconv.Itoa(p)
+	by := map[string][]string{}
+	for k, v := range fdViews {
+		by[v] = append(by[v], k)
+	}
+	screens := []map[string]any{}
+	for v, ns := range by {
+		sort.Slice(ns, func(i, j int) bool { return ns[i] == v || (ns[j] != v && ns[i] < ns[j]) })
+		screens = append(screens, map[string]any{"view": v, "names": ns, "port": web})
+	}
+	sort.Slice(screens, func(i, j int) bool { return screens[i]["view"].(string) < screens[j]["view"].(string) })
+	own := []map[string]any{
+		{"names": []string{""}, "what": "The web interface and the apps", "port": web},
+		{"names": []string{"api"}, "what": "The apps' and the web interface's API", "port": web},
+		{"names": []string{"assets", "favicon.ico", "robots.txt"}, "what": "The web interface's files", "port": web},
+		{"names": []string{"guest"}, "what": "Guest links", "port": web},
+		{"names": []string{"webcopy"}, "what": "Web copies", "port": web},
+		{"names": []string{"mcp"}, "what": "Claude (MCP)", "port": web},
+		{"names": []string{"dsm.cgi", ".well-known"}, "what": "Reserved", "port": web},
+	}
+	apart := []map[string]any{
+		{"what": "The front door itself (from outside)", "port": "TCP " + strconv.Itoa(p+5)},
+		{"what": "Devices and apps, directly", "port": web},
+		{"what": "Relayed device web pages", "port": "TCP " + strconv.Itoa(p+3)},
+		{"what": "VPN", "port": "UDP " + strconv.Itoa(vpnPort)},
+		{"what": "Remote screen relay", "port": "UDP " + strconv.Itoa(p+4)},
+		{"what": "Voice (Mumble apps)", "port": "TCP " + strconv.Itoa(mumblePort)},
+		{"what": "Chat (IRC apps)", "port": "TCP " + strconv.Itoa(ircPort)},
+	}
+	return map[string]any{"screens": screens, "own": own, "apart": apart}
 }
 
 func (a *App) hFrontDoorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {

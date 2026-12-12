@@ -128,6 +128,13 @@ func TestFrontDoorPaths(t *testing.T) {
 	if c := a.frontDoorCfg(); !c.On || len(c.Paths) != 2 || c.outPort() != 443 {
 		t.Fatalf("saved %+v", c)
 	}
+	// the names Action Tunnel already answers, listed with their ports
+	if w := call(h, "GET", "/api/frontdoor", tokRoot, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"view":"voice"`) || !strings.Contains(w.Body.String(), `"UDP 47112"`) {
+		t.Fatalf("fixed names: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "POST", "/api/frontdoor", tokRoot, `{"fdOn":true,"fdPaths":[{"name":"webcopy","target":"http://1.2.3.4"}]}`); w.Code != 400 {
+		t.Fatalf("webcopy taken by a page: %d", w.Code)
+	}
 	f := a.frontDoor(h)
 	req := func(method, p, cookie string, hdr ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://myhome.asuscomm.com"+p, nil)
