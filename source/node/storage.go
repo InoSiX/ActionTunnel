@@ -22,6 +22,8 @@ type Entry struct {
 	Dir  bool   `json:"dir"`
 	Size int64  `json:"size"`
 	Mod  int64  `json:"mod"`
+	// Tree: a folder's total size, from the live index (0.9.1); 0 when not known
+	Tree int64 `json:"tree,omitempty"`
 }
 
 var errNoAppend = errors.New("this storage cannot resume a partial upload")

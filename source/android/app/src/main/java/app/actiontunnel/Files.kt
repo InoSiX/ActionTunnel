@@ -477,6 +477,7 @@ fun EntryRow(p: Pane, e: JSONObject, source: Boolean, onFocus: () -> Unit) {
             if (dir) Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
             else Text(name, Modifier.basicMarquee(), maxLines = 1, fontSize = 14.sp)
             if (!dir) Text("${bytes(e.d("size"))} · ${whenStr(e.l("mod")).substringBefore(",")}", color = muted(), fontSize = 11.sp, maxLines = 1)
+            else if (e.d("tree") > 0) Text(bytes(e.d("tree")), color = muted(), fontSize = 11.sp, maxLines = 1) // 0.9.1: folder size from the index
         }
     }
     androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
@@ -493,7 +494,7 @@ fun SourceBar(ctx: android.content.Context, onOk: () -> Unit, onRename: () -> Un
     val items = st.src.entries.filter { it.s("name") in st.sel }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         SmallIcon(Icons.Outlined.Close, "Clear selection") { st.sel.clear() }
-        Text("${st.sel.size} · ${bytes(items.sumOf { it.d("size") })}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("${st.sel.size} · ${bytes(items.sumOf { if (it.b("dir")) it.d("tree") else it.d("size") })}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (st.src.cached == 0L && !isPhoneLoc(st.src.loc)) {
             if (items.any { !it.b("dir") } && AppState.canAny("files.download")) SmallIcon(Icons.Outlined.Download, "Download to this phone") {
                 items.filter { !it.b("dir") }.forEach { Downloads.add(ctx, st.src.loc.trimEnd('/') + "/" + it.s("name"), it.s("name"), it.l("size")) }

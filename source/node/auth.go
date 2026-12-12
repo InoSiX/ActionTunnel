@@ -377,6 +377,16 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 					a.hTunnelRelay(w, r, c, t)
 					return
 				}
+				// 0.9.1: a sleeping device's disks, from the saved measurement
+				if r.URL.Path == "/api/disk/usage" {
+					a.mu.Lock()
+					off := !a.isOnline(t)
+					a.mu.Unlock()
+					if off {
+						a.diskUsageStored(w, r, c, t)
+						return
+					}
+				}
 				a.proxy(w, r, c, t)
 				return
 			}

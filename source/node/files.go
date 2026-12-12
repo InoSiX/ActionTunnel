@@ -211,6 +211,16 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, map[string]any{"stamp": stamp})
 		return
 	}
+	// 0.9.1: each folder's total size, from the live index (blank until it is read)
+	if l.Kind == "n" && l.ID == a.node.NodeID {
+		if sizes := live.dirSizes(l.Folder, l.Path); sizes != nil {
+			for i := range ents {
+				if ents[i].Dir {
+					ents[i].Tree = sizes[ents[i].Name]
+				}
+			}
+		}
+	}
 	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
 	if l.Kind == "n" && a.folderIsSysRoot(l.Folder) {
 		out["sysRoot"] = true // the whole system disk: the page warns before changes (0.7.1)
@@ -645,6 +655,7 @@ type IndexEntry struct {
 	S int64  `json:"s"`
 	M int64  `json:"m"`
 	D bool   `json:"d,omitempty"`
+	T int64  `json:"t,omitempty"` // a folder's total size (0.9.1)
 }
 
 type FolderIndex struct {
@@ -664,7 +675,7 @@ func (ix *FolderIndex) list(folder, p string) []Entry {
 			continue
 		}
 		if rest, ok := strings.CutPrefix(e.P, prefix); ok && rest != "" && !strings.Contains(rest, "/") {
-			out = append(out, Entry{Name: rest, Dir: e.D, Size: e.S, Mod: e.M})
+			out = append(out, Entry{Name: rest, Dir: e.D, Size: e.S, Mod: e.M, Tree: e.T})
 		}
 	}
 	sortEntries(out)
@@ -688,11 +699,26 @@ func (ix *FolderIndex) search(folder, p, q string) []map[string]any {
 	return out
 }
 
+// buildIndex gives this device's index of its published folders. 0.9.1: written from the
+// live index (liveindex.go), which keeps itself current; while that is still on its first
+// read, the last index made stands, and only a device with none at all reads its folders here.
 func (a *App) buildIndex() *FolderIndex {
 	a.mu.Lock()
 	folders := append([]Folder{}, a.node.Folders...)
 	id := a.node.NodeID
 	a.mu.Unlock()
+	live.sync(folders, a.cpuIdle)
+	if ix, ok := live.flatten(id, 200000, 2*time.Second); ok {
+		liveFlatVer.Store(live.version())
+		a.vault.Save("index-"+id+".dat", ix) // browsable while asleep, also after a restart
+		return ix
+	}
+	a.mu.Lock()
+	old := a.indexes[id]
+	a.mu.Unlock()
+	if old != nil {
+		return old
+	}
 	ix := &FolderIndex{Node: id, At: time.Now().Unix()}
 	const max = 200000
 	for _, f := range folders {
@@ -748,11 +774,14 @@ func (a *App) indexLoop() {
 			a.mu.Lock()
 			own := a.indexes[a.node.NodeID]
 			a.mu.Unlock()
-			// rebuilt while the processor is more or less idle (0.6.3): a due rebuild waits for
-			// a quiet moment, up to two hours; a first index or a manual one does not wait
-			due := own == nil || indexDirty.Load() || time.Since(time.Unix(own.At, 0)) > 30*time.Minute
-			if due && (own == nil || indexNow.Swap(false) || a.cpuIdle() || time.Since(time.Unix(own.At, 0)) > 2*time.Hour) {
-				indexDirty.Store(false)
+			// 0.9.1: the live index keeps itself current at low priority; this only writes it
+			// out for the other devices when it changed
+			a.mu.Lock()
+			folders := append([]Folder{}, a.node.Folders...)
+			a.mu.Unlock()
+			live.sync(folders, a.cpuIdle)
+			indexDirty.Store(false)
+			if own == nil || live.version() != liveFlatVer.Load() {
 				ix := a.buildIndex()
 				a.mu.Lock()
 				a.indexes[ix.Node] = ix
@@ -773,6 +802,9 @@ func (a *App) indexLoop() {
 
 // indexDirty is set when files change through the app, so the index is rebuilt soon.
 var indexDirty atomic.Bool
+
+// liveFlatVer: the live index's version when the flat index was last written from it.
+var liveFlatVer atomic.Int64
 
 func (a *App) fetchIndex(id string) {
 	a.mu.Lock()
@@ -867,6 +899,7 @@ func (a *App) fetchStoredIndexes(peers []string) {
 
 // hIndexRefresh: "Update index" on a device (0.6.3).
 func (a *App) hIndexRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	live.rescanAll()
 	ix := a.buildIndex()
 	a.mu.Lock()
 	a.indexes[ix.Node] = ix
@@ -915,7 +948,7 @@ func (a *App) hPeerIndex(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	ix := a.indexes[a.node.NodeID]
 	a.mu.Unlock()
-	if ix == nil || indexDirty.Swap(false) || time.Since(time.Unix(ix.At, 0)) > 30*time.Minute {
+	if ix == nil || live.version() != liveFlatVer.Load() {
 		ix = a.buildIndex()
 		a.mu.Lock()
 		a.indexes[ix.Node] = ix

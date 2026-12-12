@@ -32,6 +32,7 @@ type usageItem struct {
 	Files int64  `json:"files"`
 	Mod   int64  `json:"mod"`
 	Err   string `json:"err,omitempty"`
+	Other bool   `json:"other,omitempty"` // the files and small folders not listed one by one
 }
 
 type usageResult struct {
@@ -44,6 +45,9 @@ type usageResult struct {
 	Virtual  bool        `json:"virtual,omitempty"` // a kernel file system (/proc, /sys): nothing counted
 	VolTotal uint64      `json:"volTotal,omitempty"`
 	VolFree  uint64      `json:"volFree,omitempty"`
+	Indexed  bool        `json:"indexed,omitempty"` // answered from the live index (0.9.1)
+	IndexAt  int64       `json:"indexAt,omitempty"`
+	Stored   bool        `json:"stored,omitempty"` // a saved copy: the device is asleep or offline; information only
 	Took     int64       `json:"tookMs"`
 	At       int64       `json:"at"`
 }
@@ -185,8 +189,36 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, err.Error())
 		return
 	}
+	// a sleeping device (0.9.1): from the index other devices keep of its folders
+	if l.Kind == "n" && !c.Proxied {
+		a.mu.Lock()
+		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
+		ix := a.indexes[l.ID]
+		a.mu.Unlock()
+		if off {
+			if ix == nil {
+				fail(w, 409, "that device is asleep and no saved index exists yet; wake it to measure")
+				return
+			}
+			writeJSON(w, 200, ix.usage(l.Folder, l.Path))
+			return
+		}
+	}
 	if a.fsRoute(w, r, c, l) {
 		return
+	}
+	// 0.9.1: answered at once from the live index of the published folder
+	if l.Kind == "n" && l.ID == a.node.NodeID {
+		if res := live.usage(l.Folder, l.Path, r.URL.Query().Get("fresh") == "1"); res != nil {
+			res.Path = "/" + cleanRel(l.Path)
+			if f := a.folderByName(l.Folder); f != nil {
+				if t, fr, ok := diskSpace(filepath.Join(f.Path, filepath.FromSlash(cleanRel(l.Path)))); ok {
+					res.VolTotal, res.VolFree = t, fr
+				}
+			}
+			writeJSON(w, 200, res)
+			return
+		}
 	}
 	st, err := a.openStore(l, nil)
 	if err != nil {
@@ -224,7 +256,31 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	// 0.9.1: another device's disks, from the copy this device keeps (it is asleep)
+	if of := r.URL.Query().Get("of"); of != "" && of != a.node.NodeID {
+		a.diskUsageStored(w, r, c, of)
+		return
+	}
 	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	fresh := r.URL.Query().Get("fresh") == "1"
+	// 0.9.1: at once from this device's own disk index (measured daily while quiet);
+	// "Measure again" reads the disk now
+	diskIdx.Lock()
+	own := diskIdx.own
+	diskIdx.Unlock()
+	if own != nil && p != "" && !fresh {
+		if res, parent, ok := own.usage(p); ok {
+			if t, f, ok := diskSpace(p); ok {
+				res.VolTotal, res.VolFree = t, f
+			}
+			out := map[string]any{"usage": res, "sep": string(filepath.Separator)}
+			if parent != "" {
+				out["parent"] = parent
+			}
+			writeJSON(w, 200, out)
+			return
+		}
+	}
 	if p == "" { // the volumes
 		vols := []map[string]any{}
 		for _, d := range diskList() {
@@ -238,7 +294,7 @@ func (a *App) hDiskUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	p = filepath.Clean(p)
-	res, err := scanUsage(p, usageCacheKey(p, "disk", false, nil), nil, 30*time.Second, r.URL.Query().Get("fresh") == "1")
+	res, err := scanUsage(p, usageCacheKey(p, "disk", false, nil), nil, 30*time.Second, fresh)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
