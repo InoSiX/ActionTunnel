@@ -49,8 +49,12 @@ ACT.startup=async(v,t)=>{const lb=t.closest(".swl"),tx=lb&&lb.querySelector(".sw
 const F={roots:null,panes:[{loc:"",ents:[],sel:new Set(),cached:false,gen:0},{loc:"",ents:[],sel:new Set(),cached:false,gen:0}]};
 function locLabel(loc){if(!loc)return"";const p=loc.split("/");if(p[0]==="p"){const ph=((F.roots||{}).phones||[]).find(x=>x.id===p[1]);return ph?ph.name:"Phone"}if(p[0]==="n")return [nodeName(p[1])].concat(p.slice(2)).join(" / ");const s=(S.site.storage||[]).find(x=>x.id===p[1]);return [s?s.name:p[1]].concat(p.slice(2)).join(" / ")}
 const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
-VIEWS.files=async V=>{
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="xferOpen" title="A window of its own: drag between a source and a destination, or drop files from this computer">${svg("popout",16)}Transfer window</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+// 0.9.2: the Files tab shows the explorer view (views-xfer.js) unless the classic two-list
+// view is chosen; the choice is kept in this browser
+const filesClassic=()=>{try{return localStorage.getItem("at_files_view")==="classic"}catch(e){return false}};
+ACT.filesView=a=>{try{localStorage.setItem("at_files_view",a)}catch(e){}route()};
+VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of [0,1]){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
@@ -347,13 +351,13 @@ document.addEventListener("dragstart",e=>{const tr=e.target.closest&&e.target.cl
  if(!P.sel.has(tr.dataset.ent)){P.sel=new Set([tr.dataset.ent]);$$(`#pane${i} tr.sel`).forEach(r=>r.classList.remove("sel"));tr.classList.add("sel")}
  FD.src={pane:i,loc:P.loc,names:[...P.sel]};e.dataTransfer.effectAllowed="copyMove";e.dataTransfer.setData("text/plain",FD.src.names.join("\n"));
  const g=document.createElement("div");g.className="fdghost";g.textContent=FD.src.names.length>1?FD.src.names.length+" items":FD.src.names[0];document.body.appendChild(g);e.dataTransfer.setDragImage(g,10,10);setTimeout(()=>g.remove(),0)});
-document.addEventListener("dragover",e=>{if(S.view!=="files")return;const t=dropTarget(e),ext=!FD.src&&[...(e.dataTransfer.types||[])].includes("Files");
+document.addEventListener("dragover",e=>{if(S.view!=="files"||e.target.closest&&e.target.closest("#xw"))return;const t=dropTarget(e),ext=!FD.src&&[...(e.dataTransfer.types||[])].includes("Files");
  $$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||(!FD.src&&!ext)||t.self){dragTip("");return}
  if(FD.src&&t.loc===FD.src.loc&&!t.tr){dragTip("");return}
  e.preventDefault();e.dataTransfer.dropEffect=FD.src?"move":"copy";if(t.tr)t.tr.classList.add("fdover");dragTip("Place in "+t.label,e.clientX,e.clientY)});
 document.addEventListener("dragleave",e=>{if(!e.relatedTarget)dragTip("")});
 document.addEventListener("dragend",()=>{FD.src=null;dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"))});
-document.addEventListener("drop",async e=>{if(S.view!=="files")return;const t=dropTarget(e);dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||t.self)return;
+document.addEventListener("drop",async e=>{if(S.view!=="files"||e.target.closest&&e.target.closest("#xw"))return;const t=dropTarget(e);dragTip("");$$(".pane tr.fdover").forEach(r=>r.classList.remove("fdover"));if(!t||t.self)return;
  if(!FD.src){const fl=[...(e.dataTransfer.files||[])];if(!fl.length)return;e.preventDefault();if(t.loc.startsWith("p/")){toast("Copy files to the phone from a device or storage");return}
   // 0.7.6: files from the computer ask too. Move is offered in the Windows app, which can put
   // the originals in the Recycle Bin once every upload has finished; a browser cannot.
