@@ -919,3 +919,32 @@ type phoneInfo struct {
 	App, IP string
 	Via     string
 }
+
+// clusterOutsidePortsLocked (0.8.7): outside TCP ports this device must not ask the
+// router for. A hand-made forward on the router does not show in its UPnP list, so a
+// mapping on the Cluster Master's ports could look free and then either never get the
+// traffic or take it away from the Cluster Master. Holds a.mu.
+func (a *App) clusterOutsidePortsLocked() map[int]bool {
+	out := map[int]bool{}
+	self := a.node.NodeID
+	holder := a.relayHolder()
+	for _, rr := range a.recList("node") {
+		if rr.ID == self {
+			continue
+		}
+		n := decode[NodeRec](rr)
+		if n == nil {
+			continue
+		}
+		if rr.ID == holder || n.PubPort > 0 {
+			out[n.outsidePort()] = true
+		}
+	}
+	if holder != self {
+		s := a.settings()
+		out[discoveryPort] = true
+		out[s.outPort("vpn", vpnPort)] = true
+		out[s.outPort("voice", 64738)] = true
+	}
+	return out
+}

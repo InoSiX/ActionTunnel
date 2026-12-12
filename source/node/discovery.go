@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/ipv4"
 )
 
 type ifInfo struct {
@@ -376,34 +377,67 @@ func mdnsQuery(timeout time.Duration) map[string]*Found {
 	return out
 }
 
+// ssdpSearch sends an M-SEARCH out of every home-network adapter and collects the
+// answers. A socket left to the OS goes out only the adapter with the lowest metric,
+// which on a PC with WSL, Hyper-V or Docker is often a virtual switch with no router
+// on it, so each LAN address gets its own socket, plus one default socket as before.
 func ssdpSearch(st string, timeout time.Duration) map[string]http.Header {
 	out := map[string]http.Header{}
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
-	if err != nil {
+	req := []byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n")
+	dst := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
+	var conns []*net.UDPConn
+	if c, err := net.ListenUDP("udp4", &net.UDPAddr{}); err == nil {
+		conns = append(conns, c)
+	}
+	seen := map[string]bool{}
+	for _, n := range localNets() {
+		if seen[n.IP] {
+			continue
+		}
+		seen[n.IP] = true
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(n.IP)})
+		if err != nil {
+			continue
+		}
+		if ifc, err := net.InterfaceByName(n.Name); err == nil {
+			ipv4.NewPacketConn(c).SetMulticastInterface(ifc)
+		}
+		conns = append(conns, c)
+	}
+	if len(conns) == 0 {
 		return out
 	}
-	defer c.Close()
-	req := "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n"
-	dst := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
-	c.WriteToUDP([]byte(req), dst)
-	time.Sleep(100 * time.Millisecond)
-	c.WriteToUDP([]byte(req), dst)
-	c.SetReadDeadline(time.Now().Add(timeout))
-	buf := make([]byte, 4096)
-	for {
-		n, from, err := c.ReadFromUDP(buf)
-		if err != nil {
-			break
-		}
-		h := http.Header{}
-		for _, l := range strings.Split(string(buf[:n]), "\r\n")[1:] {
-			if k, v, ok := strings.Cut(l, ":"); ok {
-				h.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	deadline := time.Now().Add(100*time.Millisecond + timeout)
+	for _, c := range conns {
+		wg.Add(1)
+		go func(c *net.UDPConn) {
+			defer wg.Done()
+			defer c.Close()
+			c.WriteToUDP(req, dst)
+			time.Sleep(100 * time.Millisecond)
+			c.WriteToUDP(req, dst)
+			c.SetReadDeadline(deadline)
+			buf := make([]byte, 4096)
+			for {
+				n, from, err := c.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				h := http.Header{}
+				for _, l := range strings.Split(string(buf[:n]), "\r\n")[1:] {
+					if k, v, ok := strings.Cut(l, ":"); ok {
+						h.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+					}
+				}
+				mu.Lock()
+				out[from.IP.String()+"|"+h.Get("Location")] = h
+				mu.Unlock()
 			}
-		}
-		key := from.IP.String() + "|" + h.Get("Location")
-		out[key] = h
+		}(c)
 	}
+	wg.Wait()
 	return out
 }
 
@@ -757,18 +791,19 @@ func upnpMap(port int, proto, desc string) error {
 // the cluster's service ports that are often forwarded by hand), and check, when set,
 // tells whether a mapped port really reaches this device: false means it answers as
 // another device (a forward set by hand on the router wins over the UPnP one), so the
-// mapping is removed and the next port tried. prefer is never skipped by avoid.
+// mapping is removed and the next port tried. 0.9.1: prefer is skipped by avoid too, so a
+// device that once took the Cluster Master's outside port lets it go.
 func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool) (int, error) {
 	g, err := findIGD()
 	if err != nil {
 		return 0, err
 	}
 	cands := []int{}
-	if prefer > 0 {
+	if prefer > 0 && !avoid[prefer] {
 		cands = append(cands, prefer)
 	}
-	for i := 0; i < 11; i++ {
-		if p := internal + i; p < 65536 && p != prefer {
+	for i := 0; len(cands) < 11 && i < 64; i++ {
+		if p := internal + i; p < 65536 && p != prefer && !avoid[p] {
 			cands = append(cands, p)
 		}
 	}
@@ -969,6 +1004,7 @@ func (a *App) netOnce(reset bool) {
 	a.mu.Lock()
 	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
 	holder := a.relayHolder() == a.node.NodeID
+	masterPorts := a.clusterOutsidePortsLocked()
 	lookup := a.node.PublicIPURL
 	if reset {
 		a.pubIP = ""
@@ -1005,6 +1041,9 @@ func (a *App) netOnce(reset bool) {
 			prefer = oldPort
 		}
 		avoid, check := a.outsidePortGuards(port)
+		for p := range masterPorts {
+			avoid[p] = true
+		}
 		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check)
 		if err == nil && had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
