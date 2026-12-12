@@ -53,7 +53,9 @@ async function api(path,method,body,node){
  // 0.7.1: an answer from another device than the one asked is refused (never shown under the wrong name)
  const who=r.headers.get("X-AT-Responder"),want=node||(S.me&&S.me.node),routed=!node&&r.headers.get("X-AT-Via");if(who&&want&&who!==want&&!routed){const e=new Error(`${nodeName(who)} answered instead of ${nodeName(want)}. Try again.`);e.stale=true;throw e}const ct=r.headers.get("content-type")||"";
  if(ct.includes("json")){try{j=await r.json()}catch(e){}}
- if((r.status===401||r.status===423)&&!path.startsWith("/api/login")&&!j.totp){if(S.me){S.me=null;boot()}throw new Error(j.error||"Signed out")}
+ // 0.9.2: only this device's own refusal signs out; another device's comes as an error (an old
+ // version may still pass its 401 on, marked X-AT-Via). The old page goes at once, so no stale data shows.
+ if((r.status===401||r.status===423)&&!path.startsWith("/api/login")&&!j.totp&&!r.headers.get("X-AT-Via")){if(S.me){S.me=null;stopBg();$("#app").classList.add("hide");boot()}throw new Error(j.error||"Signed out")}
  if(r.ok&&o.method==="POST"&&/^\/api\/(jobs|savedjobs\/run|foldersync\/run)$/.test(path)&&window.xferStarted)window.xferStarted();
  if(!r.ok){const old=(r.status===404||r.status===405)&&!j.error;const e=new Error(j.error||(old?`${node?nodeName(node):"This device"} runs an older version of Action Tunnel that can't do this yet. Update it (Settings › Updates) and try again.`:"Request failed ("+r.status+")"));e.data=j;throw e}
  return j}
@@ -230,7 +232,7 @@ function bootError(msg){stopBg();const app=$("#app");if(app!==NOWHERE)app.classL
  if(a!==NOWHERE){a.classList.remove("hide");a.innerHTML=`<div class="card" style="max-width:420px"><div class="row">${MARK}<div><h2>Could not start</h2><p class="small crit">${esc(msg||"Something went wrong while loading.")}</p></div></div><div class="row"><button class="btn pri" type="button" id="bootreload">Reload</button></div></div>`;const b=a.querySelector("#bootreload");if(b)b.onclick=()=>location.reload();return}
  document.body.innerHTML=`<div style="padding:24px;max-width:420px"><p>${esc(msg||"Cannot reach this device.")}</p><button class="btn pri" type="button" onclick="location.reload()">Reload</button></div>`}
 async function boot(){if(booting)return booting;booting=boot1().catch(e=>{console.error(e);bootError(e&&e.message||"Startup failed.")}).finally(()=>booting=null);return booting}
-async function boot1(){
+async function boot1(again){
  S.timers.forEach(clearInterval);S.timers=[];
  // 0.8.9: the front door sent a signed-out visitor of a home web page here (/?next=/dsm/): back there after signing in
  try{const nx=new URLSearchParams(location.search).get("next");if(nx!==null){if(/^\/[a-z0-9][a-z0-9_-]*\/[^\\\s]*$/.test(nx))sessionStorage.setItem("atNext",nx);history.replaceState(null,"",location.pathname+location.hash)}}catch(_){}
@@ -249,7 +251,10 @@ async function boot1(){
  let st;try{st=await fetch("/api/status").then(r=>r.json())}catch(e){bootError("Cannot reach this device.");return}
  S.status=st;
  if(st.loggedIn){try{const nx=sessionStorage.getItem("atNext");if(nx){sessionStorage.removeItem("atNext");location.href=nx;return}}catch(_){}
-  try{S.me=await api("/api/me");S.site=await api("/api/site")}catch(e){bootError(e&&e.message||"Could not load your session.");return}
+  // 0.9.2: kept aside until both answered, so a sign-out that lands in between can't leave S.me empty
+  let me,site;try{me=await api("/api/me");site=await api("/api/site")}catch(e){if(!S.me&&!again)return boot1(true);bootError(e&&e.message||"Could not load your session.");return}
+  if(!me||!site)return bootError("Could not load your session.");
+  S.me=me;S.site=site;
   if(S.me.theme&&S.me.theme.pal&&S.me.theme.sync!==false&&!(POP&&POP.cfg.pal)){theme=Object.assign(theme,S.me.theme);applyTheme()}
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;

@@ -1935,6 +1935,23 @@ func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target strin
 	} else {
 		w.Header().Set("X-AT-Responder", a.node.NodeID)
 	}
+	// 0.9.2: the other device refusing this one (it was revoked by a Master Recovery, or
+	// the user's account changed there first) is not this device signing the user out.
+	// Passed on as 401 it made the page drop its session and start again, in a loop that
+	// showed old data and then "Cannot read properties of null (reading 'theme')".
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusLocked {
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
+		if e.Error == "" {
+			e.Error = "not allowed"
+		}
+		w.Header().Set("X-AT-Via", a.node.Name)
+		w.Header().Set("X-AT-Remote-Refused", "1")
+		fail(w, http.StatusForbidden, a.nodeNameOf(target)+" refused this request: "+e.Error)
+		return
+	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "Last-Modified", "Cache-Control"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
