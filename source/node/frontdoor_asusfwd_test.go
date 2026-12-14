@@ -61,3 +61,26 @@ func TestFdVtsHandoffAndRemove(t *testing.T) {
 		t.Fatal("readable check")
 	}
 }
+
+// The router's appGet writes "<" and ">" as "&#60"/"&#62" with no ";". 0.9.1 decoded those
+// as HTML and ate the digits after each ">", then wrote the wrecked list back.
+func TestFdVtsNoSemicolon(t *testing.T) {
+	list := "&#60Plex&#6232400&#62192.168.24.50&#6232400&#62TCP&#62&#60NAS&#6247110:47112&#62192.168.24.101&#62&#62BOTH&#62"
+	if !fdVtsReadable(list) {
+		t.Fatal("router form not readable")
+	}
+	got, ch, err := fdVtsPlan(list, 443, "192.168.24.101", 47115, 6, nil)
+	want := "<Plex>32400>192.168.24.50>32400>TCP><NAS>47110:47112>192.168.24.101>>BOTH><ActionTunnel>443>192.168.24.101>47115>TCP>"
+	if err != nil || !ch || got != want {
+		t.Fatalf("plan: %q %v %v", got, ch, err)
+	}
+	if fdVtsOthers(got) != fdVtsOthers(list) {
+		t.Fatal("other rules changed")
+	}
+	// lists that do not look like rules are never written
+	for _, bad := range []string{"<a>.168.1.2TCP>", "<a>&#38x>1.2.3.4>1>TCP>", "<a>443>host>1>TCP>", "<a>443>1.2.3.4>1>XYZ>"} {
+		if fdVtsReadable(bad) {
+			t.Fatalf("readable: %q", bad)
+		}
+	}
+}
