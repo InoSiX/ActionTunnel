@@ -178,7 +178,7 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
 // In a Monitor pop-out everything that is not a tile moves into the title bar as small icon
 // buttons (System info, Check metrics, Edit, Options, the edit-mode buttons, the PawnIO warning),
 // so the window holds only tiles.
-const HOIST_IC={monAdd:"plus",monLayout:"tiles",monReset:"restart",monEdit:"edit",metricsCheck:"search",sysInfo:"info",monOpts:"settings",pawnInfo:"warn"};
+const HOIST_IC={monAdd:"plus",monLayout:"tiles",monReset:"restart",monEdit:"edit",metricsCheck:"search",sysInfo:"info",monOpts:"more",pawnInfo:"warn"};
 function popHoist(V){const slot=$("#pbtools");if(slot===NOWHERE)return;
  if(!POP||POP.kind!=="monitor"){slot.innerHTML="";return}
  const ph=V.querySelector(":scope>.ph"),pw=V.querySelector(":scope>#pawnb");
