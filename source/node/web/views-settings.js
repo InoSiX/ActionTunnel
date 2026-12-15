@@ -19,6 +19,7 @@ VIEWS.settings=async V=>{let t=S.sub||"general";const cfg=canAny("devices.config
 function setChips(scope,clOK){let h=nodeChips(x=>x.online&&can("devices.config",x.id)).replace(/data-act="pick"/g,'data-act="setDev"');
  if(scope==="cluster")h=h.replace(/aria-pressed="true"/g,'aria-pressed="false"');
  const cl=clOK?`<button class="chip" data-act="setCluster" aria-pressed="${scope==="cluster"}" title="Settings of the whole cluster">${svg("hub",14)}<b>Cluster</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`:"";
+ if(cl)h=h.replace('class="chips"','class="chips dtabs"'); // with the Cluster chip there are always two tabs
  return h.replace('aria-label="Device">','aria-label="Device">'+cl)}
 ACT.setCluster=()=>{S.setScope="cluster";if(SET_CL.includes(S.sub))route();else location.hash="#/settings/cluster"};
 ACT.setDev=a=>{setNode(a);S.setScope="device";if(SET_DEV.includes(S.sub))route();else location.hash="#/settings/connection"};
