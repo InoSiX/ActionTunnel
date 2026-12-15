@@ -1123,6 +1123,11 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "this addon is not running on this device (it may still be starting)")
 		return
 	}
+	// 0.9.2: putting a router's settings or port forwarding back changes the network
+	if (in.Action == "restorePorts" || in.Action == "restoreSettings") && !c.U.can("connectors.config", a.node.NodeID) {
+		fail(w, 403, "your account does not have permission for this (connectors.config)")
+		return
+	}
 	err := rt.c.Action(in.Action, in.Items, in.Args)
 	a.auditLog(c, "connector."+in.Action, rt.rec.Name+" "+path.Base(strings.Join(in.Items, ",")), err == nil)
 	if err != nil {
@@ -1183,6 +1188,11 @@ func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	d, ok := rt.c.(Detailer)
 	if !ok {
 		fail(w, 400, "this addon has no details")
+		return
+	}
+	// 0.9.2: router backups hold its passwords: only those who may set addons up see them
+	if q.Get("item") == "backups" && !c.U.can("connectors.config", a.node.NodeID) {
+		fail(w, 403, "your account does not have permission for this (connectors.config)")
 		return
 	}
 	v, err := d.Detail(q.Get("item"), q.Get("tab"))
