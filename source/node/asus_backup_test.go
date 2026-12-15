@@ -126,7 +126,8 @@ func TestAsusCfgKeepsTen(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := asusFiles(dir, ".CFG")
-	if len(got) != 10 || !strings.HasPrefix(got[0], time.Now().Format("2006-")) || got[9] != "2026-01-04_000000.000_Settings_RT-AX88U.CFG" {
+	// 0.9.3: the oldest copy is starred as the fallback and kept besides the newest 10
+	if len(got) != 11 || !strings.HasPrefix(got[0], time.Now().Format("2006-")) || got[9] != "2026-01-04_000000.000_Settings_RT-AX88U.CFG" || got[10] != "2026-01-01_000000.000_Settings_RT-AX88U.CFG" {
 		t.Fatalf("kept %v", got)
 	}
 	if _, err := os.Stat(dir + "/2026-01-03_000000.000_Settings_RT-AX88U.json"); err == nil {

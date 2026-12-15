@@ -375,7 +375,7 @@ func (r *asusConn) View() (*ConnView, error) {
 }
 
 func (r *asusConn) Action(action string, items []string, args map[string]string) error {
-	if done, err := r.backupAction(action, items); done {
+	if done, err := r.backupAction(action, items, args); done {
 		return err
 	}
 	switch action {

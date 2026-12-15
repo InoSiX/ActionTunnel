@@ -10,6 +10,12 @@ package main
 //     whoever changed it (Action Tunnel or someone on the router's page); the newest 30 stay.
 // Both can be put back from the addon's Backups window. The files live in
 // <data folder>/router-backups/<router address>/ and only on that device.
+//
+// 0.9.3: the settings file copy has a schedule (every week by default; off, or every 1 to 30
+// days, kept in policy.json next to the copies). Copies can be deleted, and a copy with a star
+// is a fallback: it is never deleted by the keep-10 rule (the 10 are the copies without a
+// star), only when someone deletes it. At least one copy always has the star: the first copy
+// taken gets it, and the last star cannot be taken off or deleted while other copies remain.
 
 import (
 	"bytes"
@@ -36,7 +42,7 @@ const (
 	asusCfgKeep    = 10
 	asusPortsKeep  = 30
 	asusPortsEvery = time.Minute
-	asusCfgEvery   = 7 * 24 * time.Hour
+	asusCfgDays    = 7 // 0.9.3: default schedule, in days (0 = off)
 )
 
 var asusBackupName = regexp.MustCompile(`^[0-9A-Za-z_.-]+$`)
@@ -127,6 +133,35 @@ type asusCfgMeta struct {
 	Size   int    `json:"size"`
 	Ports  string `json:"ports"` // hash of the port forwarding list at the time
 	SHA256 string `json:"sha256"`
+	Star   bool   `json:"star,omitempty"` // 0.9.3: a fallback, never deleted automatically
+}
+
+// asusPolicy: how often the settings file is copied (0.9.3), per router, on the hosting device.
+type asusPolicy struct {
+	Days int `json:"days"` // 0 = no scheduled copies
+}
+
+func (r *asusConn) policyPath() string {
+	return filepath.Join(filepath.Dir(r.backupDir("settings")), "policy.json")
+}
+
+func (r *asusConn) policy() asusPolicy {
+	p := asusPolicy{Days: asusCfgDays}
+	if b, err := os.ReadFile(r.policyPath()); err == nil {
+		json.Unmarshal(b, &p)
+	}
+	if p.Days < 0 || p.Days > 30 {
+		p.Days = asusCfgDays
+	}
+	return p
+}
+
+func (r *asusConn) setPolicy(p asusPolicy) error {
+	if p.Days < 0 || p.Days > 30 {
+		return errors.New("choose off or every 1 to 30 days")
+	}
+	b, _ := json.MarshalIndent(p, "", " ")
+	return asusWriteFile(r.policyPath(), b)
 }
 
 func asusStamp(t time.Time) string { return t.Format("2006-01-02_150405.000") }
@@ -247,7 +282,8 @@ func (r *asusConn) saveCfg(reason, portsList string) (string, error) {
 	}
 	meta, _ := json.MarshalIndent(asusCfgMeta{Time: now.Unix(), Reason: reason, Model: model, Size: len(b), Ports: hashStr(portsList), SHA256: hex.EncodeToString(sum[:])}, "", " ")
 	asusWriteFile(filepath.Join(dir, name+".json"), meta)
-	asusPrune(dir, ".CFG", asusCfgKeep, ".json")
+	r.cfgEnsureStar()
+	r.cfgPrune()
 	logf("asus: kept a copy of the router's settings (%s): %s", reason, name+".CFG")
 	return name + ".CFG", nil
 }
@@ -280,20 +316,150 @@ func (r *asusConn) backupTick() {
 		logf("asus: the router's port forwarding list changed; kept a copy")
 	}
 	list := asusVtsDecode(raw)
+	days := r.policy().Days
+	if days == 0 { // scheduled copies are off (0.9.3)
+		return
+	}
 	last := r.latestCfg()
 	switch {
 	case last == nil:
 		reason = "first copy"
 	case last.Ports != hashStr(list):
 		reason = "port forwarding changed"
-	case time.Since(time.Unix(last.Time, 0)) > asusCfgEvery:
-		reason = "weekly"
+	case time.Since(time.Unix(last.Time, 0)) > time.Duration(days)*24*time.Hour:
+		reason = "scheduled"
 	default:
 		return
 	}
 	if _, err := r.saveCfg(reason, list); err != nil {
 		logf("asus: settings backup: %v", err)
 	}
+}
+
+// ---------- stars (fallbacks) and deleting (0.9.3) ----------
+
+func (r *asusConn) writeCfgMeta(name string, m asusCfgMeta) error {
+	if m.Time == 0 {
+		if st, err := os.Stat(filepath.Join(r.backupDir("settings"), name)); err == nil {
+			m.Time, m.Size = st.ModTime().Unix(), int(st.Size())
+		}
+	}
+	b, _ := json.MarshalIndent(m, "", " ")
+	return asusWriteFile(filepath.Join(r.backupDir("settings"), strings.TrimSuffix(name, ".CFG")+".json"), b)
+}
+
+// cfgStars: the starred copies, newest first.
+func (r *asusConn) cfgStars() []string {
+	var out []string
+	for _, n := range asusFiles(r.backupDir("settings"), ".CFG") {
+		if r.cfgMeta(n).Star {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// cfgEnsureStar stars the oldest copy when none has a star: on a new addon that is the first
+// copy taken; on a router backed up by 0.9.2, the oldest one kept.
+func (r *asusConn) cfgEnsureStar() {
+	all := asusFiles(r.backupDir("settings"), ".CFG")
+	if len(all) == 0 || len(r.cfgStars()) > 0 {
+		return
+	}
+	oldest := all[len(all)-1]
+	m := r.cfgMeta(oldest)
+	m.Star = true
+	if r.writeCfgMeta(oldest, m) == nil {
+		logf("asus: %s is kept as the fallback copy of the router's settings", oldest)
+	}
+}
+
+// cfgPrune keeps the newest asusCfgKeep copies without a star, and every starred copy.
+func (r *asusConn) cfgPrune() {
+	dir := r.backupDir("settings")
+	n := 0
+	for _, f := range asusFiles(dir, ".CFG") {
+		if r.cfgMeta(f).Star {
+			continue
+		}
+		if n++; n > asusCfgKeep {
+			os.Remove(filepath.Join(dir, f))
+			os.Remove(filepath.Join(dir, strings.TrimSuffix(f, ".CFG")+".json"))
+		}
+	}
+}
+
+func (r *asusConn) starCfg(name string, on bool) error {
+	if _, err := r.backupFile("settings", name); err != nil || !strings.HasSuffix(name, ".CFG") {
+		return errors.New("no such settings backup")
+	}
+	m := r.cfgMeta(name)
+	if m.Star == on {
+		return nil
+	}
+	if !on && len(r.cfgStars()) <= 1 {
+		return errors.New("at least one copy is always kept as a fallback: star another copy first, then take the star off this one")
+	}
+	m.Star = on
+	if err := r.writeCfgMeta(name, m); err != nil {
+		return err
+	}
+	if !on {
+		r.cfgPrune()
+	}
+	return nil
+}
+
+// deleteCfg removes kept settings files. The only starred copy is refused while any other copy
+// would remain (star another first); deleting every copy is allowed.
+func (r *asusConn) deleteCfg(names []string) error {
+	if len(names) == 0 {
+		return errors.New("choose a copy to delete")
+	}
+	dir := r.backupDir("settings")
+	del := map[string]bool{}
+	for _, n := range names {
+		if _, err := r.backupFile("settings", n); err != nil || !strings.HasSuffix(n, ".CFG") {
+			return errors.New("no such settings backup")
+		}
+		del[n] = true
+	}
+	left, starsLeft := 0, 0
+	for _, f := range asusFiles(dir, ".CFG") {
+		if !del[f] {
+			left++
+			if r.cfgMeta(f).Star {
+				starsLeft++
+			}
+		}
+	}
+	if left > 0 && starsLeft == 0 {
+		return errors.New("that would delete the last fallback copy (the one with the star): star another copy first")
+	}
+	for n := range del {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+		os.Remove(filepath.Join(dir, strings.TrimSuffix(n, ".CFG")+".json"))
+		logf("asus: deleted the kept settings file %s", n)
+	}
+	return nil
+}
+
+func (r *asusConn) deletePorts(names []string) error {
+	if len(names) == 0 {
+		return errors.New("choose a copy to delete")
+	}
+	for _, n := range names {
+		p, err := r.backupFile("ports", n)
+		if err != nil || !strings.HasSuffix(n, ".json") {
+			return errors.New("no such port forwarding copy")
+		}
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---------- restore ----------
@@ -432,6 +598,7 @@ func (r *asusConn) Detail(item, tab string) (any, error) {
 	}
 	switch {
 	case tab == "" || tab == "list":
+		r.cfgEnsureStar()
 		cfg := []map[string]any{}
 		for _, n := range asusFiles(r.backupDir("settings"), ".CFG") {
 			m := r.cfgMeta(n)
@@ -440,7 +607,7 @@ func (r *asusConn) Detail(item, tab string) (any, error) {
 					m.Time, m.Size = st.ModTime().Unix(), int(st.Size())
 				}
 			}
-			cfg = append(cfg, map[string]any{"name": n, "time": m.Time, "reason": m.Reason, "model": m.Model, "size": m.Size})
+			cfg = append(cfg, map[string]any{"name": n, "time": m.Time, "reason": m.Reason, "model": m.Model, "size": m.Size, "star": m.Star})
 		}
 		ports := []map[string]any{}
 		dir := r.backupDir("ports")
@@ -452,7 +619,7 @@ func (r *asusConn) Detail(item, tab string) (any, error) {
 			}
 			ports = append(ports, map[string]any{"name": n, "time": c.Time, "reason": c.Reason, "enable": c.Enable, "rules": asusVtsRows(c.List), "ok": asusVtsSane(c.List) == nil})
 		}
-		return map[string]any{"settings": cfg, "ports": ports, "keep": asusCfgKeep, "keepPorts": asusPortsKeep}, nil
+		return map[string]any{"settings": cfg, "ports": ports, "keep": asusCfgKeep, "keepPorts": asusPortsKeep, "days": r.policy().Days}, nil
 	case strings.HasPrefix(tab, "file:"):
 		name := strings.TrimPrefix(tab, "file:")
 		p, err := r.backupFile("settings", name)
@@ -468,8 +635,14 @@ func (r *asusConn) Detail(item, tab string) (any, error) {
 	return nil, errors.New("unknown tab " + strconv.Quote(tab))
 }
 
-// backupAction: Back up now, Restore port forwarding, Restore settings.
-func (r *asusConn) backupAction(action string, items []string) (bool, error) {
+// asusBackupAdmin: the Backups window's actions that change the network or the kept copies and
+// need connectors.config (checked in the connector action handler).
+var asusBackupAdmin = map[string]bool{"restorePorts": true, "restoreSettings": true,
+	"deleteSettings": true, "deletePorts": true, "starSettings": true, "unstarSettings": true, "backupSchedule": true}
+
+// backupAction: Back up now, Restore port forwarding, Restore settings, and (0.9.3) star,
+// delete and the schedule.
+func (r *asusConn) backupAction(action string, items []string, args map[string]string) (bool, error) {
 	one := ""
 	if len(items) == 1 {
 		one = items[0]
@@ -487,6 +660,18 @@ func (r *asusConn) backupAction(action string, items []string) (bool, error) {
 		return true, r.restorePorts(one)
 	case "restoreSettings":
 		return true, r.restoreCfg(one)
+	case "starSettings", "unstarSettings":
+		return true, r.starCfg(one, action == "starSettings")
+	case "deleteSettings":
+		return true, r.deleteCfg(items)
+	case "deletePorts":
+		return true, r.deletePorts(items)
+	case "backupSchedule":
+		d, err := strconv.Atoi(strings.TrimSpace(args["days"]))
+		if err != nil {
+			return true, errors.New("choose off or every 1 to 30 days")
+		}
+		return true, r.setPolicy(asusPolicy{Days: d})
 	case "backups":
 		return true, errors.New("open Backups from the web interface or the Windows, Linux or DSM app")
 	}
