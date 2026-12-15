@@ -37,9 +37,13 @@ async function sqCard(el){const box=document.createElement("section");box.classN
 ACT.sqMake=async a=>{const users=((S.users||{}).users||[]).filter(u=>u.status==="active"&&(!u.master||S.me.master)).map(u=>u.name);
  const r=await dialog({title:"New sign-in QR code",ok:"Make the code",body:'<p class="small">The code signs in as the account below on any device of the cluster. Changing settings or saving schedules still asks for that account\'s password once.</p>',
   fields:[users.length?{key:"user",label:"Account",type:"select",value:a||users[0],options:users.map(u=>[u,u])}:{key:"user",label:"Account",value:a||"",required:true},
-   {key:"label",label:"Label (optional, e.g. kitchen tablet)",value:""},{key:"days",label:"QR code works for",type:"select",value:"m30",wide:true,help:"How long the code can be scanned. After that it no longer signs anyone in.",options:SQ_SCAN},
-   {key:"login",label:"Sign-ins last",type:"select",value:"30",wide:true,help:"Counted from when the code is scanned. At the end of this time the device is signed out, even if it was set to stay signed in, and needs a new code or the password. Forever: until the code is revoked.",options:SQ_LOGIN},
-   {key:"uses",label:"Number of uses",type:"number",value:"",min:0,placeholder:"No limit",wide:true,help:"How many times the code can be scanned. Once used up, further scans are refused. Leave empty for no limit."}],
+   {key:"label",label:"Label (optional, e.g. kitchen tablet)",value:""},{type:"html",html:'<span style="flex-basis:100%;height:0"></span>'},
+   // 0.9.2: "QR code works for" and "Sign-ins last" side by side; sign-ins stay until the code is
+   // revoked and the code can be scanned once, unless changed here
+   {key:"days",label:"QR code works for",type:"select",value:"m30",options:SQ_SCAN},
+   {key:"login",label:"Sign-ins last",type:"select",value:"-1",options:SQ_LOGIN},
+   {type:"html",html:'<p class="xs muted" style="flex-basis:100%;margin:0">“Works for” is how long the code can be scanned; after that it signs nobody in. “Sign-ins last” counts from the scan: at the end the device is signed out and needs a new code or the password. Forever (the default): signed in until the code is revoked.</p>'},
+   {key:"uses",label:"Number of uses",type:"number",value:"1",min:0,placeholder:"No limit",wide:true,help:"How many times the code can be scanned (1 unless changed). Once used up, further scans are refused. Empty or 0: no limit."}],
   onOk:async v=>await api("/api/signinqr","POST",{minutes:+v.days.slice(1),user:v.user,label:v.label,loginMinutes:+v.login,uses:Math.max(0,parseInt(v.uses)||0)})});
  if(!r)return;
  await dialog({title:"Sign-in code for "+(r.user||""),cancel:"Done",wide:true,body:sqResultHTML(r),init:d=>sqResultInit(d,r)});

@@ -74,6 +74,12 @@ async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.sett
   await saveNode(body);route()};
  // 0.7.4: which Cluster Master runs each shared service. Primary = the Cluster Master (the relay, always);
 // secondary = the second device in the relay order, used while it is online, else the Cluster Master.
+// 0.9.2: whether the Secondary Cluster Master could take over now, with each check
+function secReadyBox(){const r=S.site.secReady;if(!r)return"";
+ const ic={ok:["check","good"],warn:["warn","warn"],bad:["x","crit"]},head=r.holding?`${esc(r.name)} holds the role now`:r.id?{ok:`${esc(r.name)} is ready to take over`,warn:`${esc(r.name)} can take over, with limits`,bad:`${esc(r.name)} is not ready to take over`}[r.level]:"No Secondary Cluster Master";
+ return `<details class="card" style="padding:10px 12px" ${r.level!=="ok"?"open":""}><summary><span class="${ic[r.level][1]}">${svg(ic[r.level][0],14)}</span> <b class="small">Secondary Cluster Master: ${head}</b> <span class="xs muted">· takes over when ${esc(r.holderName)} is off</span></summary>
+ <ul class="small" style="margin:6px 0 0;padding-left:4px;list-style:none;display:flex;flex-direction:column;gap:4px">${(r.checks||[]).map(c=>`<li class="row nowrap" style="gap:6px;align-items:flex-start"><span class="${ic[c.level][1]}" style="flex:none;margin-top:2px">${svg(ic[c.level][0],13)}</span><span>${esc(c.text)}</span></li>`).join("")}</ul>
+ <p class="xs muted" style="margin:6px 0 0">Checked by ${esc(nodeName(S.site.self))} ${esc(ago(r.t))}. Choose the device with “Fallback Cluster Master” above.</p></details>`}
 function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=nodeName(S.site.relay),sn=S.site.secondary?nodeName(S.site.secondary):"";
  return `<details class="card" style="padding:10px 12px" ${rs.some(r=>r.on==="secondary")?"open":""}><summary><b class="small">Split services between the Cluster Masters</b> <span class="xs muted">· all on the primary unless you change it</span></summary>
  <p class="small muted" style="margin:6px 0">The primary Cluster Master (now ${esc(pn)}) keeps the relay. Services moved to the secondary${sn?` (now ${esc(sn)})`:""} run there while it is online and come back to the primary when it is not. The secondary is the fallback chosen above${sn?"":"; none is set or known yet"}.</p>
@@ -104,6 +110,7 @@ function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=
   {key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))},
   {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))}].map(fieldHTML).join("")}</div>
  ${S.me.master&&S.site.nodes.some(x=>(x.type||(x.laptop||x.portable?"laptop":""))==="laptop")?fieldHTML({key:"laptopMaster",label:"Let laptops be the Cluster Master (off: a laptop takes over only when no other device is on, because laptops are the devices most often stolen)",type:"check",value:!!st.laptopMaster}):""}
+${secReadyBox()}
 ${S.site.holdBack?`<p class="small warn">${svg("warn",14)} <b>${esc(S.site.holdBack.holderName)} holds the role, not ${esc(S.site.holdBack.primaryName)}</b>: ${esc(S.site.holdBack.why)}.${S.site.holdBack.fix?" "+esc(S.site.holdBack.fix):""}</p>`:""}
 <details class="col" ${Object.values(st.outPorts||{}).some(x=>x)?"open":""}><summary class="small"><b>Outside ports</b> (only when you forwarded a port on the router to a different number)</summary>
  <p class="xs muted">Away from home, devices use the cluster's internet name with these port numbers. Leave a box empty when the router passes the same number through. Each device's own command port is under “How … is reached” above.</p>

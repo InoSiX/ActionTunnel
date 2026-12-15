@@ -159,13 +159,17 @@ function dialog(o){
    okb.disabled=true;const bt=setTimeout(()=>okb.classList.add("busy"),180);try{const r=await o.onOk(vals,d);if(r!==false)close(r===undefined?vals:r)}catch(err){const x=d.querySelector("#derr");x.textContent=err.message;x.classList.remove("hide")}finally{clearTimeout(bt);okb.classList.remove("busy");okb.disabled=false}};
   if(okb&&o.hold){
    // power commands: the button acts only after it is held for three seconds
-   let t=null,t0=0,raf=0;const base=okb.textContent;
+   // 0.9.2: timed with performance.now and checked when the timer fires, so a timer that fires
+   // early (or a clock change) can never send before the full three seconds
+   const HOLD=3000;let t=null,t0=0,raf=0;const base=okb.textContent;
    const stop=()=>{clearTimeout(t);cancelAnimationFrame(raf);t=null;okb.style.background="";};
-   const tick=()=>{const f=Math.min(1,(Date.now()-t0)/3000);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
-   okb.onpointerdown=e=>{e.preventDefault();t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()};
+   const tick=()=>{const f=Math.min(1,(performance.now()-t0)/HOLD);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
+   const fire=()=>{const left=HOLD-(performance.now()-t0);if(left>15){t=setTimeout(fire,left);return}stop();go()};
+   const start=()=>{if(t)return;t0=performance.now();t=setTimeout(fire,HOLD);tick()};
+   okb.onpointerdown=e=>{e.preventDefault();start()};
    ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
    okb.onclick=e=>e.preventDefault();
-   okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();if(!t){t0=Date.now();t=setTimeout(()=>{stop();go()},3000);tick()}}};
+   okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();start()}};
    okb.onkeyup=()=>{if(t){stop()}};
   }else if(okb)okb.onclick=go;
   d.querySelector("#dform").onsubmit=o.hold?(e=>e.preventDefault()):go;
@@ -642,6 +646,7 @@ function shell(){
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
  updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
  if(window.gsMount)gsMount(); // 0.9.2: search in the title bar
+ clearInterval(clusTimer);if(CLUS_OPEN){clusRefresh(true);clusTimer=setInterval(()=>clusRefresh(),15000)}
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
  const fg=$("#fullgui");if(window.AT_BASE&&fg!==NOWHERE){const me=nodeById(S.me.node)||{};fg.href=`https://${location.hostname}:${me.port||47110}/`;fg.innerHTML=svg("link",16)+"<span>Full web interface</span>";fg.classList.remove("hide")}}
 // ---------- sites (0.6.9) ----------
@@ -651,9 +656,43 @@ function siteList(){let l=[];try{l=JSON.parse(localStorage.getItem("at_sites")||
  const here=location.origin;if(S.me&&!l.some(x=>x.url===here)){l.unshift({url:here,name:S.me.site||"This cluster"});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}
  const me=l.find(x=>x.url===here);if(me&&S.me&&S.me.site&&me.name!==S.me.site){me.name=S.me.site;try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}return l}
 function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"></div>`;const l=siteList(),here=location.origin;
- return `<div class="sites" aria-label="Clusters"><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?`<div class="site on" title="${esc(x.url)}"><span class="dot on"></span><span class="ell grow">${esc(x.name)}</span></div>`
+ return `<div class="sites" aria-label="Clusters"><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?clusHereHTML(x)
   :`<div class="site"><button class="sitego" data-act="siteGo" data-arg="${i}" title="Open ${esc(x.name)} (${esc(x.url)})"><span class="dot"></span><span class="ell grow">${esc(x.name)}</span></button><button class="btn icon ghost sm sitex" data-act="siteDel" data-arg="${i}" title="Forget ${esc(x.name)}" aria-label="Forget ${esc(x.name)}">${svg("x",12)}</button></div>`).join("")}
   <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add cluster</span></button></div>`}
+// ---------- cluster status in the side menu (0.9.2) ----------
+// The cluster you are in is a button: it opens a list of every PC with its state (online,
+// asleep, off, not answering), its role (Cluster Master, Secondary and how ready it is) and
+// who is signed in to it (Windows and Linux sessions), and who is signed in to Action Tunnel.
+// The choice to keep it open is remembered; while open it refreshes every 15 seconds.
+IC.user='<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>';
+let CLUS_OPEN=false;try{CLUS_OPEN=localStorage.getItem("at_clus")==="1"}catch(e){}
+let clusTimer=0,clusAt=0;
+function clusDot(){const ns=(S.site&&S.site.nodes||[]).filter(n=>!n.staleOf),bad=ns.some(n=>n.relay&&!n.online),sr=S.site&&S.site.secReady;
+ return bad||sr&&sr.level==="bad"?"warn":"on"}
+function clusHereHTML(x){const ns=(S.site&&S.site.nodes||[]).filter(n=>!n.staleOf),on=ns.filter(n=>n.online).length;
+ return `<div class="clus${CLUS_OPEN?" open":""}" id="clus"><button class="site on clusbtn" data-act="clusToggle" title="${esc(x.url)}" aria-expanded="${CLUS_OPEN}"><span class="dot ${clusDot()}"></span><span class="ell grow">${esc(x.name)}</span><span class="xs muted">${on}/${ns.length}</span><span class="chev">${svg("chev",14)}</span></button><div class="cluspanel" id="cluspanel">${CLUS_OPEN?clusPanelHTML():""}</div></div>`}
+function secReadyLine(n,sr){if(!sr||sr.id!==n.id||sr.holding)return"";const t={ok:"Ready to take over",warn:"Can take over, with limits",bad:"Not ready to take over"}[sr.level]||"";
+ return `<span class="xs ${sr.level==="ok"?"good":sr.level==="warn"?"warn":"crit"}" title="${esc((sr.checks||[]).filter(c=>c.level!=="ok").map(c=>c.text).join("\n")||"Every check passed")}">${t}</span>`}
+function clusPanelHTML(){if(!S.site)return"";const sr=S.site.secReady;
+ const ns=S.site.nodes.filter(n=>!n.staleOf).sort((a,b)=>(b.relay?2:0)+(sr&&sr.id===b.id?1:0)-((a.relay?2:0)+(sr&&sr.id===a.id?1:0))||(b.online?1:0)-(a.online?1:0)||a.name.localeCompare(b.name));
+ const rows=ns.map(n=>{const m=S.metrics[n.id],st=n.online?["on","Online"]:notAnswering(n)?["warn","Seen, but not answering"]:["off",offLabel(n)+(n.lastSeen?" · seen "+ago(n.lastSeen):"")];
+  const us=n.online&&m&&m.sys&&Array.isArray(m.sys.users)?m.sys.users.map(u=>typeof u==="string"?{user:u,state:"active"}:u).filter(u=>u.user):null;
+  const uline=!n.online?"":us===null?(can("metrics.view",n.id)?`<span class="xs muted">…</span>`:""):us.length?us.map(u=>`<span class="cu${u.state==="active"?"":" idle"}" title="${esc(u.state==="disconnected"?"Signed in, disconnected (locked or switched away)":u.state==="active"?"Signed in, in use":"Signed in")}">${svg("user",11)}${esc(u.user)}</span>`).join(""):`<span class="xs muted">Nobody signed in</span>`;
+  const role=n.relay?`<span class="pill acc xs">Master</span>`:sr&&sr.id===n.id?`<span class="pill xs">Secondary</span>`:"";
+  return `<button class="crow" data-act="devInfo" data-arg="${esc(n.id)}"><span class="dot ${st[0]}"></span><span class="col grow" style="min-width:0;gap:1px;align-items:flex-start"><span class="row nowrap" style="gap:6px;width:100%"><b class="ell grow" style="text-align:left">${esc(n.name)}</b>${role}</span>
+   <span class="xs muted ell" style="max-width:100%">${esc(st[1])}${n.online&&m&&m.cpu!=null?" · CPU "+Math.round(m.cpu)+"%":""}${n.online&&n.version?" · "+esc(n.version):""}</span>${secReadyLine(n,sr)}${uline?`<span class="cus">${uline}</span>`:""}</span></button>`}).join("");
+ // who is signed in to Action Tunnel: browsers on this device, and phones active now
+ const sess=[...new Set((S.site.webSessions||[]).filter(x=>x.expires*1000>Date.now()).map(x=>x.user))];
+ const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf&&d.online).map(d=>(d.owner||"")+" · "+d.name.split(" (")[0]);
+ return rows+`<div class="cfoot"><span class="lbl">SIGNED IN TO ACTION TUNNEL</span>${sess.length?`<span class="xs">${svg("user",11)} ${sess.map(esc).join(", ")} <span class="muted">(on this device's web pages)</span></span>`:""}${ph.length?`<span class="xs">${svg("phone",11)} ${ph.map(esc).join(", ")}</span>`:""}${!sess.length&&!ph.length?`<span class="xs muted">Only you</span>`:""}</div>`}
+async function clusRefresh(force){if(!CLUS_OPEN||!S.site||document.hidden)return;if(!force&&Date.now()-clusAt<14000)return;clusAt=Date.now();
+ const ids=S.site.nodes.filter(n=>n.online&&!n.staleOf&&can("metrics.view",n.id)).map(n=>n.id);
+ await Promise.all([refreshSite(),typeof fetchMetrics==="function"?fetchMetrics(ids):null]);clusDraw()}
+function clusDraw(){const c=$("#clus");if(c===NOWHERE||!c)return;const p=c.querySelector("#cluspanel");if(p)p.innerHTML=CLUS_OPEN?clusPanelHTML():"";
+ const d=c.querySelector(".clusbtn .dot");if(d)d.className="dot "+clusDot()}
+ACT.clusToggle=()=>{CLUS_OPEN=!CLUS_OPEN;try{localStorage.setItem("at_clus",CLUS_OPEN?"1":"0")}catch(e){}const c=$("#clus");
+ if(c&&c!==NOWHERE){c.classList.toggle("open",CLUS_OPEN);c.querySelector(".clusbtn").setAttribute("aria-expanded",CLUS_OPEN)}clusDraw();
+ clearInterval(clusTimer);if(CLUS_OPEN){clusRefresh(true);clusTimer=setInterval(()=>clusRefresh(),15000)}};
 ACT.siteGo=a=>{const x=siteList()[+a];if(x){const u=safeUrl(x.url+"/");if(u!=="#")location.href=u}};
 ACT.siteDel=async a=>{const l=siteList(),x=l[+a];if(!x||!await confirmDo(`Forget <b>${esc(x.name)}</b> in this browser? Nothing changes on that cluster.`,"Forget"))return;l.splice(+a,1);try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}shell()};
 ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class="small">Another Action Tunnel cluster you use, such as a second home or the office. It is listed in the menu; pressing it opens that cluster, where you sign in with your account there.</p>`,
@@ -664,7 +703,7 @@ ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
-async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts()}catch(e){}}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts();clusDraw()}catch(e){}}
 // the update button in the title bar (0.6.3): only while a device is behind the newest release
 function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
 // 0.8.0: the newest version is also the newest any device of the cluster runs, so a device left

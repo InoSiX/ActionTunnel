@@ -242,6 +242,19 @@ body.has-sc #app{grid-template-columns:232px 1fr 76px}
 #nav .site .sitego{flex:1;min-width:0;min-height:34px;padding:0 12px;gap:10px;font-size:13px}#nav .site .sitex{display:none;width:26px;min-height:26px}#nav .site:hover .sitex{display:inline-flex}
 #nav .addsite{min-height:34px!important;font-size:13px;color:var(--accent)!important}
 #navact:not(.hide)~.sites{margin-top:6px}
+/* 0.9.2: cluster status in the side menu */
+#nav .clus{display:flex;flex-direction:column;gap:2px}
+#nav .clusbtn{width:100%;gap:8px!important;padding:0 12px!important;min-height:34px;font-size:13px}
+#nav .clusbtn .chev{display:inline-flex;transition:transform .15s;color:var(--muted)}#nav .clus.open .clusbtn .chev{transform:rotate(180deg)}
+#nav .cluspanel{display:none;flex-direction:column;gap:2px;max-height:46vh;overflow:auto;padding:2px 0 6px}#nav .clus.open .cluspanel{display:flex}
+#nav .cluspanel .crow{display:flex;align-items:flex-start;gap:8px;padding:6px 10px 6px 14px;min-height:0;font-size:12.5px;font-weight:400;text-align:left;border-radius:10px}
+#nav .cluspanel .crow .dot{margin-top:5px;flex:none}
+#nav .cluspanel .pill{padding:0 6px;font-size:10px}
+#nav .cus{display:flex;flex-wrap:wrap;gap:3px 8px;margin-top:2px}
+#nav .cu{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--text)}#nav .cu.idle{color:var(--muted)}#nav .cu svg{color:var(--accent)}#nav .cu.idle svg{color:var(--muted)}
+#nav .cfoot{display:flex;flex-direction:column;gap:3px;padding:6px 12px 2px 14px;border-top:1px dashed var(--line);margin-top:2px}
+#nav .cfoot .lbl{font-size:10px}
+#nav .clus .dot.warn{background:var(--warn)}#nav .clus .dot.off{background:var(--muted);opacity:.6}
 main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;max-width:1240px;width:100%;margin:0 auto}
 .ph{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
 .ph h2{font-size:22px;font-weight:650}

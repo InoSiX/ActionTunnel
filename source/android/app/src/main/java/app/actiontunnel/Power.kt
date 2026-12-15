@@ -1,8 +1,5 @@
 package app.actiontunnel
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -79,29 +76,41 @@ suspend fun sendPower(n: JSONObject, a: PowerAct, extra: JSONObject = JSONObject
 /**
  * A button that acts only after it is held for [ms]. A ring fills while it is held;
  * letting go early cancels and says how to use it.
+ *
+ * 0.9.2: the wait is timed with the clock (delay), not with the ring's animation. The ring was
+ * the timer before, and Android shortens or skips animations when the phone's animation scale
+ * is lowered (Developer options, or "Remove animations" / battery saver on Samsung), so the
+ * command went out after about a second instead of three.
  */
 @Composable
 fun HoldButton(label: String, tint: Color, modifier: Modifier = Modifier, ms: Int = HOLD_MS, onHeld: () -> Unit, content: @Composable () -> Unit) {
-    val prog = remember { Animatable(0f) }
+    var prog by remember { mutableStateOf(0f) }
     val scope = rememberCoroutineScope()
     val ring = MaterialTheme.colorScheme.primary
     Box(modifier.clip(RoundedCornerShape(50)).pointerInput(label) {
         detectTapGestures(onPress = {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val ringJob = scope.launch {
+                while (true) {
+                    prog = ((android.os.SystemClock.uptimeMillis() - t0).toFloat() / ms).coerceIn(0f, 1f)
+                    kotlinx.coroutines.delay(16)
+                }
+            }
             val job = scope.launch {
-                prog.snapTo(0f)
-                prog.animateTo(1f, tween(ms, easing = LinearEasing))
+                kotlinx.coroutines.delay(ms.toLong())
                 onHeld()
             }
             val released = tryAwaitRelease()
+            ringJob.cancel()
+            prog = 0f
             if (job.isActive) {
                 job.cancel()
-                if (released) AppState.toast("Hold $label for 3 seconds to send it")
+                if (released) AppState.toast("Hold $label for ${ms / 1000} seconds to send it")
             }
-            scope.launch { prog.animateTo(0f, tween(200)) }
         })
     }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            if (prog.value > 0f) drawArc(ring, -90f, 360f * prog.value, false, topLeft = Offset(2f, 2f),
+            if (prog > 0f) drawArc(ring, -90f, 360f * prog, false, topLeft = Offset(2f, 2f),
                 size = Size(size.width - 4f, size.height - 4f), style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
         }
         content()

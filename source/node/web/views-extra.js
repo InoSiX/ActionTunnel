@@ -239,9 +239,9 @@ async function qrUser(box){let users=[];try{users=((await api("/api/users")).use
  box.innerHTML=`<p class="small">A sign-in code signs in as the account below on any device's sign-in screen (<b>Sign in with a QR code</b>). Treat it like a password. Changing settings or saving schedules still asks for that account's password once. Codes are listed, and can be revoked, under <a href="#/admin/users" data-act="qrAdmin">Admin › Users</a>.</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px"><label class="f">Account${sel("user",users.map(u=>[u,u+(u===S.me.user?" (you)":"")]),S.me.user&&users.includes(S.me.user)?S.me.user:users[0])}</label>
   <label class="f">Label (optional)<input type="text" name="label" placeholder="e.g. kitchen tablet"></label>
-  <label class="f">QR code works for${sel("days",SQ_SCAN,"m30")}</label><label class="f">Sign-ins last${sel("login",SQ_LOGIN,"30")}</label>
-  <label class="f">Number of uses<input type="number" name="uses" min="0" placeholder="No limit"></label></div>
-  <p class="xs muted">“Works for” is how long the code can be scanned. “Sign-ins last” counts from the scan; then that device is signed out, even if it stays signed in. Forever: until the code is revoked.</p>
+  <label class="f">QR code works for${sel("days",SQ_SCAN,"m30")}</label><label class="f">Sign-ins last${sel("login",SQ_LOGIN,"-1")}</label>
+  <label class="f">Number of uses<input type="number" name="uses" min="0" value="1" placeholder="No limit"></label></div>
+  <p class="xs muted">“Works for” is how long the code can be scanned. “Sign-ins last” counts from the scan; then that device is signed out, even if it stays signed in. Forever (the default): until the code is revoked. Number of uses: 1 unless changed; empty or 0 for no limit.</p>
   <div class="row"><button class="btn pri" type="button" id="qrmk">${svg("qr",16)}Make the code</button></div><p class="small crit hide" id="qrerr"></p>`;
  const v=k=>box.querySelector(`[name="${k}"]`).value;
  box.querySelector("#qrmk").onclick=async e=>{const b=e.currentTarget,err=box.querySelector("#qrerr");b.disabled=true;err.classList.add("hide");

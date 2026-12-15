@@ -141,8 +141,8 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     // 0.8.5: how long the code can be scanned, and how long each sign-in made with it lasts
     var sqScan by remember { mutableStateOf("m30") }
-    var sqLogin by remember { mutableStateOf("30") }
-    var sqUses by remember { mutableStateOf("") }
+    var sqLogin by remember { mutableStateOf("-1") }
+    var sqUses by remember { mutableStateOf("1") }
     val canPair = AppState.canAny("devices.pair")
     // 0.8.9: the master and admins (anyone who may vouch) make sign-in codes for any account;
     // only the master for the master account
@@ -182,7 +182,7 @@ fun ProfileQrDialog(start: String, onDone: () -> Unit) {
                         Text("Counted from the scan. At the end of this time that device is signed out, even if it was set to stay signed in. Forever: until the code is revoked. Revoking the code under Admin › Users signs out every device that used it.", color = muted(), fontSize = 12.sp)
                         androidx.compose.material3.OutlinedTextField(sqUses, { v -> sqUses = v.filter { it.isDigit() }.take(4) }, label = { Text("Number of uses") }, placeholder = { Text("No limit") }, singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                        Text("How many times the code can be scanned. Once used up, further scans are refused. Leave empty for no limit.", color = muted(), fontSize = 12.sp)
+                        Text("How many times the code can be scanned (1 unless changed). Once used up, further scans are refused. Empty or 0: no limit.", color = muted(), fontSize = 12.sp)
                         OutlinedButton({
                             busy = true
                             AppState.scope.launchSafe {
