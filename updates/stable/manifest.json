@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860114807,
+  "expires": 1860378003,
   "files": {
     "linux-amd64": {
-      "sha256": "7f95863024f810ceddefadf4d216ced0a8dbb5d3172203c7f74804456ab3c241",
-      "size": "22229176",
+      "sha256": "d1647f4509259442dd80a6d0e2a840be6d81a7f0e236d8d23aefcc69e350cdf4",
+      "size": "26042552",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "96f0451072bb64843b439a35675aa308bf6dd03302081de0057c639a5ca6b855",
-      "size": "21102776",
+      "sha256": "afc077823c624e52030fe766dc257dea90ee26c01a682b7e8ac3f02ec7414f10",
+      "size": "24772792",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "076f9842e92522ea0e68fb934f037ac3f0c6077f592d3aaf92d272c07da0bbf9",
-      "size": "31319323",
-      "url": "android/ActionTunnel-0.9.1.apk"
+      "sha256": "2a76147e5aed48ff5e6844cda273aaef12458323ecfe759424073c0f2fde9c0b",
+      "size": "31352211",
+      "url": "android/ActionTunnel-0.9.2.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "0fcbfac979eef4b13c0f8f8b783cbf3bd39dfd42eae1f5720f5a2a64c3483f3f",
-      "size": "7796084",
-      "url": "linux-x64/actiontunnel_0.9.1_amd64.deb"
+      "sha256": "999a26285dd0669f78f2a826b3771f0c555f55c3b8bf766580d7fd8543f74403",
+      "size": "8790130",
+      "url": "linux-x64/actiontunnel_0.9.2_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "4eea5040d1782584437be0181be194fadb4eed846c278d13bec2f1fb7855d8e5",
-      "size": "7139002",
-      "url": "raspberry-pi-arm64/actiontunnel_0.9.1_arm64.deb"
+      "sha256": "131a0120dd793f7f5633c272f6123bee7bffe8d3ab0e62f48610f3ddbddaa506",
+      "size": "8044858",
+      "url": "raspberry-pi-arm64/actiontunnel_0.9.2_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "bb0979cf0d44f5f20680656faf7a07e7f3289b6b55776347c4d823ed50119932",
-      "size": "9062400",
-      "url": "synology/ActionTunnel-0.9.1-x86_64.spk"
+      "sha256": "a5fc6a11fe4e45ce35a2d8ba7fbe0dd8c4740b8b0067875d485cd08d75e1ba62",
+      "size": "10342400",
+      "url": "synology/ActionTunnel-0.9.2-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "7ecbf5083916480b68886701d23ff6461ce02dda5721c5c9f1c46bed347a087e",
-      "size": "9071167",
-      "url": "windows/ActionTunnel-0.9.1-Setup.exe"
+      "sha256": "e880d89e9e1435b97db5d245ca675b468785373ddb9925c1c57893951d5614db",
+      "size": "9975935",
+      "url": "windows/ActionTunnel-0.9.2-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "7ecbf5083916480b68886701d23ff6461ce02dda5721c5c9f1c46bed347a087e",
-      "size": "9071167",
-      "url": "windows/ActionTunnel-0.9.1-Setup.exe"
+      "sha256": "e880d89e9e1435b97db5d245ca675b468785373ddb9925c1c57893951d5614db",
+      "size": "9975935",
+      "url": "windows/ActionTunnel-0.9.2-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "7fbe57bddbb75ecb2cf721c8c8f6280293a7e7ba40a8d0af2b20e6bf9611c6c9",
-      "size": "22953472",
+      "sha256": "929d1043da72f0d913d510ce8226b0e073e40f959f5f37dc825d27ca2cf8115f",
+      "size": "26861568",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "cb8e35dce09199c19fe0b99649ce85ff754d03abbb46be74154ec528cca9f6a3",
+      "sha256": "9ddee8bc980905727b88f1bebe07471632e64162753271f8c68807b795654404",
       "size": "545792",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "4f785ed84401aabb207f64836eabbe1f794fa6c916a21bfbe8c4b1bb28e8059b",
+      "sha256": "c7057c285316de804744e0ab24043923d991c8f520397384054e84187f87f21f",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "File folder sizes and whole-disk index, file transfer window, front door router-forward fallback, UPnP per-adapter search, router page fix.",
-  "sig": "/Vs6fVk+8Quj5yg7Kq0+tDu9sXSAWCDTAwChUriwttykTDOEoA0gGenPPTyHGH4Svo2scTuTjkIXbOLWfo+lCg==",
-  "version": "0.9.1"
+  "notes": "Duplicate file finder, fuller phone backup, router settings/port list backups, pop-outs stay put and fade fully, any-size Monitor tiles and Wake-on-LAN widget, NAS power tile, cluster status in side menu, one entry per phone and re-pair after recovery, removed-device names, sign-in QR defaults.",
+  "sig": "Vco1EY9b5uuedcx8eVtT0Dxw32KBFFwh6B2JpcMLNMxBt+eL2VfJvYoptEHlkNtPs3s3Me0867es0d7/8yKxCA==",
+  "version": "0.9.2"
 }
