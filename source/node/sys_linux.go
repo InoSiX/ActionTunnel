@@ -582,6 +582,9 @@ func listStartup() []StartupItem             { return []StartupItem{} }
 func startupAction(id string, on bool) error { return errors.New("startup apps are a Windows feature") }
 
 func powerAction(a string, warn int, force bool) error {
+	if dsmPowerOnly() {
+		return app.dsmPower(a)
+	}
 	var c *exec.Cmd
 	min := "+1"
 	if force || warn == 0 {

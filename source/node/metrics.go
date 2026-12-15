@@ -537,6 +537,9 @@ func caps(kind string) []string {
 		c = append(c, "agent")
 		if os.Geteuid() == 0 {
 			c = append(c, "processes", "services", "power")
+		} else if osName() == "synology" {
+			// 0.9.2: restart and shut down through DSM (power_dsm.go)
+			c = append(c, "power", "dsmpower")
 		}
 		// 0.8.9: a Raspberry Pi or Linux PC runs as the agent (the .deb's service), so it
 		// never said "remote" and Windows devices offered no VNC button for it, even with

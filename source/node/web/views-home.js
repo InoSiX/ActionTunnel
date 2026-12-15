@@ -31,7 +31,7 @@ const wakeLabel=w=>({ready:"Wakes from sleep and off","sleep-only":"Wakes from s
 S.hist=S.hist||{};
 function pushHist(id,m){const h=S.hist[id]||(S.hist[id]=[]);h.push({cpu:m.cpu,mem:memPct(m),net:(m.rx||0)+(m.tx||0),temp:cpuTemp(m)||0});if(h.length>60)h.shift()}
 const POWER_ACTS=[["sleep","Sleep","power.sleep","moon"],["hibernate","Hibernate","power.sleep","snow"],["restart","Restart","power.restart","restart",1],["shutdown","Shut down","power.restart","power",1],["lock","Lock","power.lock","lock"],["displayoff","Display off","power.lock","screenoff"]];
-function powerActs(n,all){const h=(S.prefs.powerHidden||{}),hid=(h[n.id]||[]).concat(h["*"]||[]);return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0]))&&(all||!hid.includes(a[0])))}
+function powerActs(n,all){const h=(S.prefs.powerHidden||{}),hid=(h[n.id]||[]).concat(h["*"]||[]);return POWER_ACTS.filter(a=>can(a[2],n.id)&&(n.os==="windows"||!["hibernate","lock","displayoff"].includes(a[0]))&&(!hasCap(n,"dsmpower")||["restart","shutdown"].includes(a[0]))&&(all||!hid.includes(a[0])))}
 
 // ---------- the busiest apps (0.7.7) ----------
 // Asked for only while a tile shows them: /api/top measures just the kinds requested.

@@ -540,7 +540,7 @@ val POWER_ACTS = listOf(
 )
 
 /** Power commands this account may send to the device, minus the ones hidden from its tile. */
-fun powerActs(n: JSONObject, all: Boolean = false) = POWER_ACTS.filter { AppState.can(it.perm, n.s("id")) && (n.s("os") == "windows" || it.id !in listOf("hibernate", "signout", "displayoff", "lock")) }
+fun powerActs(n: JSONObject, all: Boolean = false) = POWER_ACTS.filter { AppState.can(it.perm, n.s("id")) && (n.s("os") == "windows" || it.id !in listOf("hibernate", "signout", "displayoff", "lock")) && ("dsmpower" !in n.a("caps").strs() || it.id in listOf("restart", "shutdown")) }
     .filter { all || !powerHidden(n.s("id"), it.id) }
 
 /** Expanded view of a tile. */
