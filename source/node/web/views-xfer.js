@@ -14,6 +14,18 @@ const XD={src:null};
 try{const c=JSON.parse(localStorage.getItem("at_xfer")||"{}");["info","view","zoom"].forEach(k=>{if(c[k]!=null)XF[k]=c[k]});XF.favs=Array.isArray(c.favs)?c.favs:[];(c.locs||[]).forEach((l,i)=>{if(XF.panes[i]&&typeof l==="string")XF.panes[i].loc=l})}catch(e){}
 function xfSave(){try{localStorage.setItem("at_xfer",JSON.stringify({info:XF.info,view:XF.view,zoom:XF.zoom,favs:XF.favs,locs:XF.panes.map(p=>p.loc)}))}catch(e){}}
 ACT.xferOpen=()=>ACT.popOut("xfer");
+// 0.9.3: open the window with one item selected in each pane (Duplicate files › Open file shows
+// the kept copy in the source pane and the other copy in the destination pane). The request
+// goes through local storage: a window that opens reads it, one already open gets the event.
+function xfFocusAsk(list){try{localStorage.setItem("at_xfer_focus",JSON.stringify({t:Date.now(),list}))}catch(e){}
+ if(!IN_DSM){ACT.popOut("xfer");return}
+ if(filesClassic()){localStorage.removeItem("at_xfer_focus");const f=list[0],c=f.loc.split("/");gsOpenFile({node:c[1],folder:c[2],path:"/"+c.slice(3).concat(f.name).join("/"),name:f.name});return}
+ gsGo("files")}
+function xfTakeFocus(){let r=null;try{r=JSON.parse(localStorage.getItem("at_xfer_focus")||"null");localStorage.removeItem("at_xfer_focus")}catch(e){}
+ if(!r||!Array.isArray(r.list)||Date.now()-(+r.t||0)>60000)return false;
+ r.list.slice(0,2).forEach((x,i)=>{if(!x||typeof x.loc!=="string"||!xfKnown(x.loc))return;const P=XF.panes[i];
+  if(P.loc!==x.loc){P.hist.push(P.loc);P.fwd=[];P.loc=x.loc}P.filter="";P.focus=String(x.name||"")});
+ XF.act=0;const q=$("#xq");if(q.isConnected)q.value="";xfSave();return true}
 
 IC.fwd='<path d="M9 18l6-6-6-6"/>';IC.upw='<path d="M12 19V5M5 12l7-7 7 7"/>';IC.star='<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>';
 IC.grid='<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>';
@@ -55,6 +67,9 @@ async function xfMount(V,pop){XF.pop=pop;
  if(!XF.guard){XF.guard=1;["dragover","drop"].forEach(t=>window.addEventListener(t,e=>{if(e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()}))}
  V.innerHTML='<div class="xw"><p class="empty">Loading…</p></div>';
  try{XF.roots=await api("/api/fs/roots")}catch(e){V.innerHTML=`<div class="xw"><p class="empty">${esc(e.message)}</p></div>`;return}
+ xfTakeFocus();
+ if(pop&&!XF.focusEv){XF.focusEv=1;window.addEventListener("storage",e=>{if(e.key!=="at_xfer_focus"||!e.newValue||!$("#xw").isConnected||!XF.roots)return;
+  if(xfTakeFocus()){$$(".xpane").forEach(p=>p.classList.toggle("act",+p.dataset.i===0));[0,1].forEach(i=>xfLoad(i));xfSide();try{window.focus()}catch(err){}}})}
  XF.panes.forEach((P,i)=>{if(P.loc&&!xfKnown(P.loc))P.loc="";if(!P.loc&&i===0){const self=XF.roots.self||(S.me||{}).node,n=XF.roots.nodes.find(x=>x.id===self&&x.folders.length);if(n)P.loc=`n/${n.id}/${pickFolder(n)}`}});
  V.innerHTML=`<div class="xw${XF.info?"":" noinfo"}${pop?"":" inline"}" id="xw" style="--z:${XF.zoom}px">
   <div class="xtop">
@@ -80,13 +95,15 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
  if(!quiet){P.ents=[];P.loading=true;xfPane(i)}
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
   P.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;
-  if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)}
+  if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
+  if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}
  catch(e){if(P.gen!==gen)return;P.loading=false;if(xfBadMsg(e.message)){P.ents=[];P.err=e.message;xfMark(loc,true,e.message);xfPane(i);return}if(quiet)return;P.ents=[];P.err=e.message}
  xfPane(i)}
 async function xfWatch(i){const P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached||!P.stamp||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
 function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}P.loc=loc;P.filter="";if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
 function xfUp(i){const P=XF.panes[i],p=P.loc.split("/");if(!P.loc)return;if(p[0]==="n"&&p.length===3){xfGo(i,"n/"+p[1]);return}if(p[0]==="s"&&p.length===2||p[0]==="n"&&p.length===2){xfGo(i,"");return}xfGo(i,p.slice(0,-1).join("/"))}
+function xfFocusShow(i,name){const t=[...document.querySelectorAll(`#xp${i} [data-n]`)].find(e=>e.dataset.n===name);if(t){t.scrollIntoView({block:"center"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}if(i===0)xfInfo()}
 const xfEntLoc=(P,e)=>e.vloc||joinLoc(P.loc,e.name);
 const xfVisible=P=>P.ents.filter(e=>e.dir||fileMatch(P.filter,e.name));
 
@@ -334,7 +351,7 @@ body.popwin.xferpop main{padding:0;gap:0;flex:1 1 auto;min-height:0}body.xferpop
 .xbody{flex:1;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--z) + 36px),1fr));align-content:start;gap:4px;outline:0}
 .xbody>.empty{grid-column:1/-1;color:var(--xmuted)}
 .xtile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 4px 6px;border-radius:6px;border:1px solid transparent;text-align:center;min-width:0;cursor:default}
-.xtile:hover{background:var(--xhov)}.xt.sel{background:var(--xsel);border-color:var(--xselb)}.xt.xover{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
+.xtile:hover{background:var(--xhov)}.xt.sel{background:var(--xsel);border-color:var(--xselb)}.xt.xflash{animation:xflash .8s ease-in-out 3}@keyframes xflash{50%{box-shadow:0 0 0 3px var(--accent)}}.xt.xover{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
 .xic{display:flex;align-items:center;justify-content:center;width:100%}
 .xnm{font-size:12.5px;line-height:1.3;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}.xsub{font-size:11px;color:var(--xmuted);margin-top:-4px}
 .xthumb{display:flex;align-items:center;justify-content:center;width:100%}.xthumb img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.45);object-fit:contain}
