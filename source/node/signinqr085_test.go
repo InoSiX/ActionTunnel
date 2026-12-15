@@ -75,9 +75,14 @@ func TestSigninQRTimeoutAndLoginLength(t *testing.T) {
 		t.Fatalf("device sign-in after the login length: %d %s", w.Code, w.Body)
 	}
 
+	// 0.9.3: the phone's new session replaced the one it had
+	if _, ok := a.sessions[ph.Token]; ok {
+		t.Fatal("the phone's previous session is still there")
+	}
 	// the login length ends: signed out, with a message saying why
+	s = a.sessions[r2.Token]
 	s.Until, s.Exp = time.Now().Add(-time.Second), time.Now().Add(-time.Second)
-	if w := call(h, "GET", "/api/me", ph.Token, ""); w.Code != 401 || !strings.Contains(w.Body.String(), "sign-in time") {
+	if w := call(h, "GET", "/api/me", r2.Token, ""); w.Code != 401 || !strings.Contains(w.Body.String(), "sign-in time") {
 		t.Fatalf("after the login length: %d %s", w.Code, w.Body)
 	}
 
