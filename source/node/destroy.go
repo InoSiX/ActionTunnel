@@ -87,7 +87,7 @@ func (a *App) hSiteDestroy(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.auditLog(c, "site.destroy.device", a.nodeNameOf(in.ID), true)
 		// forget it here too, so the holder stops calling it
 		a.mu.Lock()
-		a.recPut("node", in.ID, struct{}{}, true, "", nil)
+		a.recPut("node", in.ID, a.nodeTombLocked(in.ID), true, "", nil)
 		a.mu.Unlock()
 		okJSON(w)
 	case "self":
@@ -156,6 +156,9 @@ func (a *App) nodeNameOf(id string) string {
 	defer a.mu.Unlock()
 	if n := decode[NodeRec](a.recGet("node", id)); n != nil {
 		return n.Name
+	}
+	if g, ok := a.goneNamesLocked()[id]; ok {
+		return goneLabel(g)
 	}
 	return id
 }

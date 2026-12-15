@@ -296,7 +296,9 @@ object AppState {
 
     fun nodes(): List<JSONObject> = site.a("nodes").objs()
     fun nodeObj(id: String = node): JSONObject? = nodes().find { it.s("id") == id }
-    fun nodeName(id: String) = nodeObj(id)?.s("name") ?: Store.site()?.nodes?.find { it.id == id }?.name ?: id
+    /** 0.9.2: a device removed from the cluster is named "SiX-ROG (removed)", not by its ID. */
+    fun nodeName(id: String) = nodeObj(id)?.s("name") ?: Store.site()?.nodes?.find { it.id == id }?.name
+        ?: site.optJSONObject("gone")?.takeIf { it.has(id) }?.optString(id)?.let { if (it.isEmpty()) "Removed device" else "$it (removed)" } ?: id
 
     fun can(perm: String, n: String = node): Boolean {
         if (me.b("master")) return true

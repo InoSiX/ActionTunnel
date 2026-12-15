@@ -245,6 +245,7 @@ class SiteConn(val site: SiteEntry) {
         b.header("X-AT", "1")
         b.header("X-AT-App", BuildConfigVersion) // shown with the phone on the overview (0.6.3)
         installId().takeIf { it.isNotEmpty() }?.let { b.header("X-AT-HW", it) } // one entry per app install (0.8.3)
+        phoneId().takeIf { it.isNotEmpty() }?.let { b.header("X-AT-Phone", it) } // one entry per phone (0.9.2)
         return b.build()
     }
 
@@ -370,7 +371,8 @@ object Pairing {
         var last: Exception? = null
         for (a in (p.addrs + p.pub).distinct()) {
             try {
-                val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android", "hw" to installId()).toString().toRequestBody(JSON)
+                val body = jobj("code" to p.code, "name" to phoneName(), "kind" to "android", "hw" to installId(), "phone" to phoneId(),
+                    "test" to AppState.ctx.packageName.endsWith(".test")).toString().toRequestBody(JSON)
                 cl.newCall(Request.Builder().url("https://$a/api/pair").post(body).header("X-AT", "1").build()).execute().use { r ->
                     val o = JSONObject(r.body?.string() ?: "{}")
                     if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Pairing didn't work"))
@@ -415,3 +417,20 @@ fun installId(): String = cachedInstallId ?: runCatching {
 }.getOrDefault("").also { cachedInstallId = it }
 
 private var cachedInstallId: String? = null
+
+/**
+ * The phone itself (0.9.2), whatever build of the app is installed: a hash of the phone's
+ * Widevine DRM ID, which stays the same when the app is installed again or signed with
+ * another key (the install ID does not). Empty when the phone has no Widevine. The cluster
+ * also knows a phone by its name and the account that paired it; this tells two phones with
+ * the same name apart.
+ */
+fun phoneId(): String = cachedPhoneId ?: runCatching {
+    val widevine = java.util.UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
+    val drm = android.media.MediaDrm(widevine)
+    val id = try { drm.getPropertyByteArray(android.media.MediaDrm.PROPERTY_DEVICE_UNIQUE_ID) } finally { drm.close() }
+    if (id.isEmpty()) "" else MessageDigest.getInstance("SHA-256").digest("actiontunnel-phone:".toByteArray() + id)
+        .take(16).joinToString("") { "%02x".format(it) }
+}.getOrDefault("").also { cachedPhoneId = it }
+
+private var cachedPhoneId: String? = null

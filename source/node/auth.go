@@ -62,6 +62,13 @@ func fail(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// failUnpaired: the phone's pairing is gone (it was removed, or revoked by a Master
+// Recovery). 0.9.2: "unpaired" lets the app offer to pair again instead of only the error.
+func failUnpaired(w http.ResponseWriter) {
+	writeJSON(w, 401, map[string]any{"unpaired": true,
+		"error": "This phone is no longer paired with the cluster: it was removed, or revoked by a Master Recovery. Pair it again (Admin › Devices › Pair a phone on a PC), then sign in."})
+}
+
 func okJSON(w http.ResponseWriter) { writeJSON(w, 200, map[string]bool{"ok": true}) }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -360,7 +367,7 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 		if c.Dev != "" && !c.Proxied {
 			phoneSeen.Store(c.Dev, phoneInfo{At: time.Now().Unix(), App: r.Header.Get("X-AT-App"), IP: c.IP, Via: a.node.NodeID})
 			if hw := hwID(r.Header.Get("X-AT-HW")); hw != "" {
-				go a.noteInstall(c, hw)
+				go a.noteInstall(c, hw, hwID(r.Header.Get("X-AT-Phone")))
 			}
 		}
 		if nodeScoped {
@@ -788,7 +795,7 @@ func (a *App) hLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "app" && !devOK {
 		a.mu.Unlock()
-		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
+		failUnpaired(w)
 		return
 	}
 	if !devOK && a.webBlockLocked(w, ip) {
@@ -1040,7 +1047,10 @@ func (a *App) hPairQR(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Code, Name, Kind, HW string }
+	var in struct {
+		Code, Name, Kind, HW, Phone string
+		Test                        bool // 0.9.2: the test build (app.actiontunnel.test)
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -1075,16 +1085,22 @@ func (a *App) hPair(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "web" {
 		kind = "web"
 	}
-	hw := ""
+	rec := DeviceRec{Name: name, Kind: kind, Owner: pc.User, SecretHash: hex.EncodeToString(h[:]), Created: time.Now().Unix()}
+	var same []string
 	if kind == "android" {
-		hw = hwID(in.HW)
+		rec.HW, rec.Phone, rec.Test = hwID(in.HW), hwID(in.Phone), in.Test
+		// 0.9.2: the same phone paired again (any app version, any signing key) replaces its
+		// old entries; a second phone that happens to have the same name gets "(2)"
+		same, rec.Name = a.samePhoneLocked(&rec)
 	}
-	if err := a.recPut("device", id, DeviceRec{Name: name, Kind: kind, Owner: pc.User, SecretHash: hex.EncodeToString(h[:]), Created: time.Now().Unix(), HW: hw}, false, pc.User, pc.Priv); err != nil {
+	if err := a.recPut("device", id, rec, false, pc.User, pc.Priv); err != nil {
 		fail(w, 400, "the person who made the pairing code must sign in again: "+err.Error())
 		return
 	}
-	if hw != "" {
-		a.replaceInstallLocked(id, hw, pc.User, pc.Priv) // the same app paired again (0.8.3)
+	for _, old := range same {
+		if a.dropDeviceLocked(old, id, pc.User, pc.Priv) == nil {
+			logf("removed the old entry %s of phone %q, which was paired again", old, rec.Name)
+		}
 	}
 	go a.auditLog(&Ctx{Name: pc.User, IP: clientIP(r), Dev: id}, "device.pair", name, true)
 	writeJSON(w, 200, map[string]any{"device": id, "secret": secret, "site": a.node.SiteID, "siteName": a.node.SiteName, "nodes": a.nodeDirectory()})

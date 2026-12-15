@@ -235,6 +235,10 @@ type DeviceRec struct { // phones and browsers
 	// SignedOut (0.8.3): its owner signed the phone out (Where you are signed in); it may not
 	// sign in again with its saved key until someone signs in on it with a password
 	SignedOut int64 `json:"signedOut,omitempty"`
+	// 0.9.2: the phone itself (devdup.go). Test is set for the test build that installs beside
+	// the released app; Phone is the phone's DRM ID, hashed, when the app could read one.
+	Test  bool   `json:"test,omitempty"`
+	Phone string `json:"phone,omitempty"`
 }
 
 type StorageRec struct {

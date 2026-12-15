@@ -18,6 +18,8 @@ package main
 
 import (
 	"crypto/ed25519"
+	"fmt"
+	"regexp"
 	"net/http"
 	"strings"
 	"sync"
@@ -83,11 +85,12 @@ func (a *App) replaceInstallLocked(keep, hw, signer string, key ed25519.PrivateK
 
 // noteInstall: a phone tells which app install it is (X-AT-HW). An entry from before 0.8.3
 // learns it, and older entries of the same install go. Checked once per phone per run.
-func (a *App) noteInstall(c *Ctx, hw string) {
-	if v, ok := installNoted.Load(c.Dev); ok && v.(string) == hw {
+// 0.9.2: phone is the phone's DRM ID (X-AT-Phone), learnt the same way.
+func (a *App) noteInstall(c *Ctx, hw, phone string) {
+	if v, ok := installNoted.Load(c.Dev); ok && v.(string) == hw+"|"+phone {
 		return
 	}
-	installNoted.Store(c.Dev, hw)
+	installNoted.Store(c.Dev, hw+"|"+phone)
 	if c.Sess == nil || c.Sess.Priv == nil {
 		return
 	}
@@ -97,13 +100,72 @@ func (a *App) noteInstall(c *Ctx, hw string) {
 	if d == nil || d.Revoked || d.Kind != "android" || (d.HW != "" && d.HW != hw) {
 		return
 	}
-	if d.HW == "" {
+	if d.HW == "" || (phone != "" && d.Phone == "") {
 		d.HW = hw
+		if phone != "" && d.Phone == "" {
+			d.Phone = phone
+		}
 		if a.sput(c, "device", c.Dev, d, false) != nil {
 			return // signing device entries needs devices.pair; an owner without it keeps the entry as it is
 		}
 	}
 	a.replaceInstallLocked(c.Dev, hw, c.Name, c.Sess.Priv)
+}
+
+// ---------- one entry per phone (0.9.2) ----------
+//
+// The install ID changes when the app is signed with another key (a test or older build, a
+// build made on another PC) because Android gives each signing key its own ID, so phones
+// still got a second entry when another build was installed. A phone is now known by its
+// owner (the account that paired it) and its name, as the user suggested, together with
+// whether it is the test build (which installs beside the released app and keeps its own
+// entry). Pairing again replaces every entry of the same phone. Where the app can read the
+// phone's DRM ID it sends a hash of it too: a different ID means a different phone even when
+// the names match, the same ID the same phone even when the name was changed. A second phone
+// with the same name and owner that is in use keeps its entry, and the new one gets "(2)".
+
+var nameSuffixRe = regexp.MustCompile(`\s+\(\d+\)$`)
+
+// phoneKey: a phone's name and owner as compared, without a "(2)" added here.
+func phoneKey(d *DeviceRec) string {
+	return strings.ToLower(strings.TrimSpace(d.Owner)) + "|" + strings.ToLower(nameSuffixRe.ReplaceAllString(strings.TrimSpace(d.Name), "")) + "|" + map[bool]string{true: "test"}[d.Test]
+}
+
+// samePhoneLocked lists the entries that n (about to be stored) replaces, and the name n
+// gets. Caller holds a.mu.
+func (a *App) samePhoneLocked(n *DeviceRec) ([]string, string) {
+	key := phoneKey(n)
+	same, used := []string{}, map[string]bool{}
+	for _, rr := range a.recList("device") {
+		d := decode[DeviceRec](rr)
+		if d == nil || d.Kind != "android" {
+			continue
+		}
+		switch {
+		case n.HW != "" && d.HW == n.HW: // the same app install (0.8.3)
+		case d.Test != n.Test || !strings.EqualFold(strings.TrimSpace(d.Owner), strings.TrimSpace(n.Owner)):
+			continue
+		case n.Phone != "" && d.Phone == n.Phone: // the same phone, renamed perhaps
+		case phoneKey(d) != key:
+			continue
+		case n.Phone != "" && d.Phone != "": // same name, another phone
+			used[strings.ToLower(strings.TrimSpace(d.Name))] = true
+			continue
+		case phoneOnline(rr.ID) && !a.devRevoked(rr.ID, d):
+			// in use right now, so not an app that was just removed: another phone
+			used[strings.ToLower(strings.TrimSpace(d.Name))] = true
+			continue
+		}
+		same = append(same, rr.ID)
+	}
+	name := n.Name
+	if len(used) > 0 {
+		base := nameSuffixRe.ReplaceAllString(strings.TrimSpace(n.Name), "")
+		for i := 2; used[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s (%d)", base, i)
+		}
+	}
+	return same, name
 }
 
 // phoneOnline: the phone called this device in the last two minutes.
@@ -136,26 +198,38 @@ func (a *App) staleDevicesLocked() map[string]string {
 				newest[d.HW] = e
 			}
 		}
-		k := strings.ToLower(d.Owner) + "|" + strings.ToLower(strings.TrimSpace(d.Name))
+		// 0.9.2: the same phone (name and owner), whatever build paired it; a "(2)" given to a
+		// second phone of the same name keeps it apart here
+		k := strings.ToLower(strings.TrimSpace(d.Owner)) + "|" + strings.ToLower(strings.TrimSpace(d.Name)) + "|" + map[bool]string{true: "test"}[d.Test]
 		groups[k] = append(groups[k], e)
 	}
 	out := map[string]string{}
 	for _, g := range groups {
+		// the entry the phone uses now: the one heard from last, else the newest
 		best := ""
-		var bestAt int64
+		var bestAt, bestSeen int64
 		for _, e := range g {
-			if e.d.HW != "" && newest[e.d.HW].id == e.id && (best == "" || e.d.Created > bestAt) {
-				best, bestAt = e.id, e.d.Created
+			seen := int64(0)
+			if v, ok := phoneSeen.Load(e.id); ok {
+				seen = v.(phoneInfo).At
+			}
+			if best == "" || seen > bestSeen || (seen == bestSeen && e.d.Created > bestAt) {
+				best, bestAt, bestSeen = e.id, e.d.Created, seen
 			}
 		}
 		for _, e := range g {
 			if e.d.HW != "" {
 				if n := newest[e.d.HW]; n.id != e.id {
 					out[e.id] = n.id
+					continue
 				}
-			} else if best != "" && !phoneOnline(e.id) {
-				out[e.id] = best
 			}
+			// another phone with the same name: a different DRM ID, or in use right now
+			b := decode[DeviceRec](a.recGet("device", best))
+			if e.id == best || phoneOnline(e.id) || (b != nil && b.Phone != "" && e.d.Phone != "" && b.Phone != e.d.Phone) {
+				continue
+			}
+			out[e.id] = best
 		}
 	}
 	return out
