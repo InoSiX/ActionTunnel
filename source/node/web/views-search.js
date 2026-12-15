@@ -69,7 +69,7 @@ function gsFind(q){const words=q.toLowerCase().split(/\s+/).filter(Boolean);if(!
 function gsMount(){const tb=$(".tb .tbdrag");if(!tb||$("#gsbox").isConnected)return;
  tb.insertAdjacentHTML("afterend",`<div class="gs" id="gsbox" role="combobox" aria-haspopup="listbox" aria-owns="gsres" aria-expanded="false">
   <label class="gsin">${svg("search",15)}<input id="gsq" type="search" autocomplete="off" spellcheck="false" placeholder="Search tabs, settings and files" aria-label="Search tabs, settings and files" aria-controls="gsres" title="Search (Ctrl+K)"></label>
-  <div id="gsres" class="gsres hide" role="listbox" aria-label="Results"></div></div>`);
+  <div id="gsres" class="gsres hide" role="listbox" aria-label="Results"></div></div><span class="tbdrag" style="flex:1;align-self:stretch"></span>`); // 0.9.3: a spacer on each side keeps the box centred
  const i=$("#gsq");
  i.addEventListener("input",()=>gsInput(i.value));
  i.addEventListener("focus",()=>{if(i.value.trim())gsInput(i.value)});

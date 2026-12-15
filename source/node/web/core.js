@@ -741,9 +741,16 @@ ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRe
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);if(n)return n.name;const g=S.site&&S.site.gone;return g&&id&&id in g?(g[id]?g[id]+" (removed)":"Removed device"):id}
 function setNode(id){S.node=id;try{localStorage.setItem("at_node",id)}catch(e){}}
+// 0.9.3: with more than one device on offer the chips are drawn as tabs, and the rest of
+// the page below them is put in a bordered panel (dtabWatch) like a tabbed window.
 function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
- return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${esc(n.id)}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
+ return `<div class="chips${ns.length>1?" dtabs":""}" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${esc(n.id)}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
 // a device that sends signs of life but does not accept connections
+function dtabWrap(V){const k=[...V.children],i=k.findIndex(c=>c.classList.contains("dtabs"));if(i<0)return;
+ const rest=k.slice(i+1);if(!rest.length||rest.length===1&&rest[0].classList.contains("dpanel"))return;
+ let p=rest.find(c=>c.classList.contains("dpanel"));if(!p){p=document.createElement("div");p.className="dpanel";k[i].after(p)}
+ rest.forEach(c=>{if(c!==p)p.appendChild(c)})}
+function dtabWatch(){const V=document.getElementById("view");if(!V||V._dtab)return;V._dtab=new MutationObserver(()=>dtabWrap(V));V._dtab.observe(V,{childList:true});dtabWrap(V)}
 const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
 // 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
 const OFFL={shutdown:"Shut down",sleep:"Asleep",restart:"Restarting",stopped:"Service stopped",unknown:"Status unknown (???)"};
@@ -758,6 +765,9 @@ const tabs=(list,cur,act)=>`<div class="tabs" role="tablist">${list.map(t=>`<but
 
 // ---------- router ----------
 const VIEWS={};
+// 0.9.3: these tabs hold lists, tables, grids or panes, so they widen with the window
+// instead of stopping at 1240 px; forms (Settings, Deployment, VPN, Wake on LAN) stay compact.
+const WIDE_VIEWS=["home","monitor","tasks","files","cloud","backups","remote","transfers","tools","activities","connectors","admin","map"];
 function go(v){location.hash="#/"+v}
 function route(){
  let h=(location.hash||"#/home").slice(2).split("/");
@@ -766,10 +776,11 @@ function route(){
  // 0.7.4: opening a tab starts on an online device: this one if it is up, else the first one up
  if(!POP&&S.view!==S.lastView&&S.site&&S.site.nodes){const cur=nodeById(S.node);if(!cur||!cur.online){const me=nodeById(S.me&&S.me.node),on=me&&me.online?me:S.site.nodes.find(n=>n.online);if(on)S.node=on.id}}
  S.lastView=S.view;
+ document.body.classList.toggle("vwide",WIDE_VIEWS.includes(S.view)); // 0.9.3: tabs with lists and grids use the whole window
  S.timers.forEach(clearInterval);S.timers=[];S.gen++;
  const top=S.view==="more"?"more":S.view;
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
- const V=$("#view");const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
+ const V=$("#view");dtabWatch();const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
  const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
 addEventListener("hashchange",()=>{if(/^#\/recover\/?$/.test(location.hash)){boot();return}if(S.me)route()});

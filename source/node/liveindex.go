@@ -612,16 +612,40 @@ func (l *liveIndexes) dirSizes(folder, rel string) map[string]int64 {
 }
 
 // flatten writes the trees as the flat index other devices keep (to browse this one while
-// it sleeps). ok is false when a tree is not ready within wait.
-func (l *liveIndexes) flatten(node string, max int, wait time.Duration) (*FolderIndex, bool) {
-	ix := &FolderIndex{Node: node, At: time.Now().Unix()}
+// it sleeps, and for the title bar search). 0.9.3: max is shared out between the folders
+// (smallest first, what a small one leaves goes to the bigger ones), so one big folder no
+// longer crowds the others out of the index, and NAS housekeeping folders (@eaDir thumbnails,
+// recycle bins, snapshots) are left out of it. A tree not ready within wait is named in
+// missing; the caller fills it from elsewhere. ok is false when no tree is ready at all.
+func (l *liveIndexes) flatten(node string, max int, wait time.Duration) (ix *FolderIndex, missing []string, ok bool) {
+	ix = &FolderIndex{Node: node, At: time.Now().Unix()}
 	deadline := time.After(wait)
-	for _, t := range l.all() {
+	type ready struct {
+		t *liveTree
+		n int64
+	}
+	var rs []ready
+	ts := l.all()
+	for _, t := range ts {
 		select {
 		case <-t.ready:
 		case <-deadline:
-			return nil, false
+			missing = append(missing, t.f.Name)
+			continue
 		}
+		t.mu.RLock()
+		rs = append(rs, ready{t, t.nodes})
+		t.mu.RUnlock()
+	}
+	if len(rs) == 0 && len(ts) > 0 {
+		return nil, missing, false
+	}
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].n < rs[j].n })
+	left := max
+	for k, r := range rs {
+		t := r.t
+		limit := len(ix.Entries) + left/(len(rs)-k)
+		start := len(ix.Entries)
 		t.mu.RLock()
 		var walk func(n *tnode, rel string)
 		walk = func(n *tnode, rel string) {
@@ -631,10 +655,13 @@ func (l *liveIndexes) flatten(node string, max int, wait time.Duration) (*Folder
 			}
 			sort.Strings(names)
 			for _, k := range names {
-				if len(ix.Entries) >= max {
+				if len(ix.Entries) >= limit {
 					return
 				}
 				c := n.kids[k]
+				if c.dir && housekeepingDir(c.name) {
+					continue
+				}
 				p := rel + "/" + c.name
 				e := IndexEntry{P: p, S: c.size, M: c.mod, D: c.dir}
 				if c.dir {
@@ -649,10 +676,24 @@ func (l *liveIndexes) flatten(node string, max int, wait time.Duration) (*Folder
 				}
 			}
 		}
-		walk(t.root, t.f.Name)
+		if t.root != nil {
+			walk(t.root, t.f.Name)
+		}
 		t.mu.RUnlock()
+		left -= len(ix.Entries) - start
 	}
-	return ix, true
+	return ix, missing, true
+}
+
+// housekeepingDir: folders a NAS or Windows keeps for itself in shared folders (Synology's
+// @eaDir holds several thumbnails for every photo and video). The file list hides them;
+// the index and search leave them out (their sizes still count in folder sizes).
+func housekeepingDir(name string) bool {
+	switch name {
+	case "@eaDir", "#recycle", "#snapshot", ".@__thumb", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "System Volume Information":
+		return true
+	}
+	return false
 }
 
 // usage answers Disk usage for a folder of a sleeping device from its saved index
