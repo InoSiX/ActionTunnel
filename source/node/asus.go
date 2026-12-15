@@ -416,6 +416,7 @@ func (r *asusConn) Poll() ([]connEvent, error) {
 			n = mac
 		}
 		names[mac] = n
+		noteRouterClient(mac, fmt.Sprint(c["ip"]), n)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
