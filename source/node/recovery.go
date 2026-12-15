@@ -974,7 +974,7 @@ func (a *App) runRecoveryLocked(in *recoverReq, rk ed25519.PrivateKey, nextPub s
 	revoked := 0
 	for _, n := range o.RevokedNodes { // applying the order took their records away
 		if r := a.db.Recs[rkey("node", n.ID)]; r == nil || !r.Del {
-			put("node", n.ID, struct{}{}, true)
+			put("node", n.ID, nodeGone{n.Name}, true)
 			revoked++
 		}
 	}

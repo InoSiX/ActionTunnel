@@ -739,7 +739,7 @@ ACT.cfHide=()=>{try{sessionStorage.setItem("at_cf",((S.site&&S.site.conflicts)||
 ACT.hbHide=a=>{try{sessionStorage.setItem("at_hb",a)}catch(e){}renderRelay()};
 ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
-function nodeName(id){const n=nodeById(id);return n?n.name:id}
+function nodeName(id){const n=nodeById(id);if(n)return n.name;const g=S.site&&S.site.gone;return g&&id&&id in g?(g[id]?g[id]+" (removed)":"Removed device"):id}
 function setNode(id){S.node=id;try{localStorage.setItem("at_node",id)}catch(e){}}
 function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
  return `<div class="chips" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${esc(n.id)}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}

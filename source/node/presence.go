@@ -364,7 +364,7 @@ func (a *App) removeStaleTwinsLocked(c *Ctx, newID string) {
 		if by != newID {
 			continue
 		}
-		if err := a.sput(c, "node", old, struct{}{}, true); err == nil {
+		if err := a.sput(c, "node", old, a.nodeTombLocked(old), true); err == nil {
 			logf("removed the old entry %s of a device that was set up again", old)
 			a.pruneRelayOrderLocked(c, old)
 			a.rotateSiteKeyLocked()

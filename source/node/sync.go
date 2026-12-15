@@ -395,7 +395,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	st := a.settings()
 	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
-		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked()}
+		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "gone": a.goneNamesLocked()}
 	if c.U.can("devices.config", a.node.NodeID) {
 		safe := *st
 		safe.PushKey = ""
@@ -575,13 +575,14 @@ func (a *App) hNodeRemove(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "use Settings > Backup and reset > Leave cluster on this device instead")
 		return
 	}
-	if err := a.sput(c, "node", in.ID, struct{}{}, true); err != nil {
+	name := a.nodeTombLocked(in.ID)
+	if err := a.sput(c, "node", in.ID, name, true); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
 	a.rotateSiteKeyLocked()
 	a.pruneRelayOrderLocked(c, in.ID)
-	go a.auditLog(c, "node.remove", in.ID, true)
+	go a.auditLog(c, "node.remove", name.Name+" ("+in.ID+")", true)
 	okJSON(w)
 }
 
@@ -625,7 +626,7 @@ func (a *App) hLeave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.auditLog(c, "node.leave", "", true)
 	a.mu.Lock()
 	if rr := a.recGet("node", a.node.NodeID); rr != nil {
-		a.recPut("node", rr.ID, struct{}{}, true, "", nil) // a node may always remove itself
+		a.recPut("node", rr.ID, a.nodeTombLocked(rr.ID), true, "", nil) // a node may always remove itself
 	}
 	a.mu.Unlock()
 	// give the removal a moment to reach the peers

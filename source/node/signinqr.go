@@ -285,7 +285,7 @@ func (a *App) hLoginQR(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if in.Kind == "app" && !devOK {
-		fail(w, 401, "this phone is not paired with the cluster (or was removed); pair it again")
+		failUnpaired(w)
 		return
 	}
 	code := strings.TrimSpace(in.Code)

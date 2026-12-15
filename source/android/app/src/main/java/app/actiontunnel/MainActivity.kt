@@ -542,6 +542,12 @@ fun LoginScreen() {
     var needTotp by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+    // 0.9.2: the cluster no longer knows this phone (removed, or revoked by a Master Recovery)
+    var unpaired by remember { mutableStateOf(false) }
+    fun failed(e: Exception) {
+        err = e.message ?: ""
+        unpaired = e is ApiError && e.code == 401 && (e.data.optBoolean("unpaired") || err.contains("not paired", true))
+    }
     val scope = rememberCoroutineScope()
     Centered {
         Logo()
@@ -555,7 +561,7 @@ fun LoginScreen() {
         Button({
             busy = true; err = ""
             scope.launch {
-                try { AppState.login(user.trim(), pass, totp) } catch (e: ApiError) { if (e.data.b("totp")) needTotp = true; err = e.message ?: "" } catch (e: Exception) { err = e.message ?: "" } finally { busy = false }
+                try { AppState.login(user.trim(), pass, totp) } catch (e: ApiError) { if (e.data.b("totp")) needTotp = true; failed(e) } catch (e: Exception) { failed(e) } finally { busy = false }
             }
         }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy) { Text(if (busy) "Signing in…" else "Sign in") }
         // 0.8.3: the sign-in QR codes made in Profile › QR codes or Admin › Users, as on the PC
@@ -563,14 +569,22 @@ fun LoginScreen() {
             if (t == null) return
             if (!AppState.isSigninCode(t)) { err = if (Pairing.parse(t) != null) "That is a pairing code. This phone is already paired; scan a sign-in code instead (Profile › QR codes › Sign in on another device)." else none; return }
             busy = true; err = ""
-            scope.launch { try { AppState.loginQr(t) } catch (e: Exception) { err = e.message ?: "" } finally { busy = false } }
+            scope.launch { try { AppState.loginQr(t) } catch (e: Exception) { failed(e) } finally { busy = false } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ scope.launch { withCode(Act.scan?.invoke(), "That isn't an Action Tunnel sign-in code.") } }, Modifier.weight(1f), enabled = !busy) {
                 Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in with a QR code") }
             OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, enabled = !busy) { Text("From a photo") }
         }
-        if (err.isNotEmpty()) Text(err, color = crit())
+        if (unpaired) Card(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This phone has to be paired again", style = MaterialTheme.typography.titleMedium)
+                Text("${site?.name ?: "The cluster"} no longer knows this phone: it was removed, or revoked by a Master Recovery. Your account and password are fine.", fontSize = 14.sp)
+                Text("1. On a PC, sign in and open Admin › Devices › Pair a phone.\n2. Tap Pair again below and scan the code it shows.\n3. Sign in.", fontSize = 14.sp)
+                Text("The phone's old entry is replaced, so it is not listed twice.", color = muted(), fontSize = 12.sp)
+                Button({ AppState.screen = Screen.Pair }, Modifier.fillMaxWidth()) { Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(8.dp)); Text("Pair again") }
+            }
+        } else if (err.isNotEmpty()) Text(err, color = crit())
         Row { Spacer(Modifier.weight(1f)); TextButton({ AppState.screen = Screen.Reset }) { Text("Forgot password?") } }
         TextButton({ AppState.screen = Screen.Sites }) { Text("Other clusters") }
     }
