@@ -719,6 +719,19 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		return
 	}
 	defer resp.Body.Close()
+	if (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 410) && !m.noVideos && m.isNotedVideo(it.u) {
+		// 0.9.3: a signed video link that ran out while waiting its turn: the page gives a new one
+		if f := m.freshLink(it.u); f != nil {
+			if r2, err := m.fetch(f); err == nil {
+				if r2.StatusCode < 400 {
+					resp = r2
+					defer r2.Body.Close()
+				} else {
+					r2.Body.Close()
+				}
+			}
+		}
+	}
 	if resp.StatusCode >= 400 {
 		m.mu.Lock()
 		m.failed++
@@ -796,12 +809,22 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		}
 		return
 	}
-	if m.save(self, resp.Body) {
+	var resume func(int64) (io.ReadCloser, error)
+	if !m.noVideos && (strings.HasPrefix(ct, "video/") || m.isNotedVideo(it.u)) && resp.ContentLength > 0 {
+		// 0.9.3: a long video whose connection breaks carries on from where it stopped
+		final, size := base, resp.ContentLength
+		resume = func(off int64) (io.ReadCloser, error) { return m.fetchRange(final, it.u, off, size) }
+	}
+	if m.saveResume(self, resp.Body, resume) {
 		m.videoSaved(it.u, lp, ct)
 	}
 }
 
-func (m *mirror) save(p string, r io.Reader) bool {
+func (m *mirror) save(p string, r io.Reader) bool { return m.saveResume(p, r, nil) }
+
+// saveResume saves like save; when the download breaks off part way and resume is given
+// (a video), it asks the server for the rest (a byte range) and carries on, up to 5 times (0.9.3).
+func (m *mirror) saveResume(p string, r io.Reader, resume func(off int64) (io.ReadCloser, error)) bool {
 	q, j := m.q, m.j
 	merr := m.dst.Mkdir(path.Dir(p))
 	w, err := m.dst.Create(p, 0)
@@ -817,8 +840,31 @@ func (m *mirror) save(p string, r io.Reader) bool {
 		m.skip(p, "could not write to the destination: "+err.Error())
 		return false
 	}
-	n, err := io.CopyBuffer(w, io.LimitReader(r, m.maxBytes), make([]byte, 256<<10))
+	buf := make([]byte, 256<<10)
+	tr := &readTrack{r: r}
+	n, err := io.CopyBuffer(w, io.LimitReader(tr, m.maxBytes), buf)
 	cerr := w.Close()
+	for try := 0; err != nil && cerr == nil && resume != nil && try < 5 && !q.isCanceled(j) && tr.err != nil; try++ {
+		time.Sleep(time.Duration(try+1) * time.Second)
+		rc, rerr := resume(n)
+		if rerr != nil {
+			continue
+		}
+		w2, werr := m.dst.Create(p, n)
+		if werr != nil {
+			rc.Close()
+			break
+		}
+		var n2 int64
+		tr = &readTrack{r: rc}
+		n2, err = io.CopyBuffer(w2, io.LimitReader(tr, m.maxBytes-n), buf)
+		cerr = w2.Close()
+		rc.Close()
+		n += n2
+		if err == nil {
+			q.set(j, func() { j.logf("resumed %s after the connection broke", p) })
+		}
+	}
 	m.mu.Lock()
 	m.bytes += n
 	total := m.bytes

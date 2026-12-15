@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -189,5 +192,116 @@ window.__DATA__={"video":{"videoUrl":"%s\/v\/clip","streams":["%s/hls/master.m3u
 		if fi, err := os.Stat(f); err != nil || fi.Size() < 1000 {
 			t.Fatalf("%s too small", f)
 		}
+	}
+}
+
+func TestFindVideoURLsEncoded(t *testing.T) {
+	base, _ := url.Parse("https://site.example/v/9")
+	b64 := base64.StdEncoding.EncodeToString([]byte("https://site.example/vfile/9/mp4/9_2160p.mp4"))
+	page := `<script>player.setup({'src':'` + b64 + `','res':'2160'},{'src':'aGVsbG8gd29ybGQgdGhpcyBpcyBub3QgYSB1cmw=','res':'1'});</script>
+<a href="/out?u=https%3A%2F%2Fcdn.example%2Fv%2Fclip_720p.mp4%3Ft%3Dabc">x</a>`
+	got := map[string]bool{}
+	for _, u := range findVideoURLs([]byte(page), base) {
+		got[u.String()] = true
+	}
+	for _, w := range []string{"https://site.example/vfile/9/mp4/9_2160p.mp4", "https://cdn.example/v/clip_720p.mp4?t=abc"} {
+		if !got[w] {
+			t.Errorf("not found: %s (got %v)", w, got)
+		}
+	}
+	if len(got) != 2 {
+		t.Errorf("extra: %v", got)
+	}
+}
+
+func TestPickVideos(t *testing.T) {
+	var in []*url.URL
+	for _, s := range []string{"https://a.example/v/9_480p.mp4", "https://a.example/v/9_2160p.mp4?t=1", "https://a.example/v/9_1080p.mp4",
+		"https://a.example/preview/9.mp4", "https://a.example/v/other.mp4", "https://a.example/s/master.m3u8"} {
+		u, _ := url.Parse(s)
+		in = append(in, u)
+	}
+	got := []string{}
+	for _, u := range pickVideos(in, false) {
+		got = append(got, u.String())
+	}
+	if strings.Join(got, " ") != "https://a.example/v/9_2160p.mp4?t=1 https://a.example/v/other.mp4 https://a.example/s/master.m3u8" {
+		t.Fatalf("got %v", got)
+	}
+	if len(pickVideos(in, true)) != len(in) {
+		t.Fatal("all qualities dropped some")
+	}
+}
+
+// A site whose page hands out a signed link that has run out by the time it is used (the page
+// gives a new one), behind a redirect, and a video connection that breaks half way (resumed).
+func TestWebsiteVideoSignedAndResume(t *testing.T) {
+	allowLoopbackDial(t)
+	video := bytes.Repeat([]byte("0123456789abcdef"), 64<<10) // 1 MB
+	var mu sync.Mutex
+	token, broke, ranges := 0, false, 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/":
+			token++
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprintf(w, `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"%s/vfile/9_720p.mp4?t=tok%d"}</script>`, srv.URL, token)
+		case r.URL.Path == "/vfile/9_720p.mp4":
+			// the page fetched once for the copy, once more for the check: only the newest token works
+			if r.URL.Query().Get("t") != fmt.Sprintf("tok%d", token) || token < 3 {
+				http.Error(w, "expired", 403)
+				return
+			}
+			http.Redirect(w, r, "/fs/9_720p.mp4?t=signed&exp=1", http.StatusFound)
+		case r.URL.Path == "/fs/9_720p.mp4":
+			if r.Header.Get("Referer") == "" {
+				http.Error(w, "no referer", 403)
+				return
+			}
+			if rg := r.Header.Get("Range"); rg != "" {
+				ranges++
+				var off int
+				fmt.Sscanf(rg, "bytes=%d-", &off)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, len(video)-1, len(video)))
+				w.Header().Set("Content-Length", strconv.Itoa(len(video)-off))
+				w.WriteHeader(206)
+				w.Write(video[off:])
+				return
+			}
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Content-Length", strconv.Itoa(len(video)))
+			if !broke {
+				broke = true
+				w.Write(video[:300000])
+				w.(http.Flusher).Flush()
+				c, _, _ := w.(http.Hijacker).Hijack()
+				c.Close()
+				return
+			}
+			w.Write(video)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	q := &JobQueue{}
+	j := &Job{}
+	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{srv.URL + "/"}, new(int), 10, 100
+	var st string
+	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
+	if !strings.HasPrefix(st, "done") {
+		t.Fatalf("status %s (%v)", st, j.SkipLog)
+	}
+	f, _ := filepath.Glob(filepath.Join(dir, "*", "*", "vfile", "9_720p*.mp4"))
+	if len(f) != 1 {
+		t.Fatalf("video not saved: %v %v", f, j.SkipLog)
+	}
+	b, _ := os.ReadFile(f[0])
+	if !bytes.Equal(b, video) || ranges != 1 {
+		t.Fatalf("saved %d of %d bytes, %d range requests; %v", len(b), len(video), ranges, j.SkipLog)
 	}
 }

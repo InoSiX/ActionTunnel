@@ -23,11 +23,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"html"
 	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -38,6 +40,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // video and stream file endings
@@ -61,6 +64,13 @@ var (
 	// meta tags: og:video, og:video:url, og:video:secure_url, twitter:player:stream
 	vidMetaRe = regexp.MustCompile(`(?is)<meta\s[^>]*(?:property|name)\s*=\s*["'](?:og:video(?::url|:secure_url)?|twitter:player:stream)["'][^>]*>`)
 	contentRe = regexp.MustCompile(`(?is)content\s*=\s*["']([^"']+)["']`)
+	// player setups that keep the address in base64: {'src':'aHR0cHM6Ly9jZG4…'}
+	vidB64Re = regexp.MustCompile(`(?i)["'](?:src|file|url|source|video|videoUrl|mp4|hls|dash|stream)["']\s*:\s*["']([A-Za-z0-9+/_\-]{24,}={0,2})["']`)
+	// URL-encoded addresses: https%3A%2F%2Fcdn.example%2Fclip.mp4
+	vidEncRe = regexp.MustCompile(`(?i)https?%3A%2F%2F[^\s"'<>&]+`)
+	// the quality in a name or folder: clip_1080p.mp4, /720p/
+	resRe     = regexp.MustCompile(`(?i)(^|[^0-9])([0-9]{3,4})p([^a-z0-9]|$)`)
+	previewRe = regexp.MustCompile(`(?i)(preview|trailer|teaser|sample|thumb|_prev\b|/prev/)`)
 )
 
 // unescapeJS turns the escaped forms scripts and JSON use back into plain text.
@@ -120,6 +130,71 @@ func findVideoURLs(body []byte, base *url.URL) (out []*url.URL) {
 		if c := contentRe.FindStringSubmatch(mt); c != nil {
 			addRef(c[1], false)
 		}
+	}
+	for _, sm := range vidB64Re.FindAllStringSubmatch(string(body), -1) {
+		if d := unb64(sm[1]); strings.Contains(d, "/") && !strings.ContainsAny(d, " \n\r\t\x00") {
+			addRef(jsUnesc.Replace(d), true)
+		}
+	}
+	for _, e := range vidEncRe.FindAllString(text, -1) {
+		if d, err := url.QueryUnescape(e); err == nil {
+			addRef(d, true)
+		}
+	}
+	return out
+}
+
+func unb64(s string) string {
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && utf8.Valid(b) {
+			return string(b)
+		}
+	}
+	return ""
+}
+
+// videoRes: the quality a video's name or folder gives (1080 for clip_1080p.mp4), or 0.
+func videoRes(u *url.URL) int {
+	if sm := resRe.FindAllStringSubmatch(u.Path, -1); sm != nil {
+		n, _ := strconv.Atoi(sm[len(sm)-1][2])
+		return n
+	}
+	return 0
+}
+
+// pickVideos: from one page, the same video in several qualities (clip_480p.mp4,
+// clip_1080p.mp4…) keeps only the best unless all is set, and previews or trailers are left
+// out when the page has a real video.
+func pickVideos(in []*url.URL, all bool) []*url.URL {
+	if all {
+		return in
+	}
+	full := false
+	for _, u := range in {
+		if !previewRe.MatchString(u.Path) {
+			full = true
+		}
+	}
+	best := map[string]int{} // same video, quality left out -> index in out
+	out := []*url.URL{}
+	for _, u := range in {
+		if full && previewRe.MatchString(u.Path) {
+			continue
+		}
+		r := videoRes(u)
+		if r == 0 || videoKind(u) != "file" {
+			out = append(out, u)
+			continue
+		}
+		key := strings.ToLower(resRe.ReplaceAllString(u.Path, "${1}#p${3}"))
+		if i, ok := best[key]; ok {
+			if r > videoRes(out[i]) {
+				out[i] = u
+			}
+			continue
+		}
+		best[key] = len(out)
+		out = append(out, u)
 	}
 	return out
 }
@@ -226,7 +301,7 @@ func (m *mirror) refOf(u *url.URL) string {
 
 // scanVideos queues the videos a page's text points at (scripts, JSON, meta tags).
 func (m *mirror) scanVideos(body []byte, base *url.URL, depth int, add func(*url.URL, int, bool)) {
-	for _, u := range findVideoURLs(body, base) {
+	for _, u := range pickVideos(findVideoURLs(body, base), m.allQualities) {
 		m.noteVideo(u, base, videoKind(u))
 		add(u, depth, false)
 	}
@@ -794,4 +869,80 @@ func joinStream(ff, in, out, kind string) error {
 		err = try("-allowed_extensions", "ALL", "-extension_picky", "0")
 	}
 	return err
+}
+
+// readTrack remembers a failed read (the connection broke), as opposed to a failed write.
+type readTrack struct {
+	r   io.Reader
+	err error
+}
+
+func (t *readTrack) Read(b []byte) (int, error) {
+	n, err := t.r.Read(b)
+	if err != nil && err != io.EOF {
+		t.err = err
+	}
+	return n, err
+}
+
+// fetchRange asks for the rest of a video from byte off (after a broken connection).
+func (m *mirror) fetchRange(u, orig *url.URL, off, size int64) (io.ReadCloser, error) {
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", mirrorUA)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Referer", m.refOf(orig))
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
+	resp, err := m.cl.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusPartialContent || !strings.HasPrefix(resp.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", off)) {
+		resp.Body.Close()
+		return nil, fmt.Errorf("the server does not resume (answered %d)", resp.StatusCode)
+	}
+	return resp.Body, nil
+}
+
+func (m *mirror) isNotedVideo(u *url.URL) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.videoIdx[keyOf(u)]
+	return ok
+}
+
+// freshLink: sites sign video links (?t=…&exp=…) that last minutes; a video that waited its
+// turn too long is refused. The page it came from is read again for a new link to the same file.
+func (m *mirror) freshLink(u *url.URL) *url.URL {
+	page, err := url.Parse(m.refOf(u))
+	if err != nil || keyOf(page) == keyOf(u) {
+		return nil
+	}
+	resp, err := m.fetch(page)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil
+	}
+	want := path.Base(u.Path)
+	for _, f := range findVideoURLs(body, page) {
+		if path.Base(f.Path) == want && keyOf(f) != keyOf(u) {
+			m.mu.Lock()
+			if m.refs == nil {
+				m.refs = map[string]string{}
+			}
+			m.refs[keyOf(f)] = page.String()
+			m.mu.Unlock()
+			return f
+		}
+	}
+	return nil
 }
