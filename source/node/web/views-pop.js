@@ -41,14 +41,14 @@ const PW={hover:false,preview:0};
 const popHasTiles=()=>!!document.querySelector("#view .tile");
 const popBgT=()=>POP?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
 const popTileT=()=>POP?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
-const popFgT=()=>POP?Math.max(0,Math.min(75,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
+const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
   ${WV&&!popPlain()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
-  <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="75" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
+  <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="90" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
   <button data-pw="top" aria-pressed="${!!POP.cfg.top}" title="Keep on top of other windows" aria-label="Keep on top">${svg("pin",16)}</button>`:""}
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
   ${WV?`<button data-pw="min" title="Minimise" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg></button>`:""}
@@ -74,16 +74,28 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
 
 function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP.cfg))}catch(e){}popApply()}
 // the page's own background colours with the chosen transparency
-function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1500,a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,r=document.documentElement;
- if(a>=1&&ta>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
+// 0.9.2: the Windows app's window composes per pixel with the desktop ("glass"), so the content
+// slider fades the page itself (text, tiles, title bar and buttons) and the window's own frame
+// line goes too. A whole-window fade (Form.Opacity) did not reach the WebView2 content. The Linux
+// app has no glass: there the window itself fades.
+const popPixel=()=>WV&&!(window.webkit&&window.webkit.messageHandlers);
+function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1500,a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
+ if(fa<1)r.style.setProperty("--popfade",fa.toFixed(2));else r.style.removeProperty("--popfade");
+ if(a>=1&&ta>=1&&fa>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
  const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";const mix=(c,x)=>`color-mix(in srgb, ${c} ${Math.round(x*100)}%, transparent)`;
  r.style.setProperty("--bg",mix(v.bg,a));r.style.setProperty("--popbar",mix(v.surface,a));
  ["surface","raised"].forEach(k=>r.style.setProperty("--"+k,mix(v[k],ta)));
  // fully clear tiles lose their outline as well: only the text floats
  if(v.line)r.style.setProperty("--line",mix(v.line,Math.min(1,ta*1.5)))}
-function popApply(){if(!WV)return;if(popPlain()){WV.postMessage("win:opacity:1");return}const solid=PW.hover&&Date.now()-PW.preview>1500;
- if(popBgT()>0||popTileT()>0)WV.postMessage("win:glass:1");
- WV.postMessage("win:opacity:"+(solid?1:1-popFgT()/100));WV.postMessage("win:top:"+(POP.cfg.top?1:0));popGlass();
+// 0.9.2: a message goes to the window only when its value changes. Setting "keep on top" again
+// (even to off) lifted the window over the others each time the pointer crossed it.
+function popSend(k,v){PW.sent=PW.sent||{};if(PW.sent[k]===v)return;PW.sent[k]=v;WV.postMessage("win:"+k+":"+v)}
+function popApply(){if(!WV)return;if(popPlain()){popSend("opacity",1);return}const solid=PW.hover&&Date.now()-PW.preview>1500,px=popPixel();
+ if(popBgT()>0||popTileT()>0||(px&&popFgT()>0))popSend("glass",1);
+ popSend("opacity",solid||px?1:+(1-popFgT()/100).toFixed(2));popSend("top",POP.cfg.top?1:0);
+ // the window's frame line (Windows 11) goes with any transparency, and comes back when solid
+ if(px)popSend("border",solid||(popBgT()===0&&popTileT()===0&&popFgT()===0)?1:0);
+ popGlass();
  // after a slider preview, become solid again if the mouse is still over the window
  if(PW.hover&&!solid){clearTimeout(PW.st);PW.st=setTimeout(popApply,1600)}}
 

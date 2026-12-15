@@ -642,7 +642,11 @@ class WebWindow(Gtk.ApplicationWindow):
         elif msg == "win:quit":
             app.quit_all()
         elif msg.startswith("win:top:"):
-            self.set_keep_above(msg.endswith("1"))
+            # 0.9.2: only on a change, so the window is never lifted as the pointer crosses it
+            above = msg.endswith("1")
+            if getattr(self, "_above", None) != above:
+                self._above = above
+                self.set_keep_above(above)
         elif msg.startswith("win:opacity:"):
             try:
                 self.set_opacity(max(0.25, min(1.0, float(msg[12:]))))
