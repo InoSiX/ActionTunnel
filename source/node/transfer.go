@@ -46,6 +46,9 @@ type JobSpec struct {
 	MaxMB    int    `json:"maxMb,omitempty"`
 	Subs     bool   `json:"subs,omitempty"`
 	Website  string `json:"website,omitempty"` // the saved website's record
+	// 0.9.3: skip the videos found in a page's scripts and JSON; keep every stream quality
+	NoVideos     bool `json:"noVideos,omitempty"`
+	AllQualities bool `json:"allQualities,omitempty"`
 }
 
 type Attn struct {
