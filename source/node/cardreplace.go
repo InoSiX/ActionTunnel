@@ -134,7 +134,7 @@ func (a *App) breakGlassWhyLocked(id string) string {
 		return "a laptop cannot replace the recovery card, because laptops are the devices most often stolen; use the Cluster Master at home (your NAS or home PC)"
 	}
 	if !contains(a.masterHostsLocked(), id) {
-		return "only the Primary or Secondary Cluster Master chosen in Settings › Connection › The whole cluster can replace the recovery card"
+		return "only the Primary or Secondary Cluster Master chosen in Settings › Cluster › Cluster Masters can replace the recovery card"
 	}
 	return ""
 }

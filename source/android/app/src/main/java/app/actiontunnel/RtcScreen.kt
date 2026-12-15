@@ -155,6 +155,11 @@ object RtcLib {
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .createPeerConnectionFactory().also { f = it }
     }
+
+    /** 0.9.3: the video codecs this phone decodes ("h264", "vp8", "vp9", "av1"). */
+    val decodes: Set<String> by lazy {
+        try { DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() } catch (_: Throwable) { setOf("h264") }
+    }
 }
 
 /** The viewer's choices, kept between screens (like the web interface's at_rtc). */
@@ -162,7 +167,7 @@ object RtcPrefs {
     private val p get() = AppState.ctx.getSharedPreferences("rtc", Context.MODE_PRIVATE)
     var q: String get() = p.getString("q", "m") ?: "m"; set(v) { p.edit().putString("q", v).apply() }
     var fps: Int get() = p.getInt("fps", 0); set(v) { p.edit().putInt("fps", v).apply() }
-    /** "" or "v": H.264 video when the PC can; "p": JPEG pictures. */
+    /** "" or "v": H.264 video when the PC can; "av1", "vp9", "vp8" (0.9.3, when the PC has ffmpeg); "p": JPEG pictures. */
     var codec: String get() = p.getString("codec", "") ?: ""; set(v) { p.edit().putString("codec", v).apply() }
     var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
 
@@ -187,6 +192,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     var stalled by mutableStateOf(false)
     var perf by mutableStateOf("")
     val mods = mutableStateListOf<String>()
+    /** 0.9.3: the video codecs the PC sends, best first. */
+    var pcCodecs by mutableStateOf(listOf("h264"))
 
     private var pc: PeerConnection? = null
     private var inp: DataChannel? = null
@@ -216,6 +223,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         val cfg = AppState.api("GET", "/api/rtc/config", null, node)
         if (!cfg.b("ok")) { fail(cfg.s("why").ifEmpty { "This PC cannot share its screen." }); return }
         monitors = cfg.i("monitors")
+        cfg.a("codecs").strs().takeIf { it.isNotEmpty() }?.let { pcCodecs = it }
+        val want = RtcPrefs.codec.let { c -> if (c in listOf("av1", "vp9", "vp8") && c in pcCodecs && c in RtcLib.decodes) c else "h264" }
         val direct = RtcPrefs.direct
         // "Direct only" leaves out the Cluster Master's relay (TURN), as in the web interface
         val ice = cfg.a("iceServers").objs().mapNotNull { s ->
@@ -261,7 +270,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         val offer = sdp { o -> p.createOffer(o, MediaConstraints()) }
         set { o -> p.setLocalDescription(o, offer) }
         withTimeoutOrNull(4000) { gathered.await() }
-        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct))
+        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct, "codec" to want))
         val a = withTimeoutOrNull(20_000) { AppState.api("POST", "/api/rtc/offer", body, node) }
             ?: throw Exception("$name did not answer the screen request within 20 seconds.")
         id = a.s("id")
@@ -347,7 +356,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
             pcSent = p.optDouble("sent", -1.0)
-            perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${if (p.s("codec") == "h264") "H.264" else "JPEG"}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
+            perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
         j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
@@ -785,7 +794,11 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
             }
             Text("Picture", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(codec != "p", { codec = "" }, { Text("Video (H.264)") })
+                // 0.9.3: AV1, VP9, VP8 when the PC sends them (ffmpeg there) and this phone decodes them
+                listOf("av1" to "Video (AV1)", "vp9" to "Video (VP9)", "vp8" to "Video (VP8)").filter { it.first in s.pcCodecs && it.first in RtcLib.decodes }.forEach { (k, l) ->
+                    FilterChip(codec == k, { codec = k }, { Text(l) })
+                }
+                FilterChip(codec == "" || codec == "v" || (codec != "p" && codec !in s.pcCodecs), { codec = "" }, { Text("Video (H.264)") })
                 FilterChip(codec == "p", { codec = "p" }, { Text("Pictures (JPEG)") })
             }
             Text("Path", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)

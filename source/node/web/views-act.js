@@ -220,7 +220,7 @@ function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
    <form id="mbf" class="col" style="gap:8px"><label class="f">Server<input name="server" required placeholder="mumble.example.com or 192.168.1.5:64738" value="${esc(c.server||"")}"></label>
    <label class="f">Your name there<input name="user" value="${esc(c.user||S.me.user)}" maxlength="64"></label><label class="f">Password (if the server asks for one)<input name="password" type="password" autocomplete="off"></label>
    <div class="row" style="gap:8px"><button class="btn">${svg("audio",16)}Connect</button></div></form></details><p class="crit small" id="mberr">${esc(MB.err||"")}</p></div>`;
-  api("/api/mumble/info").then(i=>{const e=$("#mbinfo");if(e===NOWHERE)return;e.textContent=i.builtin?(i.addresses&&i.addresses.length?`Mumble programs: ${i.addresses.join(" or ")} · your Action Tunnel account and password.`:""):"The cluster's voice server is switched off (Settings › Connection)."}).catch(()=>{});
+  api("/api/mumble/info").then(i=>{const e=$("#mbinfo");if(e===NOWHERE)return;e.textContent=i.builtin?(i.addresses&&i.addresses.length?`Mumble programs: ${i.addresses.join(" or ")} · your Action Tunnel account and password.`:""):"The cluster's voice server is switched off (Settings › Cluster › Connection)."}).catch(()=>{});
   $("#mbf").onsubmit=e=>{e.preventDefault();const v=formValues(e.target);MB.cfg={server:v.server.trim(),user:v.user.trim(),pins:MB.cfg.pins||{}};try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect(v)};return}
  const me=MB.users[MB.me]||{},cur=me.channel||0;
  const kids=p=>Object.values(MB.chans).filter(c=>c.id!==0&&(+c.parent)===p).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name));

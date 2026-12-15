@@ -172,6 +172,7 @@ type NodeConf struct {
 	NextPub       string                   `json:"nextPub,omitempty"`
 	WakeMACs      []WakeMAC                `json:"wakeMacs,omitempty"`
 	FwPrivateOnly bool                     `json:"fwPrivateOnly,omitempty"` // Windows: accept connections on Private networks only
+	NicRoles      map[string]string        `json:"nicRoles,omitempty"`      // 0.9.3: the adapter's address for each function (discovery.go)
 	NoWake        bool                     `json:"noWake,omitempty"`        // wake-on-LAN turned off for this device
 	VPN           VPNConf                  `json:"vpn,omitempty"`
 	PresetSites   []string                 `json:"-"`
@@ -291,6 +292,7 @@ func randDigits(n int) string {
 }
 
 func (a *App) saveNode() {
+	setNicRoles(a.node.NicRoles) // 0.9.3
 	if err := a.vault.Save("node.dat", a.node); err != nil {
 		logf("cannot save node settings: %v", err)
 	}
@@ -477,6 +479,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	if err := v.Load("node.dat", &a.node); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("cannot read node settings: %v", err)
 	}
+	setNicRoles(a.node.NicRoles) // 0.9.3: functions split between adapters
 	if a.node.NodeID == "" {
 		a.migrate()
 	}
@@ -570,6 +573,8 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.latestLoop()
 	go a.webUIRelayLoop()
 	go a.frontDoorLoop() // 0.8.9
+	go a.clusterCertLoop() // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
+	go func() { time.Sleep(45 * time.Second); a.rtcCodecs() }() // 0.9.3: which of AV1/VP9/VP8 ffmpeg can send here
 	go a.frontDoorHandoffLoop() // the Secondary takes the front door when the Primary is down
 	go firewallAtStart(a)
 	go a.vpnLoop()
@@ -621,7 +626,7 @@ func listenAddrs(mode string, listenIPs []string, port int) []string {
 }
 
 func (a *App) listen() []*http.Server {
-	tc := &tls.Config{Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS12}
+	tc := withClusterCert(a.cert) // 0.9.3: the cluster's certificate when a request names its internet name
 	addrs := listenAddrs(a.node.Mode, a.node.ListenIPs, a.node.Port)
 	var out []*http.Server
 	h := a.routes()
@@ -697,6 +702,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
 	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert)) // the front door certificate, for the Secondary
+	m.HandleFunc("GET /api/peer/clustercert", a.peer(a.hPeerClusterCert)) // 0.9.3: the cluster's certificate, for the other Cluster Master
 	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
 	m.HandleFunc("GET /api/peer/clip", a.peer(a.hPeerClipGet))
 	m.HandleFunc("POST /api/peer/wipe", a.peer(a.hPeerWipe))
@@ -758,6 +764,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))             // 0.8.9: the front door (frontdoor.go)
 	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))        // its settings (the master)
 	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch)) // the router's certificate, now
+	m.HandleFunc("GET /api/clustercert", node("devices.config", a.hClusterCert))          // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
+	m.HandleFunc("POST /api/clustercert", site("devices.config", a.hClusterCertSave))     // its source (the master)
+	m.HandleFunc("POST /api/clustercert/fetch", node("devices.config", a.hClusterCertFetch)) // copy from the router now
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
 	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
 	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))

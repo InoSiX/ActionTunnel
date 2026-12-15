@@ -1,11 +1,29 @@
 "use strict";
 // Settings
 
-VIEWS.settings=async V=>{const t=S.sub||"general";const cfg=canAny("devices.config");
- const tl=[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["notifications","Notifications",true],["account","My account",true],["theme","Theme and units",true],["updates","Updates",cfg],["backup","Backup and reset",S.me.master||canAny("users.manage")]].filter(x=>x[2]).map(x=>[x[0],x[1]]);
- V.innerHTML=head("Settings",["general","connection","folders","power","updates"].includes(t)?"This device: "+esc(nodeName(S.node)):"",`${(()=>{const h=(S.site.nodes||[]).find(n=>n.relay);return h&&can("devices.config",h.id)&&(h.id!==S.node||!["general","connection","folders","power","updates"].includes(t))?`<button class="btn sm" data-act="relayCfg" data-arg="${esc(h.id)}" title="Settings of the Cluster Master">${svg("hub",16)}Cluster Master: ${esc(h.name)}</button>`:""})()}<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
- (["general","connection","folders","power","updates"].includes(t)?nodeChips(x=>x.online&&can("devices.config",x.id)):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
- const el=$("#sv");try{await ({general:setGeneral,connection:setConnection,folders:setFolders,power:setPower,notifications:setNotify,account:setAccount,theme:setTheme,updates:setUpdates,backup:setBackup}[t]||setGeneral)(el)}catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
+// 0.9.3: settings come in two scopes: the whole cluster (a "Cluster" chip beside the
+// devices, with its own tabs) and one device (the device chips). Personal tabs (alerts,
+// account, theme, backup) follow either.
+const SET_DEV=["general","connection","folders","power","updates"],SET_CL=["cluster","masters"];
+VIEWS.settings=async V=>{let t=S.sub||"general";const cfg=canAny("devices.config"),clOK=can("devices.config","*");
+ if(SET_CL.includes(t)&&!clOK)t="general";
+ if(SET_CL.includes(t))S.setScope="cluster";else if(SET_DEV.includes(t))S.setScope="device";
+ const scope=S.setScope==="cluster"&&clOK?"cluster":"device",scoped=SET_DEV.includes(t)||SET_CL.includes(t);
+ const own=[["notifications","Notifications",true],["account","My account",true],["theme","Theme and units",true],["backup","Backup and reset",S.me.master||canAny("users.manage")]];
+ const tl=(scope==="cluster"?[["cluster","Connection",true],["masters","Cluster Masters",true]]:[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["updates","Updates",cfg]]).concat(own).filter(x=>x[2]).map(x=>[x[0],x[1]]);
+ const sub=SET_CL.includes(t)?"The whole cluster: the same on every device":SET_DEV.includes(t)?"This device: "+esc(nodeName(S.node)):"";
+ V.innerHTML=head("Settings",sub,`${(()=>{const h=(S.site.nodes||[]).find(n=>n.relay);return h&&scope==="device"&&can("devices.config",h.id)&&(h.id!==S.node||!SET_DEV.includes(t))?`<button class="btn sm" data-act="relayCfg" data-arg="${esc(h.id)}" title="Settings of the Cluster Master">${svg("hub",16)}Cluster Master: ${esc(h.name)}</button>`:""})()}<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
+ (scoped&&cfg?setChips(scope,clOK):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
+ const el=$("#sv");try{await ({general:setGeneral,connection:setConnection,folders:setFolders,power:setPower,notifications:setNotify,account:setAccount,theme:setTheme,updates:setUpdates,backup:setBackup,cluster:setClusterConn,masters:setClusterMasters}[t]||setGeneral)(el)}catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
+// the "Cluster" chip first, then the devices (picking one leaves the cluster's tabs)
+function setChips(scope,clOK){let h=nodeChips(x=>x.online&&can("devices.config",x.id)).replace(/data-act="pick"/g,'data-act="setDev"');
+ if(scope==="cluster")h=h.replace(/aria-pressed="true"/g,'aria-pressed="false"');
+ const cl=clOK?`<button class="chip" data-act="setCluster" aria-pressed="${scope==="cluster"}" title="Settings of the whole cluster">${svg("hub",14)}<b>Cluster</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`:"";
+ return h.replace('aria-label="Device">','aria-label="Device">'+cl)}
+ACT.setCluster=()=>{S.setScope="cluster";if(SET_CL.includes(S.sub))route();else location.hash="#/settings/cluster"};
+ACT.setDev=a=>{setNode(a);S.setScope="device";if(SET_DEV.includes(S.sub))route();else location.hash="#/settings/connection"};
+// a category of a settings page: a heading with what it is about
+const catHead=(title,desc,icon)=>`<div class="col" style="gap:2px;margin-top:6px"><h2 class="row" style="gap:8px;margin:0;font-size:17px">${svg(icon||"globe",18)}${esc(title)}</h2><p class="small muted" style="margin:0">${desc}</p></div>`;
 // 0.8.7: the device type next to a name in the Cluster Master lists
 function devTypeLabel(x){const t=x.type||(x.laptop||x.portable?"laptop":"");return t?" ("+({nas:"NAS",server:"server",desktop:"desktop",laptop:"laptop"}[t]||t)+")":""}
 async function nodeCfg(){return await nodeApi("/api/node/settings")}
@@ -49,30 +67,126 @@ ACT.certImport=async()=>{await dialog({title:"Use my own certificate",body:'<p c
 //     These are the same on every device, so they are not repeated per device.
 // A port or mode change waits for a restart; the form shows the saved (waiting) value,
 // not the running one, so a saved change never looks undone.
-async function setConnection(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{},me=nodeById(S.node)||{},pend=n.pending||{};
+async function setConnection(el){const c=await nodeCfg(),n=c.node,me=nodeById(S.node)||{},pend=n.pending||{};
  const pv=(k,d)=>pend[k]&&pend[k].value!==undefined?pend[k].value:d;
  const mode0=pv("mode",n.mode),port0=pv("port",n.port),listen0=pv("listenIps",n.listenIps)||[];
  const holder=(S.site.nodes||[]).find(x=>x.relay)||{};
  const modes=[["lan","Home network only","Phones and PCs connect only while on the same network. Away from home they go through the Cluster Master, if one is set up."],["relay","Through the Cluster Master","Away from home, connections arrive at the Cluster Master ("+esc(holder.name||"the always-on agent")+"), which passes them on to this device over the home network. This device opens nothing to the internet."],
-  ["direct","Direct, with automatic port mapping","The router opens this device's own port (UPnP). Away from home, connections come straight here; the fastest path."],["vpn","Only on the adapters I pick","Listen only on the adapters ticked below, for example a Tailscale or OpenVPN adapter. The cluster's own VPN does not need this."]];
+  ["direct","Direct, with automatic port mapping","The router opens this device's own port (UPnP). Away from home, connections come straight here; the fastest path."],["vpn","Only on the adapters I pick","Listen only on the adapters ticked under Local Network, for example a Tailscale or OpenVPN adapter. The cluster's own VPN does not need this."]];
  const chosenMode=()=>{const r=$("#fconn [name=mode]:checked");return r?r.value:mode0};
- const listenWarn=()=>{const m=chosenMode(),ips=[...document.querySelectorAll("#fconn [data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const w=$("#lwarn");
+ const ticked=()=>[...document.querySelectorAll("#fconnl [data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);
+ const listenWarn=()=>{const m=chosenMode(),ips=ticked(),w=$("#lwarn");if(!w)return;
   const lan=(c.nets||[]).map(x=>x.ip),missLan=m==="vpn"&&ips.length&&!ips.some(ip=>lan.includes(ip));
   w.innerHTML=m!=="vpn"?"":!ips.length?`<div class="banner warn">${svg("warn",18)}<span class="grow small">Tick at least one adapter. With none ticked this device would listen everywhere, the same as the other modes.</span></div>`
    :missLan?`<div class="banner warn">${svg("warn",18)}<span class="grow small">No home-network adapter is ticked, so the Cluster Master and the cluster's VPN cannot reach this device over the home network: commands from phones away from home will fail. Tick ${esc((c.nets[0]||{}).name||"the home network adapter")} too.</span></div>`:"";
   $("#lbox").classList.toggle("hide",m!=="vpn"&&!S.adv)};
- FORMS.fconn=async(v,f)=>{const ips=[...f.querySelectorAll("[data-listen]")].filter(i=>i.checked).map(i=>i.dataset.listen);const mode=chosenMode();
-  if(mode==="vpn"&&!ips.length){toast("Pick at least one adapter to listen on");return}
-  const port=+v.port||port0;if(port<1024||port>65535){toast("Choose a port from 1024 to 65535");return}
-  const clash=(S.site.nodes||[]).find(x=>x.id!==S.node&&x.port===port&&x.publicIp&&x.publicIp===me.publicIp&&!(+v.publicPort));
-  if(clash&&!await confirmDo(`<b>${esc(clash.name)}</b> already uses port ${port} behind the same router. That works on the home network, but only one of them can have that port opened on the router. Use it anyway?`,"Use it"))return;
-  const body={mode,upnp:v.upnp,listenIps:mode==="vpn"||S.adv?ips:[],port,publicPort:+v.publicPort||0,laptop:!!v.laptop,deviceType:v.deviceType||""};
-  if(v.laptop||S.adv)Object.assign(body,{ddnsProvider:v.ddnsProvider||"",ddnsDomain:(v.ddnsDomain||"").trim(),ddnsToken:v.ddnsToken||"",ddnsUrl:v.ddnsUrl||""});
-  if(S.adv&&v.publicIpUrl!==undefined)body.publicIpUrl=v.publicIpUrl;
+ const listenBody=()=>{const mode=chosenMode(),ips=ticked();return {mode,listenIps:mode==="vpn"||S.adv?ips:[]}};
+ // Local Network: how the device listens at home
+ FORMS.fconnl=async v=>{const lb=listenBody();if(lb.mode==="vpn"&&!lb.listenIps.length){toast("Pick at least one adapter to listen on");return}
+  const body={listenIps:lb.listenIps,deviceType:v.deviceType||""};
   if(me.os==="windows")body.fwPrivateOnly=!v.fwPublic;
   if(v.webUiScheme!==undefined)body.webUiScheme=v.webUiScheme;
   await saveNode(body);route()};
- // 0.7.4: which Cluster Master runs each shared service. Primary = the Cluster Master (the relay, always);
+ // Over Internet: how the device is reached away from home
+ FORMS.fconn=async v=>{const lb=listenBody();if(lb.mode==="vpn"&&!lb.listenIps.length){toast("Pick at least one adapter to listen on (under Local Network)");return}
+  const port=+v.port||port0;if(port<1024||port>65535){toast("Choose a port from 1024 to 65535");return}
+  const clash=(S.site.nodes||[]).find(x=>x.id!==S.node&&x.port===port&&x.publicIp&&x.publicIp===me.publicIp&&!(+v.publicPort));
+  if(clash&&!await confirmDo(`<b>${esc(clash.name)}</b> already uses port ${port} behind the same router. That works on the home network, but only one of them can have that port opened on the router. Use it anyway?`,"Use it"))return;
+  const body=Object.assign(lb,{upnp:v.upnp,port,publicPort:+v.publicPort||0,laptop:!!v.laptop});
+  if(v.laptop||S.adv)Object.assign(body,{ddnsProvider:v.ddnsProvider||"",ddnsDomain:(v.ddnsDomain||"").trim(),ddnsToken:v.ddnsToken||"",ddnsUrl:v.ddnsUrl||""});
+  if(S.adv&&v.publicIpUrl!==undefined)body.publicIpUrl=v.publicIpUrl;
+  await saveNode(body);route()};
+ const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
+ el.innerHTML=`${catHead("Local Network",`How <b>${esc(n.name)}</b> is reached at home: by the cluster's other devices, by apps on the home network and over the cluster's VPN. Nothing here opens anything to the internet. These settings belong to ${esc(n.name)} only; pick another device above, or <b>Cluster</b> for what the whole cluster shares.`,"hub")}
+ <section class="card"><h3>At home</h3><form class="col" id="fconnl">
+ <div id="lbox" class="col ${mode0==="vpn"||S.adv?"":"hide"}" style="gap:4px"><span class="small muted">Listen on (only for “Only on the adapters I pick”, under Over Internet)</span>${c.interfaces.map(i=>`<label class="chk"><input type="checkbox" data-listen="${esc(i.ip)}" ${listen0.includes(i.ip)?"checked":""}><span>${esc(i.name)} · ${esc(i.ip)}${i.vpn?' <span class="pill acc">VPN</span>':""}</span></label>`).join("")}${pendNote("listenIps")}<div id="lwarn"></div></div>
+ ${me.os==="windows"?fieldHTML({key:"fwPublic",label:"Accept connections on networks Windows calls Public too (every connection is encrypted and pinned)",type:"check",value:!n.fwPrivateOnly}):""}
+ ${fieldHTML({key:"deviceType",label:"Device type (a laptop holds the Cluster Master role only when no other device is on)",type:"select",value:n.deviceType||"",options:[["","Automatic: "+({nas:"NAS",server:"Server",desktop:"Desktop",laptop:"Laptop"}[c.autoType]||"Desktop")],["nas","NAS"],["server","Server"],["desktop","Desktop"],["laptop","Laptop"]]})}
+ ${me.os==="synology"?fieldHTML({key:"webUiScheme",label:"DSM opens with",type:"select",value:n.webUiScheme||"",options:[["","As DSM is set up (HTTPS when it is on)"],["https","HTTPS (port 5001)"],["http","HTTP (port 5000)"]]}):""}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconnl">Save for ${esc(n.name)}</button></form></section>
+ ${nicCard(c,n)}
+ <section class="card"><h3>Home network of ${esc(n.name)}</h3>${c.nets.map(x=>`<p class="small">${esc(x.name)} · ${esc(x.ip)}/${x.mask} · MAC ${esc(x.mac)}</p>`).join("")}<p class="small muted">Found automatically. A device discovery missed can be added in Admin › Devices or Admin › Storage.</p></section>
+ ${catHead("Over Internet",`How <b>${esc(n.name)}</b> is reached away from home: through the Cluster Master, straight through the router, or not at all. The cluster's internet name, its HTTPS certificate and the front door are under <a href="#/settings/cluster">Cluster › Connection</a>.`,"globe")}
+ <section class="card"><h3>Away from home</h3><form class="col" id="fconn">
+ ${modes.map(m=>`<label class="row nowrap card" style="flex-direction:row;align-items:flex-start;padding:12px;cursor:pointer;gap:12px;${mode0===m[0]?"border-color:var(--accent)":""}"><input type="radio" name="mode" value="${m[0]}" ${mode0===m[0]?"checked":""} style="accent-color:var(--accent)"><div><b>${m[1]}</b><p class="small muted">${m[2]}</p></div></label>`).join("")}
+ ${pendNote("mode")}
+ ${fieldHTML({key:"upnp",label:"Open the port on the router automatically (UPnP, NAT-PMP)",type:"check",value:n.upnp})}
+ ${fieldHTML({key:"laptop",label:"This device is a laptop: often away from home, so it is reached at its own address, not through the home network",type:"check",value:!!n.laptop})}
+ <div class="row end">${[{key:"port",label:"Port on "+n.name+" (restart needed)",type:"number",value:port0,min:1024,max:65535},{key:"publicPort",label:"Outside port on the router, if different",type:"number",value:n.publicPort||""}].map(fieldHTML).join("")}</div>${pendNote("port")}
+ <div id="ownname" class="adv col ${n.laptop||S.adv?"":"hide"}"><p class="small muted">${esc(n.name)}'s own internet name: only for a device away from home (a laptop, or a second home). Leave it empty to use the cluster's name (Cluster › Connection).</p><div class="row end">${[{key:"ddnsDomain",label:"Own internet name",value:n.ddnsDomain,placeholder:"laptop.duckdns.org"},{key:"ddnsProvider",label:"Kept up to date by",type:"select",value:n.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
+  {key:"ddnsToken",label:"Duck DNS token"+(n.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"ddnsUrl",label:"Custom update address ({ip} is replaced)",value:n.ddnsUrl,wide:true}].map(fieldHTML).join("")}
+  ${S.adv?fieldHTML({key:"publicIpUrl",label:"Public IP lookup address (when the router gives none)",value:n.publicIpUrl,placeholder:"https://api.ipify.org",wide:true}):""}</div></div>
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconn">Save for ${esc(n.name)}</button></form></section>
+ <section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>`;
+ const f=$("#fconn");f.addEventListener("change",e=>{if(e.target.name==="mode"){f.querySelectorAll("[name=mode]").forEach(r=>r.closest("label").style.borderColor=r.checked?"var(--accent)":"")}
+  if(e.target.name==="laptop")$("#ownname").classList.toggle("hide",!e.target.checked&&!S.adv);listenWarn()});$("#fconnl").addEventListener("change",listenWarn);listenWarn();
+ nicWire(c);
+ const showReach=r=>{$("#reachc").innerHTML=`<div class="row between"><h3>Reachability test · ${esc(n.name)}</h3>${can("devices.config",S.node)?`<button class="btn sm" data-act="reachReset" title="Forget the last attempt and start again from the settings saved above">${svg("refresh",16)}Check again with these settings</button>`:""}</div>
+  ${r.netWarning?`<div class="banner warn">${svg("warn",18)}<span class="grow">${esc(r.netWarning)}</span></div>`:""}<dl class="kv"><dt>Public address</dt><dd>${esc(r.publicIp||r.routerIp||"unknown")}</dd><dt>Router port mapping</dt><dd>${r.mapped?`<span class="good">Open on port ${r.port}</span>`:r.upnp?`<span class="warn">Not mapped</span> <span class="small muted">${esc(r.mapError||r.routerError||"")}</span>`:"Off"}</dd><dt>Port on ${esc(n.name)}</dt><dd>${n.port}${pend.port?` <span class="warn small">(${esc(pend.port.now)} after a restart)</span>`:""}</dd><dt>Cluster Master</dt><dd>${esc(nodeName(r.relayHolder))}${r.relayHolder===S.node?" (this device)":""}</dd></dl>
+  ${!r.mapped&&n.mode!=="lan"?`<details><summary class="small">Show manual router steps</summary><ol class="small"><li>Open your router's settings page (often http://${esc(((c.nets[0]||{}).ip||"").replace(/\.\d+$/,".1"))}).</li><li>Find Port forwarding (sometimes under NAT, Virtual servers or Firewall).</li><li>Forward TCP port ${n.port} to ${esc(nicPicked(c,"internet")||(c.nets[0]||{}).ip||"this device")} port ${n.port}.</li><li>Save, then check here again. Behind carrier-grade NAT (common on mobile broadband) nothing at home can accept connections; use VPN mode or a relay outside the home.</li></ol></details>`:""}
+  <p class="xs muted">${r.checked?"Last checked "+ago(r.checked):""}${r.reset?" · started over "+ago(r.reset):""}</p>`};
+ S.showReach=showReach;nodeApi("/api/tools/reach").then(showReach).catch(()=>{})}
+
+// ---------- 0.9.3: functions split between the adapters of a Cluster Master ----------
+const NIC_ROLES=[["home","Cluster traffic and file transfers at home","The address the cluster's other devices try first."],
+ ["internet","From the internet (router forwards)","Where the router sends this device's port, the front door (443), relayed web pages and the remote screen relay."],
+ ["vpn","VPN (UDP 47112)","Where the router sends the cluster's VPN."],["voice","Voice (TCP 64738)","Where the router sends outside Mumble apps."]];
+const nicPicked=(c,role)=>{const ip=((c.node||{}).nicRoles||{})[role];return ip&&(c.nets||[]).some(x=>x.ip===ip)?ip:""};
+function nicCard(c,n){const nets=c.nets||[],st=S.site.settings||{},isMaster=S.site.relay===S.node||S.site.secondary===S.node||(st.relayOrder||[]).slice(0,2).includes(S.node);
+ if(nets.length<2||(!isMaster&&!S.adv))return"";
+ const name=ip=>{const x=nets.find(y=>y.ip===ip);return x?`${x.name} · ${x.ip}`:ip},def=c.defaultIp&&nets.some(x=>x.ip===c.defaultIp)?c.defaultIp:"";
+ const opts=[["","Automatic"+(def?` (now ${name(def)})`:"")]].concat(nets.map(x=>[x.ip,`${x.name} · ${x.ip}`]));
+ return `<section class="card"><h3>Adapters by function</h3><p class="small muted">${esc(n.name)} has ${nets.length} network adapters. ${isMaster?"As a Cluster Master it":"It"} can keep functions apart, for example the internet and the VPN on LAN 1 and the cluster's own traffic and file transfers on LAN 2. Automatic: the adapter the router is reached through.</p>
+ <form class="col" id="fnic"><div class="row end">${NIC_ROLES.map(r=>fieldHTML({key:"nic_"+r[0],label:r[1],type:"select",value:nicPicked(c,r[0]),options:opts,help:r[2]})).join("")}</div><div id="nicwarn"></div>
+ <p class="xs muted">The router's forwards and UPnP mappings move to the adapter picked at the next round (a minute or two); a forward set by hand on the router must be changed there.</p>
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fnic">Save for ${esc(n.name)}</button></form></section>`}
+function nicWire(c){const f=$("#fnic");if(!f)return;const nets=c.nets||[],def=c.defaultIp||"";
+ const warn=()=>{const v=formValues(f),out=[...new Set(["internet","vpn","voice"].map(r=>v["nic_"+r]).filter(Boolean))].filter(ip=>def&&ip!==def),nm=ip=>(nets.find(x=>x.ip===ip)||{}).name||ip;
+  $("#nicwarn").innerHTML=out.length?`<div class="banner warn">${svg("warn",18)}<span class="grow small">Replies to the internet leave by <b>${esc(nm(def))}</b> (the default gateway), not by ${out.map(x=>"<b>"+esc(nm(x))+"</b>").join(" or ")}. Connections from outside would come in on one adapter and their answers leave by the other, which routers drop (the VPN failed this way). Set the default gateway to ${esc(nm(out[0]))}'s network on the device (DSM: Control Panel › Network › General › Advanced), or pick ${esc(nm(def))} here.</span></div>`:""};
+ f.addEventListener("change",warn);warn();
+ FORMS.fnic=async v=>{const m={};NIC_ROLES.forEach(r=>{if(v["nic_"+r[0]])m[r[0]]=v["nic_"+r[0]]});await saveNode({nicRoles:m});toast("Saved. Port mappings follow within a few minutes.");route()}}
+
+// ---------- 0.9.3: Settings › Cluster › Connection ----------
+async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.nodes||[]).find(x=>x.relay)||{},um=can("users.manage","*");
+ const save=async ss=>{await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
+ FORMS.fcllan=v=>save({vpnOff:!v.vpnOn,mumbleOff:!v.mumbleOn});
+ FORMS.fclnet=v=>{const ss={ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||"",outPorts:{voice:+v.outVoice||0,vpn:+v.outVpn||0,turn:+v.outTurn||0}};
+  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;return save(ss)};
+ el.innerHTML=`${catHead("Local Network","What the cluster offers at home and to its own devices: the cluster's VPN, which puts phones and PCs away from home on the home network as if they were there, and voice chat. Devices find each other on the home network by themselves; a device's own adapters (and, on a Cluster Master with two, which one does what) are under that device's Connection tab.","hub")}
+ ${um?`<section class="card"><h3>Services for the home network</h3><form class="col" id="fcllan">
+ ${fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff})}
+ ${fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff})}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fcllan">Save for the whole cluster</button></form></section>`:""}
+ <section class="card"><h3>Home network adapters of the Cluster Masters</h3>${[S.site.relay,S.site.secondary].filter((x,i,l)=>x&&l.indexOf(x)===i).map(id=>{const x=nodeById(id)||{},ns=x.nets||[];
+  return `<p class="small"><b>${esc(x.name||id)}</b>${id===S.site.relay?' <span class="pill acc xs">Cluster Master</span>':' <span class="pill xs">Secondary</span>'} · ${ns.map(y=>esc(y.name+" "+y.ip)).join(", ")||"no addresses known"}${ns.length>1?` · <a href="#/settings/connection" data-act="setDev" data-arg="${esc(id)}">split functions between them</a>`:""}</p>`}).join("")||'<p class="small muted">No Cluster Master yet.</p>'}</section>
+ ${catHead("Over Internet","How people and apps reach the cluster away from home: its internet name and the HTTPS certificate that proves it, the ports the router passes on, the front door, and signing in to the web interface from the internet.","globe")}
+ <section class="card"><h3>Internet name</h3><p class="small muted">Whichever device is the Cluster Master keeps the name up to date; pairing codes and the VPN include it.</p><form class="col" id="fclnet">
+ <div class="row end">${[{key:"siteDdns",label:"Internet name of the cluster",value:st.ddns||holder.ownDdns||"",placeholder:"myhome.asuscomm.com"},{key:"siteDdnsProv",label:"Kept up to date by",type:"select",value:st.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
+  {key:"siteDdnsToken",label:"Duck DNS token"+(st.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"siteDdnsUrl",label:"Custom update address ({ip} is replaced)",value:st.ddnsUrl||"",wide:true}].map(fieldHTML).join("")}</div>
+ <details class="col" ${Object.values(st.outPorts||{}).some(x=>x)?"open":""}><summary class="small"><b>Outside ports</b> (only when you forwarded a port on the router to a different number)</summary>
+ <p class="xs muted">Away from home, devices use the cluster's internet name with these port numbers. Leave a box empty when the router passes the same number through. Each device's own command port is under its Connection tab.</p>
+ <div class="row end">${[{key:"outVoice",label:"Voice (TCP, inside 64738)",type:"number",value:(st.outPorts||{}).voice||"",min:1,max:65535},{key:"outVpn",label:"VPN (UDP, inside 47112)",type:"number",value:(st.outPorts||{}).vpn||"",min:1,max:65535},{key:"outTurn",label:"Remote screen relay (UDP, inside "+((holder.port||47110)+4)+")",type:"number",value:(st.outPorts||{}).turn||"",min:1,max:65535}].map(fieldHTML).join("")}</div></details>
+ ${fieldHTML({key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet,adv:true})}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fclnet">Save for the whole cluster</button></form></section>
+ <section class="card" id="ccert"><h3>HTTPS certificate</h3><p class="empty">Loading…</p></section>
+ <section class="card" id="fdoor"><h3>Front door</h3><p class="empty">Loading…</p></section>
+ ${um?`<section class="card" id="ipbans"><h3>Blocked internet addresses</h3><p class="empty">Loading…</p></section>`:""}`;
+ ccertLoad();fdoorLoad();if($("#ipbans"))ipbansLoad()}
+
+// ---------- 0.9.3: Settings › Cluster › Cluster Masters ----------
+async function setClusterMasters(el){const st=S.site.settings||{};
+ FORMS.fmast=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i)};if(v.laptopMaster!==undefined)ss.laptopMaster=!!v.laptopMaster;
+  if((S.site.svcRoles||[]).length){const r={};S.site.svcRoles.forEach(x=>{if(v["role_"+x.role]==="secondary")r[x.role]="secondary"});ss.svcRoles=r}
+  await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
+ el.innerHTML=`<section class="card"><h3>Cluster Masters</h3><p class="small muted">The Cluster Master relays connections from away from home, runs the VPN and voice chat and keeps the internet name and certificate. The preferred one holds the role while it is on; the fallback (the Secondary) takes over while it is off.</p><form class="col" id="fmast">
+ <div class="row end">${[{key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))},
+  {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))}].map(fieldHTML).join("")}</div>
+ ${S.me.master&&S.site.nodes.some(x=>(x.type||(x.laptop||x.portable?"laptop":""))==="laptop")?fieldHTML({key:"laptopMaster",label:"Let laptops be the Cluster Master (off: a laptop takes over only when no other device is on, because laptops are the devices most often stolen)",type:"check",value:!!st.laptopMaster}):""}
+ ${secReadyBox()}
+ ${S.site.holdBack?`<p class="small warn">${svg("warn",14)} <b>${esc(S.site.holdBack.holderName)} holds the role, not ${esc(S.site.holdBack.primaryName)}</b>: ${esc(S.site.holdBack.why)}.${S.site.holdBack.fix?" "+esc(S.site.holdBack.fix):""}</p>`:""}
+ ${roleBox()}
+ <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fmast">Save for the whole cluster</button></form></section>`}
+// 0.7.4: which Cluster Master runs each shared service. Primary = the Cluster Master (the relay, always);
 // secondary = the second device in the relay order, used while it is online, else the Cluster Master.
 // 0.9.2: whether the Secondary Cluster Master could take over now, with each check
 function secReadyBox(){const r=S.site.secReady;if(!r)return"";
@@ -85,52 +199,42 @@ function roleBox(){const rs=S.site.svcRoles||[];if(!rs.length)return"";const pn=
  <p class="small muted" style="margin:6px 0">The primary Cluster Master (now ${esc(pn)}) keeps the relay. Services moved to the secondary${sn?` (now ${esc(sn)})`:""} run there while it is online and come back to the primary when it is not. The secondary is the fallback chosen above${sn?"":"; none is set or known yet"}.</p>
  <div class="row end">${rs.map(r=>fieldHTML({key:"role_"+r.role,label:r.name+(r.holder?` · now ${nodeName(r.holder)}`:""),type:"select",value:r.on,options:[["primary","Primary Cluster Master"],["secondary","Secondary Cluster Master"]]})).join("")}</div>
  <p class="xs muted">VPN on the secondary: the router must forward UDP 47112 to the secondary too, and phones and PCs may need their VPN profile fetched again after it moves.</p></details>`}
- FORMS.fsite=async v=>{const ss={relayOrder:[v.relayOrder,v.relayFallback].filter((x,i,l)=>x&&l.indexOf(x)===i),ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||""};if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;
-  if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.outVoice!==undefined)ss.outPorts={voice:+v.outVoice||0,vpn:+v.outVpn||0,turn:+v.outTurn||0};if(v.vpnOn!==undefined)ss.vpnOff=!v.vpnOn;if(v.mumbleOn!==undefined)ss.mumbleOff=!v.mumbleOn;if(v.laptopMaster!==undefined)ss.laptopMaster=!!v.laptopMaster;
-  if((S.site.svcRoles||[]).length){const r={};S.site.svcRoles.forEach(x=>{if(v["role_"+x.role]==="secondary")r[x.role]="secondary"});ss.svcRoles=r}
-  await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
- const pendNote=k=>pend[k]?`<span class="xs warn">Saved: ${esc(pend[k].now)}. Running ${esc(pend[k].before)} until ${esc(n.name)} restarts.</span>`:"";
- el.innerHTML=`<section class="card"><h3>How ${esc(n.name)} is reached</h3><p class="small muted">These settings belong to <b>${esc(n.name)}</b> only. Pick another device above to change its own.</p><form class="col" id="fconn">
- ${modes.map(m=>`<label class="row nowrap card" style="flex-direction:row;align-items:flex-start;padding:12px;cursor:pointer;gap:12px;${mode0===m[0]?"border-color:var(--accent)":""}"><input type="radio" name="mode" value="${m[0]}" ${mode0===m[0]?"checked":""} style="accent-color:var(--accent)"><div><b>${m[1]}</b><p class="small muted">${m[2]}</p></div></label>`).join("")}
- ${pendNote("mode")}
- <div id="lbox" class="col ${mode0==="vpn"||S.adv?"":"hide"}" style="gap:4px"><span class="small muted">Listen on (only for “Only on the adapters I pick”)</span>${c.interfaces.map(i=>`<label class="chk"><input type="checkbox" data-listen="${esc(i.ip)}" ${listen0.includes(i.ip)?"checked":""}><span>${esc(i.name)} · ${esc(i.ip)}${i.vpn?' <span class="pill acc">VPN</span>':""}</span></label>`).join("")}${pendNote("listenIps")}<div id="lwarn"></div></div>
- ${fieldHTML({key:"upnp",label:"Open the port on the router automatically (UPnP, NAT-PMP)",type:"check",value:n.upnp})}
- ${me.os==="windows"?fieldHTML({key:"fwPublic",label:"Accept connections on networks Windows calls Public too (every connection is encrypted and pinned)",type:"check",value:!n.fwPrivateOnly}):""}
- ${fieldHTML({key:"deviceType",label:"Device type (a laptop holds the Cluster Master role only when no other device is on)",type:"select",value:n.deviceType||"",options:[["","Automatic: "+({nas:"NAS",server:"Server",desktop:"Desktop",laptop:"Laptop"}[c.autoType]||"Desktop")],["nas","NAS"],["server","Server"],["desktop","Desktop"],["laptop","Laptop"]]})}
- ${fieldHTML({key:"laptop",label:"This device is a laptop: often away from home, so it is reached at its own address, not through the home network",type:"check",value:!!n.laptop})}
- ${me.os==="synology"?fieldHTML({key:"webUiScheme",label:"DSM opens with",type:"select",value:n.webUiScheme||"",options:[["","As DSM is set up (HTTPS when it is on)"],["https","HTTPS (port 5001)"],["http","HTTP (port 5000)"]]}):""}
- <div class="row end">${[{key:"port",label:"Port on "+n.name+" (restart needed)",type:"number",value:port0,min:1024,max:65535},{key:"publicPort",label:"Outside port on the router, if different",type:"number",value:n.publicPort||""}].map(fieldHTML).join("")}</div>${pendNote("port")}
- <div id="ownname" class="adv col ${n.laptop||S.adv?"":"hide"}"><p class="small muted">${esc(n.name)}'s own internet name: only for a device away from home (a laptop, or a second home). Leave it empty to use the cluster's name below.</p><div class="row end">${[{key:"ddnsDomain",label:"Own internet name",value:n.ddnsDomain,placeholder:"laptop.duckdns.org"},{key:"ddnsProvider",label:"Kept up to date by",type:"select",value:n.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
-  {key:"ddnsToken",label:"Duck DNS token"+(n.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"ddnsUrl",label:"Custom update address ({ip} is replaced)",value:n.ddnsUrl,wide:true}].map(fieldHTML).join("")}
-  ${S.adv?fieldHTML({key:"publicIpUrl",label:"Public IP lookup address (when the router gives none)",value:n.publicIpUrl,placeholder:"https://api.ipify.org",wide:true}):""}</div></div>
- <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fconn">Save for ${esc(n.name)}</button></form></section>
- ${can("devices.config","*")?`<section class="card"><h3>The whole cluster</h3><p class="small muted">The same on every device: change it here once. Whichever device is the Cluster Master keeps the internet name up to date; pairing codes include it.</p><form class="col" id="fsite">
- <div class="row end">${[{key:"siteDdns",label:"Internet name of the cluster",value:st.ddns||holder.ownDdns||"",placeholder:"myhome.asuscomm.com"},{key:"siteDdnsProv",label:"Kept up to date by",type:"select",value:st.ddnsProvider||"",options:[["","My router or another service"],["duckdns","Action Tunnel, Duck DNS"],["url","Action Tunnel, custom update address"]]},
-  {key:"siteDdnsToken",label:"Duck DNS token"+(st.ddnsToken==="set"?" (saved; type to replace)":""),type:"password",value:""},{key:"siteDdnsUrl",label:"Custom update address ({ip} is replaced)",value:st.ddnsUrl||"",wide:true},
-  {key:"relayOrder",label:"Preferred Cluster Master",type:"select",value:(st.relayOrder||[])[0]||"",options:[["","Automatic (always-on agent first)"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))},
-  {key:"relayFallback",label:"Fallback Cluster Master (when the preferred one is off)",type:"select",value:(st.relayOrder||[])[1]||"",options:[["","Automatic"]].concat(S.site.nodes.map(x=>[x.id,x.name+devTypeLabel(x)]))}].map(fieldHTML).join("")}</div>
- ${S.me.master&&S.site.nodes.some(x=>(x.type||(x.laptop||x.portable?"laptop":""))==="laptop")?fieldHTML({key:"laptopMaster",label:"Let laptops be the Cluster Master (off: a laptop takes over only when no other device is on, because laptops are the devices most often stolen)",type:"check",value:!!st.laptopMaster}):""}
-${secReadyBox()}
-${S.site.holdBack?`<p class="small warn">${svg("warn",14)} <b>${esc(S.site.holdBack.holderName)} holds the role, not ${esc(S.site.holdBack.primaryName)}</b>: ${esc(S.site.holdBack.why)}.${S.site.holdBack.fix?" "+esc(S.site.holdBack.fix):""}</p>`:""}
-<details class="col" ${Object.values(st.outPorts||{}).some(x=>x)?"open":""}><summary class="small"><b>Outside ports</b> (only when you forwarded a port on the router to a different number)</summary>
- <p class="xs muted">Away from home, devices use the cluster's internet name with these port numbers. Leave a box empty when the router passes the same number through. Each device's own command port is under “How … is reached” above.</p>
- <div class="row end">${[{key:"outVoice",label:"Voice (TCP, inside 64738)",type:"number",value:(st.outPorts||{}).voice||"",min:1,max:65535},{key:"outVpn",label:"VPN (UDP, inside 47112)",type:"number",value:(st.outPorts||{}).vpn||"",min:1,max:65535},{key:"outTurn",label:"Remote screen relay (UDP, inside "+((holder.port||47110)+4)+")",type:"number",value:(st.outPorts||{}).turn||"",min:1,max:65535}].map(fieldHTML).join("")}</div></details>
- ${roleBox()}
- ${can("users.manage","*")?fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff}):""}
- ${can("users.manage","*")?fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff}):""}
- ${fieldHTML({key:"webInternet",label:"Allow the web interface from the internet (HTTPS, sign-in still required)",type:"check",value:st.webInternet,adv:true})}
- <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fsite">Save for the whole cluster</button></form></section>`:""}
- ${can("users.manage","*")?`<section class="card" id="ipbans"><h3>Blocked internet addresses</h3><p class="empty">Loading…</p></section>`:""}
- ${can("devices.config","*")?`<section class="card" id="fdoor"><h3>Front door</h3><p class="empty">Loading…</p></section>`:""}
- <section class="card" id="reachc"><h3>Reachability test</h3><p class="empty">Checking…</p></section>
- <section class="card"><h3>Home network of ${esc(n.name)}</h3>${c.nets.map(x=>`<p class="small">${esc(x.name)} · ${esc(x.ip)}/${x.mask} · MAC ${esc(x.mac)}</p>`).join("")}<p class="small muted">Found automatically. A device discovery missed can be added in Admin › Devices or Admin › Storage.</p></section>`;
- const f=$("#fconn");f.addEventListener("change",e=>{if(e.target.name==="mode"){f.querySelectorAll("[name=mode]").forEach(r=>r.closest("label").style.borderColor=r.checked?"var(--accent)":"")}
-  if(e.target.name==="laptop")$("#ownname").classList.toggle("hide",!e.target.checked&&!S.adv);listenWarn()});listenWarn();
- const showReach=r=>{$("#reachc").innerHTML=`<div class="row between"><h3>Reachability test · ${esc(n.name)}</h3>${can("devices.config",S.node)?`<button class="btn sm" data-act="reachReset" title="Forget the last attempt and start again from the settings saved above">${svg("refresh",16)}Check again with these settings</button>`:""}</div>
-  ${r.netWarning?`<div class="banner warn">${svg("warn",18)}<span class="grow">${esc(r.netWarning)}</span></div>`:""}<dl class="kv"><dt>Public address</dt><dd>${esc(r.publicIp||r.routerIp||"unknown")}</dd><dt>Router port mapping</dt><dd>${r.mapped?`<span class="good">Open on port ${r.port}</span>`:r.upnp?`<span class="warn">Not mapped</span> <span class="small muted">${esc(r.mapError||r.routerError||"")}</span>`:"Off"}</dd><dt>Port on ${esc(n.name)}</dt><dd>${n.port}${pend.port?` <span class="warn small">(${esc(pend.port.now)} after a restart)</span>`:""}</dd><dt>Cluster Master</dt><dd>${esc(nodeName(r.relayHolder))}${r.relayHolder===S.node?" (this device)":""}</dd></dl>
-  ${!r.mapped&&n.mode!=="lan"?`<details><summary class="small">Show manual router steps</summary><ol class="small"><li>Open your router's settings page (often http://${esc(((c.nets[0]||{}).ip||"").replace(/\.\d+$/,".1"))}).</li><li>Find Port forwarding (sometimes under NAT, Virtual servers or Firewall).</li><li>Forward TCP port ${n.port} to ${esc((c.nets[0]||{}).ip||"this device")} port ${n.port}.</li><li>Save, then check here again. Behind carrier-grade NAT (common on mobile broadband) nothing at home can accept connections; use VPN mode or a relay outside the home.</li></ol></details>`:""}
-  <p class="xs muted">${r.checked?"Last checked "+ago(r.checked):""}${r.reset?" · started over "+ago(r.reset):""}</p>`};
- S.showReach=showReach;nodeApi("/api/tools/reach").then(showReach).catch(()=>{});if($("#fdoor"))fdoorLoad();if($("#ipbans"))ipbansLoad()}
+// ---------- 0.9.3: the cluster's HTTPS certificate (Cluster › Connection, and the VPN page) ----------
+const CCR={};
+async function ccertLoad(){const els=["#ccert","#vpncert"].map(s=>$(s)).filter(Boolean);if(!els.length)return;const h=(S.site.nodes||[]).find(n=>n.relay);
+ try{CCR.r=await api("/api/clustercert","GET",undefined,h&&h.id)}catch(e){els.forEach(el=>el.innerHTML=`<h3>HTTPS certificate</h3><div class="banner warn">${esc(e.message)}</div>`);return}
+ if($("#ccert"))ccertDraw();if($("#vpncert"))vpnCertDraw()}
+const ccSlotLine=(s,r)=>{if(!s||!s.notAfter)return `<span class="warn">None yet</span>${s&&s.err?`<br><span class="warn small">${esc(s.err)}</span>`:""}`;
+ const rn=id=>{const x=(r.routers||[]).find(y=>y.id===id);return x?x.name:"the router"},how=s.source==="paste"?"pasted":s.source==="copy"?"copy from the other Cluster Master, "+ago(s.copied):"copied from "+esc(rn(s.conn))+" "+ago(s.fetched)+", checked daily";
+ return `<span class="good">${esc((s.names||[]).join(", "))}</span> <span class="small muted">· ${esc(s.issuer||"")} · until ${esc(new Date(s.notAfter*1000).toLocaleDateString())} · ${how}</span>${s.err?`<br><span class="warn small">${esc(s.err)}</span>`:""}`};
+function ccertDraw(){const el=$("#ccert"),r=CCR.r;if(!el||!r)return;const c=r.cfg||{},src=c.src||"router",m=S.me.master,st=r.status||{},main=st.main,rs=r.routers||[];
+ const covers=(names,host)=>(names||[]).some(n=>n===host||(n.startsWith("*.")&&host.endsWith(n.slice(1))&&host.split(".").length===n.split(".").length));
+ const miss=r.ddns&&main&&main.notAfter&&!covers(main.names,r.ddns);
+ const ropts=rs.length?[["","The first one"]].concat(rs.map(x=>[x.id,x.name+" ("+x.url+")"])):[["","None yet: add the ASUS router addon under Addons"]];
+ el.innerHTML=`<h3>HTTPS certificate</h3><p class="small muted">One certificate browsers and phones trust, for the cluster's internet name. Whatever reaches the cluster by that name gets it on every port of the Cluster Masters (the web interface, the apps, voice, chat), and the front door uses it. It is the default wherever HTTPS is needed, including the address phones fetch their VPN profile from away from home. The cluster's devices keep trusting each other's own certificates.</p>
+ <dl class="kv"><dt>In use</dt><dd>${src==="off"?`<span class="muted">Off: each device's own certificate (browsers warn once)</span>`:ccSlotLine(main,r)}</dd>
+ ${st.vpn?`<dt>For the VPN</dt><dd>${ccSlotLine(st.vpn,r)}</dd>`:""}
+ <dt>Kept by</dt><dd>${esc(r.holderName||"the Cluster Master")}${S.site.secondary&&S.site.secondary!==r.holder?` <span class="small muted">· ${esc(nodeName(S.site.secondary))} keeps a copy to take over with</span>`:""}</dd></dl>
+ ${miss?`<p class="small warn">${svg("warn",14)} The certificate is not for <b>${esc(r.ddns)}</b>, the cluster's internet name: browsers will warn there. Use the name the certificate is for, or set the router's DDNS name to it.</p>`:""}
+ ${m?`<form class="col" id="fccert"><div class="row end">${fieldHTML({key:"src",label:"Certificate",type:"select",value:src,options:[["router","Copy from a router's configuration (refreshed daily)"],["paste","Paste a certificate and key"],["off","None: each device's own"]]})}
+  ${src==="router"?fieldHTML({key:"conn",label:"Router",type:"select",value:c.conn||"",options:ropts}):""}
+  ${fieldHTML({key:"vpnConn",label:"Certificate for the VPN",type:"select",value:c.vpnConn||"",options:[["","The cluster's certificate"]].concat(rs.map(x=>[x.id,"Copy from "+x.name]))})}</div>
+  ${src==="router"?`<p class="xs muted">On an ASUS router: WAN › DDNS, ASUS DDNS on, HTTPS/SSL Certificate set to Let's Encrypt. Action Tunnel copies the certificate (as the router's Export button does) with the router addon's sign-in, once a day and when it ends within 20 days. ASUS routers allow one sign-in at a time, so the copy may sign you out of the router's page once a day.</p>`:""}
+  ${src==="paste"?`<div class="row end">${fieldHTML({key:"certPem",label:"Certificate (PEM, with its chain)",type:"textarea",mono:true,value:c.certPem||"",placeholder:"-----BEGIN CERTIFICATE-----"})}${fieldHTML({key:"keyPem",label:"Private key (PEM)"+(c.keyPem==="set"?" (saved; paste to replace)":""),type:"textarea",mono:true,value:"",placeholder:"-----BEGIN PRIVATE KEY-----"})}</div>`:""}
+  ${src!=="off"?fieldHTML({key:"serve",label:"Answer with it on every port of the Cluster Masters for the internet name (off: the front door only)",type:"check",value:!c.noServe}):""}
+  <div class="row"><button class="btn pri" data-act="formSave" data-arg="fccert">Save</button>${src==="router"||c.vpnConn?`<button class="btn" data-act="ccFetch">Copy from the router now</button>`:""}</div></form>`:`<p class="small muted">Only the master changes the certificate.</p>`}`;
+ const f=$("#fccert");if(f)f.addEventListener("change",e=>{if(e.target.name==="src"){Object.assign(CCR.r.cfg,ccertValues(formValues(f)));ccertDraw()}})}
+const ccertValues=v=>{const c=CCR.r.cfg||{},o={src:v.src||c.src||"router",conn:v.conn!==undefined?v.conn:(c.conn||""),vpnConn:v.vpnConn!==undefined?v.vpnConn:(c.vpnConn||""),noServe:v.serve===undefined?!!c.noServe:!v.serve};
+ if(o.src==="paste"){o.certPem=v.certPem!==undefined?v.certPem:(c.certPem||"");o.keyPem=v.keyPem||""}return o};
+FORMS.fccert=async v=>{try{await api("/api/clustercert","POST",ccertValues(v));toast("Saved. The certificate follows within a few seconds.");setTimeout(()=>{ccertLoad();if($("#fdoor"))fdoorLoad()},2500)}catch(e){toast(e.message,8000)}};
+ACT.ccFetch=async(a,b,e)=>{e&&e.preventDefault();const h=(S.site.nodes||[]).find(n=>n.relay);b.disabled=true;
+ try{await api("/api/clustercert/fetch","POST",{},h&&h.id);toast("Copied from the router");ccertLoad();if($("#fdoor"))fdoorLoad()}catch(err){toast(err.message,10000)}finally{b.disabled=false}};
+// the VPN page's card: which router's certificate the VPN's address answers with
+function vpnCertDraw(){const el=$("#vpncert"),r=CCR.r;if(!el||!r)return;const c=r.cfg||{},rs=r.routers||[],st=r.status||{},s=c.vpnConn?st.vpn:st.main;
+ el.innerHTML=`<h3>HTTPS certificate for the VPN</h3><p class="small muted">Phones fetch their VPN profile from the cluster's internet name over HTTPS. With a trusted certificate they connect without warnings. Pick a router to copy its HTTPS certificate from, or keep the cluster's (Settings › Cluster › Connection).</p>
+ <dl class="kv"><dt>In use</dt><dd>${(c.src||"router")==="off"&&!c.vpnConn?`<span class="muted">Each device's own certificate</span>`:ccSlotLine(s,r)}</dd></dl>
+ ${S.me.master?`<form class="row end" id="fvpncert">${fieldHTML({key:"vpnConn",label:"Copy the certificate from",type:"select",value:c.vpnConn||"",options:[["","The cluster's certificate"]].concat(rs.map(x=>[x.id,x.name+" ("+x.url+")"]))})}<button class="btn pri" data-act="formSave" data-arg="fvpncert">Save</button>${c.vpnConn?`<button class="btn" data-act="ccFetch">Copy now</button>`:""}</form>${rs.length?"":`<p class="xs muted">No router is set up yet: add the ASUS router addon under Addons.</p>`}`:""}`}
+FORMS.fvpncert=async v=>{const c=CCR.r.cfg||{};try{await api("/api/clustercert","POST",Object.assign({},c,{keyPem:c.keyPem==="set"?"":c.keyPem,vpnConn:v.vpnConn||""}));toast("Saved");setTimeout(ccertLoad,2500)}catch(e){toast(e.message,8000)}};
 // ---------- 0.9.2: internet addresses blocked after 3 failed web sign-ins ----------
 async function ipbansLoad(){const el=$("#ipbans");if(!el)return;let r;try{r=await api("/api/ipbans")}catch(e){el.innerHTML=`<h3>Blocked internet addresses</h3><div class="banner warn">${esc(e.message)}</div>`;return}
  const b=r.bans||[];el.innerHTML=`<div class="row between"><h3>Blocked internet addresses</h3>${b.length>1?`<button class="btn sm" data-act="ipbanLift" data-arg="*">Lift all</button>`:""}</div>
@@ -142,10 +246,10 @@ const FDR={};
 async function fdoorLoad(){const el=$("#fdoor");if(!el)return;const h=(S.site.nodes||[]).find(n=>n.relay);
  let r;try{r=await api("/api/frontdoor","GET",undefined,h&&h.id)}catch(e){el.innerHTML=`<h3>Front door</h3><div class="banner warn">${esc(e.message)}</div>`;return}
  FDR.r=r;FDR.paths=JSON.parse(JSON.stringify(r.cfg.fdPaths||[]));fdoorDraw()}
-function fdoorDraw(){const el=$("#fdoor");if(!el||!FDR.r)return;const r=FDR.r,c=r.cfg,st=r.status||{},m=S.me.master,src=c.fdCert||"asus",h=(S.site.nodes||[]).find(n=>n.relay)||{},ip=((h.nets||[])[0]||{}).ip||"the Cluster Master",out=c.fdPort||443;
+function fdoorDraw(){const el=$("#fdoor");if(!el||!FDR.r)return;const r=FDR.r,c=r.cfg,st=r.status||{},m=S.me.master,src=c.fdCert&&c.fdCert!=="asus"?c.fdCert:"cluster",h=(S.site.nodes||[]).find(n=>n.relay)||{},ip=((h.nets||[])[0]||{}).ip||"the Cluster Master",out=c.fdPort||443;
  const ho=r.handoff||{},hoLine=!c.fdOn?"":ho.off?`<span class="small muted">Off</span>`:!ho.secondary?`<span class="small muted">No Secondary Cluster Master to take over (the second device in the relay order)</span>`:ho.self==="secondary"?(ho.active?`<span class="warn">This device holds outside port ${out} since ${esc(ago(ho.since))}</span> <span class="small muted">${esc(ho.primaryName)} does not answer on the home network; it gets the port back after answering for a minute</span>`:`<span class="good">Standing by</span> <span class="small muted">${esc(ho.primaryName)} answered on the home network ${esc(ago(ho.lastOK))}${ho.copyErr?"; certificate copy: "+esc(ho.copyErr):ho.copied?"; certificate copied "+esc(ago(ho.copied)):""}</span>`):`<span class="small">${esc(ho.secondaryName)} takes outside port ${out} if ${esc(ho.primaryName)} stops answering on the home network for 30 seconds, and gives it back after it answers again for a minute. <span class="muted">The port moves by UPnP, or else by the router's own port forward through the ASUS router addon.</span></span>`;
  const until=st.notAfter?new Date(st.notAfter*1000).toLocaleDateString():"";
- const certLine=st.source==="self"||!st.notAfter?`<span class="warn">The device's own certificate</span> <span class="small muted">(browsers warn once; the app does not mind)</span>`:`<span class="good">${esc((st.names||[]).join(", "))}</span> <span class="small muted">· ${esc(st.issuer||"")} · until ${esc(until)} · ${st.source==="asus"?"copied from the router "+ago(st.fetched)+", checked daily":"pasted"}</span>`;
+ const certLine=st.source==="self"||!st.notAfter?`<span class="warn">The device's own certificate</span> <span class="small muted">(browsers warn once; the app does not mind)</span>`:`<span class="good">${esc((st.names||[]).join(", "))}</span> <span class="small muted">· ${esc(st.issuer||"")} · until ${esc(until)} · ${st.source==="paste"?"pasted for the front door":"the cluster's certificate (HTTPS certificate, above)"}</span>`;
  const status=c.fdOn?`<dl class="kv"><dt>Address</dt><dd>${r.url?`<a href="${esc(safeUrl(r.url+"/"))}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>`:`<span class="warn">No name yet</span> <span class="small muted">(enter one below, or the certificate's name is used)</span>`}</dd>
   <dt>Certificate</dt><dd>${certLine}${st.certErr?`<br><span class="warn small">${esc(st.certErr)}</span>`:""}</dd>
   <dt>On ${esc(r.holderName||"the Cluster Master")}</dt><dd>${st.listening?`Listening on port ${st.listening}`:`<span class="warn">Not listening</span> <span class="small muted">${esc(st.listenErr||"(starting)")}</span>`}</dd>
@@ -162,23 +266,24 @@ function fdoorDraw(){const el=$("#fdoor");if(!el||!FDR.r)return;const r=FDR.r,c=
   ${(fx.apart||[]).length?`<h4 style="margin:10px 0 0">Ports outside the front door</h4><p class="xs muted">Not web pages, or reached directly; these keep their own ports.</p>${fgrid(["What","","Port"],fx.apart.map(o=>frow(esc(o.what),"",o.port)))}`:""}</details>`;
  const rows=FDR.paths.length?`<div data-nochkall="1" style="display:grid;grid-template-columns:minmax(90px,160px) minmax(180px,1fr) auto auto auto;gap:6px 10px;align-items:center"><span class="xs muted">Name</span><span class="xs muted">Address on the home network</span><span class="xs muted">Master only</span><span class="xs muted" title="Turn on for pages set up with a base path (Jellyfin, OctoPrint)">Keeps /name</span><span></span>${FDR.paths.map((p,i)=>`<input name="pn${i}" value="${esc(p.name)}" placeholder="dsm" autocomplete="off"><input name="pt${i}" value="${esc(p.target)}" placeholder="https://192.168.24.101:5001" autocomplete="off"><input type="checkbox" name="pm${i}" ${p.who==="master"?"checked":""}><input type="checkbox" name="pk${i}" ${p.strip?"checked":""}><button class="btn sm" data-act="fdDel" data-arg="${i}" title="Remove">✕</button>`).join("")}</div>`:"";
  el.innerHTML=`<h3>Front door</h3><p class="small muted">One HTTPS address for the whole cluster, with a certificate browsers trust and names instead of port numbers: <span class="mono">https://${esc(c.fdName||(st.names||[])[0]||"myhome.asuscomm.com")}/voice</span>. It runs on the Cluster Master. Device ports stay as they are; the VPN (UDP 47112), the remote screen relay (UDP 47114) and outside Mumble apps (TCP 64738) are not web traffic and keep their own ports.</p>${status}
- ${m?`<form class="col" id="ffdoor">${fieldHTML({key:"fdOn",label:"Turn on the front door",type:"check",value:c.fdOn})}${fieldHTML({key:"fdHandoff",label:"The Secondary Cluster Master takes over while the Primary is down",type:"check",value:!c.fdNoHandoff})}
+ ${m?`<form class="col" id="ffdoor">${fieldHTML({key:"fdOn",label:"Turn on the front door",type:"check",value:c.fdOn})}<div id="fdmore" class="col ${c.fdOn?"":"hide"}" style="gap:10px">${fieldHTML({key:"fdHandoff",label:"The Secondary Cluster Master takes over while the Primary is down",type:"check",value:!c.fdNoHandoff})}
  <div class="row end">${[{key:"fdName",label:"Address name",value:c.fdName||"",placeholder:(st.names||[])[0]||"myhome.asuscomm.com"},{key:"fdPort",label:"Outside port",type:"number",value:c.fdPort||"",placeholder:"443",min:1,max:65535},
-  {key:"fdCert",label:"Certificate",type:"select",value:src,options:[["asus","Copy from my ASUS router (Let's Encrypt)"],["paste","Paste a certificate and key"],["self","The device's own (browsers warn)"]]}].map(fieldHTML).join("")}
-  ${src==="asus"?fieldHTML({key:"fdConn",label:"ASUS router addon",type:"select",value:c.fdConn||"",options:r.asus.length?[["","The first one"]].concat(r.asus.map(x=>[x.id,x.name+" ("+x.url+")"])):[["","None yet: add it under Addons"]]}):""}</div>
- ${src==="asus"?`<p class="xs muted">On the router: WAN › DDNS, ASUS DDNS on, HTTPS/SSL Certificate set to Let's Encrypt. Action Tunnel copies the certificate (as the router's Export button does) with the addon's sign-in. ASUS routers allow one sign-in at a time, so the copy may sign you out of the router's page once a day.</p>`:""}
+  {key:"fdCert",label:"Certificate",type:"select",value:src,options:[["cluster","The cluster's HTTPS certificate (default)"],["paste","Paste a certificate and key for the front door only"],["self","The device's own (browsers warn)"]]}].map(fieldHTML).join("")}
+  ${r.asus.length>1?fieldHTML({key:"fdConn",label:"Router for the port forward (when UPnP cannot open it)",type:"select",value:c.fdConn||"",options:[["","The first one"]].concat(r.asus.map(x=>[x.id,x.name+" ("+x.url+")"]))}):""}</div>
+ ${src==="cluster"?`<p class="xs muted">The front door uses the cluster's HTTPS certificate, copied from the router and refreshed daily; choose the router under HTTPS certificate above.</p>`:""}
  ${src==="paste"?`<div class="row end">${fieldHTML({key:"fdCertPem",label:"Certificate (PEM, with its chain)",type:"textarea",mono:true,value:c.fdCertPem||"",placeholder:"-----BEGIN CERTIFICATE-----"})}${fieldHTML({key:"fdKeyPem",label:"Private key (PEM)"+(c.fdKeyPem==="set"?" (saved; paste to replace)":""),type:"textarea",mono:true,value:"",placeholder:"-----BEGIN PRIVATE KEY-----"})}</div>`:""}
  <h4 style="margin:8px 0 0">Web pages under a name</h4><p class="xs muted">Home web pages (DSM, Plex, Pi-hole, a printer) at <span class="mono">/name/</span>. Only people signed in to Action Tunnel get through. Pages that link to their own top level are followed by the page they came from.</p>
  ${rows||`<p class="small muted">None yet.</p>`}<div class="row"><button class="btn sm" data-act="fdAdd">${svg("plus",14)}Add a page</button></div>${names}
- <div class="row"><button class="btn pri" data-act="formSave" data-arg="ffdoor">Save</button>${c.fdOn&&src==="asus"?`<button class="btn" data-act="fdFetch">Copy the certificate now</button>`:""}</div></form>`:`<p class="small muted">Only the master changes the front door.</p>${names}`}`;
- const f=$("#ffdoor");if(f)f.addEventListener("change",e=>{if(e.target.name==="fdCert"){fdoorKeep();FDR.r.cfg.fdCert=e.target.value;fdoorDraw()}})}
+ </div><div class="row"><button class="btn pri" data-act="formSave" data-arg="ffdoor">Save</button>${c.fdOn&&src==="cluster"?`<button class="btn" data-act="fdFetch">Copy the certificate now</button>`:""}</div></form>`:`<p class="small muted">Only the master changes the front door.</p>${names}`}`;
+ const f=$("#ffdoor");if(f)f.addEventListener("change",e=>{if(e.target.name==="fdCert"){fdoorKeep();FDR.r.cfg.fdCert=e.target.value;fdoorDraw()}
+  if(e.target.name==="fdOn")$("#fdmore").classList.toggle("hide",!e.target.checked)})} // 0.9.3: rolled up while the front door is off
 // what is typed in the page rows survives a redraw
 function fdoorKeep(){const f=$("#ffdoor");if(!f)return;const v=formValues(f);FDR.paths=FDR.paths.map((p,i)=>({name:v["pn"+i]||"",target:v["pt"+i]||"",who:v["pm"+i]?"master":"",strip:!!v["pk"+i]}));
- Object.assign(FDR.r.cfg,{fdOn:!!v.fdOn,fdNoHandoff:!v.fdHandoff,fdName:v.fdName||"",fdPort:+v.fdPort||0,fdConn:v.fdConn||""});if(v.fdCertPem!==undefined)FDR.r.cfg.fdCertPem=v.fdCertPem}
+ Object.assign(FDR.r.cfg,{fdOn:!!v.fdOn,fdNoHandoff:!v.fdHandoff,fdName:v.fdName||"",fdPort:+v.fdPort||0,fdConn:v.fdConn!==undefined?v.fdConn:(FDR.r.cfg.fdConn||"")});if(v.fdCertPem!==undefined)FDR.r.cfg.fdCertPem=v.fdCertPem}
 ACT.fdAdd=(a,b,e)=>{e&&e.preventDefault();fdoorKeep();FDR.paths.push({name:"",target:"",who:"",strip:false});fdoorDraw()};
 ACT.fdDel=(a,b,e)=>{e&&e.preventDefault();fdoorKeep();FDR.paths.splice(+a,1);fdoorDraw()};
 FORMS.ffdoor=async v=>{fdoorKeep();const paths=FDR.paths.filter(p=>p.name||p.target);
- const body={fdOn:!!v.fdOn,fdNoHandoff:!v.fdHandoff,fdName:(v.fdName||"").trim(),fdPort:+v.fdPort||0,fdCert:v.fdCert||"asus",fdConn:v.fdConn||"",fdPaths:paths};
+ const body={fdOn:!!v.fdOn,fdNoHandoff:!v.fdHandoff,fdName:(v.fdName||"").trim(),fdPort:+v.fdPort||0,fdCert:v.fdCert||"cluster",fdConn:v.fdConn!==undefined?v.fdConn:(FDR.r.cfg.fdConn||""),fdPaths:paths};
  if(body.fdCert==="paste"){body.fdCertPem=v.fdCertPem||"";body.fdKeyPem=v.fdKeyPem||""}
  try{await api("/api/frontdoor","POST",body);toast("Saved. The front door follows within a few seconds.");setTimeout(fdoorLoad,2500)}catch(e){toast(e.message,8000)}};
 ACT.fdFetch=async(a,b,e)=>{e&&e.preventDefault();const h=(S.site.nodes||[]).find(n=>n.relay);b.disabled=true;

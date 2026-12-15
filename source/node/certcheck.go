@@ -265,6 +265,10 @@ func (a *App) siteHTTPSCheck(ctx context.Context, ddns string) httpsCheckOut {
 		name = "localhost"
 	}
 	o := a.httpsCheck(ctx, fmt.Sprintf("https://127.0.0.1:%d", a.node.Port), name)
+	if o.Trusted && o.NameMatch { // 0.9.3: the cluster's certificate answers for its internet name
+		o.Advice = append([]string{"The cluster's certificate (Settings › Cluster › Connection) answers for " + name + ": browsers and phones trust it. Devices of the cluster still use this device's own pinned certificate."}, o.Advice...)
+		return o
+	}
 	// the apps pin this certificate by its fingerprint, so self-signed is how it should be
 	adv := []string{"The apps trust this certificate by its fingerprint (" + firstN(o.chainSHA(), 16) + "…), so self-signed is expected; browsers warn once."}
 	for _, s := range o.Advice {

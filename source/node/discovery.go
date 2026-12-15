@@ -708,6 +708,26 @@ func findIGD() (*igd, error) {
 }
 
 func (g *igd) soap(action string, args [][2]string) (map[string]string, error) {
+	return g.soapAs("", action, args)
+}
+
+// soapAs: the request sent from this device's address src (0.9.3: a Cluster Master with two
+// adapters maps ports to the one picked for that function; routers that check the sender
+// only map ports to the address asking). Back to the usual address when src cannot reach it.
+func (g *igd) soapAs(src, action string, args [][2]string) (map[string]string, error) {
+	if src != "" && src != g.local {
+		if ip := net.ParseIP(src); ip != nil {
+			out, err := g.soapVia(&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect, Transport: &http.Transport{Proxy: nil,
+				DialContext: (&net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.TCPAddr{IP: ip}}).DialContext}}, action, args)
+			if err == nil || out != nil && len(out) > 0 {
+				return out, err
+			}
+		}
+	}
+	return g.soapVia(&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect}, action, args)
+}
+
+func (g *igd) soapVia(cl *http.Client, action string, args [][2]string) (map[string]string, error) {
 	if !upnpSvcRe.MatchString(g.svc) || !upnpActionRe.MatchString(action) {
 		return nil, errors.New("invalid UPnP service or action")
 	}
@@ -728,7 +748,7 @@ func (g *igd) soap(action string, args [][2]string) (map[string]string, error) {
 	}
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
 	req.Header.Set("SOAPAction", `"`+g.svc+`#`+action+`"`)
-	resp, err := (&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect}).Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -771,14 +791,138 @@ func upnpMap(port int, proto, desc string) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
-		{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "3600"}})
+	cl := g.client(upnpRole(desc))
+	g.dropOwnStale(port, proto, cl)
+	_, err = g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
+		{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "3600"}})
 	if err != nil {
 		// some routers only accept permanent leases
-		_, err = g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
-			{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "0"}})
+		_, err = g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto},
+			{"NewInternalPort", strconv.Itoa(port)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", "0"}})
 	}
 	return err
+}
+
+// ---------- 0.9.3: functions split between the adapters of a Cluster Master ----------
+//
+// A Cluster Master with two network adapters (a NAS with LAN 1 and LAN 2) can pick the
+// adapter for each function under Settings › Connection: "internet" (what the router
+// forwards from outside: the device's port, the front door, relayed web pages, the remote
+// screen relay), "vpn" (UDP 47112), "voice" (TCP 64738) and "home" (the address the
+// cluster's devices try first). Unset: the adapter the router is reached through.
+
+var nicPick = struct {
+	sync.RWMutex
+	m map[string]string
+}{}
+
+// nicRoleNames: the functions an adapter can be picked for.
+var nicRoleNames = map[string]bool{"internet": true, "vpn": true, "voice": true, "home": true}
+
+func setNicRoles(m map[string]string) {
+	c := map[string]string{}
+	for k, v := range m {
+		if nicRoleNames[k] && net.ParseIP(v) != nil {
+			c[k] = v
+		}
+	}
+	nicPick.Lock()
+	nicPick.m = c
+	nicPick.Unlock()
+}
+
+// nicFor: the address picked for a function, when it is still one of this device's ("" otherwise).
+func nicFor(role string) string {
+	nicPick.RLock()
+	ip := nicPick.m[role]
+	nicPick.RUnlock()
+	if ip == "" {
+		return ""
+	}
+	for _, n := range localNets() {
+		if n.IP == ip {
+			return ip
+		}
+	}
+	return ""
+}
+
+// upnpRole: the function a port mapping serves, by its description.
+func upnpRole(desc string) string {
+	d := strings.ToLower(desc)
+	switch {
+	case strings.Contains(d, "vpn"):
+		return "vpn"
+	case strings.Contains(d, "voice"):
+		return "voice"
+	}
+	return "internet"
+}
+
+func upnpRoleOfPort(port int, proto string) string {
+	switch {
+	case port == vpnPort && proto == "UDP":
+		return "vpn"
+	case port == mumblePort && proto == "TCP":
+		return "voice"
+	}
+	return "internet"
+}
+
+// dropOwnStale: the router maps the outside port to another adapter of this device (the
+// adapter picked before): that mapping goes, so the new one can be added. Reports whether
+// one went.
+func (g *igd) dropOwnStale(ext int, proto, cl string) bool {
+	m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
+	if err != nil || m["NewInternalClient"] == "" || m["NewInternalClient"] == cl || !ownAddr(m["NewInternalClient"]) {
+		return false
+	}
+	_, err = g.soapAs(m["NewInternalClient"], "DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
+	return err == nil
+}
+
+func ownAddr(ip string) bool {
+	for _, n := range localNets() {
+		if n.IP == ip {
+			return true
+		}
+	}
+	return false
+}
+
+// homeFirst: this device's addresses with the one picked for the cluster's traffic first
+// (devices try them in this order).
+func homeFirst(nets []ifInfo) []ifInfo {
+	ip := nicFor("home")
+	if ip == "" {
+		return nets
+	}
+	out := make([]ifInfo, 0, len(nets))
+	for _, n := range nets {
+		if n.IP == ip {
+			out = append(out, n)
+		}
+	}
+	for _, n := range nets {
+		if n.IP != ip {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// client: the home address a mapping leads to: the adapter picked for the function, else
+// the one the router is reached through.
+func (g *igd) client(role string) string {
+	if ip := nicFor(role); ip != "" {
+		return ip
+	}
+	if role != "internet" {
+		if ip := nicFor("internet"); ip != "" {
+			return ip
+		}
+	}
+	return g.local
 }
 
 // upnpMapFree maps an outside port to this device's port. The outside port is the
@@ -809,19 +953,22 @@ func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]boo
 	}
 	var last error
 	taken := []string{}
+	cl := g.client(upnpRole(desc))
 	for _, ext := range cands {
 		if ext != prefer && avoid[ext] {
 			continue
 		}
 		if m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}}); err == nil && m["NewInternalClient"] != "" {
-			if m["NewInternalClient"] != g.local || m["NewInternalPort"] != strconv.Itoa(internal) {
+			if m["NewInternalPort"] == strconv.Itoa(internal) && m["NewInternalClient"] != cl && g.dropOwnStale(ext, proto, cl) {
+				// this device's own mapping to the adapter picked before: replaced below
+			} else if m["NewInternalClient"] != cl || m["NewInternalPort"] != strconv.Itoa(internal) {
 				taken = append(taken, fmt.Sprintf("%d (%s)", ext, m["NewInternalClient"]))
 				continue
 			}
 		}
 		add := func(lease string) error {
-			_, err := g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
-				{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
+			_, err := g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
+				{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
 			return err
 		}
 		err := add("3600")
@@ -829,7 +976,7 @@ func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]boo
 			err = add("0") // some routers only accept permanent leases
 		}
 		if err == nil && check != nil && !check(ext) {
-			g.soap("DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
+			g.soapAs(cl, "DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto}})
 			taken = append(taken, fmt.Sprintf("%d (forwarded to another device)", ext))
 			last = errors.New("every free outside port leads to another device")
 			continue
@@ -858,11 +1005,13 @@ func upnpMapExact(ext, internal int, proto, desc string) error {
 	if err != nil {
 		return err
 	}
+	cl := g.client(upnpRole(desc))
 	add := func(lease string) error {
-		_, err := g.soap("AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
-			{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", g.local}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
+		_, err := g.soapAs(cl, "AddPortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(ext)}, {"NewProtocol", proto},
+			{"NewInternalPort", strconv.Itoa(internal)}, {"NewInternalClient", cl}, {"NewEnabled", "1"}, {"NewPortMappingDescription", desc}, {"NewLeaseDuration", lease}})
 		return err
 	}
+	g.dropOwnStale(ext, proto, cl)
 	if err = add("3600"); err != nil {
 		err = add("0") // some routers only accept permanent leases
 	}
@@ -885,7 +1034,7 @@ func upnpEntry(port int, proto string) map[string]string {
 	if err != nil {
 		return map[string]string{"error": err.Error()}
 	}
-	return map[string]string{"to": m["NewInternalClient"] + ":" + m["NewInternalPort"], "enabled": m["NewEnabled"], "desc": m["NewPortMappingDescription"], "thisDevice": g.local}
+	return map[string]string{"to": m["NewInternalClient"] + ":" + m["NewInternalPort"], "enabled": m["NewEnabled"], "desc": m["NewPortMappingDescription"], "thisDevice": g.client(upnpRoleOfPort(port, proto))}
 }
 
 func upnpUnmap(port int, proto string) error {
@@ -893,7 +1042,7 @@ func upnpUnmap(port int, proto string) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.soap("DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto}})
+	_, err = g.soapAs(g.client(upnpRoleOfPort(port, proto)), "DeletePortMapping", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto}})
 	return err
 }
 

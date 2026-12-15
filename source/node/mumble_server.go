@@ -813,7 +813,7 @@ func (a *App) mumbleLoop() {
 			mapped = false
 		}
 		if master && ln == nil {
-			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", mumblePort), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", mumblePort), withClusterCert(cert)) // 0.9.3: the cluster's certificate for its names
 			if err == nil {
 				ln = l
 				a.mumbleMu.Lock()
@@ -906,7 +906,7 @@ func (a *App) hMumla(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	outside := a.settings().outPort("voice", mumblePort)
 	a.mu.Unlock()
 	if off || n == nil {
-		fail(w, 409, "the cluster's voice server is switched off (Settings › Connection on the Cluster Master)")
+		fail(w, 409, "the cluster's voice server is switched off (Settings › Cluster › Connection)")
 		return
 	}
 	// 0.7.6: each target carries its port; away from home the internet name is tried with

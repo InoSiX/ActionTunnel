@@ -100,7 +100,7 @@ func (a *App) noteWebFailLocked(ip, user, what string) {
 	if err := a.recPut("ipban", ip, rec, false, "", nil); err != nil {
 		logf("ipban %s: %v", ip, err)
 	}
-	body := fmt.Sprintf("%s is blocked on every device for 12 hours after %d failed %s from the internet (last user name tried: %q, on %s). Lift the block in Settings › Connection if it was you.", ip, f.n, what, trimLower(user), a.node.Name)
+	body := fmt.Sprintf("%s is blocked on every device for 12 hours after %d failed %s from the internet (last user name tried: %q, on %s). Lift the block in Settings › Cluster › Connection if it was you.", ip, f.n, what, trimLower(user), a.node.Name)
 	go a.raise("login_failed", "", "Internet address blocked", body, "warning")
 	go a.auditLog(&Ctx{Name: "system", IP: ip}, "ipban", fmt.Sprintf("%s for 12 h (%s)", ip, trimLower(user)), true)
 }

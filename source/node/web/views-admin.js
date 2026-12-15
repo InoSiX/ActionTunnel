@@ -135,7 +135,7 @@ ACT.pairPhone=async()=>{const r=await api("/api/pair/code","POST",{});let left=6
  <div class="col grow" style="gap:8px"><p>In the Action Tunnel app tap <b>Pair with a cluster</b> and scan this code.</p>
  <div class="row"><button class="btn sm pri" type="button" data-act="qrZoom" data-arg="${qr}">Enlarge the code</button></div>
  <p class="small muted">Or type it in the app:</p>${copyField("Code",r.code.slice(0,4)+" "+r.code.slice(4),r.code)}${copyField("Address",addr,addr)}
- <p class="xs muted">${(r.payload.pub||[]).length?"Includes your internet address, so pairing works away from home too.":"Only home-network addresses are known. To pair or connect from the internet, set up internet access in Settings › Connection first."}</p><p class="small" id="pleft"></p></div></div>`,
+ <p class="xs muted">${(r.payload.pub||[]).length?"Includes your internet address, so pairing works away from home too.":"Only home-network addresses are known. To pair or connect from the internet, set up internet access in Settings › Cluster › Connection first."}</p><p class="small" id="pleft"></p></div></div>`,
  init:d=>{const t=setInterval(()=>{left--;const p=d.querySelector("#pleft");if(!p||!d.open){clearInterval(t);return}p.textContent=`Expires in ${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`},1000)}})};
 
 // ---------- storage ----------

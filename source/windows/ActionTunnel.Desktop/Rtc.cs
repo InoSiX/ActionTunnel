@@ -47,9 +47,11 @@ namespace ActionTunnel.Desktop
         volatile bool force = true;
         Rectangle bounds;
         // 0.7.6: H.264 on a WebRTC video track when the viewer takes it; JPEG otherwise
-        bool h264;
+        bool h264; // 0.9.3: any video track (vcodec says which)
+        string vcodec = "h264", ffmpeg = "", ffEncoder = "";
+        List<string> ffArgs = new List<string>();
         volatile bool reinit = true;
-        H264Encoder enc264;
+        IVideoEncoder enc264;
         readonly RemotePads pads = new RemotePads();
         bool padTold;
         string padNote;
@@ -63,7 +65,13 @@ namespace ActionTunnel.Desktop
             width = Math.Max(640, Math.Min(3840, I("width", 1600)));
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
-            h264 = o.TryGetValue("codec", out var cv) && cv?.ToString() == "h264";
+            var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
+            h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
+            if (h264) vcodec = cvs;
+            if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
+            if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
+            if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
+            if (vcodec != "h264" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
         }
 
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
@@ -177,7 +185,7 @@ namespace ActionTunnel.Desktop
                     {
                         // 0.8.0: where the time goes, for the viewer's status line
                         double secs = (DateTime.UtcNow - perfAt).TotalSeconds; perfAt = DateTime.UtcNow;
-                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? "h264" : "jpeg" }, { "why", dx.Error } } } });
+                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", dx.Error } } } });
                         sentFrames = 0;
                     }
                     if (bmp != null && h264)
@@ -186,7 +194,7 @@ namespace ActionTunnel.Desktop
                         List<byte[]> outs = null; string fail = null;
                         try
                         {
-                            if (reinit || enc264 == null || enc264.Width != (bmp.Width & ~1) || enc264.Height != (bmp.Height & ~1))
+                            if (reinit || enc264 == null || enc264.W != (bmp.Width & ~1) || enc264.H != (bmp.Height & ~1))
                             {
                                 bool first = enc264 == null;
                                 var old = enc264; enc264 = null; reinit = false;
@@ -198,8 +206,10 @@ namespace ActionTunnel.Desktop
                                 // 0.8.2: made (and used, and ended) on the thread pool: made on this thread (the UI
                                 // thread, a single-threaded apartment) every call from the pool failed with E_NOINTERFACE
                                 int bw = bmp.Width, bh = bmp.Height, bf = fps;
-                                enc264 = await Task.Run(() => new H264Encoder(bw, bh, bf, rate));
-                                if (first) await Note(new Dictionary<string, object> { { "video", "h264" } });
+                                // 0.9.3: AV1/VP9/VP8 through ffmpeg (about half the bits of H.264 for the same picture)
+                                if (vcodec == "h264") enc264 = await Task.Run(() => (IVideoEncoder)new H264Encoder(bw, bh, bf, rate));
+                                else { int r2 = vcodec == "vp8" ? rate : rate * 2 / 3; enc264 = await Task.Run(() => (IVideoEncoder)new FfVideoEncoder(ffmpeg, ffEncoder, ffArgs, bw, bh, bf, r2)); }
+                                if (first) await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", vcodec == "h264" ? "Windows" : ffEncoder } });
                             }
                             var b2 = bmp; var te = clock.Elapsed.TotalMilliseconds;
                             outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
@@ -211,7 +221,7 @@ namespace ActionTunnel.Desktop
                         {
                             // no H.264 here (or it broke): JPEG frames from now on, as before 0.7.6
                             h264 = false; { var e0 = enc264; enc264 = null; if (e0 != null) _ = Task.Run(() => { try { e0.Dispose(); } catch { } }); } force = true;
-                            await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.264 is not available on this PC (" + fail + "); sending pictures instead." } });
+                            await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", (vcodec == "h264" ? "H.264" : vcodec.ToUpperInvariant()) + " is not available on this PC (" + fail + "); sending pictures instead." } });
                         }
                         else foreach (var f in outs)
                         {

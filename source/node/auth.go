@@ -1700,14 +1700,16 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 		// 0.8.8: getting the damaged cluster database again from a device of this cluster that
 		// announced itself with a beacon signed with the cluster key. Its certificate is not
 		// known yet, so it is not checked; every record received is checked by its signature.
-		tc := &tls.Config{InsecureSkipVerify: true}
+		tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI}
 		return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 10 * time.Second}}, addr, nil
 	}
 	if n == nil {
 		return nil, "", errors.New("unknown node")
 	}
 	fp, next := n.CertFP, n.NextFP
-	tc := &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+	// 0.9.3: peerSNI, so a device reached by the cluster's internet name answers with its own
+	// pinned certificate, not the cluster's public one (clustercert.go)
+	tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) == 0 {
 			return errors.New("no certificate")
 		}

@@ -187,11 +187,13 @@ func (a *App) asusVtsRead(connID string) (*asusVts, error) {
 	if err != nil || u.Hostname() == "" {
 		return nil, errors.New("the ASUS router addon has no usable router address")
 	}
-	ip := ""
-	if g, err := findIGD(); err == nil && g.local != "" {
-		ip = g.local
-	} else {
-		ip = localIPToward(u.Hostname())
+	ip := nicFor("internet") // 0.9.3: the adapter picked for the internet
+	if ip == "" {
+		if g, err := findIGD(); err == nil && g.local != "" {
+			ip = g.local
+		} else {
+			ip = localIPToward(u.Hostname())
+		}
 	}
 	if ip == "" {
 		return nil, errors.New("could not tell this device's address on the home network")

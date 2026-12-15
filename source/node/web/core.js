@@ -426,7 +426,7 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
    <button class="btn" type="button" data-act="addNode">${svg("pc",16)}Add a PC, NAS or Pi</button>
   </div>
   ${secretsHTML(r)}
-  <p class="xs muted">Cluster Nodes you kept sign in again by themselves. People sign in again with their passwords. Keep the new recovery card somewhere safe, away from your devices.${req.internetOff?" Web access from the internet is off; turn it back on in Settings › Connection when you are ready.":""}</p>
+  <p class="xs muted">Cluster Nodes you kept sign in again by themselves. People sign in again with their passwords. Keep the new recovery card somewhere safe, away from your devices.${req.internetOff?" Web access from the internet is off; turn it back on in Settings › Cluster › Connection when you are ready.":""}</p>
   <div class="row"><button class="btn pri" type="button" id="recopen">Open Action Tunnel</button></div></div>`;
   $("#recopen").onclick=()=>boot();a.querySelectorAll("[data-recin]").forEach(l=>l.onclick=e=>{e.preventDefault();const h=l.getAttribute("href");history.replaceState(null,"",location.pathname+h);boot()})};
  step1()}

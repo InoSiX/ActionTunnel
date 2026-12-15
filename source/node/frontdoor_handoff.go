@@ -18,12 +18,10 @@ package main
 import (
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -32,7 +30,6 @@ const (
 	fdCheckEvery = 10 * time.Second
 	fdMissesTake = 3               // missed answers before the Secondary takes the port
 	fdBackFor    = time.Minute     // the Primary answering this long before it gets it back
-	fdCopyEvery  = 6 * time.Hour   // the Secondary's copy of the certificate
 )
 
 var fdHand = struct {
@@ -43,9 +40,6 @@ var fdHand = struct {
 	lastCheck time.Time
 	lastOK    time.Time
 	since     time.Time // holding since
-	copied    time.Time // the certificate copied from the Primary
-	copyErr   string
-	copyPEM   string // the certificate last copied
 }{}
 
 // frontDoorRolesLocked: the Primary and the Secondary for the hand-off ("" when there is
@@ -128,7 +122,6 @@ func (a *App) frontDoorHandoffRound() {
 	on := a.inSite() && c.On
 	self := a.node.NodeID
 	pn := decode[NodeRec](a.recGet("node", p))
-	src := c.certSrc()
 	a.mu.Unlock()
 	if !on || s == "" || self != s || pn == nil {
 		fdHand.mu.Lock()
@@ -167,57 +160,8 @@ func (a *App) frontDoorHandoffRound() {
 			return
 		}
 	}
-	copyDue := ok && src == "asus" && now.Sub(fdHand.copied) > fdCopyEvery
 	fdHand.mu.Unlock()
-	if copyDue {
-		a.frontDoorCopyFrom(p)
-	}
-}
-
-// frontDoorCopyFrom: the Secondary's copy of the Primary's certificate and key.
-func (a *App) frontDoorCopyFrom(p string) {
-	err := func() error {
-		resp, err := a.peerDo(p, "GET", "/api/peer/fdcert", nil, "", 15*time.Second)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		var in struct {
-			Cert string `json:"cert"`
-			Key  string `json:"key"`
-		}
-		if resp.StatusCode != 200 {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-			return errors.New(strings.TrimSpace(string(b)))
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&in); err != nil {
-			return err
-		}
-		fdHand.mu.Lock()
-		same := fdHand.copyPEM == in.Cert
-		fdHand.mu.Unlock()
-		if !same {
-			if err := fdInstall([]byte(in.Cert), []byte(in.Key), "asus"); err != nil {
-				return err
-			}
-			saveFrontDoorCopy(a.dir, []byte(in.Cert), []byte(in.Key))
-			fdHand.mu.Lock()
-			fdHand.copyPEM = in.Cert
-			fdHand.mu.Unlock()
-		}
-		fd.Lock()
-		fd.fetched = time.Now() // as good as a copy from the router: no need to ask it
-		fd.Unlock()
-		return nil
-	}()
-	fdHand.mu.Lock()
-	if err != nil {
-		fdHand.copyErr = err.Error()
-		fdHand.copied = time.Now().Add(-fdCopyEvery + 10*time.Minute) // again in 10 minutes
-	} else {
-		fdHand.copyErr, fdHand.copied = "", time.Now()
-	}
-	fdHand.mu.Unlock()
+	// 0.9.3: the copy of the Primary's certificate is kept by clustercert.go
 }
 
 // hPeerFDCert: the certificate in use, for the Secondary only.
@@ -231,7 +175,7 @@ func (a *App) hPeerFDCert(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "only the Secondary Cluster Master keeps a copy of the front door's certificate")
 		return
 	}
-	cert, key, err := readFrontDoorCopy(a.dir)
+	cert, key, err := readClusterCert(a.dir, "main") // 0.9.3: the cluster's certificate
 	if err != nil {
 		fail(w, 404, "this device has no copy of the router's certificate yet")
 		return
@@ -283,8 +227,11 @@ func (a *App) frontDoorHandoffStatus() map[string]any {
 		st["lastCheck"] = unixOr0(fdHand.lastCheck)
 		st["lastOK"] = unixOr0(fdHand.lastOK)
 		st["misses"] = fdHand.misses
-		st["copied"] = unixOr0(fdHand.copied)
-		st["copyErr"] = fdHand.copyErr
+		cc.Lock() // 0.9.3: the copy of the cluster's certificate
+		if m := cc.slots["main"]; m != nil {
+			st["copied"], st["copyErr"] = unixOr0(m.copied), m.err
+		}
+		cc.Unlock()
 	}
 	return st
 }

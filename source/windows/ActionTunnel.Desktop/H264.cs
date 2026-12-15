@@ -16,9 +16,11 @@ namespace ActionTunnel.Desktop
     /// viewer as a WebRTC video track. Anything that fails here makes the caller fall back to
     /// JPEG frames, so the remote screen keeps working.
     /// </summary>
-    internal sealed class H264Encoder : IDisposable
+    internal sealed class H264Encoder : IVideoEncoder
     {
         public readonly int Width, Height;
+        public int W => Width;
+        public int H => Height;
         readonly int fps;
         IMFTransform mft;
         ICodecAPI codec;

@@ -172,7 +172,7 @@ func probeNode(addr, kind, want, fp, next string, names map[string]string) diagP
 	p := diagProbe{Addr: addr, Kind: kind}
 	t0 := time.Now()
 	certBad := false
-	tc := &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+	tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) == 0 {
 			return errors.New("no certificate")
 		}

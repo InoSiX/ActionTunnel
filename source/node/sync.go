@@ -198,7 +198,7 @@ func (a *App) publishSelfLocked() {
 	a.updateWakeMACs()
 	a.ensureVPNKeyLocked()
 	prev := decode[NodeRec](a.recGet("node", a.node.NodeID))
-	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: localNets(), Port: a.node.Port,
+	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: homeFirst(localNets()), Port: a.node.Port,
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
 		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()

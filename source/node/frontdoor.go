@@ -54,8 +54,8 @@ type FrontDoorCfg struct {
 	On      bool     `json:"fdOn"`
 	Port    int      `json:"fdPort,omitempty"` // the outside port; 443 when 0
 	Name    string   `json:"fdName,omitempty"` // the address's name; the certificate's or the cluster's internet name when empty
-	Cert    string   `json:"fdCert,omitempty"` // "asus" (default), "paste", "self"
-	Conn    string   `json:"fdConn,omitempty"` // the ASUS router addon to copy from ("" = the first one)
+	Cert    string   `json:"fdCert,omitempty"` // "cluster" (default; "asus" before 0.9.3), "paste", "self"
+	Conn    string   `json:"fdConn,omitempty"` // the ASUS router addon for its port forward ("" = the first one); before 0.9.3 also the certificate's
 	CertPEM string   `json:"fdCertPem,omitempty"`
 	KeyPEM  string   `json:"fdKeyPem,omitempty"`
 	Paths   []FDPath `json:"fdPaths,omitempty"`
@@ -78,9 +78,10 @@ func (c *FrontDoorCfg) outPort() int {
 	return 443
 }
 
+// certSrc: 0.9.3: the router's certificate is the cluster's certificate (clustercert.go).
 func (c *FrontDoorCfg) certSrc() string {
-	if c.Cert == "" {
-		return "asus"
+	if c.Cert == "" || c.Cert == "asus" {
+		return "cluster"
 	}
 	return c.Cert
 }
@@ -251,6 +252,9 @@ func (a *App) frontDoorStart(port int) {
 		if c != nil {
 			return c, nil
 		}
+		if c := clusterCert("main"); c != nil { // 0.9.3: the cluster's certificate
+			return c, nil
+		}
 		return &own, nil
 	}}
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
@@ -369,34 +373,13 @@ func (a *App) frontDoorCert(cfg *FrontDoorCfg, now bool) error {
 		}
 		return err
 	}
-	// from the ASUS router: on start (from the saved copy), daily, and when it ends within 20 days
+	// "cluster": the cluster's certificate, kept by clustercert.go (0.9.3)
 	fd.Lock()
-	have, fetched, tried, na := fd.cert != nil && fd.source == "asus", fd.fetched, fd.tried, fd.notAfter
+	fd.cert, fd.names, fd.source, fd.certErr = nil, nil, "cluster", ""
 	fd.Unlock()
-	if !have {
-		if c, k, err := readFrontDoorCopy(a.dir); err == nil && fdInstall(c, k, "asus") == nil {
-			have = true
-		}
+	if now {
+		return a.clusterCertRound(true)
 	}
-	due := now || !have || time.Since(fetched) > 24*time.Hour || time.Until(na) < 20*24*time.Hour
-	if !due || (!now && time.Since(tried) < 30*time.Minute) {
-		return nil
-	}
-	fd.Lock()
-	fd.tried = time.Now()
-	fd.Unlock()
-	certPEM, keyPEM, err := a.asusFetchCert(cfg.Conn)
-	if err == nil {
-		err = fdInstall(certPEM, keyPEM, "asus")
-	}
-	fd.Lock()
-	defer fd.Unlock()
-	if err != nil {
-		fd.certErr = err.Error()
-		return err
-	}
-	fd.fetched, fd.certErr = time.Now(), ""
-	saveFrontDoorCopy(a.dir, certPEM, keyPEM)
 	return nil
 }
 
@@ -709,7 +692,7 @@ func (a *App) fdSignedIn(r *http.Request, p *FDPath) (string, int, string) {
 			return "", 401, "this device has been removed from the cluster"
 		}
 	} else if !privateIP(ip) && !a.settings().WebInternet {
-		return "", 403, "the web interface is not enabled for internet access (Settings › Connection › Allow the web interface from the internet)"
+		return "", 403, "the web interface is not enabled for internet access (Settings › Cluster › Connection › Allow the web interface from the internet)"
 	}
 	u := a.userRec(s.User)
 	if u == nil || u.Status != "active" {
@@ -905,12 +888,19 @@ func (a *App) hFrontDoor(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"names": fd.names, "fetched": unixOr0(fd.fetched)}
 	if fd.cert != nil {
 		st["notAfter"] = fd.notAfter.Unix()
-		st["issuer"] = fd.cert.Leaf.Issuer.CommonName
-		if len(fd.cert.Leaf.Issuer.Organization) > 0 {
-			st["issuer"] = fd.cert.Leaf.Issuer.Organization[0] + " (" + fd.cert.Leaf.Issuer.CommonName + ")"
-		}
+		st["issuer"] = certIssuer(fd.cert.Leaf)
 	}
 	fd.Unlock()
+	if cfg.certSrc() == "cluster" { // 0.9.3: what the cluster's certificate holds
+		if m, ok := clusterCertStatus()["main"].(map[string]any); ok {
+			for _, k := range []string{"names", "notAfter", "issuer", "fetched"} {
+				st[k] = m[k]
+			}
+			if e, _ := m["err"].(string); e != "" {
+				st["certErr"] = e
+			}
+		}
+	}
 	views := []string{}
 	for k := range fdViews {
 		views = append(views, k)
@@ -985,7 +975,7 @@ func (a *App) hFrontDoorSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	switch in.Cert {
-	case "", "asus", "paste", "self":
+	case "", "asus", "cluster", "paste", "self":
 	default:
 		fail(w, 400, "unknown certificate source")
 		return
@@ -1083,18 +1073,16 @@ func (a *App) hFrontDoorFetch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	cfg := a.frontDoorCfg()
-	if cfg.certSrc() != "asus" {
-		fail(w, 400, "the front door does not take its certificate from the router")
+	if cfg.certSrc() != "cluster" {
+		fail(w, 400, "the front door does not use the cluster's certificate")
 		return
 	}
 	if err := a.frontDoorCert(cfg, true); err != nil {
 		fail(w, 502, err.Error())
 		return
 	}
-	fd.Lock()
-	names, na := fd.names, fd.notAfter
-	fd.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": true, "names": names, "notAfter": na.Unix()})
+	m, _ := clusterCertStatus()["main"].(map[string]any)
+	writeJSON(w, 200, map[string]any{"ok": true, "names": m["names"], "notAfter": m["notAfter"]})
 }
 
 // fdJSON: for tests and diagnostics.

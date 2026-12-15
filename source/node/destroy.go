@@ -251,7 +251,7 @@ func (a *App) conflictsLocked() []conflict {
 		}
 		sort.Strings(parts)
 		out = append(out, conflict{Level: "bad", Text: "Devices do not agree on the Cluster Master (" + strings.Join(parts, "; ") + "). Connections from away may reach the wrong device.",
-			Fix: "Usually settles within a minute. If it stays, choose the preferred Cluster Master in Settings › Connection › The whole cluster, and check that the devices can reach each other (Network map)."})
+			Fix: "Usually settles within a minute. If it stays, choose the preferred Cluster Master in Settings › Cluster › Cluster Masters, and check that the devices can reach each other (Network map)."})
 	}
 	// 0.8.2: a device the router forwards to answers the internet from another address
 	splitIDs := make([]string, 0, len(recs))
@@ -284,7 +284,7 @@ func (a *App) conflictsLocked() []conflict {
 			}
 			if nx.DDNS != "" && strings.EqualFold(nx.DDNS, ny.DDNS) {
 				out = append(out, conflict{Level: "warn", Text: nx.Name + " and " + ny.Name + " both keep the internet name " + nx.DDNS + " up to date; each overwrites the other.",
-					Fix: "The cluster's name belongs in Settings › Connection › The whole cluster. Clear the device's own internet name on both."})
+					Fix: "The cluster's name belongs in Settings › Cluster › Connection. Clear the device's own internet name on both."})
 			}
 		}
 	}

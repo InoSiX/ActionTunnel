@@ -96,7 +96,7 @@ func (a *App) hopDial(ctx context.Context, target string) (net.Conn, error) {
 		return nil, err
 	}
 	fp, next := m.CertFP, m.NextFP
-	tc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
+	tc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
 		VerifyPeerCertificate: func(rc [][]byte, _ [][]*x509.Certificate) error {
 			if len(rc) == 0 {
 				return errors.New("no certificate")

@@ -166,7 +166,7 @@ func (a *App) holdBackJSON() any {
 
 // holdBackFix: what the user can do about each reason.
 var holdBackFix = map[string]string{
-	"laptop":   "If it is not a laptop, set its device type (NAS, server or desktop) on that device in Settings › Connection. Or let laptops be the Cluster Master in Settings › Connection › The whole cluster.",
+	"laptop":   "If it is not a laptop, set its device type (NAS, server or desktop) on that device in Settings › Connection. Or let laptops be the Cluster Master in Settings › Cluster › Cluster Mastersuster.",
 	"epoch":    "Update it, or open it once so it applies the Master Recovery; it takes the role back by itself after that.",
 	"failing":  "Check the network map: calls to it fail from this device. Its address, a firewall or a busy disk are the usual causes.",
 	"settling": "Nothing to do unless this lasts: it takes over after a minute without a failed call.",

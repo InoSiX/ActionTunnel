@@ -33,7 +33,7 @@ func normAddr(addr string) string {
 // pinnedClient trusts exactly one certificate, by its SHA-256 fingerprint.
 func pinnedClient(fp string, t time.Duration) *http.Client {
 	fp = strings.ToLower(strings.TrimSpace(fp))
-	tc := &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+	tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) == 0 {
 			return errors.New("no certificate")
 		}
@@ -93,7 +93,7 @@ func probeSite(addr string) probeResult {
 	}
 	conn.Close()
 	var cert []byte
-	tc := &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+	tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) > 0 {
 			cert = raw[0]
 		}

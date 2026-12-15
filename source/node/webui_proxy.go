@@ -56,7 +56,7 @@ func (a *App) webUIRelayLoop() {
 	cert := a.cert
 	a.mu.Unlock()
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: http.HandlerFunc(a.serveWebUIRelay),
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 15 * time.Second}
+		TLSConfig: withClusterCert(cert), ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		if err := srv.ListenAndServeTLS("", ""); err != nil {
 			wui.Lock()

@@ -216,7 +216,8 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcMonitors.Lock()
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons})
+	codecs, _ := a.rtcCodecs() // 0.9.3: what this PC can send as video, best first
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -228,6 +229,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Quality int    `json:"quality"`
 		Monitor int    `json:"monitor"`
 		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
+		Codec   string `json:"codec"`  // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -303,9 +305,11 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	// 0.7.6: a viewer that asks for video gets the picture as H.264 (Media Foundation on the
 	// PC); the JPEG frames on the "screen" channel stay as the fallback
-	if strings.Contains(in.SDP, "m=video") && strings.Contains(strings.ToUpper(in.SDP), "H264") {
-		tr, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
-			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, "video", "screen")
+	// 0.9.3: or AV1, VP9, VP8 through ffmpeg on the PC, when the viewer asks and both have it
+	have, encs := a.rtcCodecs()
+	vcodec := rtcPickCodec(strings.ToLower(in.Codec), in.SDP, have)
+	if capab, ok := rtcCodecMime(vcodec); ok {
+		tr, err := webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
 		if err == nil {
 			if snd, err := pc.AddTrack(tr); err == nil {
 				s.video = tr
@@ -350,7 +354,10 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
 		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor}
 	if s.video != nil {
-		ov["codec"] = "h264"
+		ov["codec"] = vcodec
+		if e := encs[vcodec]; e != "" {
+			ov["ffmpeg"], ov["encoder"], ov["encArgs"] = a.ffmpegPath(), e, rtcEncoderArgs(e)
+		}
 	}
 	opts, _ := json.Marshal(ov)
 	a.mu.Lock()

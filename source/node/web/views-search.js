@@ -12,14 +12,15 @@ const GS_SET=[
  ["general","Sampling every (seconds) while watched","metrics interval",1],["general","Keep metric history (days)","history",1],["general","Logging","log level debug detailed",1],
  ["general","Start with Windows","startup boot autostart"],["general","Universal clipboard","copy paste share"],["general","Certificate","fingerprint tls ssl https"],
  ["general","Diagnostics","logs download support"],["general","Remote desktop","rdp vnc"],
- ["connection","How this device is reached","address port internet"],["connection","The whole cluster","cluster master relay"],
- ["connection","Preferred Cluster Master","primary relay holder"],["connection","Fallback Cluster Master","secondary relay"],
- ["connection","Let laptops be the Cluster Master","laptop"],["connection","Device type","nas server desktop laptop"],
+ ["connection","Away from home","address port internet how this device is reached"],["connection","At home","local network listen adapters"],
+ ["connection","Adapters by function","dual nic lan1 lan2 network card split"],["masters","Cluster Masters","cluster master relay"],
+ ["masters","Preferred Cluster Master","primary relay holder"],["masters","Fallback Cluster Master","secondary relay"],["masters","Split services between the Cluster Masters","roles secondary"],
+ ["masters","Let laptops be the Cluster Master","laptop"],["connection","Device type","nas server desktop laptop"],
  ["connection","Open the port on the router automatically","upnp nat-pmp port forward"],["connection","Outside port on the router","external port forward"],
- ["connection","Internet name of the cluster","domain hostname ddns"],["connection","Duck DNS token","duckdns dynamic dns"],["connection","Own internet name","domain"],
- ["connection","Public IP lookup address","ip wan"],["connection","VPN for the cluster's accounts","wireguard vpn"],["connection","Voice chat (Mumble) served by the Cluster Master","mumble voice"],
- ["connection","Allow the web interface from the internet","remote web https",1],["connection","Accept connections on networks Windows calls Public too","public network firewall"],
- ["connection","Front door","reverse proxy 443 https certificate lets encrypt"],["connection","Reachability test","port check test"],["connection","Home network","lan router"],
+ ["cluster","Internet name of the cluster","domain hostname ddns"],["cluster","Duck DNS token","duckdns dynamic dns"],["cluster","HTTPS certificate","ssl tls lets encrypt router ddns cert"],["connection","Own internet name","domain"],
+ ["connection","Public IP lookup address","ip wan"],["cluster","VPN for the cluster's accounts","wireguard vpn"],["cluster","Voice chat (Mumble) served by the Cluster Master","mumble voice"],
+ ["cluster","Allow the web interface from the internet","remote web https",1],["cluster","Outside ports","port forward"],["cluster","Blocked internet addresses","ip ban"],["connection","Accept connections on networks Windows calls Public too","public network firewall"],
+ ["cluster","Front door","reverse proxy 443 https certificate lets encrypt"],["connection","Reachability test","port check test"],["connection","Home network","lan router"],
  ["folders","Published folders","shared folders share"],
  ["power","Sleep and shut-down behaviour","sleep shutdown countdown"],["power","Wake-on-LAN: let the cluster wake this device","wol wake magic packet"],
  ["power","Keep this device awake while transfers and scheduled jobs run","awake"],["power","Temperature and fan sensors","temperature fan pawnio"],["power","Adapters","network adapter"],
@@ -33,8 +34,8 @@ const GS_SET=[
  ["updates","Version","update"],["updates","Update source","github channel"],["updates","Install updates on this device automatically","auto update"],
  ["backup","Automatic backups","backup schedule"],["backup","Export configuration","export"],["backup","Import configuration","import restore"],
  ["backup","Destroy the cluster","delete reset"],["backup","Leave the cluster","remove"]];
-const GS_SETTAB={general:"General",connection:"Connection",folders:"Shared folders",power:"Power and wake",notifications:"Notifications",account:"My account",theme:"Theme and units",updates:"Updates",backup:"Backup and reset"};
-function gsSetOK(t){if(["general","connection","folders","power","updates"].includes(t))return canAny("devices.config");if(t==="backup")return S.me.master||canAny("users.manage");return true}
+const GS_SETTAB={cluster:"Cluster › Connection",masters:"Cluster › Cluster Masters",general:"General",connection:"Connection",folders:"Shared folders",power:"Power and wake",notifications:"Notifications",account:"My account",theme:"Theme and units",updates:"Updates",backup:"Backup and reset"};
+function gsSetOK(t){if(t==="cluster"||t==="masters")return can("devices.config","*");if(["general","connection","folders","power","updates"].includes(t))return canAny("devices.config");if(t==="backup")return S.me.master||canAny("users.manage");return true}
 
 // sub-tabs: [view, tab, name, visible]
 function gsSubTabs(){const cv=()=>S.me.master||canAny("users.manage")||canAny("devices.pair");return[

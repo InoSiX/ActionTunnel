@@ -464,7 +464,7 @@ func (a *App) ircLoop() {
 		cert := a.cert
 		a.mu.Unlock()
 		if master && ln == nil {
-			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", ircPort), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+			l, err := tls.Listen("tcp", fmt.Sprintf(":%d", ircPort), withClusterCert(cert)) // 0.9.3: the cluster's certificate for its names
 			if err == nil {
 				ln = l
 				logf("chat: IRC over TLS on port %d", ircPort)

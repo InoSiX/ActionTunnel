@@ -51,7 +51,8 @@ func (a *App) hNodeSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	n.VPN = VPNConf{Pub: a.node.VPN.Pub} // the private key never leaves the device
 	n.DDNSToken = map[bool]string{true: "set", false: ""}[a.node.DDNSToken != ""]
 	out := map[string]any{"node": n, "interfaces": vpnAdapters(), "nets": localNets(), "version": version, "os": osName(), "dataDir": a.dir,
-		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP, "autoType": autoDeviceType(a.node.Laptop)}
+		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP, "autoType": autoDeviceType(a.node.Laptop),
+		"defaultIp": localIPToward("1.1.1.1")} // 0.9.3: the adapter the default route leaves by
 	a.mu.Unlock()
 	writeJSON(w, 200, out)
 }
