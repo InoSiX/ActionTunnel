@@ -295,7 +295,7 @@ ACT.recMake=async()=>{let p;try{p=await api("/api/recovery/phrase")}catch(e){toa
  finally{clearRecPrint();p.phrase="";p.words=[];p.qr=""}};
 // 0.8.3: the account's sessions on every device that answers, each with Sign out
 function sessWhat(s){const ua=s.agent||"";
- if(s.kind==="app")return (s.device||"Phone")+" · Android app"+(s.how==="qr"?" (QR code)":"");
+ if(s.kind==="app")return (s.device||"Phone").replace(/\s+\(\d+\)$/,"")+" · Android app"+((s.apps||[]).length?" "+(s.apps.join(", ")):s.app?" "+s.app:"")+(s.how==="qr"?" (QR code)":"");
  const b=/Edg\//.test(ua)?"Edge":/Chrome\//.test(ua)?"Chrome":/Firefox\//.test(ua)?"Firefox":/Safari\//.test(ua)?"Safari":"Browser";
  const os=/Windows/.test(ua)?"Windows":/Android/.test(ua)?"Android":/iPhone|iPad/.test(ua)?"iOS":/Mac OS/.test(ua)?"macOS":/Linux/.test(ua)?"Linux":"";
  return (/WebView2|ActionTunnel/i.test(ua)?"Windows app":b+(os?" on "+os:""))+(s.how==="qr"?" (QR code)":"")}
@@ -303,10 +303,11 @@ async function mySessions(){const el=$("#mysess");if(el===NOWHERE)return;let r;
  try{r=await api("/api/me/sessions")}catch(e){el.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const l=r.sessions||[];
  el.innerHTML=`<p class="small muted">Each device keeps its own sign-ins. Devices that are asleep or off are not listed.</p>`+l.map(s=>`<div class="row between" style="gap:10px"><div class="grow"><b>${esc(sessWhat(s))}</b>${s.current?' <span class="pill">This one</span>':""}
-  <p class="small muted">Signed in on ${esc(s.nodeName)} · ${esc(s.ip||"")} · last used ${ago(s.lastUsed)} · ${s.stay?"stays signed in":"until "+day(s.expires)}</p></div>
-  ${s.current?"":`<button class="btn sm ghost danger" data-act="mySessEnd" data-arg="${esc(s.node)}|${esc(s.id)}|${esc(s.kind==="app"?s.deviceId||"":"")}">Sign out</button>`}</div>`).join("")+
+  <p class="small muted">Signed in on ${esc([s.nodeName].concat((s.also||[]).map(x=>x.nodeName)).filter((x,i,l)=>x&&l.indexOf(x)===i).join(", "))} · ${esc(s.ip||"")} · last used ${ago(s.lastUsed)} · ${s.stay?"stays signed in":"until "+day(s.expires)}</p></div>
+  ${s.current?"":`<button class="btn sm ghost danger" data-act="mySessEnd" data-arg="${esc(s.node)}|${esc(s.id)}|${esc(s.kind==="app"?s.deviceId||"":"")}|${esc(JSON.stringify(s.also||[]))}">Sign out</button>`}</div>`).join("")+
   (l.length>1?`<button class="btn danger" data-act="mySessOthers" style="align-self:flex-start">Sign out everywhere else</button>`:"")}
-ACT.mySessEnd=async a=>{const [node,id,device]=a.split("|");await api("/api/me/sessions/end","POST",{node,id,device});toast("Signed out");mySessions()};
+ACT.mySessEnd=async a=>{const [node,id,device]=a.split("|",3),rest=a.split("|").slice(3).join("|");let also=[];try{also=JSON.parse(rest||"[]").map(x=>({node:x.node,id:x.id,deviceId:x.deviceId}))}catch(e){}
+ await api("/api/me/sessions/end","POST",{node,id,device,also});toast("Signed out");mySessions()};
 ACT.mySessOthers=async()=>{if(!await confirmDo("Sign out every other browser, app and phone signed in as "+esc(S.me.user)+"? Phones have to be signed in again with your password.","Sign out",true))return;
  const r=await api("/api/me/sessions/end","POST",{others:true});toast(r.ended+" signed out");mySessions()};
 ACT.totpOn=async()=>{const r=await api("/api/me/totp","POST",{action:"begin"});await dialog({title:"Turn on two-factor sign-in",body:`<div class="row" style="gap:16px;align-items:flex-start"><img class="qr" src="${esc(safeUrl(r.qr))}" alt="QR code for the authenticator app"><div class="col grow"><p class="small">Scan with your authenticator app, or enter this key:</p><p class="mono" style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</p></div></div>`,

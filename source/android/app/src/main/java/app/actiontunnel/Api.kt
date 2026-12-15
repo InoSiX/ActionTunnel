@@ -324,7 +324,7 @@ class SiteConn(val site: SiteEntry) {
         if (site.keyUntil > 0 && System.currentTimeMillis() / 1000 >= site.keyUntil) { site.keySeed = ""; site.keyCert = ""; site.keyUntil = 0; Store.upsert(site); return false }
         val body = jobj("user" to site.user, "seed" to site.keySeed, "cert" to site.keyCert, "until" to site.keyUntil).toString().toRequestBody(JSON)
         val req = Request.Builder().url("https://$addr/api/login/device").post(body).header("X-AT", "1")
-            .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").build()
+            .header("X-AT-Device", "${site.deviceId}:${site.deviceSecret}").header("X-AT-App", BuildConfigVersion).build()
         return try {
             client.newCall(req).execute().use { r ->
                 val o = JSONObject(r.body?.string() ?: "{}")

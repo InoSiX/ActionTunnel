@@ -229,6 +229,21 @@ function lineChart(points,key,fmt,max){
 const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100)));const w=warnAt||90;return `<div class="bar ${w<=100&&p>w?"crit":w<=100&&p>w-10?"hot":""}"><i style="width:${p}%"></i></div>`};
 
 // ---------- auth screens ----------
+// 0.9.3: a phone locks, or the page goes to the background: the browser pauses its timers
+// and may close its connections, and on Android it may reload the page later. Coming back,
+// the device list and alerts are brought up to date at once, the polls start again, and voice
+// that dropped meanwhile reconnects, while the page keeps its place.
+let resumeAt=0,hiddenAt=0;
+function pageResumed(){if(!S.me||Date.now()-resumeAt<2000)return;resumeAt=Date.now();hiddenAt=0;
+ stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000)];
+ refreshSite();pollNotes();pollActivity();
+ // the page itself stays as it was (scroll, selection, what was typed); its own timers pick up again
+ if(typeof mbResume==="function")mbResume()}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pageResumed();else hiddenAt=Date.now()});
+window.addEventListener("pageshow",e=>{if(e.persisted)pageResumed()});
+window.addEventListener("online",pageResumed);
+window.addEventListener("focus",pageResumed);
+document.addEventListener("resume",pageResumed);
 function stopBg(){(Array.isArray(S.bg)?S.bg:S.bg?[S.bg]:[]).forEach(clearInterval);S.bg=null}
 let booting=null;
 function bootError(msg){stopBg();const app=$("#app");if(app!==NOWHERE)app.classList.add("hide");

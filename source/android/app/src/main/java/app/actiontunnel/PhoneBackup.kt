@@ -180,6 +180,12 @@ object PhoneBackup {
         var msg = "stopped"
         try {
             msg = withContext(Dispatchers.IO) { pass(ctx) }
+            // 0.9.3: what the phone is and what fills it, for the backup viewer
+            val c = cfg; val conn = AppState.conn
+            if (conn != null && conn.addr.isNotEmpty() && c.s("dst").isNotEmpty()) try {
+                withContext(Dispatchers.Main) { progress = "Saving the phone's details…" }
+                PhoneInfo.publish(ctx, conn, c.s("dst").trimEnd('/'))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -402,7 +408,16 @@ fun PhoneBackupScreen() {
     var offer by remember { mutableStateOf<List<Pair<Uri, Long>>?>(null) }
     var checking by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(PhoneBackup.cfg.optInt("keepDays", 30)) }
+    // 0.9.3: laid out like a phone manager: the phone, its capacity, the kinds in the backup
+    var info by remember { mutableStateOf(JSONObject()) }
+    var sum by remember { mutableStateOf<JSONObject?>(null) }
+    var viewer by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var showSettings by remember { mutableStateOf(PhoneBackup.cfg.s("dst").isEmpty()) }
     LaunchedEffect(Unit) { try { roots = AppState.api("GET", "/api/fs/roots") } catch (_: Exception) {} }
+    LaunchedEffect(Unit) { info = PhoneInfo.collect(ctx, false); info = withContext(Dispatchers.IO) { try { PhoneInfo.collect(ctx, true) } catch (_: Exception) { info } } }
+    LaunchedEffect(c.s("dst"), PhoneBackup.running) {
+        if (c.s("dst").isNotEmpty() && !PhoneBackup.running) try { sum = AppState.api("GET", "/api/phonebackup/summary?loc=${enc(c.s("dst").trimEnd('/'))}") } catch (_: Exception) {}
+    }
     Every(2000) { missing = PhoneBackup.missing(ctx) }
     fun save(vararg p: Pair<String, Any?>) { PhoneBackup.update(*p); c = PhoneBackup.cfg; PhoneBackup.schedule(ctx); missing = PhoneBackup.missing(ctx) }
     // 0.9.2: each kind asks Android for its own permission, explained first
@@ -423,54 +438,20 @@ fun PhoneBackupScreen() {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(padding = 12) {
+            PhoneSummary(JSONObject(info.toString()).put("at", c.l("lastRun")))
+            CapacityBar(info)
+        }
         Text("Copies what you choose from this phone to a folder in your cluster: photos, videos, music, documents, contacts, messages, call log and apps. Each file is sent once. Nothing on the phone is changed or removed unless you choose Free up space below.", fontSize = 14.sp)
         if (missing.isNotEmpty()) Banner("Android has not allowed: ${missing.joinToString(", ") { it.label.lowercase() }}. Those are skipped until you allow them.", warnC()) {
             androidx.compose.material3.TextButton({ allow(missing.first()) }) { Text("Allow") }
         }
-        Card(padding = 12) {
-            Text("Back up to", fontWeight = FontWeight.SemiBold)
-            Text(if (c.s("dst").isEmpty()) "Not chosen yet" else locLabel(c.s("dst")), color = if (c.s("dst").isEmpty()) warnC() else muted(), fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ pick = true }) { Text(if (c.s("dst").isEmpty()) "Choose a folder" else "Change") }
-                if (c.s("dst").isNotEmpty()) OutlinedButton({ browse = true }) { Text("View the backup") }
+        if (c.s("dst").isNotEmpty()) Card(padding = 8) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("In the backup", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                androidx.compose.material3.TextButton({ viewer = Triple(c.s("dst").trimEnd('/'), info.s("name").ifEmpty { "This phone" }, "home") }) { Text("Open") }
             }
-        }
-        Card(padding = 12) {
-            Text("What to back up", fontWeight = FontWeight.SemiBold)
-            BackupKind.entries.forEach { k ->
-                val on = k.on(c)
-                CheckRow(k.label, on) { save(k.key to !on); if (!on && !k.allowed(ctx)) allow(k) }
-                if (on) Column(Modifier.padding(start = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (k.note.isNotEmpty()) Text(k.note, color = muted(), fontSize = 12.sp)
-                    if (k.limit.isNotEmpty()) Text(k.limit, color = warnC(), fontSize = 12.sp)
-                    if (k in missing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Not allowed yet", color = crit(), fontSize = 12.sp)
-                        androidx.compose.material3.TextButton({ allow(k) }) { Text("Allow") }
-                        if (k == BackupKind.SMS || k == BackupKind.CALLS) androidx.compose.material3.TextButton({ appInfo() }) { Text("App info") }
-                    }
-                    // photos: the whole phone or the camera folder only, and how they are arranged
-                    if (k == BackupKind.VIDEOS || (k == BackupKind.PHOTOS && !BackupKind.VIDEOS.on(c))) {
-                        Text("Which photos and videos", fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            androidx.compose.material3.FilterChip(c.s("which") != "dcim", { save("which" to "all") }, { Text("All on the phone", fontSize = 12.sp) })
-                            androidx.compose.material3.FilterChip(c.s("which") == "dcim", { save("which" to "dcim") }, { Text("Camera folder (DCIM)", fontSize = 12.sp) })
-                        }
-                        Text("Folders in the backup", fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            androidx.compose.material3.FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
-                            androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone (DCIM/Camera…)", fontSize = 12.sp) })
-                        }
-                        Text("A change applies to files backed up from now on; files already sent stay where they are.", color = muted(), fontSize = 12.sp)
-                    }
-                }
-            }
-            Text("Contacts, messages and call log are saved as a new dated file whenever they change; the newest $KEEP_SHOWN of each are kept.", color = muted(), fontSize = 12.sp)
-        }
-        Card(padding = 12) {
-            CheckRow("Back up automatically", c.b("on")) { if (c.s("dst").isEmpty()) pick = true else save("on" to !c.b("on")) }
-            CheckRow("Only while charging", c.b("charging")) { save("charging" to !c.b("charging")) }
-            CheckRow("Also on mobile data (uses your data plan)", c.b("anyNetwork")) { save("anyNetwork" to !c.b("anyNetwork")) }
-            Text("Android runs it about every ${c.l("hours", 6)} hours when these conditions are met, and never when the battery is low.", color = muted(), fontSize = 12.sp)
+            KindList(sum, info) { viewer = Triple(c.s("dst").trimEnd('/'), info.s("name").ifEmpty { "This phone" }, it) }
         }
         Card(padding = 12) {
             Column {
@@ -481,6 +462,57 @@ fun PhoneBackupScreen() {
             // 0.7.5: across the whole box, at its bottom
             Button({ AppState.scope.launchSafe { PhoneBackup.run(ctx); c = PhoneBackup.cfg } }, Modifier.fillMaxWidth().height(48.dp),
                 enabled = !PhoneBackup.running && PhoneBackup.anyChosen(c) && c.s("dst").isNotEmpty()) { Text(if (PhoneBackup.running) "Backing up…" else "Back up now") }
+        }
+        Row(Modifier.fillMaxWidth().clickable { showSettings = !showSettings }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Backup settings", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (showSettings) "Hide" else "Show", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+        }
+        if (showSettings) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(padding = 12) {
+                Text("Back up to", fontWeight = FontWeight.SemiBold)
+                Text(if (c.s("dst").isEmpty()) "Not chosen yet" else locLabel(c.s("dst")), color = if (c.s("dst").isEmpty()) warnC() else muted(), fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ pick = true }) { Text(if (c.s("dst").isEmpty()) "Choose a folder" else "Change") }
+                    if (c.s("dst").isNotEmpty()) OutlinedButton({ browse = true }) { Text("Browse the folder") }
+                }
+            }
+            Card(padding = 12) {
+                Text("What to back up", fontWeight = FontWeight.SemiBold)
+                BackupKind.entries.forEach { k ->
+                    val on = k.on(c)
+                    CheckRow(k.label, on) { save(k.key to !on); if (!on && !k.allowed(ctx)) allow(k) }
+                    if (on) Column(Modifier.padding(start = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (k.note.isNotEmpty()) Text(k.note, color = muted(), fontSize = 12.sp)
+                        if (k.limit.isNotEmpty()) Text(k.limit, color = warnC(), fontSize = 12.sp)
+                        if (k in missing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Not allowed yet", color = crit(), fontSize = 12.sp)
+                            androidx.compose.material3.TextButton({ allow(k) }) { Text("Allow") }
+                            if (k == BackupKind.SMS || k == BackupKind.CALLS) androidx.compose.material3.TextButton({ appInfo() }) { Text("App info") }
+                        }
+                        // photos: the whole phone or the camera folder only, and how they are arranged
+                        if (k == BackupKind.VIDEOS || (k == BackupKind.PHOTOS && !BackupKind.VIDEOS.on(c))) {
+                            Text("Which photos and videos", fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                androidx.compose.material3.FilterChip(c.s("which") != "dcim", { save("which" to "all") }, { Text("All on the phone", fontSize = 12.sp) })
+                                androidx.compose.material3.FilterChip(c.s("which") == "dcim", { save("which" to "dcim") }, { Text("Camera folder (DCIM)", fontSize = 12.sp) })
+                            }
+                            Text("Folders in the backup", fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                androidx.compose.material3.FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
+                                androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone (DCIM/Camera…)", fontSize = 12.sp) })
+                            }
+                            Text("A change applies to files backed up from now on; files already sent stay where they are.", color = muted(), fontSize = 12.sp)
+                        }
+                    }
+                }
+                Text("Contacts, messages and call log are saved as a new dated file whenever they change; the newest $KEEP_SHOWN of each are kept.", color = muted(), fontSize = 12.sp)
+            }
+            Card(padding = 12) {
+                CheckRow("Back up automatically", c.b("on")) { if (c.s("dst").isEmpty()) pick = true else save("on" to !c.b("on")) }
+                CheckRow("Only while charging", c.b("charging")) { save("charging" to !c.b("charging")) }
+                CheckRow("Also on mobile data (uses your data plan)", c.b("anyNetwork")) { save("anyNetwork" to !c.b("anyNetwork")) }
+                Text("Android runs it about every ${c.l("hours", 6)} hours when these conditions are met, and never when the battery is low.", color = muted(), fontSize = 12.sp)
+            }
         }
         // 0.7.5: remove from the phone what is safely in the cluster, after checking each copy there
         if (c.s("dst").isNotEmpty() && c.l("total") > 0) Card(padding = 12) {
@@ -501,7 +533,9 @@ fun PhoneBackupScreen() {
                 }
             }, Modifier.fillMaxWidth(), enabled = checking.isEmpty() && !PhoneBackup.running) { Text("Check and free up space") }
         }
+        OtherPhoneBackups(c.s("dst").trimEnd('/')) { b -> viewer = Triple(b.s("dst"), b.s("name"), "home") }
     }
+    viewer?.let { (d, t, k) -> PhoneBackupViewer(d, t, k) { viewer = null } }
     if (pick) BackupFolderDialog(roots, c.s("dst")) { loc -> pick = false; if (loc != null) save("dst" to loc, "on" to true) }
     if (browse) BackupBrowser(c.s("dst")) { browse = false }
     offer?.let { list ->

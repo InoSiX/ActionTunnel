@@ -27,10 +27,13 @@ func (a *App) routesSessions(m *http.ServeMux, site func(string, ctxHandler) htt
 
 // sessionView describes one session for its owner. Caller holds a.mu.
 func (a *App) sessionView(s *Session, cur *Session) map[string]any {
-	dev := ""
+	dev, phoneGroup := "", ""
 	if s.Device != "" {
 		if d := decode[DeviceRec](a.recGet("device", s.Device)); d != nil {
 			dev = d.Name
+			// 0.9.3: one phone, whichever build of the app (test or released) signed in:
+			// the lists show it once (see phoneKey, without the test mark)
+			phoneGroup = strings.ToLower(strings.TrimSpace(d.Owner)) + "|" + strings.ToLower(nameSuffixRe.ReplaceAllString(strings.TrimSpace(d.Name), ""))
 		}
 	}
 	how := "password"
@@ -43,7 +46,36 @@ func (a *App) sessionView(s *Session, cur *Session) map[string]any {
 	}
 	return map[string]any{"id": sessID(s.Token), "node": a.node.NodeID, "nodeName": a.node.Name, "kind": s.Kind, "device": dev, "deviceId": s.Device,
 		"ip": s.IP, "agent": s.Agent, "created": s.Created.Unix(), "lastUsed": last.Unix(), "expires": s.Exp.Unix(),
-		"stay": s.Stay, "how": how, "until": unixOr0(s.Until), "current": cur != nil && s == cur}
+		"stay": s.Stay, "how": how, "until": unixOr0(s.Until), "current": cur != nil && s == cur, "app": s.App, "phone": phoneGroup}
+}
+
+// endPhoneSessionsLocked (0.9.3) ends the account's phone app sessions of phone entry
+// dev here, but keep. Caller holds a.mu.
+func (a *App) endPhoneSessionsLocked(user, dev, keep string) int {
+	n := 0
+	for k, s := range a.sessions {
+		if s.User == user && s.Kind == "app" && s.Device == dev && k != keep {
+			delete(a.sessions, k)
+			n++
+		}
+	}
+	if n > 0 {
+		a.sessionsChanged()
+	}
+	return n
+}
+
+// endPeerPhoneSessions: the phone signed in here; the sessions it left on the other
+// devices of the cluster go.
+func (a *App) endPeerPhoneSessions(user, dev string) {
+	b, _ := json.Marshal(map[string]string{"user": user, "phone": dev})
+	for _, p := range a.onlinePeers() {
+		go func(p string) {
+			if resp, err := a.peerDo(p, "POST", "/api/peer/sessions/end", bytes.NewReader(b), "", 8*time.Second); err == nil {
+				resp.Body.Close()
+			}
+		}(p)
+	}
 }
 
 // localSessions lists the account's live sessions on this device. Caller holds a.mu.
@@ -104,6 +136,7 @@ func (a *App) hMySessions(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			all = append(all, l...)
 		}
 	}
+	all = groupPhoneSessions(all)
 	sort.Slice(all, func(i, k int) bool {
 		if ci, ck := all[i]["current"] == true, all[k]["current"] == true; ci != ck {
 			return ci
@@ -111,6 +144,52 @@ func (a *App) hMySessions(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return num(all[i]["lastUsed"]) > num(all[k]["lastUsed"])
 	})
 	writeJSON(w, 200, map[string]any{"sessions": all})
+}
+
+// groupPhoneSessions (0.9.3): a phone shows once, however many sessions its app builds
+// (released, test, older versions) hold on the devices of the cluster. The entry is the
+// most recently used one; "also" lists the others, which Sign out ends with it.
+func groupPhoneSessions(all []map[string]any) []map[string]any {
+	out := []map[string]any{}
+	first := map[string]map[string]any{}
+	for _, s := range all {
+		g, _ := s["phone"].(string)
+		if s["kind"] != "app" || g == "" {
+			out = append(out, s)
+			continue
+		}
+		head := first[g]
+		if head == nil {
+			s["also"] = []map[string]any{}
+			s["apps"] = []string{}
+			first[g] = s
+			out = append(out, s)
+			head = s
+		} else {
+			ref := map[string]any{"node": s["node"], "id": s["id"], "deviceId": s["deviceId"], "nodeName": s["nodeName"], "app": s["app"]}
+			if s["current"] == true || num(s["lastUsed"]) > num(head["lastUsed"]) {
+				// the newer one leads: swap it in, keep the old head as "also"
+				ref = map[string]any{"node": head["node"], "id": head["id"], "deviceId": head["deviceId"], "nodeName": head["nodeName"], "app": head["app"]}
+				for _, k := range []string{"node", "id", "deviceId", "nodeName", "ip", "agent", "created", "lastUsed", "expires", "stay", "how", "until", "current", "device"} {
+					head[k] = s[k]
+				}
+				if s["app"] != "" {
+					head["app"] = s["app"]
+				}
+			}
+			head["also"] = append(head["also"].([]map[string]any), ref)
+		}
+		if v, _ := s["app"].(string); v != "" {
+			seen := false
+			for _, x := range head["apps"].([]string) {
+				seen = seen || x == v
+			}
+			if !seen {
+				head["apps"] = append(head["apps"].([]string), v)
+			}
+		}
+	}
+	return out
 }
 
 func num(v any) float64 {
@@ -133,6 +212,8 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Node, ID, Device string
 		Others           bool
+		// Also (0.9.3): the phone's other sessions, listed with it as one entry
+		Also []struct{ Node, ID, DeviceID string }
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -182,6 +263,29 @@ func (a *App) hMySessionsEnd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		json.NewDecoder(resp.Body).Decode(&out)
 		resp.Body.Close()
 		n = out.Ended
+	}
+	for _, x := range in.Also {
+		if x.ID == "" {
+			continue
+		}
+		if x.DeviceID != "" && x.DeviceID != c.Dev && x.DeviceID != in.Device {
+			a.mu.Lock()
+			a.signPhonesOut(c, []string{x.DeviceID})
+			a.mu.Unlock()
+		}
+		if x.Node == "" || x.Node == a.node.NodeID {
+			a.mu.Lock()
+			n += a.endLocalSessions(c.Name, x.ID, keep)
+			a.mu.Unlock()
+		} else {
+			b, _ := json.Marshal(map[string]string{"user": c.Name, "id": x.ID, "keep": keep})
+			if resp, err := a.peerDo(x.Node, "POST", "/api/peer/sessions/end", bytes.NewReader(b), "", 8*time.Second); err == nil {
+				var out struct{ Ended int }
+				json.NewDecoder(resp.Body).Decode(&out)
+				resp.Body.Close()
+				n += out.Ended
+			}
+		}
 	}
 	go a.auditLog(c, "sessions.end", in.ID, true)
 	writeJSON(w, 200, map[string]any{"ok": true, "ended": n})
@@ -257,7 +361,7 @@ func (a *App) hPeerSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) hPeerSessionsEnd(w http.ResponseWriter, r *http.Request) {
-	var in struct{ User, ID, Keep string }
+	var in struct{ User, ID, Keep, Phone string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -267,7 +371,12 @@ func (a *App) hPeerSessionsEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	n := a.endLocalSessions(user, in.ID, in.Keep)
+	var n int
+	if in.Phone != "" {
+		n = a.endPhoneSessionsLocked(user, in.Phone, "")
+	} else {
+		n = a.endLocalSessions(user, in.ID, in.Keep)
+	}
 	a.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true, "ended": n})
 }

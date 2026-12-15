@@ -23,7 +23,12 @@ import org.json.JSONObject
 
 private fun sessWhat(s: JSONObject): String {
     val qr = if (s.s("how") == "qr") " (QR code)" else ""
-    if (s.s("kind") == "app") return s.s("device").ifEmpty { "Phone" } + " · Android app" + qr
+    if (s.s("kind") == "app") {
+        // 0.9.3: one entry per phone, whichever builds of the app signed in
+        val apps = s.optJSONArray("apps")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.filter { it.isNotEmpty() } ?: emptyList()
+        val ver = if (apps.isNotEmpty()) " " + apps.joinToString(", ") else if (s.s("app").isNotEmpty()) " " + s.s("app") else ""
+        return s.s("device").ifEmpty { "Phone" }.replace(Regex("\\s+\\(\\d+\\)$"), "") + " · Android app" + ver + qr
+    }
     val ua = s.s("agent")
     val b = when { "Edg/" in ua -> "Edge"; "Chrome/" in ua -> "Chrome"; "Firefox/" in ua -> "Firefox"; "Safari/" in ua -> "Safari"; else -> "Browser" }
     val os = when { "Windows" in ua -> " on Windows"; "Android" in ua -> " on Android"; "iPhone" in ua || "iPad" in ua -> " on iOS"; "Mac OS" in ua -> " on macOS"; "Linux" in ua -> " on Linux"; else -> "" }
@@ -49,11 +54,12 @@ fun MySessionsCard() {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text(sessWhat(s) + if (s.b("current")) " · this one" else "", fontSize = 14.sp, fontWeight = if (s.b("current")) FontWeight.SemiBold else FontWeight.Normal)
-                    Text("On ${s.s("nodeName")} · ${s.s("ip")} · used ${ago(s.l("lastUsed"))}" + if (s.b("stay")) "" else " · until ${whenStr(s.l("expires"))}", color = muted(), fontSize = 12.sp)
+                    Text("On ${(listOf(s.s("nodeName")) + (s.optJSONArray("also")?.objs()?.map { it.s("nodeName") } ?: emptyList())).filter { it.isNotEmpty() }.distinct().joinToString(", ")} · ${s.s("ip")} · used ${ago(s.l("lastUsed"))}" + if (s.b("stay")) "" else " · until ${whenStr(s.l("expires"))}", color = muted(), fontSize = 12.sp)
                 }
                 if (!s.b("current")) TextButton({
                     AppState.scope.launchSafe {
-                        AppState.api("POST", "/api/me/sessions/end", jobj("node" to s.s("node"), "id" to s.s("id"), "device" to if (s.s("kind") == "app") s.s("deviceId") else ""))
+                        AppState.api("POST", "/api/me/sessions/end", jobj("node" to s.s("node"), "id" to s.s("id"), "device" to if (s.s("kind") == "app") s.s("deviceId") else "",
+                            "also" to org.json.JSONArray((s.optJSONArray("also")?.objs() ?: emptyList()).map { jobj("node" to it.s("node"), "id" to it.s("id"), "deviceId" to it.s("deviceId")) })))
                         AppState.toast("Signed out"); ver++
                     }
                 }) { Text("Sign out", color = crit(), fontSize = 13.sp) }

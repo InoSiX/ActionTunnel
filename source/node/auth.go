@@ -228,6 +228,8 @@ type Session struct {
 	Epoch int `json:",omitempty"`
 	// Until (0.8.5): a sign-in from a QR code with a login length ends then, renewed or not
 	Until time.Time `json:",omitempty"`
+	// App (0.9.3): the phone app's version (X-AT-App), shown in "Where you are signed in"
+	App string `json:",omitempty"`
 }
 
 // stayDays: how long a "Stay signed in" browser session lasts without being used.
@@ -500,6 +502,9 @@ func (a *App) authenticate(r *http.Request) (*Ctx, int, string) {
 	}
 	now := time.Now()
 	s.LastUsed = now
+	if v := r.Header.Get("X-AT-App"); v != "" && s.Kind == "app" && v != s.App && len(v) <= 40 {
+		s.App = v
+	}
 	renew := false
 	if s.Stay && s.Life > 0 && s.Exp.Sub(now) < s.Life/2 && (s.Until.IsZero() || s.Exp.Before(s.Until)) {
 		s.Exp, renew = now.Add(s.Life), true
@@ -585,6 +590,17 @@ func (a *App) newSessionStay(u *UserRec, kind, dev string, key ed25519.PrivateKe
 	now := time.Now()
 	s := &Session{Token: randHex(32), User: strings.ToLower(u.Name), Kind: kind, Device: dev, Exp: now.Add(life),
 		Priv: key, IP: clientIP(r), Created: now, LastUsed: now, Agent: r.UserAgent(), Stay: stay, Life: life, Epoch: a.node.Epoch}
+	if kind == "app" && dev != "" {
+		// 0.9.3: a phone app holds one session at a time. Signing in again (after an update,
+		// a restart, or coming back from another device of the cluster) replaces the one it
+		// had here, and the ones it left on other devices go too, so "Where you are signed
+		// in" lists the phone once instead of once per sign-in.
+		if v := r.Header.Get("X-AT-App"); len(v) <= 40 {
+			s.App = v
+		}
+		a.endPhoneSessionsLocked(s.User, dev, "")
+		go a.endPeerPhoneSessions(s.User, dev)
+	}
 	a.sessions[s.Token] = s
 	a.sessionsChanged()
 	return s

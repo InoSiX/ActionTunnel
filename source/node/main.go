@@ -967,6 +967,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))
 	a.routes06(m, site, node)
 	a.routesSessions(m, site)
+	a.routesPhoneBackup(m, site)
 	a.routesRecovery(m, site)
 	a.routesCard(m) // 0.8.5
 
