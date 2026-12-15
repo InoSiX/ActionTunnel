@@ -6,6 +6,12 @@
 - **The search box is in the middle of the title bar.** On a wide window it is centred on the window; on a narrower one it sits centred between the title and the buttons.
 - **Top apps tiles say what they measure.** The Top CPU, Top GPU, Top network and Top disk apps widgets on Monitor now show a title ("Top CPU", "Top GPU", "Top Network", "Top Disk"), or the name you gave the tile.
 
+## Pop-out windows
+- **See-through windows stay see-through until you use them.** A transparent pop-out now turns solid only while the pointer is over it *and* it is the active window. Passing the pointer over it, or over one sitting behind another window, leaves it see-through; click it to use it.
+- **No border at all.** Pop-outs with the transparency controls (Monitor, addons, Transfers, File transfer, Watch Together, voice, chat, the clipboard) have no visible frame in the Windows app: no Windows 11 frame line, no drop shadow and no strip above the title bar, solid or see-through. They still resize from their outermost pixels (the pointer shows the resize arrows there) and snap and maximise as before. Pictures, videos and saved websites keep a normal window.
+- **Drag from any empty space.** Press and move on any empty part of a pop-out (between tiles, the space around controls, a tile's empty area) to move the window; the pointer is a grabbing hand there. A plain click still clicks, and text, buttons, sliders and lists work as before. In Monitor's Edit mode tiles still move tiles.
+- **Monitor pop-out: only tiles in the window.** System info, Check metrics, Edit, Options, the edit-mode buttons (Add tile, Choose tiles, Reset, Done) and the PawnIO warning are small buttons in the title bar, so the window holds nothing but tiles.
+
 ## Router addon
 - **Router settings copies on a schedule you choose.** The ASUS router addon's Backups window has "Copy the settings file automatically": Off, every day, every 3 days, every week (the default), every 2 weeks or every 30 days. While it is on, a copy is also taken when the router's port forwarding changes. A copy is always taken before a restore and with Back up now, whatever the schedule.
 - **Delete saved copies.** Each router settings file and each older port forwarding list copy has a Delete button.

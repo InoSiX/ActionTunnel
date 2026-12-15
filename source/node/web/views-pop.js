@@ -34,7 +34,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
 // fades the whole window. With the mouse over the window it is solid again, so it can be
 // read and used; it goes back when the mouse leaves. Windows app only.
 IC.tiles='<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>';
-const PW={hover:false,preview:0};
+const PW={hover:false,focus:document.hasFocus(),preview:0};
 // 0.7.0: the background and title bar can go fully clear (100) while tiles are shown, and the
 // tiles' own background has a slider of its own, so tiles can float on the desktop. With no
 // tile on show the window stays at least a little visible, so it cannot be lost.
@@ -46,6 +46,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
+  <span id="pbtools" class="pbtools"></span>
   ${WV&&!popPlain()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
   <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="90" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
@@ -67,7 +68,13 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   // 0.7.2: in the Windows app the window reports the pointer from its bounds ("win:hover:1/0");
   // the page's own enter/leave fire over see-through (click-through) pixels and made it blink
   const de=document.documentElement,setH=h=>{if(PW.hover===h)return;PW.hover=h;popApply()};
-  if(WV){WV.addEventListener("message",e=>{if(e.data==="win:hover:1"){PW.native=true;setH(true)}else if(e.data==="win:hover:0"){PW.native=true;setH(false)}})}
+  // 0.9.3: the window turns solid only while the pointer is over it AND it is the active window,
+  // so passing over a see-through window (or one behind another) leaves it see-through
+  const setF=f=>{if(PW.focus===f)return;PW.focus=f;popApply()};
+  if(WV){WV.addEventListener("message",e=>{if(e.data==="win:hover:1"){PW.native=true;setH(true)}else if(e.data==="win:hover:0"){PW.native=true;setH(false)}
+   else if(e.data==="win:maximized"||e.data==="win:normal")PW.max=e.data==="win:maximized";
+   else if(e.data==="win:focus:1"){PW.nfocus=true;setF(true)}else if(e.data==="win:focus:0"){PW.nfocus=true;setF(false)}})}
+  addEventListener("focus",()=>{if(!PW.nfocus)setF(true)});addEventListener("blur",()=>{if(!PW.nfocus)setF(false)});
   de.addEventListener("mouseenter",()=>{if(!PW.native)setH(true)});
   de.addEventListener("mouseleave",e=>{if(PW.native)return;if(e.clientX>0&&e.clientY>0&&e.clientX<innerWidth-1&&e.clientY<innerHeight-1)return;setH(false)});
   popApply()}}
@@ -79,7 +86,7 @@ function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP
 // line goes too. A whole-window fade (Form.Opacity) did not reach the WebView2 content. The Linux
 // app has no glass: there the window itself fades.
 const popPixel=()=>WV&&!(window.webkit&&window.webkit.messageHandlers);
-function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1500,a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
+function popGlass(){if(!POP)return;const solid=popSolid(),a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
  if(fa<1)r.style.setProperty("--popfade",fa.toFixed(2));else r.style.removeProperty("--popfade");
  if(a>=1&&ta>=1&&fa>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
  const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";const mix=(c,x)=>`color-mix(in srgb, ${c} ${Math.round(x*100)}%, transparent)`;
@@ -89,15 +96,16 @@ function popGlass(){if(!POP)return;const solid=PW.hover&&Date.now()-PW.preview>1
  if(v.line)r.style.setProperty("--line",mix(v.line,Math.min(1,ta*1.5)))}
 // 0.9.2: a message goes to the window only when its value changes. Setting "keep on top" again
 // (even to off) lifted the window over the others each time the pointer crossed it.
+const popSolid=()=>PW.hover&&PW.focus&&Date.now()-PW.preview>1500;
 function popSend(k,v){PW.sent=PW.sent||{};if(PW.sent[k]===v)return;PW.sent[k]=v;WV.postMessage("win:"+k+":"+v)}
-function popApply(){if(!WV)return;if(popPlain()){popSend("opacity",1);return}const solid=PW.hover&&Date.now()-PW.preview>1500,px=popPixel();
+function popApply(){if(!WV)return;if(popPlain()){popSend("opacity",1);return}const solid=popSolid(),px=popPixel();
  if(popBgT()>0||popTileT()>0||(px&&popFgT()>0))popSend("glass",1);
  popSend("opacity",solid||px?1:+(1-popFgT()/100).toFixed(2));popSend("top",POP.cfg.top?1:0);
- // the window's frame line (Windows 11) goes with any transparency, and comes back when solid
- if(px)popSend("border",solid||(popBgT()===0&&popTileT()===0&&popFgT()===0)?1:0);
+ // 0.9.3: no frame at all (no Windows 11 frame line, no shadow), solid or not: only the page shows
+ if(px)popSend("frame",0);
  popGlass();
  // after a slider preview, become solid again if the mouse is still over the window
- if(PW.hover&&!solid){clearTimeout(PW.st);PW.st=setTimeout(popApply,1600)}}
+ if(PW.hover&&PW.focus&&!solid){clearTimeout(PW.st);PW.st=setTimeout(popApply,1600)}}
 
 async function popSettings(){const c=POP.cfg;
  const r=await dialog({title:"This window",ok:"Save",
@@ -165,3 +173,48 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
  V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title)}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
   <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted">Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
  const f=V.querySelector("iframe");V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};
+
+// ---------- 0.9.3: the Monitor's controls in the title bar ----------
+// In a Monitor pop-out everything that is not a tile moves into the title bar as small icon
+// buttons (System info, Check metrics, Edit, Options, the edit-mode buttons, the PawnIO warning),
+// so the window holds only tiles.
+const HOIST_IC={monAdd:"plus",monLayout:"tiles",monReset:"restart",monEdit:"edit",metricsCheck:"search",sysInfo:"info",monOpts:"more",pawnInfo:"warn"};
+function popHoist(V){const slot=$("#pbtools");if(slot===NOWHERE)return;
+ if(!POP||POP.kind!=="monitor"){slot.innerHTML="";return}
+ const ph=V.querySelector(":scope>.ph"),pw=V.querySelector(":scope>#pawnb");
+ const bs=[...V.querySelectorAll(":scope>.ph .row [data-act], :scope>#pawnb [data-act]")];
+ slot.innerHTML=(MG.edit?`<span class="pbsub">Editing</span>`:"")+bs.map(b=>{const a=b.dataset.act,ic=a==="monEdit"&&MG.edit?"check":HOIST_IC[a]||"more",l=b.textContent.trim(),t=b.getAttribute("title")||l;
+  return `<button data-act="${esc(a)}"${b.dataset.arg!=null?` data-arg="${esc(b.dataset.arg)}"`:""} title="${esc(t)}" aria-label="${esc(l||t)}"${a==="pawnInfo"?' class="pbwarn"':""}>${svg(ic,16)}</button>`}).join("");
+ if(ph)ph.remove();if(pw)pw.remove()}
+
+// ---------- 0.9.3: drag the window from any empty space ----------
+// Empty space: not a control, link, text, picture, video or a tile being arranged. The pointer
+// there is a grabbing hand; pressing and moving it moves the window (a plain click still clicks).
+// The Windows app moves the window itself ("win:grab" until "win:grabend"); a browser popup
+// moves with moveBy. The Linux app keeps the desktop's own title bar for that.
+const POPNODRAG="button,a,input,select,textarea,label,summary,option,video,audio,canvas,iframe,img,pre,code,[contenteditable],[contenteditable] *,[draggable=true],[data-act],[tabindex],[role=slider],[role=button],.rz,.mgrid.editing .tile,dialog,.rtcdrop,.ctxmenu,[data-nodrag]";
+function popEmpty(t){if(!POP||!t||t.nodeType!==1||t.closest(POPNODRAG)||t.closest("#popbar")||!t.closest("#app"))return false;
+ for(const c of t.childNodes)if(c.nodeType===3&&c.textContent.trim())return false;
+ return true}
+const popCanDrag=()=>!!POP&&(popPixel()||!WV)&&!document.fullscreenElement;
+const PD={};
+// a borderless window (0.9.3, Windows app) resizes from its outermost pixels: the page asks the
+// window to start the resize (a WM_NCHITTEST code) and shows the resize arrows there
+const EDGECUR={10:"ew-resize",11:"ew-resize",12:"ns-resize",15:"ns-resize",13:"nwse-resize",17:"nwse-resize",14:"nesw-resize",16:"nesw-resize"};
+function popEdge(e){if(!WV||!PW.sent||PW.sent.frame!==0||PW.max||document.fullscreenElement)return 0;const k=6,c=k*3,x=e.clientX,y=e.clientY,w=innerWidth,h=innerHeight;
+ const l=x<k,r=x>=w-k,t=y<k,b=y>=h-k,lc=x<c,rc=x>=w-c,tc=y<c,bc=y>=h-c;
+ return (t&&lc)||(l&&tc)?13:(t&&rc)||(r&&tc)?14:(b&&lc)||(l&&bc)?16:(b&&rc)||(r&&bc)?17:l?10:r?11:t?12:b?15:0}
+document.addEventListener("pointermove",e=>{if(PD.on)return;const ed=popEdge(e),r=document.documentElement;if(ed){r.dataset.pedge=EDGECUR[ed];r.style.setProperty("--pedge",EDGECUR[ed])}else if(r.dataset.pedge){delete r.dataset.pedge}},true);
+document.addEventListener("pointerdown",e=>{if(e.button!==0)return;const ed=popEdge(e);if(!ed)return;e.preventDefault();e.stopPropagation();WV.postMessage("win:size:"+ed)},true);
+document.addEventListener("pointermove",e=>{if(!popCanDrag())return;const r=document.documentElement;
+ if(PD.on){if(!PD.moving&&Math.hypot(e.screenX-PD.x,e.screenY-PD.y)>4){PD.moving=true;r.dataset.pgrab="2";if(WV)WV.postMessage("win:grab")}
+  if(PD.moving&&!WV){try{window.moveBy(e.screenX-PD.lx,e.screenY-PD.ly)}catch(_){}}PD.lx=e.screenX;PD.ly=e.screenY;return}
+ if(popEdge(e)){PD.last=null;delete r.dataset.pgrab;return}
+ if(e.target!==PD.last){PD.last=e.target;if(popEmpty(e.target))r.dataset.pgrab="1";else delete r.dataset.pgrab}},true);
+document.addEventListener("pointerdown",e=>{if(!popCanDrag()||e.button!==0||popEdge(e)||e.pointerType==="touch"||!popEmpty(e.target))return;
+ Object.assign(PD,{on:true,moving:false,x:e.screenX,y:e.screenY,lx:e.screenX,ly:e.screenY});
+ try{e.target.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()},true);
+const popDragEnd=()=>{if(!PD.on)return;PD.on=false;if(PD.moving){PD.ate=true;setTimeout(()=>{PD.ate=false},0);if(WV)WV.postMessage("win:grabend")}PD.moving=false;PD.last=null;delete document.documentElement.dataset.pgrab};
+document.addEventListener("pointerup",popDragEnd,true);document.addEventListener("pointercancel",popDragEnd,true);
+// a press that became a window move is not also a click
+document.addEventListener("click",e=>{if(PD.ate){PD.ate=false;e.stopPropagation();e.preventDefault()}},true);

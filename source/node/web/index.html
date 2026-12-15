@@ -413,6 +413,8 @@ body.popwin #popbar button:hover{background:var(--raised);color:var(--text)}body
 body.popwin main{max-width:none;padding:10px 12px}
 body.popwin #popbar .pslide{display:flex;align-items:center;gap:4px;color:var(--muted)}
 body.popwin #popbar .pslide input{width:64px;accent-color:var(--accent)}
+body.popwin #popbar .pbtools{display:flex;align-items:center;gap:0;flex:none}body.popwin #popbar .pbtools:empty{display:none}body.popwin #popbar .pbtools .pbsub{font-size:11px;color:var(--accent);padding:0 6px}body.popwin #popbar .pbtools button{width:30px}body.popwin #popbar .pbtools .pbwarn{color:var(--warn)}
+html[data-pedge] body.popwin,html[data-pedge] body.popwin *{cursor:var(--pedge)!important}html[data-pgrab="1"] body.popwin,html[data-pgrab="1"] body.popwin *{cursor:grab!important}html[data-pgrab="2"] body.popwin,html[data-pgrab="2"] body.popwin *{cursor:grabbing!important;user-select:none}
 @media (max-width:460px){body.popwin #popbar .pslide input{width:38px}}
 html[data-glass] body{background:transparent}html[data-glass] #app{background:var(--bg)}html[data-glass] body{opacity:var(--popfade,1)}
 body.popwin .ph h2{display:none}body.popwin #view>.chips[aria-label=Device]{display:none}
@@ -624,6 +626,7 @@ body.vwide main{max-width:none}
 .dtabs .chip[aria-pressed=true]{background:var(--surface);color:var(--text);border-color:var(--line);box-shadow:inset 0 2px 0 var(--accent);margin-bottom:-1px;padding-bottom:9px}
 .dpanel{display:flex;flex-direction:column;gap:12px;min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px 14px}
 .dpanel>.tabs:first-child{margin-top:-4px}
+body.popwin .dpanel{border:0;border-radius:0;background:none;padding:0}
 /* 0.9.3: Top apps widgets name what they measure */
 @media (max-width:820px){.tb>.gs+.tbdrag{display:none}}
 .toph{font-size:12px;font-weight:650;margin:-2px 0 4px;color:var(--text);flex:none}

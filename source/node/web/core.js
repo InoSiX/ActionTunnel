@@ -782,6 +782,7 @@ function route(){
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");dtabWatch();const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
+ if(POP)popHoist(V);
  const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
 addEventListener("hashchange",()=>{if(/^#\/recover\/?$/.test(location.hash)){boot();return}if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}

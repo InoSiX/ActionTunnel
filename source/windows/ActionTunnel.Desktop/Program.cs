@@ -702,6 +702,11 @@ namespace ActionTunnel.Desktop
             }
             if (frameless && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
+                if (borderless && WindowState != FormWindowState.Maximized)
+                {
+                    m.Result = IntPtr.Zero; // 0.9.3: borderless: the whole window is page (it resizes from its edges, below)
+                    return;
+                }
                 if (WindowState == FormWindowState.Maximized)
                 {
                     // a maximised window overhangs the screen by its frame; keep it on the work area
@@ -726,14 +731,75 @@ namespace ActionTunnel.Desktop
                 {
                     var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
                     int corner = TopEdge * 3;
-                    if (p.Y < TopEdge) m.Result = (IntPtr)(p.X < corner ? 13 : p.X >= ClientSize.Width - corner ? 14 : 12);
+                    if (borderless)
+                    {
+                        // 0.9.3: no frame to grab, so the outermost pixels of the window resize it
+                        int e = TopEdge, w = ClientSize.Width, h = ClientSize.Height;
+                        bool l = p.X < e, r = p.X >= w - e, t = p.Y < e, b = p.Y >= h - e;
+                        bool lc = p.X < corner, rc = p.X >= w - corner, tc = p.Y < corner, bc = p.Y >= h - corner;
+                        if ((t && lc) || (l && tc)) m.Result = (IntPtr)13;
+                        else if ((t && rc) || (r && tc)) m.Result = (IntPtr)14;
+                        else if ((b && lc) || (l && bc)) m.Result = (IntPtr)16;
+                        else if ((b && rc) || (r && bc)) m.Result = (IntPtr)17;
+                        else if (l) m.Result = (IntPtr)10; else if (r) m.Result = (IntPtr)11;
+                        else if (t) m.Result = (IntPtr)12; else if (b) m.Result = (IntPtr)15;
+                    }
+                    else if (p.Y < TopEdge) m.Result = (IntPtr)(p.X < corner ? 13 : p.X >= ClientSize.Width - corner ? 14 : 12);
                 }
                 return;
             }
             base.WndProc(ref m);
         }
 
-        void ApplyPadding() => Padding = frameless && !fullScreen && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
+        void ApplyPadding() => Padding = frameless && !borderless && !fullScreen && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
+
+        /// <summary>
+        /// 0.9.3: a pop-out with no visible frame at all: no Windows 11 frame line, no drop shadow,
+        /// no resize strip above the page. Windows draws no non-client area (DWMWA_NCRENDERING_POLICY:
+        /// disabled), the window has no frame (WM_NCCALCSIZE), and it resizes from its outermost
+        /// pixels: from the page ("win:size:&lt;hit test&gt;") or, where the page is see-through, here.
+        /// </summary>
+        protected bool borderless;
+        void SetBorderless(bool on)
+        {
+            if (borderless == on || !frameless || IsDisposed) return;
+            borderless = on;
+            try
+            {
+                int policy = on ? 1 : 0; // DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE
+                Native.DwmSetWindowAttribute(Handle, 2, ref policy, 4);
+                int c = on ? unchecked((int)0xFFFFFFFE) : unchecked((int)0xFFFFFFFF); // DWMWA_BORDER_COLOR: none : default
+                Native.DwmSetWindowAttribute(Handle, 34, ref c, 4);
+                var mg = new Native.Margins { L = 0, R = 0, T = on ? 0 : 1, B = 0 };
+                Native.DwmExtendFrameIntoClientArea(Handle, ref mg);
+            }
+            catch { }
+            ApplyPadding();
+            UpdateStyles(); // the frame is measured again (WM_NCCALCSIZE)
+        }
+
+        // 0.9.3: the page moves the window from any empty space: "win:grab" while the left button is
+        // held. The window follows the pointer (the page keeps its grabbing-hand cursor meanwhile).
+        System.Windows.Forms.Timer grabTimer;
+        Point grabOff;
+        void StartGrab()
+        {
+            if (WindowState != FormWindowState.Normal || fullScreen || (Control.MouseButtons & MouseButtons.Left) == 0) return;
+            var c = Cursor.Position;
+            grabOff = new Point(c.X - Left, c.Y - Top);
+            if (grabTimer == null)
+            {
+                grabTimer = new System.Windows.Forms.Timer { Interval = 10 };
+                grabTimer.Tick += (s, e) =>
+                {
+                    if (IsDisposed || (Control.MouseButtons & MouseButtons.Left) == 0 || WindowState != FormWindowState.Normal) { grabTimer.Stop(); return; }
+                    var p = Cursor.Position;
+                    var to = new Point(p.X - grabOff.X, p.Y - grabOff.Y);
+                    if (to != Location) Location = to;
+                };
+            }
+            grabTimer.Start();
+        }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); ApplyPadding(); }
 
@@ -914,6 +980,7 @@ namespace ActionTunnel.Desktop
             if (releasing) return;
             releasing = true;
             try { pttTimer?.Stop(); pttTimer?.Dispose(); pttTimer = null; } catch { }
+            try { grabTimer?.Stop(); grabTimer?.Dispose(); grabTimer = null; } catch { }
             var had = web.CoreWebView2 != null;
             try { web.Dispose(); } catch (Exception e) { WebViewDiag.Log(Describe() + ": closing the browser failed: " + e.Message); }
             if (had) WebViewDiag.Log(Describe() + ": browser closed");
@@ -1115,6 +1182,8 @@ namespace ActionTunnel.Desktop
                     Native.ReleaseCapture();
                     Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
                     return true;
+                case "win:grab": StartGrab(); return true;
+                case "win:grabend": grabTimer?.Stop(); return true;
                 case "win:min": WindowState = FormWindowState.Minimized; return true;
                 case "win:max": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return true;
                 case "win:close": Close(); return true;
@@ -1123,6 +1192,17 @@ namespace ActionTunnel.Desktop
                     return true;
             }
             if (msg.StartsWith("win:glass:")) { SetGlass(msg.EndsWith("1")); return true; }
+            if (msg.StartsWith("win:frame:")) { SetBorderless(msg.EndsWith("0")); return true; }
+            // 0.9.3: the page asks to resize from an edge of a borderless window (a WM_NCHITTEST code)
+            if (msg.StartsWith("win:size:"))
+            {
+                if (borderless && WindowState == FormWindowState.Normal && !fullScreen && int.TryParse(msg.Substring(9), out var ht) && ht >= 10 && ht <= 17 && Control.MouseButtons == MouseButtons.Left)
+                {
+                    Native.ReleaseCapture();
+                    Native.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
+                }
+                return true;
+            }
             if (msg.StartsWith("win:bg:") && glass) return true;
             if (msg.StartsWith("win:bg:"))
             {
@@ -1521,6 +1601,8 @@ namespace ActionTunnel.Desktop
                     if (!await InitWebAsync()) { if (!IsDisposed) Close(); return; }
                     if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
+                    // a page that loads again hears the pointer and focus again
+                    web.CoreWebView2.NavigationCompleted += (s, a) => { lastHover = -1; lastFocus = -1; };
                     web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/#/pop/{route}");
                     hover.Tick += (s, a) => SendHover();
                     hover.Start();
@@ -1550,11 +1632,14 @@ namespace ActionTunnel.Desktop
         // mouseenter/mouseleave fire as the pointer passes over see-through pixels (they are
         // click-through), which made a transparent window blink between solid and clear.
         readonly System.Windows.Forms.Timer hover = new System.Windows.Forms.Timer { Interval = 120 };
-        int lastHover = -1;
+        int lastHover = -1, lastFocus = -1;
         void SendHover()
         {
             if (IsDisposed || web == null || web.IsDisposed || web.CoreWebView2 == null) return;
             int on = Bounds.Contains(Cursor.Position) && WindowState != FormWindowState.Minimized ? 1 : 0;
+            // 0.9.3: and whether this is the active window: it turns solid only with both
+            int f = Form.ActiveForm == this ? 1 : 0;
+            if (f != lastFocus) { lastFocus = f; try { web.CoreWebView2.PostWebMessageAsString("win:focus:" + f); } catch { } }
             if (on == lastHover) return;
             lastHover = on;
             try { web.CoreWebView2.PostWebMessageAsString("win:hover:" + on); } catch { }
