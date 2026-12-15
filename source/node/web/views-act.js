@@ -290,6 +290,8 @@ const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");let out=
 // a picture in the messages opens bigger
 ACT.mbImg=(a,b)=>{const src=safeUrl(b.getAttribute("src"));if(!src||src==="#")return;dialog({title:"Picture",wide:true,cancel:"Close",body:`<img src="${esc(src)}" alt="Picture" style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:8px">`,
  extra:`<a class="btn" href="${esc(src)}" download="mumble-picture.${(/^data:image\/(\w+)/.exec(src)||[,"png"])[1].replace("jpeg","jpg")}">${svg("download",16)}Save</a>`})};
+// 0.9.3: back from the background: voice that closed meanwhile connects again, in the same channel
+function mbResume(){const r=MB.resume;if(!r)return;MB.resume=null;if(MB.ws&&MB.ws.readyState<2)return;try{mbConnect(r.v,r.hand)}catch(e){}}
 function mbSend(o){if(MB.ws&&MB.ws.readyState===1)MB.ws.send(JSON.stringify(o))}
 function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.users={};MB.chans={};MB.me=0;MB.log=[];MB.lastV=v;MB.handed=false;
  try{MB.ctx=MB.ctx||new AudioContext({sampleRate:48000})}catch(e){}if(MB.ctx&&MB.ctx.state==="suspended")MB.ctx.resume();mbSink();
@@ -307,7 +309,10 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    case"notice":toast(m.text,5000);break;
    case"error":MB.err=m.text;MB.me=0;break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbMicOff();mbGlobalPtt(false);break}
   if(MB.log.length>500)MB.log=MB.log.slice(-500);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
- ws.onclose=()=>{if(ws!==MB.ws)return;if(MB.me){MB.err="The connection closed.";MB.me=0}mbMicOff();mbGlobalPtt(false);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
+ ws.onclose=()=>{if(ws!==MB.ws)return;if(MB.me){const me=MB.users[MB.me]||{};
+   // 0.9.3: closed while the phone was locked or the page hidden: joined again on return
+   if(document.hidden&&MB.lastV)MB.resume={v:MB.lastV,hand:{channel:me.channel,muted:MB.muted,deaf:MB.deaf,open:MB.open}};
+   MB.err=MB.resume?"The connection closed while the page was in the background. Reconnecting when you come back…":"The connection closed.";MB.me=0}mbMicOff();mbGlobalPtt(false);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);

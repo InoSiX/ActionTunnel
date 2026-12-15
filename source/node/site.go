@@ -84,6 +84,8 @@ type UserRec struct {
 	NotesAcked []NoteAck `json:"notesAcked,omitempty"`
 	// Avatar: the profile picture (0.7.0), a data: URL of a PNG, JPEG, GIF (animated too) or WebP
 	Avatar string `json:"avatar,omitempty"`
+	// PhoneBackups (0.9.3): where this account's phones keep their backups, to look at them
+	PhoneBackups []PhoneBackupRef `json:"phoneBackups,omitempty"`
 }
 
 type NodeRec struct {

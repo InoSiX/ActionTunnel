@@ -1,0 +1,81 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPhoneBackupRead093(t *testing.T) {
+	d := t.TempDir()
+	w := func(p, s string) {
+		f := filepath.Join(d, "bk", filepath.FromSlash(p))
+		os.MkdirAll(filepath.Dir(f), 0o755)
+		if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("Contacts/Contacts 2026-12-01 1000.vcf", "BEGIN:VCARD\r\nVERSION:2.1\r\nN:Smith;Ann;;;\r\nFN:Ann Smith\r\nTEL;CELL:+1 (555) 123-4567\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Bob=20Z\r\nTEL;HOME:555-0000\r\nEND:VCARD\r\n")
+	w("Contacts/Contacts 2026-11-01 1000.vcf", "BEGIN:VCARD\r\nFN:Old\r\nEND:VCARD\r\n")
+	w("Messages/Messages 2026-12-01 1000.xml", `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<smses count="3">
+  <sms address="5551234567" date="1700000000000" type="1" body="hi there" contact_name="(Unknown)" />
+  <sms address="+15551234567" date="1700000100000" type="2" body="hello&#10;back" contact_name="(Unknown)" />
+  <mms date="1700000200000" msg_box="1" address="5550000" contact_name="(Unknown)">
+    <parts>
+      <part seq="0" ct="application/smil" text="null" />
+      <part seq="1" ct="image/jpeg" text="null" data="AAAA" />
+    </parts>
+    <addrs><addr address="5550000" type="137" charset="106" /></addrs>
+  </mms>
+</smses>`)
+	w("Call log/Call log 2026-12-01 1000.xml", `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<calls count="2">
+  <call number="5551234567" duration="60" date="1700000000000" type="1" contact_name="(Unknown)" />
+  <call number="5559999" duration="0" date="1700000500000" type="3" contact_name="Joe" />
+</calls>`)
+	w("Apps/App list 2026-12-01 1000.json", `{"apps":[{"name":"Zed","package":"z.z"},{"name":"Alpha","package":"a.a"}]}`)
+	w("Apps/Alpha (a.a)/1.0/base.apk", "apk")
+	w("2026/12/IMG_1.jpg", "jpg")
+	w("2026/12/VID_1.mp4", "mp4!")
+	w("Music/song.mp3", "mp3")
+	w("Documents/Download/book.pdf", "pdf")
+	w("Phone info.json", `{"name":"Galaxy"}`)
+	st := &localStore{base: d}
+	sc, err := pbWalk(st, "bk", true, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.files["photos"]) != 1 || len(sc.files["videos"]) != 1 || len(sc.files["music"]) != 1 || len(sc.files["docs"]) != 1 || len(sc.files["apps"]) != 1 {
+		t.Fatalf("files %+v", sc.files)
+	}
+	if len(sc.snaps["contacts"]) != 2 || sc.snaps["contacts"][0].Name != "Contacts 2026-12-01 1000.vcf" || len(sc.snaps["sms"]) != 1 || len(sc.snaps["calls"]) != 1 || len(sc.snaps["apps"]) != 1 {
+		t.Fatalf("snaps %+v", sc.snaps)
+	}
+	for k, want := range map[string]int{"contacts": 2, "sms": 3, "calls": 2, "apps": 2} {
+		if n, err := pbCount(st, filepath.ToSlash(filepath.Join("bk", sc.snaps[k][0].Path)), k); err != nil || n != want {
+			t.Fatalf("%s count %d %v", k, n, err)
+		}
+	}
+	c, _ := pbContacts(st, "bk/"+sc.snaps["contacts"][0].Path)
+	if len(c) != 2 || c[0]["name"] != "Ann Smith" || c[1]["name"] != "Bob Z" {
+		t.Fatalf("contacts %v", c)
+	}
+	names := pbNames(st, "bk", sc)
+	conv, err := pbMessages(st, "bk/"+sc.snaps["sms"][0].Path, "", names)
+	if err != nil || len(conv) != 2 || conv[1]["name"] != "Ann Smith" || conv[1]["count"] != 2 || conv[0]["last"] != "[image]" {
+		t.Fatalf("conv %v %v", conv, err)
+	}
+	msgs, _ := pbMessages(st, "bk/"+sc.snaps["sms"][0].Path, "5551234567", names)
+	if len(msgs) != 2 || msgs[1]["out"] != true {
+		t.Fatalf("msgs %v", msgs)
+	}
+	calls, _ := pbCalls(st, "bk/"+sc.snaps["calls"][0].Path, names)
+	if len(calls) != 2 || calls[0]["type"] != "missed" || calls[1]["name"] != "Ann Smith" {
+		t.Fatalf("calls %v", calls)
+	}
+	apps, _ := pbApps(st, "bk/"+sc.snaps["apps"][0].Path, sc)
+	if len(apps) != 2 || apps[0]["name"] != "Alpha" || apps[0]["apkBytes"].(int64) != 3 {
+		t.Fatalf("apps %v", apps)
+	}
+}

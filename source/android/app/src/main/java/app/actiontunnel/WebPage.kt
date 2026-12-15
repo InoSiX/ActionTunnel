@@ -48,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
  */
 object WebPage {
     var open by mutableStateOf<Pair<String, String>?>(null) // title, url
+    var progress by mutableStateOf(0)
 
     /** An address the cluster gave: absolute, or a path on the device the app is connected to. */
     fun show(title: String, url: String) {
@@ -60,6 +61,14 @@ object WebPage {
         val r = AppState.api("POST", "/api/webui/ticket", jobj("connector" to c.s("id")))
         show(c.s("name"), r.s("url"))
     }
+
+    /**
+     * 0.9.3: the open page's WebView is kept while the page is open, so locking the phone,
+     * switching apps or Android recreating the screen does not reload it (the page, what was
+     * typed and a running call stay as they were). It goes when the page is closed.
+     */
+    var kept: Pair<String, WebView>? = null
+    fun drop() { kept?.second?.let { w -> (w.parent as? android.view.ViewGroup)?.removeView(w); try { w.destroy() } catch (_: Exception) {} }; kept = null }
 
     fun pins(): Set<String> = AppState.conn?.site?.nodes?.flatMap { listOf(it.fp, it.nextFp) }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
 }
@@ -77,11 +86,14 @@ open class PinnedClient(private val pins: Set<String>) : WebViewClient() {
 fun WebPageHost() {
     val (title, url) = WebPage.open ?: return
     var web by remember { mutableStateOf<WebView?>(null) }
-    var progress by remember { mutableStateOf(0) }
-    var back by remember { mutableStateOf(false) }
     Dialog({ WebPage.open = null }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BackHandler { if (web?.canGoBack() == true) web?.goBack() else WebPage.open = null }
-        DisposableEffect(url) { onDispose { web?.destroy(); web = null } }
+        DisposableEffect(url) { onDispose {
+            // closed, or another page opened: the old one goes. Only left the screen: it stays.
+            web?.let { w -> (w.parent as? android.view.ViewGroup)?.removeView(w) }
+            if (WebPage.open?.second != url) WebPage.drop()
+            web = null
+        } }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -89,11 +101,18 @@ fun WebPageHost() {
                 IconButton({ openUrl(web?.url ?: url) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open in the browser") }
                 IconButton({ WebPage.open = null }) { Icon(Icons.Outlined.Close, "Close") }
             }
-            if (progress in 1..99) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
+            if (WebPage.progress in 1..99) LinearProgressIndicator({ WebPage.progress / 100f }, Modifier.fillMaxWidth())
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
-                    WebView(ctx).apply {
+                    WebPage.kept?.takeIf { it.first == url }?.second?.let { w ->
+                        (w.parent as? android.view.ViewGroup)?.removeView(w)
+                        (w.context as? android.content.MutableContextWrapper)?.baseContext = ctx
+                        web = w; return@AndroidView w
+                    }
+                    WebPage.drop()
+                    WebView(android.content.MutableContextWrapper(ctx)).apply {
                         web = this
+                        WebPage.kept = url to this
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
@@ -107,7 +126,7 @@ fun WebPageHost() {
                             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) = false
                         }
                         webChromeClient = object : android.webkit.WebChromeClient() {
-                            override fun onProgressChanged(view: WebView, p: Int) { progress = p; back = view.canGoBack() }
+                            override fun onProgressChanged(view: WebView, p: Int) { WebPage.progress = p }
                         }
                         loadUrl(url)
                     }
