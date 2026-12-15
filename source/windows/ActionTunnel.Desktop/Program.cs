@@ -1133,10 +1133,24 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:opacity:"))
             {
                 if (double.TryParse(msg.Substring(12), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var o))
-                    Opacity = Math.Max(0.25, Math.Min(1, o));
+                {
+                    // 0.9.2: only on a change. Setting Opacity or TopMost again re-applies the window's
+                    // styles and place in the stack: setting TopMost (even to off) lifts the window
+                    // over every other one, which the page did each time the pointer crossed it.
+                    var v = Math.Max(0.25, Math.Min(1, o));
+                    if (Math.Abs(Opacity - v) > 0.001) Opacity = v;
+                }
                 return true;
             }
-            if (msg.StartsWith("win:top:")) { TopMost = msg.EndsWith("1"); return true; }
+            if (msg.StartsWith("win:top:")) { var t = msg.EndsWith("1"); if (TopMost != t) TopMost = t; return true; }
+            // 0.9.2: the Windows 11 frame line, hidden while the window is see-through (DWMWA_BORDER_COLOR:
+            // DWMWA_COLOR_NONE, or DWMWA_COLOR_DEFAULT to bring it back). Ignored before Windows 11.
+            if (msg.StartsWith("win:border:"))
+            {
+                int c = msg.EndsWith("1") ? unchecked((int)0xFFFFFFFF) : unchecked((int)0xFFFFFFFE);
+                try { Native.DwmSetWindowAttribute(Handle, 34, ref c, 4); } catch { }
+                return true;
+            }
             // 0.7.7: the page asks for the size its controls need ("win:fit:W:H", in page pixels)
             if (msg.StartsWith("win:fit:")) { FitTo(msg.Substring(8)); return true; }
             if (msg.StartsWith("win:pop:")) { TrayContext.Current?.OpenPop(msg.Substring(8)); return true; }
