@@ -40,7 +40,7 @@ function gsSetOK(t){if(["general","connection","folders","power","updates"].incl
 function gsSubTabs(){const cv=()=>S.me.master||canAny("users.manage")||canAny("devices.pair");return[
  ["tasks","processes","Processes"],["tasks","services","Services"],["tasks","startup","Startup apps"],
  ["cloud","cloud","Cloud"],["cloud","remote","Remote storage"],
- ["backups","pcs","Windows PCs"],["backups","websites","Websites"],["backups","sync","Folder sync"],
+ ["backups","pcs","Windows PCs"],["backups","phones","Phone backups"],["backups","websites","Websites"],["backups","sync","Folder sync"],
  ["transfers","active","Active transfers",1],["transfers","scheduled","Saved and scheduled",1],["transfers","backups","PC backups",1],["transfers","done","Done transfers",1],
  ["tools","network","Diagnostics"],["tools","lan","Devices on the network"],["tools","adapters","Adapters and connections"],["tools","usage","Disk usage"],["tools","dupes","Duplicate files",canAny("files.read")],["tools","dnsfix","DNS troubleshooter"],["tools","shell","Shell"],["tools","scripts","Scripts"],["tools","logs","Logs and updates"],
  ["activities","chat","Chat"],["activities","voice","Voice (Mumble)"],["activities","media","Watch Together",canAny("files.read")],
