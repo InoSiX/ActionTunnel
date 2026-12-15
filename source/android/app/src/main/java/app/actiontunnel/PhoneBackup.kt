@@ -93,6 +93,10 @@ object PhoneBackup {
         return PhoneFolders.allAccess(ctx) || perms.all { androidx.core.content.ContextCompat.checkSelfPermission(ctx, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
     }
 
+    /** 0.9.2: the kinds chosen that Android does not allow yet. */
+    fun missing(ctx: Context, c: JSONObject = cfg) = BackupKind.entries.filter { it.on(c) && !it.allowed(ctx) }
+    fun anyChosen(c: JSONObject) = BackupKind.entries.any { it.on(c) }
+
     /** Puts the periodic job in place, or removes it, to match the settings. */
     fun schedule(ctx: Context) {
         val js = ctx.getSystemService(JobScheduler::class.java) ?: return
@@ -108,26 +112,60 @@ object PhoneBackup {
         js.schedule(ji)
     }
 
-    private data class Item(val uri: Uri, val name: String, val size: Long, val taken: Long, val mod: Long, val key: String)
+    private data class Item(val uri: Uri, val name: String, val size: Long, val taken: Long, val mod: Long, val key: String, val rel: String = "")
 
-    private fun scan(ctx: Context, videos: Boolean): List<Item> {
+    private fun query(ctx: Context, base: Uri, k: String, sel: String?): List<Item> {
         val out = mutableListOf<Item>()
-        val sources = mutableListOf("img" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-        if (videos) sources += "vid" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        for ((k, base) in sources) {
-            val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED)
-            ctx.contentResolver.query(base, cols, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cur ->
+        val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.RELATIVE_PATH)
+        try {
+            ctx.contentResolver.query(base, cols, sel, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cur ->
                 while (cur.moveToNext()) {
                     val id = cur.getLong(0); val size = cur.getLong(2)
                     if (size <= 0) continue
                     val mod = cur.getLong(4)
                     val taken = cur.getLong(3).takeIf { it > 0 } ?: (mod * 1000)
-                    out += Item(ContentUris.withAppendedId(base, id), cur.getString(1) ?: "$id", size, taken, mod, "$k:$id:$mod:$size")
+                    out += Item(ContentUris.withAppendedId(base, id), cur.getString(1) ?: "$id", size, taken, mod, "$k:$id:$mod:$size", cur.getString(5) ?: "")
                 }
             }
-        }
+        } catch (e: SecurityException) { if (k == "img" || k == "vid") throw e }
         return out
+    }
+
+    /** Photos and videos; 0.9.2: also only those in the camera folder (DCIM). */
+    private fun scan(ctx: Context, videos: Boolean, photos: Boolean = true, dcimOnly: Boolean = false): List<Item> {
+        val sel = if (dcimOnly) MediaStore.MediaColumns.RELATIVE_PATH + " LIKE 'DCIM/%'" else null
+        val out = mutableListOf<Item>()
+        if (photos) out += query(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "img", sel)
+        if (videos) out += query(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "vid", sel)
+        return out
+    }
+
+    /** 0.9.2: everything chosen that is a file on the phone (photos, videos, music, documents). */
+    private fun scanAll(ctx: Context, c: JSONObject): List<Item> {
+        val out = mutableListOf<Item>()
+        val p = BackupKind.PHOTOS.on(c) && BackupKind.PHOTOS.allowed(ctx); val v = BackupKind.VIDEOS.on(c) && BackupKind.VIDEOS.allowed(ctx)
+        if (p || v) out += scan(ctx, v, p, c.s("which") == "dcim")
+        if (BackupKind.MUSIC.on(c) && BackupKind.MUSIC.allowed(ctx)) out += query(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "aud", null)
+        if (BackupKind.DOCS.on(c) && BackupKind.DOCS.allowed(ctx)) out += query(ctx, MediaStore.Files.getContentUri("external"), "doc",
+            "media_type IN (0,6) AND mime_type IS NOT NULL AND (relative_path LIKE 'Documents/%' OR relative_path LIKE 'Download/%')" +
+                " AND relative_path NOT LIKE 'Download/Action Tunnel%'")
+        return out
+    }
+
+    /** The phone's folder under [top], without [top] itself repeated ("Music/Artist/" under Music is "Music/Artist"). */
+    private fun under(dst: String, top: String, rel: String): String {
+        val parts = rel.trim('/').split('/').filter { it.isNotEmpty() && it != "." && it != ".." }
+        val rest = if (parts.firstOrNull().equals(top, true)) parts.drop(1) else parts
+        return (listOf("$dst/$top") + rest).joinToString("/")
+    }
+
+    private fun folderFor(dst: String, c: JSONObject, it: Item, fmt: SimpleDateFormat): String = when (it.key.substringBefore(':')) {
+        "aud" -> under(dst, "Music", it.rel)
+        "doc" -> under(dst, "Documents", it.rel)
+        else -> if (c.s("layout") == "phone" && it.rel.isNotBlank())
+            (listOf(dst) + it.rel.trim('/').split('/').filter { p -> p.isNotEmpty() && p != "." && p != ".." }).joinToString("/")
+            else "$dst/${fmt.format(Date(it.taken))}"
     }
 
     private fun sha256(ctx: Context, u: Uri): String? = try {
@@ -138,7 +176,7 @@ object PhoneBackup {
 
     /** One pass. Returns a summary for the screen and the notification. */
     suspend fun run(ctx: Context): String = lock.withLock {
-        withContext(Dispatchers.Main) { running = true; progress = "Looking for new photos…"; KeepAlive.hold(ctx) }
+        withContext(Dispatchers.Main) { running = true; progress = "Looking for new files…"; KeepAlive.hold(ctx) }
         var msg = "stopped"
         try {
             msg = withContext(Dispatchers.IO) { pass(ctx) }
@@ -158,14 +196,29 @@ object PhoneBackup {
         val c = cfg
         val dst = c.s("dst").trimEnd('/')
         if (dst.isEmpty()) return "No destination chosen yet"
-        if (!mediaPermission(ctx)) return "Action Tunnel may not read photos and videos: open Phone backup in the app to allow it"
+        if (!anyChosen(c)) return "Nothing chosen to back up"
         val conn = AppState.conn ?: return "Not signed in to a cluster"
         if (conn.addr.isEmpty() && !conn.connect()) return "The cluster is not reachable from here"
         val idx = loadIndex(ctx)
         val done = idx.optJSONObject("done") ?: JSONObject().also { idx.put("done", it) }
         val hashes = idx.optJSONObject("hashes") ?: JSONObject().also { idx.put("hashes", it) }
-        val todo = scan(ctx, c.optBoolean("videos", true)).filter { !done.has(it.key) }
-        if (todo.isEmpty()) return "Up to date"
+        val notes = mutableListOf<String>()
+        missing(ctx, c).takeIf { it.isNotEmpty() }?.let { m -> notes += "not allowed yet: " + m.joinToString(", ") { it.label.lowercase() } }
+        // 0.9.2: contacts, messages and call log first (small), then apps, then the files
+        for (k in listOf(BackupKind.CONTACTS, BackupKind.SMS, BackupKind.CALLS)) {
+            if (!k.on(c) || !k.allowed(ctx)) continue
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            withContext(Dispatchers.Main) { progress = "Saving ${k.label.lowercase()}…"; KeepAlive.backup = progress }
+            try { snapshot(ctx, conn, dst, k, idx)?.let { notes += it } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { notes += "${k.label.lowercase()} failed: ${e.message ?: ""}" }
+        }
+        if (BackupKind.APPS.on(c)) try { backupApps(ctx, conn, dst, idx)?.let { notes += it } }
+            catch (e: kotlinx.coroutines.CancellationException) { saveIndex(ctx, idx); throw e }
+            catch (e: Exception) { notes += "apps failed: ${e.message ?: ""}" }
+        saveIndex(ctx, idx)
+        val todo = scanAll(ctx, c).filter { !done.has(it.key) }
+        if (todo.isEmpty()) return (listOf("Files up to date") + notes).joinToString(" · ")
         val fmt = SimpleDateFormat("yyyy/MM", Locale.US)
         val listed = mutableMapOf<String, Map<String, Long>>()
         var sent = 0; var same = 0; var bytesSent = 0L; var failed = 0; var lastErr = ""
@@ -174,7 +227,7 @@ object PhoneBackup {
             withContext(Dispatchers.Main) { progress = "Checking ${i + 1} of ${todo.size}: ${it.name}"; KeepAlive.backup = progress }
             val h = sha256(ctx, it.uri) ?: continue
             if (hashes.has(h)) { done.put(it.key, h); same++; continue }
-            val folder = "$dst/${fmt.format(Date(it.taken))}"
+            val folder = folderFor(dst, c, it, fmt)
             val there = listed.getOrPut(folder) {
                 try { AppState.api("GET", "/api/fs/list?loc=${enc(folder)}").a("entries").objs().filter { e -> !e.b("dir") }.associate { e -> e.s("name") to e.l("size") } }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -199,7 +252,69 @@ object PhoneBackup {
         return listOfNotNull(
             if (sent > 0) "$sent sent (${bytes(bytesSent.toDouble())})" else null,
             if (same > 0) "$same already there" else null,
-            if (failed > 0) "$failed failed: $lastErr" else null).joinToString(" · ").ifEmpty { "Up to date" }
+            if (failed > 0) "$failed failed: $lastErr" else null).plus(notes).joinToString(" · ").ifEmpty { "Up to date" }
+    }
+
+    private const val KEEP = KEEP_SHOWN
+    private val stamp = SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US)
+
+    /**
+     * 0.9.2: contacts, messages or call log as one dated file in "<dst>/<Contacts|Messages|Call log>",
+     * written only when something changed; the newest [KEEP] stay, older ones are removed.
+     */
+    private suspend fun snapshot(ctx: Context, conn: SiteConn, dst: String, k: BackupKind, idx: JSONObject): String? {
+        val snap = idx.optJSONObject("snap") ?: JSONObject().also { idx.put("snap", it) }
+        val fp = PhoneData.fingerprint(ctx, k)
+        if (fp.isNotEmpty() && snap.optString(k.key + ".fp") == fp) return null
+        val (folder, ext) = when (k) { BackupKind.CONTACTS -> "Contacts" to "vcf"; BackupKind.SMS -> "Messages" to "xml"; else -> "Call log" to "xml" }
+        val f = File(ctx.cacheDir, "phone-backup-${k.key}.$ext")
+        try {
+            val n = when (k) { BackupKind.CONTACTS -> PhoneData.contacts(ctx, f); BackupKind.SMS -> PhoneData.messages(ctx, f); else -> PhoneData.calls(ctx, f) }
+            val h = sha256(ctx, Uri.fromFile(f)) ?: return null
+            if (snap.optString(k.key + ".sha") == h) { snap.put(k.key + ".fp", fp); return null }
+            upload(ctx, conn, Uri.fromFile(f), "$dst/$folder/$folder ${stamp.format(Date())}.$ext")
+            snap.put(k.key + ".fp", fp).put(k.key + ".sha", h)
+            prune("$dst/$folder", "$folder ", ".$ext")
+            return "$n ${when (k) { BackupKind.CONTACTS -> "contacts"; BackupKind.SMS -> "messages"; else -> "calls" }} saved"
+        } finally { f.delete() }
+    }
+
+    /** Removes all but the newest [KEEP] dated files whose names start with [prefix]. */
+    private suspend fun prune(folder: String, prefix: String, ext: String) {
+        try {
+            val names = AppState.api("GET", "/api/fs/list?loc=${enc(folder)}").a("entries").objs()
+                .filter { !it.b("dir") && it.s("name").startsWith(prefix) && it.s("name").endsWith(ext) }.map { it.s("name") }.sortedDescending()
+            names.drop(KEEP).forEach { AppState.api("POST", "/api/fs/op", JSONObject().put("op", "delete").put("loc", "$folder/$it")) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+    }
+
+    /** 0.9.2: each installed app's APK files, once per version, plus a dated list of all apps. */
+    private suspend fun backupApps(ctx: Context, conn: SiteConn, dst: String, idx: JSONObject): String? {
+        val done = idx.optJSONObject("done") ?: JSONObject().also { idx.put("done", it) }
+        val apps = PhoneData.apps(ctx)
+        var sent = 0
+        val snap = idx.optJSONObject("snap") ?: JSONObject().also { idx.put("snap", it) }
+        val fp = apps.joinToString(",") { "${it.pkg}:${it.code}" }.hashCode().toString()
+        if (snap.optString("apps.fp") != fp) {
+            val f = File(ctx.cacheDir, "phone-backup-apps.json")
+            try {
+                PhoneData.appList(apps, f)
+                upload(ctx, conn, Uri.fromFile(f), "$dst/Apps/App list ${stamp.format(Date())}.json")
+                prune("$dst/Apps", "App list ", ".json")
+                snap.put("apps.fp", fp)
+            } finally { f.delete() }
+        }
+        for ((i, a) in apps.withIndex()) {
+            val key = "apk:${a.pkg}:${a.code}"
+            if (done.has(key)) continue
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            withContext(Dispatchers.Main) { progress = "App ${i + 1} of ${apps.size}: ${a.label}"; KeepAlive.backup = progress }
+            val folder = "$dst/Apps/${a.label.replace(Regex("[\\\\/:*?\"<>|]"), "-").trim()} (${a.pkg})/${a.version.replace(Regex("[\\\\/:*?\"<>|]"), "-").ifEmpty { a.code.toString() }}"
+            for (f in a.files) upload(ctx, conn, Uri.fromFile(f), "$folder/${f.name}")
+            done.put(key, a.code); sent++
+            if (sent % 5 == 0) saveIndex(ctx, idx)
+        }
+        return if (sent > 0) "$sent apps saved" else null
     }
 
     private suspend fun upload(ctx: Context, conn: SiteConn, uri: Uri, loc: String) {
@@ -257,6 +372,8 @@ object PhoneBackup {
     fun reset(ctx: Context) { indexFile(ctx).delete(); update("total" to 0) }
 }
 
+const val KEEP_SHOWN = 10
+
 class PhoneBackupJob : JobService() {
     private var job: kotlinx.coroutines.Job? = null
     override fun onStartJob(params: JobParameters): Boolean {
@@ -278,7 +395,7 @@ class PhoneBackupJob : JobService() {
 fun PhoneBackupScreen() {
     val ctx = AppState.ctx
     var c by remember { mutableStateOf(PhoneBackup.cfg) }
-    var perm by remember { mutableStateOf(PhoneBackup.mediaPermission(ctx)) }
+    var missing by remember { mutableStateOf(PhoneBackup.missing(ctx)) }
     var roots by remember { mutableStateOf(JSONObject()) }
     var pick by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf(false) }
@@ -286,24 +403,71 @@ fun PhoneBackupScreen() {
     var checking by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(PhoneBackup.cfg.optInt("keepDays", 30)) }
     LaunchedEffect(Unit) { try { roots = AppState.api("GET", "/api/fs/roots") } catch (_: Exception) {} }
-    Every(2000) { perm = PhoneBackup.mediaPermission(ctx) }
-    fun save(vararg p: Pair<String, Any?>) { PhoneBackup.update(*p); c = PhoneBackup.cfg; PhoneBackup.schedule(ctx) }
+    Every(2000) { missing = PhoneBackup.missing(ctx) }
+    fun save(vararg p: Pair<String, Any?>) { PhoneBackup.update(*p); c = PhoneBackup.cfg; PhoneBackup.schedule(ctx); missing = PhoneBackup.missing(ctx) }
+    // 0.9.2: each kind asks Android for its own permission, explained first
+    fun allow(k: BackupKind) = AppState.scope.launchSafe {
+        when (k) {
+            BackupKind.DOCS -> PhoneFolders.askAllAccess(ctx)
+            BackupKind.PHOTOS, BackupKind.VIDEOS -> Act.media?.invoke()
+            BackupKind.APPS -> {}
+            else -> if (Explain.ask(k.label, k.why())) {
+                val ok = Act.perms?.invoke(k.perms()) ?: false
+                if (!ok && k == BackupKind.SMS) AppState.toast("Android did not allow it. If it says \"restricted\", tap App info, then ⋮ › Allow restricted settings, and try again.")
+            }
+        }
+        missing = PhoneBackup.missing(ctx)
+    }
+    fun appInfo() = try {
+        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Copies this phone's photos and videos to a folder in your cluster, sorted by year and month. Each file is sent once. Nothing on the phone is changed or removed unless you choose Free up space below.", fontSize = 14.sp)
-        if (!perm) Banner("Action Tunnel needs to read photos and videos for this.", warnC()) {
-            androidx.compose.material3.TextButton({ AppState.scope.launchSafe { Act.media?.invoke(); perm = PhoneBackup.mediaPermission(ctx) } }) { Text("Allow") }
+        Text("Copies what you choose from this phone to a folder in your cluster: photos, videos, music, documents, contacts, messages, call log and apps. Each file is sent once. Nothing on the phone is changed or removed unless you choose Free up space below.", fontSize = 14.sp)
+        if (missing.isNotEmpty()) Banner("Android has not allowed: ${missing.joinToString(", ") { it.label.lowercase() }}. Those are skipped until you allow them.", warnC()) {
+            androidx.compose.material3.TextButton({ allow(missing.first()) }) { Text("Allow") }
         }
         Card(padding = 12) {
             Text("Back up to", fontWeight = FontWeight.SemiBold)
             Text(if (c.s("dst").isEmpty()) "Not chosen yet" else locLabel(c.s("dst")), color = if (c.s("dst").isEmpty()) warnC() else muted(), fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ pick = true }) { Text(if (c.s("dst").isEmpty()) "Choose a folder" else "Change") }
-                if (c.s("dst").isNotEmpty()) OutlinedButton({ browse = true }) { Text("View backed-up photos") }
+                if (c.s("dst").isNotEmpty()) OutlinedButton({ browse = true }) { Text("View the backup") }
             }
         }
         Card(padding = 12) {
+            Text("What to back up", fontWeight = FontWeight.SemiBold)
+            BackupKind.entries.forEach { k ->
+                val on = k.on(c)
+                CheckRow(k.label, on) { save(k.key to !on); if (!on && !k.allowed(ctx)) allow(k) }
+                if (on) Column(Modifier.padding(start = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (k.note.isNotEmpty()) Text(k.note, color = muted(), fontSize = 12.sp)
+                    if (k.limit.isNotEmpty()) Text(k.limit, color = warnC(), fontSize = 12.sp)
+                    if (k in missing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Not allowed yet", color = crit(), fontSize = 12.sp)
+                        androidx.compose.material3.TextButton({ allow(k) }) { Text("Allow") }
+                        if (k == BackupKind.SMS || k == BackupKind.CALLS) androidx.compose.material3.TextButton({ appInfo() }) { Text("App info") }
+                    }
+                    // photos: the whole phone or the camera folder only, and how they are arranged
+                    if (k == BackupKind.VIDEOS || (k == BackupKind.PHOTOS && !BackupKind.VIDEOS.on(c))) {
+                        Text("Which photos and videos", fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            androidx.compose.material3.FilterChip(c.s("which") != "dcim", { save("which" to "all") }, { Text("All on the phone", fontSize = 12.sp) })
+                            androidx.compose.material3.FilterChip(c.s("which") == "dcim", { save("which" to "dcim") }, { Text("Camera folder (DCIM)", fontSize = 12.sp) })
+                        }
+                        Text("Folders in the backup", fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            androidx.compose.material3.FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
+                            androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone (DCIM/Camera…)", fontSize = 12.sp) })
+                        }
+                        Text("A change applies to files backed up from now on; files already sent stay where they are.", color = muted(), fontSize = 12.sp)
+                    }
+                }
+            }
+            Text("Contacts, messages and call log are saved as a new dated file whenever they change; the newest $KEEP_SHOWN of each are kept.", color = muted(), fontSize = 12.sp)
+        }
+        Card(padding = 12) {
             CheckRow("Back up automatically", c.b("on")) { if (c.s("dst").isEmpty()) pick = true else save("on" to !c.b("on")) }
-            CheckRow("Videos too", c.optBoolean("videos", true)) { save("videos" to !c.optBoolean("videos", true)) }
             CheckRow("Only while charging", c.b("charging")) { save("charging" to !c.b("charging")) }
             CheckRow("Also on mobile data (uses your data plan)", c.b("anyNetwork")) { save("anyNetwork" to !c.b("anyNetwork")) }
             Text("Android runs it about every ${c.l("hours", 6)} hours when these conditions are met, and never when the battery is low.", color = muted(), fontSize = 12.sp)
@@ -316,7 +480,7 @@ fun PhoneBackupScreen() {
             }
             // 0.7.5: across the whole box, at its bottom
             Button({ AppState.scope.launchSafe { PhoneBackup.run(ctx); c = PhoneBackup.cfg } }, Modifier.fillMaxWidth().height(48.dp),
-                enabled = !PhoneBackup.running && perm && c.s("dst").isNotEmpty()) { Text(if (PhoneBackup.running) "Backing up…" else "Back up now") }
+                enabled = !PhoneBackup.running && PhoneBackup.anyChosen(c) && c.s("dst").isNotEmpty()) { Text(if (PhoneBackup.running) "Backing up…" else "Back up now") }
         }
         // 0.7.5: remove from the phone what is safely in the cluster, after checking each copy there
         if (c.s("dst").isNotEmpty() && c.l("total") > 0) Card(padding = 12) {
@@ -381,7 +545,7 @@ fun BackupBrowser(root: String, onDone: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (path != root) androidx.compose.material3.IconButton({ path = path.substringBeforeLast('/') }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, "Up") }
                 Column(Modifier.weight(1f)) {
-                    Text("Backed-up photos", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text("Phone backup", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     Text(locLabel(path), color = muted(), fontSize = 12.sp, maxLines = 1)
                 }
                 androidx.compose.material3.IconButton(onDone) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Close, "Close") }

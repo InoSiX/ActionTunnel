@@ -240,6 +240,17 @@ class MainActivity : FragmentActivity() {
         return d.await()
     }
 
+    private var anyPerm: CompletableDeferred<Boolean>? = null
+    private val anyLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> val d = anyPerm; anyPerm = null; d?.complete(r.values.all { it }) }
+    /** 0.9.2: any runtime permissions (phone backup's contacts, messages, call log, music); the caller explains first. */
+    suspend fun anyPermission(perms: Array<String>): Boolean {
+        if (perms.all { ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) return true
+        val d = CompletableDeferred<Boolean>()
+        anyPerm?.complete(false); anyPerm = d
+        anyLauncher.launch(perms)
+        return d.await()
+    }
+
     private var micPerm: CompletableDeferred<Boolean>? = null
     private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { val d = micPerm; micPerm = null; d?.complete(it) }
     /** The microphone, for voice chat in the full interface (0.7.2). */
@@ -276,6 +287,7 @@ class MainActivity : FragmentActivity() {
     private val hookMic: suspend () -> Boolean = { micPermission() }
     private val hookStorage: suspend () -> Boolean = { storagePermission() }
     private val hookMedia: suspend () -> Boolean = { mediaPermission() }
+    private val hookPerms: suspend (Array<String>) -> Boolean = { anyPermission(it) }
     private val hookNotify: suspend () -> Boolean = { notifyPermission() }
     private val hookBiometric: suspend (String) -> Boolean = { what -> biometric(what) }
     private val hookScan: suspend () -> String? = { scanQr() }
@@ -304,6 +316,7 @@ class MainActivity : FragmentActivity() {
         Act.storage = hookStorage
         enableEdgeToEdge()
         Act.media = hookMedia
+        Act.perms = hookPerms
         Act.notify = hookNotify // asked after sign-in, explained first (0.7.4)
         AppState.biometric = hookBiometric
         Act.scan = hookScan
@@ -318,6 +331,7 @@ class MainActivity : FragmentActivity() {
         if (Act.mic === hookMic) Act.mic = null
         if (Act.storage === hookStorage) Act.storage = null
         if (Act.media === hookMedia) Act.media = null
+        if (Act.perms === hookPerms) Act.perms = null
         if (Act.notify === hookNotify) Act.notify = null
         if (AppState.biometric === hookBiometric) AppState.biometric = null
         if (Act.scan === hookScan) Act.scan = null
@@ -328,6 +342,7 @@ class MainActivity : FragmentActivity() {
         delDone?.complete(false); delDone = null
         photoResult?.complete(null); photoResult = null
         storagePerm?.complete(false); storagePerm = null
+        anyPerm?.complete(false); anyPerm = null
         mediaPerm?.complete(false); mediaPerm = null
         micPerm?.complete(false); micPerm = null
         vpnPerm?.complete(false); vpnPerm = null
@@ -424,6 +439,7 @@ object Act {
     var storage: (suspend () -> Boolean)? = null
     var notify: (suspend () -> Boolean)? = null
     var media: (suspend () -> Boolean)? = null
+    var perms: (suspend (Array<String>) -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
 }
