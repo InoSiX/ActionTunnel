@@ -61,7 +61,11 @@ const TILES={
  fanRing:{name:"Fan",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3]],draw:function(m){const f=fanMain(m);if(needDriver(m))return noDriver();const t=arguments[2]||{w:2,h:2};return `<div class="fanw${t.w>t.h?" row":""}"><span class="fanico">${fanSVG(f,"100%")}</span><span class="fanv"><b class="num">${f>0?Math.round(f):"–"}</b><span class="muted">RPM</span></span></div>`}},
  cpuGauge:{name:"CPU gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(m.cpu,"CPU")},
  memGauge:{name:"Memory gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(memPct(m),"Memory")},
- hottest:{name:"Hottest sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],draw:m=>{const t=sensorsOf(m,"temp").filter(s=>s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox xl"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(t.name)}</span></div>`:'<p class="xs muted">No sensors.</p>'}},
+ // 0.9.2: the sensors that count can be chosen in the tile menu (a loose probe can read 100 °C)
+ hottest:{name:"Hottest sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],items:m=>sensorsOf(m,"temp").map(s=>[s.hw+"|"+s.name,tempName(S.node,s.name)+" · "+s.hw+(s.value>0?" ("+temp(s.value)+")":"")]),
+  draw:(m,on)=>{const t=sensorsOf(m,"temp").filter(s=>on(s.hw+"|"+s.name)&&s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox xl"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(tempName(S.node,t.name))}</span></div>`:'<p class="xs muted">No sensors shown. Choose them in the tile menu.</p>'}},
+ // 0.9.2: Wake-on-LAN for one chosen device (a Cluster Node or another device), asked to confirm first
+ wakeBtn:{name:"Wake on LAN",widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[2,2]],single:true,items:()=>wakeTargets().map(d=>[d.id,d.name]),draw:(m,on,t)=>wakeTileHTML(t)},
  sensor:{name:"Single sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
   draw:(m,on,t)=>{const s=(m.sensors||[]).find(s=>t.pick===s.hw+"|"+s.name+"|"+s.kind);if(!s)return '<p class="xs muted">Choose a sensor from the tile menu.</p>';
    const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center fitbox xl"><span class="fitv">${v}</span><span class="fitl muted" title="${esc(s.name+" · "+s.hw)}">${esc(s.name)}</span></div>`}},
@@ -171,18 +175,28 @@ function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols(
  g.classList.toggle("editing",!!MG.edit);
  g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(t.title||T.name)}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${esc(t.id)}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${esc(t.id)}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
-  <button class="btn icon ghost sm" data-act="monTile" data-arg="${esc(t.id)}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit&&T.sizes.length>1?`<span class="rz" data-rz="${esc(t.id)}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
+  <button class="btn icon ghost sm" data-act="monTile" data-arg="${esc(t.id)}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit?`<span class="rz" data-rz="${esc(t.id)}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles()}
+// 0.9.2: tiles take any size. A size the tile was not drawn for shows the drawing of its
+// nearest designed shape, scaled up or down to fill it with its proportions kept.
+const MAXH=24;
+function baseSize(T,t){if(!t||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return null;const r=Math.log(t.w/t.h),a=t.w*t.h;
+ return T.sizes.slice().sort((x,y)=>Math.abs(Math.log(x[0]/x[1])-r)-Math.abs(Math.log(y[0]/y[1])-r)||((x[0]*x[1]<=a)===(y[0]*y[1]<=a)?(x[0]*x[1]<=a?y[0]*y[1]-x[0]*x[1]:x[0]*x[1]-y[0]*y[1]):(x[0]*x[1]<=a?-1:1)))[0]}
+// sizes come from the layout, not the screen, so a tile still sliding to its new size scales right
+function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const tile=el.closest(".tile");if(!tile)return;
+ const ow=tile.clientWidth-el.clientWidth,oh=tile.clientHeight-el.clientHeight,b=px({w:+w.dataset.bw,h:+w.dataset.bh}),a=px(t),bw=Math.max(20,b.width-ow),bh=Math.max(20,b.height-oh),aw=Math.max(20,a.width-ow),ah=Math.max(20,a.height-oh);
+ const k=Math.min(aw/bw,ah/bh);Object.assign(w.style,{width:bw+"px",height:bh+"px",transform:`scale(${k})`,left:((aw-bw*k)/2)+"px",top:((ah-bh*k)/2)+"px"})}
 function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
 function placeAll(skip){const g=$("#mgrid");let rows=0;
  MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
  g.style.height=(rows*(CELL+GAP))+"px"}
 function fillTiles(){const m=MG.m,g=$("#mgrid");
  if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p><button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
- MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];let html;try{html=TILES[t.type].draw(m,on,t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
+ MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];const bs=baseSize(TILES[t.type],t);let html;try{html=TILES[t.type].draw(m,on,bs?Object.assign({},t,{w:bs[0],h:bs[1]}):t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
+  if(bs)html=`<div class="tscale" data-bw="${bs[0]}" data-bh="${bs[1]}">${html}</div>`;
   // 0.7.6: unchanged tiles are left alone (a to-do being typed, a list scrolled), and a tile
   // that scrolls gets room between its scroll bar and its values
-  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}tileFit(el)})}
+  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}tileScale(el,t);tileFit(el.querySelector(".tscale")||el)})}
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
@@ -203,14 +217,14 @@ document.addEventListener("pointermove",e=>{if(MG.rs){moveResize(e);return}const
 const endDrag=()=>{if(MG.rs){const r=MG.rs;MG.rs=null;r.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();fillTiles();saveLayout();return}const d=MG.drag;if(!d)return;MG.drag=null;d.ph.remove();d.el.classList.remove("dragging");packTiles(MG.tiles,MG.cols);placeAll();if(d.moved)saveLayout()};
 document.addEventListener("pointerup",endDrag);document.addEventListener("pointercancel",endDrag);
 
-// ---- resizing: drag the corner; the tile snaps to the nearest of its sizes ----
+// ---- resizing: drag the corner to any size in whole squares (0.9.2: no fixed list) ----
 function startResize(e,h){const t=MG.tiles.find(x=>x.id===h.dataset.rz);if(!t)return;e.preventDefault();const el=h.closest(".tile");
  MG.rs={t,el,x0:e.clientX,y0:e.clientY,w0:t.w,h0:t.h,orig:MG.tiles.map(x=>({x:x.x,y:x.y,w:x.w,h:x.h}))};el.classList.add("dragging");h.setPointerCapture(e.pointerId)}
 function moveResize(e){const r=MG.rs,T=TILES[r.t.type],step=CELL+GAP;
  const ww=r.w0+(e.clientX-r.x0)/step,hh=r.h0+(e.clientY-r.y0)/step;
- const best=T.sizes.filter(s=>s[0]<=MG.cols).reduce((b,s)=>{const d=Math.hypot(s[0]-ww,s[1]-hh);return !b||d<b.d?{s,d}:b},null);if(!best)return;
+ const best={s:[Math.max(1,Math.min(MG.cols,Math.round(ww))),Math.max(1,Math.min(MAXH,Math.round(hh)))]};
  if(best.s[0]===r.t.w&&best.s[1]===r.t.h)return;
- MG.tiles.forEach((x,i)=>{x.x=r.orig[i].x;x.y=r.orig[i].y});r.t.w=best.s[0];r.t.h=best.s[1];packTiles(MG.tiles,MG.cols,r.t);placeAll()}
+ MG.tiles.forEach((x,i)=>{x.x=r.orig[i].x;x.y=r.orig[i].y});r.t.w=best.s[0];r.t.h=best.s[1];packTiles(MG.tiles,MG.cols,r.t);placeAll();fillTiles()}
 ACT.monSize=a=>{const t=MG.tiles.find(x=>x.id===a);if(!t)return;const L=sizesBy(TILES[t.type]).filter(s=>s[0]<=MG.cols);const i=L.findIndex(s=>s[0]===t.w&&s[1]===t.h);const n=L[(i+1)%L.length];t.w=n[0];t.h=n[1];packTiles(MG.tiles,MG.cols,t);placeAll();fillTiles();saveLayout()};
 ACT.monEdit=()=>{MG.edit=!MG.edit;if(!MG.edit)saveLayout();route()};
 ACT.monReset=async()=>{if(!await confirmDo("Put this device's Monitor back to the default tiles?","Reset"))return;if(S.prefs.mon){delete S.prefs.mon[monKey()];delete S.prefs.mon[S.phone?"_phone":"_default"]}MG.tiles=monLayout();saveLayout();route()};
@@ -218,7 +232,7 @@ addEventListener("hashchange",()=>{if(S.view!=="monitor"&&MG.edit){MG.edit=false
 
 // ---- tile menu, adding tiles, options ----
 ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const items=typeof T.items==="function"?T.items(MG.m||{}):(T.items||[]);
- const f=[{key:"size",label:"Size (squares)",type:"select",value:t.w+"x"+t.h,options:sizesBy(T).map(s=>[s[0]+"x"+s[1],s[0]+" × "+s[1]+(s===T.sizes[0]?" (default)":"")])}];
+ const f=[{key:"sw",label:"Width (squares)",type:"number",min:1,max:MG.cols,value:t.w,help:"Default "+T.sizes[0][0]+" × "+T.sizes[0][1]},{key:"sh",label:"Height (squares)",type:"number",min:1,max:MAXH,value:t.h}];
  if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items});
  else if(items.length)items.forEach((it,i)=>f.push({key:"i"+i,label:it[1],type:"check",value:!(t.hide||{})[it[0]]}));
  if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
@@ -226,7 +240,7 @@ ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const i
  const fans=t.type==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
  const temps=t.type==="temps"?sensorsOf(MG.m||{},"temp").filter(s=>s.value>0&&s.value<150):[];temps.forEach((s,i)=>f.push({key:"tn"+i,label:"Name for "+s.name+" ("+s.hw+")",value:tempName(S.node,s.name)}));
  const r=await dialog({title:t.title||T.name,body:!T.single&&items.length?'<p class="small muted">Line items shown in this tile:</p>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${esc(a)}">Remove tile</button>`});
- if(!r)return;const [w,h]=r.size.split("x").map(Number);t.w=w;t.h=h;
+ if(!r)return;t.w=Math.max(1,Math.min(MG.cols,Math.round(+r.sw)||t.w));t.h=Math.max(1,Math.min(MAXH,Math.round(+r.sh)||t.h));
  if(T.single)t.pick=r.pick;else{t.hide={};items.forEach((it,i)=>{if(!r["i"+i])t.hide[it[0]]=true})}
  if(t.type==="note")t.text=r.text;
  {const nt=(r.title||"").trim();if(nt&&nt!==T.name)t.title=nt.slice(0,40);else delete t.title}
@@ -247,7 +261,7 @@ document.addEventListener("toggle",e=>{const d=e.target;if(!d.dataset||!d.datase
 ACT.monRemove=a=>{const d=$("#dlg");if(d.open)d.close();MG.tiles=MG.tiles.filter(x=>x.id!==a);saveLayout();buildGrid()};
 ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK).sort((a,b)=>(b[1].modern||0)-(a[1].modern||0));
  // 0.7.1: the chosen kind is shown as it will look, at its first size, with this device's readings
- const r=await dialog({title:"Add a tile",wide:true,body:`<div class="tpick"><div class="addgrid">${list.map(([k,T],i)=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}" ${i===0?"checked":""}><span><b>${esc(T.name)}</b>${T.modern?' <span class="pill acc xs">New</span>':""}<br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes.map(s=>s[0]+"×"+s[1]).join(", ")}</span></span></label>`).join("")}</div>
+ const r=await dialog({title:"Add a tile",wide:true,body:`<div class="tpick"><div class="addgrid">${list.map(([k,T],i)=>`<label class="chk card" style="padding:10px"><input type="radio" name="type" value="${k}" ${i===0?"checked":""}><span><b>${esc(T.name)}</b>${T.modern?' <span class="pill acc xs">New</span>':""}<br><span class="xs muted">${T.widget?"Widget":"Section"} · ${T.sizes[0][0]}×${T.sizes[0][1]}, any size</span></span></label>`).join("")}</div>
   <div class="tprev"><p class="xs muted">Preview</p><div id="tprev"></div></div></div>`,ok:"Add",
   init:d=>{const show=()=>{const x=d.querySelector('[name="type"]:checked');if(x)monPreview(d.querySelector("#tprev"),x.value)};d.addEventListener("change",show);show()}});
  const k=r&&r.type;if(!k)return;const T=TILES[k];
@@ -351,3 +365,14 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
  else if(t.type==="todo"){const l=t.todo||[];body=`${t.todoTitle?`<h3>${esc(t.todoTitle)}</h3>`:""}<p class="small">${l.filter(x=>x.d).length} of ${l.length} done</p>`+l.map(x=>`<div><p class="small" style="${x.d?"text-decoration:line-through;opacity:.6":""}">${x.d?"☑":"☐"} ${esc(x.t)}</p>${x.n?`<p class="xs muted" style="white-space:pre-wrap;margin-left:22px">${esc(x.n)}</p>`:""}</div>`).join("")}
  else{ACT.sysInfo&&ACT.sysInfo(S.node);return}
  await dialog({title:nm,wide:true,cancel:"Close",body:`<div class="col">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`})}
+
+// ---------- 0.9.2: Wake on LAN widget ----------
+// One device per widget (tile menu › Show): another Cluster Node, or one of the other devices
+// saved for Wake-on-LAN. Pressing it asks first, then sends the wake like Home does.
+function wakeTargets(){return (S.site.nodes||[]).filter(n=>n.id!==S.node&&can("power.wake",n.id)).map(n=>({id:n.id,name:n.name,node:n})).concat((S.site.wakeDevices||[]).map(d=>({id:d.id,name:d.name})))}
+function wakeTileHTML(t){const l=wakeTargets(),d=l.find(x=>x.id===t.pick)||(!t.pick&&l[0]);if(!d)return '<p class="xs muted">No device to wake. Cluster Nodes and the devices saved for Wake-on-LAN (Admin › Devices) can be picked from the tile menu.</p>';
+ const n=d.node,on=n&&n.online,waking=n&&n.waking&&n.waking.state==="waking";
+ const st=on?'<span class="good">Online</span>':waking?'<span class="warn">Waking…</span>':n&&n.noWake?"Wake-on-LAN off":n?esc(offLabel(n)):"Press to wake";
+ return `<button class="btn ghost wolw" data-act="wakeAsk" data-arg="${esc(d.id)}" ${on?"disabled":""} title="${on?esc(d.name)+" is online":"Wake "+esc(d.name)}"><span class="fitv ${on?"good":"acc"}">${svg("bolt",16)} ${esc(d.name)}</span><span class="fitl muted">${st}</span></button>`}
+ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;
+ if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;ACT.wake(a)};
