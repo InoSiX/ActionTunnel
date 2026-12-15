@@ -275,7 +275,7 @@ fun WebsitesScreen() {
                         scope.launch {
                             try {
                                 AppState.api("POST", "/api/jobs", jobj("mode" to "website", "src" to org.json.JSONArray(listOf(x.s("url"))), "dst" to x.s("dst"), "depth" to x.optInt("depth", 3),
-                                    "maxPages" to x.optInt("maxPages", 500), "maxMb" to x.optInt("maxMb", 4096), "subs" to x.optBoolean("subs"), "website" to w.s("id"), "exec" to x.s("exec"), "wake" to true,
+                                    "maxPages" to x.optInt("maxPages", 500), "maxMb" to x.optInt("maxMb", 4096), "subs" to x.optBoolean("subs"), "noVideos" to x.optBoolean("noVideos"), "allQualities" to x.optBoolean("allQualities"), "website" to w.s("id"), "exec" to x.s("exec"), "wake" to true,
                                     "name" to "Website " + x.s("name")))
                                 AppState.toast("Saving ${x.s("name")}…")
                             } catch (e: Exception) { AppState.toast(e.message ?: "") }

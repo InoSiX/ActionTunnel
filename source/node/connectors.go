@@ -1124,7 +1124,8 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	// 0.9.2: putting a router's settings or port forwarding back changes the network
-	if (in.Action == "restorePorts" || in.Action == "restoreSettings") && !c.U.can("connectors.config", a.node.NodeID) {
+	// (0.9.3: so do deleting kept copies, stars and the copy schedule)
+	if asusBackupAdmin[in.Action] && !c.U.can("connectors.config", a.node.NodeID) {
 		fail(w, 403, "your account does not have permission for this (connectors.config)")
 		return
 	}

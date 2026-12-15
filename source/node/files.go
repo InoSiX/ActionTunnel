@@ -222,6 +222,9 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
+	if l.Kind == "n" && a.ffmpegPath() != "" {
+		out["vthumbs"] = true // 0.9.3: this device can make video thumbnails (it has ffmpeg)
+	}
 	if l.Kind == "n" && a.folderIsSysRoot(l.Folder) {
 		out["sysRoot"] = true // the whole system disk: the page warns before changes (0.7.1)
 	}
@@ -254,7 +257,7 @@ func sortEntries(e []Entry) {
 
 const (
 	previewNoDownloadCap int64 = 2 << 20
-	maxPeerIndexBytes    int64 = 64 << 20
+	maxPeerIndexBytes    int64 = 160 << 20
 )
 
 func isPreviewableType(name string) bool {
@@ -699,59 +702,89 @@ func (ix *FolderIndex) search(folder, p, q string) []map[string]any {
 	return out
 }
 
+// indexMaxEntries caps the flat index of one device (shared out between its folders).
+const indexMaxEntries = 400000
+
 // buildIndex gives this device's index of its published folders. 0.9.1: written from the
-// live index (liveindex.go), which keeps itself current; while that is still on its first
-// read, the last index made stands, and only a device with none at all reads its folders here.
+// live index (liveindex.go), which keeps itself current. 0.9.3: a folder whose live tree is
+// still on its first read (a busy NAS can take long) comes from the last index made, or is
+// read here when that has none, instead of the whole index waiting for it; before this a
+// folder published later never reached the index (and the search) while any tree was busy.
 func (a *App) buildIndex() *FolderIndex {
 	a.mu.Lock()
 	folders := append([]Folder{}, a.node.Folders...)
 	id := a.node.NodeID
-	a.mu.Unlock()
-	live.sync(folders, a.cpuIdle)
-	if ix, ok := live.flatten(id, 200000, 2*time.Second); ok {
-		liveFlatVer.Store(live.version())
-		a.vault.Save("index-"+id+".dat", ix) // browsable while asleep, also after a restart
-		return ix
-	}
-	a.mu.Lock()
 	old := a.indexes[id]
 	a.mu.Unlock()
-	if old != nil {
-		return old
+	live.sync(folders, a.cpuIdle)
+	ver := live.version()
+	ix, missing, ok := live.flatten(id, indexMaxEntries, 2*time.Second)
+	if !ok {
+		ix, missing = &FolderIndex{Node: id, At: time.Now().Unix()}, nil
+		for _, f := range folders {
+			missing = append(missing, f.Name)
+		}
 	}
-	ix := &FolderIndex{Node: id, At: time.Now().Unix()}
-	const max = 200000
-	for _, f := range folders {
-		base := f.Path
-		filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-			if err != nil || len(ix.Entries) >= max {
-				if d != nil && d.IsDir() && p != base {
-					return filepath.SkipDir
+	if len(missing) > 0 {
+		want := map[string]bool{}
+		for _, m := range missing {
+			want[m] = true
+		}
+		had := map[string]bool{}
+		if old != nil {
+			for _, e := range old.Entries {
+				if f, _, _ := strings.Cut(e.P, "/"); want[f] {
+					ix.Entries = append(ix.Entries, e)
+					had[f] = true
 				}
-				return nil
 			}
-			if p == base {
-				return nil
+		}
+		for _, f := range folders {
+			if want[f.Name] && !had[f.Name] {
+				walkFolderIndex(ix, f, len(ix.Entries)+indexMaxEntries/max(1, len(folders)))
 			}
-			if f.NoSub && d.IsDir() {
+		}
+	}
+	if len(missing) == 0 {
+		liveFlatVer.Store(ver)
+	} else {
+		// written again once the missing trees are read (their version then changes)
+		liveFlatVer.Store(ver - 1)
+	}
+	a.vault.Save("index-"+id+".dat", ix) // browsable while asleep, also after a restart
+	return ix
+}
+
+// walkFolderIndex reads one published folder into ix (used until its live tree is ready).
+func walkFolderIndex(ix *FolderIndex, f Folder, limit int) {
+	base := f.Path
+	filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+		if err != nil || len(ix.Entries) >= limit {
+			if d != nil && d.IsDir() && p != base {
 				return filepath.SkipDir
 			}
-			rel, _ := filepath.Rel(base, p)
-			if excludedPath(f.Exclude, filepath.ToSlash(rel)) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			fi, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			ix.Entries = append(ix.Entries, IndexEntry{P: f.Name + "/" + filepath.ToSlash(rel), S: fi.Size(), M: fi.ModTime().Unix(), D: d.IsDir()})
 			return nil
-		})
-	}
-	return ix
+		}
+		if p == base {
+			return nil
+		}
+		if d.IsDir() && (f.NoSub || housekeepingDir(d.Name())) {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(base, p)
+		if excludedPath(f.Exclude, filepath.ToSlash(rel)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		ix.Entries = append(ix.Entries, IndexEntry{P: f.Name + "/" + filepath.ToSlash(rel), S: fi.Size(), M: fi.ModTime().Unix(), D: d.IsDir()})
+		return nil
+	})
 }
 
 func (a *App) indexLoop() {

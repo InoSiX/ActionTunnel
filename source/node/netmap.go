@@ -31,6 +31,7 @@ type mapNode struct {
 	OS     string    `json:"os,omitempty"`
 	Online bool      `json:"online"`
 	Seen   bool      `json:"seen,omitempty"` // heard from lately but does not answer: on, not asleep
+	Asleep bool      `json:"asleep,omitempty"` // 0.9.3: said it was going to sleep (drawn with "zzz")
 	Relay  bool      `json:"relay,omitempty"`
 	Addr   string    `json:"addr,omitempty"`
 	VPNIP  string    `json:"vpnIp,omitempty"`
@@ -185,13 +186,15 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			kind = "laptop"
 		}
 		m := mapNode{ID: id, Name: n.Name, Kind: kind, Group: map[bool]string{true: "home", false: "away"}[home], OS: n.OS, Online: on, Seen: deaf, Relay: id == holder,
-			Addr: a.mapAddrLocked(n, hrec)}
+			Addr: a.mapAddrLocked(n, hrec), Asleep: !on && !deaf && a.offStateLocked(id) == "sleep"}
 		if m.Addr != "" {
 			m.Addr += ":" + strconv.Itoa(n.Port)
 		}
 		switch {
 		case deaf:
 			m.Issues = append(m.Issues, "On, but does not accept connections on port "+strconv.Itoa(n.Port)+" at "+orNone(lanIPs(n))+" (a firewall, Windows calls the network Public, or a VPN on it blocks the home network).")
+		case m.Asleep:
+			m.Issues = append(m.Issues, "Asleep. Commands wait while "+hname+" wakes it (Wake-on-LAN).")
 		case !on:
 			m.Issues = append(m.Issues, "Asleep or off. Commands wait while "+hname+" wakes it (Wake-on-LAN).")
 		}
