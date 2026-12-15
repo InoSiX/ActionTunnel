@@ -42,6 +42,7 @@ type asusConn struct {
 	lastAt           time.Time
 	cpuPrev          map[string][2]float64
 	online           map[string]bool
+	bk               asusBackupState // 0.9.2: settings and port forwarding backups
 }
 
 func newAsus(s map[string]string) *asusConn {
@@ -367,12 +368,16 @@ func (r *asusConn) View() (*ConnView, error) {
 		Raw:     map[string]any{"kind": "asus", "model": model, "firmware": fw, "wan": wan, "lan": rawStr(m, "lan_ipaddr"), "rx": down, "tx": upr, "cpu": cpuPct, "mem": memPct, "uptime": up, "webui": true},
 		Columns: []map[string]any{{"key": "name", "label": "Device"}, {"key": "ip", "label": "IP address"}, {"key": "mac", "label": "MAC"}, {"key": "conn", "label": "Connection"}, {"key": "state", "label": "State"}},
 		Items:   items,
-		Actions: []map[string]any{{"id": "webui", "label": "Open router page"}, {"id": "restartWifi", "label": "Restart Wi-Fi", "confirm": "Restart the router's Wi-Fi? Wireless devices drop off for a minute."},
+		Actions: []map[string]any{{"id": "webui", "label": "Open router page"}, {"id": "backups", "label": "Backups"},
+			{"id": "restartWifi", "label": "Restart Wi-Fi", "confirm": "Restart the router's Wi-Fi? Wireless devices drop off for a minute."},
 			{"id": "reboot", "label": "Reboot router", "confirm": "Reboot the router? The network and the internet are down for about two minutes.", "danger": true}},
 	}, nil
 }
 
 func (r *asusConn) Action(action string, items []string, args map[string]string) error {
+	if done, err := r.backupAction(action, items); done {
+		return err
+	}
 	switch action {
 	case "reboot":
 		_, err := r.req("POST", "/apply.cgi", url.Values{"action_mode": {"reboot"}, "current_page": {"Main_Login.asp"}, "next_page": {"Main_Login.asp"}})
@@ -392,6 +397,7 @@ func (r *asusConn) Poll() ([]connEvent, error) {
 	if err != nil {
 		return nil, err
 	}
+	go r.backupTick()
 	var cl map[string]json.RawMessage
 	json.Unmarshal(m["get_clientlist"], &cl)
 	now := map[string]bool{}
