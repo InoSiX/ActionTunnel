@@ -146,7 +146,7 @@ fun NetMapScreen() {
                     val glyph = when (n.s("kind")) { "entry" -> "◎"; "phone", "apps" -> "▯"; "agent" -> "▤"; "laptop" -> "⌨"; "vpn" -> "⚿"; else -> "▭" }.let { if (isH) "✳" else it }
                     val g = tm.measure(glyph, TextStyle(fontSize = 15.sp, color = if (n.b("online") || n.b("seen")) text else mut))
                     drawText(g, topLeft = Offset(p.x - g.size.width / 2, p.y - g.size.height / 2))
-                    val lb = tm.measure(n.s("name").substringBefore(" (").take(20), TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
+                    val lb = tm.measure(n.s("name").substringBefore(" (").take(20) + if (n.b("asleep")) " zzz" else "", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
                     drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - lb.size.width / 2 - 3 * px, p.y + r + 2 * px), androidx.compose.ui.geometry.Size(lb.size.width + 6 * px, lb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px))
                     drawText(lb, topLeft = Offset(p.x - lb.size.width / 2, p.y + r + 2 * px))
                     val sub = when {
@@ -183,7 +183,7 @@ fun NetMapScreen() {
                     selNode != null -> {
                         val n = selNode
                         Text(n.s("name"), fontWeight = FontWeight.SemiBold)
-                        Text(listOf(n.s("addr"), if (n.s("vpnIp").isNotEmpty()) "VPN ${n.s("vpnIp")}" else "", if (n.s("kind") in listOf("entry", "apps")) "" else if (n.b("online")) "online" else if (n.b("seen")) "on, not answering" else "asleep or offline").filter { it.isNotEmpty() }.joinToString(" · "), color = mut, fontSize = 12.sp)
+                        Text(listOf(n.s("addr"), if (n.s("vpnIp").isNotEmpty()) "VPN ${n.s("vpnIp")}" else "", if (n.s("kind") in listOf("entry", "apps")) "" else if (n.b("online")) "online" else if (n.b("seen")) "on, not answering" else if (n.b("asleep")) "asleep (zzz)" else "asleep or offline").filter { it.isNotEmpty() }.joinToString(" · "), color = mut, fontSize = 12.sp)
                         n.a("roles").strs().forEach { Text("• $it", fontSize = 13.sp) }
                         n.a("paths").objs().forEach { p ->
                             HorizontalDivider(Modifier.padding(vertical = 6.dp))

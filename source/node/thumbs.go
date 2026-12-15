@@ -9,6 +9,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"image"
 	"image/color"
@@ -17,8 +19,12 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +34,45 @@ var thumbCache = struct {
 	sync.Mutex
 	m     map[string][]byte
 	order []string
-}{m: map[string][]byte{}}
+	bad   map[string]string // videos ffmpeg could not read lately
+	badAt map[string]time.Time
+}{m: map[string][]byte{}, bad: map[string]string{}, badAt: map[string]time.Time{}}
+
+var videoThumbSem = make(chan struct{}, 2)
+
+func isVideoThumb(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm", ".ts", ".mpg", ".mpeg", ".flv", ".3gp":
+		return true
+	}
+	return false
+}
+
+// saveVideoThumb keeps a video thumbnail on disk; past 5000 the oldest go.
+func saveVideoThumb(file string, b []byte) {
+	dir := filepath.Dir(file)
+	if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(file, b, 0o600) != nil {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil || len(ents) <= 5000 {
+		return
+	}
+	type f struct {
+		n string
+		t time.Time
+	}
+	fs := make([]f, 0, len(ents))
+	for _, e := range ents {
+		if i, err := e.Info(); err == nil {
+			fs = append(fs, f{e.Name(), i.ModTime()})
+		}
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].t.Before(fs[j].t) })
+	for _, x := range fs[:len(fs)-4000] {
+		os.Remove(filepath.Join(dir, x.n))
+	}
+}
 
 const thumbMax = 320
 
@@ -58,12 +102,45 @@ func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	key := l.String() + "|" + time.Unix(e.Mod, 0).String()
 	thumbCache.Lock()
 	b := thumbCache.m[key]
+	bad, badAt := thumbCache.bad[key], thumbCache.badAt[key]
 	thumbCache.Unlock()
+	if b == nil && bad != "" && time.Since(badAt) < 10*time.Minute {
+		fail(w, 415, bad) // a video that failed just now is not handed to ffmpeg again
+		return
+	}
+	video := isVideoThumb(l.Path)
+	disk := ""
+	if b == nil && video && a.dir != "" {
+		// 0.9.3: video thumbnails (tiles in the file transfer screen) are kept on disk too,
+		// so a folder of films is read by ffmpeg once, not every time it is opened
+		sum := sha256.Sum256([]byte(key + "|" + strconv.FormatInt(e.Size, 10)))
+		disk = filepath.Join(a.dir, "thumbs", hex.EncodeToString(sum[:12])+".jpg")
+		if raw, err := os.ReadFile(disk); err == nil && len(raw) > 0 {
+			b = raw
+		}
+	}
 	if b == nil {
-		b, err = makeThumb(a.ffmpegPath(), st, l, e.Size)
+		ff := a.ffmpegPath()
+		if video && ff != "" {
+			select { // at most two ffmpeg runs at once on a device
+			case videoThumbSem <- struct{}{}:
+				defer func() { <-videoThumbSem }()
+			case <-r.Context().Done():
+				return
+			}
+		}
+		b, err = makeThumb(ff, st, l, e.Size)
 		if err != nil {
+			if video && ff != "" {
+				thumbCache.Lock()
+				thumbCache.bad[key], thumbCache.badAt[key] = err.Error(), time.Now()
+				thumbCache.Unlock()
+			}
 			fail(w, 415, err.Error())
 			return
+		}
+		if disk != "" {
+			saveVideoThumb(disk, b)
 		}
 		thumbCache.Lock()
 		thumbCache.m[key] = b
@@ -132,25 +209,19 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		var out bytes.Buffer
-		cmd := exec.Command(ff, "-v", "error", "-ss", "8", "-i", p, "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-")
-		hideWindow(cmd)
-		cmd.Stdout = &out
-		done := make(chan error, 1)
-		if err := cmd.Start(); err != nil {
+		// 8 s in skips black openings; a clip shorter than that gives nothing there, so its
+		// first frame is taken instead (0.9.3)
+		b, err := ffmpegFrame(ff, p, "8")
+		if err == nil && len(b) == 0 {
+			b, err = ffmpegFrame(ff, p, "0")
+		}
+		if err != nil {
 			return nil, err
 		}
-		go func() { done <- cmd.Wait() }()
-		select {
-		case err := <-done:
-			if err != nil || out.Len() == 0 {
-				return nil, errors.New("this video cannot be previewed")
-			}
-		case <-time.After(15 * time.Second):
-			cmd.Process.Kill()
-			return nil, errors.New("the video preview took too long")
+		if len(b) == 0 {
+			return nil, errors.New("this video cannot be previewed")
 		}
-		return out.Bytes(), nil
+		return b, nil
 	}
 	return nil, errors.New("no preview for this kind of file")
 }
@@ -193,6 +264,29 @@ func encodeThumb(src image.Image) ([]byte, error) {
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 78}); err != nil {
 		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// ffmpegFrame takes one frame at ss seconds as a JPEG (empty when the video is shorter).
+func ffmpegFrame(ff, p, ss string) ([]byte, error) {
+	var out bytes.Buffer
+	cmd := exec.Command(ff, "-v", "error", "-ss", ss, "-i", p, "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-")
+	hideWindow(cmd)
+	cmd.Stdout = &out
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil && out.Len() == 0 {
+			return nil, errors.New("this video cannot be previewed")
+		}
+	case <-time.After(15 * time.Second):
+		cmd.Process.Kill()
+		return nil, errors.New("the video preview took too long")
 	}
 	return out.Bytes(), nil
 }
