@@ -856,6 +856,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
 	m.HandleFunc("GET /api/search/files", site("", a.hSearchFiles)) // 0.9.2: the title bar search
+	m.HandleFunc("POST /api/dupes/scan", site("", a.hDupeStart)) // 0.9.2: duplicate files
+	m.HandleFunc("GET /api/dupes/scan", site("", a.hDupeStatus))
+	m.HandleFunc("DELETE /api/dupes/scan", site("", a.hDupeStop))
+	m.HandleFunc("POST /api/dupes/hash", site("", a.hDupeHash))
 	m.HandleFunc("GET /api/fs/usage", site("", a.hFsUsage))
 	m.HandleFunc("GET /api/fs/archive", site("", a.hFsArchive))
 	m.HandleFunc("GET /api/disk/usage", node("users.manage", a.hDiskUsage))
