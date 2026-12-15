@@ -95,7 +95,7 @@ func TestLiveTreeWatches(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	ix, ok := (&liveIndexes{trees: map[string]*liveTree{"W": tr}}).flatten("n1", 1000, time.Second)
+	ix, _, ok := (&liveIndexes{trees: map[string]*liveTree{"W": tr}}).flatten("n1", 1000, time.Second)
 	if !ok {
 		t.Fatal("flatten")
 	}

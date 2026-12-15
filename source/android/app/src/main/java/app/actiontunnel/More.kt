@@ -274,7 +274,10 @@ fun ToolsScreen() {
             }
             "lan" -> {
                 item { Button({ AppState.scope.launchSafe { out = "Scanning… about 10 seconds"; lan = AppState.nodeApi("POST", "/api/tools/lanscan").a("devices").objs(); out = "" } }) { Text("Scan the network") } }
-                items(lan) { d -> Card(padding = 12) { KV(d.s("label").ifEmpty { d.s("name").ifEmpty { "Unknown device" } }, d.s("ip")); Text("${d.s("mac")} ${d.s("vendor")} ${d.s("kind")}", color = muted(), fontSize = 12.sp) } }
+                items(lan) { d -> Card(padding = 12) { KV(d.s("label").ifEmpty { d.s("name").ifEmpty { "Unknown device" } }, d.s("ip")); Text("${d.s("mac")} ${d.s("vendor")} ${d.s("kind")}", color = muted(), fontSize = 12.sp)
+                    // 0.9.3: what NetBIOS, mDNS and the router's DHCP/DNS (dnsmasq) call it
+                    val src = listOf("dhcp" to "DHCP", "mdns" to "mDNS", "netbios" to "NetBIOS", "dns" to "DNS").filter { d.s(it.first).isNotEmpty() }.joinToString(" · ") { "${it.second} ${d.s(it.first)}" }
+                    if (src.isNotEmpty()) Text(src, color = muted(), fontSize = 11.sp) } }
             }
             "scripts" -> {
                 item { Button({ AppState.scope.launchSafe { scripts = AppState.api("GET", "/api/scripts").a("scripts").objs() } }) { Text("Load saved scripts") } }

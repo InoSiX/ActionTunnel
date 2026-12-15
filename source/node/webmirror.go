@@ -52,8 +52,12 @@ type WebsiteRec struct {
 	MaxPages int    `json:"maxPages"` // pages at most
 	MaxMB    int    `json:"maxMb"`    // everything at most
 	Subs     bool   `json:"subs"`     // pages on subdomains count as the site
-	Owner    string `json:"owner"`
-	Created  int64  `json:"created"`
+	// 0.9.3: videos the page's scripts and JSON point at are saved too, unless NoVideos;
+	// streams keep only their best quality unless AllQualities
+	NoVideos     bool   `json:"noVideos,omitempty"`
+	AllQualities bool   `json:"allQualities,omitempty"`
+	Owner        string `json:"owner"`
+	Created      int64  `json:"created"`
 }
 
 const mirrorUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ActionTunnel-Backup"
@@ -77,6 +81,13 @@ type mirror struct {
 	failed   int
 	lastErr  string
 	title    string // the first page's <title>
+	// 0.9.3: videos found on pages, and the page each address was found on (its Referer)
+	noVideos     bool
+	allQualities bool
+	videos       []*foundVideo
+	videoIdx     map[string]int
+	refs         map[string]string
+	pieces       map[string]bool
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -227,7 +238,13 @@ func (m *mirror) fetch(u *url.URL) (*http.Response, error) {
 	req.Header.Set("User-Agent", mirrorUA)
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "en,*;q=0.5")
-	req.Header.Set("Referer", m.root.String())
+	// 0.9.3: the page that uses it, as a browser sends; a CDN often refuses video without it,
+	// and players fetch streams from another server with an Origin header
+	ref := m.refOf(u)
+	req.Header.Set("Referer", ref)
+	if r, err := url.Parse(ref); err == nil && r.Host != "" && !strings.EqualFold(r.Host, u.Host) && (videoKind(u) != "" || m.isVideoPiece(u)) {
+		req.Header.Set("Origin", r.Scheme+"://"+r.Host)
+	}
 	return m.cl.Do(req)
 }
 
@@ -235,6 +252,7 @@ var cssURL = regexp.MustCompile(`url\(\s*(['"]?)([^'")]+)(['"]?)\s*\)|@import\s+
 
 // rewriteCSS: url(...) and @import inside a style sheet point at saved files.
 func (m *mirror) rewriteCSS(css string, base *url.URL, self string, depth int, add func(*url.URL, int, bool)) string {
+	add = m.withRef(add, base)
 	return cssURL.ReplaceAllStringFunc(css, func(s string) string {
 		sm := cssURL.FindStringSubmatch(s)
 		ref, imp := sm[2], false
@@ -268,6 +286,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 	if err != nil {
 		return body
 	}
+	add = m.withRef(add, base)
 	link := func(ref string, page bool) (string, bool) {
 		ref = strings.TrimSpace(ref)
 		if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "mailto:") || strings.HasPrefix(ref, "tel:") {
@@ -276,6 +295,11 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		u, err := base.Parse(ref)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", false
+		}
+		vk := videoKind(u)
+		if page && vk != "" && !m.noVideos { // a link straight to a video: saved, wherever it is
+			page = false
+			m.noteVideo(u, base, vk)
 		}
 		if page {
 			if !m.inScope(u) || depth >= m.depth {
@@ -339,6 +363,11 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 				default:
 					for _, want := range assetAttrs[tag] {
 						if k == want {
+							if (tag == "video" || tag == "source") && k != "poster" && !strings.Contains(k, "srcset") {
+								if u, err := base.Parse(strings.TrimSpace(at.Val)); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+									m.noteVideo(u, base, videoKind(u))
+								}
+							}
 							if strings.Contains(k, "srcset") {
 								n.Attr[i].Val = srcset(at.Val)
 							} else if l, ok := link(at.Val, false); ok {
@@ -371,6 +400,10 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 
 // rewriteM3U8: an HLS playlist's pieces and sub-playlists are saved as well.
 func (m *mirror) rewriteM3U8(body string, base *url.URL, self string, depth int, add func(*url.URL, int, bool)) string {
+	add = m.asPiece(m.withRef(add, m.pageRef(base)))
+	if !m.allQualities {
+		body = bestHLSVariant(body)
+	}
 	uriAttr := regexp.MustCompile(`URI="([^"]+)"`)
 	lines := strings.Split(body, "\n")
 	for i, l := range lines {
@@ -435,7 +468,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		return
 	}
 	jar, _ := cookiejar.New(nil)
-	m := &mirror{q: q, j: j, root: root, subs: j.Subs, depth: max(0, min(20, derefInt(j.Depth, 3))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
+	m := &mirror{q: q, j: j, root: root, subs: j.Subs, noVideos: j.NoVideos, allQualities: j.AllQualities, depth: max(0, min(20, derefInt(j.Depth, 3))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
 		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: safeDialControl}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
@@ -600,6 +633,15 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	}
 	close(next)
 	wg.Wait()
+	// 0.9.3: the videos found, on a page of their own, and streams joined into .mp4 files
+	nVideos := 0
+	if !q.isCanceled(j) {
+		ff := ""
+		if !m.noVideos {
+			ff = q.a.ffmpegPath()
+		}
+		nVideos = m.finishVideos(ff)
+	}
 	// a page at the top that opens the saved site
 	start := m.localPath(m.root, "text/html")
 	redirect := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>%s (saved)</title><meta http-equiv="refresh" content="0; url=%s"><p>Saved by Action Tunnel on %s. <a href="%s">Open the saved %s</a>.</p>`,
@@ -616,7 +658,13 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	m.mu.Lock()
 	pages, failed, lastErr, total := m.pages, m.failed, m.lastErr, m.bytes
 	m.mu.Unlock()
-	q.set(j, func() { j.Total, j.Done = total, total; j.logf("%d pages, %s", pages, humanBytes(total)) })
+	q.set(j, func() {
+		j.Total, j.Done = total, total
+		j.logf("%d pages, %s", pages, humanBytes(total))
+		if nVideos > 0 {
+			j.logf("%d videos (listed on Videos.html in the copy)", nVideos)
+		}
+	})
 	if total == 0 && failed > 0 {
 		why := lastErr
 		q.mu.Lock()
@@ -645,7 +693,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			title = root.Host
 		}
 		files, _ := func() (int, int) { q.mu.Lock(); defer q.mu.Unlock(); return j.FilesDone, 0 }()
-		wc := WebCopy{Website: j.Website, Title: title, URL: root.String(), Loc: dst.Root() + "/" + m.base, Start: start, Saved: time.Now().Unix(), Files: files, Bytes: total, Node: j.Node}
+		wc := WebCopy{Website: j.Website, Title: title, URL: root.String(), Loc: dst.Root() + "/" + m.base, Start: start, Saved: time.Now().Unix(), Files: files, Bytes: total, Node: j.Node, Videos: nVideos}
 		a.mu.Lock()
 		if err := a.recPut("webcopy", j.ID, wc, false, "", nil); err != nil {
 			q.set(j, func() { j.logf("the saved copy could not be listed: %v", err) })
@@ -699,6 +747,7 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	isHTML := strings.Contains(ct, "text/html") || strings.Contains(ct, "xhtml")
 	isCSS := strings.Contains(ct, "text/css") || strings.HasSuffix(strings.ToLower(it.u.Path), ".css")
 	isM3U := strings.Contains(ct, "mpegurl") || strings.HasSuffix(strings.ToLower(it.u.Path), ".m3u8")
+	isMPD := strings.Contains(ct, "dash+xml") || strings.HasSuffix(strings.ToLower(it.u.Path), ".mpd")
 	q.set(j, func() { j.Current = it.u.String() })
 	depth := it.depth
 	if isHTML && !it.page {
@@ -716,7 +765,7 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		}
 		depth = m.depth
 	}
-	if isHTML || isCSS || isM3U {
+	if isHTML || isCSS || isM3U || isMPD {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		if err != nil {
 			m.skip(it.u.String(), netReason(err))
@@ -731,19 +780,28 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		}
 		switch {
 		case isHTML:
+			if !m.noVideos {
+				m.scanVideos(body, base, depth, m.withRef(add, base))
+			}
 			body = m.rewriteHTML(body, base, lp, depth, add)
 		case isCSS:
 			body = []byte(m.rewriteCSS(string(body), base, lp, depth, add))
 		case isM3U:
 			body = []byte(m.rewriteM3U8(string(body), base, lp, depth, add))
+		case isMPD:
+			body = m.rewriteMPD(body, base, lp, depth, add)
 		}
-		m.save(self, bytes.NewReader(body))
+		if m.save(self, bytes.NewReader(body)) {
+			m.videoSaved(it.u, lp, ct)
+		}
 		return
 	}
-	m.save(self, resp.Body)
+	if m.save(self, resp.Body) {
+		m.videoSaved(it.u, lp, ct)
+	}
 }
 
-func (m *mirror) save(p string, r io.Reader) {
+func (m *mirror) save(p string, r io.Reader) bool {
 	q, j := m.q, m.j
 	merr := m.dst.Mkdir(path.Dir(p))
 	w, err := m.dst.Create(p, 0)
@@ -757,7 +815,7 @@ func (m *mirror) save(p string, r io.Reader) {
 		m.lastErr = p + ": " + err.Error()
 		m.mu.Unlock()
 		m.skip(p, "could not write to the destination: "+err.Error())
-		return
+		return false
 	}
 	n, err := io.CopyBuffer(w, io.LimitReader(r, m.maxBytes), make([]byte, 256<<10))
 	cerr := w.Close()
@@ -775,9 +833,10 @@ func (m *mirror) save(p string, r io.Reader) {
 	if err != nil {
 		m.skip(p, "could not write to the destination: "+err.Error())
 		q.set(j, func() { j.Done, j.Total = total, total })
-		return
+		return false
 	}
 	q.set(j, func() { j.Done, j.Total = total, total; j.FilesDone++ })
+	return true
 }
 
 // runWebsite checks the destination against the owner's rights and runs the download.
@@ -877,7 +936,8 @@ type WebCopy struct {
 	Saved   int64  `json:"saved"`
 	Files   int    `json:"files"`
 	Bytes   int64  `json:"bytes"`
-	Node    string `json:"node"` // the device that downloaded it
+	Node    string `json:"node"`             // the device that downloaded it
+	Videos  int    `json:"videos,omitempty"` // videos found and saved (0.9.3), listed on Videos.html
 }
 
 func (a *App) hWebCopies(w http.ResponseWriter, r *http.Request, c *Ctx) {

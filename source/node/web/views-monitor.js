@@ -82,10 +82,10 @@ const TILES={
  actions:{name:"Quick actions",widget:1,fit:1,sizes:[[2,1],[1,2],[3,1],[2,2]],draw:()=>{const id=S.node;return `<div class="qact">${can("power.sleep",id)?`<button class="btn sm" data-act="sleep" data-arg="${esc(id)}">Sleep</button>`:""}${can("power.lock",id)?`<button class="btn sm" data-act="power" data-arg="${esc(id)}">Power…</button>`:""}</div>`}},
  note:{name:"Note",widget:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3],[4,2]],draw:(m,on,t)=>`<p class="small" style="white-space:pre-wrap">${esc(t.text||"Use the tile menu to write a note.")}</p>`},
  // 0.7.7: the busiest apps, measured on the device only while one of these tiles is shown
- topCpu:{name:"Top CPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("cpu",MG.top)},
- topGpu:{name:"Top GPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("gpu",MG.top)},
- topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3],[4,3]],perm:"procs.view",draw:()=>topRows("net",MG.top)},
- topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:()=>topRows("disk",MG.top)},
+ topCpu:{name:"Top CPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top CPU")+topRows("cpu",MG.top)},
+ topGpu:{name:"Top GPU apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top GPU")+topRows("gpu",MG.top)},
+ topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top Network")+topRows("net",MG.top)},
+ topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top Disk")+topRows("disk",MG.top)},
  todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[2,4],[3,2],[3,3],[4,3],[4,4]],draw:(m,on,t)=>todoHTML(t)},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
  pbattery:{name:"Battery",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
@@ -186,6 +186,8 @@ function baseSize(T,t){if(!t||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return nul
 function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const tile=el.closest(".tile");if(!tile)return;
  const ow=tile.clientWidth-el.clientWidth,oh=tile.clientHeight-el.clientHeight,b=px({w:+w.dataset.bw,h:+w.dataset.bh}),a=px(t),bw=Math.max(20,b.width-ow),bh=Math.max(20,b.height-oh),aw=Math.max(20,a.width-ow),ah=Math.max(20,a.height-oh);
  const k=Math.min(aw/bw,ah/bh);Object.assign(w.style,{width:bw+"px",height:bh+"px",transform:`scale(${k})`,left:((aw-bw*k)/2)+"px",top:((ah-bh*k)/2)+"px"})}
+// 0.9.3: the Top apps widgets show what they measure ("Top CPU"), or the tile's own title
+function topHead(t,def){return `<div class="toph ell">${esc(t&&t.title||def)}</div>`}
 function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
 function placeAll(skip){const g=$("#mgrid");let rows=0;
  MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
@@ -281,7 +283,7 @@ ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key
 function monChips(){const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf&&(S.me.master||d.owner===S.me.user||can("devices.pair")));
  const c=nodeChips(x=>can("metrics.view",x.id));if(!ph.length)return c.replace(/aria-pressed="true"/g,S.phone?'aria-pressed="false"':'aria-pressed="true"');
  const pc=ph.map(d=>`<button class="chip" data-act="pickPhone" data-arg="${esc(d.id)}" aria-pressed="${d.id===S.phone}" title="Phone · ${esc(d.owner)}">${svg("phone",14)}${esc(d.name.split(" (")[0])}</button>`).join("");
- return (S.phone?c.replace(/aria-pressed="true"/g,'aria-pressed="false"'):c).replace(/<\/div>$/,pc+"</div>")}
+ return (S.phone?c.replace(/aria-pressed="true"/g,'aria-pressed="false"'):c).replace('class="chips"','class="chips dtabs"').replace(/<\/div>$/,pc+"</div>")}
 ACT.pickPhone=a=>{S.phone=a;route()};
 function phoneTimer(){const st=PH.st,el=$("#ptimer");if(!st||el===NOWHERE)return;const now=Date.now()/1000,mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
  el.innerHTML=st.waiting?`<span class="spin"></span> Asking the phone…${st.at?` · last ${mmss(now-st.at)} ago`:""}`:st.at?`Updated <b class="num">${mmss(now-st.at)}</b> ago · next in <b class="num">${mmss(Math.max(0,st.at+st.every-now))}</b>`:"No report yet"}
