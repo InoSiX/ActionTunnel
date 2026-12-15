@@ -206,8 +206,12 @@ func (a *App) hPortScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// a quick sweep fills the neighbour table, which then gives the MAC addresses
 	probeSubnets(map[int]string{80: "", 443: "", 445: "", 22: "", 135: "", 139: "", 62078: "", 8008: ""}, 300*time.Millisecond)
+	// 0.9.3: names from the Cluster Master's name browser (NetBIOS, mDNS, dnsmasq) first
+	nmCh := make(chan map[string]netName, 1)
+	go func() { nmCh <- a.namesByIP(12 * time.Second) }()
 	arp := arpTable()
 	md := mdnsQuery(1500 * time.Millisecond)
+	known := <-nmCh
 	a.mu.Lock()
 	labels := map[string]string{}
 	for _, rr := range a.recList("label") {
@@ -240,6 +244,12 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Kind   string `json:"kind"`
 		Label  string `json:"label"`
 		Vendor string `json:"vendor"`
+		// 0.9.3: what each way of asking called it
+		NetBIOS   string `json:"netbios,omitempty"`
+		Workgroup string `json:"workgroup,omitempty"`
+		MDNS      string `json:"mdns,omitempty"`
+		DHCP      string `json:"dhcp,omitempty"`
+		DNS       string `json:"dns,omitempty"`
 	}
 	out := []dev{}
 	var mu sync.Mutex
@@ -249,7 +259,10 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		go func(ip, mac string) {
 			defer wg.Done()
 			d := dev{IP: ip, MAC: mac, Label: labels[mac], Vendor: macVendor(mac)}
-			if f := md[ip]; f != nil {
+			if k, ok := known[ip]; ok && (k.MAC == "" || k.MAC == mac) {
+				d.Name, d.NetBIOS, d.Workgroup, d.MDNS, d.DHCP, d.DNS = k.Name, k.NetBIOS, k.Workgroup, k.MDNS, k.DHCP, k.DNS
+			}
+			if f := md[ip]; f != nil && d.Name == "" {
 				d.Name = f.Name
 			}
 			if d.Name == "" {
