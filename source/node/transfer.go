@@ -49,6 +49,7 @@ type JobSpec struct {
 	// 0.9.3: skip the videos found in a page's scripts and JSON; keep every stream quality
 	NoVideos     bool `json:"noVideos,omitempty"`
 	AllQualities bool `json:"allQualities,omitempty"`
+	Direct       bool `json:"direct,omitempty"` // 0.9.4: not through a hidden browser
 }
 
 type Attn struct {
@@ -1305,6 +1306,15 @@ func validSpec(s *JobSpec) error {
 	return nil
 }
 
+// nodeHasCapLocked: whether a device said it can do c (a.mu held).
+func (a *App) nodeHasCapLocked(id, c string) bool {
+	if id == a.node.NodeID {
+		return hasCap(c)
+	}
+	n := decode[NodeRec](a.recGet("node", id))
+	return n != nil && scopeHas(n.Caps, c)
+}
+
 // chooseExec picks the node that moves the bytes: one that holds an endpoint and is awake.
 func (a *App) chooseExec(s JobSpec) string {
 	a.mu.Lock()
@@ -1312,10 +1322,23 @@ func (a *App) chooseExec(s JobSpec) string {
 	self := a.node.NodeID
 	// a website is downloaded by the Cluster Master (0.7.0) unless the job says which device
 	if s.Mode == "website" {
-		if r := a.roleHolder("websites"); r != "" && (r == self || a.isOnline(r)) {
-			return r
+		r := a.roleHolder("websites")
+		if r == "" || (r != self && !a.isOnline(r)) {
+			r = self
 		}
-		return self
+		// 0.9.4: through a browser, so by a device that has one (a NAS has none): the
+		// Cluster Master if it can, else this device, else another awake one
+		if !s.Direct && !a.nodeHasCapLocked(r, "browser") {
+			if a.nodeHasCapLocked(self, "browser") {
+				return self
+			}
+			for _, rr := range a.recList("node") {
+				if n := decode[NodeRec](rr); n != nil && rr.ID != r && a.isOnline(rr.ID) && scopeHas(n.Caps, "browser") {
+					return rr.ID
+				}
+			}
+		}
+		return r
 	}
 	// extracting: the device that holds the archive reads it and sends the files (0.6.6);
 	// packing: the device that holds the files makes the archive (0.7.0)

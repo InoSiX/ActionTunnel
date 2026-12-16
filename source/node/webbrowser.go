@@ -1,0 +1,847 @@
+package main
+
+// ---------- Website backup through a real browser (0.9.4) ----------
+//
+// Sites that check who is asking (Cloudflare and the like, and video CDNs that refuse anything
+// but their own player) answered the direct download with 403. In browser mode a hidden Edge or
+// Chrome on the downloading device does the work, so every request is the browser's own: its
+// TLS handshake, headers, cookies, client hints and the page's scripts (challenges included).
+//
+//   - Each page is opened in a tab and given time to run its scripts and load lazy content.
+//     What the page asked the network for is recorded (Chrome DevTools Protocol, Network
+//     domain), so video addresses that only exist at play time are seen, redirects included.
+//   - The video seek trick (from the user's grabber script): each <video> is started muted,
+//     sent to its middle and then near its end, so the player asks the CDN for byte ranges of
+//     the signed file address, which the network record catches.
+//   - Files are downloaded by the browser too (fetch in a tab on the site, in 4 MB byte ranges,
+//     with the page that used them as referrer) and handed to Action Tunnel piece by piece.
+//
+// The browser runs headless with its own throwaway profile and is closed when the job ends.
+// A device without Edge, Chrome, Chromium or Brave (a NAS) is not given browser jobs: the
+// Cluster Master passes them to an awake device that has one ("browser" capability), and when
+// there is none the download is made directly as before.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/websocket"
+)
+
+// findBrowser: a Chromium-based browser on this device, or "".
+// ACTIONTUNNEL_BROWSER names one explicitly (tests, unusual installs).
+func findBrowser() string {
+	if p := os.Getenv("ACTIONTUNNEL_BROWSER"); p != "" {
+		if fileExists(p) {
+			return p
+		}
+		return ""
+	}
+	cands := []string{}
+	if runtime.GOOS == "windows" {
+		for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA"), `C:\Program Files (x86)`, `C:\Program Files`} {
+			if base == "" {
+				continue
+			}
+			cands = append(cands, filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`), filepath.Join(base, `Google\Chrome\Application\chrome.exe`),
+				filepath.Join(base, `BraveSoftware\Brave-Browser\Application\brave.exe`), filepath.Join(base, `Chromium\Application\chrome.exe`))
+		}
+	} else {
+		for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser"} {
+			if p, err := exec.LookPath(n); err == nil {
+				cands = append(cands, p)
+			}
+		}
+		cands = append(cands, "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", "/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge")
+	}
+	for _, p := range cands {
+		if fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+var browserCache struct {
+	sync.Mutex
+	path string
+	at   time.Time
+}
+
+// haveBrowser: findBrowser, looked up at most every 10 minutes (caps are sent often).
+func haveBrowser() bool {
+	browserCache.Lock()
+	defer browserCache.Unlock()
+	if time.Since(browserCache.at) > 10*time.Minute {
+		browserCache.path, browserCache.at = findBrowser(), time.Now()
+	}
+	return browserCache.path != ""
+}
+
+// ---------- a tiny DevTools Protocol client ----------
+
+type cdpMsg struct {
+	ID        int64                     `json:"id,omitempty"`
+	Method    string                    `json:"method,omitempty"`
+	Params    json.RawMessage           `json:"params,omitempty"`
+	Result    json.RawMessage           `json:"result,omitempty"`
+	Error     *struct{ Message string } `json:"error,omitempty"`
+	SessionID string                    `json:"sessionId,omitempty"`
+}
+
+type cdpBrowser struct {
+	cmd     *exec.Cmd
+	dir     string
+	ws      *websocket.Conn
+	wmu     sync.Mutex
+	mu      sync.Mutex
+	next    int64
+	pending map[int64]chan cdpMsg
+	subs    map[string]func(method string, params json.RawMessage) // by session
+	closed  chan struct{}
+	ua      string
+}
+
+// startBrowser runs the browser headless with a throwaway profile and connects to it.
+func startBrowser(path string) (*cdpBrowser, error) {
+	dir, err := os.MkdirTemp("", "at-browser-")
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*", "--user-data-dir=" + dir,
+		"--no-first-run", "--no-default-browser-check", "--disable-features=Translate,MediaRouter,OptimizationHints",
+		"--mute-audio", "--autoplay-policy=no-user-gesture-required", "--window-size=1366,768", "--lang=en-US",
+		// lets the download tab read files from the site's CDNs (the browser still sends what
+		// it always sends: Origin, Referer, cookies, Sec-Fetch headers)
+		"--disable-web-security", "--disable-site-isolation-trials"}
+	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
+		args = append(args, "--no-sandbox")
+	}
+	args = append(args, "about:blank")
+	cmd := exec.Command(path, args...)
+	hideWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	b := &cdpBrowser{cmd: cmd, dir: dir, pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{})}
+	// the browser writes its port and address into the profile once it listens
+	var port, wpath string
+	for t := 0; t < 300; t++ {
+		if raw, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort")); err == nil {
+			if l := strings.Split(strings.TrimSpace(string(raw)), "\n"); len(l) >= 2 {
+				port, wpath = strings.TrimSpace(l[0]), strings.TrimSpace(l[1])
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if port == "" {
+		b.Close()
+		return nil, errors.New("the browser did not start (no DevTools port)")
+	}
+	cfg, err := websocket.NewConfig("ws://127.0.0.1:"+port+wpath, "http://127.0.0.1")
+	if err != nil {
+		b.Close()
+		return nil, err
+	}
+	ws, err := websocket.DialConfig(cfg)
+	if err != nil {
+		b.Close()
+		return nil, err
+	}
+	ws.MaxPayloadBytes = 128 << 20
+	b.ws = ws
+	go b.read()
+	var ver struct{ UserAgent string }
+	if err := b.call(context.Background(), "", "Browser.getVersion", nil, &ver); err != nil {
+		b.Close()
+		return nil, err
+	}
+	// headless says so in its user agent; a site sees the same browser without the word
+	b.ua = strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+	return b, nil
+}
+
+func (b *cdpBrowser) read() {
+	defer close(b.closed)
+	for {
+		var raw []byte
+		if err := websocket.Message.Receive(b.ws, &raw); err != nil {
+			b.mu.Lock()
+			for id, ch := range b.pending {
+				close(ch)
+				delete(b.pending, id)
+			}
+			b.mu.Unlock()
+			return
+		}
+		var m cdpMsg
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		b.mu.Lock()
+		if m.ID != 0 {
+			if ch := b.pending[m.ID]; ch != nil {
+				delete(b.pending, m.ID)
+				ch <- m
+			}
+			b.mu.Unlock()
+			continue
+		}
+		f := b.subs[m.SessionID]
+		b.mu.Unlock()
+		if f != nil && m.Method != "" {
+			f(m.Method, m.Params)
+		}
+	}
+}
+
+// call sends one command (to a tab when session is set) and waits for its answer.
+func (b *cdpBrowser) call(ctx context.Context, session, method string, params any, out any) error {
+	b.mu.Lock()
+	b.next++
+	id := b.next
+	ch := make(chan cdpMsg, 1)
+	b.pending[id] = ch
+	b.mu.Unlock()
+	var p json.RawMessage
+	if params != nil {
+		p, _ = json.Marshal(params)
+	}
+	msg, _ := json.Marshal(cdpMsg{ID: id, Method: method, Params: p, SessionID: session})
+	b.wmu.Lock()
+	err := websocket.Message.Send(b.ws, string(msg))
+	b.wmu.Unlock()
+	if err != nil {
+		b.mu.Lock()
+		delete(b.pending, id)
+		b.mu.Unlock()
+		return err
+	}
+	select {
+	case m, ok := <-ch:
+		if !ok {
+			return errors.New("the browser closed")
+		}
+		if m.Error != nil {
+			return fmt.Errorf("%s: %s", method, m.Error.Message)
+		}
+		if out != nil && len(m.Result) > 0 {
+			return json.Unmarshal(m.Result, out)
+		}
+		return nil
+	case <-ctx.Done():
+		b.mu.Lock()
+		delete(b.pending, id)
+		b.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func (b *cdpBrowser) Close() {
+	if b.ws != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		b.call(ctx, "", "Browser.close", nil, nil)
+		cancel()
+		b.ws.Close()
+	}
+	if b.cmd != nil && b.cmd.Process != nil {
+		done := make(chan struct{})
+		go func() { b.cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			b.cmd.Process.Kill()
+			<-done
+		}
+	}
+	for i := 0; i < 20; i++ { // Windows holds the profile's files a moment after exit
+		if os.RemoveAll(b.dir) == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// ---------- tabs ----------
+
+type cdpTab struct {
+	b       *cdpBrowser
+	session string
+	mu      sync.Mutex
+	// network record of the page being loaded
+	reqs     map[string]*netReq // by request id
+	order    []string
+	loaded   chan struct{}
+	inflight int
+	lastNet  time.Time
+	docID    string
+}
+
+type netReq struct {
+	url, typ, mime string
+	from           []string // addresses it was redirected from
+	status         int
+	frame          string
+}
+
+func (b *cdpBrowser) newTab(ctx context.Context) (*cdpTab, error) {
+	var t struct{ TargetID string }
+	if err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &t); err != nil {
+		return nil, err
+	}
+	var s struct{ SessionID string }
+	if err := b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, &s); err != nil {
+		return nil, err
+	}
+	tab := &cdpTab{b: b, session: s.SessionID, reqs: map[string]*netReq{}}
+	b.mu.Lock()
+	b.subs[s.SessionID] = tab.event
+	b.mu.Unlock()
+	for _, c := range []struct {
+		m string
+		p any
+	}{{"Page.enable", nil}, {"Network.enable", map[string]any{"maxTotalBufferSize": 64 << 20, "maxResourceBufferSize": 32 << 20}},
+		{"Network.setUserAgentOverride", map[string]any{"userAgent": b.ua, "acceptLanguage": "en-US,en;q=0.9"}}} {
+		if err := b.call(ctx, s.SessionID, c.m, c.p, nil); err != nil {
+			return nil, err
+		}
+	}
+	return tab, nil
+}
+
+func (t *cdpTab) event(method string, p json.RawMessage) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch method {
+	case "Network.requestWillBeSent":
+		var e struct {
+			RequestID        string `json:"requestId"`
+			Type             string `json:"type"`
+			FrameID          string `json:"frameId"`
+			Request          struct{ URL string }
+			RedirectResponse *struct{ Status int } `json:"redirectResponse"`
+		}
+		if json.Unmarshal(p, &e) != nil {
+			return
+		}
+		t.lastNet = time.Now()
+		if r := t.reqs[e.RequestID]; r != nil && e.RedirectResponse != nil {
+			r.from = append(r.from, r.url)
+			r.url = e.Request.URL
+			return
+		}
+		if t.reqs[e.RequestID] == nil {
+			t.order = append(t.order, e.RequestID)
+			t.inflight++
+		}
+		t.reqs[e.RequestID] = &netReq{url: e.Request.URL, typ: e.Type, frame: e.FrameID}
+		if e.Type == "Document" && t.docID == "" {
+			t.docID = e.RequestID
+		}
+	case "Network.responseReceived":
+		var e struct {
+			RequestID string `json:"requestId"`
+			Response  struct {
+				Status   int
+				MimeType string `json:"mimeType"`
+			}
+		}
+		if json.Unmarshal(p, &e) == nil {
+			if r := t.reqs[e.RequestID]; r != nil {
+				r.status, r.mime = e.Response.Status, strings.ToLower(e.Response.MimeType)
+			}
+		}
+	case "Network.loadingFinished", "Network.loadingFailed":
+		t.lastNet = time.Now()
+		if t.inflight > 0 {
+			t.inflight--
+		}
+	case "Page.loadEventFired":
+		if t.loaded != nil {
+			close(t.loaded)
+			t.loaded = nil
+		}
+	}
+}
+
+// eval runs a script in the tab (awaiting a promise) and decodes its value.
+func (t *cdpTab) eval(ctx context.Context, js string, out any) error {
+	var r struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text      string
+			Exception *struct{ Description string }
+		} `json:"exceptionDetails"`
+	}
+	if err := t.b.call(ctx, t.session, "Runtime.evaluate", map[string]any{"expression": js, "awaitPromise": true, "returnByValue": true}, &r); err != nil {
+		return err
+	}
+	if r.ExceptionDetails != nil {
+		msg := r.ExceptionDetails.Text
+		if r.ExceptionDetails.Exception != nil {
+			msg = r.ExceptionDetails.Exception.Description
+		}
+		return errors.New("script: " + msg)
+	}
+	if out != nil && len(r.Result.Value) > 0 {
+		return json.Unmarshal(r.Result.Value, out)
+	}
+	return nil
+}
+
+// browserPage: what loading a page in the browser gave.
+type browserPage struct {
+	status int
+	final  *url.URL
+	body   []byte // the page as the server sent it (saved, like a direct download)
+	dom    []byte // the page after its scripts ran (searched for videos)
+	media  []*url.URL
+	moved  map[string]string // address -> where it redirected (the signed link)
+	ctype  string
+}
+
+// load opens a page like a person would: navigate with the referring page, wait for it to load
+// and settle, scroll through it, and (videos) play and seek every player so it asks for the file.
+func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek bool) (*browserPage, error) {
+	t.mu.Lock()
+	t.reqs, t.order, t.inflight, t.docID = map[string]*netReq{}, nil, 0, ""
+	loaded := make(chan struct{})
+	t.loaded = loaded
+	t.mu.Unlock()
+	// a tab in the background does not start its players: this one is in front, and focused
+	t.b.call(ctx, t.session, "Page.bringToFront", nil, nil)
+	t.b.call(ctx, t.session, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil)
+	params := map[string]any{"url": u.String()}
+	if referrer != "" && referrer != u.String() {
+		params["referrer"] = referrer
+	}
+	var nav struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := t.b.call(ctx, t.session, "Page.navigate", params, &nav); err != nil {
+		return nil, err
+	}
+	if nav.ErrorText != "" {
+		return nil, errors.New(nav.ErrorText)
+	}
+	select {
+	case <-loaded:
+	case <-time.After(45 * time.Second): // a page that never finishes loading: take what is there
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	t.settle(ctx, 1500*time.Millisecond, 15*time.Second)
+	// lazy pictures and players appear as the page scrolls
+	t.eval(ctx, `(async()=>{const h=()=>Math.max(document.body?document.body.scrollHeight:0,document.documentElement.scrollHeight);for(let y=0,i=0;y<h()&&i<40;y+=innerHeight*0.8,i++){scrollTo(0,y);await new Promise(r=>setTimeout(r,150))}scrollTo(0,0)})()`, nil)
+	t.settle(ctx, 1000*time.Millisecond, 8*time.Second)
+	if seek {
+		t.eval(ctx, seekJS, nil)
+		t.settle(ctx, 1000*time.Millisecond, 6*time.Second)
+	}
+	p := &browserPage{moved: map[string]string{}}
+	var dom string
+	t.eval(ctx, `(document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+document.documentElement.outerHTML`, &dom)
+	p.dom = []byte(dom)
+	t.mu.Lock()
+	doc := t.reqs[t.docID]
+	seen := map[string]bool{}
+	for _, id := range t.order {
+		r := t.reqs[id]
+		ru, err := url.Parse(r.url)
+		if err != nil || (ru.Scheme != "http" && ru.Scheme != "https") {
+			continue
+		}
+		for _, f := range r.from {
+			p.moved[f] = r.url
+		}
+		manifest := strings.Contains(r.mime, "mpegurl") || strings.Contains(r.mime, "dash+xml") || videoKind(ru) == "hls" || videoKind(ru) == "dash"
+		media := r.typ == "Media" && (strings.HasPrefix(r.mime, "video/") || strings.HasPrefix(r.mime, "application/octet-stream") || videoKind(ru) == "file" || r.mime == "")
+		if (manifest || media) && !seen[keyOf(ru)] {
+			seen[keyOf(ru)] = true
+			p.media = append(p.media, ru)
+		}
+	}
+	t.mu.Unlock()
+	if doc == nil {
+		return nil, errors.New("the page did not load")
+	}
+	p.status, p.ctype = doc.status, doc.mime
+	if p.status == 0 { // from the browser's cache
+		p.status = 200
+	}
+	p.final, _ = url.Parse(doc.url)
+	if p.final == nil {
+		p.final = u
+	}
+	var body struct {
+		Body          string `json:"body"`
+		Base64Encoded bool   `json:"base64Encoded"`
+	}
+	if err := t.b.call(ctx, t.session, "Network.getResponseBody", map[string]any{"requestId": t.docID}, &body); err == nil {
+		if body.Base64Encoded {
+			p.body, _ = base64.StdEncoding.DecodeString(body.Body)
+		} else {
+			p.body = []byte(body.Body)
+		}
+	} else {
+		p.body = p.dom
+	}
+	return p, nil
+}
+
+// settle waits until the page has had no network activity for quiet (at most max).
+func (t *cdpTab) settle(ctx context.Context, quiet, max time.Duration) {
+	end := time.Now().Add(max)
+	for time.Now().Before(end) && ctx.Err() == nil {
+		t.mu.Lock()
+		idle := time.Since(t.lastNet)
+		t.mu.Unlock()
+		if idle >= quiet {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// seekJS: the seek trick. A player streaming one long byte range never shows the file's real
+// (signed, redirected) address until it asks for another range, and a short clip loads in one
+// request. Each video is started muted; once its length is known it is sent to its middle and
+// then near its end, so the player makes new range requests straight to the file. Players that
+// only appear after a click get their play button pressed.
+const seekJS = `(async()=>{
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=(v,ev,ms)=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;v.removeEventListener(ev,f);r(true)}};v.addEventListener(ev,f);setTimeout(()=>{if(!d){d=true;r(false)}},ms)});
+let vids=[...document.querySelectorAll("video")];
+if(!vids.some(v=>v.currentSrc||v.src||v.querySelector("source"))){
+ for(const s of [".vjs-big-play-button",".jw-display-icon-container",".plyr__control--overlaid",".ytp-large-play-button",".play-button",".btn-play","[class*=play-button]","[aria-label*=Play i]","[title*=Play i]"]){
+  const b=document.querySelector(s);if(b){try{b.click()}catch(e){}await sleep(1500);break}}
+ vids=[...document.querySelectorAll("video")]}
+for(const v of vids.slice(0,6)){try{
+ v.muted=true;if(v.preload==="none")v.preload="auto";
+ const p=v.play();if(p&&p.catch)p.catch(()=>{});
+ if(!(v.readyState>=1))await wait(v,"loadedmetadata",10000);
+ const d=v.duration;
+ if(isFinite(d)&&d>0){v.currentTime=d*0.5;await wait(v,"seeked",4000);await sleep(800);v.currentTime=Math.max(0,d*0.9);await wait(v,"seeked",4000);await sleep(800)}
+ v.pause()}catch(e){}}
+return vids.length})()`
+
+// ---------- downloads through the browser ----------
+
+// fetchJS reads one byte range (or the whole file) with the browser's fetch and returns it as
+// base64, with the answer's status and headers.
+const fetchJS = `(async(u,ref,a,b)=>{const h={};if(a>=0)h.Range="bytes="+a+"-"+b;
+const r=await fetch(u,{referrer:ref||undefined,referrerPolicy:"strict-origin-when-cross-origin",credentials:"include",headers:h,cache:"no-store",redirect:"follow"});
+const blob=await r.blob();const d=await new Promise((ok,bad)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>bad(f.error);f.readAsDataURL(blob)});
+return {status:r.status,url:r.url,ct:r.headers.get("content-type")||"",cr:r.headers.get("content-range")||"",b64:d.slice(d.indexOf(",")+1)}})`
+
+type fetchPart struct {
+	Status int    `json:"status"`
+	URL    string `json:"url"`
+	CT     string `json:"ct"`
+	CR     string `json:"cr"`
+	B64    string `json:"b64"`
+}
+
+var crTotal = regexp.MustCompile(`/(\d+)\s*$`)
+
+const browserChunk = 4 << 20
+
+func (t *cdpTab) fetchPart(ctx context.Context, u, ref string, a, b int64) (*fetchPart, []byte, error) {
+	js := fmt.Sprintf("%s(%s,%s,%d,%d)", fetchJS, jsStr(u), jsStr(ref), a, b)
+	var r fetchPart
+	var err error
+	for try := 0; try < 4; try++ { // a range that breaks off is asked for again
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		err = t.eval(cctx, js, &r)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(try+1) * time.Second)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := base64.StdEncoding.DecodeString(r.B64)
+	return &r, data, err
+}
+
+func jsStr(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// browserBody: an io.ReadCloser that gives a file read by the browser in byte ranges (or whole,
+// when the server does not do ranges).
+type browserBody struct {
+	t        *cdpTab
+	ctx      context.Context
+	u, ref   string
+	off      int64
+	total    int64 // -1: unknown (whole answer already in buf)
+	buf      []byte
+	done     bool
+	maxBytes int64
+}
+
+// browserGet starts a download through the browser: status, content type, final address and
+// a reader for the body.
+func (t *cdpTab) browserGet(ctx context.Context, u, ref string, maxBytes int64) (int, string, string, io.ReadCloser, error) {
+	r, data, err := t.fetchPart(ctx, u, ref, 0, browserChunk-1)
+	if err != nil {
+		return 0, "", "", nil, err
+	}
+	ct := strings.ToLower(r.CT)
+	if r.Status >= 400 {
+		return r.Status, ct, r.URL, io.NopCloser(strings.NewReader("")), nil
+	}
+	body := &browserBody{t: t, ctx: ctx, u: r.URL, ref: ref, buf: data, maxBytes: maxBytes, total: -1, off: int64(len(data))}
+	if r.Status == 206 {
+		if sm := crTotal.FindStringSubmatch(r.CR); sm != nil {
+			body.total, _ = strconv.ParseInt(sm[1], 10, 64)
+		}
+	}
+	if body.total < 0 || body.off >= body.total {
+		body.done = true
+	}
+	if r.URL == "" {
+		body.u = u
+	}
+	return 200, ct, body.u, body, nil
+}
+
+func (b *browserBody) Read(p []byte) (int, error) {
+	for len(b.buf) == 0 {
+		if b.done || b.off >= b.maxBytes {
+			return 0, io.EOF
+		}
+		end := min(b.off+browserChunk, b.total) - 1
+		r, data, err := b.t.fetchPart(b.ctx, b.u, b.ref, b.off, end)
+		if err != nil {
+			return 0, err
+		}
+		if r.Status != 206 || len(data) == 0 {
+			return 0, fmt.Errorf("the server stopped giving the file in parts (answered %d)", r.Status)
+		}
+		b.buf = data
+		b.off += int64(len(data))
+		if b.off >= b.total {
+			b.done = true
+		}
+	}
+	n := copy(p, b.buf)
+	b.buf = b.buf[n:]
+	return n, nil
+}
+
+func (b *browserBody) Close() error { return nil }
+
+// ---------- the website backup's side ----------
+
+// mirrorBrowser: the browser a website backup runs through.
+type mirrorBrowser struct {
+	b      *cdpBrowser
+	page   *cdpTab // pages are opened here, one at a time
+	pageMu sync.Mutex
+	dl     *cdpTab // files are downloaded from here (a tab on the site, for its cookies)
+	ctx    context.Context
+	cancel func()
+	cache  map[string]*browserPage // the first page, loaded once for the reachability check
+	cmu    sync.Mutex
+}
+
+// openBrowser starts the browser for a backup; nil (and why) when this device has none.
+func (m *mirror) openBrowser() (string, error) {
+	p := findBrowser()
+	if p == "" {
+		return "", errors.New("no Edge, Chrome, Chromium or Brave on this device")
+	}
+	b, err := startBrowser(p)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	mb := &mirrorBrowser{b: b, ctx: ctx, cancel: cancel, cache: map[string]*browserPage{}}
+	if mb.page, err = b.newTab(ctx); err == nil {
+		mb.dl, err = b.newTab(ctx)
+	}
+	if err != nil {
+		cancel()
+		b.Close()
+		return "", err
+	}
+	go func() { // a canceled job stops what the browser is doing
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if m.q.isCanceled(m.j) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	m.br = mb
+	return filepath.Base(p), nil
+}
+
+func (m *mirror) closeBrowser() {
+	if m.br != nil {
+		m.br.cancel()
+		m.br.b.Close()
+	}
+}
+
+// browserLoad opens a page in the browser (the first page only once).
+func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
+	mb := m.br
+	mb.cmu.Lock()
+	if p := mb.cache[keyOf(u)]; p != nil {
+		delete(mb.cache, keyOf(u))
+		mb.cmu.Unlock()
+		return p, nil
+	}
+	mb.cmu.Unlock()
+	mb.pageMu.Lock()
+	defer mb.pageMu.Unlock()
+	ctx, cancel := context.WithTimeout(mb.ctx, 3*time.Minute)
+	defer cancel()
+	ref := m.refOf(u)
+	if keyOf(u) == keyOf(m.root) {
+		ref = ""
+	}
+	p, err := mb.page.load(ctx, u, ref, !m.noVideos)
+	if err != nil {
+		return nil, err
+	}
+	// what the page's players asked for: their videos, by the address they really used
+	if !m.noVideos && len(p.media) > 0 {
+		m.mu.Lock()
+		if m.captured == nil {
+			m.captured = map[string][]*url.URL{}
+		}
+		m.captured[keyOf(p.final)] = p.media
+		for from := range p.moved {
+			if m.queued != nil {
+				m.queued[from] = true // the unsigned address leads to the same file
+			}
+		}
+		m.mu.Unlock()
+	}
+	return p, nil
+}
+
+// get fetches an address: directly, or in browser mode through the browser (a page is opened
+// in its tab; anything else is downloaded by it). The answer looks like a direct one.
+func (m *mirror) get(u *url.URL, page bool) (*http.Response, error) {
+	if m.br == nil {
+		return m.fetch(u)
+	}
+	if page {
+		p, err := m.browserLoad(u)
+		if err != nil {
+			return nil, err
+		}
+		h := http.Header{}
+		h.Set("Content-Type", firstNonEmpty(p.ctype, "text/html"))
+		body := p.body
+		if !m.noVideos {
+			m.mu.Lock()
+			if m.doms == nil {
+				m.doms = map[string][]byte{}
+			}
+			m.doms[keyOf(p.final)] = p.dom
+			m.mu.Unlock()
+		}
+		return &http.Response{StatusCode: p.status, Header: h, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body)), Request: &http.Request{URL: p.final}}, nil
+	}
+	st, ct, final, body, err := m.br.dl.browserGet(m.br.ctx, u.String(), m.refOf(u), m.maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	fu, _ := url.Parse(final)
+	if fu == nil {
+		fu = u
+	}
+	h := http.Header{}
+	h.Set("Content-Type", ct)
+	return &http.Response{StatusCode: st, Header: h, Body: body, ContentLength: -1, Request: &http.Request{URL: fu}}, nil
+}
+
+// browserVideos: for a page opened in the browser, the videos its players used and the ones
+// its finished page (after scripts) points at.
+func (m *mirror) browserVideos(page *url.URL) []*url.URL {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := append([]*url.URL(nil), m.captured[keyOf(page)]...)
+	if d := m.doms[keyOf(page)]; d != nil {
+		out = append(out, findVideoURLs(d, page)...)
+		delete(m.doms, keyOf(page))
+	}
+	return out
+}
+
+// rootCheck: the first page answers first (directly, or opened in the browser and kept for
+// the copy so it is not opened twice).
+func (m *mirror) rootCheck(root *url.URL) (*http.Response, error) {
+	resp, err := m.get(root, true)
+	if err != nil || m.br == nil {
+		return resp, err
+	}
+	// keep it: the copy's first page is this load (with its videos)
+	if resp.StatusCode < 400 {
+		b, _ := io.ReadAll(resp.Body)
+		m.br.cmu.Lock()
+		m.br.cache[keyOf(resp.Request.URL)] = &browserPage{status: resp.StatusCode, final: resp.Request.URL, body: b, ctype: resp.Header.Get("Content-Type"), moved: map[string]string{}}
+		m.br.cmu.Unlock()
+		resp.Body = io.NopCloser(bytes.NewReader(b))
+		// the download tab sits on the site, so its requests carry the site's cookies and
+		// a same-site referrer
+		ctx, cancel := context.WithTimeout(m.br.ctx, 90*time.Second)
+		m.br.dl.navigate(ctx, resp.Request.URL)
+		cancel()
+	}
+	return resp, nil
+}
+
+// navigate opens an address in the tab and waits for it to load (no scrolling or seeking).
+func (t *cdpTab) navigate(ctx context.Context, u *url.URL) error {
+	t.mu.Lock()
+	loaded := make(chan struct{})
+	t.loaded = loaded
+	t.mu.Unlock()
+	if err := t.b.call(ctx, t.session, "Page.navigate", map[string]any{"url": u.String()}, nil); err != nil {
+		return err
+	}
+	select {
+	case <-loaded:
+	case <-time.After(45 * time.Second):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}

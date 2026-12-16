@@ -32,6 +32,7 @@ func TestWebsiteDepthZero(t *testing.T) {
 	dir := t.TempDir()
 	q := &JobQueue{}
 	j := &Job{}
+	j.Direct = true // the direct way; TestWebsiteThroughBrowser covers the browser
 	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{srv.URL + "/"}, new(int), 100, 100
 	var st string
 	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })

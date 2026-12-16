@@ -547,6 +547,9 @@ func caps(kind string) []string {
 		if o := osName(); o == "linux" || o == "raspberrypi" {
 			c = append(c, "remote")
 		}
+		if haveBrowser() { // 0.9.4: website downloads through a hidden browser
+			c = append(c, "browser")
+		}
 		return c
 	}
 	c = append(c, "processes", "services", "power", "eventlog")
@@ -554,6 +557,9 @@ func caps(kind string) []string {
 		c = append(c, "startup", "updates", "wolcheck", "sensors-driver", "shares", "remote")
 	} else if osName() == "linux" || osName() == "raspberrypi" {
 		c = append(c, "remote") // VNC
+	}
+	if haveBrowser() { // 0.9.4: website downloads through a hidden browser
+		c = append(c, "browser")
 	}
 	return c
 }

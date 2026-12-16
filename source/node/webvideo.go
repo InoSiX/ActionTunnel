@@ -301,7 +301,12 @@ func (m *mirror) refOf(u *url.URL) string {
 
 // scanVideos queues the videos a page's text points at (scripts, JSON, meta tags).
 func (m *mirror) scanVideos(body []byte, base *url.URL, depth int, add func(*url.URL, int, bool)) {
-	for _, u := range pickVideos(findVideoURLs(body, base), m.allQualities) {
+	m.noteVideos(findVideoURLs(body, base), base, depth, add)
+}
+
+// noteVideos queues videos found on a page (the best quality of each, no previews).
+func (m *mirror) noteVideos(found []*url.URL, base *url.URL, depth int, add func(*url.URL, int, bool)) {
+	for _, u := range pickVideos(found, m.allQualities) {
 		m.noteVideo(u, base, videoKind(u))
 		add(u, depth, false)
 	}
@@ -920,7 +925,7 @@ func (m *mirror) freshLink(u *url.URL) *url.URL {
 	if err != nil || keyOf(page) == keyOf(u) {
 		return nil
 	}
-	resp, err := m.fetch(page)
+	resp, err := m.get(page, true)
 	if err != nil {
 		return nil
 	}
@@ -933,7 +938,11 @@ func (m *mirror) freshLink(u *url.URL) *url.URL {
 		return nil
 	}
 	want := path.Base(u.Path)
-	for _, f := range findVideoURLs(body, page) {
+	found := findVideoURLs(body, page)
+	if m.br != nil { // the page was opened again: its players asked for the file anew
+		found = append(m.browserVideos(page), found...)
+	}
+	for _, f := range found {
 		if path.Base(f.Path) == want && keyOf(f) != keyOf(u) {
 			m.mu.Lock()
 			if m.refs == nil {

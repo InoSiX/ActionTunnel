@@ -54,10 +54,12 @@ type WebsiteRec struct {
 	Subs     bool   `json:"subs"`     // pages on subdomains count as the site
 	// 0.9.3: videos the page's scripts and JSON point at are saved too, unless NoVideos;
 	// streams keep only their best quality unless AllQualities
-	NoVideos     bool   `json:"noVideos,omitempty"`
-	AllQualities bool   `json:"allQualities,omitempty"`
-	Owner        string `json:"owner"`
-	Created      int64  `json:"created"`
+	NoVideos     bool `json:"noVideos,omitempty"`
+	AllQualities bool `json:"allQualities,omitempty"`
+	// 0.9.4: download directly instead of through a hidden browser
+	Direct  bool   `json:"direct,omitempty"`
+	Owner   string `json:"owner"`
+	Created int64  `json:"created"`
 }
 
 const mirrorUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ActionTunnel-Backup"
@@ -88,6 +90,10 @@ type mirror struct {
 	videoIdx     map[string]int
 	refs         map[string]string
 	pieces       map[string]bool
+	// 0.9.4: browser mode
+	br       *mirrorBrowser
+	captured map[string][]*url.URL // page -> videos its players asked for
+	doms     map[string][]byte     // page -> the page after its scripts ran
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -503,14 +509,27 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	}
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
-	resp, err := m.fetch(root)
+	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
+	if !j.Direct {
+		if name, err := m.openBrowser(); err != nil {
+			q.set(j, func() { j.logf("downloading directly: %v", err) })
+		} else {
+			defer m.closeBrowser()
+			q.set(j, func() { j.logf("downloading through %s (hidden)", name) })
+		}
+	}
+	resp, err := m.rootCheck(root)
 	if err != nil {
 		finish("failed", "could not reach "+root.Host+" from "+j.NodeName+": "+explainNetErr(err, root.Host).Error())
 		return
 	}
 	resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		finish("failed", fmt.Sprintf("%s answered %d to %s (the site may refuse automatic downloads, or need a sign-in)", root.Host, resp.StatusCode, j.NodeName))
+		why := "the site may refuse automatic downloads, or need a sign-in"
+		if m.br != nil {
+			why = "even to a browser; it may need a sign-in"
+		}
+		finish("failed", fmt.Sprintf("%s answered %d to %s (%s)", root.Host, resp.StatusCode, j.NodeName, why))
 		return
 	}
 	if resp.Request != nil && resp.Request.URL != nil { // where it ended after redirects
@@ -709,7 +728,7 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	if q.isCanceled(j) {
 		return
 	}
-	resp, err := m.fetch(it.u)
+	resp, err := m.get(it.u, it.page)
 	if err != nil {
 		m.mu.Lock()
 		m.failed++
@@ -722,7 +741,7 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	if (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 410) && !m.noVideos && m.isNotedVideo(it.u) {
 		// 0.9.3: a signed video link that ran out while waiting its turn: the page gives a new one
 		if f := m.freshLink(it.u); f != nil {
-			if r2, err := m.fetch(f); err == nil {
+			if r2, err := m.get(f, false); err == nil {
 				if r2.StatusCode < 400 {
 					resp = r2
 					defer r2.Body.Close()
@@ -795,6 +814,9 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		case isHTML:
 			if !m.noVideos {
 				m.scanVideos(body, base, depth, m.withRef(add, base))
+				if m.br != nil { // what the browser saw the page and its players use
+					m.noteVideos(m.browserVideos(base), base, depth, m.withRef(add, base))
+				}
 			}
 			body = m.rewriteHTML(body, base, lp, depth, add)
 		case isCSS:
