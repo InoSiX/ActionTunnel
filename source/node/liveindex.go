@@ -255,6 +255,7 @@ func (t *liveTree) full(gated bool) bool {
 		return false
 	}
 	t.mu.Lock()
+	prevNodes := t.nodes
 	if t.root != nil {
 		markGone(t.root)
 	}
@@ -271,6 +272,7 @@ func (t *liveTree) full(gated bool) bool {
 	if first {
 		close(t.ready)
 	}
+	maybeFreeOSMemory(int(prevNodes), 100000)
 	return true
 }
 

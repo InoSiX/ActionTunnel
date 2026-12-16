@@ -462,6 +462,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		// ever reached actiontunnel.log on Windows.
 		log.SetOutput(io.MultiWriter(f, bestEffort{os.Stdout}))
 	}
+	applyGoMemoryLimit()
 	exe := installedExe()
 	go cleanOldExes()
 	a := &App{dir: dataDir, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
@@ -581,6 +582,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.vpnLoop()
 	go a.relaunchTray()
 	go a.seenLoop()
+	go a.memoryWatchLoop()
 
 	fmt.Printf("Action Tunnel %s on %s (%s)\n", version, a.node.Name, a.node.Kind)
 	fmt.Printf("Open in a browser:  https://localhost:%d\n", a.node.Port)
@@ -779,6 +781,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))
 	m.HandleFunc("GET /api/diag/logs", node("users.manage", a.hDiagLogs))
 	m.HandleFunc("GET /api/diag/metrics", node("metrics.view", a.hDiagMetrics))
+	m.HandleFunc("GET /api/diag/memory", node("users.manage", a.hDiagMemory))
+	m.HandleFunc("GET /api/diag/pprof/", node("users.manage", a.hDiagPprof))
+	m.HandleFunc("GET /api/diag/pprof/{kind}", node("users.manage", a.hDiagPprof))
 	m.HandleFunc("POST /api/phone/metrics", site("", a.hPhoneMetrics))
 	m.HandleFunc("POST /api/phone/watch", site("", a.hPhoneWatch))
 	m.HandleFunc("GET /api/phone/report", site("", a.hPhoneReport))

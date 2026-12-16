@@ -705,12 +705,16 @@ func (ix *FolderIndex) search(folder, p, q string) []map[string]any {
 // indexMaxEntries caps the flat index of one device (shared out between its folders).
 const indexMaxEntries = 400000
 
+var buildIndexMu sync.Mutex
+
 // buildIndex gives this device's index of its published folders. 0.9.1: written from the
 // live index (liveindex.go), which keeps itself current. 0.9.3: a folder whose live tree is
 // still on its first read (a busy NAS can take long) comes from the last index made, or is
 // read here when that has none, instead of the whole index waiting for it; before this a
 // folder published later never reached the index (and the search) while any tree was busy.
 func (a *App) buildIndex() *FolderIndex {
+	buildIndexMu.Lock()
+	defer buildIndexMu.Unlock()
 	a.mu.Lock()
 	folders := append([]Folder{}, a.node.Folders...)
 	id := a.node.NodeID
@@ -752,6 +756,7 @@ func (a *App) buildIndex() *FolderIndex {
 		liveFlatVer.Store(ver - 1)
 	}
 	a.vault.Save("index-"+id+".dat", ix) // browsable while asleep, also after a restart
+	maybeFreeOSMemory(len(ix.Entries), 50000)
 	return ix
 }
 
@@ -867,6 +872,7 @@ func (a *App) fetchIndex(id string) {
 	a.indexes[id] = &ix
 	a.mu.Unlock()
 	a.vault.Save("index-"+id+".dat", &ix)
+	maybeFreeOSMemory(len(ix.Entries), 50000)
 }
 
 // indexNow: "Update index" was pressed; rebuild without waiting for an idle moment.
@@ -917,6 +923,7 @@ func (a *App) fetchStoredIndexes(peers []string) {
 						a.indexes[id] = &ix
 						a.mu.Unlock()
 						a.vault.Save("index-"+id+".dat", &ix)
+						maybeFreeOSMemory(len(ix.Entries), 50000)
 						ok = true
 					}
 					gz.Close()
