@@ -33,6 +33,7 @@ VIEWS.phone=async V=>{const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
 // 0.9.3: the picture choices: the video codecs this PC sends (cfg.codecs) that this browser decodes
+const RTC_CN={h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG pictures"};
 const RTC_VC={v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
  const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
@@ -42,7 +43,8 @@ function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities(
 function rtcCodecChips(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="v"; // a saved codec this PC or app lacks: H.264 is what is sent
  const chip=(k,l,t,off)=>`<button type="button" class="chip" data-codec="${k}" aria-pressed="${cur===k}" ${off?'disabled style="opacity:.45;cursor:not-allowed"':""} title="${esc(t)}">${l}</button>`;
- return chip("","Auto","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video.")
+ const inApp=!!(window.chrome&&window.chrome.webview);
+ return chip("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
   +[["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["v","H.264","made by Windows itself, no ffmpeg needed"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return chip(k,name,name+": "+why+".");
    const t=!pc.includes(c)?`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`:`${name}: this app or browser can't show it.`;
@@ -141,8 +143,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
-  if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=j.video;R.venc=j.encoder||"";return}
-  if(j.video==="jpeg"){R.video=false;vid.style.display="none";if(j.why)toast(j.why,6000);return}
+  if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
+  if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
   if(j.asking){say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
@@ -211,6 +213,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const inApp=!!(window.chrome&&window.chrome.webview),vc=RTC_VC[st.codec]||"",wantVideo=!!vc||(!st.codec&&!inApp);
   // 0.9.3: AV1, VP9 or VP8 when chosen (and this PC offers it), else H.264
   const vwant=vc&&(cfg.codecs||["h264"]).includes(vc)?vc:"h264";R.vcodec=vwant;
+  R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends
   if(!phone&&wantVideo&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
    if(caps&&tr.setCodecPreferences){const re=RTC_MIME[vwant],h=caps.codecs.filter(c=>re.test(c.mimeType)),o=caps.codecs.filter(c=>!re.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
    pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
@@ -251,7 +254,9 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
      if(want&&sent<want*0.8)lim=(+P.cap||0)>900/want?"held back by the PC's screen capture":(+P.enc||0)>2700/want?"held back by the PC's encoding":(+P.drop||0)>0?"held back by the network path":"the screen changed less often";
      else if(+P.drop>0)lim="held back by the network path";else if(sent&&shown<sent*0.75)lim="held back by this device's drawing";
      tip=`Capture: ${P.via==="dxgi"?"Desktop Duplication":"GDI"+(P.why?" ("+P.why+")":"")}, ${P.cap} ms a picture\nEncoding (${({h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8"})[P.codec]||"JPEG"}${R.venc&&P.codec!=="jpeg"?", "+R.venc:""}): ${P.enc} ms a picture\nSent ${P.sent} of ${want} a second, shown here ${shown}${+P.drop?"\nSkipped "+P.drop+" (the path was full)":""}`}
-    stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
+    const inUse=RTC_CN[R.video?R.vcodecOn||"h264":R.inUse||"jpeg"]||"JPEG pictures",off=R.asked&&R.asked!==(R.video?R.vcodecOn||"h264":R.inUse);
+    tip=`In use: ${inUse}${R.video&&R.venc?" ("+R.venc+")":""}${off?" (asked for "+RTC_CN[R.asked]+")":""}`+(tip?"\n"+tip:"");
+    stEl.textContent=`${via?via+" · ":""}${inUse}${off?" (asked for "+RTC_CN[R.asked]+")":""} · ${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
    frames=0;bytesIn=0},2000);
  }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}
