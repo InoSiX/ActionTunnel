@@ -270,6 +270,7 @@ fun PhoneBackupViewer(dst: String, title: String, start: String = "home", onDone
     var kind by remember { mutableStateOf(start) }
     var thread by remember { mutableStateOf<JSONObject?>(null) }
     var ver by remember { mutableIntStateOf(0) }
+    var restore by remember { mutableStateOf(false) }
     LaunchedEffect(dst, ver) {
         err = ""
         try { sum = AppState.api("GET", "/api/phonebackup/summary?loc=${enc(dst)}" + if (ver > 0) "&fresh=1" else "") } catch (e: Exception) { err = e.message ?: "" }
@@ -294,8 +295,16 @@ fun PhoneBackupViewer(dst: String, title: String, start: String = "home", onDone
                 if (info.length() > 0) { Card(padding = 12) { PhoneSummary(info) }; Card(padding = 12) { CapacityBar(info) } }
                 else if (sum != null) Text("This backup was made before 0.9.3, so the phone's details are not in it yet. They appear after its next backup.", color = muted(), fontSize = 12.sp)
                 Card(padding = 8) { KindList(sum, info) { kind = it } }
+                // 0.9.4: put this backup back on this phone (or on a new phone)
+                if (sum != null) Card(padding = 12) {
+                    Text("Restore", fontWeight = FontWeight.SemiBold)
+                    Text(if (PhoneRestore.running) PhoneRestore.progress else "Put contacts, messages, call log, apps, photos, videos, music and documents from this backup back on this phone. Nothing on the phone is replaced.",
+                        color = muted(), fontSize = 12.sp)
+                    androidx.compose.material3.OutlinedButton({ restore = true }, Modifier.fillMaxWidth()) { Text(if (PhoneRestore.running) "Restoring…" else "Restore to this phone") }
+                }
             } else Box(Modifier.weight(1f)) { KindItems(dst, kind, ver, thread) { thread = it } }
         }
+        if (restore) RestoreDialog(dst, title) { restore = false }
     }
 }
 
