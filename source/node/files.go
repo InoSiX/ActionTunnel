@@ -222,8 +222,18 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
-	if l.Kind == "n" && a.ffmpegPath() != "" {
-		out["vthumbs"] = true // 0.9.3: this device can make video thumbnails (it has ffmpeg)
+	if l.Kind == "n" {
+		if a.ffmpegPath() != "" {
+			depKnownSet("ffmpeg", true)
+			out["vthumbs"] = true // 0.9.3: this device can make video thumbnails (it has ffmpeg)
+		} else {
+			for _, e := range ents {
+				if !e.Dir && isVideoThumb(e.Name) {
+					out["ffmpegState"] = a.ensureDep("ffmpeg", c)
+					break
+				}
+			}
+		}
 	}
 	if l.Kind == "n" && a.folderIsSysRoot(l.Folder) {
 		out["sysRoot"] = true // the whole system disk: the page warns before changes (0.7.1)

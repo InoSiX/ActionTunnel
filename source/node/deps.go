@@ -80,6 +80,42 @@ var depJobs struct {
 	m map[string]*depJob
 }
 
+// depCache remembers dependencies that have already been verified as installed so
+// feature calls and status checks do not re-probe disk/PATH or spam installs.
+// Cleared only on explicit user recheck or when a new install starts.
+var depCache struct {
+	sync.Mutex
+	known  map[string]bool
+	failAt map[string]time.Time
+}
+
+func depKnownGet(id string) bool {
+	depCache.Lock()
+	defer depCache.Unlock()
+	return depCache.known[id]
+}
+
+func depKnownSet(id string, ok bool) {
+	depCache.Lock()
+	defer depCache.Unlock()
+	if depCache.known == nil {
+		depCache.known = map[string]bool{}
+	}
+	if ok {
+		depCache.known[id] = true
+		delete(depCache.failAt, id)
+	} else {
+		delete(depCache.known, id)
+	}
+}
+
+func depCacheClear() {
+	depCache.Lock()
+	depCache.known = map[string]bool{}
+	depCache.failAt = map[string]time.Time{}
+	depCache.Unlock()
+}
+
 func depJobGet(id string) depJob {
 	if id == "ffmpeg" {
 		ffmpegInstall.Lock()
@@ -284,8 +320,126 @@ func (a *App) hDepsCatalog(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{"deps": depCatalog})
 }
 
+func programFilesPath(rel ...string) string {
+	for _, base := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), `C:\Program Files`, `C:\Program Files (x86)`} {
+		if base == "" {
+			continue
+		}
+		for _, r := range rel {
+			p := filepath.Join(base, r)
+			if fileExists(p) {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func (a *App) depInstallPath(id string, installed bool) string {
+	bin := filepath.Join(a.dir, "bin")
+	switch id {
+	case "ffmpeg":
+		if p := a.ffmpegPath(); p != "" {
+			return p
+		}
+		if runtime.GOOS == "windows" {
+			return filepath.Join(bin, "ffmpeg.exe")
+		}
+		return filepath.Join(bin, "ffmpeg")
+	case "rclone":
+		p := a.rclonePath()
+		if fileExists(p) {
+			return p
+		}
+		if resolved, err := exec.LookPath(p); err == nil {
+			return resolved
+		}
+		if runtime.GOOS == "windows" {
+			return filepath.Join(bin, "rclone.exe")
+		}
+		return filepath.Join(bin, "rclone")
+	case "tightvnc":
+		if p := programFilesPath(`TightVNC\tvnserver.exe`); p != "" {
+			return p
+		}
+		if runtime.GOOS == "windows" {
+			return `C:\Program Files\TightVNC\tvnserver.exe`
+		}
+	case "vlc":
+		if p := programFilesPath(`VideoLAN\VLC\vlc.exe`); p != "" {
+			return p
+		}
+		if runtime.GOOS == "windows" {
+			return `C:\Program Files\VideoLAN\VLC\vlc.exe`
+		}
+	case "pawnio":
+		if installed {
+			return "Windows Driver (PawnIO)"
+		}
+	}
+	return ""
+}
+
+// ensureDep checks if id is installed (using depKnownGet so known-installed programs are
+// never re-probed or spammed). When missing on Windows and auto-installable without a UI
+// prompt (ffmpeg, rclone), it starts a one-shot background install with failure cooldown.
+// Returns "installed", "installing", or "missing".
+func (a *App) ensureDep(id string, c *Ctx) string {
+	if depKnownGet(id) {
+		return "installed"
+	}
+	d := depByID(id)
+	if d == nil || !a.depApplies(d, depPlatform()) {
+		return "missing"
+	}
+	inst, _, can, _ := a.depState(d)
+	if inst {
+		depKnownSet(id, true)
+		return "installed"
+	}
+	if j := depJobGet(id); j.State == "working" {
+		return "installing"
+	}
+	if runtime.GOOS != "windows" || !can || (id != "ffmpeg" && id != "rclone") {
+		return "missing"
+	}
+	depCache.Lock()
+	if t, ok := depCache.failAt[id]; ok && time.Since(t) < 15*time.Minute {
+		depCache.Unlock()
+		return "missing"
+	}
+	if depCache.failAt == nil {
+		depCache.failAt = map[string]time.Time{}
+	}
+	depCache.failAt[id] = time.Now()
+	depCache.Unlock()
+
+	if id == "ffmpeg" {
+		if _, err := a.startFfmpegInstall(c); err != nil {
+			return "missing"
+		}
+		return "installing"
+	}
+	depJobSet(id, func(j *depJob) {
+		*j = depJob{State: "working", Message: "Starting", Started: time.Now().Unix()}
+	})
+	go func() {
+		msg, err := a.runDepInstall(id, "")
+		if err != nil {
+			depJobSet(id, func(j *depJob) { j.State, j.Error = "error", err.Error() })
+			return
+		}
+		depKnownSet(id, true)
+		depJobSet(id, func(j *depJob) { j.State, j.Message = "done", msg })
+	}()
+	return "installing"
+}
+
 // hDeps: the programs this device uses, and which it lacks.
 func (a *App) hDeps(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if r.URL.Query().Get("recheck") == "1" {
+		depCacheClear()
+	}
 	plat := depPlatform()
 	a.mu.Lock()
 	master := a.relayHolder() == a.node.NodeID
@@ -294,6 +448,7 @@ func (a *App) hDeps(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		depSpec
 		Installed  bool   `json:"installed"`
 		Detail     string `json:"detail,omitempty"`
+		Path       string `json:"path,omitempty"`
 		CanInstall bool   `json:"canInstall"`
 		Why        string `json:"why,omitempty"`
 		Needed     bool   `json:"needed"` // counted as missing when not installed
@@ -306,14 +461,39 @@ func (a *App) hDeps(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if !a.depApplies(d, plat) {
 			continue
 		}
-		inst, detail, can, why := a.depState(d)
+		var inst bool
+		var detail, why string
+		var can bool
+		if depKnownGet(d.ID) {
+			inst = true
+		} else {
+			inst, detail, can, why = a.depState(d)
+			if inst {
+				depKnownSet(d.ID, true)
+			}
+		}
 		needed := !d.Optional && (d.Where != "master" || master)
 		if needed && !inst {
 			missing++
 		}
-		out = append(out, row{depSpec: *d, Installed: inst, Detail: detail, CanInstall: can && !inst, Why: why, Needed: needed, Job: depJobGet(d.ID)})
+		out = append(out, row{
+			depSpec:    *d,
+			Installed:  inst,
+			Detail:     detail,
+			Path:       a.depInstallPath(d.ID, inst),
+			CanInstall: can && !inst,
+			Why:        why,
+			Needed:     needed,
+			Job:        depJobGet(d.ID),
+		})
 	}
-	writeJSON(w, 200, map[string]any{"platform": plat, "master": master, "deps": out, "missing": missing})
+	writeJSON(w, 200, map[string]any{
+		"platform": plat,
+		"master":   master,
+		"binDir":   filepath.Join(a.dir, "bin"),
+		"deps":     out,
+		"missing":  missing,
+	})
 }
 
 // hDepInstallStatus follows an install.
@@ -321,14 +501,63 @@ func (a *App) hDepInstallStatus(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	writeJSON(w, 200, depJobGetFor(r.URL.Query().Get("id"), c.Name))
 }
 
-// hDepInstall installs one program on this device. Downloads run in the background;
-// the page follows them with GET /api/deps/install?id=.
+// hDepInstall installs one program (or all missing auto-installable ones when id == "all")
+// on this device. Downloads run in the background; the page follows them with GET /api/deps/install?id=.
 func (a *App) hDepInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var req struct {
 		ID       string `json:"id"`
 		Password string `json:"password"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.ID == "all" {
+		plat := depPlatform()
+		a.mu.Lock()
+		master := a.relayHolder() == a.node.NodeID
+		a.mu.Unlock()
+		started := []string{}
+		for i := range depCatalog {
+			d := &depCatalog[i]
+			if !a.depApplies(d, plat) || d.Optional || (d.Where == "master" && !master) || d.ID == "pawnio" {
+				continue
+			}
+			inst, _, can, _ := a.depState(d)
+			if inst {
+				depKnownSet(d.ID, true)
+				continue
+			}
+			if !can || depJobGet(d.ID).State == "working" {
+				continue
+			}
+			if d.ID == "ffmpeg" {
+				if _, err := a.startFfmpegInstall(c); err == nil {
+					started = append(started, d.ID)
+				}
+				continue
+			}
+			pw := ""
+			if d.ID == "tightvnc" {
+				pw = vncPassword()
+			}
+			depID := d.ID
+			depJobSet(depID, func(j *depJob) {
+				*j = depJob{State: "working", Message: "Starting", Started: time.Now().Unix(), starter: c.Name}
+			})
+			go func() {
+				msg, err := a.runDepInstall(depID, pw)
+				if err != nil {
+					depJobSet(depID, func(j *depJob) { j.State, j.Error = "error", err.Error() })
+					a.auditLog(c, "deps.install", depID+": "+err.Error(), false)
+					return
+				}
+				depKnownSet(depID, true)
+				depJobSet(depID, func(j *depJob) { j.State, j.Message, j.Password = "done", msg, pw })
+				a.auditLog(c, "deps.install", depID, true)
+			}()
+			started = append(started, depID)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "started": started})
 		return
 	}
 	d := depByID(req.ID)
@@ -338,6 +567,7 @@ func (a *App) hDepInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	inst, _, can, why := a.depState(d)
 	if inst {
+		depKnownSet(d.ID, true)
 		writeJSON(w, 200, map[string]any{"ok": true, "already": true, "message": d.Name + " is already installed."})
 		return
 	}
@@ -393,6 +623,7 @@ func (a *App) hDepInstall(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			a.auditLog(c, "deps.install", d.ID+": "+err.Error(), false)
 			return
 		}
+		depKnownSet(d.ID, true)
 		depJobSet(d.ID, func(j *depJob) { j.State, j.Message, j.Password = "done", msg, pw })
 		a.auditLog(c, "deps.install", d.ID, true)
 	}()

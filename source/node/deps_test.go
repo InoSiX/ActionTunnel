@@ -51,3 +51,27 @@ func TestDepsAPI(t *testing.T) {
 		t.Fatalf("unknown: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestDepKnownCacheAndPaths(t *testing.T) {
+	depCacheClear()
+	defer depCacheClear()
+
+	a := newTestApp(t)
+	if st := a.ensureDep("ffmpeg", nil); st == "" {
+		t.Fatal("empty ensureDep state")
+	}
+	// Mark ffmpeg known-installed; subsequent ensureDep must return "installed" without re-probing.
+	depKnownSet("ffmpeg", true)
+	if st := a.ensureDep("ffmpeg", nil); st != "installed" {
+		t.Fatalf("ensureDep with depKnownSet = %q, want installed", st)
+	}
+	// depInstallPath should point inside <a.dir>/bin when not found elsewhere, or to the resolved binary.
+	p := a.depInstallPath("rclone", false)
+	if p == "" {
+		t.Fatal("expected non-empty depInstallPath for rclone")
+	}
+	depCacheClear()
+	if depKnownGet("ffmpeg") {
+		t.Fatal("depCacheClear did not clear ffmpeg")
+	}
+}

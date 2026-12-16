@@ -101,11 +101,18 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
  if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet. Share one in Settings › Shared folders.";xfPane(i);return}
  if(!quiet){P.ents=[];P.loading=true;xfPane(i)}
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
-  P.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;
+  P.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";
+  if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
   if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}
  catch(e){if(P.gen!==gen)return;P.loading=false;if(xfBadMsg(e.message)){P.ents=[];P.err=e.message;xfMark(loc,true,e.message);xfPane(i);return}if(quiet)return;P.ents=[];P.err=e.message}
  xfPane(i)}
+async function xfWatchFfmpeg(i,loc,gen){const P=XF.panes[i],node=loc.split("/")[1];if(!node||P.ffWatching)return;P.ffWatching=true;
+ try{for(let k=0;k<60;k++){await sleep(2500);if(P.gen!==gen||P.loc!==loc)return;
+  const s=await api("/api/deps/install?id=ffmpeg",undefined,undefined,node);
+  if(s.state==="done"){P.ffmpegState="";xfLoad(i,true);return}
+  if(s.state==="error"){P.ffmpegState="missing";xfPane(i);return}
+  if(!s.state)return}}catch(e){}finally{P.ffWatching=false}}
 async function xfWatch(i){const P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached||!P.stamp||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
 function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}P.loc=loc;P.filter="";if(XF.tree&&i===XF.act)xfTreeOpenPath(loc);if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
@@ -133,6 +140,7 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;c
   ${xfLocRoot(P.loc)?`<button class="xb sm" data-xf="fav" data-i="${i}" aria-pressed="${fav}" title="${fav?"Remove from Favorites":"Add to Favorites"}" aria-label="Favorite">${svg("star",14)}</button>`:""}
   <button class="xb sm" data-xf="send" data-i="${i}" title="${i?"Copy the selected items to the source pane":"Copy the selected items to the destination pane"}" aria-label="Copy to the other pane" ${P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc)?"":"disabled"}>${svg(i?"back":"fwd",14)}</button></div>
   ${P.cached?`<div class="xnote">This device is asleep. Showing its saved index from ${ago(P.indexAt)}. Transfers wake it first.</div>`:""}
+  ${!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="installing"?`<div class="xnote">Installing ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} for video thumbnails… <button class="xlink" data-xf="deps" data-i="${i}">Programs</button></div>`:!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="missing"?`<div class="xnote">Video thumbnails need ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">Install ffmpeg</button></div>`:""}
   ${bad?xfBadBanner(P.loc):""}<div class="xdz">Drop on empty space: add to ${esc(xfLabel(P.loc))} · on a folder: add into it</div><div class="xbody${list?" list":""}" tabindex="0">${bad?"":P.loading?'<p class="empty">Loading…</p>':P.err?`<p class="empty">${esc(P.err)}</p>`:!vis.length?`<p class="empty">${P.ents.length?"Nothing matches the filter":"This folder is empty. Drop files here to upload them."}</p>`:
   (list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+vis.map(e=>{const sel=P.sel.has(e.name),dl=e.dir&&(e.vloc?xfLocRoot(e.vloc):!P.cached)?xfEntLoc(P,e):"",
    sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size),fb=e.dir||e.dev||e.store?"":esc(xfPage(z,e));
@@ -238,7 +246,9 @@ function xfWire(V){const W=$("#xw");
    else if(k==="list"||k==="grid"){XF.view=k;xfSave();[0,1].forEach(xfPane);xfStatus()}
    else if(k==="zin")xfZoom(xfZi(XF.zoom)+1);else if(k==="zout")xfZoom(xfZi(XF.zoom)-1);
    else if(k==="tree")xfTreeShow(!XF.tree);
-   else if(k==="retry"){xfLoad(i);xfProbe()}else if(k==="classic")ACT.filesView("classic");else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");return}
+   else if(k==="retry"){xfLoad(i);xfProbe()}else if(k==="classic")ACT.filesView("classic");else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
+   else if(k==="deps"){const n=P.loc.split("/")[1];if(n)ACT.depsOpen(n)}
+   else if(k==="instffmpeg"){const n=P.loc.split("/")[1];if(n){api("/api/deps/install","POST",{id:"ffmpeg"},n).then(()=>{P.ffmpegState="installing";xfPane(i);xfWatchFfmpeg(i,P.loc,P.gen)}).catch(err=>toast(err.message,6000))}}return}
   const tg=e.target.closest("[data-xtog]");if(tg){e.stopPropagation();xfTreeToggle(tg.dataset.xtog);return}
   const g=e.target.closest("[data-xgo]");if(g){const i=g.dataset.i!=null?+g.dataset.i:XF.act;xfActivate(i);xfGo(i,g.dataset.xgo);return}
   const pane=e.target.closest(".xpane");if(!pane)return;const i=+pane.dataset.i;xfActivate(i);const T=xfTileAt(e.target),P=XF.panes[i];
