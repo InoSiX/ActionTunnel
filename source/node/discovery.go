@@ -786,7 +786,64 @@ func resetGateway() {
 	igdCache.Unlock()
 }
 
+// upnpMap maps the same outside port to this device's port. The router is asked for a
+// one-hour lease, so the mapping is kept: upnpKeepLoop asks again every 20 minutes until
+// upnpUnmap. Before 0.9.4 the VPN (UDP 47112), voice and remote screen mappings were
+// added once and never renewed, so they lapsed an hour after the start and the VPN
+// stopped working away from home.
 func upnpMap(port int, proto, desc string) error {
+	err := upnpAdd(port, proto, desc)
+	if err == nil {
+		upnpKeep.Lock()
+		if upnpKeep.m == nil {
+			upnpKeep.m = map[string]upnpKept{}
+			go upnpKeepLoop()
+		}
+		upnpKeep.m[upnpKeepKey(port, proto)] = upnpKept{port, proto, desc}
+		upnpKeep.Unlock()
+	}
+	return err
+}
+
+type upnpKept struct {
+	port        int
+	proto, desc string
+}
+
+var upnpKeep = struct {
+	sync.Mutex
+	m map[string]upnpKept
+}{}
+
+var upnpKeepEvery = 20 * time.Minute
+
+func upnpKeepKey(port int, proto string) string { return proto + "/" + strconv.Itoa(port) }
+
+// upnpKeptList: the mappings being kept alive.
+func upnpKeptList() []upnpKept {
+	upnpKeep.Lock()
+	defer upnpKeep.Unlock()
+	out := make([]upnpKept, 0, len(upnpKeep.m))
+	for _, k := range upnpKeep.m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// upnpKeepLoop renews the kept mappings (also after a router restart, which drops them).
+func upnpKeepLoop() {
+	for {
+		time.Sleep(upnpKeepEvery)
+		for _, k := range upnpKeptList() {
+			if err := upnpAdd(k.port, k.proto, k.desc); err != nil {
+				resetGateway() // the router may have restarted on another port: look again next time
+				logf("UPnP: could not renew %s %d (%s): %v", k.proto, k.port, k.desc, err)
+			}
+		}
+	}
+}
+
+func upnpAdd(port int, proto, desc string) error {
 	g, err := findIGD()
 	if err != nil {
 		return err
@@ -1038,6 +1095,9 @@ func upnpEntry(port int, proto string) map[string]string {
 }
 
 func upnpUnmap(port int, proto string) error {
+	upnpKeep.Lock()
+	delete(upnpKeep.m, upnpKeepKey(port, proto))
+	upnpKeep.Unlock()
 	g, err := findIGD()
 	if err != nil {
 		return err
