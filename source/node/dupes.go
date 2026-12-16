@@ -105,6 +105,9 @@ var dupeScans = struct {
 }{m: map[string]*dupeScan{}}
 
 func (a *App) hDupeStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !c.Proxied && a.dupeForward(w, r, c) {
+		return
+	}
 	var in struct {
 		Scope   string `json:"scope"` // local, cluster
 		Node    string `json:"node"`  // local: which device (default: this one)
@@ -166,6 +169,9 @@ func dupeScanFor(w http.ResponseWriter, r *http.Request, c *Ctx) *dupeScan {
 }
 
 func (a *App) hDupeStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !c.Proxied && a.dupeForward(w, r, c) {
+		return
+	}
 	s := dupeScanFor(w, r, c)
 	if s == nil {
 		return
@@ -182,6 +188,9 @@ func (a *App) hDupeStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hDupeStop(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !c.Proxied && a.dupeForward(w, r, c) {
+		return
+	}
 	s := dupeScanFor(w, r, c)
 	if s == nil {
 		return
@@ -215,7 +224,7 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 	type src struct {
 		id, name string
 		online   bool
-		ix       *FolderIndex
+		at       int64
 		folders  map[string]bool
 	}
 	var srcs []src
@@ -224,8 +233,8 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 		if onlyNode != "" && rr.ID != onlyNode {
 			continue
 		}
-		ix := a.indexes[rr.ID]
-		if ix == nil || !c.U.can("files.read", rr.ID) {
+		m := a.ix.meta(rr.ID)
+		if m == nil || !c.U.can("files.read", rr.ID) {
 			continue
 		}
 		n := decode[NodeRec](rr)
@@ -239,27 +248,30 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 			}
 		}
 		if len(ok) > 0 {
-			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ix, ok})
+			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), m.At, ok})
 		}
 	}
 	a.mu.Unlock()
 	for _, s := range srcs {
-		if oldest == 0 || s.ix.At < oldest {
-			oldest = s.ix.At
+		if oldest == 0 || s.at < oldest {
+			oldest = s.at
 		}
-		for _, e := range s.ix.Entries { // an index is replaced whole, never changed in place
-			if e.D || e.S < max(minSize, 1) {
-				continue
-			}
-			folder, rest, ok := strings.Cut(e.P, "/")
-			if !ok || rest == "" || !s.folders[folder] {
-				continue
-			}
-			name := path.Base(rest)
-			if dupeSkipNames[strings.ToLower(name)] || strings.Contains("/"+rest, "/@eaDir/") || strings.Contains("/"+rest, "/#recycle/") {
-				continue
-			}
-			files = append(files, dupeFile{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Size: e.S, Mod: e.M, Online: s.online})
+		for f := range s.folders {
+			a.ix.scan(s.id, f, func(e IndexEntry) bool {
+				if e.D || e.S < max(minSize, 1) {
+					return true
+				}
+				folder, rest, ok := strings.Cut(e.P, "/")
+				if !ok || rest == "" {
+					return true
+				}
+				name := path.Base(rest)
+				if dupeSkipNames[strings.ToLower(name)] || strings.Contains("/"+rest, "/@eaDir/") || strings.Contains("/"+rest, "/#recycle/") {
+					return true
+				}
+				files = append(files, dupeFile{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Size: e.S, Mod: e.M, Online: s.online})
+				return true
+			})
 		}
 	}
 	return files, oldest
@@ -665,4 +677,13 @@ func containsStr(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// dupeForward (0.9.4): only the Primary and Secondary Cluster Masters keep every device's
+// index, so a check started on another device runs on one of them.
+func (a *App) dupeForward(w http.ResponseWriter, r *http.Request, c *Ctx) bool {
+	a.mu.Lock()
+	k := a.onlineKeeperLocked()
+	a.mu.Unlock()
+	return a.ixForward(w, r, c, k)
 }

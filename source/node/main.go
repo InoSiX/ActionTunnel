@@ -227,7 +227,7 @@ type App struct {
 	mumbleMu sync.Mutex
 	mumbleS  *mumbleServer
 	chatH    *chatHub
-	indexes  map[string]*FolderIndex
+	ix       *ixStore
 	push     *PushHub
 	alertSt  map[string]*alertState
 	logBuf   []string
@@ -466,7 +466,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go cleanOldExes()
 	a := &App{dir: dataDir, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
 		syncNow: make(chan struct{}, 1), online: map[string]time.Time{}, unreach: map[string]time.Time{}, netKick: make(chan bool, 1), addrs: map[string]string{}, beacons: map[string]beacon{},
-		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, indexes: map[string]*FolderIndex{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
+		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
 	theApp = a
 	hopApp.Store(a)
 	go hopJanitor()
@@ -476,6 +476,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 		log.Fatalf("%v", err)
 	}
 	a.vault = v
+	a.ix = newIxStore(a.dir, v.key)
 	if err := v.Load("node.dat", &a.node); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Fatalf("cannot read node settings: %v", err)
 	}

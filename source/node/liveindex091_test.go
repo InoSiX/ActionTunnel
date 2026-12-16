@@ -95,10 +95,11 @@ func TestLiveTreeWatches(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	ix, _, ok := (&liveIndexes{trees: map[string]*liveTree{"W": tr}}).flatten("n1", 1000, time.Second)
+	es, ok := (&liveIndexes{trees: map[string]*liveTree{"W": tr}}).flattenFolder("W", time.Second)
 	if !ok {
 		t.Fatal("flatten")
 	}
+	ix := &FolderIndex{Node: "n1", Entries: es}
 	u := ix.usage("W", "")
 	if len(u.Items) != 2 || u.Items[0].Name != "a" || u.Items[0].Files != 2 || u.Items[1].Files != 1 || u.Total == 0 {
 		t.Fatalf("flat usage %+v", u)

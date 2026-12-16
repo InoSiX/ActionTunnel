@@ -190,17 +190,20 @@ func (a *App) hFsUsage(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	// a sleeping device (0.9.1): from the index other devices keep of its folders
-	if l.Kind == "n" && !c.Proxied {
+	if l.Kind == "n" && fromCopy(r, c) {
 		a.mu.Lock()
 		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
-		ix := a.indexes[l.ID]
 		a.mu.Unlock()
 		if off {
-			if ix == nil {
+			if a.ixForward(w, r, c, a.ixKeeperFor(l.ID)) {
+				return
+			}
+			m := a.ix.meta(l.ID)
+			if m == nil {
 				fail(w, 409, "that device is asleep and no saved index exists yet; wake it to measure")
 				return
 			}
-			writeJSON(w, 200, ix.usage(l.Folder, l.Path))
+			writeJSON(w, 200, ixUsage(m.At, l.Folder, l.Path, func(prefix string, fn func(IndexEntry) bool) { a.ix.scan(l.ID, prefix, fn) }))
 			return
 		}
 	}

@@ -35,19 +35,17 @@ func (a *App) hSearchFiles(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, map[string]any{"results": []fileHit{}})
 		return
 	}
-	if !c.Proxied && r.URL.Query().Get("local") == "" {
+	// 0.9.4: the Primary or Secondary Cluster Master answers: they keep every device's index
+	// (the page asks again with local=1, this device's own, if that fails)
+	if !c.Proxied {
 		a.mu.Lock()
-		h, self := a.relayHolder(), a.node.NodeID
+		k := a.onlineKeeperLocked()
 		a.mu.Unlock()
-		if h != "" && h != self {
-			a.proxy(w, r, c, h) // the page asks again with local=1 if this fails
+		if a.ixForward(w, r, c, k) {
 			return
 		}
 	}
-	a.mu.Lock()
-	h := a.relayHolder()
-	a.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"results": a.searchFileIndexes(c, q, searchMaxHits), "from": h})
+	writeJSON(w, 200, map[string]any{"results": a.searchFileIndexes(c, q, searchMaxHits), "from": a.node.NodeID})
 }
 
 // searchFileIndexes: names that hold every word of q, best matches first.
@@ -59,14 +57,12 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 	type src struct {
 		id, name string
 		online   bool
-		ix       *FolderIndex
 		folders  map[string]bool
 	}
 	var srcs []src
 	a.mu.Lock()
 	for _, rr := range a.recList("node") {
-		ix := a.indexes[rr.ID]
-		if ix == nil || !c.U.can("files.read", rr.ID) {
+		if a.ix.meta(rr.ID) == nil || !c.U.can("files.read", rr.ID) {
 			continue
 		}
 		n := decode[NodeRec](rr)
@@ -80,7 +76,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 			}
 		}
 		if len(ok) > 0 {
-			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ix, ok})
+			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ok})
 		}
 	}
 	a.mu.Unlock()
@@ -88,26 +84,30 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 	out := []fileHit{}
 	worst := -1 // rank of the worst hit kept once out is full
 	for _, s := range srcs {
-		for _, e := range s.ix.Entries { // an index is replaced whole, never changed in place
-			folder, rest, ok := strings.Cut(e.P, "/")
-			if !ok || rest == "" || !s.folders[folder] {
-				continue
-			}
-			name := path.Base(rest)
-			rank := matchRank(strings.ToLower(name), words)
-			if rank < 0 {
-				continue
-			}
-			rank = rank*1000 + min(len(name), 999)
-			if worst >= 0 && len(out) >= max*4 && rank >= worst {
-				continue
-			}
-			out = append(out, fileHit{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Dir: e.D, Size: e.S, Mod: e.M, Online: s.online, rank: rank})
-			if len(out) >= max*8 { // keep the best, so a common word does not hold everything
-				sortHits(out)
-				out = out[:max*4]
-				worst = out[len(out)-1].rank
-			}
+		for f := range s.folders {
+			// read from disk a piece at a time (0.9.4): nothing of the index stays in memory
+			a.ix.scan(s.id, f, func(e IndexEntry) bool {
+				folder, rest, ok := strings.Cut(e.P, "/")
+				if !ok || rest == "" {
+					return true
+				}
+				name := path.Base(rest)
+				rank := matchRank(strings.ToLower(name), words)
+				if rank < 0 {
+					return true
+				}
+				rank = rank*1000 + min(len(name), 999)
+				if worst >= 0 && len(out) >= max*4 && rank >= worst {
+					return true
+				}
+				out = append(out, fileHit{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Dir: e.D, Size: e.S, Mod: e.M, Online: s.online, rank: rank})
+				if len(out) >= max*8 { // keep the best, so a common word does not hold everything
+					sortHits(out)
+					out = out[:max*4]
+					worst = out[len(out)-1].rank
+				}
+				return true
+			})
 		}
 	}
 	sortHits(out)

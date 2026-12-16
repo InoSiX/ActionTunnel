@@ -1,7 +1,6 @@
 package main
 
 import (
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,8 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -122,8 +119,8 @@ func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 		idx := int64(0)
-		if ix := a.indexes[rr.ID]; ix != nil {
-			idx = ix.At
+		if m := a.ix.meta(rr.ID); m != nil {
+			idx = m.At
 		}
 		nodes = append(nodes, map[string]any{"os": n.OS, "id": rr.ID, "name": n.Name, "kind": n.Kind, "online": a.isOnline(rr.ID), "folders": fs, "sysRoots": n.SysRoots, "indexAt": idx, "wake": n.Wake})
 	}
@@ -161,18 +158,21 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	// a sleeping node: answer from the saved index
-	if l.Kind == "n" && !c.Proxied {
+	if l.Kind == "n" && fromCopy(r, c) {
 		a.mu.Lock()
 		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
-		ix := a.indexes[l.ID]
 		a.mu.Unlock()
 		if off {
-			if ix == nil {
-				fail(w, 409, "that device is asleep and no saved index exists yet; wake it to browse")
+			if a.ixForward(w, r, c, a.ixKeeperFor(l.ID)) {
 				return
 			}
-			ents := ix.list(l.Folder, l.Path)
-			writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path, "cached": true, "indexAt": ix.At})
+			m := a.ix.meta(l.ID)
+			if m == nil {
+				fail(w, 409, errNoIndex.Error())
+				return
+			}
+			ents := a.ixList(l.ID, l.Folder, l.Path)
+			writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path, "cached": true, "indexAt": m.At})
 			return
 		}
 	}
@@ -603,13 +603,15 @@ func (a *App) hFsSearch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "enter something to search for")
 		return
 	}
-	if l.Kind == "n" {
+	if l.Kind == "n" && fromCopy(r, c) {
 		a.mu.Lock()
 		off := l.ID != a.node.NodeID && !a.isOnline(l.ID)
-		ix := a.indexes[l.ID]
 		a.mu.Unlock()
-		if off && ix != nil {
-			writeJSON(w, 200, map[string]any{"results": ix.search(l.Folder, l.Path, q), "cached": true})
+		if off && a.ixForward(w, r, c, a.ixKeeperFor(l.ID)) {
+			return
+		}
+		if off && a.ix.meta(l.ID) != nil {
+			writeJSON(w, 200, map[string]any{"results": a.ixSearch(l.ID, l.Folder, l.Path, q), "cached": true})
 			return
 		}
 	}
@@ -667,334 +669,38 @@ type FolderIndex struct {
 	Entries []IndexEntry `json:"entries"`
 }
 
-func (ix *FolderIndex) list(folder, p string) []Entry {
+// ixList: what a folder of a sleeping device held, from the saved copy of its index.
+func (a *App) ixList(node, folder, p string) []Entry {
 	out := []Entry{}
-	prefix := folder + "/"
+	prefix := folder
 	if p != "" {
-		prefix += p + "/"
+		prefix += "/" + p
 	}
-	for _, e := range ix.Entries {
-		if folder == "" {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(e.P, prefix); ok && rest != "" && !strings.Contains(rest, "/") {
+	a.ix.scan(node, prefix, func(e IndexEntry) bool {
+		if rest, ok := strings.CutPrefix(e.P, prefix+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
 			out = append(out, Entry{Name: rest, Dir: e.D, Size: e.S, Mod: e.M, Tree: e.T})
 		}
-	}
+		return true
+	})
 	sortEntries(out)
 	return out
 }
 
-func (ix *FolderIndex) search(folder, p, q string) []map[string]any {
+// ixSearch: names below a folder of a sleeping device that hold q.
+func (a *App) ixSearch(node, folder, p, q string) []map[string]any {
 	out := []map[string]any{}
-	prefix := folder + "/"
+	prefix := folder
 	if p != "" {
-		prefix += p + "/"
+		prefix += "/" + p
 	}
-	for _, e := range ix.Entries {
-		if rest, ok := strings.CutPrefix(e.P, prefix); ok && strings.Contains(strings.ToLower(path.Base(rest)), q) {
-			out = append(out, map[string]any{"path": "/" + strings.TrimPrefix(e.P, folder+"/"), "name": path.Base(rest), "dir": e.D, "size": e.S, "mod": e.M})
-			if len(out) >= 300 {
-				break
-			}
+	a.ix.scan(node, prefix, func(e IndexEntry) bool {
+		if e.P == prefix || !strings.Contains(strings.ToLower(path.Base(e.P)), q) {
+			return true
 		}
-	}
-	return out
-}
-
-// indexMaxEntries caps the flat index of one device (shared out between its folders).
-const indexMaxEntries = 400000
-
-// buildIndex gives this device's index of its published folders. 0.9.1: written from the
-// live index (liveindex.go), which keeps itself current. 0.9.3: a folder whose live tree is
-// still on its first read (a busy NAS can take long) comes from the last index made, or is
-// read here when that has none, instead of the whole index waiting for it; before this a
-// folder published later never reached the index (and the search) while any tree was busy.
-func (a *App) buildIndex() *FolderIndex {
-	a.mu.Lock()
-	folders := append([]Folder{}, a.node.Folders...)
-	id := a.node.NodeID
-	old := a.indexes[id]
-	a.mu.Unlock()
-	live.sync(folders, a.cpuIdle)
-	ver := live.version()
-	ix, missing, ok := live.flatten(id, indexMaxEntries, 2*time.Second)
-	if !ok {
-		ix, missing = &FolderIndex{Node: id, At: time.Now().Unix()}, nil
-		for _, f := range folders {
-			missing = append(missing, f.Name)
-		}
-	}
-	if len(missing) > 0 {
-		want := map[string]bool{}
-		for _, m := range missing {
-			want[m] = true
-		}
-		had := map[string]bool{}
-		if old != nil {
-			for _, e := range old.Entries {
-				if f, _, _ := strings.Cut(e.P, "/"); want[f] {
-					ix.Entries = append(ix.Entries, e)
-					had[f] = true
-				}
-			}
-		}
-		for _, f := range folders {
-			if want[f.Name] && !had[f.Name] {
-				walkFolderIndex(ix, f, len(ix.Entries)+indexMaxEntries/max(1, len(folders)))
-			}
-		}
-	}
-	if len(missing) == 0 {
-		liveFlatVer.Store(ver)
-	} else {
-		// written again once the missing trees are read (their version then changes)
-		liveFlatVer.Store(ver - 1)
-	}
-	a.vault.Save("index-"+id+".dat", ix) // browsable while asleep, also after a restart
-	return ix
-}
-
-// walkFolderIndex reads one published folder into ix (used until its live tree is ready).
-func walkFolderIndex(ix *FolderIndex, f Folder, limit int) {
-	base := f.Path
-	filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-		if err != nil || len(ix.Entries) >= limit {
-			if d != nil && d.IsDir() && p != base {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if p == base {
-			return nil
-		}
-		if d.IsDir() && (f.NoSub || housekeepingDir(d.Name())) {
-			return filepath.SkipDir
-		}
-		rel, _ := filepath.Rel(base, p)
-		if excludedPath(f.Exclude, filepath.ToSlash(rel)) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		ix.Entries = append(ix.Entries, IndexEntry{P: f.Name + "/" + filepath.ToSlash(rel), S: fi.Size(), M: fi.ModTime().Unix(), D: d.IsDir()})
-		return nil
+		out = append(out, map[string]any{"path": "/" + strings.TrimPrefix(e.P, folder+"/"), "name": path.Base(e.P), "dir": e.D, "size": e.S, "mod": e.M})
+		return len(out) < 300
 	})
-}
-
-func (a *App) indexLoop() {
-	// load saved peer indexes
-	if ents, err := os.ReadDir(a.dir); err == nil {
-		for _, e := range ents {
-			if strings.HasPrefix(e.Name(), "index-") {
-				var ix FolderIndex
-				if a.vault.Load(e.Name(), &ix) == nil {
-					a.mu.Lock()
-					a.indexes[ix.Node] = &ix
-					a.mu.Unlock()
-				}
-			}
-		}
-	}
-	time.Sleep(20 * time.Second)
-	for {
-		if a.inSite() {
-			a.mu.Lock()
-			own := a.indexes[a.node.NodeID]
-			a.mu.Unlock()
-			// 0.9.1: the live index keeps itself current at low priority; this only writes it
-			// out for the other devices when it changed
-			a.mu.Lock()
-			folders := append([]Folder{}, a.node.Folders...)
-			a.mu.Unlock()
-			live.sync(folders, a.cpuIdle)
-			indexDirty.Store(false)
-			if own == nil || live.version() != liveFlatVer.Load() {
-				ix := a.buildIndex()
-				a.mu.Lock()
-				a.indexes[ix.Node] = ix
-				a.mu.Unlock()
-			}
-			peers := a.onlinePeers()
-			for _, p := range peers {
-				a.fetchIndex(p)
-			}
-			// a sleeping device's index that this device never received, or an older copy:
-			// taken from another device that kept one (0.6.3), so whichever device holds the
-			// relay next can still show the folders of devices that are asleep
-			a.fetchStoredIndexes(peers)
-		}
-		time.Sleep(2 * time.Minute)
-	}
-}
-
-// indexDirty is set when files change through the app, so the index is rebuilt soon.
-var indexDirty atomic.Bool
-
-// liveFlatVer: the live index's version when the flat index was last written from it.
-var liveFlatVer atomic.Int64
-
-func (a *App) fetchIndex(id string) {
-	a.mu.Lock()
-	since := int64(0)
-	if ix := a.indexes[id]; ix != nil {
-		since = ix.At
-	}
-	a.mu.Unlock()
-	resp, err := a.peerDo(id, "GET", "/api/peer/index?since="+strconv.FormatInt(since, 10), nil, "", 2*time.Minute)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return
-	}
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return
-	}
-	defer gz.Close()
-	var ix FolderIndex
-	if json.NewDecoder(io.LimitReader(gz, maxPeerIndexBytes)).Decode(&ix) != nil || ix.Node != id {
-		return
-	}
-	a.mu.Lock()
-	a.indexes[id] = &ix
-	a.mu.Unlock()
-	a.vault.Save("index-"+id+".dat", &ix)
-}
-
-// indexNow: "Update index" was pressed; rebuild without waiting for an idle moment.
-var indexNow atomic.Bool
-
-// cpuIdle: the processor has been under 25% for the last sample.
-func (a *App) cpuIdle() bool {
-	if a.met == nil {
-		return true
-	}
-	a.met.mu.Lock()
-	defer a.met.mu.Unlock()
-	return a.met.cpu < 25
-}
-
-// fetchStoredIndexes asks online devices for their stored copies of the indexes of
-// devices that are not online, when this device has none or an older one.
-func (a *App) fetchStoredIndexes(peers []string) {
-	online := map[string]bool{}
-	for _, p := range peers {
-		online[p] = true
-	}
-	a.mu.Lock()
-	want := map[string]int64{}
-	for _, r := range a.recList("node") {
-		if r.ID == a.node.NodeID || online[r.ID] {
-			continue
-		}
-		at := int64(0)
-		if ix := a.indexes[r.ID]; ix != nil {
-			at = ix.At
-		}
-		want[r.ID] = at
-	}
-	a.mu.Unlock()
-	for id, at := range want {
-		for _, p := range peers {
-			resp, err := a.peerDo(p, "GET", "/api/peer/index?node="+id+"&since="+strconv.FormatInt(at, 10), nil, "", time.Minute)
-			if err != nil {
-				continue
-			}
-			ok := false
-			if resp.StatusCode == 200 {
-				if gz, err := gzip.NewReader(resp.Body); err == nil {
-					var ix FolderIndex
-					if json.NewDecoder(io.LimitReader(gz, maxPeerIndexBytes)).Decode(&ix) == nil && ix.Node == id && ix.At > at {
-						a.mu.Lock()
-						a.indexes[id] = &ix
-						a.mu.Unlock()
-						a.vault.Save("index-"+id+".dat", &ix)
-						ok = true
-					}
-					gz.Close()
-				}
-			}
-			resp.Body.Close()
-			if ok {
-				break
-			}
-		}
-	}
-}
-
-// hIndexRefresh: "Update index" on a device (0.6.3).
-func (a *App) hIndexRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	live.rescanAll()
-	ix := a.buildIndex()
-	a.mu.Lock()
-	a.indexes[ix.Node] = ix
-	a.mu.Unlock()
-	indexDirty.Store(false)
-	// every other device fetches it now, before this one may go back to sleep
-	var wg sync.WaitGroup
-	for _, p := range a.onlinePeers() {
-		wg.Add(1)
-		go func(p string) {
-			defer wg.Done()
-			if resp, err := a.peerDo(p, "POST", "/api/peer/indexkick", strings.NewReader(`{"from":"`+ix.Node+`"}`), "", 2*time.Minute); err == nil {
-				resp.Body.Close()
-			}
-		}(p)
-	}
-	wg.Wait()
-	writeJSON(w, 200, map[string]any{"ok": true, "at": ix.At, "entries": len(ix.Entries)})
-}
-
-func (a *App) hPeerIndexKick(w http.ResponseWriter, r *http.Request) {
-	var in struct{ From string }
-	if !readJSON(w, r, &in) {
-		return
-	}
-	a.fetchIndex(in.From)
-	okJSON(w)
-}
-
-func (a *App) hPeerIndex(w http.ResponseWriter, r *http.Request) {
-	// another device's index this device keeps a copy of (0.6.3)
-	if other := r.URL.Query().Get("node"); other != "" && other != a.node.NodeID {
-		a.mu.Lock()
-		ix := a.indexes[other]
-		a.mu.Unlock()
-		if since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); ix == nil || since >= ix.At {
-			w.WriteHeader(304)
-			return
-		}
-		w.Header().Set("Content-Type", "application/gzip")
-		gz := gzip.NewWriter(w)
-		json.NewEncoder(gz).Encode(ix)
-		gz.Close()
-		return
-	}
-	a.mu.Lock()
-	ix := a.indexes[a.node.NodeID]
-	a.mu.Unlock()
-	if ix == nil || live.version() != liveFlatVer.Load() {
-		ix = a.buildIndex()
-		a.mu.Lock()
-		a.indexes[ix.Node] = ix
-		a.mu.Unlock()
-	}
-	if since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); since >= ix.At {
-		w.WriteHeader(304)
-		return
-	}
-	w.Header().Set("Content-Type", "application/gzip")
-	gz := gzip.NewWriter(w)
-	json.NewEncoder(gz).Encode(ix)
-	gz.Close()
+	return out
 }
 
 // ---------- published folders and the folder picker ----------
@@ -1089,12 +795,7 @@ func (a *App) hFolderAdd(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.publishSelfLocked()
 	a.mu.Unlock()
 	a.auditLog(c, "folder.publish", in.Name+" = "+in.Path, true)
-	go func() {
-		ix := a.buildIndex()
-		a.mu.Lock()
-		a.indexes[ix.Node] = ix
-		a.mu.Unlock()
-	}()
+	go a.refreshOwnIndex()
 	okJSON(w)
 }
 
@@ -1166,12 +867,7 @@ func (a *App) hFolderEdit(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		detail += ", excluding " + strings.Join(f.Exclude, ", ")
 	}
 	a.auditLog(c, "folder.edit", detail, true)
-	go func() {
-		ix := a.buildIndex()
-		a.mu.Lock()
-		a.indexes[ix.Node] = ix
-		a.mu.Unlock()
-	}()
+	go a.refreshOwnIndex()
 	writeJSON(w, 200, f)
 }
 
