@@ -71,11 +71,12 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
   default:{const v=tileVal(k,m);const hot=k==="temp"&&cpuTemp(m)>85||k==="cpu"&&m&&m.cpu>90;
    return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}">${lbl}<b class="${hot?"crit":""}">${v}${k==="fan"&&v!=="–"?' <span class="xs muted">rpm</span>':""}</b></button>`}}}
 
+const homeHidden=()=>{try{const h=JSON.parse(localStorage.getItem("at_home_hide")||"[]");return Array.isArray(h)?h:[]}catch(e){return[]}};
 VIEWS.home=V=>{
  const draw=()=>{
-  const ns=S.site.nodes,on=ns.filter(n=>n.online).length,en=homeTiles();
+  const ns=S.site.nodes,on=ns.filter(n=>n.online).length,en=homeTiles(),hid=homeHidden();
   const unp=(S.site.unpaired||[]);
-  const groups=ns.map(n=>{const mine=en.filter(x=>x.startsWith(n.id+":"));
+  const groups=ns.filter(n=>!hid.includes("node:"+n.id)).map(n=>{const mine=en.filter(x=>x.startsWith(n.id+":"));
    // a device the saved tile list does not know yet (added, or set up again with a new ID) gets the default tiles (0.6.6)
    const ks=homeKinds(n,en);
    return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.version?`<span class="xs muted" title="Action Tunnel version">v${esc(n.version)}</span>`:""}${n.staleOf?`<span class="pill warn xs" title="An old entry of a device that was set up again">old entry</span>`:""}${n.relay?`<span class="muted" title="Cluster Master: reaches the other Cluster Nodes for you">${svg("hub",14)}</span>`:""}<span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}" title="${esc(nodeState(n))}"></span>${n.waking&&n.waking.state==="waking"?`<span class="pill warn xs" title="Wake-up ${esc(n.waking.by||"")}, ${ago(n.waking.at)}">Waking…</span>`:n.waking&&n.waking.state==="failed"?`<span class="pill crit xs" title="Did not come online within 2 minutes">Didn't wake</span>`:""}${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${esc(n.id)}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${esc(n.id)}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
@@ -84,12 +85,12 @@ VIEWS.home=V=>{
     ${ks.length?`<div class="hgrid">${ks.map(k=>homeTile(n,k)).join("")}</div>`:""}</section>`}).join("");
   const wake=(S.site.wakeDevices||[]).filter(d=>en.includes("wake:"+d.id));
   // phones of the site (0.6.3)
-  const ph=(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf);
+  const ph=hid.includes("phones")?[]:(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf);
   const phones=ph.length?`<section class="hdev"><div class="dhead"><span class="lbl">PHONES</span></div><div class="hgrid">${ph.map(d=>{const m=d.metrics||{},b=m.battery||{},n=m.network||{};return `<button class="htile act" style="text-align:left" data-act="phoneInfo" data-arg="${esc(d.id)}"><span class="lbl">${svg("phone",14)} ${esc(d.name.split(" (")[0])}</span><b>${d.online?"Active now":d.lastSeen?"Seen "+ago(d.lastSeen):"Not seen lately"}</b>
    ${d.metrics?`<span class="xs">${b.percent>=0?`${svg("bolt",12)}${esc(b.percent)}%${b.charging?" charging":""} · `:""}${esc(n.type||"")}${n.rssi?" "+esc(n.rssi)+" dBm":""}</span>`:""}${(m.storage||{}).total?(()=>{const st=m.storage,u=Math.round(100*(st.total-st.free)/st.total);return `<span class="xs" title="${bytes(st.total-st.free)} of ${bytes(st.total)} used">Storage ${u}% used</span><div class="bar${u>90?" crit":u>80?" hot":""}" style="width:100%;height:4px"><i style="width:${u}%"></i></div>`})():""}<span class="xs muted">${esc(d.owner)}${d.appVersion?" · app "+esc(d.appVersion):""}</span></button>`}).join("")}</div></section>`:"";
-  V.innerHTML=head("Home",`${ns.length} device${ns.length===1?"":"s"} · ${on} online`,`${can("devices.pair")?`<button class="btn icon" data-act="go" data-arg="admin/devices" title="Pair a device" aria-label="Pair a device">${svg("plus",18)}</button>`:""}`)+
+  V.innerHTML=head("Home",`${ns.length} device${ns.length===1?"":"s"} · ${on} online`,`<button class="btn sm ghost" data-act="homeCustomize" title="Show or hide sections on Home">${svg("edit",16)}Customize</button>${can("devices.pair")?`<button class="btn icon" data-act="go" data-arg="admin/devices" title="Pair a device" aria-label="Pair a device">${svg("plus",18)}</button>`:""}`)+
    unp.map(u=>`<div class="banner"><div class="grow"><b>${esc(u.name)}</b> at ${esc(u.ip)} runs Action Tunnel but is not in this cluster.</div>${can("devices.pair")?`<button class="btn pri sm" data-act="adopt" data-arg="${esc(u.id)}" data-name="${esc(u.name)}">Add to cluster</button>`:""}</div>`).join("")+
-   `<div class="hcols">${groups}${phones}${(S.site.wakeDevices||[]).length?`<section class="hdev"><div class="dhead"><span class="lbl">OTHER DEVICES</span><span class="grow"></span><button class="btn sm ghost icon" data-act="homeLayout" data-arg="wake" title="Choose which other Cluster Nodes show here" aria-label="Edit other Cluster Nodes">${svg("edit",16)}</button></div>${wake.length?"":`<p class="xs muted">None shown. Press the pencil to choose.</p>`}<div class="hgrid">${wake.map(d=>`<button class="htile act" data-act="wake" data-arg="${esc(d.id)}"><span class="lbl">${esc(d.name)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`).join("")}</div></section>`:""}</div>`+
+   `<div class="hcols">${groups}${phones}${!hid.includes("wake")&&(S.site.wakeDevices||[]).length?`<section class="hdev"><div class="dhead"><span class="lbl">OTHER DEVICES</span><span class="grow"></span><button class="btn sm ghost icon" data-act="homeLayout" data-arg="wake" title="Choose which other Cluster Nodes show here" aria-label="Edit other Cluster Nodes">${svg("edit",16)}</button></div>${wake.length?"":`<p class="xs muted">None shown. Press the pencil to choose.</p>`}<div class="hgrid">${wake.map(d=>`<button class="htile act" data-act="wake" data-arg="${esc(d.id)}"><span class="lbl">${esc(d.name)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`).join("")}</div></section>`:""}</div>`+
    `<div class="cols" id="homeExtra">${S.homeExtra||""}</div>`;
   if(!S.homeExtraAt||Date.now()-S.homeExtraAt>60000)drawHomeExtra()};
  draw();
@@ -102,6 +103,9 @@ VIEWS.home=V=>{
   ids.forEach(id=>{if(S.metrics[id])pushHist(id,S.metrics[id])});if(S.view==="home"&&!$("dialog[open]").open)draw()});
  S.timers.push(setInterval(async()=>{await refreshSite()},10000))};
 
+ACT.homeCustomize=async()=>{const hid=homeHidden(),items=[...S.site.nodes.map(n=>["node:"+n.id,n.name]),["phones","Phones"],["wake","Other devices (Wake on LAN)"]];
+ await dialog({title:"Customize Home",ok:"Save",body:`<p class="small muted">Choose which sections are shown on Home in this browser.</p><div class="chips">${items.map(([k,l])=>`<label class="chip"><input type="checkbox" data-hvis="${esc(k)}" ${hid.includes(k)?"":"checked"}> ${esc(l)}</label>`).join("")}</div>`,
+  onOk:(_,d)=>{const hide=[...d.querySelectorAll("[data-hvis]")].filter(i=>!i.checked).map(i=>i.dataset.hvis);try{localStorage.setItem("at_home_hide",JSON.stringify(hide))}catch(e){}route()}})};
 ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
  const why=act[0]==="shutdown"?` It turns off completely${n.wake==="ready"?"; you can wake it again from here":"; someone may need to press its power button to turn it back on"}.${n.relay?" It is the Cluster Master right now: phones away from home lose their connection until another device takes over.":""}`:"";
  if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 3 seconds to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
