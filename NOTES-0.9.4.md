@@ -3,6 +3,7 @@
 ## Fixes
 - **A phone's Monitor tiles no longer open another device's metrics check.** Before a phone's first report, each tile offered "Check metrics", which checked the PC last picked on Monitor (for example SiX-ENT) instead of the phone. The tiles now offer "Update now", which asks the phone itself for a report.
 - **Pop-outs are really borderless now.** In 0.9.3 the Windows app's pop-outs (Monitor and the others with transparency controls) showed an old-style classic frame, caption buttons and a white border. They now have no frame, shadow, border line or caption buttons at all (square corners). They resize from their outer edge, maximise to the work area (not over the taskbar), and the Monitor pop-out shows no scroll bar (the mouse wheel still scrolls).
+- **Android: only the Apps tab shows at the bottom when the apps drawer is closed.** A thin strip of the drawer (its top line across the screen and a sliver below it) used to show above the navigation bar; now only the pull tab is visible until you open it.
 
 ## Changes
 
