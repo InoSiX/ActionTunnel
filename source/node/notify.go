@@ -364,6 +364,7 @@ type alertState struct {
 var alertTypes = []map[string]string{
 	{"id": "temp", "name": "Temperature above", "unit": "°C"}, {"id": "fan", "name": "Fan speed below", "unit": "rpm"},
 	{"id": "cpu", "name": "CPU load above", "unit": "%"}, {"id": "mem", "name": "Memory use above", "unit": "%"},
+	{"id": "swap", "name": "Swap use above", "unit": "%"},
 	{"id": "disk_free", "name": "Free disk space below", "unit": "%"}, {"id": "smart", "name": "Disk health warning"},
 	{"id": "offline", "name": "Device goes offline"}, {"id": "online", "name": "Device comes back online"},
 	{"id": "service_stopped", "name": "Service stopped"}, {"id": "reboot_pending", "name": "Restart pending"},
@@ -510,6 +511,14 @@ func (a *App) alertLoop() {
 					val = 100 * float64(used) / float64(total)
 				}
 				what, cond = "Memory use", val > al.Threshold
+			case "swap":
+				ext := memExtra()
+				st, _ := ext["swapTotal"].(uint64)
+				su, _ := ext["swapUsed"].(uint64)
+				if st > 0 {
+					val = 100 * float64(su) / float64(st)
+				}
+				what, cond = "Swap use", st > 0 && val > al.Threshold
 			case "temp":
 				for _, s := range sens {
 					if s.Kind == "temp" && (match == "" || strings.Contains(strings.ToLower(s.HW+" "+s.Name), match)) && s.Value > val && s.Value < 150 {
@@ -574,6 +583,17 @@ func (a *App) alertLoop() {
 			a.mu.Unlock()
 			if fire {
 				body := fmt.Sprintf("%s on %s: %s", what, name, fmtVal(al.Type, val))
+				if al.Type == "mem" || al.Type == "swap" {
+					var top Proc
+					for _, p := range procList() {
+						if p.Mem > top.Mem {
+							top = p
+						}
+					}
+					if top.PID > 0 {
+						body += fmt.Sprintf(" (top process: %s [PID %d], %s)", top.Name, top.PID, humanBytes(int64(top.Mem)))
+					}
+				}
 				a.raiseFor(al.Users, "rule:"+al.Type, name, al.Name, body, levelOr(al.Level, "warning"))
 			}
 		}
@@ -594,7 +614,7 @@ func fmtVal(t string, v float64) string {
 		return fmt.Sprintf("%.0f °C", v)
 	case "fan":
 		return fmt.Sprintf("%.0f rpm", v)
-	case "cpu", "mem":
+	case "cpu", "mem", "swap":
 		return fmt.Sprintf("%.0f%%", v)
 	case "disk_free":
 		return fmt.Sprintf("%.1f%% free", v)
