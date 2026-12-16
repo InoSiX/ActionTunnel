@@ -70,14 +70,19 @@ type dupeGroup struct {
 }
 
 type dupeScan struct {
-	mu        sync.Mutex
-	ID        string      `json:"id"`
-	Owner     string      `json:"-"`
-	Scope     string      `json:"scope"`
-	Node      string      `json:"node,omitempty"`
-	Match     string      `json:"match"`
-	MinSize   int64       `json:"minSize"`
-	State     string      `json:"state"` // running, done, failed, stopped
+	mu      sync.Mutex
+	ID      string `json:"id"`
+	Owner   string `json:"-"`
+	Scope   string `json:"scope"`
+	Node    string `json:"node,omitempty"`
+	Match   string `json:"match"`
+	MinSize int64  `json:"minSize"`
+	// AnySize (0.9.4): name matches also group files whose sizes differ. Off by default: a
+	// name such as 1.jpg or index.html is shared by many unrelated files (website copies,
+	// camera folders), so by default a name match needs the same size too.
+	AnySize   bool        `json:"anySize,omitempty"`
+	NameOnly  int         `json:"nameOnly,omitempty"` // same-name sets left out because the sizes differ
+	State     string      `json:"state"`              // running, done, failed, stopped
 	Phase     string      `json:"phase"`
 	Done      int64       `json:"done"`  // bytes read so far
 	Total     int64       `json:"total"` // bytes to read (grows when full checks are added)
@@ -105,6 +110,7 @@ func (a *App) hDupeStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Node    string `json:"node"`  // local: which device (default: this one)
 		Match   string `json:"match"` // name, quick, exact
 		MinSize int64  `json:"minSize"`
+		AnySize bool   `json:"anySize"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -123,7 +129,7 @@ func (a *App) hDupeStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		in.Node = ""
 	}
 	a.mu.Unlock()
-	s := &dupeScan{ID: randHex(8), Owner: c.Name, Scope: in.Scope, Node: in.Node, Match: in.Match, MinSize: max(in.MinSize, 0), State: "running", Phase: "Reading the folder indexes", Started: time.Now().Unix(), Groups: []dupeGroup{}, stop: make(chan struct{})}
+	s := &dupeScan{ID: randHex(8), Owner: c.Name, Scope: in.Scope, Node: in.Node, Match: in.Match, MinSize: max(in.MinSize, 0), AnySize: in.AnySize && in.Match == "name", State: "running", Phase: "Reading the folder indexes", Started: time.Now().Unix(), Groups: []dupeGroup{}, stop: make(chan struct{})}
 	dupeScans.Lock()
 	for id, o := range dupeScans.m { // forget old results, and an earlier check of this account still running
 		o.mu.Lock()
@@ -280,7 +286,24 @@ func (a *App) runDupeScan(s *dupeScan, c *Ctx) {
 	s.set(func(s *dupeScan) { s.IndexedAt = oldest })
 	var groups []dupeGroup
 	if s.Match == "name" {
-		for k, v := range groupBy(files, func(f *dupeFile) string { return strings.ToLower(f.Name) }) {
+		byName := groupBy(files, func(f *dupeFile) string { return strings.ToLower(f.Name) })
+		if !s.AnySize {
+			// same name and same size: a name shared by files of different sizes is split by
+			// size, and a set with no two of one size is left out (and counted)
+			split, left := map[string][]dupeFile{}, 0
+			for k, v := range byName {
+				sz := groupBy(v, func(f *dupeFile) string { return strconv.FormatInt(f.Size, 10) })
+				if len(sz) == 0 {
+					left++
+				}
+				for n, w := range sz {
+					split[k+"\x00"+n] = w
+				}
+			}
+			byName = split
+			s.set(func(s *dupeScan) { s.NameOnly = left })
+		}
+		for k, v := range byName {
 			g := dupeGroup{Key: v[0].Name, Files: v, Same: true}
 			var total, big int64
 			for _, f := range v {
