@@ -25,3 +25,8 @@
   - On Android 15, if Android calls the messaging app or call log setting "restricted", open the app's info page, tap ⋮ and choose "Allow restricted settings".
 - The web view of a phone backup says how to restore it from the phone.
 - Restoring apps needs the device that keeps the backup to run 0.9.4 (it lists the saved APK files).
+
+## Website backups
+- **Websites are downloaded through a hidden browser.** Sites that answered the direct download with 403 (bot checks, video CDNs that only serve their own player) now get an ordinary visitor: a hidden Edge or Chrome (Chromium and Brave work too) on the downloading device opens each page, lets its scripts run, scrolls through it, and downloads every file itself, with the browser's own connection, headers, cookies and referrer, in 4 MB byte ranges. Turn it off per website with "Download through a hidden browser" (Backups › Websites › Edit).
+- **The video seek trick.** In each page the browser starts every video muted and jumps to its middle and then near its end, so the player asks the CDN for the file by its real (signed, redirected) address; the browser's network record catches it and that address is downloaded. Players that only load after a click get their play button pressed.
+- **The right device does it.** A NAS has no browser, so the Cluster Master hands website downloads to the device you are at or another awake device with Edge or Chrome. With none awake (or "Download with" set to a device without one), the download is made directly as before, and the job's log says so.
