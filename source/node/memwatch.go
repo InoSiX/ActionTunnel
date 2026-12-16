@@ -385,7 +385,13 @@ func (a *App) hDiagMemory(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"heapSys":    ms.HeapSys,
 			"stackInuse": ms.StackInuse,
 			"goroutines": runtime.NumGoroutine(),
-			"topSites":   parseTopHeapSites(func() []byte { var b bytes.Buffer; if p := rpprof.Lookup("heap"); p != nil { _ = p.WriteTo(&b, 1) }; return b.Bytes() }(), 10),
+			"topSites": parseTopHeapSites(func() []byte {
+				var b bytes.Buffer
+				if p := rpprof.Lookup("heap"); p != nil {
+					_ = p.WriteTo(&b, 1)
+				}
+				return b.Bytes()
+			}(), 10),
 		},
 		"topProcs": topMemProcs(10),
 		"diagFile": func() string {
