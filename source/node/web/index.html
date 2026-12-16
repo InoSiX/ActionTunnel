@@ -234,6 +234,8 @@ body.has-sc #app{grid-template-columns:232px 1fr 76px}
 #nav button{min-height:38px;border:0;background:transparent;border-radius:10px;padding:0 12px;display:flex;align-items:center;gap:12px;color:var(--muted);text-align:left;font-weight:500;position:relative}
 #nav button[aria-current=page]{background:var(--raised);color:var(--text);font-weight:600}
 #nav button[aria-current=page] svg{color:var(--accent)}
+#nav .navgrp{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--muted);padding:10px 12px 2px;text-transform:uppercase;user-select:none}
+#nav .navgrp:first-child{padding-top:2px}
 #nav .badge{margin-left:auto;background:var(--accent);color:var(--on);border-radius:999px;font-size:11px;padding:1px 7px;font-weight:700}
 #nav .me{margin-top:6px;padding:8px 8px 8px 10px;border-radius:12px;background:var(--raised);display:flex;flex-direction:column;gap:4px}
 #nav .me .av{width:30px;height:30px;font-size:13px}#nav .me .btn{color:var(--muted)}#nav .me .btn:hover{color:var(--text)}
@@ -294,7 +296,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
  #app{grid-template-columns:1fr;grid-template-rows:56px minmax(0,1fr)}
  #nav{position:fixed;left:0;right:0;bottom:0;flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom));z-index:6;gap:0}
  #nav button{flex:1;flex-direction:column;gap:2px;justify-content:center;padding:6px 0;font-size:10px;min-height:56px;text-align:center}
- #nav button.desk,#nav .me,#nav .sites{display:none}
+ #nav button.desk,#nav .me,#nav .sites,#nav .navgrp{display:none}
  #nav button.mob{display:flex}
  #nav .badge{position:absolute;top:4px;right:calc(50% - 22px);margin:0}
  main{padding:16px 16px 96px}

@@ -44,7 +44,7 @@ applyTheme();matchMedia("(prefers-color-scheme: dark)").addEventListener("change
 
 // ---------- state, API ----------
 const S={gen:0,me:null,site:null,node:null,view:"home",sub:"",timers:[],adv:false,prefs:{},notesSeen:0};
-try{S.adv=localStorage.getItem("at_adv")==="1";S.notesSeen=+localStorage.getItem("at_seen")||0;S.node=localStorage.getItem("at_node")}catch(e){}
+try{S.adv=localStorage.getItem("at_adv")==="1";S.notesSeen=+localStorage.getItem("at_seen")||0;S.node=sessionStorage.getItem("at_node")||localStorage.getItem("at_node")}catch(e){}
 async function api(path,method,body,node){
  const o={method:method||"GET",headers:{"X-AT":"1"},credentials:"same-origin"};
  if(node&&S.me&&node!==S.me.node)o.headers["X-AT-Node"]=node;
@@ -647,15 +647,20 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
 const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
-const MOBILE=["home","monitor","files","cloud"];
-function navVisible(k){switch(k){case"transfers":return false;case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
+const MOBILE_DEFAULT=["home","monitor","files","cloud"];
+function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at_mobile_tabs")||"[]")}catch(e){}
+ const valid=Array.isArray(saved)?saved.filter(k=>NAV.some(n=>n[0]===k)&&navVisible(k)).slice(0,4):[];
+ return valid.length?valid:MOBILE_DEFAULT}
+function navVisible(k){switch(k){case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
  $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");$("#clipbtn").innerHTML=svg("clipboard");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
- const items=NAV.filter(n=>navVisible(n[0]));
- $("#nav").innerHTML=items.map(n=>`<button class="${MOBILE.includes(n[0])?"":"desk"}" data-act="go" data-arg="${n[0]}">${svg(n[0])}<span>${n[1]}</span>${n[0]==="admin"?'<span class="badge hide" id="adminBadge"></span>':""}</button>`).join("")+
+ const mob=mobileTabs(),navMap=Object.fromEntries(NAV);
+ const navBtn=k=>`<button class="${mob.includes(k)?"":"desk"}" data-act="go" data-arg="${k}">${svg(k)}<span>${navMap[k]}</span>${k==="admin"?'<span class="badge hide" id="adminBadge"></span>':k==="transfers"?'<span class="badge hide" id="navactn"></span>':""}</button>`;
+ const navHTML=NAV_GROUPS.map(([grp,keys])=>{const vis=keys.filter(navVisible);return vis.length?`<span class="navgrp">${esc(grp)}</span>`+vis.map(navBtn).join(""):""}).join("");
+ $("#nav").innerHTML=navHTML+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
-  <button class="desk navact hide" data-act="activity" id="navact" aria-label="Transfers">${svg("transfers")}<span>Transfers</span><span class="badge" id="navactn"></span></button>
   ${sitesNav()}
   <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
@@ -755,7 +760,7 @@ ACT.hbHide=a=>{try{sessionStorage.setItem("at_hb",a)}catch(e){}renderRelay()};
 ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);if(n)return n.name;const g=S.site&&S.site.gone;return g&&id&&id in g?(g[id]?g[id]+" (removed)":"Removed device"):id}
-function setNode(id){S.node=id;try{localStorage.setItem("at_node",id)}catch(e){}}
+function setNode(id){S.node=id;try{sessionStorage.setItem("at_node",id);localStorage.setItem("at_node",id)}catch(e){}}
 // 0.9.3: with more than one device on offer the chips are drawn as tabs, and the rest of
 // the page below them is put in a bordered panel (dtabWatch) like a tabbed window.
 function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
@@ -785,16 +790,18 @@ const VIEWS={};
 const WIDE_VIEWS=["home","monitor","tasks","files","cloud","backups","remote","transfers","tools","activities","connectors","admin","map"];
 function go(v){location.hash="#/"+v}
 function route(){
- let h=(location.hash||"#/home").slice(2).split("/");
+ const raw=(location.hash||"#/home").slice(2),qi=raw.indexOf("?"),pathPart=qi<0?raw:raw.slice(0,qi),qPart=qi<0?"":raw.slice(qi+1);
+ let h=pathPart.split("/");
  if(POP){popShell();h=[POP.kind];if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
  S.view=h[0]||"home";S.sub=h.slice(1).join("/");
+ if(!POP&&qPart){const qn=new URLSearchParams(qPart).get("node");if(qn&&nodeById(qn)){S.node=qn;try{sessionStorage.setItem("at_node",qn)}catch(e){}}}
  // 0.7.4: opening a tab starts on an online device: this one if it is up, else the first one up
  if(!POP&&S.view!==S.lastView&&S.site&&S.site.nodes){const cur=nodeById(S.node);if(!cur||!cur.online){const me=nodeById(S.me&&S.me.node),on=me&&me.online?me:S.site.nodes.find(n=>n.online);if(on)S.node=on.id}}
  S.lastView=S.view;
  document.body.classList.toggle("vwide",WIDE_VIEWS.includes(S.view)); // 0.9.3: tabs with lists and grids use the whole window
  S.timers.forEach(clearInterval);S.timers=[];S.gen++;
- const top=S.view==="more"?"more":S.view;
- $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!MOBILE.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
+ const top=S.view==="more"?"more":S.view,mob=mobileTabs();
+ $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!mob.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");dtabWatch();const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
  if(POP)popHoist(V);
@@ -804,19 +811,24 @@ function every(ms,f){f();S.timers.push(setInterval(f,ms))}
 // liveFor: true while the view that started a request is still the one on screen (0.7.1)
 function liveFor(g){return g===S.gen}
 
-VIEWS.more=V=>{V.innerHTML=head("More")+`<div class="card">${NAV.filter(n=>!MOBILE.includes(n[0])&&(navVisible(n[0])||n[0]==="transfers")).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
+VIEWS.more=V=>{const mob=mobileTabs();V.innerHTML=head("More","",`<button class="btn sm" data-act="mobileBarEdit">Customize bottom bar</button>`)+`<div class="card">${NAV.filter(n=>!mob.includes(n[0])&&navVisible(n[0])).map(n=>`<button class="btn" style="justify-content:flex-start;min-height:52px" data-act="go" data-arg="${n[0]}">${svg(n[0])}${n[1]}</button>`).join("")}
  <button class="btn" style="justify-content:flex-start;min-height:52px" data-act="logout">${svg("lock")}Sign out</button></div>`};
+ACT.mobileBarEdit=async()=>{const cur=mobileTabs(),opts=NAV.filter(n=>navVisible(n[0]));
+ await dialog({title:"Customize bottom bar",ok:"Save",body:`<p class="small muted">Choose up to 4 tabs to pin to the bottom bar on phones. The rest stay in More.</p><div class="chips">${opts.map(([k,l])=>`<label class="chip"><input type="checkbox" data-mob="${esc(k)}" ${cur.includes(k)?"checked":""}> ${esc(l)}</label>`).join("")}</div>`,
+  onOk:(_,d)=>{const picked=[...d.querySelectorAll("[data-mob]:checked")].map(i=>i.dataset.mob);if(!picked.length)throw new Error("Pick at least one tab");if(picked.length>4)throw new Error("Choose at most 4 tabs");try{localStorage.setItem("at_mobile_tabs",JSON.stringify(picked))}catch(e){}shell();route()}})};
 
 // ---------- notifications ----------
 // Critical events (0.6.5): an administrator sees each one as a popup on whichever device they
 // use. It stays until it is dismissed, then fades away. Dismissed ones are remembered.
+function noteAction(n){const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node),nq=nd?"?node="+encodeURIComponent(nd.id):"";
+ switch(n.type){case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
 function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("users.manage","*")))return;
  let seen=[];try{seen=JSON.parse(localStorage.getItem("at_crit")||"[]")}catch(e){}
  const fresh=(notes||[]).filter(n=>n.level==="critical"&&!seen.includes(n.id)&&Date.now()/1000-n.t<7*86400);if(!fresh.length)return;
  let box=document.getElementById("critpop");if(!box){box=document.createElement("div");box.id="critpop";box.setAttribute("role","alertdialog");box.setAttribute("aria-live","assertive");document.body.appendChild(box)}
- fresh.forEach(n=>{if(box.querySelector(`[data-crit="${CSS.escape(n.id)}"]`))return;const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node);
+ fresh.forEach(n=>{if(box.querySelector(`[data-crit="${CSS.escape(n.id)}"]`))return;const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node),na=noteAction(n);
   box.insertAdjacentHTML("beforeend",`<div class="critc" data-crit="${esc(n.id)}"><div class="row nowrap" style="gap:10px;align-items:flex-start"><span class="crit">${svg("warn",22)}</span><div class="grow"><p class="xs" style="letter-spacing:.06em;color:var(--crit);font-weight:700">CRITICAL · ${esc(n.node||"")} · ${ago(n.t)}</p><b>${esc(n.title)}</b><p class="small" style="margin-top:4px">${esc(n.body)}</p></div></div>
-   <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px">${nd?`<button class="btn sm" data-act="diagLogs" data-arg="${esc(nd.id)}">${svg("download",14)}Download logs</button>`:""}<button class="btn sm" data-critack="${esc(n.id)}" title="Hide this alert and its repeats on all your devices until it changes">${svg("check",14)}Acknowledge</button><button class="btn sm pri" data-critok="${esc(n.id)}">Dismiss</button></div></div>`)});
+   <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px">${na?`<button class="btn sm" data-act="go" data-arg="${esc(na[1])}">${esc(na[0])}</button>`:""}${nd?`<button class="btn sm" data-act="diagLogs" data-arg="${esc(nd.id)}">${svg("download",14)}Download logs</button>`:""}<button class="btn sm" data-critack="${esc(n.id)}" title="Hide this alert and its repeats on all your devices until it changes">${svg("check",14)}Acknowledge</button><button class="btn sm pri" data-critok="${esc(n.id)}">Dismiss</button></div></div>`)});
  box.onclick=e=>{const ak=e.target.closest("[data-critack]");if(ak){const n=(S.notes||[]).find(x=>x.id===ak.dataset.critack);
    box.querySelectorAll(".critc").forEach(c=>{const m=(S.notes||[]).find(x=>x.id===c.dataset.crit);if(c.dataset.crit===ak.dataset.critack||(n&&m&&m.key===n.key)){c.classList.add("gone");setTimeout(()=>{c.remove();if(!box.children.length)box.remove()},600)}});
    if(n)ackNote(n);return}
@@ -832,7 +844,7 @@ function pollBell(){const n=(S.notes||[]).filter(x=>x.t>S.notesSeen).length;cons
 async function pollNotes(){try{const r=await api("/api/notifications");S.notes=r.notes;S.acked=r.acked||[];critPopups(r.notes);notePopups(r.notes);const n=r.notes.filter(x=>x.t>S.notesSeen).length;
  $("#bell").innerHTML=svg("bell")+(n?`<span class="pill acc" style="position:absolute;margin:-18px 0 0 18px;padding:0 6px">${n}</span>`:"")}catch(e){}}
 async function showNotes(){const l=S.notes||[];S.notesSeen=Math.floor(Date.now()/1000);try{localStorage.setItem("at_seen",S.notesSeen)}catch(e){}pollNotes();
- const item=n=>`<div class="check" data-note="${esc(n.id)}"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(nodeName(n.node)||n.node)} · ${ago(n.t)}</p></div>${n.key?`<button class="btn icon ghost sm" type="button" data-ack="${esc(n.id)}" title="Acknowledge: hide this alert and its repeats on all your devices until it changes" aria-label="Acknowledge">${svg("check",14)}</button>`:""}<button class="btn icon ghost sm" type="button" data-dismiss="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div>`;
+ const item=n=>{const na=noteAction(n);return `<div class="check" data-note="${esc(n.id)}"><span class="ico ${n.level==="warning"||n.level==="critical"?"warn":"acc"}">${svg(n.level==="info"?"bell":"warn",16)}</span><div class="grow"><b>${esc(n.title)}</b><p class="small">${esc(n.body)}</p><p class="xs muted">${esc(nodeName(n.node)||n.node)} · ${ago(n.t)}${na?` · <a href="#/${esc(na[1])}" data-act="go" data-arg="${esc(na[1])}">${esc(na[0])}</a>`:""}</p></div>${n.key?`<button class="btn icon ghost sm" type="button" data-ack="${esc(n.id)}" title="Acknowledge: hide this alert and its repeats on all your devices until it changes" aria-label="Acknowledge">${svg("check",14)}</button>`:""}<button class="btn icon ghost sm" type="button" data-dismiss="${esc(n.id)}" title="Dismiss" aria-label="Dismiss">${svg("x",14)}</button></div>`};
  const ackItem=k=>`<div class="check" data-ackd="${esc(k.key)}"><span class="ico muted">${svg("check",16)}</span><div class="grow"><b>${esc(k.title)}</b><p class="small">${esc(k.body)}</p><p class="xs muted">${esc(nodeName(k.node)||k.node)} · acknowledged ${ago(k.t)}${k.repeats?` · repeated ${k.repeats}× since, last ${ago(k.last)}`:""}</p></div><button class="btn sm ghost" type="button" data-unack="${esc(k.key)}">Show again</button></div>`;
  const acked=S.acked||[];
  dialog({title:"Notifications",body:`<div id="notel">${l.length?l.map(item).join(""):'<p class="empty">Nothing new.</p>'}</div>${acked.length?`<details style="margin-top:12px"><summary class="small muted">Acknowledged (${acked.length})</summary><div id="ackl">${acked.map(ackItem).join("")}</div></details>`:""}`,cancel:"Close",extra:l.length?`<button class="btn" type="button" id="noteclr">Clear all</button>`:"",
@@ -858,7 +870,7 @@ document.addEventListener("click",async e=>{
   else if(act==="setupjoin"){clearInterval(S.siteScan);setupScreen($("#auth"),S.status,"join",{addrs:[arg],site:b.dataset.name||""})}
   else if(act==="setuprestore")setupScreen($("#auth"),S.status,"restore");
   else if(act==="notes")showNotes();
-  else if(act==="pick"){S.phone=null;setNode(arg);route()}
+  else if(act==="pick"){S.phone=null;setNode(arg);go(S.view+(S.sub?"/"+S.sub:"")+"?node="+encodeURIComponent(arg))}
   else if(ACT[act])await busy(b,()=>ACT[act](arg,b,e));
  }catch(err){toast(err.message,5000)}
 });
