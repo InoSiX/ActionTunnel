@@ -294,6 +294,17 @@ class MainActivity : FragmentActivity() {
     private val hookDeleteMedia: suspend (List<android.net.Uri>) -> Boolean = { deleteMedia(it) }
     private val hookPhoto: suspend () -> String? = { qrFromPhoto() }
 
+    private var actDone: CompletableDeferred<Boolean>? = null
+    private val actLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> val d = actDone; actDone = null; d?.complete(r.resultCode == RESULT_OK) }
+    /** 0.9.4: any Android screen that answers OK or not (phone restore asks to be the messaging app for a moment). */
+    suspend fun forResult(i: Intent): Boolean {
+        val d = CompletableDeferred<Boolean>()
+        actDone?.complete(false); actDone = d
+        try { actLauncher.launch(i) } catch (_: Exception) { actDone = null; return false }
+        return d.await()
+    }
+    private val hookActivity: suspend (Intent) -> Boolean = { forResult(it) }
+
     /** 0.8.7: with the voice setting on, the volume-down key is the talk button while the app is open. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && VoiceCfg.volKey && VoiceCfg.mode == VoiceCfg.PTT && NativeVoice.connected) {
@@ -322,6 +333,7 @@ class MainActivity : FragmentActivity() {
         Act.scan = hookScan
         Act.deleteMedia = hookDeleteMedia
         Act.photo = hookPhoto
+        Act.activity = hookActivity
         setContent { AppTheme { Root() } }
         openFrom(intent)
     }
@@ -337,6 +349,8 @@ class MainActivity : FragmentActivity() {
         if (Act.scan === hookScan) Act.scan = null
         if (Act.deleteMedia === hookDeleteMedia) Act.deleteMedia = null
         if (Act.photo === hookPhoto) Act.photo = null
+        if (Act.activity === hookActivity) Act.activity = null
+        actDone?.complete(false); actDone = null
         scanResult?.complete(null); scanResult = null
         notifDone?.complete(false); notifDone = null
         delDone?.complete(false); delDone = null
@@ -442,6 +456,7 @@ object Act {
     var perms: (suspend (Array<String>) -> Boolean)? = null
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
+    var activity: (suspend (Intent) -> Boolean)? = null
 }
 
 @Composable
