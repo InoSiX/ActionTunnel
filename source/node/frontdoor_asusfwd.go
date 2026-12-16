@@ -14,12 +14,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
+
+// vtsStop: set once a write to the router's rule list read back wrong. From then on this
+// process never writes the list again (a restart, after a person checked the router, clears it).
+var vtsStop atomic.Bool
+
+// vtsDecode turns the list as the router's appGet sends it back into plain text. ASUS writes
+// "<" and ">" as "&#60" and "&#62" WITHOUT a closing ";" (its own pages undo it with
+// .replace(/&#62/g, ">")), so a general HTML decoder reads "&#62443" as one character and
+// eats the port numbers behind every ">": that is how 0.9.1 wrecked the other rules.
+// Only these two are decoded; anything else left as "&#" makes the list unreadable.
+func vtsDecode(s string) string {
+	return strings.NewReplacer("&#60;", "<", "&#62;", ">", "&#60", "<", "&#62", ">").Replace(s)
+}
 
 const fdRuleName = "ActionTunnel"
 
@@ -27,7 +40,7 @@ type vtsRule []string // name, outside port, address, inside port, protocol[, so
 
 func parseVtsRules(s string) []vtsRule {
 	var out []vtsRule
-	for _, e := range strings.Split(html.UnescapeString(s), "<") {
+	for _, e := range strings.Split(vtsDecode(s), "<") {
 		if e = strings.TrimSpace(e); e != "" {
 			out = append(out, vtsRule(strings.Split(e, ">")))
 		}
@@ -153,10 +166,45 @@ func fdVtsOthers(list string) string {
 	return formatVtsRules(keep)
 }
 
-// fdVtsReadable: the list reads back to itself exactly, so writing it changes nothing else.
+// fdVtsReadable: the list reads back to itself exactly and every rule looks like a real
+// rule (ports, an IPv4 address, a protocol), so writing it changes nothing else. Anything
+// odd (another field order, an encoding not known here) means the list is left alone.
 func fdVtsReadable(list string) bool {
-	plain := html.UnescapeString(list)
-	return formatVtsRules(parseVtsRules(list)) == strings.TrimSpace(plain)
+	plain := vtsDecode(list)
+	if strings.Contains(plain, "&#") {
+		return false
+	}
+	rules := parseVtsRules(list)
+	if formatVtsRules(rules) != strings.TrimSpace(plain) {
+		return false
+	}
+	for _, r := range rules {
+		if (len(r) != 5 && len(r) != 6) || len(r) != len(rules[0]) || !vtsPorts(r.get(1), false) ||
+			net.ParseIP(r.get(2)).To4() == nil || !vtsPorts(r.get(3), true) {
+			return false
+		}
+		switch strings.ToUpper(r.get(4)) {
+		case "TCP", "UDP", "BOTH", "OTHER":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// vtsPorts: a port, a range "a:b" or a list "a,b" (empty allowed for the inside port).
+func vtsPorts(s string, empty bool) bool {
+	if s == "" {
+		return empty
+	}
+	for _, part := range strings.Split(s, ",") {
+		for _, p := range strings.Split(part, ":") {
+			if n, err := strconv.Atoi(strings.TrimSpace(p)); err != nil || n < 1 || n > 65535 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // localIPToward: this device's address on the way to host (the router).
@@ -229,6 +277,12 @@ func (v *asusVts) reload() error {
 // write saves a new rule list the way the router's page does, then reads it back: the
 // other rules must be exactly as they were.
 func (v *asusVts) write(list string, enable bool) error {
+	if vtsStop.Load() {
+		return errors.New("an earlier change to the router's port forwarding read back wrong, so Action Tunnel no longer changes it; check WAN › Virtual Server on the router, then restart Action Tunnel")
+	}
+	if !fdVtsReadable(list) {
+		return errors.New("the new port forwarding list did not check out; the router was left alone")
+	}
 	before := fdVtsOthers(v.list)
 	form := url.Values{"action_mode": {"apply"}, "rc_service": {"restart_firewall"}, "vts_rulelist": {list}}
 	if enable {
@@ -240,7 +294,8 @@ func (v *asusVts) write(list string, enable bool) error {
 	if err := v.reload(); err != nil {
 		return err
 	}
-	if fdVtsOthers(v.list) != before {
+	if !fdVtsReadable(v.list) || fdVtsOthers(v.list) != before {
+		vtsStop.Store(true)
 		return errors.New("the router's other port forwards read back changed; check WAN › Virtual Server on the router")
 	}
 	return nil
@@ -279,6 +334,7 @@ func (a *App) asusForward(connID string, ext, port int) error {
 		return err
 	}
 	if _, again, _ := fdVtsPlan(v.list, ext, v.ip, port, v.fields, nil); again {
+		vtsStop.Store(true)
 		return errors.New("the router answered but did not keep the port forward")
 	}
 	logf("front door: the router now forwards outside port %d to %s:%d (Virtual Server rule)", ext, v.ip, port)
