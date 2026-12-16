@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860450667,
+  "expires": 1860526597,
   "files": {
     "linux-amd64": {
-      "sha256": "5988666fd9581b23eeaa67c61208996025d78674b077ee399c89595067c066c8",
-      "size": "26443960",
+      "sha256": "87bf6001ed1bfcb74d79f78b72dce428601efbaf17fb4a2f4f6434987ad1fa73",
+      "size": "27058360",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "f126bf3604d11dd43946d207c4deac638816bbe4c3d955f7183783d6e9e9e100",
-      "size": "25166008",
+      "sha256": "c466178cfba9b9d31e442bef8773386732d766bcf42703f025b313e16d598ddc",
+      "size": "25755832",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "2a9a5071b266f284bede8c71248f5c161c304ef2fa7a1ce6b878d433ef4199c5",
-      "size": "31401363",
-      "url": "android/ActionTunnel-0.9.3.apk"
+      "sha256": "0a68637c0b54a45753a40ce00a1fadc2ccb516c609dca1aa458259f07278d11a",
+      "size": "31451159",
+      "url": "android/ActionTunnel-0.9.4.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "e0de6edec86f2de79bcb0b39b14983ba043a72c9279645a8c81b63b69150bec8",
-      "size": "8915158",
-      "url": "linux-x64/actiontunnel_0.9.3_amd64.deb"
+      "sha256": "5bd4052fd913515da157c070fcc9aab75af87247afea65ef0753b61ff420a117",
+      "size": "9102246",
+      "url": "linux-x64/actiontunnel_0.9.4_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "4062468ba27a731a8195351fb530339bbfe5b75508ec51c2c98071ab6228b3e9",
-      "size": "8158784",
-      "url": "raspberry-pi-arm64/actiontunnel_0.9.3_arm64.deb"
+      "sha256": "2548b6c5028edceaa6416a083cee3a7da602288de9090631eb6f07987febd4ea",
+      "size": "8322478",
+      "url": "raspberry-pi-arm64/actiontunnel_0.9.4_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "d327f5495dfc7fc89c12fb4d0f4362acb0a40b009106eb25e95758fe03e35daa",
-      "size": "10496000",
-      "url": "synology/ActionTunnel-0.9.3-x86_64.spk"
+      "sha256": "18276e0bf60a05f7c9cb556d76be211be159a598600adecea9e0383841efcbf1",
+      "size": "10741760",
+      "url": "synology/ActionTunnel-0.9.4-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "6333ed167c6ee78d39ab936f1647094ab1ccdbcc4f5a2295d5e9e9c8fddab29e",
-      "size": "10100485",
-      "url": "windows/ActionTunnel-0.9.3-Setup.exe"
+      "sha256": "6b8ce15d6fefa20fc7df66672596c516c53505f1a44e1560813ac5868ad8dae0",
+      "size": "10278805",
+      "url": "windows/ActionTunnel-0.9.4-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "6333ed167c6ee78d39ab936f1647094ab1ccdbcc4f5a2295d5e9e9c8fddab29e",
-      "size": "10100485",
-      "url": "windows/ActionTunnel-0.9.3-Setup.exe"
+      "sha256": "6b8ce15d6fefa20fc7df66672596c516c53505f1a44e1560813ac5868ad8dae0",
+      "size": "10278805",
+      "url": "windows/ActionTunnel-0.9.4-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "662996d29be98cd137c8fb64dc50c8dfa70afcc0cd613fcffad5e96301eb4b10",
-      "size": "27267584",
+      "sha256": "013c5b6f9f1cc216abc60ff0474fb6c18af5273f980b742834fa49dc2c5ac911",
+      "size": "27897856",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "fd9b062e4426659f0b572b85885f9fe7993526b60f78b2150a8a9512e3827277",
-      "size": "552960",
+      "sha256": "a2dfaac300f02e61e6465fef9af804506a9d7dbba027e85c653558f1f6bcf4f6",
+      "size": "553472",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "096a024f3c7e721ccc449099f7946c421c9fe813c150eb7c54c73b273d4a6814",
+      "sha256": "713382fbb2165c1eb6efef91c8c225b7050472b60c5472cc8287247d489e591c",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Cluster settings tab, local/internet connection split, one HTTPS cert from the router, AV1/VP9/VP8 remote screen, wide tabs and device tabs, borderless draggable pop-outs, router config schedules and stars, redesigned duplicate finder, file transfer folder tree and video thumbnails, NAS search fix, network names and zzz, website video downloads, phone backup viewer.",
-  "sig": "hEAJmWJdE/BJhHMAPY2KfWsxZVM/0eD2zmG0fbnSoun9lpT8K4DdCEyJ/bTWleF8M6+pSkYoIERcTpqrjHDtBg==",
-  "version": "0.9.3"
+  "notes": "Memory watchdog, UPnP keep-alive (VPN from away), grouped menu, file index on disk with changes-only sync, phone restore, website backup via hidden browser, codec buttons, WoL picker. Full list in NOTES-0.9.4.md.",
+  "sig": "sFJAOdnfcTC0lvhTI5Ub8KsqXS8llb0oABIzi8FwEtCe82Bc2CnEX49TgAkjqpYoU4rhfJ8CAj8EPeHCjibjDg==",
+  "version": "0.9.4"
 }
