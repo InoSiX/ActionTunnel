@@ -181,6 +181,7 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
 const HOIST_IC={monAdd:"plus",monLayout:"tiles",monReset:"restart",monEdit:"edit",metricsCheck:"search",sysInfo:"info",monOpts:"more",pawnInfo:"warn"};
 function popHoist(V){const slot=$("#pbtools");if(slot===NOWHERE)return;
  if(!POP||POP.kind!=="monitor"){slot.innerHTML="";return}
+ document.body.classList.add("popmon");
  const ph=V.querySelector(":scope>.ph"),pw=V.querySelector(":scope>#pawnb");
  const bs=[...V.querySelectorAll(":scope>.ph .row [data-act], :scope>#pawnb [data-act]")];
  slot.innerHTML=(MG.edit?`<span class="pbsub">Editing</span>`:"")+bs.map(b=>{const a=b.dataset.act,ic=a==="monEdit"&&MG.edit?"check":HOIST_IC[a]||"more",l=b.textContent.trim(),t=b.getAttribute("title")||l;
