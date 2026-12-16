@@ -33,20 +33,34 @@ VIEWS.phone=async V=>{const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
 // 0.9.3: the picture choices: the video codecs this PC sends (cfg.codecs) that this browser decodes
+const RTC_CN={h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG pictures"};
 const RTC_VC={v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
  const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
  return [["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["v","Video (H.264)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
+// 0.9.4: the same choices as buttons, like the Android app, so they are seen without opening a list;
+// the ones this PC or this app can't use stay, greyed, with the reason
+function rtcCodecChips(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
+ if(cur&&cur!=="p"&&!ok.includes(cur))cur="v"; // a saved codec this PC or app lacks: H.264 is what is sent
+ const chip=(k,l,t,off)=>`<button type="button" class="chip" data-codec="${k}" aria-pressed="${cur===k}" ${off?'disabled style="opacity:.45;cursor:not-allowed"':""} title="${esc(t)}">${l}</button>`;
+ const inApp=!!(window.chrome&&window.chrome.webview);
+ return chip("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
+  +[["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["v","H.264","made by Windows itself, no ffmpeg needed"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
+   if(ok.includes(k))return chip(k,name,name+": "+why+".");
+   const t=!pc.includes(c)?`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`:`${name}: this app or browser can't show it.`;
+   return chip(k,name,t,true)}).join("")
+  +chip("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")
+  +(["av1","vp9","vp8"].some(c=>!pc.includes(c))?`<span class="xs muted" style="flex-basis:100%">Greyed: ${pc.includes("av1")?"this app can't show it":"this PC needs ffmpeg for AV1, VP9 and VP8 (Deployment › Programs)"}.</span>`:"")}
 function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
  if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
  Object.assign(w.style,{left:Math.max(8,innerWidth/2-620)+"px",top:"56px",width:Math.min(1240,innerWidth-16)+"px",height:Math.min(820,innerHeight-70)+"px",zIndex:43});
- w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b><span class="xs muted rtcst">Connecting…</span></span>
-  <span class="row nowrap" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
+ w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b></span><span class="xs muted rtcst">Connecting…</span>
+  <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
-  ${phone?"":`<select class="rtccodec" title="Picture: video is smoother; AV1 and VP9 need fewer bits than H.264 for the same picture (only those this PC and this browser both have are listed; the PC needs ffmpeg for them). Pictures (JPEG) work everywhere. Auto uses pictures in the Windows app, where some graphics drivers stall on video." style="min-height:28px;width:auto;font-size:12px"><option value="">Auto picture</option>${rtcVideoCodecs(cfg).map(c=>`<option value="${c[0]}" ${st.codec===c[0]?"selected":""}>${c[1]}</option>`).join("")}<option value="p" ${st.codec==="p"?"selected":""}>Pictures (JPEG)</option></select>`}
+  ${phone?"":`<div class="rtccodec chips" role="group" aria-label="Video codec">${rtcCodecChips(cfg,st.codec||"")}</div>`}
   ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}</span>
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
    :`<button class="btn sm ghost" data-rw="game" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button>`}
@@ -67,7 +81,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.8.0: the connection settings drop down from the gear in the title bar
  const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
  const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
- lab("Quality",qs);lab("Frames per second",fp);lab("Picture",w.querySelector(".rtccodec"));lab("Path",w.querySelector(".rtcpath"));
+ lab("Quality",qs);lab("Frames per second",fp);{const cc=w.querySelector(".rtccodec");if(cc){const l=document.createElement("div");cc.style.cssText="gap:4px";l.style.cssText="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';l.appendChild(cc);drop.appendChild(l)}}lab("Path",w.querySelector(".rtcpath"));
  if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Takes effect after Action Tunnel restarts.";
   l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(after a restart)</span>`;
   l.querySelector("input").onchange=e=>{try{localStorage.setItem("at_hwdec",e.target.checked?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(e.target.checked?1:0));wvRestartAsk()};drop.appendChild(l)}
@@ -102,7 +116,9 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const pb=w.querySelector("[data-rw=pop]");if(pb)pb.onclick=()=>{const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};
  const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);fsExitBtn(w);
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};{const cdc=w.querySelector(".rtccodec");if(cdc)cdc.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The picture setting applies the next time you open this screen.")}}{const pth=w.querySelector(".rtcpath");if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")}}fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};{const cdc=w.querySelector(".rtccodec");if(cdc)cdc.querySelectorAll("[data-codec]").forEach(b=>b.onclick=()=>{if(b.disabled||b.getAttribute("aria-pressed")==="true")return;
+  try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=b.dataset.codec;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+  const nid=n.id,fx=fixed;close();setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)})}{const pth=w.querySelector(".rtcpath");if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")}}fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
  w.querySelectorAll("[data-rw=g]").forEach(b=>b.onclick=()=>{send({t:"g",a:b.dataset.g});cv.focus()});
  // 0.7.4: clipboard both ways. Text goes to the PC's clipboard (then Ctrl+V there); "Get" asks for the PC's and copies it here.
  const clb=w.querySelector("[data-rw=clip]");if(clb)clb.onclick=async()=>{let mine="";try{mine=await clipRead()}catch(e){}
@@ -127,8 +143,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
-  if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=j.video;R.venc=j.encoder||"";return}
-  if(j.video==="jpeg"){R.video=false;vid.style.display="none";if(j.why)toast(j.why,6000);return}
+  if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
+  if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
   if(j.asking){say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
@@ -197,6 +213,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const inApp=!!(window.chrome&&window.chrome.webview),vc=RTC_VC[st.codec]||"",wantVideo=!!vc||(!st.codec&&!inApp);
   // 0.9.3: AV1, VP9 or VP8 when chosen (and this PC offers it), else H.264
   const vwant=vc&&(cfg.codecs||["h264"]).includes(vc)?vc:"h264";R.vcodec=vwant;
+  R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends
   if(!phone&&wantVideo&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
    if(caps&&tr.setCodecPreferences){const re=RTC_MIME[vwant],h=caps.codecs.filter(c=>re.test(c.mimeType)),o=caps.codecs.filter(c=>!re.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
    pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
@@ -237,7 +254,9 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
      if(want&&sent<want*0.8)lim=(+P.cap||0)>900/want?"held back by the PC's screen capture":(+P.enc||0)>2700/want?"held back by the PC's encoding":(+P.drop||0)>0?"held back by the network path":"the screen changed less often";
      else if(+P.drop>0)lim="held back by the network path";else if(sent&&shown<sent*0.75)lim="held back by this device's drawing";
      tip=`Capture: ${P.via==="dxgi"?"Desktop Duplication":"GDI"+(P.why?" ("+P.why+")":"")}, ${P.cap} ms a picture\nEncoding (${({h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8"})[P.codec]||"JPEG"}${R.venc&&P.codec!=="jpeg"?", "+R.venc:""}): ${P.enc} ms a picture\nSent ${P.sent} of ${want} a second, shown here ${shown}${+P.drop?"\nSkipped "+P.drop+" (the path was full)":""}`}
-    stEl.textContent=`${via?via+" · ":""}${R.video?"H.264 · ":""}${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
+    const inUse=RTC_CN[R.video?R.vcodecOn||"h264":R.inUse||"jpeg"]||"JPEG pictures",off=R.asked&&R.asked!==(R.video?R.vcodecOn||"h264":R.inUse);
+    tip=`In use: ${inUse}${R.video&&R.venc?" ("+R.venc+")":""}${off?" (asked for "+RTC_CN[R.asked]+")":""}`+(tip?"\n"+tip:"");
+    stEl.textContent=`${via?via+" · ":""}${inUse}${off?" (asked for "+RTC_CN[R.asked]+")":""} · ${shown} fps${P&&P.sent!=null?" (sent "+Math.round(P.sent)+"/"+P.want+")":""} · ${bytes(bytesIn/dt)}/s${lim?" · "+lim:""}`;stEl.title=tip;perfEl.textContent=tip.replace(/\n/g," · ")}
    frames=0;bytesIn=0},2000);
  }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}

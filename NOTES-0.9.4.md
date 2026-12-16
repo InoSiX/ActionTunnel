@@ -2,3 +2,10 @@
 
 ## Fixes
 - **A phone's Monitor tiles no longer open another device's metrics check.** Before a phone's first report, each tile offered "Check metrics", which checked the PC last picked on Monitor (for example SiX-ENT) instead of the phone. The tiles now offer "Update now", which asks the phone itself for a report.
+
+## Changes
+
+- Remote screen, Windows/Linux/DSM apps and the browser: the video codec choices (AV1, VP9, VP8, H.264, Pictures) are now buttons in the screen's Connection settings, like on Android, instead of a closed "Auto picture" list. Choosing one reconnects right away. Codecs this PC can't send (no ffmpeg there) or this app can't show stay visible but greyed, with the reason.
+- Remote screen: the title bar now always says what the PC is really sending (AV1, VP9, VP8, H.264 or JPEG pictures, with the encoder in the tooltip), and "asked for …" plus a note when the PC sent something other than what was chosen. Before, it said "H.264" for every video codec and nothing for pictures.
+- In the Windows app, "Auto" is labelled "Auto (JPEG here)": Auto there means pictures (some graphics drivers stall on video); pick a video codec to get video.
+- Remote screen: the connection status sits in the middle of the title bar in a fixed-width column (long text is cut short, full text in the tooltip), so the title and buttons no longer shift as it changes.
