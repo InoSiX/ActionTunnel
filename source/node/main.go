@@ -774,6 +774,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/vpn/peer", site("", a.hVPNPeerDel))
 	m.HandleFunc("GET /api/vpn/diag", site("", a.hVPNDiag))
 	m.HandleFunc("GET /api/vpn/portcheck", node("", a.hVPNPortCheck))
+	m.HandleFunc("POST /api/vpn/repair", site("", a.hVPNRepair))
 	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
 	m.HandleFunc("GET /api/diag/site", site("net.diag", a.hDiagSite))
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))

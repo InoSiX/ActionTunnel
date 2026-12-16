@@ -62,3 +62,51 @@ func TestUPnPMappingsAreRenewed(t *testing.T) {
 		t.Fatal("upnpUnmap did not delete the mapping")
 	}
 }
+
+// upnpEnsure maps again only when the router has no forward to this device (0.9.4: the
+// phone reports a failed handshake and the Cluster Master checks).
+func TestUPnPEnsure(t *testing.T) {
+	var adds atomic.Int32
+	var to atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		inner := ""
+		switch {
+		case strings.Contains(string(b), "AddPortMapping"):
+			adds.Add(1)
+			to.Store("127.0.0.1")
+		case strings.Contains(string(b), "GetSpecificPortMappingEntry"):
+			cl, _ := to.Load().(string)
+			if cl == "" {
+				w.WriteHeader(500)
+				io.WriteString(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError><errorCode>714</errorCode><errorDescription>NoSuchEntryInArray</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+				return
+			}
+			inner = "<NewInternalPort>47112</NewInternalPort><NewInternalClient>" + cl + "</NewInternalClient><NewEnabled>1</NewEnabled>"
+		}
+		io.WriteString(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:R>`+inner+`</u:R></s:Body></s:Envelope>`)
+	}))
+	defer srv.Close()
+	to.Store("")
+	igdCache.Lock()
+	oldG, oldAt := igdCache.g, igdCache.at
+	igdCache.g, igdCache.at = &igd{control: srv.URL + "/ctl", svc: "urn:schemas-upnp-org:service:WANIPConnection:1", local: "127.0.0.1"}, time.Now()
+	igdCache.Unlock()
+	defer func() {
+		upnpUnmap(vpnPort, "UDP")
+		igdCache.Lock()
+		igdCache.g, igdCache.at = oldG, oldAt
+		igdCache.Unlock()
+	}()
+
+	if re, err := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN"); err != nil || !re || adds.Load() != 1 {
+		t.Fatalf("no forward: remapped=%v err=%v adds=%d; want one new mapping", re, err, adds.Load())
+	}
+	if re, err := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN"); err != nil || re || adds.Load() != 1 {
+		t.Fatalf("forward in place: remapped=%v err=%v adds=%d; want nothing done", re, err, adds.Load())
+	}
+	to.Store("192.168.99.7") // another device holds it
+	if re, _ := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN"); !re || adds.Load() != 2 {
+		t.Fatalf("forward to another device: remapped=%v adds=%d; want it mapped to this device", re, adds.Load())
+	}
+}

@@ -835,12 +835,38 @@ func upnpKeepLoop() {
 	for {
 		time.Sleep(upnpKeepEvery)
 		for _, k := range upnpKeptList() {
-			if err := upnpAdd(k.port, k.proto, k.desc); err != nil {
-				resetGateway() // the router may have restarted on another port: look again next time
+			err := upnpAdd(k.port, k.proto, k.desc)
+			if err != nil {
+				resetGateway() // the router may have restarted with its UPnP on another port: look again
+				err = upnpAdd(k.port, k.proto, k.desc)
+			}
+			if err != nil {
 				logf("UPnP: could not renew %s %d (%s): %v", k.proto, k.port, k.desc, err)
 			}
 		}
 	}
+}
+
+// upnpEnsure asks the router whether the outside port still leads to this device and maps
+// it again when it does not (gone after a router restart, or never made). Reports whether
+// it had to map. A forward set by hand on the router's page does not show over UPnP, and
+// such a router refuses the mapping: that error is returned and changes nothing.
+func upnpEnsure(port int, proto, desc string) (bool, error) {
+	g, err := findIGD()
+	if err != nil {
+		resetGateway()
+		if g, err = findIGD(); err != nil {
+			return false, err
+		}
+	}
+	m, err := g.soap("GetSpecificPortMappingEntry", [][2]string{{"NewRemoteHost", ""}, {"NewExternalPort", strconv.Itoa(port)}, {"NewProtocol", proto}})
+	if err == nil && m["NewInternalClient"] == g.client(upnpRole(desc)) && m["NewInternalPort"] == strconv.Itoa(port) && m["NewEnabled"] != "0" {
+		return false, nil
+	}
+	if err != nil && !strings.Contains(err.Error(), "router refused") {
+		resetGateway() // no answer at all: the router may have restarted; look again
+	}
+	return true, upnpMap(port, proto, desc)
 }
 
 func upnpAdd(port int, proto, desc string) error {

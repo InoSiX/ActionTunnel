@@ -218,6 +218,29 @@ object Vpn {
         }
     }
 
+    private var repairAt = 0L
+
+    /**
+     * 0.9.4: no handshake from the internet address. A handshake the router drops never reaches
+     * the Cluster Master, so it can't see that its port forward is gone (a router restart, or a
+     * UPnP lease that ran out). The site's HTTPS still works, so tell it there: the Cluster Master
+     * checks its UPnP mapping for UDP 47112 and makes it again. WireGuard keeps retrying, so the
+     * tunnel comes up by itself once the port is open. At most once a minute.
+     */
+    private fun askToOpenPort() {
+        val now = System.currentTimeMillis()
+        if (now - repairAt < 60_000 || endpoint !in info.a("endpoints").strs()) return
+        repairAt = now
+        val holder = info.s("holder")
+        AppState.scope.launch {
+            try {
+                val r = AppState.api("POST", "/api/vpn/repair", null, node = holder.ifEmpty { null })
+                if (r.optBoolean("remapped") && state == "on" && !fresh())
+                    detail = "${info.s("holderName").ifEmpty { "The Cluster Master" }} opened UDP ${info.i("port", 47112)} on the router again. Retrying…"
+            } catch (_: Exception) {}
+        }
+    }
+
     /** Applies a changed option: a quick reconnect when on. */
     suspend fun reapply() { if (wanted && (state == "on" || state == "connecting")) connect(auto = true) }
 
@@ -238,6 +261,7 @@ object Vpn {
         if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
         if (!fresh() && waited > 15_000) {
+            askToOpenPort()
             val next = candidates(info).firstOrNull { it !in tried }
             val holder = info.s("holderName").ifEmpty { "the Cluster Master" }
             val port = info.i("port", 47112)
