@@ -42,16 +42,16 @@ type ixChunk struct {
 }
 
 type ixMeta struct {
-	Node   string    `json:"node"`
-	Base   string    `json:"base"` // changes with every full rebuild of the source's index
-	Ver    int64     `json:"ver"`  // the source's version this copy is at
-	At     int64     `json:"at"`   // when the source last changed
-	Count  int64     `json:"count"`
-	Seq    int64     `json:"seq"` // names new chunk files
+	Node  string `json:"node"`
+	Base  string `json:"base"` // changes with every full rebuild of the source's index
+	Ver   int64  `json:"ver"`  // the source's version this copy is at
+	At    int64  `json:"at"`   // when the source last changed
+	Count int64  `json:"count"`
+	Seq   int64  `json:"seq"` // names new chunk files
 	// the shared folders in it (kept for this device's own index: one no longer shared is
 	// removed from it)
-	Folders []string `json:"folders,omitempty"`
-	Chunks []ixChunk `json:"chunks"`
+	Folders []string  `json:"folders,omitempty"`
+	Chunks  []ixChunk `json:"chunks"`
 }
 
 // ixOp is one change: Del removes P and everything below it; otherwise E is put at P.

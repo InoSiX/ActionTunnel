@@ -5,11 +5,11 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
-	"strings"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,7 +143,11 @@ func TestIxPeerDelta(t *testing.T) {
 	}
 	// a change: one file added
 	writeN(t, filepath.Join(dir, "new.txt"), 3)
-	waitFor(t, func() bool { live.get("W").queue("new.txt"); live.get("W").apply(); return live.version() != liveFlatVer.Load() })
+	waitFor(t, func() bool {
+		live.get("W").queue("new.txt")
+		live.get("W").apply()
+		return live.version() != liveFlatVer.Load()
+	})
 	src.refreshOwnIndex()
 	m2 := src.ix.meta("n1")
 	if m2.Ver != m.Ver+1 || m2.Count != 52 {
@@ -186,4 +190,3 @@ func gunzipStr(t *testing.T, b []byte) string {
 	out, _ := io.ReadAll(gz)
 	return string(out)
 }
-
