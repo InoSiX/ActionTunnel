@@ -42,6 +42,7 @@ namespace ActionTunnel.Desktop
         [DllImport("user32.dll")] public static extern bool LockWorkStation();
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
         [StructLayout(LayoutKind.Sequential)] public struct Margins { public int L, R, T, B; }
@@ -659,7 +660,7 @@ namespace ActionTunnel.Desktop
 
         protected override CreateParams CreateParams
         {
-            get { var cp = base.CreateParams; if (fullScreen) cp.Style &= ~(WS_CAPTION | WS_THICKFRAME); return cp; }
+            get { var cp = base.CreateParams; if (fullScreen || borderless) cp.Style &= ~(WS_CAPTION | WS_THICKFRAME); return cp; }
         }
 
         void SetFullScreen(bool on)
@@ -685,7 +686,7 @@ namespace ActionTunnel.Desktop
             {
                 fullScreen = false;
                 Native.MarkFullScreen(Handle, false);
-                int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int round = borderless ? 1 : 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
                 UpdateStyles();
                 ApplyPadding();
                 Bounds = fullFrom;
@@ -722,6 +723,26 @@ namespace ActionTunnel.Desktop
                 base.WndProc(ref m);
                 Marshal.WriteInt32(m.LParam, 4, top);
                 m.Result = IntPtr.Zero;
+                return;
+            }
+            if (borderless && m.Msg == 0x24) // WM_GETMINMAXINFO: maximised fills the work area, not the whole monitor
+            {
+                base.WndProc(ref m);
+                try
+                {
+                    var sc = Screen.FromHandle(Handle);
+                    var wa = sc.WorkingArea; var mb = sc.Bounds;
+                    Marshal.WriteInt32(m.LParam, 8, wa.Width); Marshal.WriteInt32(m.LParam, 12, wa.Height);
+                    Marshal.WriteInt32(m.LParam, 16, wa.Left - mb.Left); Marshal.WriteInt32(m.LParam, 20, wa.Top - mb.Top);
+                }
+                catch { }
+                return;
+            }
+            if (borderless && m.Msg == 0x86) // WM_NCACTIVATE: activate, but paint no caption (-1)
+            {
+                m.LParam = new IntPtr(-1);
+                base.WndProc(ref m);
+                m.Result = (IntPtr)1;
                 return;
             }
             if (frameless && m.Msg == WM_NCHITTEST)
@@ -764,18 +785,23 @@ namespace ActionTunnel.Desktop
         {
             if (borderless == on || !frameless || IsDisposed) return;
             borderless = on;
+            // 0.9.3b: the window loses its caption and sizing frame styles (as in full screen), so
+            // Windows draws no frame, no shadow and no caption buttons at all. (Turning off the
+            // non-client rendering instead made Windows paint a classic frame and caption.)
+            UpdateStyles();
             try
             {
-                int policy = on ? 1 : 0; // DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE
-                Native.DwmSetWindowAttribute(Handle, 2, ref policy, 4);
                 int c = on ? unchecked((int)0xFFFFFFFE) : unchecked((int)0xFFFFFFFF); // DWMWA_BORDER_COLOR: none : default
                 Native.DwmSetWindowAttribute(Handle, 34, ref c, 4);
+                int round = on ? 1 : 2; // DWMWA_WINDOW_CORNER_PREFERENCE: square (nothing to outline) : round
+                Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
                 var mg = new Native.Margins { L = 0, R = 0, T = on ? 0 : 1, B = 0 };
                 Native.DwmExtendFrameIntoClientArea(Handle, ref mg);
             }
             catch { }
             ApplyPadding();
-            UpdateStyles(); // the frame is measured again (WM_NCCALCSIZE)
+            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020); // NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
+            Invalidate(true);
         }
 
         // 0.9.3: the page moves the window from any empty space: "win:grab" while the left button is
