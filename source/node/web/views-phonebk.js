@@ -68,7 +68,9 @@ function pbHome(m){const s=PB.sum||{},i=s.info||{},b=PB.list.find(x=>x.dst===PB.
  m.innerHTML=`<div class="pbhead"><div class="pbphone">${svg("phone",64)}</div><div class="col" style="flex:1;gap:14px;min-width:260px">
   <div class="row between"><h2 style="margin:0">${esc(i.name||b.name||"Phone")}</h2><button class="btn sm ghost" data-act="pbRefresh" title="Read the backup again">${svg("refresh",16)}Refresh</button></div>
   ${s.info?"":`<p class="small muted">This backup was made before 0.9.3, so the phone's details are not in it yet. They appear after its next backup.</p>`}
-  <div class="pbgrid">${rows.map(r=>`<div><b>${esc(r[0])}:</b> <span class="muted">${esc(r[1])}</span></div>`).join("")}</div></div></div>`+pbCapacity(i);
+  <div class="pbgrid">${rows.map(r=>`<div><b>${esc(r[0])}:</b> <span class="muted">${esc(r[1])}</span></div>`).join("")}</div></div></div>`+pbCapacity(i)+
+  // 0.9.4: restoring happens on the phone, which is the only one allowed to write its contacts, texts and apps
+  `<section class="card" style="margin-top:16px"><b>Restore to a phone</b><p class="small muted" style="margin:6px 0 0">On the phone (this one or a new one), open Action Tunnel › Backups › Phone backup, open this backup and tap <b>Restore to this phone</b>. It puts back contacts, messages, call log, apps, photos, videos, music and documents, and skips what is already there.</p></section>`;
 }
 function pbCapacity(i){const st=i.storage||{};if(!st.total)return"";const used=st.used||st.total-(st.free||0),free=st.total-used;
  const parts=[["apps","Apps"],["photos","Photos"],["music","Music"],["videos","Videos"],["docs","Documents"]].map(([k,l])=>[l,st[k]||0,(PBK.find(x=>x[0]===k)||[])[3]]).filter(p=>p[1]>0);
