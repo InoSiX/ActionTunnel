@@ -4,13 +4,12 @@ import "testing"
 
 func TestSearchFileIndexes(t *testing.T) {
 	a := newTestApp(t)
-	a.indexes = map[string]*FolderIndex{}
 	putTestRec(t, a, "node", "n1", NodeRec{Name: "PC", Folders: []string{"Movies", "Private"}})
 	putTestRec(t, a, "node", "n2", NodeRec{Name: "NAS", Folders: []string{"Media"}})
-	a.indexes["n1"] = &FolderIndex{Node: "n1", Entries: []IndexEntry{
+	putTestIx(t, a, &FolderIndex{Node: "n1", Entries: []IndexEntry{
 		{P: "Movies/Holiday 2024", D: true}, {P: "Movies/Holiday 2024/beach.mkv", S: 5},
-		{P: "Movies/my holiday.mp4"}, {P: "Private/holiday secrets.txt"}}}
-	a.indexes["n2"] = &FolderIndex{Node: "n2", Entries: []IndexEntry{{P: "Media/Holiday.mkv"}, {P: "Media/other.mkv"}}}
+		{P: "Movies/my holiday.mp4"}, {P: "Private/holiday secrets.txt"}}})
+	putTestIx(t, a, &FolderIndex{Node: "n2", Entries: []IndexEntry{{P: "Media/Holiday.mkv"}, {P: "Media/other.mkv"}}})
 	u := &UserRec{Name: "bob", Status: "active", Perms: map[string][]string{"files.read": {"*"}}, Folders: []string{"n1:Movies", "*:Media"}}
 	hits := a.searchFileIndexes(&Ctx{U: u}, "holiday", 10)
 	if len(hits) != 3 {
@@ -37,7 +36,7 @@ func TestSearchFileIndexes(t *testing.T) {
 		big.Entries = append(big.Entries, IndexEntry{P: "Media/x/some long holiday name " + string(rune('a'+i%26))})
 	}
 	big.Entries = append(big.Entries, IndexEntry{P: "Media/zz/holiday"})
-	a.indexes["n2"] = big
+	putTestIx(t, a, big)
 	if h := a.searchFileIndexes(&Ctx{U: u}, "holiday", 4); len(h) != 4 || h[0].Path != "/zz/holiday" {
 		t.Fatalf("best hit lost among many: %+v", h[:1])
 	}

@@ -515,6 +515,20 @@ func (l *liveIndexes) all() []*liveTree {
 	return out
 }
 
+// treeVer: the version of one folder's tree (0 when there is none or it is not read yet).
+func (l *liveIndexes) treeVer(name string) int64 {
+	t := l.get(name)
+	if t == nil {
+		return 0
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if !t.readyOK {
+		return 0
+	}
+	return t.ver
+}
+
 // version changes whenever any tree changes.
 func (l *liveIndexes) version() int64 {
 	v := int64(0)
@@ -611,78 +625,52 @@ func (l *liveIndexes) dirSizes(folder, rel string) map[string]int64 {
 	return out
 }
 
-// flatten writes the trees as the flat index other devices keep (to browse this one while
-// it sleeps, and for the title bar search). 0.9.3: max is shared out between the folders
-// (smallest first, what a small one leaves goes to the bigger ones), so one big folder no
-// longer crowds the others out of the index, and NAS housekeeping folders (@eaDir thumbnails,
-// recycle bins, snapshots) are left out of it. A tree not ready within wait is named in
-// missing; the caller fills it from elsewhere. ok is false when no tree is ready at all.
-func (l *liveIndexes) flatten(node string, max int, wait time.Duration) (ix *FolderIndex, missing []string, ok bool) {
-	ix = &FolderIndex{Node: node, At: time.Now().Unix()}
-	deadline := time.After(wait)
-	type ready struct {
-		t *liveTree
-		n int64
+// flattenFolder gives the items of one shared folder's tree as the saved index holds them
+// (in order, NAS housekeeping folders left out). ok is false when the tree is not ready
+// within wait.
+func (l *liveIndexes) flattenFolder(name string, wait time.Duration) (out []IndexEntry, ok bool) {
+	t := l.get(name)
+	if t == nil {
+		return nil, false
 	}
-	var rs []ready
-	ts := l.all()
-	for _, t := range ts {
-		select {
-		case <-t.ready:
-		case <-deadline:
-			missing = append(missing, t.f.Name)
-			continue
+	select {
+	case <-t.ready:
+	case <-time.After(wait):
+		return nil, false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out = make([]IndexEntry, 0, t.nodes)
+	var walk func(n *tnode, rel string)
+	walk = func(n *tnode, rel string) {
+		names := make([]string, 0, len(n.kids))
+		for k := range n.kids {
+			names = append(names, k)
 		}
-		t.mu.RLock()
-		rs = append(rs, ready{t, t.nodes})
-		t.mu.RUnlock()
-	}
-	if len(rs) == 0 && len(ts) > 0 {
-		return nil, missing, false
-	}
-	sort.SliceStable(rs, func(i, j int) bool { return rs[i].n < rs[j].n })
-	left := max
-	for k, r := range rs {
-		t := r.t
-		limit := len(ix.Entries) + left/(len(rs)-k)
-		start := len(ix.Entries)
-		t.mu.RLock()
-		var walk func(n *tnode, rel string)
-		walk = func(n *tnode, rel string) {
-			names := make([]string, 0, len(n.kids))
-			for k := range n.kids {
-				names = append(names, k)
+		sort.Strings(names)
+		for _, k := range names {
+			c := n.kids[k]
+			if c.dir && housekeepingDir(c.name) {
+				continue
 			}
-			sort.Strings(names)
-			for _, k := range names {
-				if len(ix.Entries) >= limit {
-					return
-				}
-				c := n.kids[k]
-				if c.dir && housekeepingDir(c.name) {
-					continue
-				}
-				p := rel + "/" + c.name
-				e := IndexEntry{P: p, S: c.size, M: c.mod, D: c.dir}
-				if c.dir {
-					e.S, e.T = 0, c.tDisk
-					if t.partial {
-						e.T = 0
-					}
-				}
-				ix.Entries = append(ix.Entries, e)
-				if c.dir {
-					walk(c, p)
+			p := rel + "/" + c.name
+			e := IndexEntry{P: p, S: c.size, M: c.mod, D: c.dir}
+			if c.dir {
+				e.S, e.T = 0, c.tDisk
+				if t.partial {
+					e.T = 0
 				}
 			}
+			out = append(out, e)
+			if c.dir {
+				walk(c, p)
+			}
 		}
-		if t.root != nil {
-			walk(t.root, t.f.Name)
-		}
-		t.mu.RUnlock()
-		left -= len(ix.Entries) - start
 	}
-	return ix, missing, true
+	if t.root != nil {
+		walk(t.root, t.f.Name)
+	}
+	return out, true
 }
 
 // housekeepingDir: folders a NAS or Windows keeps for itself in shared folders (Synology's
@@ -699,17 +687,28 @@ func housekeepingDir(name string) bool {
 // usage answers Disk usage for a folder of a sleeping device from its saved index
 // (information only: as of when it was saved).
 func (ix *FolderIndex) usage(folder, p string) *usageResult {
+	return ixUsage(ix.At, folder, p, func(prefix string, fn func(IndexEntry) bool) {
+		for _, e := range ix.Entries {
+			if ixUnder(e.P, prefix) && !fn(e) {
+				return
+			}
+		}
+	})
+}
+
+// ixUsage answers Disk usage for a folder from saved index items (scan: those at or below a path).
+func ixUsage(at int64, folder, p string, scan func(prefix string, fn func(IndexEntry) bool)) *usageResult {
 	prefix := folder + "/"
 	if p = cleanRel(p); p != "" {
 		prefix += p + "/"
 	}
-	res := &usageResult{Path: "/" + p, Items: []usageItem{}, At: ix.At, Indexed: true, IndexAt: ix.At, Stored: true}
+	res := &usageResult{Path: "/" + p, Items: []usageItem{}, At: at, Indexed: true, IndexAt: at, Stored: true}
 	pos := map[string]int{}
 	sums := map[string]int64{} // files below each child, for indexes from before folder totals
-	for _, e := range ix.Entries {
+	scan(strings.TrimSuffix(prefix, "/"), func(e IndexEntry) bool {
 		rest, ok := strings.CutPrefix(e.P, prefix)
 		if !ok || rest == "" {
-			continue
+			return true
 		}
 		top, below, deeper := strings.Cut(rest, "/")
 		i, seen := pos[top]
@@ -727,7 +726,7 @@ func (ix *FolderIndex) usage(folder, p string) *usageResult {
 			} else {
 				it.Size, it.Files = e.S, 1
 			}
-			continue
+			return true
 		}
 		_ = below
 		if e.D {
@@ -736,7 +735,8 @@ func (ix *FolderIndex) usage(folder, p string) *usageResult {
 			it.Files++
 			sums[top] += e.S
 		}
-	}
+		return true
+	})
 	for i := range res.Items {
 		it := &res.Items[i]
 		if it.Dir && it.Size == 0 {

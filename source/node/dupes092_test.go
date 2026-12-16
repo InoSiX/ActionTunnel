@@ -9,7 +9,6 @@ import (
 
 func TestDupeScan(t *testing.T) {
 	a := newTestApp(t)
-	a.indexes = map[string]*FolderIndex{}
 	dir := t.TempDir()
 	a.node.Folders = []Folder{{Name: "Media", Path: dir}}
 	putTestRec(t, a, "node", "n1", NodeRec{Name: "PC", Folders: []string{"Media"}})
@@ -24,12 +23,12 @@ func TestDupeScan(t *testing.T) {
 		}
 		return IndexEntry{P: "Media/" + rel, S: int64(len(b))}
 	}
-	a.indexes["n1"] = &FolderIndex{Node: "n1", At: 1, Entries: []IndexEntry{
+	putTestIx(t, a, &FolderIndex{Node: "n1", At: 1, Entries: []IndexEntry{
 		write("a/photo.jpg", []byte("same bytes")), write("b/copy.jpg", []byte("same bytes")),
 		write("c/photo.jpg", []byte("other bytes")), write("big1.bin", big), write("big2.bin", big2), write("big3.bin", big),
 		write("x/desktop.ini", []byte("ini")), write("y/desktop.ini", []byte("ini")),
-	}}
-	a.indexes["n2"] = &FolderIndex{Node: "n2", At: 1, Entries: []IndexEntry{{P: "Backup/photo.jpg", S: 10}}}
+	}})
+	putTestIx(t, a, &FolderIndex{Node: "n2", At: 1, Entries: []IndexEntry{{P: "Backup/photo.jpg", S: 10}}})
 	u := &UserRec{Name: "bob", Status: "active", Perms: map[string][]string{"files.read": {"*"}}, Folders: []string{"*:Media", "*:Backup"}}
 	anySize := true
 	run := func(scope, match string) *dupeScan {

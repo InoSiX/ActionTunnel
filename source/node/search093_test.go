@@ -10,7 +10,7 @@ import (
 
 // 0.9.3: a big folder (sorted first) no longer crowds a small one out of the index, and NAS
 // housekeeping folders are left out, so search finds files in every published folder.
-func TestFlattenSharesAndSkipsHousekeeping(t *testing.T) {
+func TestFlattenSkipsHousekeeping(t *testing.T) {
 	big, small := t.TempDir(), t.TempDir()
 	for i := 0; i < 300; i++ {
 		writeN(t, filepath.Join(big, "photos", fmt.Sprintf("p%03d.jpg", i)), 1)
@@ -23,12 +23,16 @@ func TestFlattenSharesAndSkipsHousekeeping(t *testing.T) {
 		tr.full(false)
 		l.trees[name] = tr
 	}
-	ix, missing, ok := l.flatten("n1", 200, time.Second)
-	if !ok || len(missing) != 0 {
-		t.Fatal("flatten", ok, missing)
+	var all []IndexEntry
+	for _, n := range []string{"Alpha", "Zulu"} {
+		es, ok := l.flattenFolder(n, time.Second)
+		if !ok {
+			t.Fatal("not ready", n)
+		}
+		all = append(all, es...)
 	}
 	found := false
-	for _, e := range ix.Entries {
+	for _, e := range all {
 		if strings.Contains(e.P, "@eaDir") {
 			t.Fatalf("housekeeping indexed: %s", e.P)
 		}
@@ -36,8 +40,8 @@ func TestFlattenSharesAndSkipsHousekeeping(t *testing.T) {
 			found = true
 		}
 	}
-	if !found || len(ix.Entries) > 200 {
-		t.Fatalf("small folder missing or cap broken: %v %d", found, len(ix.Entries))
+	if !found || len(all) != 303 {
+		t.Fatalf("small folder missing or wrong count: %v %d", found, len(all))
 	}
 }
 
@@ -48,12 +52,16 @@ func TestFlattenMissingTree(t *testing.T) {
 	tr := newLiveTree(Folder{Name: "A", Path: d}, nil)
 	tr.full(false)
 	slow := newLiveTree(Folder{Name: "B", Path: t.TempDir()}, nil) // never read
-	ix, missing, ok := (&liveIndexes{trees: map[string]*liveTree{"A": tr, "B": slow}}).flatten("n1", 100, 100*time.Millisecond)
-	if !ok || len(missing) != 1 || missing[0] != "B" || len(ix.Entries) != 1 {
-		t.Fatal(ok, missing, ix)
+	l := &liveIndexes{trees: map[string]*liveTree{"A": tr, "B": slow}}
+	if es, ok := l.flattenFolder("A", 100*time.Millisecond); !ok || len(es) != 1 {
+		t.Fatal(ok, es)
 	}
-	walkFolderIndex(ix, Folder{Name: "C", Path: d}, 100)
-	if len(ix.Entries) != 2 || ix.Entries[1].P != "C/a.txt" {
-		t.Fatal(ix.Entries)
+	if _, ok := l.flattenFolder("B", 100*time.Millisecond); ok {
+		t.Fatal("B is not read yet")
+	}
+	var es []IndexEntry
+	walkFolderIndex(&es, Folder{Name: "C", Path: d})
+	if len(es) != 1 || es[0].P != "C/a.txt" {
+		t.Fatal(es)
 	}
 }
