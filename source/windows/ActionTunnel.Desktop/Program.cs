@@ -350,7 +350,7 @@ namespace ActionTunnel.Desktop
             if (pops.TryGetValue(route, out var cur) && cur != form) return;
             pops.Remove(route); SavePops();
         }
-        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/")))); // viewers are not reopened at the next start
+        void SavePops() => WinStore.Set("pops", "open", string.Join("\n", pops.Keys.Where(k => !k.StartsWith("media/") && !k.StartsWith("site/") && !k.StartsWith("screen/") && !k.StartsWith("shell/") && !k.StartsWith("watch/") && k != "dupes"))); // viewers are not reopened at the next start
 
         /// <summary>The page asks for a DSM window: {"url":…,"title":…,"node":…}.</summary>
         public void OpenDsm(string payload)
@@ -1618,7 +1618,7 @@ namespace ActionTunnel.Desktop
             MinimumSize = new Size(300, 220);
             saved = WinStore.Get(Key, "bounds") != "";
             // voice opens at the size its controls need (0.7.7), the others at a fixed default
-            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer") PlaceWindow(1240, 780); else PlaceWindow(760, 620);
+            if (route.StartsWith("voice")) PlaceWindow(780, 600); else if (route == "xfer" || route == "dupes") PlaceWindow(1240, 780); else PlaceWindow(760, 620);
             ShowInTaskbar = true;
             Load += async (o, e) =>
             {

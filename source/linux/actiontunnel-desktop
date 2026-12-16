@@ -981,7 +981,8 @@ class App(Gtk.Application):
         w = self.pops.get(route)
         if w is None:
             big = route.startswith("voice")
-            w = WebWindow(self, "pop-" + route, "Action Tunnel", 780 if big else 760, 600 if big else 620)
+            wide = route in ("xfer", "dupes")
+            w = WebWindow(self, "pop-" + route, "Action Tunnel", 1240 if wide else 780 if big else 760, 780 if wide else 600 if big else 620)
             w.web.load_uri("%s/#/pop/%s" % (BASE, route))
             w.connect("destroy", lambda *_: self.pop_closed(route))
             self.pops[route] = w
@@ -995,7 +996,7 @@ class App(Gtk.Application):
 
     def save_pops(self):
         # viewers are not reopened at the next start (as on Windows)
-        keep = [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/"))]
+        keep = [k for k in self.pops if not k.startswith(("media/", "site/", "screen/", "shell/", "watch/")) and k != "dupes"]
         Settings.set("pops", keep)
 
     def open_site(self, url, title, key, insecure):

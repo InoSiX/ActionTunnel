@@ -418,8 +418,13 @@ func (a *App) hPhoneBackupItems(w http.ResponseWriter, r *http.Request, c *Ctx) 
 		return s, e
 	}
 	switch kind {
-	case "photos", "videos", "music", "docs", "other":
-		all := sc.files[kind]
+	case "photos", "videos", "music", "docs", "other", "apk":
+		// "apk": the APK files of the saved apps, for a restore (0.9.4)
+		k := kind
+		if k == "apk" {
+			k = "apps"
+		}
+		all := sc.files[k]
 		if search != "" {
 			f := []pbFile{}
 			for _, x := range all {

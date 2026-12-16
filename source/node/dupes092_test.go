@@ -31,8 +31,9 @@ func TestDupeScan(t *testing.T) {
 	}}
 	a.indexes["n2"] = &FolderIndex{Node: "n2", At: 1, Entries: []IndexEntry{{P: "Backup/photo.jpg", S: 10}}}
 	u := &UserRec{Name: "bob", Status: "active", Perms: map[string][]string{"files.read": {"*"}}, Folders: []string{"*:Media", "*:Backup"}}
+	anySize := true
 	run := func(scope, match string) *dupeScan {
-		s := &dupeScan{ID: "t", Owner: "bob", Scope: scope, Match: match, State: "running", stop: make(chan struct{})}
+		s := &dupeScan{ID: "t", Owner: "bob", Scope: scope, Match: match, AnySize: anySize, State: "running", stop: make(chan struct{})}
 		if scope == "local" {
 			s.Node = "n1"
 		}
@@ -49,6 +50,15 @@ func TestDupeScan(t *testing.T) {
 	if s = run("cluster", "name"); len(s.Groups) != 1 || len(s.Groups[0].Files) != 3 {
 		t.Fatalf("cluster names: %+v", s.Groups)
 	}
+	// 0.9.4: by default a name match needs the same size too; photo.jpg's copies differ in size
+	anySize = false
+	if s = run("cluster", "name"); len(s.Groups) != 1 || len(s.Groups[0].Files) != 2 || !s.Groups[0].Same || s.NameOnly != 0 {
+		t.Fatalf("names with sizes: %+v (left %d)", s.Groups, s.NameOnly)
+	}
+	if s = run("local", "name"); len(s.Groups) != 0 || s.NameOnly != 1 {
+		t.Fatalf("local names with sizes: %+v (left %d)", s.Groups, s.NameOnly)
+	}
+	anySize = true
 	// quick: the three big files start alike; the small pair matches. NAS is offline: skipped
 	s = run("cluster", "quick")
 	if len(s.Groups) != 2 || len(s.Groups[0].Files) != 3 || s.Groups[0].Waste != 2*int64(len(big)) {

@@ -173,19 +173,20 @@ const DUPK=[["all","All"],["image","Images"],["video","Videos"],["audio","Audio"
 const dupKind=n=>{const k=fkind(n);return k==="sheet"?"doc":k==="disk"?"archive":DUPK.some(x=>x[0]===k)?k:"other"};
 function toolsDupes(el,n){const nodes=S.site.nodes.filter(x=>can("files.read",x.id)),o=DUP.opt,sc=o.scope||n.id;
  const opt=(v,lab,sel)=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(lab)}</option>`;
- const mt=[["name","File name","Same name, case ignored. Instant, from the folder indexes, so sleeping devices are included."],["quick","Content: first 1 MB","Same size and the same first 1 MB (initial binary). Fast; reads only files that share their size."],["exact","Content: whole file","Same size, same first 1 MB, then the same SHA-256 checksum of the whole file. Exact, but reads every candidate in full."]];
+ const mt=[["name","File name and size","Same name (case ignored) and the same size. Instant, from the folder indexes, so sleeping devices are included. Files that only share a name, such as many 1.jpg or index.html of different sizes, are not matched unless you allow it below."],["quick","Content: first 1 MB","Same size and the same first 1 MB (initial binary). Fast; reads only files that share their size."],["exact","Content: whole file","Same size, same first 1 MB, then the same SHA-256 checksum of the whole file. Exact, but reads every candidate in full."]];
  el.innerHTML=`<section class="card dupw"><div class="row between"><h3>Duplicate files</h3><span class="xs muted">Only published folders your account may open are searched.</span></div>
  <form class="row end duptb" id="fdup" onsubmit="return false"><label class="f">Target<select name="scope">${opt("*","Whole cluster (every device)",sc)}${nodes.map(x=>opt(x.id,x.name+" only"+(x.online?"":" (asleep)"),sc)).join("")}</select></label>
   <label class="f">Match by<select name="match" data-change="dupMatchHint">${mt.map(m=>opt(m[0],m[1],o.match)).join("")}</select></label>
   <label class="f">Ignore files smaller than<select name="min">${[[0,"Nothing ignored"],[1024,"1 KB"],[1048576,"1 MB"],[10485760,"10 MB"],[104857600,"100 MB"],[1073741824,"1 GB"]].map(([v,l])=>opt(String(v),l,String(o.min))).join("")}</select></label>
+  <label class="chk" id="dupany" title="Also group files that only share a name, even when their sizes differ (they are usually different files)" ${o.match==="name"?"":'style="display:none"'}><input type="checkbox" name="any" ${o.any?"checked":""}><span class="small">Also same name, different size</span></label>
   <button class="btn pri" data-act="dupGo">${svg("search",16)}Find duplicates</button><button class="btn" data-act="dupStop" id="dupstop" ${DUP.id&&DUP.data&&DUP.data.state==="running"?"":`style="display:none"`}>Stop</button></form>
  <p class="xs muted" id="dupmh">${esc((mt.find(m=>m[0]===o.match)||mt[0])[2])}</p></section><div id="dupout" class="col" style="gap:10px" aria-live="polite"></div>`;
  DUP.hints=Object.fromEntries(mt.map(m=>[m[0],m[2]]));
  if(DUP.data)dupDraw();if(DUP.id&&DUP.data&&DUP.data.state==="running")dupPoll()}
-ACT.dupMatchHint=v=>{const h=$("#dupmh");if(h.isConnected)h.textContent=(DUP.hints||{})[v]||""};
+ACT.dupMatchHint=v=>{const h=$("#dupmh");if(h.isConnected)h.textContent=(DUP.hints||{})[v]||"";const a=$("#dupany");if(a.isConnected)a.style.display=v==="name"?"":"none"};
 ACT.dupGo=async()=>{const f=formValues($("#fdup")),m=f.match||"name";
- DUP.opt={scope:f.scope,match:m,min:+f.min||0};clearTimeout(DUP.t);
- const body={scope:f.scope==="*"?"cluster":"local",node:f.scope==="*"?"":f.scope,match:m,minSize:+f.min||0};
+ DUP.opt={scope:f.scope,match:m,min:+f.min||0,any:!!f.any};clearTimeout(DUP.t);
+ const body={scope:f.scope==="*"?"cluster":"local",node:f.scope==="*"?"":f.scope,match:m,minSize:+f.min||0,anySize:m==="name"&&!!f.any};
  let r;try{r=await api("/api/dupes/scan","POST",body)}catch(e){toast(e.message,6000);return}
  DUP.id=r.id;DUP.cur=null;DUP.data={state:"running",phase:"Starting",groups:[]};dupDraw();dupPoll()};
 ACT.dupStop=async()=>{if(!DUP.id)return;try{await api("/api/dupes/scan?id="+DUP.id,"DELETE")}catch(e){}clearTimeout(DUP.t);if(DUP.data)DUP.data.state="stopped";dupDraw()};
@@ -202,7 +203,9 @@ function dupPickKeep(G,rule){const fs=G.files,mod=f=>f.mod||Infinity;let best=fs
   if(rule.startsWith("dev:")){const d=rule.slice(4),x=a.node===d,y=b.node===d;if(x!==y)return x}return mod(a)<mod(b)};
  fs.forEach(f=>{if(better(f,best))best=f});return best}
 // mark: tick every other copy for removal (copies on a sleeping device cannot be removed)
-function dupApply(G,rule,mark){G.keep=dupPickKeep(G,rule);G.rm=new Set(mark?G.files.filter(f=>f!==G.keep&&f.online):[])}
+// a name-only set whose sizes differ holds different files: never ticked in bulk (0.9.4)
+const dupDiffers=G=>DUP.data&&DUP.data.match==="name"&&!G.sameSize;
+function dupApply(G,rule,mark){G.keep=dupPickKeep(G,rule);G.rm=new Set(mark&&!dupDiffers(G)?G.files.filter(f=>f!==G.keep&&f.online):[])}
 function dupPrep(D){if(D._ui||D.state==="running")return;D._ui=1;const mark=D.match==="exact";
  (D.groups||[]).forEach((G,gi)=>{dupApply(G,DUP.smart,mark);G.open=gi<5;G.kind=dupKind(G.files[0].name);G.oldest=dupPickKeep(G,"oldest");if(!G.files.some(f=>f!==G.oldest&&(f.mod||0)>(G.oldest.mod||0)))G.oldest=null});
  const G=(D.groups||[])[0];DUP.cur=G?{G,f:G.files.find(f=>f!==G.keep)||G.files[0]}:null}
@@ -218,12 +221,13 @@ function dupDraw(){const o=$("#dupout"),D=DUP.data;if(!o.isConnected||!D)return;
  const devs=[...new Map(gs.flatMap(G=>G.files).map(f=>[f.node,f.device])).entries()];
  o.innerHTML=`<section class="card dupres">
   <div class="duphd"><p><b>${D.state==="stopped"?"Scan stopped":"Scan complete"}:</b> ${copies.toLocaleString()} duplicate${copies===1?"":"s"} found in ${(gs.length+(D.more||0)).toLocaleString()} group${gs.length===1?"":"s"}${D.waste?` (${bytes(D.waste)} taken by extra copies)`:""}</p>
-   <p class="xs muted">${D.match==="name"?"Matched by file name":"Matched by content ("+(D.match==="exact"?"whole-file SHA-256 checksum":"size and first 1 MB")+")"} · ${(D.files||0).toLocaleString()} files compared${D.indexedAt?` · folder indexes as of ${esc(when(D.indexedAt))}`:""}${D.more?` · the ${gs.length.toLocaleString()} biggest shown`:""}</p>
+   <p class="xs muted">${D.match==="name"?(D.anySize?"Matched by file name only (sizes may differ)":"Matched by file name and size"):"Matched by content ("+(D.match==="exact"?"whole-file SHA-256 checksum":"size and first 1 MB")+")"} · ${(D.files||0).toLocaleString()} files compared${D.indexedAt?` · folder indexes as of ${esc(when(D.indexedAt))}`:""}${D.more?` · the ${gs.length.toLocaleString()} biggest shown`:""}</p>
+   ${D.nameOnly?`<p class="xs muted">${D.nameOnly.toLocaleString()} more name${D.nameOnly===1?"":"s"} shared by files of different sizes (such as 1.jpg in website copies) left out: those are different files. Tick “Also same name, different size” to list them anyway.</p>`:""}
    ${D.skipped?`<p class="xs warn">${D.skipped.toLocaleString()} files not checked (${esc(D.skipNote||"device asleep")}).</p>`:""}</div>
   <div class="duptools"><div class="dupseg" role="group" aria-label="Filter by kind">${DUPK.filter(([k])=>k==="all"||counts[k]).map(([k,l])=>`<button class="${DUP.kind===k?"on":""}" data-act="dupKind" data-arg="${k}" aria-pressed="${DUP.kind===k}">${esc(l)}${k==="all"?"":` <span class="xs">${counts[k]}</span>`}</button>`).join("")}</div>
    <label class="row nowrap small" style="gap:6px;white-space:nowrap">Smart auto-select<select data-change="dupSmart" title="Which copy each group keeps. Choosing ticks every other copy for removal.">${[["oldest","Keep oldest"],["newest","Keep newest"],["short","Keep shortest path"]].concat(devs.length>1?devs.map(([id,nm])=>["dev:"+id,"Keep on "+nm]):[]).map(([v,l])=>`<option value="${esc(v)}" ${DUP.smart===v?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
    <button class="btn sm ghost" data-act="dupAll" data-arg="1" title="Tick every copy but the kept one, in the groups shown">Mark all</button><button class="btn sm ghost" data-act="dupAll" data-arg="0" title="Untick everything in the groups shown">Clear</button></div>
-  ${D.match!=="exact"?`<p class="xs muted dupnote">${svg("info",12)} ${D.match==="name"?"Name matches can be different files, so nothing is ticked for removal until you tick it or use Smart auto-select.":"First-1 MB matches are very likely, but not certainly, the same file, so nothing is ticked for removal until you tick it or use Smart auto-select. Use “Content: whole file” to be sure."}</p>`:""}
+  ${D.match!=="exact"?`<p class="xs muted dupnote">${svg("info",12)} ${D.match==="name"?"Name and size matches are likely, but not certainly, the same file (the content was not read), so nothing is ticked for removal until you tick it or use Smart auto-select. Use “Content: whole file” to be sure.":"First-1 MB matches are very likely, but not certainly, the same file, so nothing is ticked for removal until you tick it or use Smart auto-select. Use “Content: whole file” to be sure."}</p>`:""}
   <div class="dupmain"><div class="duplist" id="duplist" role="list">${dupGroups()}</div><aside class="duppv" id="duppv" aria-label="File preview and comparison"></aside></div>
   <div class="dupfoot" id="dupfoot"></div></section>`;
  dupPv();dupFoot()}
@@ -237,19 +241,19 @@ function dupGroupHTML(G,gi){const name=DUP.data.match==="name",tot=G.files.reduc
     ${k?`<span class="drl">Keep</span>`:`<label class="drl" title="${f.online?"Tick to remove this copy":"Asleep: it can be removed once the device is awake"}"><input type="checkbox" data-act="dupMark" data-arg="${gi}/${fi}" ${rm?"checked":""} ${f.online?"":"disabled"} aria-label="Remove this copy">${rm?"Remove":"Leave"}</label>`}
     <span class="drp ell">${svg(devIcon(nodeById(f.node)||{}),13)} <b>${esc(f.device)}</b> › ${esc(f.folder+f.path)}</span>
     <span class="drb">${G.oldest===f&&G.files.length>1&&f.mod?'<span class="dorig" title="The oldest copy">Original</span>':""}${f.online?"":'<span class="pill xs">asleep</span>'}</span>
-    <span class="drs">${bytes(f.size)}</span><span class="drd">${f.mod?esc(day(f.mod)):""}</span>
-    <button class="btn icon ghost sm" data-act="dupOpen" data-arg="${gi}/${fi}" title="Open its folder in Files" aria-label="Open its folder">${svg("folder",14)}</button></div>`}).join(""):""}</div>`}
+    <span class="drs${dupDiffers(G)&&f.size!==G.keep.size?" warn":""}" ${dupDiffers(G)?`title="${f.size===G.keep.size?"Same size as the kept file":"A different size from the kept file: a different file"}"`:""}>${bytes(f.size)}</span><span class="drd">${f.mod?esc(day(f.mod)):""}</span>
+    <button class="btn icon ghost sm" data-act="dupOpen" data-arg="${gi}/${fi}" title="Show every copy of this file side by side, in a window of its own" aria-label="Show the copies side by side">${svg("folder",14)}</button></div>`}).join(""):""}</div>`}
 const dupPick=a=>{const[g,f]=String(a).split("/").map(Number),G=DUP.data&&DUP.data.groups[g];return G&&G.files[f]?[G,G.files[f],g]:[]};
 function dupRedraw(gi){const G=DUP.data.groups[gi],el=$("#dupg"+gi);if(G&&el.isConnected)el.outerHTML=dupGroupHTML(G,gi);dupFoot()}
 function dupSetCur(G,f){const was=DUP.cur&&DUP.cur.G,gs=DUP.data.groups;DUP.cur={G,f};if(was&&was!==G)dupRedraw(gs.indexOf(was));dupRedraw(gs.indexOf(G));dupPv()}
 ACT.dupKind=k=>{DUP.kind=k;const sh=dupShown();if(sh.length&&(!DUP.cur||!sh.includes(DUP.cur.G))){const G=sh[0];G.open=true;DUP.cur={G,f:G.files.find(f=>f!==G.keep)||G.files[0]}}dupDraw()};
 ACT.dupSmart=v=>{DUP.smart=v;dupShown().forEach(G=>dupApply(G,v,true));dupDraw()};
-ACT.dupAll=a=>{dupShown().forEach(G=>{G.rm=new Set(a==="1"?G.files.filter(f=>f!==G.keep&&f.online):[])});dupDraw()};
+ACT.dupAll=a=>{dupShown().forEach(G=>{G.rm=new Set(a==="1"&&!dupDiffers(G)?G.files.filter(f=>f!==G.keep&&f.online):[])});dupDraw()};
 ACT.dupTog=a=>{const G=DUP.data.groups[+a];if(!G)return;G.open=!G.open;if(G.open&&(!DUP.cur||DUP.cur.G!==G)){DUP.cur={G,f:G.files.find(f=>f!==G.keep)||G.files[0]};const o=DUP.data.groups.find(x=>x!==G&&$("#dupg"+DUP.data.groups.indexOf(x)).classList.contains("cur"));if(o)dupRedraw(DUP.data.groups.indexOf(o));dupPv()}dupRedraw(+a)};
 ACT.dupSel=a=>{const[G,f]=dupPick(a);if(f)dupSetCur(G,f)};
 ACT.dupKeep=a=>{const[G,f,gi]=dupPick(a);if(!f)return;G.keep=f;G.rm.delete(f);DUP.cur={G,f:DUP.cur&&DUP.cur.G===G&&DUP.cur.f!==f?DUP.cur.f:G.files.find(x=>x!==f)};dupRedraw(gi);dupPv()};
 ACT.dupMark=(a,b)=>{const[G,f,gi]=dupPick(a);if(!f||G.keep===f)return;if(b.checked)G.rm.add(f);else G.rm.delete(f);DUP.cur={G,f};dupRedraw(gi);dupPv()};
-ACT.dupOpen=a=>{const[,f]=dupPick(a);if(f)gsOpenFile({node:f.node,folder:f.folder,path:f.path,name:f.name})};
+ACT.dupOpen=a=>{const[G,f]=dupPick(a);if(f)dupCmpAsk(G,f)};
 
 // the preview and comparison panel: the kept copy against the copy picked in the list
 function dupPv(){const el=$("#duppv");if(!el.isConnected)return;const c=DUP.cur,D=DUP.data;
@@ -263,13 +267,12 @@ function dupPv(){const el=$("#duppv");if(!el.isConnected)return;const c=DUP.cur,
   <b class="dpn ell" title="${esc(a.name)}">${esc(a.name)}</b>
   ${b?`<div class="dpcmp">${card(a,"Keep")}<span class="dpsw">${svg("swap",16)}</span>${card(b,G.rm.has(b)?"Remove":"Other copy")}</div>`:card(a,"Keep")}
   <p class="dpm ${same[0]}">${svg(same[0]==="good"?"check":same[0]==="warn"?"warn":"info",14)} ${same[1]}</p>
-  ${b?`<button class="btn pri" data-act="dupBoth" title="Open the file transfer window with the kept copy in the source pane and this copy in the destination pane, both selected">${svg("popout",16)}Open file</button>`:""}
+  ${b?`<button class="btn pri" data-act="dupBoth" title="Every copy side by side in a window of its own, each in its folder and selected">${svg("popout",16)}Open file</button>`:""}
   <p class="xs muted">${G.files.length>2?`${G.files.length} copies in this group: pick another row to compare it.`:""}</p>`}
 // "Open file": the file transfer window, the kept copy on the left and the other on the right,
 // each pane in that copy's folder with the copy selected. The window reads the request from
 // local storage when it opens, and an open window picks it up from the storage event.
-ACT.dupBoth=()=>{const c=DUP.cur;if(!c)return;const G=c.G,a=G.keep,b=c.f!==a?c.f:G.files.find(f=>f!==a);if(!b)return;
- xfFocusAsk([{loc:dupDir(a),name:a.name},{loc:dupDir(b),name:b.name}])};
+ACT.dupBoth=()=>{const c=DUP.cur;if(c)dupCmpAsk(c.G,c.f)};
 
 function dupFoot(){const el=$("#dupfoot");if(!el.isConnected)return;const sh=dupShown();let n=0,sz=0;sh.forEach(G=>G.rm.forEach(f=>{n++;sz+=f.size}));
  el.innerHTML=DUP.busy?`<span class="small"><span class="spin"></span> ${esc(DUP.busy)}</span>`:`<span class="small">Selected: <b>${n.toLocaleString()}</b> duplicate${n===1?"":"s"} marked for removal${n?` (${bytes(sz)} to be freed)`:""}${DUP.kind!=="all"?` <span class="xs muted">in the ${esc((DUPK.find(k=>k[0]===DUP.kind)||[0,""])[1].toLowerCase())} shown</span>`:""}</span>
@@ -320,3 +323,64 @@ ACT.dupRemove=async()=>{if(DUP.busy)return;const list=[];dupShown().forEach(G=>G
 .dpm{margin:0;display:flex;gap:6px;align-items:center;font-size:12px;border:1px solid currentColor;border-radius:6px;padding:6px 8px;background:color-mix(in srgb,currentColor 10%,transparent)}
 .dupfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
 @media(max-width:700px){.dr{grid-template-columns:22px 60px minmax(0,1fr) 28px}.dr .drb,.dr .drs,.dr .drd{display:none}}`;document.head.appendChild(st)})();
+
+// 0.9.4: every copy of one duplicate set side by side, in a window of its own ("#/pop/dupes").
+// One column per copy, each open at the folder that holds it with the copy selected; with more
+// copies than fit, the columns scroll sideways. Only Duplicate files opens it: the file transfer
+// window keeps its two panes. The set travels through local storage; an open window redraws
+// when a new set arrives (storage event).
+const DC={d:null,cols:[],z:72};
+function dupCmpAsk(G,focus){const D=DUP.data;if(!G||!D)return;
+ const d={t:Date.now(),name:D.match==="name"?G.key:G.files[0].name,match:D.match,hash:G.hash||"",same:!!G.sameSize||D.match!=="name",focus:Math.max(0,G.files.indexOf(focus)),
+  copies:G.files.map(f=>({node:f.node,device:f.device,folder:f.folder,path:f.path,name:f.name,size:f.size,mod:f.mod||0,online:!!f.online,role:G.keep===f?"keep":G.rm.has(f)?"remove":"leave"}))};
+ if(IN_DSM){const a=G.keep,b=focus&&focus!==a?focus:G.files.find(f=>f!==a);xfFocusAsk([a,b].filter(Boolean).map(f=>({loc:dupDir(f),name:f.name})));return}
+ try{localStorage.setItem("at_dupes_cmp",JSON.stringify(d))}catch(e){toast(e.message);return}
+ ACT.popOut("dupes")}
+VIEWS.dupes=V=>{if(!POP){go("tools/dupes");return}
+ document.body.classList.add("mediapop","xferpop");
+ if(!DC.ev){DC.ev=1;window.addEventListener("storage",e=>{if(e.key==="at_dupes_cmp"&&e.newValue){route();try{window.focus()}catch(err){}}})}
+ let d=null;try{d=JSON.parse(localStorage.getItem("at_dupes_cmp")||"null")}catch(e){}
+ if(!d||!Array.isArray(d.copies)||!d.copies.length){V.innerHTML=`<div class="xw"><p class="empty" style="padding:24px">Open a set from Tools › Duplicate files to see its copies here.</p></div>`;return}
+ DC.d=d;popShell();
+ DC.cols=d.copies.map(c=>{const cut=c.path.lastIndexOf("/");const home=`n/${c.node}/${c.folder}${cut>0?c.path.slice(0,cut):""}`;return {c,home,loc:home,ents:[],sel:c.name,err:"",loading:true,cached:false}});
+ const how=d.match==="exact"?"same SHA-256 checksum":d.match==="quick"?"same size and first 1 MB":d.same?"same name and size":"same name only, sizes differ";
+ V.innerHTML=`<div class="xw dcw" id="dcw" style="--z:${DC.z}px">
+  <div class="xtop"><button class="xb" data-dc="prev" title="Scroll to the copies on the left" aria-label="Previous copies">${svg("back",16)}</button><button class="xb" data-dc="next" title="Scroll to the copies on the right" aria-label="Next copies">${svg("fwd",16)}</button>
+   <span class="dct ell"><b>${d.copies.length} copies of ${esc(d.name)}</b> <span class="xs dcm">${esc(how)}</span></span></div>
+  <div class="dcols" id="dcols">${DC.cols.map((C,i)=>`<section class="xpane dcol${i===d.focus?" act":""}" id="dc${i}" data-c="${i}"></section>`).join("")}</div>
+  <div class="xstat"><span>${d.copies.length>2?"Scroll sideways (the arrows, Shift + mouse wheel or the scroll bar) to see every copy.":"Each column is the folder that holds one copy, with the copy selected."} Double-click a folder to open it.</span></div></div>`;
+ DC.cols.forEach((C,i)=>dcLoad(i));
+ const W=$("#dcols");
+ $("#dcw").addEventListener("click",e=>{const b=e.target.closest("[data-dc]");if(b){const k=b.dataset.dc,i=+b.dataset.i;
+   if(k==="prev"||k==="next"){const w=(W.querySelector(".dcol")||{}).offsetWidth||360;W.scrollBy({left:(k==="next"?1:-1)*w,behavior:"smooth"})}
+   else if(k==="up"){const C=DC.cols[i],p=C.loc.split("/");if(p.length>3){C.loc=p.slice(0,-1).join("/");dcLoad(i)}}
+   else if(k==="home"){DC.cols[i].loc=DC.cols[i].home;dcLoad(i)}
+   else if(k==="go"){DC.cols[i].loc=b.dataset.loc;dcLoad(i)}return}
+  const t=e.target.closest(".xt");if(t){const i=+t.closest(".dcol").dataset.c;DC.cols[i].sel=t.dataset.n;dcDraw(i)}});
+ W.addEventListener("dblclick",e=>{const t=e.target.closest(".xt[data-dir]");if(!t)return;const i=+t.closest(".dcol").dataset.c,C=DC.cols[i];C.loc=joinLoc(C.loc,t.dataset.n);dcLoad(i)});
+ setTimeout(()=>{const f=$("#dc"+d.focus);if(f.isConnected&&d.focus>0)W.scrollTo({left:f.offsetLeft-W.offsetLeft-8})},50)};
+async function dcLoad(i){const C=DC.cols[i],loc=C.loc;C.loading=true;C.err="";dcDraw(i);
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(C.loc!==loc)return;
+  C.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));C.cached=!!r.cached}
+ catch(e){if(C.loc!==loc)return;C.ents=[];C.err=e.message}
+ C.loading=false;dcDraw(i);
+ if(loc===C.home){const t=[...document.querySelectorAll(`#dc${i} .xt`)].find(x=>x.dataset.n===C.c.name);if(t){t.scrollIntoView({block:"center",inline:"nearest"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}}}
+function dcDraw(i){const C=DC.cols[i],el=$("#dc"+i);if(!el.isConnected)return;const c=C.c,z=DC.z,P={loc:C.loc,cached:C.cached},atHome=C.loc===C.home;
+ const role={keep:["Keep","dck"],remove:["Remove","dcr"],leave:["Copy",""]}[c.role]||["Copy",""];
+ const p=C.loc.split("/"),crumbs=[];let a=`n/${p[1]}`;p.slice(2).forEach((x,k)=>{a+="/"+x;crumbs.push(`${k?`<span class="xcs">${svg("fwd",12)}</span>`:""}<button class="xcrumb" data-dc="go" data-i="${i}" data-loc="${esc(a)}">${esc(x)}</button>`)});
+ el.innerHTML=`<div class="xph"><span class="xrole ${role[1]}">${role[0]}</span><span class="dcdev" title="${esc(c.device)}">${svg(devIcon(nodeById(c.node)||{}),14)} ${esc(c.device)}</span><div class="xcrumbs">${crumbs.join("")}</div>
+  <button class="xb sm" data-dc="up" data-i="${i}" title="Up one folder" aria-label="Up" ${p.length>3?"":"disabled"}>${svg("upw",14)}</button><button class="xb sm" data-dc="home" data-i="${i}" title="Back to this copy" aria-label="Back to this copy" ${atHome?"disabled":""}>${svg("file",14)}</button></div>
+  <div class="dcinfo"><span>${bytes(c.size)}</span>${c.mod?`<span>${esc(when(c.mod))}</span>`:""}${c.online?"":'<span class="dcw8">asleep</span>'}<span class="ell" title="${esc(c.device+" › "+c.folder+c.path)}">${esc(c.folder+c.path)}</span></div>
+  ${C.cached?`<div class="xnote">The device is asleep: its saved file index is shown.</div>`:""}
+  <div class="xbody">${C.loading?'<p class="empty">Loading…</p>':C.err?`<p class="empty">${esc(C.err)}</p>`:!C.ents.length?'<p class="empty">This folder is empty.</p>':C.ents.map(e=>{const sel=C.sel===e.name,me=atHome&&e.name===c.name,sz=e.dir?"":bytes(e.size);
+   return `<div class="xtile xt${sel?" sel":""}${me?" dcme":""}" data-n="${esc(e.name)}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${e.dir?"":esc(xfPage(z,e))}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${me?`<span class="xsub">${esc(role[0]==="Copy"?"This copy":role[0])}</span>`:""}</div>`}).join("")}</div>`}
+(()=>{const st=document.createElement("style");st.textContent=`
+.dcw .xtop{gap:6px}.dct{flex:1;min-width:0;font-size:14px}.dcm{color:var(--xmuted);margin-left:8px}
+.dcols{display:flex;gap:1px;background:var(--xline);overflow-x:auto;overflow-y:hidden;min-height:0;scroll-snap-type:x proximity;border-top:1px solid var(--xline);border-bottom:1px solid var(--xline)}
+.dcol{flex:1 0 380px;max-width:100%;scroll-snap-align:start}.dcol.act::after{border-top-color:var(--accent)}
+.dcol .xph{flex-wrap:nowrap}.dcdev{display:inline-flex;gap:4px;align-items:center;font-weight:600;white-space:nowrap;flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis}
+.dcw .dcol .xrole.dck{color:var(--good);border-color:var(--good)}.dcw .dcol .xrole.dcr{color:var(--crit);border-color:var(--crit)}
+.dcinfo{display:flex;gap:10px;padding:5px 12px;font-size:12px;color:var(--xmuted);border-bottom:1px solid var(--xline);min-width:0;white-space:nowrap}.dcw8{color:#f3c66b}
+.dcol .xbody{grid-template-columns:repeat(auto-fill,minmax(calc(var(--z) + 36px),1fr))}
+.xt.dcme .xsub{color:var(--accent);font-weight:600}
+.dcw .xstat{display:flex;align-items:center;padding:6px 12px;font-size:12px;color:var(--xmuted)}`;document.head.appendChild(st)})();
