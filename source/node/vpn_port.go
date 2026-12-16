@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -198,4 +199,58 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		text = "Cannot tell from here: see the lines below."
 	}
 	writeJSON(w, 200, map[string]any{"verdict": verdict, "text": text, "steps": steps, "port": vpnPort, "publicIp": pub, "ddns": dd})
+}
+
+// ---------- the phone asks the Cluster Master to open the port again (0.9.4) ----------
+//
+// A handshake the router drops never reaches the Cluster Master, so it cannot see that the
+// port is closed. The app can: when no handshake comes back from the internet address, it
+// tells the Cluster Master over HTTPS (which still works), and the Cluster Master checks its
+// UPnP mapping for UDP 47112 and makes it again.
+
+var vpnRepairAt struct {
+	sync.Mutex
+	t time.Time
+}
+
+const vpnRepairEvery = 30 * time.Second
+
+func (a *App) hVPNRepair(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	holder := a.roleHolder("vpn") == a.node.NodeID
+	upnpOn := a.node.UPnP
+	ok := vpnAllowed(c.U) && !a.vpnOff()
+	a.mu.Unlock()
+	switch {
+	case !ok:
+		fail(w, 403, "the VPN is turned off for your account")
+		return
+	case !holder:
+		fail(w, 409, "this device is not the Cluster Master")
+		return
+	case !upnpOn:
+		writeJSON(w, 200, map[string]any{"ok": false, "remapped": false, "text": "UPnP is off on this device, so the router has to forward UDP " + strconv.Itoa(vpnPort) + " by hand."})
+		return
+	}
+	vpnRepairAt.Lock()
+	if time.Since(vpnRepairAt.t) < vpnRepairEvery {
+		vpnRepairAt.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "remapped": false, "text": "checked a moment ago"})
+		return
+	}
+	vpnRepairAt.t = time.Now()
+	vpnRepairAt.Unlock()
+	remapped, err := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN")
+	if err != nil {
+		logf("VPN: %s could not connect and the router refused to open UDP %d again: %v", c.Name, vpnPort, err)
+		writeJSON(w, 200, map[string]any{"ok": false, "remapped": false, "text": "The router did not open UDP " + strconv.Itoa(vpnPort) + ": " + err.Error()})
+		return
+	}
+	if remapped {
+		vpnSrv.mu.Lock()
+		vpnSrv.upnp = true
+		vpnSrv.mu.Unlock()
+		logf("VPN: %s could not connect; the router had no forward for UDP %d, asked for it again", c.Name, vpnPort)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "remapped": remapped})
 }
