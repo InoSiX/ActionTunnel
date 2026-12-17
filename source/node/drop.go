@@ -1,0 +1,1152 @@
+package main
+
+// ---------- Guest File Drop (external upload links) ----------
+//
+// Signed-in Action Tunnel users can create shareable upload links for external senders who do
+// not have an Action Tunnel account or client. Links live on the Cluster Master (which owns
+// the destination storage and dedicated port / Front Door reverse-proxy route); other cluster
+// nodes proxy authenticated management requests to the Cluster Master.
+//
+// Link format: https://<host>/<proxyName>#<token> (or :<dropPort>/<proxyName>#<token>).
+// The token stays in the URL fragment (#) so it is never sent in HTTP request lines or logs.
+// Only its SHA-256 hash is stored on the Cluster Master.
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+const (
+	defaultDropProxyName = "drop"
+	dropMaxChunkBytes    = 8 << 20 // 8 MiB max per chunk request
+	dropHeadroomBytes    = 16 << 20
+	dropMaxJobs          = 200
+	dropStaleTransferSec = 45
+)
+
+var dropProxyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+type DropConfig struct {
+	SaveDir   string `json:"saveDir"`
+	Port      int    `json:"port"`
+	ProxyName string `json:"proxyName"`
+}
+
+type DropFile struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	Received    int64  `json:"received"`
+	Fingerprint string `json:"fingerprint"`
+	Status      string `json:"status"` // pending, uploading, completed, error
+	RateBps     int64  `json:"rateBps,omitempty"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}
+
+type DropJob struct {
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	Comment       string     `json:"comment,omitempty"`
+	LinkLabel     string     `json:"linkLabel,omitempty"`
+	CreatedBy     string     `json:"createdBy"`
+	TokenHash     string     `json:"tokenHash,omitempty"`
+	Status        string     `json:"status"` // awaiting, transferring, disconnected, completed, expired
+	CreatedAt     int64      `json:"createdAt"`
+	UpdatedAt     int64      `json:"updatedAt"`
+	ExpiresAt     int64      `json:"expiresAt"`
+	TotalBytes    int64      `json:"totalBytes"`
+	ReceivedBytes int64      `json:"receivedBytes"`
+	RateBps       int64      `json:"rateBps"`
+	SaveSubdir    string     `json:"saveSubdir,omitempty"`
+	Files         []DropFile `json:"files"`
+}
+
+var (
+	dropMu    sync.Mutex
+	dropSrvMu sync.Mutex
+	dropSrv   *http.Server
+	dropPortN int
+)
+
+var dropFails = struct {
+	sync.Mutex
+	m map[string][]time.Time
+}{m: map[string][]time.Time{}}
+
+func (a *App) dropCfgFile() string  { return filepath.Join(a.dir, "drop-config.json") }
+func (a *App) dropJobsFile() string { return filepath.Join(a.dir, "drop-jobs.json") }
+
+func (a *App) dropConfigLocked() DropConfig {
+	cfg := DropConfig{
+		SaveDir:   filepath.Join(a.dir, "guest-drops"),
+		Port:      a.node.Port + 6, // 47116 by default
+		ProxyName: defaultDropProxyName,
+	}
+	if b, err := os.ReadFile(a.dropCfgFile()); err == nil {
+		var saved DropConfig
+		if json.Unmarshal(b, &saved) == nil {
+			if strings.TrimSpace(saved.SaveDir) != "" {
+				cfg.SaveDir = strings.TrimSpace(saved.SaveDir)
+			}
+			if saved.Port > 0 && saved.Port < 65536 {
+				cfg.Port = saved.Port
+			}
+			if p := sanitizeDropProxyName(saved.ProxyName); p != "" {
+				cfg.ProxyName = p
+			}
+		}
+	}
+	return cfg
+}
+
+func (a *App) dropConfig() DropConfig {
+	dropMu.Lock()
+	defer dropMu.Unlock()
+	return a.dropConfigLocked()
+}
+
+func (a *App) dropSaveConfigLocked(cfg DropConfig) error {
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	tmp := a.dropCfgFile() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.dropCfgFile())
+}
+
+func (a *App) dropJobsLocked() []DropJob {
+	var jobs []DropJob
+	if b, err := os.ReadFile(a.dropJobsFile()); err == nil {
+		_ = json.Unmarshal(b, &jobs)
+	}
+	now := time.Now().Unix()
+	changed := false
+	for i := range jobs {
+		if jobs[i].Status == "transferring" && now-jobs[i].UpdatedAt > dropStaleTransferSec {
+			jobs[i].Status = "disconnected"
+			jobs[i].RateBps = 0
+			for j := range jobs[i].Files {
+				if jobs[i].Files[j].Status == "uploading" {
+					jobs[i].Files[j].Status = "pending"
+					jobs[i].Files[j].RateBps = 0
+				}
+			}
+			changed = true
+		}
+		if (jobs[i].Status == "awaiting" || jobs[i].Status == "disconnected") && jobs[i].ExpiresAt > 0 && now > jobs[i].ExpiresAt {
+			jobs[i].Status = "expired"
+			jobs[i].RateBps = 0
+			changed = true
+		}
+	}
+	if changed {
+		_ = a.dropSaveJobsLocked(jobs)
+	}
+	return jobs
+}
+
+func (a *App) dropSaveJobsLocked(jobs []DropJob) error {
+	if len(jobs) > dropMaxJobs {
+		sort.Slice(jobs, func(i, j int) bool { return jobs[i].UpdatedAt > jobs[j].UpdatedAt })
+		jobs = jobs[:dropMaxJobs]
+	}
+	b, _ := json.Marshal(jobs)
+	tmp := a.dropJobsFile() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.dropJobsFile())
+}
+
+func sanitizeDropProxyName(s string) string {
+	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), "/"))
+	if !dropProxyRe.MatchString(s) {
+		return ""
+	}
+	if _, isView := fdViews[s]; isView {
+		return ""
+	}
+	switch s {
+	case "api", "assets", "guest", "mcp", "webcopy", "dsm.cgi", "favicon.ico", "robots.txt", ".well-known":
+		return ""
+	}
+	return s
+}
+
+func (a *App) dropProxyName() string {
+	return a.dropConfig().ProxyName
+}
+
+func dropHashToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+func dropSafeFileName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = filepath.Base(name)
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || r == '<' || r == '>' || r == ':' || r == '"' || r == '/' || r == '\\' || r == '|' || r == '?' || r == '*' {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." {
+		return "file"
+	}
+	if len(name) > 180 {
+		ext := filepath.Ext(name)
+		if len(ext) > 20 {
+			ext = ""
+		}
+		name = name[:180-len(ext)] + ext
+	}
+	return name
+}
+
+func dropSafeSubdir(jobID, title string) string {
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == ' ' {
+			return r
+		}
+		return '-'
+	}, strings.TrimSpace(title))
+	clean = strings.Trim(strings.Join(strings.Fields(clean), "_"), "-_")
+	if len(clean) > 40 {
+		clean = clean[:40]
+	}
+	if clean == "" {
+		clean = "drop"
+	}
+	return jobID + "_" + clean
+}
+
+func dropDefaultTitle(label string) string {
+	stamp := time.Now().Format("2006-01-02 15:04")
+	if strings.TrimSpace(label) != "" {
+		return strings.TrimSpace(label) + " - " + stamp
+	}
+	return "File Drop - " + stamp
+}
+
+// dropBaseURL builds the external URL base for guest drop links.
+func (a *App) dropBaseURL(cfg DropConfig) string {
+	fdCfg := a.frontDoorCfg()
+	a.mu.Lock()
+	master := decode[NodeRec](a.recGet("node", a.relayHolder()))
+	host := ""
+	if master != nil {
+		host = a.ddnsForLocked(master)
+		if host == "" {
+			host = master.PublicIP
+		}
+	}
+	a.mu.Unlock()
+	if fdCfg.On {
+		fdHost := strings.TrimSpace(fdCfg.Name)
+		if fdHost == "" {
+			fdHost = host
+		}
+		if fdHost != "" {
+			p := fdCfg.outPort()
+			if p == 443 {
+				return "https://" + fdHost
+			}
+			return "https://" + net.JoinHostPort(fdHost, strconv.Itoa(p))
+		}
+	}
+	if host == "" {
+		return ""
+	}
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(cfg.Port))
+}
+
+func (a *App) dropLinkURL(cfg DropConfig, tok string) string {
+	base := a.dropBaseURL(cfg)
+	if base == "" {
+		return ""
+	}
+	return base + "/" + cfg.ProxyName + "#" + tok
+}
+
+func (a *App) dropMasterCheck(w http.ResponseWriter, r *http.Request, c *Ctx) bool {
+	a.mu.Lock()
+	master := a.relayHolder()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if master != "" && master != self {
+		if c.Proxied {
+			fail(w, 400, "already forwarded")
+			return false
+		}
+		a.proxy(w, r, c, master)
+		return false
+	}
+	return true
+}
+
+func dropFailLimited(ip string) bool {
+	now := time.Now()
+	dropFails.Lock()
+	defer dropFails.Unlock()
+	kept := dropFails.m[ip][:0]
+	for _, t := range dropFails.m[ip] {
+		if now.Sub(t) < 10*time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) == 0 {
+		delete(dropFails.m, ip)
+		return false
+	}
+	dropFails.m[ip] = kept
+	return len(kept) >= 10
+}
+
+func dropRecordFail(ip string) {
+	dropFails.Lock()
+	dropFails.m[ip] = append(dropFails.m[ip], time.Now())
+	dropFails.Unlock()
+}
+
+func (a *App) dropFindByTokenLocked(jobs []DropJob, tok string) int {
+	if tok == "" {
+		return -1
+	}
+	h := dropHashToken(tok)
+	for i := range jobs {
+		if jobs[i].TokenHash != "" && hmac.Equal([]byte(jobs[i].TokenHash), []byte(h)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// dropHasSpace checks whether saveDir has enough free bytes for remainingBytes.
+// Never returns path or capacity details to unauthenticated callers.
+func dropHasSpace(saveDir string, remainingBytes int64) bool {
+	if err := os.MkdirAll(saveDir, 0o755); err != nil {
+		return false
+	}
+	free, ok := diskFree(saveDir)
+	if !ok {
+		return true // if OS stat is unavailable, do not falsely block
+	}
+	if remainingBytes < 0 {
+		remainingBytes = 0
+	}
+	needed := uint64(remainingBytes) + dropHeadroomBytes
+	return free >= needed
+}
+
+// ---------- Dedicated Port Listener (default 47116) ----------
+
+func (a *App) dropGuestHandler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		b, err := webFS.ReadFile("web/" + name)
+		if err != nil || strings.Contains(name, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}[filepath.Ext(name)]
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(b)
+	})
+	m.HandleFunc("POST /api/drop/verify", a.hDropVerify)
+	m.HandleFunc("POST /api/drop/init", a.hDropInit)
+	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
+	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
+	m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		seg, rest := fdSplit(r.URL.Path)
+		p := a.dropProxyName()
+		if r.URL.Path == "/" || (seg == p && (rest == "" || rest == "/")) {
+			a.hDropPage(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	return m
+}
+
+func (a *App) dropPortLoop() {
+	time.Sleep(4 * time.Second)
+	for {
+		a.mu.Lock()
+		inSite := a.inSite()
+		master := a.relayHolder() == a.node.NodeID
+		a.mu.Unlock()
+		cfg := a.dropConfig()
+		dropSrvMu.Lock()
+		curSrv := dropSrv
+		curPort := dropPortN
+		dropSrvMu.Unlock()
+
+		want := inSite && master && cfg.Port > 0
+		if want && (curSrv == nil || curPort != cfg.Port) {
+			a.dropPortStop()
+			a.dropPortStart(cfg.Port)
+		} else if !want && curSrv != nil {
+			a.dropPortStop()
+		}
+		time.Sleep(15 * time.Second)
+	}
+}
+
+func (a *App) dropPortStart(port int) {
+	a.mu.Lock()
+	own := a.cert
+	a.mu.Unlock()
+	tc := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if c := clusterCert("main"); c != nil {
+				return c, nil
+			}
+			return &own, nil
+		},
+	}
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           a.dropGuestHandler(),
+		TLSConfig:         tc,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		logf("drop: listen :%d failed: %v", port, err)
+		return
+	}
+	dropSrvMu.Lock()
+	dropSrv = srv
+	dropPortN = port
+	dropSrvMu.Unlock()
+	logf("drop: listening on :%d", port)
+	go func() {
+		_ = srv.ServeTLS(ln, "", "")
+	}()
+}
+
+func (a *App) dropPortStop() {
+	dropSrvMu.Lock()
+	srv := dropSrv
+	dropSrv = nil
+	dropPortN = 0
+	dropSrvMu.Unlock()
+	if srv != nil {
+		_ = srv.Close()
+	}
+}
+
+// ---------- Guest HTTP Handlers (no Action Tunnel sign-in) ----------
+
+func (a *App) hDropPage(w http.ResponseWriter, r *http.Request) {
+	b, _ := webFS.ReadFile("web/drop.html")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Write(b)
+}
+
+func (a *App) hDropVerify(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts: wait a few minutes")
+		return
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	dropMu.Lock()
+	jobs := a.dropJobsLocked()
+	idx := a.dropFindByTokenLocked(jobs, strings.TrimSpace(in.Token))
+	if idx < 0 {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		time.Sleep(500 * time.Millisecond)
+		fail(w, 404, "This upload link is invalid, expired, or has already been completed.")
+		return
+	}
+	j := jobs[idx]
+	if j.Status == "completed" {
+		dropMu.Unlock()
+		fail(w, 410, "This upload job has already been completed.")
+		return
+	}
+	if j.Status == "expired" || (j.ExpiresAt > 0 && time.Now().Unix() > j.ExpiresAt) {
+		dropMu.Unlock()
+		fail(w, 410, "This upload link has expired. Ask the sender for a new link.")
+		return
+	}
+	// Never return SaveSubdir, SaveDir, or internal node details.
+	filesOut := make([]map[string]any, 0, len(j.Files))
+	for _, f := range j.Files {
+		filesOut = append(filesOut, map[string]any{
+			"name":        f.Name,
+			"size":        f.Size,
+			"received":    f.Received,
+			"fingerprint": f.Fingerprint,
+			"status":      f.Status,
+		})
+	}
+	dropMu.Unlock()
+	writeJSON(w, 200, map[string]any{
+		"ok":              true,
+		"jobId":           j.ID,
+		"linkLabel":       j.LinkLabel,
+		"defaultTitle":    dropDefaultTitle(j.LinkLabel),
+		"existingTitle":   j.Title,
+		"existingComment": j.Comment,
+		"status":          j.Status,
+		"encrypted":       r.TLS != nil,
+		"expiresAt":       j.ExpiresAt,
+		"files":           filesOut,
+	})
+}
+
+func (a *App) hDropInit(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts: wait a few minutes")
+		return
+	}
+	var in struct {
+		Token   string `json:"token"`
+		Title   string `json:"title"`
+		Comment string `json:"comment"`
+		Files   []struct {
+			Name        string `json:"name"`
+			Size        int64  `json:"size"`
+			Fingerprint string `json:"fingerprint"`
+		} `json:"files"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil || len(in.Files) == 0 {
+		fail(w, 400, "Please select at least one file to upload.")
+		return
+	}
+
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	jobs := a.dropJobsLocked()
+	idx := a.dropFindByTokenLocked(jobs, strings.TrimSpace(in.Token))
+	if idx < 0 {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		fail(w, 404, "This upload link is invalid or expired.")
+		return
+	}
+	j := &jobs[idx]
+	if j.Status == "completed" {
+		dropMu.Unlock()
+		fail(w, 410, "This upload job has already been completed.")
+		return
+	}
+	if j.Status == "expired" || (j.ExpiresAt > 0 && time.Now().Unix() > j.ExpiresAt) {
+		dropMu.Unlock()
+		fail(w, 410, "This upload link has expired.")
+		return
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		if j.Title != "" {
+			title = j.Title
+		} else {
+			title = dropDefaultTitle(j.LinkLabel)
+		}
+	}
+	if len(title) > 120 {
+		title = title[:120]
+	}
+	comment := strings.TrimSpace(in.Comment)
+	if len(comment) > 2000 {
+		comment = comment[:2000]
+	}
+	j.Title = title
+	if comment != "" {
+		j.Comment = comment
+	}
+	if j.SaveSubdir == "" {
+		j.SaveSubdir = dropSafeSubdir(j.ID, j.Title)
+	}
+	jobDir := filepath.Join(cfg.SaveDir, j.SaveSubdir)
+	if err := os.MkdirAll(jobDir, 0o755); err != nil {
+		dropMu.Unlock()
+		fail(w, 500, "Unable to prepare transfer destination.")
+		return
+	}
+
+	// Match existing files for resume support (name + size + fingerprint).
+	existingByKey := map[string]DropFile{}
+	for _, ef := range j.Files {
+		existingByKey[ef.Name+"|"+strconv.FormatInt(ef.Size, 10)+"|"+ef.Fingerprint] = ef
+	}
+
+	newFiles := make([]DropFile, 0, len(in.Files))
+	var totalBytes, receivedBytes, remainingBytes int64
+	now := time.Now().Unix()
+	usedNames := map[string]int{}
+	for _, rf := range in.Files {
+		if rf.Size < 0 {
+			dropMu.Unlock()
+			fail(w, 400, "Invalid file size.")
+			return
+		}
+		safe := dropSafeFileName(rf.Name)
+		if c := usedNames[safe]; c > 0 {
+			ext := filepath.Ext(safe)
+			base := strings.TrimSuffix(safe, ext)
+			safe = fmt.Sprintf("%s_(%d)%s", base, c, ext)
+		}
+		usedNames[safe]++
+
+		key := safe + "|" + strconv.FormatInt(rf.Size, 10) + "|" + rf.Fingerprint
+		df := DropFile{
+			Name:        safe,
+			Size:        rf.Size,
+			Fingerprint: rf.Fingerprint,
+			Status:      "pending",
+			UpdatedAt:   now,
+		}
+		if prev, ok := existingByKey[key]; ok {
+			if prev.Status == "completed" {
+				finalPath := filepath.Join(jobDir, safe)
+				if st, err := os.Stat(finalPath); err == nil && st.Size() == rf.Size {
+					df.Received = rf.Size
+					df.Status = "completed"
+				}
+			} else {
+				partPath := filepath.Join(jobDir, ".part_"+safe)
+				if st, err := os.Stat(partPath); err == nil && st.Size() <= rf.Size {
+					df.Received = st.Size()
+				}
+			}
+		}
+		if df.Size == 0 && df.Status != "completed" {
+			// Empty 0-byte file: create immediately.
+			if f, err := os.OpenFile(filepath.Join(jobDir, safe), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+				_ = f.Close()
+				df.Status = "completed"
+			}
+		}
+		totalBytes += df.Size
+		receivedBytes += df.Received
+		if df.Size > df.Received {
+			remainingBytes += df.Size - df.Received
+		}
+		newFiles = append(newFiles, df)
+	}
+
+	// Space check with zero-disclosure error message.
+	if !dropHasSpace(cfg.SaveDir, remainingBytes) {
+		dropMu.Unlock()
+		fail(w, 507, "Unable to start transfer: destination storage is currently full. Please contact the person who sent you this link.")
+		return
+	}
+
+	j.Files = newFiles
+	j.TotalBytes = totalBytes
+	j.ReceivedBytes = receivedBytes
+	j.UpdatedAt = now
+	j.Status = "transferring"
+	allDone := true
+	for _, f := range j.Files {
+		if f.Status != "completed" {
+			allDone = false
+			break
+		}
+	}
+	if allDone {
+		j.Status = "completed"
+	}
+	if err := a.dropSaveJobsLocked(jobs); err != nil {
+		dropMu.Unlock()
+		fail(w, 500, "Unable to save transfer state.")
+		return
+	}
+	filesOut := make([]map[string]any, 0, len(j.Files))
+	for _, f := range j.Files {
+		filesOut = append(filesOut, map[string]any{
+			"name":        f.Name,
+			"size":        f.Size,
+			"received":    f.Received,
+			"fingerprint": f.Fingerprint,
+			"status":      f.Status,
+		})
+	}
+	dropMu.Unlock()
+	writeJSON(w, 200, map[string]any{
+		"ok":         true,
+		"jobId":      j.ID,
+		"title":      title,
+		"totalBytes": totalBytes,
+		"files":      filesOut,
+	})
+}
+
+func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts")
+		return
+	}
+	tok := strings.TrimSpace(r.Header.Get("X-Drop-Token"))
+	jobID := strings.TrimSpace(r.Header.Get("X-Drop-Job"))
+	fileName, _ := url.QueryUnescape(r.Header.Get("X-Drop-File"))
+	fileName = dropSafeFileName(fileName)
+	offset, errOff := strconv.ParseInt(r.Header.Get("X-Drop-Offset"), 10, 64)
+	size, errSz := strconv.ParseInt(r.Header.Get("X-Drop-Size"), 10, 64)
+	fp := strings.TrimSpace(r.Header.Get("X-Drop-Fingerprint"))
+	rateBps, _ := strconv.ParseInt(r.Header.Get("X-Drop-Rate"), 10, 64)
+	if tok == "" || jobID == "" || errOff != nil || errSz != nil || offset < 0 || size < 0 || offset > size {
+		fail(w, 400, "invalid chunk headers")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, dropMaxChunkBytes+1))
+	if err != nil || int64(len(body)) > dropMaxChunkBytes {
+		fail(w, 413, "chunk too large")
+		return
+	}
+	if offset+int64(len(body)) > size {
+		fail(w, 400, "chunk exceeds file size")
+		return
+	}
+
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	jobs := a.dropJobsLocked()
+	idx := a.dropFindByTokenLocked(jobs, tok)
+	if idx < 0 || jobs[idx].ID != jobID {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		fail(w, 404, "invalid upload session")
+		return
+	}
+	j := &jobs[idx]
+	if j.Status == "completed" {
+		dropMu.Unlock()
+		fail(w, 410, "job already completed")
+		return
+	}
+	fIdx := -1
+	for i := range j.Files {
+		if j.Files[i].Name == fileName && j.Files[i].Size == size && j.Files[i].Fingerprint == fp {
+			fIdx = i
+			break
+		}
+	}
+	if fIdx < 0 {
+		dropMu.Unlock()
+		fail(w, 404, "file not registered in job")
+		return
+	}
+	if !dropHasSpace(cfg.SaveDir, int64(len(body))) {
+		dropMu.Unlock()
+		fail(w, 507, "Unable to continue transfer: destination storage is full.")
+		return
+	}
+	jobDir := filepath.Join(cfg.SaveDir, j.SaveSubdir)
+	partPath := filepath.Join(jobDir, ".part_"+fileName)
+	finalPath := filepath.Join(jobDir, fileName)
+	dropMu.Unlock()
+
+	if err := os.MkdirAll(jobDir, 0o755); err != nil {
+		fail(w, 500, "storage error")
+		return
+	}
+	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		fail(w, 500, "unable to write chunk")
+		return
+	}
+	_, werr := f.WriteAt(body, offset)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		fail(w, 500, "failed writing chunk")
+		return
+	}
+
+	newRecv := offset + int64(len(body))
+	fileCompleted := newRecv >= size
+	if fileCompleted {
+		_ = os.Rename(partPath, finalPath)
+	}
+
+	dropMu.Lock()
+	jobs = a.dropJobsLocked()
+	idx = a.dropFindByTokenLocked(jobs, tok)
+	if idx >= 0 && fIdx < len(jobs[idx].Files) {
+		j := &jobs[idx]
+		df := &j.Files[fIdx]
+		if newRecv > df.Received {
+			df.Received = newRecv
+		}
+		df.UpdatedAt = time.Now().Unix()
+		if fileCompleted {
+			df.Status = "completed"
+			df.RateBps = 0
+		} else {
+			df.Status = "uploading"
+			df.RateBps = rateBps
+		}
+		var totalRecv int64
+		allDone := true
+		for _, f := range j.Files {
+			totalRecv += f.Received
+			if f.Status != "completed" {
+				allDone = false
+			}
+		}
+		j.ReceivedBytes = totalRecv
+		j.UpdatedAt = df.UpdatedAt
+		j.RateBps = rateBps
+		if allDone {
+			j.Status = "completed"
+			j.RateBps = 0
+		} else {
+			j.Status = "transferring"
+		}
+		_ = a.dropSaveJobsLocked(jobs)
+	}
+	dropMu.Unlock()
+
+	writeJSON(w, 200, map[string]any{"ok": true, "received": newRecv, "completed": fileCompleted})
+}
+
+func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+		JobID string `json:"jobId"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	dropMu.Lock()
+	defer dropMu.Unlock()
+	jobs := a.dropJobsLocked()
+	idx := a.dropFindByTokenLocked(jobs, strings.TrimSpace(in.Token))
+	if idx < 0 || jobs[idx].ID != in.JobID {
+		fail(w, 404, "invalid upload session")
+		return
+	}
+	j := &jobs[idx]
+	allDone := len(j.Files) > 0
+	for _, f := range j.Files {
+		if f.Status != "completed" {
+			allDone = false
+			break
+		}
+	}
+	if !allDone {
+		fail(w, 409, "not all files have completed")
+		return
+	}
+	j.Status = "completed"
+	j.RateBps = 0
+	j.TokenHash = "" // retire token on completion
+	j.UpdatedAt = time.Now().Unix()
+	_ = a.dropSaveJobsLocked(jobs)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// ---------- Authenticated Action Tunnel Admin Handlers ----------
+
+func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	jobs := a.dropJobsLocked()
+	dropMu.Unlock()
+
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].UpdatedAt > jobs[j].UpdatedAt })
+	incomplete := []map[string]any{}
+	completed := []map[string]any{}
+	for _, j := range jobs {
+		item := map[string]any{
+			"id":            j.ID,
+			"title":         j.Title,
+			"comment":       j.Comment,
+			"linkLabel":     j.LinkLabel,
+			"createdBy":     j.CreatedBy,
+			"status":        j.Status,
+			"createdAt":     j.CreatedAt,
+			"updatedAt":     j.UpdatedAt,
+			"expiresAt":     j.ExpiresAt,
+			"totalBytes":    j.TotalBytes,
+			"receivedBytes": j.ReceivedBytes,
+			"rateBps":       j.RateBps,
+			"saveSubdir":    j.SaveSubdir,
+			"files":         j.Files,
+		}
+		if j.Status == "completed" {
+			completed = append(completed, item)
+		} else {
+			incomplete = append(incomplete, item)
+		}
+	}
+
+	a.mu.Lock()
+	masterID := a.relayHolder()
+	a.mu.Unlock()
+
+	writeJSON(w, 200, map[string]any{
+		"config": map[string]any{
+			"saveDir":      cfg.SaveDir,
+			"port":         cfg.Port,
+			"proxyName":    cfg.ProxyName,
+			"baseUrl":      a.dropBaseURL(cfg),
+			"masterNodeId": masterID,
+			"canEdit":      c.U.Master || c.U.can("devices.config", "*"),
+		},
+		"incomplete": incomplete,
+		"completed":  completed,
+	})
+}
+
+func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	if !c.U.Master && !c.U.can("devices.config", "*") {
+		fail(w, 403, "admin permission required")
+		return
+	}
+	var in struct {
+		SaveDir   string `json:"saveDir"`
+		Port      int    `json:"port"`
+		ProxyName string `json:"proxyName"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	if strings.TrimSpace(in.SaveDir) != "" {
+		dir := filepath.Clean(strings.TrimSpace(in.SaveDir))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			dropMu.Unlock()
+			fail(w, 400, "cannot access save folder: "+err.Error())
+			return
+		}
+		cfg.SaveDir = dir
+	}
+	if in.Port > 0 {
+		if in.Port < 1024 || in.Port > 65535 {
+			dropMu.Unlock()
+			fail(w, 400, "port must be between 1024 and 65535")
+			return
+		}
+		cfg.Port = in.Port
+	}
+	if strings.TrimSpace(in.ProxyName) != "" {
+		p := sanitizeDropProxyName(in.ProxyName)
+		if p == "" {
+			dropMu.Unlock()
+			fail(w, 400, "invalid or reserved reverse proxy name")
+			return
+		}
+		cfg.ProxyName = p
+	}
+	if err := a.dropSaveConfigLocked(cfg); err != nil {
+		dropMu.Unlock()
+		fail(w, 500, err.Error())
+		return
+	}
+	dropMu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "config": cfg})
+}
+
+func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	var in struct {
+		Label string  `json:"label"`
+		Hours float64 `json:"hours"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	if in.Hours <= 0 {
+		in.Hours = 72
+	}
+	if in.Hours > 24*30 {
+		in.Hours = 24 * 30
+	}
+	tok := randHex(24)
+	now := time.Now()
+	label := strings.TrimSpace(in.Label)
+	if len(label) > 60 {
+		label = label[:60]
+	}
+	j := DropJob{
+		ID:        randHex(6),
+		Title:     dropDefaultTitle(label),
+		LinkLabel: label,
+		CreatedBy: c.Name,
+		TokenHash: dropHashToken(tok),
+		Status:    "awaiting",
+		CreatedAt: now.Unix(),
+		UpdatedAt: now.Unix(),
+		ExpiresAt: now.Add(time.Duration(in.Hours * float64(time.Hour))).Unix(),
+		Files:     []DropFile{},
+	}
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	jobs := a.dropJobsLocked()
+	err := a.dropSaveJobsLocked(append(jobs, j))
+	dropMu.Unlock()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	logf("drop: %s created upload link %s", c.Name, j.ID)
+	urlStr := a.dropLinkURL(cfg, tok)
+	writeJSON(w, 200, map[string]any{
+		"ok":        true,
+		"jobId":     j.ID,
+		"url":       urlStr,
+		"token":     tok,
+		"expiresAt": j.ExpiresAt,
+		"warn":      map[bool]string{true: "This cluster has no internet address yet (no DDNS name or public IP), so the link only works on the local network.", false: ""}[urlStr == ""],
+	})
+}
+
+func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	var in struct {
+		JobID string  `json:"jobId"`
+		Hours float64 `json:"hours"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || strings.TrimSpace(in.JobID) == "" {
+		fail(w, 400, "bad request")
+		return
+	}
+	if in.Hours <= 0 {
+		in.Hours = 72
+	}
+	if in.Hours > 24*30 {
+		in.Hours = 24 * 30
+	}
+
+	tok := randHex(24)
+	now := time.Now()
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	jobs := a.dropJobsLocked()
+	found := false
+	var exp int64
+	for i := range jobs {
+		if jobs[i].ID == in.JobID {
+			if jobs[i].Status == "completed" {
+				dropMu.Unlock()
+				fail(w, 400, "completed jobs cannot regenerate links")
+				return
+			}
+			jobs[i].TokenHash = dropHashToken(tok)
+			jobs[i].ExpiresAt = now.Add(time.Duration(in.Hours * float64(time.Hour))).Unix()
+			if jobs[i].Status == "expired" {
+				if jobs[i].ReceivedBytes > 0 {
+					jobs[i].Status = "disconnected"
+				} else {
+					jobs[i].Status = "awaiting"
+				}
+			}
+			jobs[i].UpdatedAt = now.Unix()
+			exp = jobs[i].ExpiresAt
+			found = true
+			break
+		}
+	}
+	if !found {
+		dropMu.Unlock()
+		fail(w, 404, "job not found")
+		return
+	}
+	if err := a.dropSaveJobsLocked(jobs); err != nil {
+		dropMu.Unlock()
+		fail(w, 500, err.Error())
+		return
+	}
+	dropMu.Unlock()
+
+	logf("drop: %s regenerated upload link for job %s", c.Name, in.JobID)
+	urlStr := a.dropLinkURL(cfg, tok)
+	writeJSON(w, 200, map[string]any{
+		"ok":        true,
+		"jobId":     in.JobID,
+		"url":       urlStr,
+		"token":     tok,
+		"expiresAt": exp,
+	})
+}
+
+func (a *App) hDropJobDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		fail(w, 400, "missing id")
+		return
+	}
+	dropMu.Lock()
+	jobs := a.dropJobsLocked()
+	out := jobs[:0]
+	found := false
+	for _, j := range jobs {
+		if j.ID == id {
+			if j.CreatedBy != c.Name && !c.U.Master && !c.U.can("devices.config", "*") {
+				dropMu.Unlock()
+				fail(w, 403, "not allowed to delete another user's job")
+				return
+			}
+			found = true
+			continue
+		}
+		out = append(out, j)
+	}
+	if !found {
+		dropMu.Unlock()
+		fail(w, 404, "job not found")
+		return
+	}
+	_ = a.dropSaveJobsLocked(out)
+	dropMu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true})
+}

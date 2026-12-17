@@ -576,6 +576,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.latestLoop()
 	go a.webUIRelayLoop()
 	go a.frontDoorLoop() // 0.8.9
+	go a.dropPortLoop()  // guest file drop dedicated port (default Port+6 = 47116)
 	go a.clusterCertLoop() // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
 	go func() { time.Sleep(45 * time.Second); a.rtcCodecs() }() // 0.9.3: which of AV1/VP9/VP8 ffmpeg can send here
 	go a.frontDoorHandoffLoop() // the Secondary takes the front door when the Primary is down
@@ -676,6 +677,11 @@ func (a *App) routes() http.Handler {
 	// open
 	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
+	m.HandleFunc("GET /drop", a.hDropPage)              // guest file drop page
+	m.HandleFunc("POST /api/drop/verify", a.hDropVerify)
+	m.HandleFunc("POST /api/drop/init", a.hDropInit)
+	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
+	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
 	m.HandleFunc("POST /api/setup", a.hSetup)
@@ -761,6 +767,11 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/voice/guests", site("", a.hVoiceGuests)) // 0.8.7: guest links
 	m.HandleFunc("POST /api/voice/guests", site("", a.hVoiceGuests))
 	m.HandleFunc("DELETE /api/voice/guests", site("", a.hVoiceGuests))
+	m.HandleFunc("GET /api/drop/admin", site("files.transfer", a.hDropAdmin))
+	m.HandleFunc("POST /api/drop/config", site("devices.config", a.hDropConfigSave))
+	m.HandleFunc("POST /api/drop/link", site("files.transfer", a.hDropLinkCreate))
+	m.HandleFunc("POST /api/drop/regen", site("files.transfer", a.hDropLinkRegen))
+	m.HandleFunc("DELETE /api/drop/job", site("files.transfer", a.hDropJobDelete))
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))

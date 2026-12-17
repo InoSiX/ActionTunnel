@@ -646,13 +646,13 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
-const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["drop","Guest Uploads"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers","drop"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
 const MOBILE_DEFAULT=["home","monitor","files","cloud"];
 function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at_mobile_tabs")||"[]")}catch(e){}
  const valid=Array.isArray(saved)?saved.filter(k=>NAV.some(n=>n[0]===k)&&navVisible(k)).slice(0,4):[];
  return valid.length?valid:MOBILE_DEFAULT}
-function navVisible(k){switch(k){case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+function navVisible(k){switch(k){case"drop":return canAny("files.transfer")||canAny("devices.config");case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
  $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");$("#clipbtn").innerHTML=svg("clipboard");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
@@ -685,6 +685,7 @@ function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"
 // who is signed in to it (Windows and Linux sessions), and who is signed in to Action Tunnel.
 // The choice to keep it open is remembered; while open it refreshes every 15 seconds.
 IC.user='<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>';
+IC.drop='<path d="M12 16V7M8 11l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>';
 let CLUS_OPEN=false;try{CLUS_OPEN=localStorage.getItem("at_clus")==="1"}catch(e){}
 let clusTimer=0,clusAt=0;
 function clusDot(){const ns=(S.site&&S.site.nodes||[]).filter(n=>!n.staleOf),bad=ns.some(n=>n.relay&&!n.online),sr=S.site&&S.site.secReady;
