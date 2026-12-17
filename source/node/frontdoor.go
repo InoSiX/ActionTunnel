@@ -245,7 +245,7 @@ func (a *App) frontDoorStart(port int) {
 		return // the device's own port is not up yet: the next round
 	}
 	h := a.frontDoor(root)
-	tc := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: acmeALPNConfig, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		fd.Lock()
 		c := fd.cert
 		fd.Unlock()
