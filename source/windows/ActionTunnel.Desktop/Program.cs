@@ -43,6 +43,7 @@ namespace ActionTunnel.Desktop
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
         [StructLayout(LayoutKind.Sequential)] public struct Margins { public int L, R, T, B; }
@@ -637,6 +638,15 @@ namespace ActionTunnel.Desktop
         /// <summary>The resize strip along the top, inside the window: 6 px at 100 %.</summary>
         protected int TopEdge => Math.Max(4, (int)Math.Round(6 * Dpi / 96.0));
 
+        /// <summary>
+        /// 0.9.5: whether the window really is maximised right now. WinForms' WindowState is only brought up
+        /// to date at WM_SIZE, so while Windows restores a window (double-click on the title, Win+Down, a snap
+        /// drag) WM_NCCALCSIZE still saw "Maximized" and gave the page the whole work area inside the smaller
+        /// restored window: the page stayed maximised-size, cut off and shifted, until the next resize.
+        /// </summary>
+        protected bool Zoomed => IsHandleCreated ? Native.IsZoomed(Handle) : WindowState == FormWindowState.Maximized;
+        bool lastZoomed;
+
         const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2, HTCLIENT = 1;
 
         protected override void OnHandleCreated(EventArgs e)
@@ -703,15 +713,19 @@ namespace ActionTunnel.Desktop
             }
             if (frameless && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                if (borderless && WindowState != FormWindowState.Maximized)
+                bool zoomed = Zoomed;
+                if (borderless && !zoomed)
                 {
                     m.Result = IntPtr.Zero; // 0.9.3: borderless: the whole window is page (it resizes from its edges, below)
                     return;
                 }
-                if (WindowState == FormWindowState.Maximized)
+                if (zoomed)
                 {
                     // a maximised window overhangs the screen by its frame; keep it on the work area
-                    var wa = Screen.FromHandle(Handle).WorkingArea;
+                    // (of the monitor it is being maximised on: the proposed rectangle, not where it was)
+                    var pr = new Rectangle(Marshal.ReadInt32(m.LParam, 0), Marshal.ReadInt32(m.LParam, 4), 0, 0);
+                    pr.Width = Marshal.ReadInt32(m.LParam, 8) - pr.X; pr.Height = Marshal.ReadInt32(m.LParam, 12) - pr.Y;
+                    var wa = Screen.FromRectangle(pr).WorkingArea;
                     Marshal.Copy(new[] { wa.Left, wa.Top, wa.Right, wa.Bottom }, 0, m.LParam, 4);
                     m.Result = IntPtr.Zero;
                     return;
@@ -748,7 +762,7 @@ namespace ActionTunnel.Desktop
             if (frameless && m.Msg == WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if ((int)m.Result == HTCLIENT && WindowState == FormWindowState.Normal && !fullScreen)
+                if ((int)m.Result == HTCLIENT && !Zoomed && WindowState != FormWindowState.Minimized && !fullScreen)
                 {
                     var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
                     int corner = TopEdge * 3;
@@ -772,7 +786,7 @@ namespace ActionTunnel.Desktop
             base.WndProc(ref m);
         }
 
-        void ApplyPadding() => Padding = frameless && !borderless && !fullScreen && WindowState != FormWindowState.Maximized ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
+        void ApplyPadding() => Padding = frameless && !borderless && !fullScreen && !Zoomed ? new Padding(0, TopEdge, 0, 0) : Padding.Empty;
 
         /// <summary>
         /// 0.9.3: a pop-out with no visible frame at all: no Windows 11 frame line, no drop shadow,
@@ -833,7 +847,22 @@ namespace ActionTunnel.Desktop
         {
             base.OnResize(e);
             ApplyPadding();
-            if (EnableBridge) try { web.CoreWebView2?.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "win:maximized" : "win:normal"); } catch { }
+            bool z = Zoomed;
+            if (frameless && IsHandleCreated && z != lastZoomed && !fullScreen)
+            {
+                // 0.9.5: maximised <-> normal: have Windows work the page area out again with the state now known
+                // (the frame and the page's size were set while the change was half done), then let the page lay out
+                lastZoomed = z;
+                BeginInvoke((Action)(() =>
+                {
+                    if (IsDisposed) return;
+                    Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020); // NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
+                    ApplyPadding();
+                    PerformLayout();
+                    try { web.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new Event('resize'))"); } catch { }
+                }));
+            }
+            if (EnableBridge) try { web.CoreWebView2?.PostWebMessageAsString(z ? "win:maximized" : "win:normal"); } catch { }
             SaveBounds();
         }
 
@@ -842,7 +871,7 @@ namespace ActionTunnel.Desktop
         /// <summary>Pop-out windows come back where they were (HKCU).</summary>
         void SaveBounds()
         {
-            if (Key == "" || WindowState != FormWindowState.Normal || !Visible || fullScreen) return;
+            if (Key == "" || WindowState != FormWindowState.Normal || Zoomed || !Visible || fullScreen) return;
             WinStore.Set(Key, "bounds", $"{Left},{Top},{Width},{Height}");
         }
 
@@ -1211,7 +1240,7 @@ namespace ActionTunnel.Desktop
                 case "win:grab": StartGrab(); return true;
                 case "win:grabend": grabTimer?.Stop(); return true;
                 case "win:min": WindowState = FormWindowState.Minimized; return true;
-                case "win:max": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return true;
+                case "win:max": WindowState = Zoomed ? FormWindowState.Normal : FormWindowState.Maximized; return true;
                 case "win:close": Close(); return true;
                 case "win:quit": // 0.8.8: the same orderly close as the tray's "Close the tray app"
                     if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();
