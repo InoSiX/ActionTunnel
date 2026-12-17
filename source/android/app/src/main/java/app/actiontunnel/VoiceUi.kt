@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FiberManualRecord
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,10 +110,15 @@ fun VoiceScreen() {
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
             // the channel list
             Column(Modifier.fillMaxWidth().weight(0.45f).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Cluster voice · ${v.chanName(0).ifEmpty { "Action Tunnel" }}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton({ invite = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp) }
-                    TextButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Leave", fontSize = 13.sp) }
+                    FilledTonalButton({ invite = true }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(34.dp)) {
+                        Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp)
+                    }
+                    OutlinedButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(34.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = crit())) {
+                        Icon(Icons.AutoMirrored.Outlined.ExitToApp, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Leave", fontSize = 13.sp)
+                    }
                 }
                 ChannelTree(Modifier.fillMaxWidth().weight(1f))
             }
