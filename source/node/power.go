@@ -561,6 +561,12 @@ type WolAdapter struct {
 	Up       bool   `json:"up"`
 }
 
+type LastWake struct {
+	Kind   string `json:"kind,omitempty"`   // wol, timer, button, device, unknown
+	Source string `json:"source,omitempty"` // human-readable action that triggered the wake
+	Detail string `json:"detail,omitempty"` // adapter name, timer reason/owner, or device description
+}
+
 type WolReport struct {
 	Summary       string       `json:"summary"` // ready, sleep-only, not-ready, unknown
 	Why           string       `json:"why"`
@@ -569,6 +575,8 @@ type WolReport struct {
 	ModernStandby bool         `json:"modernStandby"` // S0 low power idle
 	Hibernate     bool         `json:"hibernate"`
 	Firmware      string       `json:"firmware"`
+	WakeTimers    string       `json:"wakeTimers,omitempty"` // on, off, important, n/a, unknown
+	LastWake      *LastWake    `json:"lastWake,omitempty"`
 	Checks        []WolCheck   `json:"checks"`
 }
 
@@ -577,6 +585,87 @@ type WolCheck struct {
 	State string `json:"state"` // done, on, blocks, manual, warn
 	Text  string `json:"text"`
 	Fix   string `json:"fix,omitempty"`
+}
+
+func parseLastWake(out string, adapters []WolAdapter) *LastWake {
+	lines := strings.Split(out, "\n")
+	kv := map[string]string{}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if idx := strings.Index(line, ":"); idx > 0 {
+			k := strings.ToLower(strings.TrimSpace(line[:idx]))
+			v := strings.TrimSpace(line[idx+1:])
+			if _, exists := kv[k]; !exists && v != "" {
+				kv[k] = v
+			}
+		}
+	}
+	typ := strings.ToLower(kv["type"])
+	if typ == "" {
+		return &LastWake{Kind: "unknown", Source: "Unknown (no wake source recorded)"}
+	}
+	switch {
+	case strings.Contains(typ, "wake timer"):
+		detail := kv["owner supplied reason"]
+		if detail == "" {
+			detail = kv["owner"]
+		}
+		return &LastWake{Kind: "timer", Source: "Wake timer", Detail: detail}
+	case strings.Contains(typ, "fixed feature"):
+		src := "Power button"
+		if strings.Contains(strings.ToLower(out), "sleep") {
+			src = "Sleep button"
+		}
+		return &LastWake{Kind: "button", Source: src}
+	case strings.Contains(typ, "device"):
+		name := kv["friendly name"]
+		if name == "" {
+			name = kv["description"]
+		}
+		desc := kv["description"]
+		if desc == name {
+			desc = ""
+		}
+		low := strings.ToLower(name + " " + kv["description"] + " " + kv["instance path"])
+		isNet := strings.Contains(low, "ethernet") || strings.Contains(low, "network") ||
+			strings.Contains(low, "realtek") || strings.Contains(low, "gigabit") ||
+			strings.Contains(low, "lan") || strings.Contains(low, "wi-fi") ||
+			strings.Contains(low, "wireless") || strings.Contains(low, "nic")
+		if !isNet {
+			for _, ad := range adapters {
+				if ad.Name != "" && strings.Contains(low, strings.ToLower(ad.Name)) {
+					isNet = true
+					break
+				}
+			}
+		}
+		if isNet {
+			return &LastWake{Kind: "wol", Source: "Wake-on-LAN packet", Detail: name}
+		}
+		if name == "" {
+			name = "Hardware device"
+		}
+		return &LastWake{Kind: "device", Source: name, Detail: desc}
+	default:
+		return &LastWake{Kind: "unknown", Source: kv["type"]}
+	}
+}
+
+func parseWakeTimers(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if strings.Contains(low, "current ac power setting index:") {
+			switch {
+			case strings.HasSuffix(low, "0x00000000"):
+				return "off"
+			case strings.HasSuffix(low, "0x00000001"):
+				return "on"
+			case strings.HasSuffix(low, "0x00000002"):
+				return "important"
+			}
+		}
+	}
+	return "unknown"
 }
 
 func finishWolReport(r *WolReport) {

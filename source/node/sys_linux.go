@@ -618,7 +618,7 @@ func powerAction(a string, warn int, force bool) error {
 func cancelPower() { exec.Command("shutdown", "-c").Run() }
 
 func wolReadiness() WolReport {
-	r := WolReport{FastStartup: "n/a", Firmware: "Check the firmware (BIOS) wake setting manually."}
+	r := WolReport{FastStartup: "n/a", WakeTimers: "n/a", Firmware: "Check the firmware (BIOS) wake setting manually."}
 	// 0.8.9: Raspberry Pi OS has no ethtool by default. Without it every adapter read as
 	// "unknown", which counted as ready; now it says so and offers to install it.
 	haveEthtool := lookPath("ethtool")
@@ -666,6 +666,8 @@ func wolReadiness() WolReport {
 	}
 	return r
 }
+
+func applyWakeTimers(allow bool) error { return nil }
 
 func wolFix(what string) error {
 	if what == "ethtool" {
