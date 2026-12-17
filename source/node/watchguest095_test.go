@@ -24,9 +24,10 @@ func TestWatchGuestLink(t *testing.T) {
 	a.node.SiteKey = make([]byte, 32)
 	b, _ := json.Marshal(UserRec{Name: "alice", Status: "active", Perms: map[string][]string{"files.read": {"*"}}})
 	a.db.Recs[rkey("user", "alice")] = &Record{Kind: "user", ID: "alice", Ver: 1, Data: b}
+	var endedMu sync.Mutex
 	var ended []string
 	old := watchGuestGone
-	watchGuestGone = func(sid string) { ended = append(ended, sid) }
+	watchGuestGone = func(sid string) { endedMu.Lock(); ended = append(ended, sid); endedMu.Unlock() }
 	defer func() { watchGuestGone = old }()
 	do := func(method, path, body string, hdr ...string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -104,8 +105,11 @@ func TestWatchGuestLink(t *testing.T) {
 		t.Fatalf("removed guest still in: %d", code)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if len(ended) == 0 || ended[0] != sid {
-		t.Fatalf("voice not ended: %v", ended)
+	endedMu.Lock()
+	gone := append([]string(nil), ended...)
+	endedMu.Unlock()
+	if len(gone) == 0 || gone[0] != sid {
+		t.Fatalf("voice not ended: %v", gone)
 	}
 	// in again by the same link; ending the link lets them go
 	_, j = do("POST", "/api/guest/watch/join", `{"token":"`+tok+`","name":"Sam"}`)

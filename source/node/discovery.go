@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -815,7 +816,11 @@ var upnpKeep = struct {
 	m map[string]upnpKept
 }{}
 
-var upnpKeepEvery = 20 * time.Minute
+// upnpKeepEvery: how often kept mappings are asked for again (nanoseconds; atomic so a
+// test can shorten it while the loop runs).
+var upnpKeepEvery atomic.Int64
+
+func init() { upnpKeepEvery.Store(int64(20 * time.Minute)) }
 
 func upnpKeepKey(port int, proto string) string { return proto + "/" + strconv.Itoa(port) }
 
@@ -833,7 +838,7 @@ func upnpKeptList() []upnpKept {
 // upnpKeepLoop renews the kept mappings (also after a router restart, which drops them).
 func upnpKeepLoop() {
 	for {
-		time.Sleep(upnpKeepEvery)
+		time.Sleep(time.Duration(upnpKeepEvery.Load()))
 		for _, k := range upnpKeptList() {
 			err := upnpAdd(k.port, k.proto, k.desc)
 			if err != nil {
