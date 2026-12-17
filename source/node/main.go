@@ -679,12 +679,12 @@ func (a *App) routes() http.Handler {
 	// open
 	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
-	m.HandleFunc("GET /drop", a.hDropPage)              // guest file drop page
-	m.HandleFunc("POST /api/drop/verify", a.hDropVerify)
-	m.HandleFunc("POST /api/drop/init", a.hDropInit)
-	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
-	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
-	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
+	m.HandleFunc("GET /drop", a.dropMasterOnly(a.hDropPage))              // guest file drop page (Cluster Master only)
+	m.HandleFunc("POST /api/drop/verify", a.dropMasterOnly(a.hDropVerify))
+	m.HandleFunc("POST /api/drop/init", a.dropMasterOnly(a.hDropInit))
+	m.HandleFunc("POST /api/drop/chunk", a.dropMasterOnly(a.hDropChunk))
+	m.HandleFunc("POST /api/drop/complete", a.dropMasterOnly(a.hDropComplete))
+	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
 	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)

@@ -485,6 +485,7 @@ func (a *App) hDropShareDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	_ = a.dropSaveSharesLocked(out)
 	dropMu.Unlock()
+	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

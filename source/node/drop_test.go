@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newDropTestApp(t *testing.T) (*App, *Ctx) {
@@ -216,8 +217,8 @@ func TestDropSpaceCheckZeroDisclosure(t *testing.T) {
 func TestDropTunnelConfigDefaults(t *testing.T) {
 	a, c := newDropTestApp(t)
 	cfg := a.dropConfig()
-	if cfg.DefaultTunnel != "localtunnel" {
-		t.Fatalf("expected defaultTunnel localtunnel, got %q", cfg.DefaultTunnel)
+	if cfg.DefaultTunnel != "cloudflare" {
+		t.Fatalf("expected defaultTunnel cloudflare, got %q", cfg.DefaultTunnel)
 	}
 	if !cfg.TunnelByDefault {
 		t.Fatal("expected tunnelByDefault to be true by default")
@@ -225,11 +226,11 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 	for _, tc := range []struct {
 		in, want string
 	}{
-		{"localtunnel", "localtunnel"},
-		{"lt", "localtunnel"},
+		{"localtunnel", "cloudflare"},
+		{"lt", "cloudflare"},
+		{"bore", "cloudflare"},
 		{"cloudflare", "cloudflare"},
 		{"pinggy", "pinggy"},
-		{"bore", "bore"},
 		{"none", "none"},
 		{"invalid", ""},
 	} {
@@ -238,15 +239,15 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/drop/config", strings.NewReader(`{"defaultTunnel":"cloudflare","tunnelByDefault":false}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/config", strings.NewReader(`{"defaultTunnel":"pinggy","tunnelByDefault":false}`))
 	rec := httptest.NewRecorder()
 	a.hDropConfigSave(rec, req, c)
 	if rec.Code != 200 {
 		t.Fatalf("config save failed: %d %s", rec.Code, rec.Body.String())
 	}
 	cfg2 := a.dropConfig()
-	if cfg2.DefaultTunnel != "cloudflare" || cfg2.TunnelByDefault {
-		t.Fatalf("expected cloudflare and tunnelByDefault=false, got %+v", cfg2)
+	if cfg2.DefaultTunnel != "pinggy" || cfg2.TunnelByDefault {
+		t.Fatalf("expected pinggy and tunnelByDefault=false, got %+v", cfg2)
 	}
 }
 
@@ -438,5 +439,93 @@ func TestDropE2EEncryptedUploadAndShareDownload(t *testing.T) {
 	dec, err := dropDecryptGCM(sKeyHex, dRec.Body.Bytes())
 	if err != nil || string(dec) != "Secret" {
 		t.Fatalf("decrypt share range failed: err=%v got=%q", err, dec)
+	}
+}
+
+func TestDropTunnelLifecycleReconcile(t *testing.T) {
+	a, _ := newDropTestApp(t)
+	a.stopAllDropTunnels()
+	defer a.stopAllDropTunnels()
+
+	now := time.Now().Unix()
+	dropMu.Lock()
+	_ = a.dropSaveJobsLocked([]DropJob{
+		{ID: "j1", Status: "awaiting", TunnelProvider: dropTunnelCloudflare, CreatedAt: now, UpdatedAt: now, ExpiresAt: now + 3600},
+		{ID: "j2", Status: "awaiting", TunnelProvider: dropTunnelCloudflare, CreatedAt: now, UpdatedAt: now, ExpiresAt: now + 3600},
+	})
+	dropMu.Unlock()
+
+	dropTunnelMu.Lock()
+	dropTunnels[dropTunnelCloudflare] = &dropTunnelState{provider: dropTunnelCloudflare, running: true, url: "https://test.trycloudflare.com", ready: make(chan struct{})}
+	dropTunnels[dropTunnelPinggy] = &dropTunnelState{provider: dropTunnelPinggy, running: true, url: "https://test.pinggy.link", ready: make(chan struct{})}
+	dropTunnelMu.Unlock()
+
+	// Pinggy has no active job so it closes; Cloudflare stays open for j1 & j2.
+	a.reconcileDropTunnels()
+	dropTunnelMu.Lock()
+	_, hasCF := dropTunnels[dropTunnelCloudflare]
+	_, hasPinggy := dropTunnels[dropTunnelPinggy]
+	dropTunnelMu.Unlock()
+	if !hasCF || hasPinggy {
+		t.Fatalf("expected cloudflare open and pinggy closed, got cf=%v pinggy=%v", hasCF, hasPinggy)
+	}
+
+	// Complete j1: j2 still active so Cloudflare stays open.
+	dropMu.Lock()
+	jobs := a.dropJobsLocked()
+	jobs[0].Status = "completed"
+	_ = a.dropSaveJobsLocked(jobs)
+	dropMu.Unlock()
+	a.reconcileDropTunnels()
+	dropTunnelMu.Lock()
+	_, hasCF = dropTunnels[dropTunnelCloudflare]
+	dropTunnelMu.Unlock()
+	if !hasCF {
+		t.Fatal("expected cloudflare to remain open while j2 is still active")
+	}
+
+	// Expire j2: now all jobs are done/expired so Cloudflare must close.
+	dropMu.Lock()
+	jobs = a.dropJobsLocked()
+	jobs[1].ExpiresAt = now - 10
+	_ = a.dropSaveJobsLocked(jobs)
+	dropMu.Unlock()
+	a.reconcileDropTunnels()
+	dropTunnelMu.Lock()
+	_, hasCF = dropTunnels[dropTunnelCloudflare]
+	dropTunnelMu.Unlock()
+	if hasCF {
+		t.Fatal("expected cloudflare to close after all jobs completed or expired")
+	}
+}
+
+func TestDropMasterOnlyAndReservedServicePorts(t *testing.T) {
+	a := newTestApp(t)
+	a.node.Port = 47110
+	a.node.SiteKey = []byte("site-key")
+	a.node.NodeID = "worker-2"
+	putStabilityTestRec(t, a, "node", "master-1", &NodeRec{Name: "NAS", Kind: "nas", Port: 47110, PubPort: 47110})
+	putStabilityTestRec(t, a, "node", "worker-2", &NodeRec{Name: "PC", Kind: "pc", Port: 47110, PubPort: 47120})
+	a.mu.Lock()
+	a.lastHolder = "master-1"
+	a.online = map[string]time.Time{"master-1": time.Now(), "worker-2": time.Now()}
+	a.mu.Unlock()
+
+	if a.isDropMaster() {
+		t.Fatal("expected worker-2 not to be drop master when master-1 is relayHolder")
+	}
+	rec := httptest.NewRecorder()
+	a.dropMasterOnly(a.hDropPage)(rec, httptest.NewRequest(http.MethodGet, "/drop", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 on non-master node, got %d", rec.Code)
+	}
+
+	a.mu.Lock()
+	avoid := a.clusterOutsidePortsLocked()
+	a.mu.Unlock()
+	for _, p := range []int{47110, 47111, 47112, 47113, 47114, 47115, 47116, 47118, 64738} {
+		if !avoid[p] {
+			t.Fatalf("expected reserved service port %d in clusterOutsidePortsLocked on non-master node", p)
+		}
 	}
 }

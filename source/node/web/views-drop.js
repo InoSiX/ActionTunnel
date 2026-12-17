@@ -3,22 +3,21 @@
 // Supports:
 //   - External Guest Upload Links (resumable chunked uploads to Cluster Master)
 //   - Cluster Master Content Sharing (select files/folders, expiry & max uses, resumable Range downloads)
-//   - 4 Zero-Account Tunnels: Localtunnel (default), Cloudflare, Pinggy, Bore
+//   - 2 HTTPS Zero-Account Tunnels: Cloudflare (default), Pinggy
 
 VIEWS.drop = function (V) {
   let state = null;
+  let tunnelsExpanded = false;
   const expanded = new Set();
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
-    ["localtunnel", "Localtunnel (Default)"],
-    ["cloudflare", "Cloudflare Quick Tunnel"],
-    ["pinggy", "Pinggy (SSH)"],
-    ["bore", "Bore (bore.pub)"]
+    ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
+    ["pinggy", "Pinggy (SSH)"]
   ];
 
   function tunnelName(id) {
-    const m = { localtunnel: "Localtunnel", cloudflare: "Cloudflare", pinggy: "Pinggy", bore: "Bore", none: "Direct" };
+    const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", none: "Direct" };
     return m[id] || id || "Direct";
   }
 
@@ -139,9 +138,7 @@ VIEWS.drop = function (V) {
     const usesStr = res.maxUses > 0 ? ` · Max ${res.maxUses} use${res.maxUses === 1 ? "" : "s"}` : "";
     const tunStr = res.tunnelUrl ? `Via ${tunnelName(res.tunnelProvider)} zero-account tunnel` : "Direct cluster link";
     const e2eBanner = res.e2e
-      ? (res.tunnelProvider === "bore"
-        ? `<div class="banner warn small"><span>Bore uses plain HTTP: browsers block Web Crypto E2EE on non-HTTPS origins. Use Localtunnel, Cloudflare, or Pinggy for full AES-256-GCM E2EE.</span></div>`
-        : `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`)
+      ? `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`
       : "";
 
     const d = document.createElement("dialog");
@@ -183,20 +180,27 @@ VIEWS.drop = function (V) {
 
   function tunnelsCardHTML(cfg, tunnels) {
     if (!tunnels || !tunnels.length) return "";
-    const def = cfg.defaultTunnel || "localtunnel";
+    const def = cfg.defaultTunnel || "cloudflare";
+    const live = tunnels.filter(t => t.running && t.url);
+    const shown = tunnelsExpanded ? tunnels : live;
+    const statusPill = live.length
+      ? `<span class="pill good">${live.length} live</span>`
+      : `<span class="pill">None active</span>`;
     return `<div class="card" style="padding:14px 16px;margin-top:12px">
-      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+      <div class="row" style="justify-content:space-between;align-items:center;${shown.length ? "margin-bottom:10px;" : ""}gap:8px;flex-wrap:wrap">
         <div class="col" style="gap:2px">
-          <div class="row" style="gap:8px">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
             <b>Zero-Account Tunnels</b>
+            ${statusPill}
             <span class="pill good">AES-256-GCM E2EE</span>
             <span class="xs muted">Default: <b>${esc(tunnelName(def))}</b> · ${cfg.tunnelByDefault !== false ? "On by default" : "Off by default"}</span>
           </div>
-          <span class="xs muted">Links embed an AES-256-GCM key in the URL <code>#fragment</code> so HTTPS tunnel providers (Localtunnel, Cloudflare, Pinggy) only see encrypted ciphertext.</span>
+          <span class="xs muted">Tunnels open only while an active File Drop job or share needs them, and close automatically when all jobs finish or expire.</span>
         </div>
+        <button type="button" class="btn sm ghost" id="dropTunToggle">${tunnelsExpanded ? "Roll up" : `Show all (${tunnels.length})`}</button>
       </div>
-      <div class="col" style="gap:8px">
-        ${tunnels.map(t => {
+      ${shown.length ? `<div class="col" style="gap:8px">
+        ${shown.map(t => {
           const isDef = t.id === def;
           const badge = t.running && t.url
             ? `<span class="pill good">Running</span>`
@@ -218,7 +222,7 @@ VIEWS.drop = function (V) {
             </div>
           </div>`;
         }).join("")}
-      </div>
+      </div>` : ""}
     </div>`;
   }
 
@@ -282,7 +286,7 @@ VIEWS.drop = function (V) {
           <label class="chk"><input type="checkbox" id="shUseTun" ${cfg.tunnelByDefault !== false ? "checked" : ""}><span>Use zero-account tunnel</span></label>
           <label class="f" style="min-width:200px">Tunnel provider
             <select id="shTunProv">
-              ${TUNNEL_OPTS.map(([v, l]) => `<option value="${esc(v)}" ${(cfg.defaultTunnel || "localtunnel") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
+              ${TUNNEL_OPTS.map(([v, l]) => `<option value="${esc(v)}" ${(cfg.defaultTunnel || "cloudflare") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
             </select>
           </label>
         </div>
@@ -480,14 +484,14 @@ VIEWS.drop = function (V) {
           { key: "label", label: "Link label (optional)", placeholder: "e.g. Client Video Assets", wide: true },
           { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
           { key: "useTunnel", label: "Use zero-account tunnel", type: "check", value: cfg.tunnelByDefault !== false },
-          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "localtunnel", options: TUNNEL_OPTS }
+          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS }
         ],
         onOk: async v => {
           const res = await api("/api/drop/link", "POST", {
             label: v.label || "",
             hours: +v.hours || 72,
             useTunnel: !!v.useTunnel,
-            tunnelProvider: v.tunnelProvider || "localtunnel"
+            tunnelProvider: v.tunnelProvider || "cloudflare"
           });
           await load();
           showLinkDialog(res, "Guest Upload Link Created");
@@ -519,7 +523,7 @@ VIEWS.drop = function (V) {
         fields: [
           { key: "port", label: "Dedicated Port", type: "number", value: cfg.port || 47116, min: 1024, max: 65535 },
           { key: "proxyName", label: "Default Reverse Proxy Name", value: cfg.proxyName || "drop", placeholder: "drop" },
-          { key: "defaultTunnel", label: "Default Zero-Account Tunnel", type: "select", value: cfg.defaultTunnel || "localtunnel", options: TUNNEL_OPTS },
+          { key: "defaultTunnel", label: "Default Zero-Account Tunnel", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS },
           { key: "tunnelByDefault", label: "Offer & enable tunnel by default when generating links", type: "check", value: cfg.tunnelByDefault !== false }
         ],
         onOk: async v => {
@@ -534,6 +538,9 @@ VIEWS.drop = function (V) {
         }
       });
     };
+
+    const tunToggle = V.querySelector("#dropTunToggle");
+    if (tunToggle) tunToggle.onclick = () => { tunnelsExpanded = !tunnelsExpanded; render(); };
 
     V.querySelectorAll("[data-tun-start]").forEach(b => b.onclick = async () => {
       const p = b.dataset.tunStart;
@@ -599,14 +606,14 @@ VIEWS.drop = function (V) {
         fields: [
           { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
           { key: "useTunnel", label: "Use zero-account tunnel", type: "check", value: cfg.tunnelByDefault !== false },
-          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "localtunnel", options: TUNNEL_OPTS }
+          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS }
         ],
         onOk: async v => {
           const res = await api("/api/drop/regen", "POST", {
             jobId: id,
             hours: +v.hours || 72,
             useTunnel: !!v.useTunnel,
-            tunnelProvider: v.tunnelProvider || "localtunnel"
+            tunnelProvider: v.tunnelProvider || "cloudflare"
           });
           await load();
           showLinkDialog(res, "New Link Generated for Incomplete Job");

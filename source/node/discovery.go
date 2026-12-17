@@ -1387,10 +1387,10 @@ func (a *App) netOnce(reset bool) {
 // the port is kept.
 func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool) {
 	avoid := map[int]bool{}
-	for i := 1; i <= 4; i++ {
-		avoid[port+i] = true
-	}
 	a.mu.Lock()
+	for p := range a.reservedServicePortsLocked() {
+		avoid[p] = true
+	}
 	me := a.node.NodeID
 	for _, r := range a.recList("node") {
 		if r.ID == me {

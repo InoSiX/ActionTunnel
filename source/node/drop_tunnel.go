@@ -2,19 +2,20 @@ package main
 
 // ---------- Zero-Account Tunnels for File Drop ----------
 //
-// Supports 4 zero-account tunnel providers on the Cluster Master:
-//   - localtunnel (default; pure-Go client against localtunnel.me, with `lt` CLI fallback)
-//   - cloudflare  (cloudflared Quick Tunnel: *.trycloudflare.com)
+// Supports 2 HTTPS zero-account tunnel providers on the Cluster Master:
+//   - cloudflare  (default; cloudflared Quick Tunnel: *.trycloudflare.com)
 //   - pinggy      (SSH remote forward to a.pinggy.io:443)
-//   - bore        (bore local <port> --to bore.pub)
+//
+// Localtunnel (*.loca.lt) was removed because its browser interstitial warning page
+// cannot be bypassed for guests. Bore (bore.pub) was removed because it uses plain HTTP
+// and does not support browser Web Crypto AES-256-GCM E2EE.
 //
 // All tunnels forward to a loopback-only HTTP server (127.0.0.1:<ephemeral>) serving
-// a.dropGuestHandler(), so TLS termination at Cloudflare/Localtunnel/Pinggy or raw TCP
-// at Bore works uniformly without exposing an unencrypted LAN/WAN port.
+// a.dropGuestHandler(), and are kept open only while at least one File Drop job or
+// share using that provider is active (not completed, expired, or deleted).
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -37,24 +38,20 @@ import (
 )
 
 const (
-	dropTunnelLocaltunnel = "localtunnel"
-	dropTunnelCloudflare  = "cloudflare"
-	dropTunnelPinggy      = "pinggy"
-	dropTunnelBore        = "bore"
-	dropTunnelNone        = "none"
+	dropTunnelCloudflare = "cloudflare"
+	dropTunnelPinggy     = "pinggy"
+	dropTunnelNone       = "none"
 )
 
 var (
-	dropTunnelMu     sync.Mutex
-	dropTunnels      = map[string]*dropTunnelState{}
-	dropLoopSrv      *http.Server
-	dropLoopPort     int
-	dropLoopMu       sync.Mutex
-	dropToolInstMu   sync.Mutex
-	reTryCloudflare  = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
-	reLocaltunnelURL = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.loca\.lt`)
-	rePinggyURL      = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:a\.pinggy\.link|free\.pinggy\.link|pinggy\.link|pinggy\.online)`)
-	reBoreAddr       = regexp.MustCompile(`bore\.pub:(\d+)`)
+	dropTunnelMu    sync.Mutex
+	dropTunnels     = map[string]*dropTunnelState{}
+	dropLoopSrv     *http.Server
+	dropLoopPort    int
+	dropLoopMu      sync.Mutex
+	dropToolInstMu  sync.Mutex
+	reTryCloudflare = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
+	rePinggyURL     = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:a\.pinggy\.link|free\.pinggy\.link|pinggy\.link|pinggy\.online)`)
 )
 
 type dropTunnelState struct {
@@ -79,14 +76,10 @@ func (s *dropTunnelState) markReady() {
 
 func normalizeDropTunnelProvider(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
-	case "", dropTunnelLocaltunnel, "lt":
-		return dropTunnelLocaltunnel
-	case dropTunnelCloudflare, "cloudflared", "cf":
+	case "", dropTunnelCloudflare, "cloudflared", "cf", "localtunnel", "lt", "bore":
 		return dropTunnelCloudflare
 	case dropTunnelPinggy:
 		return dropTunnelPinggy
-	case dropTunnelBore:
-		return dropTunnelBore
 	case dropTunnelNone, "off", "false", "direct":
 		return dropTunnelNone
 	default:
@@ -96,14 +89,10 @@ func normalizeDropTunnelProvider(p string) string {
 
 func dropTunnelDisplayName(p string) string {
 	switch p {
-	case dropTunnelLocaltunnel:
-		return "Localtunnel"
 	case dropTunnelCloudflare:
 		return "Cloudflare Quick Tunnel"
 	case dropTunnelPinggy:
 		return "Pinggy"
-	case dropTunnelBore:
-		return "Bore"
 	default:
 		return "Direct (No Tunnel)"
 	}
@@ -181,14 +170,10 @@ func (a *App) findDropTool(name string) string {
 
 func (a *App) dropTunnelAvailable(provider string) bool {
 	switch provider {
-	case dropTunnelLocaltunnel:
-		return true // built-in pure-Go client
 	case dropTunnelPinggy:
 		return a.findDropTool("ssh") != ""
 	case dropTunnelCloudflare:
 		return a.findDropTool("cloudflared") != ""
-	case dropTunnelBore:
-		return a.findDropTool("bore") != ""
 	default:
 		return false
 	}
@@ -313,7 +298,7 @@ func (a *App) stopAllDropTunnels() {
 }
 
 func (a *App) dropTunnelsStatus() []map[string]any {
-	order := []string{dropTunnelLocaltunnel, dropTunnelCloudflare, dropTunnelPinggy, dropTunnelBore}
+	order := []string{dropTunnelCloudflare, dropTunnelPinggy}
 	dropTunnelMu.Lock()
 	defer dropTunnelMu.Unlock()
 	out := make([]map[string]any, 0, len(order))
@@ -322,7 +307,7 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 			"id":        p,
 			"name":      dropTunnelDisplayName(p),
 			"available": a.dropTunnelAvailable(p),
-			"builtIn":   p == dropTunnelLocaltunnel,
+			"builtIn":   false,
 			"running":   false,
 			"url":       "",
 			"error":     "",
@@ -341,6 +326,64 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 	return out
 }
 
+// activeDropTunnelProviders returns the set of tunnel providers currently needed by
+// active (non-completed, non-expired) File Drop jobs or active Drop Shares.
+func (a *App) activeDropTunnelProviders() map[string]bool {
+	needed := map[string]bool{}
+	now := time.Now().Unix()
+	dropMu.Lock()
+	jobs := a.dropJobsLocked()
+	for _, j := range jobs {
+		if j.Status == "completed" || j.Status == "expired" {
+			continue
+		}
+		if j.ExpiresAt > 0 && now > j.ExpiresAt {
+			continue
+		}
+		if p := normalizeDropTunnelProvider(j.TunnelProvider); p != "" && p != dropTunnelNone && j.TunnelProvider != "" {
+			needed[p] = true
+		}
+	}
+	shares := a.dropSharesLocked()
+	for _, s := range shares {
+		if s.ExpiresAt > 0 && now > s.ExpiresAt {
+			continue
+		}
+		if s.MaxUses > 0 && s.Uses >= s.MaxUses {
+			continue
+		}
+		if p := normalizeDropTunnelProvider(s.Tunnel); p != "" && p != dropTunnelNone && s.Tunnel != "" {
+			needed[p] = true
+		}
+	}
+	dropMu.Unlock()
+	return needed
+}
+
+// reconcileDropTunnels closes any running zero-account tunnel that no longer has an
+// active File Drop job or share using it, and stops the loopback server when idle.
+func (a *App) reconcileDropTunnels() {
+	needed := a.activeDropTunnelProviders()
+	dropTunnelMu.Lock()
+	var toStop []string
+	for p := range dropTunnels {
+		if !needed[p] {
+			toStop = append(toStop, p)
+		}
+	}
+	dropTunnelMu.Unlock()
+	for _, p := range toStop {
+		logf("drop tunnel (%s): closing (no active File Drop jobs or shares)", p)
+		a.stopDropTunnel(p)
+	}
+	dropTunnelMu.Lock()
+	empty := len(dropTunnels) == 0
+	dropTunnelMu.Unlock()
+	if empty {
+		a.stopDropLoopback()
+	}
+}
+
 func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider string, localPort int) {
 	defer func() {
 		st.mu.Lock()
@@ -351,14 +394,10 @@ func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider s
 
 	var err error
 	switch provider {
-	case dropTunnelLocaltunnel:
-		err = a.runLocaltunnel(ctx, st, localPort)
 	case dropTunnelCloudflare:
 		err = a.runCloudflareTunnel(ctx, st, localPort)
 	case dropTunnelPinggy:
 		err = a.runPinggyTunnel(ctx, st, localPort)
-	case dropTunnelBore:
-		err = a.runBoreTunnel(ctx, st, localPort)
 	default:
 		err = fmt.Errorf("unsupported tunnel provider %q", provider)
 	}
@@ -372,147 +411,7 @@ func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider s
 	}
 }
 
-// ---------- 1. Localtunnel (pure Go + `lt` CLI fallback) ----------
-
-type ltAssignResp struct {
-	ID           string `json:"id"`
-	IP           string `json:"ip"`
-	Port         int    `json:"port"`
-	MaxConnCount int    `json:"max_conn_count"`
-	URL          string `json:"url"`
-}
-
-func (a *App) runLocaltunnel(ctx context.Context, st *dropTunnelState, localPort int) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://localtunnel.me/?new", nil)
-	req.Header.Set("User-Agent", "ActionTunnel/"+version)
-	hc := &http.Client{Timeout: 15 * time.Second}
-	resp, err := hc.Do(req)
-	if err != nil {
-		if ltBin := a.findDropTool("lt"); ltBin != "" {
-			return a.runLineTunnelCmd(ctx, st, ltBin, []string{"--port", fmt.Sprintf("%d", localPort)}, nil, reLocaltunnelURL, "")
-		}
-		return fmt.Errorf("localtunnel.me unreachable: %w", err)
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	_ = resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("localtunnel.me returned HTTP %d", resp.StatusCode)
-	}
-	var assign ltAssignResp
-	if err := json.Unmarshal(body, &assign); err != nil || assign.URL == "" || assign.Port <= 0 {
-		return errors.New("unexpected response from localtunnel.me")
-	}
-
-	remoteAddr := fmt.Sprintf("localtunnel.me:%d", assign.Port)
-	// Verify we can dial the assigned tunnel port before advertising the URL.
-	probe, err := (&net.Dialer{Timeout: 8 * time.Second}).DialContext(ctx, "tcp", remoteAddr)
-	if err != nil && assign.IP != "" {
-		remoteAddr = net.JoinHostPort(assign.IP, fmt.Sprintf("%d", assign.Port))
-		probe, err = (&net.Dialer{Timeout: 8 * time.Second}).DialContext(ctx, "tcp", remoteAddr)
-	}
-	if err != nil {
-		return fmt.Errorf("cannot connect to localtunnel relay %s: %w", remoteAddr, err)
-	}
-
-	st.mu.Lock()
-	st.url = strings.TrimRight(assign.URL, "/")
-	st.mu.Unlock()
-	st.markReady()
-	logf("drop tunnel (localtunnel): %s -> 127.0.0.1:%d", assign.URL, localPort)
-
-	workers := assign.MaxConnCount
-	if workers <= 0 {
-		workers = 4
-	}
-	if workers > 8 {
-		workers = 8
-	}
-
-	var wg sync.WaitGroup
-	// First worker reuses the already-opened probe socket.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ltBridgeLoop(ctx, remoteAddr, localPort, probe)
-	}()
-	for i := 1; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ltBridgeLoop(ctx, remoteAddr, localPort, nil)
-		}()
-	}
-	wg.Wait()
-	return nil
-}
-
-func ltBridgeLoop(ctx context.Context, remoteAddr string, localPort int, initial net.Conn) {
-	localAddr := fmt.Sprintf("127.0.0.1:%d", localPort)
-	firstConn := initial
-	for ctx.Err() == nil {
-		var rc net.Conn
-		var err error
-		if firstConn != nil {
-			rc = firstConn
-			firstConn = nil
-		} else {
-			rc, err = (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", remoteAddr)
-			if err != nil {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(1 * time.Second):
-					continue
-				}
-			}
-		}
-
-		// Close remote socket if context is cancelled while waiting for traffic.
-		stopWatch := context.AfterFunc(ctx, func() { _ = rc.Close() })
-		buf := make([]byte, 32*1024)
-		n, rerr := rc.Read(buf)
-		if rerr != nil || n == 0 {
-			stopWatch()
-			_ = rc.Close()
-			if ctx.Err() != nil {
-				return
-			}
-			time.Sleep(250 * time.Millisecond)
-			continue
-		}
-
-		lc, lerr := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", localAddr)
-		if lerr != nil {
-			stopWatch()
-			_ = rc.Close()
-			time.Sleep(500 * time.Millisecond)
-			continue
-		}
-		if _, werr := lc.Write(buf[:n]); werr != nil {
-			stopWatch()
-			_ = rc.Close()
-			_ = lc.Close()
-			continue
-		}
-
-		stopLocal := context.AfterFunc(ctx, func() { _ = lc.Close() })
-		var cpWg sync.WaitGroup
-		cpWg.Add(2)
-		go func() {
-			defer cpWg.Done()
-			_, _ = io.Copy(lc, rc)
-			_ = lc.Close()
-		}()
-		go func() {
-			defer cpWg.Done()
-			_, _ = io.Copy(rc, lc)
-			_ = rc.Close()
-		}()
-		cpWg.Wait()
-		stopLocal()
-		stopWatch()
-	}
-}
+// Localtunnel was removed: its browser interstitial warning page cannot be bypassed for guests.
 
 // ---------- 2. Cloudflare Quick Tunnel ----------
 
@@ -538,6 +437,8 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 	}
 	args := []string{
 		"-p", "443",
+		"-T",
+		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null",
 		"-o", "ServerAliveInterval=30",
@@ -546,23 +447,14 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 		"-R", fmt.Sprintf("0:127.0.0.1:%d", localPort),
 		"a.pinggy.io",
 	}
-	return a.runLineTunnelCmd(ctx, st, sshBin, args, nil, rePinggyURL, "")
-}
-
-// ---------- 4. Bore (bore.pub zero-account TCP tunnel) ----------
-
-func (a *App) runBoreTunnel(ctx context.Context, st *dropTunnelState, localPort int) error {
-	bin := a.findDropTool("bore")
-	if bin == "" {
-		var err error
-		bin, err = a.installDropTool("bore")
-		if err != nil {
-			return err
-		}
+	err := a.runLineTunnelCmd(ctx, st, sshBin, args, nil, rePinggyURL, "")
+	if err != nil && strings.Contains(err.Error(), "Connection closed") {
+		return fmt.Errorf("%w (a.pinggy.io closed the SSH connection; use Cloudflare Quick Tunnel instead)", err)
 	}
-	args := []string{"local", fmt.Sprintf("%d", localPort), "--to", "bore.pub"}
-	return a.runLineTunnelCmd(ctx, st, bin, args, nil, reBoreAddr, "http://bore.pub:%s")
+	return err
 }
+
+// Bore (bore.pub) was removed: plain HTTP breaks browser Web Crypto E2EE.
 
 // runLineTunnelCmd executes a tunnel CLI, keeps stdin open, scans combined stdout/stderr
 // for the assigned public URL, and waits until the process exits or ctx is cancelled.
@@ -648,7 +540,7 @@ func (a *App) runLineTunnelCmd(ctx context.Context, st *dropTunnelState, bin str
 	return waitErr
 }
 
-// ---------- Auto-install helper for cloudflared and bore ----------
+// ---------- Auto-install helper for cloudflared ----------
 
 func (a *App) installDropTool(name string) (string, error) {
 	dropToolInstMu.Lock()
@@ -664,8 +556,6 @@ func (a *App) installDropTool(name string) (string, error) {
 	switch name {
 	case "cloudflared":
 		return a.installCloudflared()
-	case "bore":
-		return a.installBore()
 	default:
 		return "", fmt.Errorf("%s is not installed", name)
 	}
@@ -713,66 +603,6 @@ func (a *App) installCloudflared() (string, error) {
 	return dst, nil
 }
 
-func (a *App) installBore() (string, error) {
-	var target string
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "windows/amd64":
-		target = "x86_64-pc-windows-msvc.zip"
-	case "linux/amd64":
-		target = "x86_64-unknown-linux-musl.tar.gz"
-	case "linux/arm64":
-		target = "aarch64-unknown-linux-musl.tar.gz"
-	case "linux/arm":
-		target = "arm-unknown-linux-musleabihf.tar.gz"
-	case "darwin/amd64":
-		target = "x86_64-apple-darwin.tar.gz"
-	case "darwin/arm64":
-		target = "aarch64-apple-darwin.tar.gz"
-	default:
-		return "", fmt.Errorf("bore auto-install is not available for %s/%s; please install bore manually", runtime.GOOS, runtime.GOARCH)
-	}
-
-	relData, err := downloadBytes("https://api.github.com/repos/ekzhang/bore/releases/latest", 2<<20)
-	if err != nil {
-		return "", fmt.Errorf("could not query bore release: %w", err)
-	}
-	var rel struct {
-		Assets []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.Unmarshal(relData, &rel); err != nil {
-		return "", err
-	}
-	var dlURL string
-	for _, as := range rel.Assets {
-		if strings.Contains(as.Name, target) {
-			dlURL = as.BrowserDownloadURL
-			break
-		}
-	}
-	if dlURL == "" {
-		return "", fmt.Errorf("no bore release asset found for %s", target)
-	}
-	data, err := downloadBytes(dlURL, 50<<20)
-	if err != nil {
-		return "", fmt.Errorf("could not download bore: %w", err)
-	}
-	dst := filepath.Join(a.dropToolsDir(), dropExeName("bore"))
-	if strings.HasSuffix(target, ".zip") {
-		if err := extractSingleFromZip(data, "bore.exe", dst); err != nil {
-			return "", err
-		}
-	} else {
-		if err := extractSingleFromTarGz(data, "bore", dst); err != nil {
-			return "", err
-		}
-	}
-	logf("drop tunnel: installed bore to %s", dst)
-	return dst, nil
-}
-
 func downloadBytes(rawURL string, maxBytes int64) ([]byte, error) {
 	hc := &http.Client{Timeout: 2 * time.Minute}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
@@ -789,28 +619,6 @@ func downloadBytes(rawURL string, maxBytes int64) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
-}
-
-func extractSingleFromZip(data []byte, wantName, dst string) error {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return err
-	}
-	for _, f := range zr.File {
-		if strings.EqualFold(filepath.Base(f.Name), wantName) {
-			rc, err := f.Open()
-			if err != nil {
-				return err
-			}
-			b, err := io.ReadAll(rc)
-			_ = rc.Close()
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(dst, b, 0o755)
-		}
-	}
-	return fmt.Errorf("%s not found in zip archive", wantName)
 }
 
 func extractSingleFromTarGz(data []byte, wantName, dst string) error {
@@ -855,6 +663,10 @@ func (a *App) hDropTunnelStart(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	p := normalizeDropTunnelProvider(in.Provider)
 	if p == "" || p == dropTunnelNone {
 		fail(w, 400, "choose a valid tunnel provider")
+		return
+	}
+	if !a.activeDropTunnelProviders()[p] {
+		fail(w, 409, "zero-account tunnels only open when an active File Drop job or share is using them")
 		return
 	}
 	u, err := a.ensureDropTunnel(p)
@@ -904,8 +716,6 @@ func (a *App) hDropTunnelInstall(w http.ResponseWriter, r *http.Request, c *Ctx)
 	switch normalizeDropTunnelProvider(in.Provider) {
 	case dropTunnelCloudflare:
 		tool = "cloudflared"
-	case dropTunnelBore:
-		tool = "bore"
 	default:
 		fail(w, 400, "no install needed for this provider")
 		return
