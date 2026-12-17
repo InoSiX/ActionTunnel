@@ -61,11 +61,24 @@ func (a *App) departLoop() {
 	}
 }
 
+var lastDepartSent struct {
+	sync.Mutex
+	state string
+	at    time.Time
+}
+
 // announceDeparture tells every online peer, in parallel, and waits at most `wait`.
 func (a *App) announceDeparture(state string, wait time.Duration) {
 	if !a.inSite() {
 		return
 	}
+	lastDepartSent.Lock()
+	if state == lastDepartSent.state && time.Since(lastDepartSent.at) < 5*time.Second {
+		lastDepartSent.Unlock()
+		return
+	}
+	lastDepartSent.state, lastDepartSent.at = state, time.Now()
+	lastDepartSent.Unlock()
 	peers := a.onlinePeers()
 	if len(peers) == 0 {
 		return
@@ -103,9 +116,13 @@ func (a *App) hPeerBye(w http.ResponseWriter, r *http.Request) {
 	}
 	from := r.Header.Get("X-AT-From")
 	departs.Lock()
+	prev, had := departs.m[from]
+	dup := had && prev.State == in.State && time.Since(prev.T) < 5*time.Second
 	departs.m[from] = departure{State: in.State, T: time.Now()}
 	departs.Unlock()
-	logf("%s says: %s", from, in.State)
+	if !dup {
+		logf("%s says: %s", from, in.State)
+	}
 	okJSON(w)
 }
 
