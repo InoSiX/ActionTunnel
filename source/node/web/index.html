@@ -319,7 +319,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .tile-ph{position:absolute;left:0;top:0;border:2px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,transparent);transition:transform .12s}
 .mgrid .tile .big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.mgrid .tile .li{display:flex;justify-content:space-between;gap:8px;align-items:center}
 /* 0.7.6 */
-.sigrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}.sigrid .card{padding:10px 12px}.sigrid .kv dt{color:var(--muted)}
+.sigrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}.sigrid .card{padding:10px 12px;min-width:0}.sigrid .kv{grid-template-columns:minmax(0,auto) minmax(55%,1fr);gap:6px 12px}.sigrid .kv dt{color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .mgrid .tile .tb2.sc{padding-right:8px}
 /* 0.8.8: tiles that show a fixed set of values scale to their size and never scroll; a list
    scrolls only when it really overflows (a pixel or two from rounding is clipped) */
