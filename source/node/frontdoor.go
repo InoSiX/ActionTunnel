@@ -113,7 +113,7 @@ func fdReserved(name string) bool {
 		return true
 	}
 	switch name {
-	case "api", "assets", "guest", "mcp", "webcopy", "dsm.cgi", "favicon.ico", "robots.txt", ".well-known":
+	case "api", "assets", "guest", "drop", "mcp", "webcopy", "dsm.cgi", "favicon.ico", "robots.txt", ".well-known":
 		return true
 	}
 	return false
@@ -585,6 +585,10 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 		// a page's script asking for "/activities" or "/" (Plex does both) is not a visitor
 		// opening a screen: only a browser's own navigation gets Action Tunnel there
 		nav := fdNavigation(r)
+		if dp := a.dropProxyName(); dp != "" && seg == dp && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			a.hDropPage(w, r)
+			return
+		}
 		if v, ok := fdViews[seg]; ok && nav && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			http.Redirect(w, r, "/#/"+v, http.StatusFound)
 			return
@@ -940,12 +944,14 @@ func (a *App) frontDoorFixed() map[string]any {
 		{"names": []string{"api"}, "what": "The apps' and the web interface's API", "port": web},
 		{"names": []string{"assets", "favicon.ico", "robots.txt"}, "what": "The web interface's files", "port": web},
 		{"names": []string{"guest"}, "what": "Guest links", "port": web},
+		{"names": []string{a.dropProxyName()}, "what": "Guest file drop", "port": web},
 		{"names": []string{"webcopy"}, "what": "Web copies", "port": web},
 		{"names": []string{"mcp"}, "what": "Claude (MCP)", "port": web},
 		{"names": []string{"dsm.cgi", ".well-known"}, "what": "Reserved", "port": web},
 	}
 	apart := []map[string]any{
 		{"what": "The front door itself (from outside)", "port": "TCP " + strconv.Itoa(p+5)},
+		{"what": "Guest file drop (direct port)", "port": "TCP " + strconv.Itoa(a.dropConfig().Port)},
 		{"what": "Devices and apps, directly", "port": web},
 		{"what": "Relayed device web pages", "port": "TCP " + strconv.Itoa(p+3)},
 		{"what": "VPN", "port": "UDP " + strconv.Itoa(vpnPort)},

@@ -161,13 +161,13 @@ function dialog(o){
    // power commands: the button acts only after it is held for three seconds
    // 0.9.2: timed with performance.now and checked when the timer fires, so a timer that fires
    // early (or a clock change) can never send before the full three seconds
-   const HOLD=3000;let t=null,t0=0,raf=0;const base=okb.textContent;
+   const HOLD=1000;let t=null,t0=0,raf=0;const base=okb.textContent;
    const stop=()=>{clearTimeout(t);cancelAnimationFrame(raf);t=null;okb.style.background="";};
    const tick=()=>{const f=Math.min(1,(performance.now()-t0)/HOLD);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
    const fire=()=>{const left=HOLD-(performance.now()-t0);if(left>15){t=setTimeout(fire,left);return}stop();go()};
    const start=()=>{if(t)return;t0=performance.now();t=setTimeout(fire,HOLD);tick()};
    okb.onpointerdown=e=>{e.preventDefault();start()};
-   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
+   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 1 second";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
    okb.onclick=e=>e.preventDefault();
    okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();start()}};
    okb.onkeyup=()=>{if(t){stop()}};
@@ -646,13 +646,13 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
-const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["drop","File Drop"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers","drop"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
 const MOBILE_DEFAULT=["home","monitor","files","cloud"];
 function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at_mobile_tabs")||"[]")}catch(e){}
  const valid=Array.isArray(saved)?saved.filter(k=>NAV.some(n=>n[0]===k)&&navVisible(k)).slice(0,4):[];
  return valid.length?valid:MOBILE_DEFAULT}
-function navVisible(k){switch(k){case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
+function navVisible(k){switch(k){case"drop":return canAny("files.transfer")||canAny("devices.config");case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
  $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");$("#clipbtn").innerHTML=svg("clipboard");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
@@ -685,6 +685,7 @@ function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"
 // who is signed in to it (Windows and Linux sessions), and who is signed in to Action Tunnel.
 // The choice to keep it open is remembered; while open it refreshes every 15 seconds.
 IC.user='<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>';
+IC.drop='<path d="M12 16V7M8 11l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>';
 let CLUS_OPEN=false;try{CLUS_OPEN=localStorage.getItem("at_clus")==="1"}catch(e){}
 let clusTimer=0,clusAt=0;
 function clusDot(){const ns=(S.site&&S.site.nodes||[]).filter(n=>!n.staleOf),bad=ns.some(n=>n.relay&&!n.online),sr=S.site&&S.site.secReady;
@@ -895,11 +896,11 @@ async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","
  if(!acts.length){toast("Your account has no power permissions on this device");return}
  const r=await dialog({title:"Power · "+n.name,fields:[{key:"action",label:"Action",type:"select",options:acts.map(a=>[a[0],a[1]])},{key:"delay",label:"Delay (minutes)",type:"number",value:0,min:0},
   {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
-  body:`<p class="small muted">Hold the button for 3 seconds to send.</p>`});
+  body:`<p class="small muted">Hold the button for 1 second to send.</p>`});
  if(!r)return;
  await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force});toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 3 seconds.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
+ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 1 second.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
 ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
  const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};

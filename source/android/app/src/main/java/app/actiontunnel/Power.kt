@@ -48,7 +48,7 @@ import org.json.JSONObject
 // and shutting down asks once more. Buttons can be hidden per device; the choice is
 // saved with the account, so the web and Windows app hide the same ones.
 
-const val HOLD_MS = 3000
+const val HOLD_MS = 1000
 
 fun powerHidden(node: String, act: String): Boolean {
     val h = AppState.prefs.o("powerHidden")
@@ -105,7 +105,10 @@ fun HoldButton(label: String, tint: Color, modifier: Modifier = Modifier, ms: In
             prog = 0f
             if (job.isActive) {
                 job.cancel()
-                if (released) AppState.toast("Hold $label for ${ms / 1000} seconds to send it")
+                if (released) {
+            val sec = ms / 1000
+            AppState.toast("Hold $label for $sec ${if (sec == 1) "second" else "seconds"} to send it")
+        }
             }
         })
     }, contentAlignment = Alignment.Center) {
@@ -146,7 +149,7 @@ fun ShutdownConfirm(n: JSONObject, a: PowerAct, extra: JSONObject, onDone: () ->
     }, dismissButton = { TextButton(onDone) { Text("Cancel") } })
 }
 
-/** More power options: a delay, or after the transfers. Sending needs the 3-second hold too. */
+/** More power options: a delay, or after the transfers. Sending needs the 1-second hold too. */
 @Composable
 fun PowerDialog(n: JSONObject, onDismiss: () -> Unit) {
     val acts = powerActs(n, all = true)
@@ -166,7 +169,7 @@ fun PowerDialog(n: JSONObject, onDismiss: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { force = !force }) {
                 Checkbox(force, { force = it }); Text("Skip the countdown shown to whoever is using the PC", fontSize = 14.sp)
             }
-            Text("Hold the button for 3 seconds to send.", color = muted(), fontSize = 12.sp)
+            Text("Hold the button for 1 second to send.", color = muted(), fontSize = 12.sp)
         }
     }, confirmButton = {
         if (a != null) HoldButton(a.label, MaterialTheme.colorScheme.primary, Modifier.height(44.dp), onHeld = {

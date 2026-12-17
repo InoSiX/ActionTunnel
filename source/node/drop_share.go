@@ -1,0 +1,720 @@
+package main
+
+// ---------- Cluster Master Content Sharing (File Drop Downloads) ----------
+//
+// Allows signed-in users to select files or folders on the Cluster Master and generate
+// external download links with configurable expiration, maximum number of uses, and
+// zero-account tunnel support. Downloads support HTTP Range requests (206 Partial Content)
+// for resumable transfers, and session-based use counting so disconnects/resumes do not
+// burn extra uses.
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	dropMaxShares      = 200
+	dropMaxShareFiles  = 5000
+	dropMaxSessionHist = 100
+)
+
+type DropShareFile struct {
+	ID      string `json:"id"`
+	RelPath string `json:"relPath"`
+	AbsPath string `json:"absPath,omitempty"` // never returned to guest callers
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"modTime"`
+}
+
+type DropShare struct {
+	ID         string          `json:"id"`
+	Title      string          `json:"title"`
+	CreatedBy  string          `json:"createdBy"`
+	TokenHash  string          `json:"tokenHash,omitempty"`
+	E2EKey     string          `json:"e2eKey,omitempty"`
+	CreatedAt  int64           `json:"createdAt"`
+	UpdatedAt  int64           `json:"updatedAt"`
+	ExpiresAt  int64           `json:"expiresAt"` // 0 = never expires
+	MaxUses    int             `json:"maxUses"`   // 0 = unlimited
+	Uses       int             `json:"uses"`
+	Sessions   []string        `json:"sessions,omitempty"`
+	TotalBytes int64           `json:"totalBytes"`
+	Tunnel     string          `json:"tunnel,omitempty"`
+	Files      []DropShareFile `json:"files"`
+}
+
+func (a *App) dropSharesFile() string { return filepath.Join(a.dir, "drop-shares.json") }
+
+func (a *App) dropSharesLocked() []DropShare {
+	var shares []DropShare
+	if b, err := os.ReadFile(a.dropSharesFile()); err == nil {
+		_ = json.Unmarshal(b, &shares)
+	}
+	return shares
+}
+
+func (a *App) dropSaveSharesLocked(shares []DropShare) error {
+	if len(shares) > dropMaxShares {
+		sort.Slice(shares, func(i, j int) bool { return shares[i].UpdatedAt > shares[j].UpdatedAt })
+		shares = shares[:dropMaxShares]
+	}
+	b, _ := json.Marshal(shares)
+	tmp := a.dropSharesFile() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.dropSharesFile())
+}
+
+func (a *App) dropFindShareByTokenLocked(shares []DropShare, tok string) int {
+	if tok == "" {
+		return -1
+	}
+	h := dropHashToken(tok)
+	for i := range shares {
+		if shares[i].TokenHash != "" && hmac.Equal([]byte(shares[i].TokenHash), []byte(h)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// dropAllowedRootsForUser returns the allowed filesystem roots on the Cluster Master for
+// a non-admin user (published folders they can read + the Cluster Master drop saveDir).
+func (a *App) dropAllowedRootsForUser(c *Ctx, cfg DropConfig) []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		abs, err := filepath.Abs(filepath.Clean(p))
+		if err != nil {
+			return
+		}
+		key := strings.ToLower(abs)
+		if !seen[key] {
+			seen[key] = true
+			roots = append(roots, abs)
+		}
+	}
+	for _, f := range a.node.Folders {
+		if c.U.folderOK(a.node.NodeID, f.Name) {
+			add(f.Path)
+		}
+	}
+	if cfg.SaveDir != "" {
+		add(cfg.SaveDir)
+	}
+	return roots
+}
+
+func dropPathWithinRoots(target string, roots []string) bool {
+	abs, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	for _, r := range roots {
+		rel, err := filepath.Rel(r, abs)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// GET /api/drop/browse?path=... lists folders and files on the Cluster Master so users
+// can select content to share.
+func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	isAdmin := c.U.Master || c.U.can("devices.config", "*")
+	if !isAdmin && !c.U.can("files.read", a.node.NodeID) {
+		fail(w, 403, "files.read permission required")
+		return
+	}
+	cfg := a.dropConfig()
+	p := strings.TrimSpace(r.URL.Query().Get("path"))
+
+	if p == "" {
+		var entries []map[string]any
+		if isAdmin {
+			if cfg.SaveDir != "" {
+				if st, err := os.Stat(cfg.SaveDir); err == nil && st.IsDir() {
+					entries = append(entries, map[string]any{
+						"name":  "Guest Drop Folder (" + filepath.Base(cfg.SaveDir) + ")",
+						"path":  cfg.SaveDir,
+						"isDir": true,
+					})
+				}
+			}
+			if runtime.GOOS == "windows" {
+				for d := 'A'; d <= 'Z'; d++ {
+					drv := string(d) + `:\`
+					if _, err := os.Stat(drv); err == nil {
+						entries = append(entries, map[string]any{"name": drv, "path": drv, "isDir": true})
+					}
+				}
+			} else {
+				home, _ := os.UserHomeDir()
+				for _, x := range []string{"/", "/volume1", "/mnt", "/media", "/srv", home} {
+					if x == "" {
+						continue
+					}
+					if st, err := os.Stat(x); err == nil && st.IsDir() {
+						entries = append(entries, map[string]any{"name": x, "path": x, "isDir": true})
+					}
+				}
+			}
+		} else {
+			for _, rt := range a.dropAllowedRootsForUser(c, cfg) {
+				entries = append(entries, map[string]any{"name": filepath.Base(rt), "path": rt, "isDir": true})
+			}
+		}
+		writeJSON(w, 200, map[string]any{
+			"path":    "",
+			"parent":  "",
+			"roots":   true,
+			"sep":     string(filepath.Separator),
+			"entries": entries,
+		})
+		return
+	}
+
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		fail(w, 400, "give a full path")
+		return
+	}
+	if !isAdmin && !dropPathWithinRoots(p, a.dropAllowedRootsForUser(c, cfg)) {
+		fail(w, 403, "path is outside your allowed folders")
+		return
+	}
+	ents, err := os.ReadDir(p)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	type item struct {
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		IsDir   bool   `json:"isDir"`
+		Size    int64  `json:"size"`
+		ModTime int64  `json:"modTime"`
+	}
+	var dirs, files []item
+	for _, e := range ents {
+		name := e.Name()
+		if strings.HasPrefix(name, "$") {
+			continue
+		}
+		full := filepath.Join(p, name)
+		info, err := os.Stat(full)
+		if err != nil {
+			continue
+		}
+		it := item{
+			Name:    name,
+			Path:    full,
+			IsDir:   info.IsDir(),
+			Size:    info.Size(),
+			ModTime: info.ModTime().Unix(),
+		}
+		if it.IsDir {
+			it.Size = 0
+			dirs = append(dirs, it)
+		} else {
+			files = append(files, it)
+		}
+	}
+	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name) })
+	sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
+	entries := append(dirs, files...)
+
+	parent := filepath.Dir(p)
+	if parent == p {
+		parent = ""
+	} else if !isAdmin && !dropPathWithinRoots(parent, a.dropAllowedRootsForUser(c, cfg)) {
+		parent = ""
+	}
+	writeJSON(w, 200, map[string]any{
+		"path":    p,
+		"parent":  parent,
+		"roots":   false,
+		"sep":     string(filepath.Separator),
+		"entries": entries,
+	})
+}
+
+// POST /api/drop/share creates a shareable download link for selected Cluster Master files/folders.
+func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	isAdmin := c.U.Master || c.U.can("devices.config", "*")
+	if !isAdmin && !c.U.can("files.read", a.node.NodeID) {
+		fail(w, 403, "files.read permission required")
+		return
+	}
+	var in struct {
+		Paths          []string `json:"paths"`
+		Title          string   `json:"title"`
+		Hours          *float64 `json:"hours"`   // nil -> 72h; 0 -> never expires
+		MaxUses        int      `json:"maxUses"` // 0 -> unlimited
+		UseTunnel      *bool    `json:"useTunnel"`
+		TunnelProvider string   `json:"tunnelProvider"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&in) != nil || len(in.Paths) == 0 {
+		fail(w, 400, "select at least one file or folder to share")
+		return
+	}
+
+	cfg := a.dropConfig()
+	allowed := a.dropAllowedRootsForUser(c, cfg)
+
+	var shareFiles []DropShareFile
+	var totalBytes int64
+	seenRel := map[string]int{}
+	addFile := func(rel, abs string, info fs.FileInfo) {
+		if len(shareFiles) >= dropMaxShareFiles {
+			return
+		}
+		rel = filepath.ToSlash(strings.TrimLeft(rel, "/\\"))
+		if rel == "" {
+			rel = filepath.Base(abs)
+		}
+		if cnt := seenRel[rel]; cnt > 0 {
+			ext := filepath.Ext(rel)
+			base := strings.TrimSuffix(rel, ext)
+			rel = fmt.Sprintf("%s_(%d)%s", base, cnt, ext)
+		}
+		seenRel[rel]++
+		shareFiles = append(shareFiles, DropShareFile{
+			ID:      strconv.Itoa(len(shareFiles)),
+			RelPath: rel,
+			AbsPath: abs,
+			Size:    info.Size(),
+			ModTime: info.ModTime().Unix(),
+		})
+		totalBytes += info.Size()
+	}
+
+	for _, raw := range in.Paths {
+		p := filepath.Clean(strings.TrimSpace(raw))
+		if !filepath.IsAbs(p) {
+			fail(w, 400, "all selected paths must be absolute")
+			return
+		}
+		if !isAdmin && !dropPathWithinRoots(p, allowed) {
+			fail(w, 403, "selected path is outside your allowed folders")
+			return
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			fail(w, 404, "cannot access "+filepath.Base(p))
+			return
+		}
+		if !info.IsDir() {
+			addFile(filepath.Base(p), p, info)
+			continue
+		}
+		baseName := filepath.Base(p)
+		_ = filepath.WalkDir(p, func(cur string, d fs.DirEntry, err error) error {
+			if err != nil || len(shareFiles) >= dropMaxShareFiles {
+				return nil
+			}
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), "$") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			fi, err := d.Info()
+			if err != nil || !fi.Mode().IsRegular() {
+				return nil
+			}
+			rel, err := filepath.Rel(p, cur)
+			if err != nil {
+				return nil
+			}
+			addFile(filepath.Join(baseName, rel), cur, fi)
+			return nil
+		})
+	}
+
+	if len(shareFiles) == 0 {
+		fail(w, 400, "no files found in the selected content")
+		return
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		if len(in.Paths) == 1 {
+			title = filepath.Base(filepath.Clean(in.Paths[0]))
+		} else {
+			title = fmt.Sprintf("%d shared items", len(in.Paths))
+		}
+	}
+	if len(title) > 120 {
+		title = title[:120]
+	}
+
+	hours := 72.0
+	if in.Hours != nil {
+		hours = *in.Hours
+		if hours < 0 {
+			hours = 0
+		}
+		if hours > 24*365 {
+			hours = 24 * 365
+		}
+	}
+	now := time.Now()
+	var expiresAt int64
+	if hours > 0 {
+		expiresAt = now.Add(time.Duration(hours * float64(time.Hour))).Unix()
+	}
+	maxUses := in.MaxUses
+	if maxUses < 0 {
+		maxUses = 0
+	}
+
+	useTunnel := cfg.TunnelByDefault
+	if in.UseTunnel != nil {
+		useTunnel = *in.UseTunnel
+	}
+	provider := cfg.DefaultTunnel
+	if strings.TrimSpace(in.TunnelProvider) != "" {
+		if norm := normalizeDropTunnelProvider(in.TunnelProvider); norm != "" {
+			provider = norm
+		}
+	}
+	if !useTunnel {
+		provider = dropTunnelNone
+	}
+
+	tok := randHex(24)
+	e2eKey := dropGenE2EKey()
+	sh := DropShare{
+		ID:         randHex(6),
+		Title:      title,
+		CreatedBy:  c.Name,
+		TokenHash:  dropHashToken(tok),
+		E2EKey:     e2eKey,
+		CreatedAt:  now.Unix(),
+		UpdatedAt:  now.Unix(),
+		ExpiresAt:  expiresAt,
+		MaxUses:    maxUses,
+		Tunnel:     provider,
+		TotalBytes: totalBytes,
+		Files:      shareFiles,
+	}
+
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	err := a.dropSaveSharesLocked(append(shares, sh))
+	dropMu.Unlock()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+
+	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
+	logf("drop: %s created share link %s (%d files, tunnel=%s)", c.Name, sh.ID, len(shareFiles), provider)
+
+	writeJSON(w, 200, map[string]any{
+		"ok":             true,
+		"shareId":        sh.ID,
+		"url":            urlStr,
+		"directUrl":      directURL,
+		"tunnelUrl":      tunnelURL,
+		"tunnelProvider": provider,
+		"tunnelErr":      tunnelErr,
+		"e2e":            true,
+		"token":          tok,
+		"expiresAt":      sh.ExpiresAt,
+		"maxUses":        sh.MaxUses,
+		"fileCount":      len(shareFiles),
+		"totalBytes":     totalBytes,
+		"warn":           dropLinkWarn(urlStr, tunnelErr),
+	})
+}
+
+func (a *App) hDropShareDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		fail(w, 400, "missing id")
+		return
+	}
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	out := shares[:0]
+	found := false
+	for _, s := range shares {
+		if s.ID == id {
+			if s.CreatedBy != c.Name && !c.U.Master && !c.U.can("devices.config", "*") {
+				dropMu.Unlock()
+				fail(w, 403, "not allowed to delete another user's share")
+				return
+			}
+			found = true
+			continue
+		}
+		out = append(out, s)
+	}
+	if !found {
+		dropMu.Unlock()
+		fail(w, 404, "share not found")
+		return
+	}
+	_ = a.dropSaveSharesLocked(out)
+	dropMu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// hDropShareVerify handles POST /api/drop/verify when the token belongs to a DropShare.
+func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sessionID string) bool {
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	idx := a.dropFindShareByTokenLocked(shares, tok)
+	if idx < 0 {
+		dropMu.Unlock()
+		return false
+	}
+	sh := &shares[idx]
+	now := time.Now().Unix()
+	if sh.ExpiresAt > 0 && now > sh.ExpiresAt {
+		dropMu.Unlock()
+		fail(w, 410, "This share link has expired.")
+		return true
+	}
+
+	// Session-based use tracking: reconnecting/resuming with the same sessionId does not
+	// consume an additional use.
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		if ck, err := r.Cookie("at_drop_sid"); err == nil {
+			sid = strings.TrimSpace(ck.Value)
+		}
+	}
+	knownSession := false
+	if sid != "" {
+		for _, s := range sh.Sessions {
+			if s == sid {
+				knownSession = true
+				break
+			}
+		}
+	}
+	if !knownSession {
+		if sh.MaxUses > 0 && sh.Uses >= sh.MaxUses {
+			dropMu.Unlock()
+			fail(w, 410, "This share link has reached its maximum number of uses.")
+			return true
+		}
+		sid = randHex(12)
+		sh.Uses++
+		sh.Sessions = append(sh.Sessions, sid)
+		if len(sh.Sessions) > dropMaxSessionHist {
+			sh.Sessions = sh.Sessions[len(sh.Sessions)-dropMaxSessionHist:]
+		}
+		sh.UpdatedAt = now
+		_ = a.dropSaveSharesLocked(shares)
+	}
+
+	filesOut := make([]map[string]any, 0, len(sh.Files))
+	for _, f := range sh.Files {
+		filesOut = append(filesOut, map[string]any{
+			"id":      f.ID,
+			"name":    f.RelPath,
+			"size":    f.Size,
+			"modTime": f.ModTime,
+		})
+	}
+	title := sh.Title
+	shareID := sh.ID
+	expiresAt := sh.ExpiresAt
+	maxUses := sh.MaxUses
+	uses := sh.Uses
+	totalBytes := sh.TotalBytes
+	hasE2E := sh.E2EKey != ""
+	dropMu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "at_drop_tok",
+		Value:    tok,
+		Path:     "/api/drop/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "at_drop_sid",
+		Value:    sid,
+		Path:     "/api/drop/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	encrypted := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	writeJSON(w, 200, map[string]any{
+		"ok":         true,
+		"mode":       "share",
+		"shareId":    shareID,
+		"title":      title,
+		"encrypted":  encrypted,
+		"e2e":        hasE2E,
+		"expiresAt":  expiresAt,
+		"maxUses":    maxUses,
+		"uses":       uses,
+		"sessionId":  sid,
+		"totalBytes": totalBytes,
+		"files":      filesOut,
+	})
+	return true
+}
+
+// GET /api/drop/file?id=<fileId> serves a shared file with full HTTP Range support
+// for resumable transfers.
+func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts")
+		return
+	}
+	tok := strings.TrimSpace(r.Header.Get("X-Drop-Token"))
+	if tok == "" {
+		if ck, err := r.Cookie("at_drop_tok"); err == nil {
+			tok = strings.TrimSpace(ck.Value)
+		}
+	}
+	fileID := strings.TrimSpace(r.URL.Query().Get("id"))
+	if tok == "" || fileID == "" {
+		fail(w, 400, "missing token or file id")
+		return
+	}
+
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	idx := a.dropFindShareByTokenLocked(shares, tok)
+	if idx < 0 {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		fail(w, 404, "share link is invalid or expired")
+		return
+	}
+	sh := shares[idx]
+	if sh.ExpiresAt > 0 && time.Now().Unix() > sh.ExpiresAt {
+		dropMu.Unlock()
+		fail(w, 410, "share link has expired")
+		return
+	}
+	var target *DropShareFile
+	for i := range sh.Files {
+		if sh.Files[i].ID == fileID {
+			f := sh.Files[i]
+			target = &f
+			break
+		}
+	}
+	dropMu.Unlock()
+
+	if target == nil {
+		fail(w, 404, "file not found in share")
+		return
+	}
+	f, err := os.Open(target.AbsPath)
+	if err != nil {
+		fail(w, 404, "file is no longer available")
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		fail(w, 404, "file not available")
+		return
+	}
+
+	name := filepath.Base(target.RelPath)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+
+	if r.Header.Get("X-Drop-E2E") == "1" && sh.E2EKey != "" {
+		sz := fi.Size()
+		start := int64(0)
+		end := sz - 1
+		if rng := strings.TrimSpace(r.Header.Get("Range")); strings.HasPrefix(rng, "bytes=") {
+			parts := strings.SplitN(strings.TrimPrefix(rng, "bytes="), "-", 2)
+			if len(parts) == 2 {
+				if s, err := strconv.ParseInt(parts[0], 10, 64); err == nil && s >= 0 {
+					start = s
+				}
+				if parts[1] != "" {
+					if e, err := strconv.ParseInt(parts[1], 10, 64); err == nil && e >= start {
+						end = e
+					}
+				}
+			}
+		}
+		if sz == 0 {
+			sealed, err := dropEncryptGCM(sh.E2EKey, []byte{})
+			if err != nil {
+				fail(w, 500, "encryption failed")
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Drop-E2E", "1")
+			w.Header().Set("X-Drop-Plain-Range", "bytes 0-0/0")
+			w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(sealed)
+			return
+		}
+		if start >= sz {
+			fail(w, 416, "range not satisfiable")
+			return
+		}
+		if end >= sz {
+			end = sz - 1
+		}
+		if end-start+1 > dropMaxChunkBytes {
+			end = start + dropMaxChunkBytes - 1
+		}
+		plain := make([]byte, end-start+1)
+		if _, err := io.ReadFull(io.NewSectionReader(f, start, int64(len(plain))), plain); err != nil {
+			fail(w, 500, "read failed")
+			return
+		}
+		sealed, err := dropEncryptGCM(sh.E2EKey, plain)
+		if err != nil {
+			fail(w, 500, "encryption failed")
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Drop-E2E", "1")
+		w.Header().Set("X-Drop-Plain-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sz))
+		w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(sealed)
+		return
+	}
+
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
+	w.Header().Set("Accept-Ranges", "bytes")
+	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
