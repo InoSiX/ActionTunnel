@@ -69,6 +69,7 @@ type DropJob struct {
 	LinkLabel     string     `json:"linkLabel,omitempty"`
 	CreatedBy     string     `json:"createdBy"`
 	TokenHash     string     `json:"tokenHash,omitempty"`
+	E2EKey        string     `json:"e2eKey,omitempty"`
 	Status        string     `json:"status"` // awaiting, transferring, disconnected, completed, expired
 	CreatedAt     int64      `json:"createdAt"`
 	UpdatedAt     int64      `json:"updatedAt"`
@@ -295,23 +296,24 @@ func (a *App) dropBaseURL(cfg DropConfig) string {
 	return "https://" + net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 }
 
-func (a *App) dropLinkURL(cfg DropConfig, tok string) string {
+func (a *App) dropLinkURL(cfg DropConfig, tok, e2eKey string) string {
 	base := a.dropBaseURL(cfg)
 	if base == "" {
 		return ""
 	}
-	return base + "/" + cfg.ProxyName + "#" + tok
+	return base + "/" + cfg.ProxyName + "#" + dropFragment(tok, e2eKey)
 }
 
-func (a *App) dropBuildExternalLink(cfg DropConfig, tok, provider string) (urlStr, directURL, tunnelURL, tunnelErr string) {
-	directURL = a.dropLinkURL(cfg, tok)
+func (a *App) dropBuildExternalLink(cfg DropConfig, tok, e2eKey, provider string) (urlStr, directURL, tunnelURL, tunnelErr string) {
+	directURL = a.dropLinkURL(cfg, tok, e2eKey)
+	frag := dropFragment(tok, e2eKey)
 	p := normalizeDropTunnelProvider(provider)
 	if p != "" && p != dropTunnelNone {
 		tu, err := a.ensureDropTunnel(p)
 		if err != nil {
 			tunnelErr = err.Error()
 		} else if tu != "" {
-			tunnelURL = strings.TrimRight(tu, "/") + "/" + cfg.ProxyName + "#" + tok
+			tunnelURL = strings.TrimRight(tu, "/") + "/" + cfg.ProxyName + "#" + frag
 			urlStr = tunnelURL
 			return
 		}
@@ -579,6 +581,7 @@ func (a *App) hDropVerify(w http.ResponseWriter, r *http.Request) {
 		"existingComment": j.Comment,
 		"status":          j.Status,
 		"encrypted":       r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		"e2e":             j.E2EKey != "",
 		"expiresAt":       j.ExpiresAt,
 		"files":           filesOut,
 	})
@@ -783,13 +786,14 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, dropMaxChunkBytes+1))
-	if err != nil || int64(len(body)) > dropMaxChunkBytes {
-		fail(w, 413, "chunk too large")
-		return
+	isE2E := r.Header.Get("X-Drop-E2E") == "1"
+	maxRead := int64(dropMaxChunkBytes + 1)
+	if isE2E {
+		maxRead += dropGCMOverhead
 	}
-	if offset+int64(len(body)) > size {
-		fail(w, 400, "chunk exceeds file size")
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRead))
+	if err != nil || int64(len(body)) > maxRead-1 {
+		fail(w, 413, "chunk too large")
 		return
 	}
 
@@ -804,6 +808,20 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &jobs[idx]
+	if isE2E && j.E2EKey != "" {
+		plain, decErr := dropDecryptGCM(j.E2EKey, body)
+		if decErr != nil {
+			dropMu.Unlock()
+			fail(w, 400, "end-to-end decryption failed: invalid key or corrupted chunk")
+			return
+		}
+		body = plain
+	}
+	if offset+int64(len(body)) > size {
+		dropMu.Unlock()
+		fail(w, 400, "chunk exceeds file size")
+		return
+	}
 	if j.Status == "completed" {
 		dropMu.Unlock()
 		fail(w, 410, "job already completed")
@@ -1107,6 +1125,7 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		in.Hours = 24 * 30
 	}
 	tok := randHex(24)
+	e2eKey := dropGenE2EKey()
 	now := time.Now()
 	label := strings.TrimSpace(in.Label)
 	if len(label) > 60 {
@@ -1118,6 +1137,7 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		LinkLabel: label,
 		CreatedBy: c.Name,
 		TokenHash: dropHashToken(tok),
+		E2EKey:    e2eKey,
 		Status:    "awaiting",
 		CreatedAt: now.Unix(),
 		UpdatedAt: now.Unix(),
@@ -1146,7 +1166,7 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !useTunnel {
 		provider = dropTunnelNone
 	}
-	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, provider)
+	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
 	logf("drop: %s created upload link %s (tunnel=%s)", c.Name, j.ID, provider)
 	writeJSON(w, 200, map[string]any{
 		"ok":             true,
@@ -1156,6 +1176,7 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"tunnelUrl":      tunnelURL,
 		"tunnelProvider": provider,
 		"tunnelErr":      tunnelErr,
+		"e2e":            true,
 		"token":          tok,
 		"expiresAt":      j.ExpiresAt,
 		"warn":           dropLinkWarn(urlStr, tunnelErr),
@@ -1184,6 +1205,7 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 
 	tok := randHex(24)
+	e2eKey := ""
 	now := time.Now()
 	dropMu.Lock()
 	cfg := a.dropConfigLocked()
@@ -1197,6 +1219,10 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 400, "completed jobs cannot regenerate links")
 				return
 			}
+			if jobs[i].E2EKey == "" {
+				jobs[i].E2EKey = dropGenE2EKey()
+			}
+			e2eKey = jobs[i].E2EKey
 			jobs[i].TokenHash = dropHashToken(tok)
 			jobs[i].ExpiresAt = now.Add(time.Duration(in.Hours * float64(time.Hour))).Unix()
 			if jobs[i].Status == "expired" {
@@ -1238,7 +1264,7 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		provider = dropTunnelNone
 	}
 	logf("drop: %s regenerated upload link for job %s (tunnel=%s)", c.Name, in.JobID, provider)
-	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, provider)
+	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
 	writeJSON(w, 200, map[string]any{
 		"ok":             true,
 		"jobId":          in.JobID,
@@ -1247,6 +1273,7 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"tunnelUrl":      tunnelURL,
 		"tunnelProvider": provider,
 		"tunnelErr":      tunnelErr,
+		"e2e":            e2eKey != "",
 		"token":          tok,
 		"expiresAt":      exp,
 		"warn":           dropLinkWarn(urlStr, tunnelErr),

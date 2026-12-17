@@ -340,3 +340,103 @@ func TestDropShareCreateVerifyRangeResumeAndMaxUses(t *testing.T) {
 		t.Fatalf("expected range body %q, got %q", "ActionTunnel", dRec.Body.String())
 	}
 }
+
+func TestDropE2EEncryptedUploadAndShareDownload(t *testing.T) {
+	a, c := newDropTestApp(t)
+	saveDir := filepath.Join(t.TempDir(), "drops")
+	dropMu.Lock()
+	_ = a.dropSaveConfigLocked(DropConfig{SaveDir: saveDir, Port: 47116, ProxyName: "drop"})
+	dropMu.Unlock()
+
+	// 1. Create upload link -> E2EKey is generated and stored on the job
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/link", strings.NewReader(`{"label":"Secret","hours":1,"useTunnel":false}`))
+	rec := httptest.NewRecorder()
+	a.hDropLinkCreate(rec, req, c)
+	if rec.Code != 200 {
+		t.Fatalf("create link failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var cr map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &cr)
+	tok := cr["token"].(string)
+	jobID := cr["jobId"].(string)
+	if cr["e2e"] != true {
+		t.Fatalf("expected e2e:true in link create response, got %+v", cr)
+	}
+	dropMu.Lock()
+	keyHex := a.dropJobsLocked()[0].E2EKey
+	dropMu.Unlock()
+	if len(keyHex) != 64 || !strings.HasPrefix(dropFragment(tok, keyHex), tok+".") {
+		t.Fatalf("expected 64-hex E2EKey, got %q", keyHex)
+	}
+
+	// 2. Verify must report e2e:true without leaking the key
+	vReq := httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok+`"}`))
+	vRec := httptest.NewRecorder()
+	a.hDropVerify(vRec, vReq)
+	if vRec.Code != 200 || !strings.Contains(vRec.Body.String(), `"e2e":true`) || strings.Contains(vRec.Body.String(), keyHex) {
+		t.Fatalf("unexpected verify response: %d %s", vRec.Code, vRec.Body.String())
+	}
+
+	// 3. Init & upload AES-256-GCM encrypted chunk
+	plain := []byte("TopSecretDropPayload!")
+	iReq := httptest.NewRequest(http.MethodPost, "/api/drop/init", strings.NewReader(`{"token":"`+tok+`","files":[{"name":"secret.txt","size":21,"fingerprint":"fp-sec"}]}`))
+	iRec := httptest.NewRecorder()
+	a.hDropInit(iRec, iReq)
+	if iRec.Code != 200 {
+		t.Fatalf("init failed: %d %s", iRec.Code, iRec.Body.String())
+	}
+	sealed, err := dropEncryptGCM(keyHex, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cReq := httptest.NewRequest(http.MethodPost, "/api/drop/chunk", bytes.NewReader(sealed))
+	cReq.Header.Set("X-Drop-Token", tok)
+	cReq.Header.Set("X-Drop-Job", jobID)
+	cReq.Header.Set("X-Drop-File", "secret.txt")
+	cReq.Header.Set("X-Drop-Offset", "0")
+	cReq.Header.Set("X-Drop-Size", "21")
+	cReq.Header.Set("X-Drop-Fingerprint", "fp-sec")
+	cReq.Header.Set("X-Drop-E2E", "1")
+	cRec := httptest.NewRecorder()
+	a.hDropChunk(cRec, cReq)
+	if cRec.Code != 200 {
+		t.Fatalf("encrypted chunk failed: %d %s", cRec.Code, cRec.Body.String())
+	}
+
+	// 4. Share the uploaded file back out and download an E2EE Range chunk
+	dropMu.Lock()
+	jobs := a.dropJobsLocked()
+	subdir := jobs[0].SaveSubdir
+	dropMu.Unlock()
+	uploadedPath := filepath.Join(saveDir, subdir, "secret.txt")
+	sBody, _ := json.Marshal(map[string]any{"paths": []string{uploadedPath}, "hours": 1, "useTunnel": false})
+	sReq := httptest.NewRequest(http.MethodPost, "/api/drop/share", bytes.NewReader(sBody))
+	sRec := httptest.NewRecorder()
+	a.hDropShareCreate(sRec, sReq, c)
+	if sRec.Code != 200 {
+		t.Fatalf("share create failed: %d %s", sRec.Code, sRec.Body.String())
+	}
+	var sr map[string]any
+	_ = json.Unmarshal(sRec.Body.Bytes(), &sr)
+	sTok := sr["token"].(string)
+	if sr["e2e"] != true {
+		t.Fatalf("expected e2e:true in share create response, got %+v", sr)
+	}
+	dropMu.Lock()
+	sKeyHex := a.dropSharesLocked()[0].E2EKey
+	dropMu.Unlock()
+
+	dReq := httptest.NewRequest(http.MethodGet, "/api/drop/file?id=0", nil)
+	dReq.Header.Set("X-Drop-Token", sTok)
+	dReq.Header.Set("X-Drop-E2E", "1")
+	dReq.Header.Set("Range", "bytes=3-8")
+	dRec := httptest.NewRecorder()
+	a.hDropFileDownload(dRec, dReq)
+	if dRec.Code != http.StatusPartialContent || dRec.Header().Get("X-Drop-E2E") != "1" {
+		t.Fatalf("expected 206 E2E response, got %d %s", dRec.Code, dRec.Body.String())
+	}
+	dec, err := dropDecryptGCM(sKeyHex, dRec.Body.Bytes())
+	if err != nil || string(dec) != "Secret" {
+		t.Fatalf("decrypt share range failed: err=%v got=%q", err, dec)
+	}
+}

@@ -76,9 +76,39 @@ textarea{min-height:76px;resize:vertical}
 "use strict";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
-const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_drop_tok")||"";
-if(TOKEN){try{sessionStorage.setItem("at_drop_tok",TOKEN)}catch(_){}}
+const RAW_FRAG=location.hash.slice(1)||sessionStorage.getItem("at_drop_tok")||"";
+if(RAW_FRAG){try{sessionStorage.setItem("at_drop_tok",RAW_FRAG)}catch(_){}}
 history.replaceState(null,"",location.pathname);
+const FRAG_PARTS=RAW_FRAG.split(".");
+const TOKEN=FRAG_PARTS[0]||"";
+const E2E_KEY_HEX=FRAG_PARTS[1]||"";
+let e2eCryptoKey=null;
+
+async function initE2EKey(){
+  if(!E2E_KEY_HEX||!window.crypto||!window.crypto.subtle)return null;
+  try{
+    const bytes=new Uint8Array(E2E_KEY_HEX.length/2);
+    for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(E2E_KEY_HEX.slice(i*2,i*2+2),16);
+    if(bytes.length!==32)return null;
+    e2eCryptoKey=await crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"]);
+    return e2eCryptoKey;
+  }catch(_){return null}
+}
+
+async function e2eEncrypt(u8){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},e2eCryptoKey,u8));
+  const out=new Uint8Array(12+ct.length);
+  out.set(iv,0);out.set(ct,12);
+  return out;
+}
+
+async function e2eDecrypt(u8){
+  if(u8.length<28)throw new Error("Encrypted chunk too short");
+  const iv=u8.slice(0,12);
+  const ct=u8.slice(12);
+  return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv},e2eCryptoKey,ct));
+}
 
 const CHUNK_SIZE=2*1024*1024;
 const S={info:null,err:"",files:[],uploading:false,done:false,paused:false,jobId:"",totalBytes:0,sentBytes:0,rateBps:0,startedAt:0,abort:false};
@@ -94,12 +124,20 @@ function fmtRate(bps){return bps>0?fmtBytes(bps)+"/s":"0 B/s"}
 
 function updateTLS(serverEncrypted){
   const b=$("#tlsBadge"),t=$("#tlsText");
-  if(location.protocol==="https:"||serverEncrypted){
+  if(e2eCryptoKey){
     b.className="tls-badge";
-    t.textContent="Encrypted (TLS)";
+    t.textContent="End-to-End Encrypted (AES-256-GCM)";
+  }else if(location.protocol==="https:"||serverEncrypted){
+    if(E2E_KEY_HEX){
+      b.className="tls-badge warn";
+      t.textContent="Encrypted (TLS) · E2EE key unavailable";
+    }else{
+      b.className="tls-badge";
+      t.textContent="Encrypted (TLS)";
+    }
   }else{
     b.className="tls-badge warn";
-    t.textContent="Unencrypted (HTTP)";
+    t.textContent=E2E_KEY_HEX?"Unencrypted HTTP (Browser blocks Web Crypto E2EE)":"Unencrypted (HTTP)";
   }
 }
 
@@ -307,22 +345,28 @@ async function startUpload(){
       while(offset<item.size){
         const end=Math.min(offset+CHUNK_SIZE,item.size);
         const blob=item.file.slice(offset,end);
+        let payload=blob;
+        const hdrs={
+          "X-Drop-Token":TOKEN,
+          "X-Drop-Job":S.jobId,
+          "X-Drop-File":encodeURIComponent(item.name),
+          "X-Drop-Offset":String(offset),
+          "X-Drop-Size":String(item.size),
+          "X-Drop-Fingerprint":item.fingerprint,
+          "X-Drop-Rate":String(Math.round(S.rateBps))
+        };
+        if(e2eCryptoKey){
+          payload=await e2eEncrypt(new Uint8Array(await blob.arrayBuffer()));
+          hdrs["X-Drop-E2E"]="1";
+        }
         let attempt=0;
         while(true){
           try{
             const t0=performance.now();
             const r=await fetch("/api/drop/chunk",{
               method:"POST",
-              headers:{
-                "X-Drop-Token":TOKEN,
-                "X-Drop-Job":S.jobId,
-                "X-Drop-File":encodeURIComponent(item.name),
-                "X-Drop-Offset":String(offset),
-                "X-Drop-Size":String(item.size),
-                "X-Drop-Fingerprint":item.fingerprint,
-                "X-Drop-Rate":String(Math.round(S.rateBps))
-              },
-              body:blob
+              headers:hdrs,
+              body:payload
             });
             const data=await r.json().catch(()=>({}));
             if(!r.ok){
@@ -375,6 +419,7 @@ async function startUpload(){
 }
 
 async function boot(){
+  await initE2EKey();
   updateTLS(false);
   if(!TOKEN){render();return}
   const sidKey="at_drop_sid_"+TOKEN.slice(0,12);
@@ -491,14 +536,17 @@ async function downloadShareFile(i,restart){
         if(f.paused){S.uploading=false;render();return}
         try{
           const t0=performance.now();
-          const r=await fetch(`/api/drop/file?id=${encodeURIComponent(f.id)}`,{
-            headers:{"X-Drop-Token":TOKEN,"Range":`bytes=${f.received}-${end}`}
-          });
+          const hdrs={"X-Drop-Token":TOKEN,"Range":`bytes=${f.received}-${end}`};
+          if(e2eCryptoKey)hdrs["X-Drop-E2E"]="1";
+          const r=await fetch(`/api/drop/file?id=${encodeURIComponent(f.id)}`,{headers:hdrs});
           if(!r.ok&&r.status!==206){
             if(r.status===404||r.status===410)throw Object.assign(new Error("Share link is no longer available"),{fatal:true});
             throw new Error("Download failed ("+r.status+")");
           }
-          const buf=new Uint8Array(await r.arrayBuffer());
+          let buf=new Uint8Array(await r.arrayBuffer());
+          if(e2eCryptoKey&&r.headers.get("X-Drop-E2E")==="1"){
+            buf=await e2eDecrypt(buf);
+          }
           if(f.writable)await f.writable.write({type:"write",position:f.received,data:buf});
           else f.parts.push(buf);
           const dt=Math.max(0.05,(performance.now()-t0)/1000);

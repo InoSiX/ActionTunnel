@@ -12,6 +12,7 @@ import (
 	"crypto/hmac"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -42,6 +43,7 @@ type DropShare struct {
 	Title      string          `json:"title"`
 	CreatedBy  string          `json:"createdBy"`
 	TokenHash  string          `json:"tokenHash,omitempty"`
+	E2EKey     string          `json:"e2eKey,omitempty"`
 	CreatedAt  int64           `json:"createdAt"`
 	UpdatedAt  int64           `json:"updatedAt"`
 	ExpiresAt  int64           `json:"expiresAt"` // 0 = never expires
@@ -405,11 +407,13 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 
 	tok := randHex(24)
+	e2eKey := dropGenE2EKey()
 	sh := DropShare{
 		ID:         randHex(6),
 		Title:      title,
 		CreatedBy:  c.Name,
 		TokenHash:  dropHashToken(tok),
+		E2EKey:     e2eKey,
 		CreatedAt:  now.Unix(),
 		UpdatedAt:  now.Unix(),
 		ExpiresAt:  expiresAt,
@@ -428,7 +432,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 
-	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, provider)
+	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
 	logf("drop: %s created share link %s (%d files, tunnel=%s)", c.Name, sh.ID, len(shareFiles), provider)
 
 	writeJSON(w, 200, map[string]any{
@@ -439,6 +443,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"tunnelUrl":      tunnelURL,
 		"tunnelProvider": provider,
 		"tunnelErr":      tunnelErr,
+		"e2e":            true,
 		"token":          tok,
 		"expiresAt":      sh.ExpiresAt,
 		"maxUses":        sh.MaxUses,
@@ -548,6 +553,7 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 	maxUses := sh.MaxUses
 	uses := sh.Uses
 	totalBytes := sh.TotalBytes
+	hasE2E := sh.E2EKey != ""
 	dropMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -572,6 +578,7 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 		"shareId":    shareID,
 		"title":      title,
 		"encrypted":  encrypted,
+		"e2e":        hasE2E,
 		"expiresAt":  expiresAt,
 		"maxUses":    maxUses,
 		"uses":       uses,
@@ -644,9 +651,70 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name := filepath.Base(target.RelPath)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
-	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+
+	if r.Header.Get("X-Drop-E2E") == "1" && sh.E2EKey != "" {
+		sz := fi.Size()
+		start := int64(0)
+		end := sz - 1
+		if rng := strings.TrimSpace(r.Header.Get("Range")); strings.HasPrefix(rng, "bytes=") {
+			parts := strings.SplitN(strings.TrimPrefix(rng, "bytes="), "-", 2)
+			if len(parts) == 2 {
+				if s, err := strconv.ParseInt(parts[0], 10, 64); err == nil && s >= 0 {
+					start = s
+				}
+				if parts[1] != "" {
+					if e, err := strconv.ParseInt(parts[1], 10, 64); err == nil && e >= start {
+						end = e
+					}
+				}
+			}
+		}
+		if sz == 0 {
+			sealed, err := dropEncryptGCM(sh.E2EKey, []byte{})
+			if err != nil {
+				fail(w, 500, "encryption failed")
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Drop-E2E", "1")
+			w.Header().Set("X-Drop-Plain-Range", "bytes 0-0/0")
+			w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(sealed)
+			return
+		}
+		if start >= sz {
+			fail(w, 416, "range not satisfiable")
+			return
+		}
+		if end >= sz {
+			end = sz - 1
+		}
+		if end-start+1 > dropMaxChunkBytes {
+			end = start + dropMaxChunkBytes - 1
+		}
+		plain := make([]byte, end-start+1)
+		if _, err := io.ReadFull(io.NewSectionReader(f, start, int64(len(plain))), plain); err != nil {
+			fail(w, 500, "read failed")
+			return
+		}
+		sealed, err := dropEncryptGCM(sh.E2EKey, plain)
+		if err != nil {
+			fail(w, 500, "encryption failed")
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Drop-E2E", "1")
+		w.Header().Set("X-Drop-Plain-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sz))
+		w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(sealed)
+		return
+	}
+
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
+	w.Header().Set("Accept-Ranges", "bytes")
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }

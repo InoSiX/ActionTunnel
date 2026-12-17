@@ -138,11 +138,17 @@ VIEWS.drop = function (V) {
     const expStr = res.expiresAt > 0 ? `valid until ${when(res.expiresAt)}` : "set to never expire";
     const usesStr = res.maxUses > 0 ? ` · Max ${res.maxUses} use${res.maxUses === 1 ? "" : "s"}` : "";
     const tunStr = res.tunnelUrl ? `Via ${tunnelName(res.tunnelProvider)} zero-account tunnel` : "Direct cluster link";
+    const e2eBanner = res.e2e
+      ? (res.tunnelProvider === "bore"
+        ? `<div class="banner warn small"><span>Bore uses plain HTTP: browsers block Web Crypto E2EE on non-HTTPS origins. Use Localtunnel, Cloudflare, or Pinggy for full AES-256-GCM E2EE.</span></div>`
+        : `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`)
+      : "";
 
     const d = document.createElement("dialog");
     d.innerHTML = `
       <div class="dh"><h3>${esc(titleText)}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
       <div class="db col" style="gap:10px">
+        ${e2eBanner}
         ${res.warn ? `<div class="banner warn small">${svg("warn", 16)}<span>${esc(res.warn)}</span></div>` : ""}
         <p class="small muted">${esc(tunStr)} · ${esc(expStr)}${esc(usesStr)}.</p>
         <div class="row nowrap" style="gap:6px">
@@ -180,9 +186,13 @@ VIEWS.drop = function (V) {
     const def = cfg.defaultTunnel || "localtunnel";
     return `<div class="card" style="padding:14px 16px;margin-top:12px">
       <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
-        <div class="row" style="gap:8px">
-          <b>Zero-Account Tunnels</b>
-          <span class="xs muted">Default: <b>${esc(tunnelName(def))}</b> · ${cfg.tunnelByDefault !== false ? "On by default" : "Off by default"}</span>
+        <div class="col" style="gap:2px">
+          <div class="row" style="gap:8px">
+            <b>Zero-Account Tunnels</b>
+            <span class="pill good">AES-256-GCM E2EE</span>
+            <span class="xs muted">Default: <b>${esc(tunnelName(def))}</b> · ${cfg.tunnelByDefault !== false ? "On by default" : "Off by default"}</span>
+          </div>
+          <span class="xs muted">Links embed an AES-256-GCM key in the URL <code>#fragment</code> so HTTPS tunnel providers (Localtunnel, Cloudflare, Pinggy) only see encrypted ciphertext.</span>
         </div>
       </div>
       <div class="col" style="gap:8px">
@@ -465,7 +475,7 @@ VIEWS.drop = function (V) {
       await dialog({
         title: "Create Guest Upload Link",
         ok: "Create Link",
-        body: `<p class="small muted">Create a shareable link for someone without Action Tunnel access to upload files to the Cluster Master.</p>`,
+        body: `<p class="small muted">Create a shareable, AES-256-GCM end-to-end encrypted link for someone without Action Tunnel access to upload files to the Cluster Master.</p>`,
         fields: [
           { key: "label", label: "Link label (optional)", placeholder: "e.g. Client Video Assets", wide: true },
           { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
