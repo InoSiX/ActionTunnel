@@ -218,35 +218,33 @@ namespace ActionTunnel.Desktop
         }
 
         static readonly object envLock = new object();
-        static Task<CoreWebView2Environment> env;
-        /// <summary>One browser profile for every window, so they share the sign-in.</summary>
-        public static Task<CoreWebView2Environment> EnvAsync()
+        static Task<CoreWebView2Environment> env, envHw;
+        /// <summary>Browser profile: default (software video decode) or isolated WebView2-hw for hardware-decoded video pop-outs.</summary>
+        public static Task<CoreWebView2Environment> EnvAsync(bool hw = false)
         {
             lock (envLock)
             {
-                if (env == null || env.IsFaulted || env.IsCanceled)
+                ref var slot = ref (hw ? ref envHw : ref env);
+                if (slot == null || slot.IsFaulted || slot.IsCanceled)
                 {
-                    var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", "WebView2");
-                    // 0.8.0: the graphics card does not decode video in the app's browser unless chosen
-                    // (remote screen › settings). With some drivers its H.264 decoder hung the whole
-                    // app on the remote screen's video; the processor decodes 1080p60 with ease.
-                    var hw = WinStore.Get("app", "hwdecode") == "1";
+                    var folder = hw ? "WebView2-hw" : "WebView2";
+                    var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", folder);
                     var args = hw ? "" : "--disable-accelerated-video-decode";
                     var opts = new CoreWebView2EnvironmentOptions(args);
-                    WebViewDiag.Log($"creating environment (hardware video decoding {(hw ? "on" : "off")})");
+                    WebViewDiag.Log($"creating environment {folder} (hardware video decoding {(hw ? "on" : "off")})");
                     var task = CoreWebView2Environment.CreateAsync(null, data, opts);
-                    env = task;
+                    slot = task;
                     task.ContinueWith(t =>
                     {
                         if (t.Status == TaskStatus.RanToCompletion) WebViewDiag.Watch(t.Result, args);
                         else
                         {
                             WebViewDiag.Log("environment failed: " + t.Exception?.GetBaseException().Message);
-                            lock (envLock) { if (ReferenceEquals(env, t)) env = null; }
+                            lock (envLock) { if (hw && ReferenceEquals(envHw, t)) envHw = null; else if (!hw && ReferenceEquals(env, t)) env = null; }
                         }
                     });
                 }
-                return env;
+                return slot;
             }
         }
 
@@ -342,6 +340,39 @@ namespace ActionTunnel.Desktop
                 pops[route] = f;
                 f.Show();
                 SavePops();
+            });
+        }
+
+        public void ReopenPop(string route)
+        {
+            route = (route ?? "").Trim();
+            if (route == "") return;
+            Ui(() =>
+            {
+                if (pops.TryGetValue(route, out var old) && !old.IsDisposed && !old.Ending)
+                {
+                    pops.Remove(route);
+                    old.Close();
+                }
+                var f = new PopForm(route);
+                pops[route] = f;
+                f.Show();
+                SavePops();
+            });
+        }
+
+        public CoreWebView2 MainCore => form?.CoreWeb;
+
+        public void SyncHwDec(bool on)
+        {
+            Ui(async () =>
+            {
+                try
+                {
+                    var c = MainCore;
+                    if (c != null) await c.ExecuteScriptAsync($"try{{localStorage.setItem('at_hwdec','{(on ? "1" : "0")}')}}catch(e){{}}");
+                }
+                catch { }
             });
         }
 
@@ -909,15 +940,36 @@ namespace ActionTunnel.Desktop
             Bounds = new Rectangle(x, y, ww, hh);
         }
 
-        /// <summary>Makes the browser, shared by every window (one profile: one sign-in).</summary>
-        protected async Task<bool> InitWebAsync()
+        /// <summary>Makes the browser; video pop-outs can use the isolated hardware-decoding environment.</summary>
+        protected async Task<bool> InitWebAsync(bool hwDecode = false)
         {
             try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
             catch { return false; }
-            var env = await Program.EnvAsync();
+            var env = await Program.EnvAsync(hwDecode);
             if (IsDisposed || web.IsDisposed) return false;
             await web.EnsureCoreWebView2Async(env);
             if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return false;
+            if (hwDecode)
+            {
+                try
+                {
+                    var mainCore = TrayContext.Current?.MainCore;
+                    if (mainCore != null)
+                    {
+                        var origin = $"https://localhost:{Program.Port}";
+                        var cookies = await mainCore.CookieManager.GetCookiesAsync(origin);
+                        foreach (var ck in cookies)
+                            web.CoreWebView2.CookieManager.AddOrUpdateCookie(web.CoreWebView2.CookieManager.CreateCookieWithSystemNetCookie(ck.ToSystemNetCookie()));
+                        var lsJson = await mainCore.ExecuteScriptAsync("JSON.stringify(localStorage)");
+                        if (!string.IsNullOrEmpty(lsJson) && lsJson != "null")
+                        {
+                            await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                                $"try{{if(!sessionStorage.getItem('at_hw_sync')){{sessionStorage.setItem('at_hw_sync','1');var d=JSON.parse({lsJson});for(var k in d)localStorage.setItem(k,d[k]);}}}}catch(e){{}}");
+                        }
+                    }
+                }
+                catch { }
+            }
             WebViewDiag.Attach(web.CoreWebView2, Describe());
             web.CoreWebView2.ProcessFailed += OnProcessFailed;
             var st = web.CoreWebView2.Settings;
@@ -1242,6 +1294,8 @@ namespace ActionTunnel.Desktop
             catch { }
         }
 
+        public CoreWebView2 CoreWeb => !IsDisposed && !web.IsDisposed ? web.CoreWebView2 : null;
+        protected virtual void ReopenSelf() { }
         /// <summary>Downloads and previews open in the person's browser.</summary>
         protected virtual void OnNewWindow(string uri)
         {
@@ -1347,7 +1401,8 @@ namespace ActionTunnel.Desktop
             }
             // 0.7.6: push to talk in every program while voice is connected (0 = stop watching)
             if (msg.StartsWith("win:ptt:")) { int.TryParse(msg.Substring(8), out var vk); WatchPtt(vk); return true; }
-            if (msg.StartsWith("win:hwdecode:")) { WinStore.Set("app", "hwdecode", msg.EndsWith("1") ? "1" : "0"); return true; }
+            if (msg.StartsWith("win:hwdecode:")) { var on = msg.EndsWith("1"); WinStore.Set("app", "hwdecode", on ? "1" : "0"); TrayContext.Current?.SyncHwDec(on); return true; }
+            if (msg == "win:reopen") { ReopenSelf(); return true; }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
             // 0.8.2: HEVC Video Extensions (installed? open the Store page)
             if (msg.StartsWith("win:hevc:")) { Reply("hevc:" + msg.Substring(9) + ":" + (Hevc.Installed() ? "1" : "0")); return true; }
@@ -1689,6 +1744,8 @@ namespace ActionTunnel.Desktop
     internal sealed class PopForm : WebForm
     {
         readonly string route;
+        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("media/") || r.StartsWith("watch/");
+        protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
         {
             this.route = route;
@@ -1703,7 +1760,8 @@ namespace ActionTunnel.Desktop
             {
                 try
                 {
-                    if (!await InitWebAsync()) { if (!IsDisposed) Close(); return; }
+                    var useHw = IsVideoRoute(route) && WinStore.Get("app", "hwdecode") == "1";
+                    if (!await InitWebAsync(useHw)) { if (!IsDisposed) Close(); return; }
                     if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
                     web.CoreWebView2.DocumentTitleChanged += (s, a) => { if (!IsDisposed) Text = web.CoreWebView2.DocumentTitle; };
                     // a page that loads again hears the pointer and focus again
