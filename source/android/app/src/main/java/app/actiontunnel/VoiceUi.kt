@@ -2,17 +2,30 @@
 
 package app.actiontunnel
 
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,10 +99,34 @@ fun VoiceScreen() {
     val v = NativeVoice
     @Suppress("UNUSED_VARIABLE") val t = v.tick
     var invite by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) } // 0 = Channels, 1 = Chat
+    var fullscreenSession by remember { mutableStateOf<Long?>(null) }
     if (invite) GuestLinksDialog { invite = false }
     LaunchedEffect(Unit) { if (v.status == "off") v.start("screen"); VoiceNotify.clear(); v.unread = 0 }
-    LaunchedEffect(v.log.size) { v.unread = 0 }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LaunchedEffect(tab, v.log.size) { if (tab == 1) v.unread = 0 }
+    val curChan = v.myChannel()
+    val allSharers = v.users.values
+        .filter { val s = it.optLong("session"); s != v.me && it.optLong("channel") == curChan && it.s("share").isNotEmpty() }
+        .sortedBy { it.s("name").lowercase() }
+    val visibleSharers = allSharers.filter { !v.isShareHidden(it.optLong("session")) }
+    val hiddenCount = allSharers.size - visibleSharers.size
+
+    fullscreenSession?.let { fsSess ->
+        val u = v.users[fsSess]
+        val codec = u?.s("share").orEmpty()
+        if (u == null || codec.isEmpty() || u.optLong("channel") != curChan || v.isShareHidden(fsSess)) {
+            fullscreenSession = null
+        } else {
+            FullscreenShareDialog(
+                session = fsSess,
+                name = u.s("name").substringBefore("@"),
+                codec = codec,
+                onDismiss = { fullscreenSession = null },
+            )
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!v.connected) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -105,25 +142,64 @@ fun VoiceScreen() {
             return@Column
         }
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
-            // the channel list
-            Column(Modifier.fillMaxWidth().weight(0.45f).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cluster voice · ${v.chanName(0).ifEmpty { "Action Tunnel" }}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton({ invite = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp) }
-                    TextButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Leave", fontSize = 13.sp) }
+            // header: server/channel title, Invite and Leave
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Cluster voice · ${v.chanName(0).ifEmpty { "Action Tunnel" }}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val hereCount = v.users.values.count { it.optLong("channel") == curChan }
+                    Text("In ${v.chanName(curChan).ifEmpty { "Root" }} · $hereCount ${if (hereCount == 1) "person" else "people"}" + if (v.myLat > 0) " · ${v.myLat} ms" else "",
+                        fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                ChannelTree(Modifier.fillMaxWidth().weight(1f))
+                TextButton({ invite = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp) }
+                TextButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Leave", fontSize = 13.sp) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            // the messages and the box to write in
-            VoiceChat(Modifier.fillMaxWidth().weight(0.55f))
+            // shared screens in this channel (inline above the tabs, with fullscreen & hide)
+            if (visibleSharers.isNotEmpty() && fullscreenSession == null) {
+                VoiceScreenShares(visibleSharers, onFullscreen = { fullscreenSession = it }, onHide = { v.setShareHidden(it, true) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            } else if (hiddenCount > 0) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$hiddenCount shared ${if (hiddenCount == 1) "screen" else "screens"} hidden", fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f))
+                    TextButton({ allSharers.forEach { v.setShareHidden(it.optLong("session"), false) } }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Show", fontSize = 12.sp)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            // segmented tabs so channels and chat each get full height without squashing
+            PrimaryTabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Channels", fontSize = 13.sp) })
+                Tab(selected = tab == 1, onClick = { tab = 1; v.unread = 0 }, text = {
+                    Text(if (v.unread > 0 && tab != 1) "Chat (${v.unread})" else "Chat", fontSize = 13.sp)
+                })
+            }
+            if (tab == 0) {
+                ChannelTree(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 6.dp))
+            } else {
+                InChannelStrip(curChan)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                VoiceChat(Modifier.fillMaxWidth().weight(1f))
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            // the controls: one row (the way of talking is in Settings)
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // spacious bottom controls: wide talk button + compact icon toggles
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TalkButton(Modifier.weight(1f))
-                IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp)) }
-                ToggleBtn(v.muted, "Unmute", "Mute") { v.toggleMute() }
-                ToggleBtn(v.deaf, "Undeafen", "Deafen") { v.toggleDeaf() }
+                VoiceIconToggle(
+                    on = v.muted,
+                    icon = if (v.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                    desc = if (v.muted) "Unmute" else "Mute",
+                    onClick = { v.toggleMute() },
+                )
+                VoiceIconToggle(
+                    on = v.deaf,
+                    icon = if (v.deaf) Icons.Outlined.HeadsetOff else Icons.Outlined.Headset,
+                    desc = if (v.deaf) "Undeafen" else "Deafen",
+                    onClick = { v.toggleDeaf() },
+                )
+                IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp))
+                }
             }
         }
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
@@ -131,11 +207,113 @@ fun VoiceScreen() {
     }
 }
 
-/** Mute and Deafen: filled while on, like the Windows app's buttons. */
 @Composable
-private fun ToggleBtn(on: Boolean, onText: String, offText: String, click: () -> Unit) {
-    if (on) Button(click, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.height(36.dp)) { Text(onText, fontSize = 13.sp) }
-    else OutlinedButton(click, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.height(36.dp)) { Text(offText, fontSize = 13.sp) }
+private fun VoiceIconToggle(on: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    val colors = if (on) IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+    ) else IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(40.dp), colors = colors) {
+        Icon(icon, desc, Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun InChannelStrip(chanId: Long) {
+    val v = NativeVoice
+    val now = System.currentTimeMillis()
+    val here = v.users.values.filter { it.optLong("channel") == chanId }.sortedBy { it.s("name").lowercase() }
+    val activeNames = here.filter {
+        val s = it.optLong("session")
+        (v.talking[s] ?: 0L) > now || (s == v.me && v.speaking)
+    }.map { it.s("name").substringBefore("@") }
+    val label = if (activeNames.isNotEmpty()) "Talking: ${activeNames.joinToString(", ")}"
+    else "In channel: ${here.joinToString(", ") { it.s("name").substringBefore("@") }}"
+    Text(label, fontSize = 12.sp, color = if (activeNames.isNotEmpty()) TALK else muted(),
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+}
+
+@Composable
+private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) -> Unit, onHide: (Long) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        sharers.forEach { u ->
+            val s = u.optLong("session")
+            val codec = u.s("share")
+            val name = u.s("name").substringBefore("@")
+            val st = ScreenViewer.state(s, codec)
+            Box(Modifier.fillMaxWidth().heightIn(max = 210.dp).aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = false)
+                .clip(RoundedCornerShape(10.dp)).background(Color.Black).clickable { onFullscreen(s) }) {
+                ScreenSurface(s, codec, Modifier.fillMaxSize())
+                if (!st.live) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(st.err.ifEmpty { "Waiting for the picture…" }, color = Color(0xFFCCCCCC), fontSize = 13.sp)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("$name's screen", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenSurface(session: Long, codec: String, modifier: Modifier) {
+    androidx.compose.runtime.key(session, codec) {
+        AndroidView(modifier = modifier, factory = { ctx ->
+            TextureView(ctx).apply {
+                var boundSurface: Surface? = null
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        val s = Surface(st)
+                        boundSurface = s
+                        ScreenViewer.attachSurface(session, codec, s)
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        boundSurface?.let { ScreenViewer.detachSurface(session, it); it.release() }
+                        boundSurface = null
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        })
+    }
+}
+
+@Composable
+private fun FullscreenShareDialog(session: Long, name: String, codec: String, onDismiss: () -> Unit) {
+    val st = ScreenViewer.state(session, codec)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = true)) {
+                    ScreenSurface(session, codec, Modifier.fillMaxSize())
+                }
+            }
+            if (!st.live) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(st.err.ifEmpty { "Waiting for the picture…" }, color = Color(0xFFCCCCCC), fontSize = 14.sp)
+                }
+            }
+            Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("$name's screen", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onDismiss) { Icon(Icons.Outlined.CloseFullscreen, "Exit full screen", tint = Color.White) }
+            }
+            Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                TalkButton(Modifier.fillMaxWidth(0.75f), onDark = true)
+            }
+        }
+    }
 }
 
 private sealed class Row_ { abstract val depth: Int }
@@ -297,7 +475,13 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
                 u.s("guestBy").takeIf { it.isNotEmpty() }?.let { "guest invited by $it" })
             if (marks.isNotEmpty()) Text(marks.joinToString(" · "), fontSize = 13.sp, color = muted())
             val comment = u.s("comment").let { if (it.isNotEmpty()) androidx.core.text.HtmlCompat.fromHtml(it, 0).toString().trim() else "" }
-            if (u.s("share").isNotEmpty()) Text("Sharing their screen. To watch it, open voice in the Windows app or a web browser.", fontSize = 13.sp, color = muted())
+            if (u.s("share").isNotEmpty()) {
+                Text("Sharing their screen.", fontSize = 13.sp, color = muted())
+                if (!self && ch == v.myChannel()) {
+                    val hidden = v.isShareHidden(session)
+                    MenuItem(if (hidden) "Show their screen" else "Hide their screen") { v.setShareHidden(session, !hidden); close() }
+                }
+            }
             if (comment.isNotEmpty()) Text(comment, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))
             if (self) {
                 MenuItem(if (v.muted) "Unmute myself" else "Mute myself") { v.toggleMute() }
