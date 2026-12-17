@@ -168,7 +168,7 @@ function mse(vid,base,fail){let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=
 // voice: the room's voice channel, through the voice guest page in a frame (push to talk, open microphone)
 function voiceDraw(){const el=$("#voice");if(!el)return;
  if(!W.voice){el.innerHTML=`<div class="hd">Voice</div><div style="padding:10px" class="col"><button class="btn sm" id="vj">🎙 Connect to voice</button><p class="xs muted">Talk with the people in this room. Your browser will ask to use the microphone.</p><p class="xs crit" id="verr"></p></div>`;
-  $("#vj").onclick=async()=>{const b=$("#vj");b.disabled=true;try{const t=await call("voice");W.voice=true;el.innerHTML=`<div class="hd row"><span class="grow">Voice</span><button class="btn sm" id="vl">Leave voice</button></div><iframe allow="microphone; autoplay" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(t.name)}"></iframe>`;$("#vl").onclick=()=>{leaveVoice();voiceDraw()}}
+  $("#vj").onclick=async()=>{const b=$("#vj");b.disabled=true;try{const t=await call("voice");W.voice=true;el.innerHTML=`<div class="hd row"><span class="grow">Voice</span><button class="btn sm" id="vl">Leave voice</button></div><iframe allow="microphone; autoplay; display-capture; fullscreen" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(t.name)}"></iframe>`;$("#vl").onclick=()=>{leaveVoice();voiceDraw()}}
    catch(e){b.disabled=false;$("#verr").textContent=e.message;if(e.status===410)gone(e.message)}};return}}
 function leaveVoice(){W.voice=false;const f=document.querySelector("#voice iframe");if(f)f.remove()}
 draw();

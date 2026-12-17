@@ -183,6 +183,12 @@ private fun ChannelTree(modifier: Modifier) {
 }
 
 @Composable
+private fun VPill(t: String, c: Color = muted()) {
+    Text(t, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = c, maxLines = 1,
+        modifier = Modifier.padding(end = 4.dp).border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+}
+
+@Composable
 private fun UserLine(u: JSONObject, depth: Int, now: Long, onTap: () -> Unit) {
     val v = NativeVoice
     val s = u.optLong("session")
@@ -195,6 +201,11 @@ private fun UserLine(u: JSONObject, depth: Int, now: Long, onTap: () -> Unit) {
         }
         Spacer(Modifier.width(6.dp))
         Text(u.s("name") + if (s == v.me) " (you)" else "", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        // 0.9.5: push to talk, sharing the screen, latency
+        if (u.b("ptt")) VPill("PTT")
+        if (u.s("share").isNotEmpty()) VPill("Screen", MaterialTheme.colorScheme.primary)
+        val lat = if (s == v.me) v.myLat.takeIf { it > 0 } ?: u.optLong("latency") else u.optLong("latency")
+        if (lat > 0) Text("$lat ms ", fontSize = 11.sp, color = when { lat < 100 -> TALK; lat < 250 -> warnC(); else -> crit() })
         if (p.mute) Icon(Icons.AutoMirrored.Outlined.VolumeOff, "Muted on this phone", Modifier.size(14.dp), tint = muted())
         else if (p.vol != 1f) Text("${(p.vol * 100).toInt()}% ", fontSize = 11.sp, color = muted())
         when {
@@ -281,9 +292,12 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
                 "deafened".takeIf { u.b("selfDeaf") }, "muted".takeIf { u.b("selfMute") && !u.b("selfDeaf") },
                 "muted by the server".takeIf { u.b("mute") }, "deafened by the server".takeIf { u.b("deaf") },
                 "suppressed".takeIf { u.b("suppress") }, "priority speaker".takeIf { u.b("prioritySpeaker") },
-                "recording".takeIf { u.b("recording") }, "registered".takeIf { u.b("registered") })
+                "recording".takeIf { u.b("recording") }, "registered".takeIf { u.b("registered") },
+                "push to talk".takeIf { u.b("ptt") }, u.optLong("latency").takeIf { it > 0 }?.let { "latency $it ms" },
+                u.s("guestBy").takeIf { it.isNotEmpty() }?.let { "guest invited by $it" })
             if (marks.isNotEmpty()) Text(marks.joinToString(" · "), fontSize = 13.sp, color = muted())
             val comment = u.s("comment").let { if (it.isNotEmpty()) androidx.core.text.HtmlCompat.fromHtml(it, 0).toString().trim() else "" }
+            if (u.s("share").isNotEmpty()) Text("Sharing their screen. To watch it, open voice in the Windows app or a web browser.", fontSize = 13.sp, color = muted())
             if (comment.isNotEmpty()) Text(comment, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))
             if (self) {
                 MenuItem(if (v.muted) "Unmute myself" else "Mute myself") { v.toggleMute() }
@@ -301,7 +315,7 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
                 }
                 if (openChat != null) MenuItem("Send a private message") { v.target = VoiceTarget(session = session, name = name); openChat(); close() }
             }
-            val canMute = v.can(ch, VP_MUTE_DEAFEN); val canMove = v.can(ch, VP_MOVE); val canKick = v.can(ch, VP_KICK) && !self
+            val canMute = v.can(ch, VP_MUTE_DEAFEN); val canMove = v.can(ch, VP_MOVE); val canKick = (v.can(ch, VP_KICK) || (u.s("guestBy").isNotEmpty() && u.s("guestBy").equals(AppState.me.s("user"), true))) && !self // 0.9.5: or their guest link is mine
             if (canMute || canMove || canKick) {
                 Text("Moderation", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(top = 6.dp))
                 if (canMute) {
@@ -392,7 +406,9 @@ fun GuestLinksDialog(close: () -> Unit) {
     var made by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     var hours by remember { mutableStateOf("24") }
-    var room by remember { mutableStateOf("0") }
+    // 0.9.5: they start in the channel you are in now
+    val myCh = NativeVoice.myChannel().takeIf { NativeVoice.connected } ?: 0L
+    var room by remember { mutableStateOf(myCh.toString()) }
     var label by remember { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(reload) { try { data = AppState.conn?.call("GET", "/api/voice/guests"); err = "" } catch (e: Exception) { err = e.message ?: "Could not load the guest links" } }
@@ -434,11 +450,12 @@ fun GuestLinksDialog(close: () -> Unit) {
             Tabs(listOf("1" to "1 hour", "4" to "4 hours", "24" to "1 day", "72" to "3 days", "168" to "7 days"), hours) { hours = it }
             Text("They start in", fontSize = 13.sp)
             val rooms = data?.a("rooms")?.objs().orEmpty()
-            Tabs(listOf("0" to "Lobby") + rooms.map { it.optLong("id").toString() to it.s("name") }, room) { room = it }
+            val opts = listOf("0" to "Lobby") + rooms.map { it.optLong("id").toString() to it.s("name") }
+            Tabs(opts + listOfNotNull(if (myCh != 0L && opts.none { it.first == myCh.toString() }) myCh.toString() to NativeVoice.chanName(myCh) + " (yours)" else null), room) { room = it }
             Button({
                 busy = true
                 AppState.scope.launchSafe {
-                    try { made = AppState.conn?.call("POST", "/api/voice/guests", jobj("hours" to hours.toDouble(), "room" to room.toLong(), "label" to label.trim())); label = "" }
+                    try { made = AppState.conn?.call("POST", "/api/voice/guests", jobj("hours" to hours.toDouble(), "room" to room.toLong(), "roomName" to NativeVoice.chanName(room.toLong()), "label" to label.trim())); label = "" }
                     catch (e: Exception) { err = e.message ?: "Could not make the link" } finally { busy = false }
                 }
             }, enabled = !busy) { Icon(Icons.Outlined.Link, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (busy) "Making…" else "Make a guest link") }

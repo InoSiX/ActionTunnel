@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -41,6 +42,24 @@ const (
 	mCryptSetup      = 15
 	mPermissionQuery = 20
 	mServerConfig    = 24
+)
+
+// 0.9.5: Action Tunnel's own additions. Ordinary Mumble programs never see the messages (they
+// go only to sessions that asked for them) and skip the extra UserState fields, as protobuf
+// readers skip fields they do not know.
+const (
+	mVideo     = 200 // a screen-share frame: [flags][data] in, [session 4][flags][data] out (flags 1: keyframe)
+	mVideoWant = 201 // [1 byte]: this session shows screen shares (1) or not (0)
+	mVideoKey  = 202 // [session 4]: ask that sharer for a keyframe; to the sharer: empty
+)
+
+// UserState fields of our own: push to talk (bool), latency in ms, the codec of the screen
+// being shared ("" none), and who made the guest link someone came in by
+const (
+	usPTT     = 101
+	usLatency = 102
+	usShare   = 103
+	usGuestBy = 104
 )
 
 // what everyone may do: traverse, enter, speak, whisper, text, make temporary channels
@@ -63,10 +82,19 @@ type mumbleSess struct {
 	ch         uint32
 	selfMute   bool
 	selfDeaf   bool
-	mute, deaf bool   // set by a moderator (0.8.7)
-	mod        bool   // the master or an account that manages users (0.8.7)
-	guest      string // the guest link they came in by (0.8.7), else ""
-	c2         uint32 // a guest link's room: where they start
+	mute, deaf bool                 // set by a moderator (0.8.7)
+	mod        bool                 // the master or an account that manages users (0.8.7)
+	guest      string               // the guest link they came in by (0.8.7), else ""
+	c2         uint32               // a guest link's room: where they start
+	c2name     string               // 0.9.5: and its name (a temporary channel made again when it went)
+	guestBy    string               // 0.9.5: who made that link (may remove the guests it let in)
+	ptt        bool                 // 0.9.5: talks by push to talk
+	lat        uint32               // 0.9.5: latency they last reported (ms)
+	share      string               // 0.9.5: the codec of the screen they share, "" when not sharing
+	video      bool                 // 0.9.5: shows screen shares
+	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
+	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
+	vout       chan []byte          // screen-share frames: dropped, never queued, when full
 	c          net.Conn
 	out        chan []byte
 	once       sync.Once
@@ -119,21 +147,66 @@ func (s *mumbleSess) close() {
 
 func (s *mumbleSess) writer() {
 	for {
+		var b []byte
+		// voice and state first; a screen-share frame only when nothing else waits
 		select {
 		case <-s.closed:
 			return
-		case b := <-s.out:
-			s.c.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			if _, err := s.c.Write(b); err != nil {
-				s.close()
+		case b = <-s.out:
+		default:
+			select {
+			case <-s.closed:
 				return
+			case b = <-s.out:
+			case b = <-s.vout:
 			}
+		}
+		s.c.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if _, err := s.c.Write(b); err != nil {
+			s.close()
+			return
 		}
 	}
 }
 
+// vqueue (0.9.5): a screen-share frame for this viewer; never blocks and never drops the
+// session. A frame that does not fit is skipped, and so are that sharer's next frames until
+// a keyframe (which is asked for), so the picture never decodes from a gap.
+func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
+	if o.vwait == nil {
+		o.vwait, o.vkeyAt = map[uint32]bool{}, map[uint32]time.Time{}
+	}
+	if o.vwait[from.id] && !key {
+		return
+	}
+	select {
+	case o.vout <- mframe(mVideo, b):
+		delete(o.vwait, from.id)
+	default:
+		o.vwait[from.id] = true
+		ms.askKeyLocked(o, from)
+	}
+}
+
+// askKeyLocked asks a sharer for a keyframe on a viewer's behalf (once a second at most).
+func (ms *mumbleServer) askKeyLocked(viewer, sharer *mumbleSess) {
+	if viewer.vkeyAt == nil {
+		viewer.vwait, viewer.vkeyAt = map[uint32]bool{}, map[uint32]time.Time{}
+	}
+	if time.Since(viewer.vkeyAt[sharer.id]) < time.Second {
+		return
+	}
+	viewer.vkeyAt[sharer.id] = time.Now()
+	sharer.queue(mVideoKey, nil)
+}
+
 func (ms *mumbleServer) userState(s *mumbleSess) []byte {
-	return pbuf{}.uint(1, uint64(s.id)).str(3, s.name).uint(5, uint64(s.ch)).boolean(6, s.mute).boolean(7, s.deaf).boolean(9, s.selfMute).boolean(10, s.selfDeaf)
+	b := pbuf{}.uint(1, uint64(s.id)).str(3, s.name).uint(5, uint64(s.ch)).boolean(6, s.mute).boolean(7, s.deaf).boolean(9, s.selfMute).boolean(10, s.selfDeaf)
+	b = b.boolean(usPTT, s.ptt).uint(usLatency, uint64(s.lat)).str(usShare, s.share)
+	if s.guest != "" {
+		b = b.str(usGuestBy, s.guestBy)
+	}
+	return b
 }
 
 func (s *mumbleSess) perms() uint64 {
@@ -386,7 +459,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	if dev := mumlaDev(pass); dev != "" {
 		roomVoice = ms.a.watchVoiceFor(user, dev)
 	}
-	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), closed: make(chan struct{})}
+	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), vout: make(chan []byte, 24), closed: make(chan struct{})}
 	if sid, ok := strings.CutPrefix(user, "wguest:"); ok {
 		// 0.9.5: a Watch Together guest starts (and stays) in their room's voice channel
 		s.guest = "w:" + sid
@@ -396,7 +469,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	} else if id, ok := strings.CutPrefix(user, "guest:"); ok {
 		s.guest = id
 		if g := ms.a.guestLink(id); g != nil {
-			s.c2 = g.Room
+			s.c2, s.c2name, s.guestBy = g.Room, g.RoomName, g.By
 		}
 	} else {
 		ms.a.mu.Lock()
@@ -420,6 +493,9 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		s.ch = ms.tempChanLocked(roomVoice)
 	} else if s.c2 != 0 && ms.chans[s.c2] != nil {
 		s.ch = s.c2
+	} else if s.c2 != 0 && s.c2name != "" {
+		// 0.9.5: the link was made for a channel that went when it emptied: made again
+		s.ch = ms.tempChanLocked(s.c2name)
 	}
 	// alpha -2147483637 (CELT 0.7, unused), beta 0, prefer alpha, Opus
 	s.queue(mCodecVersion, pbuf{}.uint(1, celtAlpha).uint(2, 0).boolean(3, true).boolean(4, true))
@@ -462,11 +538,38 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		case mPing:
 			ts := uint64(0)
 			for _, f := range pbRead(b) {
-				if f.n == 1 {
+				switch f.n {
+				case 1:
 					ts = f.v
+				case 10: // tcp_ping_avg (ms, a float): 0.9.5 shows everyone's latency
+					if f.wt == 5 {
+						ms.setLatency(s, math.Float32frombits(uint32(f.v)))
+					}
 				}
 			}
 			s.queue(mPing, pbuf{}.uint(1, ts))
+		case mVideo:
+			ms.videoIn(s, b)
+		case mVideoWant:
+			ms.mu.Lock()
+			s.video = len(b) > 0 && b[0] == 1
+			if s.video { // what is shared in their channel starts with a keyframe
+				for _, o := range ms.sess {
+					if o != s && o.ch == s.ch && o.share != "" {
+						s.vwait = nil
+						ms.askKeyLocked(s, o)
+					}
+				}
+			}
+			ms.mu.Unlock()
+		case mVideoKey:
+			if len(b) >= 4 {
+				ms.mu.Lock()
+				if o := ms.sess[binary.BigEndian.Uint32(b)]; o != nil && o.share != "" && o.ch == s.ch {
+					ms.askKeyLocked(s, o)
+				}
+				ms.mu.Unlock()
+			}
 		case mUDPTunnel:
 			ms.voice(s, b)
 		case mUserState:
@@ -515,6 +618,47 @@ func (ms *mumbleServer) voice(s *mumbleSess, b []byte) {
 	for id, o := range ms.sess {
 		if id != s.id && o.ch == s.ch && !o.selfDeaf && !o.deaf {
 			o.queue(mUDPTunnel, out)
+		}
+	}
+}
+
+// setLatency (0.9.5): what a client reports; everyone hears of a change worth showing.
+func (ms *mumbleServer) setLatency(s *mumbleSess, v float32) {
+	if v < 0 || v > 60000 || v != v {
+		return
+	}
+	n := uint32(v + 0.5)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	d := int64(n) - int64(s.lat)
+	if d < 0 {
+		d = -d
+	}
+	if s.lat != 0 && d < 5 && d*5 < int64(s.lat) {
+		return
+	}
+	s.lat = n
+	ms.broadcastLocked(mUserState, ms.userState(s), 0)
+}
+
+// videoIn (0.9.5): a frame of a shared screen, passed to those in the same channel who show
+// screen shares.
+func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
+	if len(b) < 2 {
+		return
+	}
+	key := b[0]&1 != 0
+	out := make([]byte, 4+len(b))
+	binary.BigEndian.PutUint32(out, s.id)
+	copy(out[4:], b)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if s.share == "" {
+		return
+	}
+	for id, o := range ms.sess {
+		if id != s.id && o.ch == s.ch && o.video {
+			ms.vqueueLocked(o, s, key, out)
 		}
 	}
 }
@@ -575,6 +719,12 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 				} else {
 					s.deaf = f.v != 0
 				}
+			}
+		case usPTT:
+			s.ptt = f.v != 0
+		case usShare:
+			if len(f.b) <= 40 {
+				s.share = string(f.b)
 			}
 		case 9:
 			s.selfMute = f.v != 0
@@ -697,8 +847,10 @@ func (ms *mumbleServer) kick(s *mumbleSess, b []byte) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	o := ms.sess[target]
-	if !s.mod || o == nil || o == s {
-		s.queue(mPermDenied, pbuf{}.str(4, "Only the master or an administrator can remove people from voice.").uint(5, 1))
+	// 0.9.5: whoever made a guest link may also remove the guests it let in
+	creator := o != nil && o.guest != "" && o.guestBy != "" && strings.EqualFold(o.guestBy, s.user)
+	if (!s.mod && !creator) || o == nil || o == s {
+		s.queue(mPermDenied, pbuf{}.str(4, "Only the master, an administrator or whoever made their guest link can remove people from voice.").uint(5, 1))
 		return
 	}
 	if len(reason) > 200 {
