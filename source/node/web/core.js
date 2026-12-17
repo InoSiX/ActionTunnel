@@ -161,13 +161,13 @@ function dialog(o){
    // power commands: the button acts only after it is held for three seconds
    // 0.9.2: timed with performance.now and checked when the timer fires, so a timer that fires
    // early (or a clock change) can never send before the full three seconds
-   const HOLD=3000;let t=null,t0=0,raf=0;const base=okb.textContent;
+   const HOLD=1000;let t=null,t0=0,raf=0;const base=okb.textContent;
    const stop=()=>{clearTimeout(t);cancelAnimationFrame(raf);t=null;okb.style.background="";};
    const tick=()=>{const f=Math.min(1,(performance.now()-t0)/HOLD);okb.style.background=`linear-gradient(90deg,var(--accent) ${f*100}%,transparent ${f*100}%)`;if(t)raf=requestAnimationFrame(tick)};
    const fire=()=>{const left=HOLD-(performance.now()-t0);if(left>15){t=setTimeout(fire,left);return}stop();go()};
    const start=()=>{if(t)return;t0=performance.now();t=setTimeout(fire,HOLD);tick()};
    okb.onpointerdown=e=>{e.preventDefault();start()};
-   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 3 seconds";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
+   ["pointerup","pointerleave","pointercancel"].forEach(ev=>okb.addEventListener(ev,()=>{if(t){stop();okb.textContent="Keep holding for 1 second";setTimeout(()=>okb.textContent=base,1600)}},{signal:ac.signal}));
    okb.onclick=e=>e.preventDefault();
    okb.onkeydown=e=>{if(e.key===" "||e.key==="Enter"){e.preventDefault();start()}};
    okb.onkeyup=()=>{if(t){stop()}};
@@ -895,11 +895,11 @@ async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","
  if(!acts.length){toast("Your account has no power permissions on this device");return}
  const r=await dialog({title:"Power · "+n.name,fields:[{key:"action",label:"Action",type:"select",options:acts.map(a=>[a[0],a[1]])},{key:"delay",label:"Delay (minutes)",type:"number",value:0,min:0},
   {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
-  body:`<p class="small muted">Hold the button for 3 seconds to send.</p>`});
+  body:`<p class="small muted">Hold the button for 1 second to send.</p>`});
  if(!r)return;
  await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force});toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 3 seconds.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
+ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 1 second.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
 ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
  const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};
