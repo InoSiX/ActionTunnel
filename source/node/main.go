@@ -575,11 +575,11 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.keepAwakeLoop()
 	go a.latestLoop()
 	go a.webUIRelayLoop()
-	go a.frontDoorLoop() // 0.8.9
-	go a.dropPortLoop()  // guest file drop dedicated port (default Port+6 = 47116)
-	go a.clusterCertLoop() // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
+	go a.frontDoorLoop()                                        // 0.8.9
+	go a.dropPortLoop()                                         // guest file drop dedicated port (default Port+6 = 47116)
+	go a.clusterCertLoop()                                      // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
 	go func() { time.Sleep(45 * time.Second); a.rtcCodecs() }() // 0.9.3: which of AV1/VP9/VP8 ffmpeg can send here
-	go a.frontDoorHandoffLoop() // the Secondary takes the front door when the Primary is down
+	go a.frontDoorHandoffLoop()                                 // the Secondary takes the front door when the Primary is down
 	go firewallAtStart(a)
 	go a.vpnLoop()
 	go a.relaunchTray()
@@ -682,6 +682,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/init", a.hDropInit)
 	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
 	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
+	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
 	m.HandleFunc("POST /api/setup", a.hSetup)
@@ -711,7 +712,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
-	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert)) // the front door certificate, for the Secondary
+	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert))           // the front door certificate, for the Secondary
 	m.HandleFunc("GET /api/peer/clustercert", a.peer(a.hPeerClusterCert)) // 0.9.3: the cluster's certificate, for the other Cluster Master
 	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
 	m.HandleFunc("GET /api/peer/clip", a.peer(a.hPeerClipGet))
@@ -772,16 +773,22 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/link", site("files.transfer", a.hDropLinkCreate))
 	m.HandleFunc("POST /api/drop/regen", site("files.transfer", a.hDropLinkRegen))
 	m.HandleFunc("DELETE /api/drop/job", site("files.transfer", a.hDropJobDelete))
+	m.HandleFunc("GET /api/drop/browse", site("files.transfer", a.hDropBrowse))
+	m.HandleFunc("POST /api/drop/share", site("files.transfer", a.hDropShareCreate))
+	m.HandleFunc("DELETE /api/drop/share", site("files.transfer", a.hDropShareDelete))
+	m.HandleFunc("POST /api/drop/tunnel/start", site("files.transfer", a.hDropTunnelStart))
+	m.HandleFunc("POST /api/drop/tunnel/stop", site("files.transfer", a.hDropTunnelStop))
+	m.HandleFunc("POST /api/drop/tunnel/install", site("devices.config", a.hDropTunnelInstall))
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
-	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                     // 0.9.2: blocked internet addresses (ipban.go)
-	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))            // lift a block
-	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))             // 0.8.9: the front door (frontdoor.go)
-	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))        // its settings (the master)
-	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch)) // the router's certificate, now
-	m.HandleFunc("GET /api/clustercert", node("devices.config", a.hClusterCert))          // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
-	m.HandleFunc("POST /api/clustercert", site("devices.config", a.hClusterCertSave))     // its source (the master)
+	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                         // 0.9.2: blocked internet addresses (ipban.go)
+	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))                // lift a block
+	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))                 // 0.8.9: the front door (frontdoor.go)
+	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))            // its settings (the master)
+	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch))     // the router's certificate, now
+	m.HandleFunc("GET /api/clustercert", node("devices.config", a.hClusterCert))             // 0.9.3: the cluster's HTTPS certificate (clustercert.go)
+	m.HandleFunc("POST /api/clustercert", site("devices.config", a.hClusterCertSave))        // its source (the master)
 	m.HandleFunc("POST /api/clustercert/fetch", node("devices.config", a.hClusterCertFetch)) // copy from the router now
 	m.HandleFunc("GET /api/vpn", site("", a.hVPN))
 	m.HandleFunc("POST /api/vpn/peer", site("", a.hVPNPeer))
@@ -885,7 +892,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/fs/op", site("", a.hFsOp))
 	m.HandleFunc("GET /api/fs/search", site("", a.hFsSearch))
 	m.HandleFunc("GET /api/search/files", site("", a.hSearchFiles)) // 0.9.2: the title bar search
-	m.HandleFunc("POST /api/dupes/scan", site("", a.hDupeStart)) // 0.9.2: duplicate files
+	m.HandleFunc("POST /api/dupes/scan", site("", a.hDupeStart))    // 0.9.2: duplicate files
 	m.HandleFunc("GET /api/dupes/scan", site("", a.hDupeStatus))
 	m.HandleFunc("DELETE /api/dupes/scan", site("", a.hDupeStop))
 	m.HandleFunc("POST /api/dupes/hash", site("", a.hDupeHash))

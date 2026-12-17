@@ -92,14 +92,14 @@ function fmtBytes(b){
 }
 function fmtRate(bps){return bps>0?fmtBytes(bps)+"/s":"0 B/s"}
 
-function updateTLS(){
+function updateTLS(serverEncrypted){
   const b=$("#tlsBadge"),t=$("#tlsText");
-  if(location.protocol==="https:"){
+  if(location.protocol==="https:"||serverEncrypted){
     b.className="tls-badge";
     t.textContent="Encrypted (TLS)";
   }else{
     b.className="tls-badge warn";
-    t.textContent="Local HTTP (Unencrypted)";
+    t.textContent="Unencrypted (HTTP)";
   }
 }
 
@@ -220,7 +220,11 @@ function render(){
     return;
   }
   if(!S.info){
-    el.innerHTML=`<div class="card"><p class="muted">Verifying upload link…</p></div>`;
+    el.innerHTML=`<div class="card"><p class="muted">Verifying link…</p></div>`;
+    return;
+  }
+  if(S.info.mode==="share"){
+    renderShareView(el);
     return;
   }
   const titleVal=$("#jobTitle")?$("#jobTitle").value:(S.info.existingTitle||S.info.defaultTitle||"");
@@ -371,14 +375,172 @@ async function startUpload(){
 }
 
 async function boot(){
-  updateTLS();
+  updateTLS(false);
   if(!TOKEN){render();return}
+  const sidKey="at_drop_sid_"+TOKEN.slice(0,12);
+  let sid="";
+  try{sid=sessionStorage.getItem(sidKey)||""}catch(_){}
   try{
-    S.info=await postJSON("/api/drop/verify",{token:TOKEN});
+    S.info=await postJSON("/api/drop/verify",{token:TOKEN,sessionId:sid});
+    updateTLS(!!S.info.encrypted);
+    if(S.info.sessionId){try{sessionStorage.setItem(sidKey,S.info.sessionId)}catch(_){}}
+    if(S.info.mode==="share"){
+      S.shareFiles=(S.info.files||[]).map(f=>({id:f.id,name:f.name,size:f.size,received:0,rateBps:0,status:"ready",paused:false,parts:null,writable:null,err:""}));
+    }
   }catch(err){
     S.err=err.message;
   }
   render();
+}
+
+function renderShareView(el){
+  const files=S.shareFiles||[];
+  const total=files.reduce((a,f)=>a+f.size,0);
+  const recv=files.reduce((a,f)=>a+f.received,0);
+  const pct=total>0?Math.min(100,Math.round((recv/total)*100)):0;
+  const usesText=S.info.maxUses>0?`Use ${S.info.uses} of ${S.info.maxUses}`:"Unlimited uses";
+  const expText=S.info.expiresAt>0?`Expires ${new Date(S.info.expiresAt*1000).toLocaleString()}`:"Never expires";
+  const anyActive=files.some(f=>f.status==="downloading");
+
+  el.innerHTML=`
+    <div class="card">
+      <div class="job-meta">
+        <strong>${esc(S.info.title||"Shared Content")}</strong>
+        <span class="stats">${files.length} file(s) · ${fmtBytes(total)} · ${esc(usesText)} · ${esc(expText)}</span>
+      </div>
+      ${anyActive?`<div class="banner warn"><span>Keep this window open while downloading. Transfers support automatic disconnect-resume.</span></div>`:""}
+      <div class="actions" style="margin-top:8px">
+        <span class="small muted">Overall: ${pct}% (${fmtBytes(recv)} / ${fmtBytes(total)})</span>
+        ${files.length>1?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>Download All (Resumable)</button>`:""}
+      </div>
+      <div class="bar-wrap" style="margin-top:10px"><div class="bar ${pct===100&&total>0?"done":""}" style="width:${pct}%"></div></div>
+      <div class="files">
+        ${files.map((f,i)=>{
+          const fp=f.size>0?Math.min(100,Math.round((f.received/f.size)*100)):(f.status==="completed"?100:0);
+          const pill=f.status==="completed"?`<span class="pill good">Complete</span>`
+            :f.status==="downloading"?`<span class="pill acc">Downloading</span>`
+            :f.status==="paused"?`<span class="pill warn">Paused</span>`
+            :f.status==="error"?`<span class="pill crit">Error</span>`
+            :`<span class="pill">Ready</span>`;
+          const btn=f.status==="downloading"
+            ?`<button type="button" class="btn sm" onclick="pauseShareFile(${i})">Pause</button>`
+            :f.status==="completed"
+              ?`<button type="button" class="btn sm" onclick="downloadShareFile(${i},true)">Download Again</button>`
+              :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false)">${f.received>0?"Resume":"Download"}</button>`;
+          return `<div class="frow">
+            <div class="ftop">
+              <div class="fname">${esc(f.name)}</div>
+              <div class="fright">
+                ${pill}
+                <span>${fp}%</span>
+                ${f.rateBps>0?`<span>${fmtRate(f.rateBps)}</span>`:""}
+                <span>${f.received>0&&f.received<f.size?`${fmtBytes(f.received)} / `:""}${fmtBytes(f.size)}</span>
+                ${btn}
+                <a class="btn sm" href="/api/drop/file?id=${encodeURIComponent(f.id)}" download="${esc(f.name.split("/").pop())}">Direct Save</a>
+              </div>
+            </div>
+            <div class="bar-wrap"><div class="bar ${f.status==="completed"?"done":""}" style="width:${fp}%"></div></div>
+            ${f.err?`<div class="small" style="color:#fca5a5;margin-top:6px">${esc(f.err)}</div>`:""}
+          </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+
+  const allBtn=$("#dlAllBtn");
+  if(allBtn)allBtn.onclick=async()=>{
+    for(let i=0;i<files.length;i++){
+      if(files[i].status!=="completed")await downloadShareFile(i,false);
+    }
+  };
+}
+
+function pauseShareFile(i){
+  const f=S.shareFiles[i];
+  if(!f)return;
+  f.paused=true;
+  f.status="paused";
+  f.rateBps=0;
+  render();
+}
+
+async function downloadShareFile(i,restart){
+  const f=S.shareFiles[i];
+  if(!f||f.status==="downloading")return;
+  if(restart){f.received=0;f.parts=null;f.writable=null;}
+  f.paused=false;f.err="";f.status="downloading";
+  S.uploading=true;S.done=false;
+
+  if(f.received===0&&!f.writable&&window.showSaveFilePicker){
+    try{
+      const handle=await window.showSaveFilePicker({suggestedName:f.name.split("/").pop()});
+      f.writable=await handle.createWritable();
+    }catch(e){
+      if(e&&e.name==="AbortError"){f.status="ready";S.uploading=false;render();return}
+    }
+  }
+  if(!f.writable&&!f.parts)f.parts=[];
+  render();
+
+  const DL_CHUNK=2*1024*1024;
+  try{
+    while(f.received<f.size){
+      if(f.paused){S.uploading=false;render();return}
+      const end=Math.min(f.received+DL_CHUNK-1,f.size-1);
+      let attempt=0;
+      while(true){
+        if(f.paused){S.uploading=false;render();return}
+        try{
+          const t0=performance.now();
+          const r=await fetch(`/api/drop/file?id=${encodeURIComponent(f.id)}`,{
+            headers:{"X-Drop-Token":TOKEN,"Range":`bytes=${f.received}-${end}`}
+          });
+          if(!r.ok&&r.status!==206){
+            if(r.status===404||r.status===410)throw Object.assign(new Error("Share link is no longer available"),{fatal:true});
+            throw new Error("Download failed ("+r.status+")");
+          }
+          const buf=new Uint8Array(await r.arrayBuffer());
+          if(f.writable)await f.writable.write({type:"write",position:f.received,data:buf});
+          else f.parts.push(buf);
+          const dt=Math.max(0.05,(performance.now()-t0)/1000);
+          f.rateBps=Math.round(buf.byteLength/dt);
+          f.received+=buf.byteLength;
+          render();
+          break;
+        }catch(err){
+          if(err.fatal)throw err;
+          attempt++;
+          f.rateBps=0;
+          f.err="Connection interrupted — retrying automatically…";
+          render();
+          await new Promise(res=>setTimeout(res,Math.min(10000,1500*attempt)));
+          f.err="";
+        }
+      }
+    }
+    if(f.writable){
+      await f.writable.close();
+      f.writable=null;
+    }else{
+      const blob=new Blob(f.parts||[]);
+      f.parts=null;
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);
+      a.download=f.name.split("/").pop();
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+    }
+    f.status="completed";
+    f.rateBps=0;
+  }catch(err){
+    f.status="error";
+    f.rateBps=0;
+    f.err=err.message||"Download failed";
+  }finally{
+    S.uploading=S.shareFiles.some(x=>x.status==="downloading");
+    S.done=S.shareFiles.every(x=>x.status==="completed");
+    render();
+  }
 }
 boot();
 </script>

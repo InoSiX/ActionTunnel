@@ -63,7 +63,7 @@ func TestDropLinkCreateResumeAndComplete(t *testing.T) {
 	dropMu.Unlock()
 
 	// 1. Create link as authenticated user SiX
-	req := httptest.NewRequest(http.MethodPost, "/api/drop/link", strings.NewReader(`{"label":"Client Assets","hours":24}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/link", strings.NewReader(`{"label":"Client Assets","hours":24,"useTunnel":false}`))
 	rec := httptest.NewRecorder()
 	a.hDropLinkCreate(rec, req, c)
 	if rec.Code != 200 {
@@ -114,7 +114,7 @@ func TestDropLinkCreateResumeAndComplete(t *testing.T) {
 	}
 
 	// 4. Regenerate link for incomplete job (simulating disconnect & new link)
-	rReq := httptest.NewRequest(http.MethodPost, "/api/drop/regen", strings.NewReader(`{"jobId":"`+jobID+`","hours":12}`))
+	rReq := httptest.NewRequest(http.MethodPost, "/api/drop/regen", strings.NewReader(`{"jobId":"`+jobID+`","hours":12,"useTunnel":false}`))
 	rRec := httptest.NewRecorder()
 	a.hDropLinkRegen(rRec, rReq, c)
 	if rRec.Code != 200 {
@@ -193,7 +193,7 @@ func TestDropSpaceCheckZeroDisclosure(t *testing.T) {
 	_ = a.dropSaveConfigLocked(DropConfig{SaveDir: saveDir, Port: 47116, ProxyName: "drop"})
 	dropMu.Unlock()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/drop/link", strings.NewReader(`{"label":"Huge","hours":1}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/link", strings.NewReader(`{"label":"Huge","hours":1,"useTunnel":false}`))
 	rec := httptest.NewRecorder()
 	a.hDropLinkCreate(rec, req, c)
 	var cr map[string]any
@@ -210,5 +210,133 @@ func TestDropSpaceCheckZeroDisclosure(t *testing.T) {
 	}
 	if strings.Contains(iRec.Body.String(), saveDir) {
 		t.Fatal("space error leaked saveDir to guest")
+	}
+}
+
+func TestDropTunnelConfigDefaults(t *testing.T) {
+	a, c := newDropTestApp(t)
+	cfg := a.dropConfig()
+	if cfg.DefaultTunnel != "localtunnel" {
+		t.Fatalf("expected defaultTunnel localtunnel, got %q", cfg.DefaultTunnel)
+	}
+	if !cfg.TunnelByDefault {
+		t.Fatal("expected tunnelByDefault to be true by default")
+	}
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"localtunnel", "localtunnel"},
+		{"lt", "localtunnel"},
+		{"cloudflare", "cloudflare"},
+		{"pinggy", "pinggy"},
+		{"bore", "bore"},
+		{"none", "none"},
+		{"invalid", ""},
+	} {
+		if got := normalizeDropTunnelProvider(tc.in); got != tc.want {
+			t.Fatalf("normalizeDropTunnelProvider(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/config", strings.NewReader(`{"defaultTunnel":"cloudflare","tunnelByDefault":false}`))
+	rec := httptest.NewRecorder()
+	a.hDropConfigSave(rec, req, c)
+	if rec.Code != 200 {
+		t.Fatalf("config save failed: %d %s", rec.Code, rec.Body.String())
+	}
+	cfg2 := a.dropConfig()
+	if cfg2.DefaultTunnel != "cloudflare" || cfg2.TunnelByDefault {
+		t.Fatalf("expected cloudflare and tunnelByDefault=false, got %+v", cfg2)
+	}
+}
+
+func TestDropShareCreateVerifyRangeResumeAndMaxUses(t *testing.T) {
+	a, c := newDropTestApp(t)
+	shareDir := filepath.Join(t.TempDir(), "shared")
+	if err := os.MkdirAll(filepath.Join(shareDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("Hello ActionTunnel Resumable Share!")
+	filePath := filepath.Join(shareDir, "sub", "hello.txt")
+	if err := os.WriteFile(filePath, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Browse Cluster Master directory
+	bReq := httptest.NewRequest(http.MethodGet, "/api/drop/browse?path="+url.QueryEscape(shareDir), nil)
+	bRec := httptest.NewRecorder()
+	a.hDropBrowse(bRec, bReq, c)
+	if bRec.Code != 200 || !strings.Contains(bRec.Body.String(), `"sub"`) {
+		t.Fatalf("browse failed: %d %s", bRec.Code, bRec.Body.String())
+	}
+
+	// 2. Create share link with maxUses=1, hours=24, tunnel off
+	body, _ := json.Marshal(map[string]any{
+		"paths":     []string{shareDir},
+		"title":     "My Deliverable",
+		"hours":     24,
+		"maxUses":   1,
+		"useTunnel": false,
+	})
+	sReq := httptest.NewRequest(http.MethodPost, "/api/drop/share", bytes.NewReader(body))
+	sRec := httptest.NewRecorder()
+	a.hDropShareCreate(sRec, sReq, c)
+	if sRec.Code != 200 {
+		t.Fatalf("share create failed: %d %s", sRec.Code, sRec.Body.String())
+	}
+	var sr map[string]any
+	_ = json.Unmarshal(sRec.Body.Bytes(), &sr)
+	tok, _ := sr["token"].(string)
+	if tok == "" {
+		t.Fatalf("missing share token: %+v", sr)
+	}
+
+	// 3. First guest verify -> consumes 1 of 1 uses and issues sessionId
+	vReq := httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok+`"}`))
+	vRec := httptest.NewRecorder()
+	a.hDropVerify(vRec, vReq)
+	if vRec.Code != 200 {
+		t.Fatalf("share verify failed: %d %s", vRec.Code, vRec.Body.String())
+	}
+	if strings.Contains(vRec.Body.String(), shareDir) {
+		t.Fatal("share verify leaked AbsPath to guest")
+	}
+	var vr map[string]any
+	_ = json.Unmarshal(vRec.Body.Bytes(), &vr)
+	if vr["mode"] != "share" {
+		t.Fatalf("expected mode=share, got %+v", vr)
+	}
+	sid, _ := vr["sessionId"].(string)
+	if sid == "" {
+		t.Fatal("expected sessionId in verify response")
+	}
+
+	// 4. Re-verify with same sessionId (resume) -> succeeds without burning another use
+	vReq2 := httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok+`","sessionId":"`+sid+`"}`))
+	vRec2 := httptest.NewRecorder()
+	a.hDropVerify(vRec2, vReq2)
+	if vRec2.Code != 200 {
+		t.Fatalf("resume verify failed: %d %s", vRec2.Code, vRec2.Body.String())
+	}
+
+	// 5. New visitor without sessionId -> rejected with 410 (max uses reached)
+	vReq3 := httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok+`"}`))
+	vRec3 := httptest.NewRecorder()
+	a.hDropVerify(vRec3, vReq3)
+	if vRec3.Code != 410 {
+		t.Fatalf("expected 410 when maxUses reached, got %d %s", vRec3.Code, vRec3.Body.String())
+	}
+
+	// 6. Resumable Range download (bytes=6-17 -> "ActionTunnel")
+	dReq := httptest.NewRequest(http.MethodGet, "/api/drop/file?id=0", nil)
+	dReq.Header.Set("X-Drop-Token", tok)
+	dReq.Header.Set("Range", "bytes=6-17")
+	dRec := httptest.NewRecorder()
+	a.hDropFileDownload(dRec, dReq)
+	if dRec.Code != http.StatusPartialContent {
+		t.Fatalf("expected 206 Partial Content, got %d %s", dRec.Code, dRec.Body.String())
+	}
+	if dRec.Body.String() != "ActionTunnel" {
+		t.Fatalf("expected range body %q, got %q", "ActionTunnel", dRec.Body.String())
 	}
 }

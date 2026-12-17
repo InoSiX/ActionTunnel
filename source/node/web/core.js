@@ -646,7 +646,7 @@ async function applyPending(id){const n=nodeById(id),pend=(n&&n.pending)||[];con
 // ---------- shell ----------
 // Transfers left the main list in 0.5: the button in the title bar shows them while
 // anything runs or is scheduled (and More › Transfers always does). Cloud sits next to Files.
-const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["drop","Guest Uploads"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
+const NAV=[["home","Home"],["monitor","Monitor"],["tasks","Task Manager"],["files","Files"],["cloud","Remote Storage"],["backups","Backups"],["drop","File Drop"],["remote","Remote Desktop"],["wol","Wake on LAN"],["vpn","VPN"],["transfers","Transfers"],["tools","Tools"],["activities","Activities"],["connectors","Addons"],["deploy","Deployment"],["admin","Admin"],["settings","Settings"]];
 const NAV_GROUPS=[["Devices",["home","monitor","tasks","remote","wol"]],["Files & Backups",["files","cloud","backups","transfers","drop"]],["Network & Apps",["vpn","connectors","activities"]],["System",["tools","deploy","admin","settings"]]];
 const MOBILE_DEFAULT=["home","monitor","files","cloud"];
 function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at_mobile_tabs")||"[]")}catch(e){}
