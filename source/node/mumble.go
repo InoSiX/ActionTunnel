@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -70,6 +71,10 @@ func (b pbuf) str(f int, s string) pbuf {
 	return b.varint(uint64(f<<3 | 2)).varint(uint64(len(s))).raw(s)
 }
 func (b pbuf) raw(s string) pbuf { return append(b, s...) }
+func (b pbuf) fixed32(f int, v uint32) pbuf {
+	b = b.varint(uint64(f<<3 | 5))
+	return binary.LittleEndian.AppendUint32(b, v)
+}
 
 type pbField struct {
 	n   int
@@ -200,6 +205,11 @@ type mumbleConn struct {
 	mu      sync.Mutex
 	closed  chan struct{}
 	fp      string
+	// 0.9.5: latency, page to this device and this device to the server (ms)
+	pageRTT  atomic.Int64
+	srvRTT   atomic.Int64
+	video    atomic.Bool // the page shows screen shares
+	videoOut func(b []byte)
 }
 
 func (m *mumbleConn) send(t uint16, payload []byte) error {
@@ -255,18 +265,35 @@ func (m *mumbleConn) close() {
 	}
 }
 
+// pinger keeps the connection alive and (0.9.5) measures it: the server answers with the
+// time sent (in ms since 1970), and each ping carries the latency from the page to the server
+// (tcp_ping_avg), which the cluster's server shows next to each name.
 func (m *mumbleConn) pinger() {
-	t := time.NewTicker(15 * time.Second)
+	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
+	ping := func() error {
+		b := pbuf{}.uint(1, uint64(time.Now().UnixMilli()))
+		if tot := m.srvRTT.Load() + m.pageRTT.Load(); m.srvRTT.Load() > 0 {
+			b = b.fixed32(10, math.Float32bits(float32(tot)))
+		}
+		return m.send(mPing, b)
+	}
+	// at once, then again when the first answer gave a time to report, then every 10 s
+	time.Sleep(time.Second)
+	if ping() != nil {
+		m.close()
+		return
+	}
+	time.Sleep(2 * time.Second)
 	for {
+		if ping() != nil {
+			m.close()
+			return
+		}
 		select {
 		case <-m.closed:
 			return
 		case <-t.C:
-			if m.send(mPing, pbuf{}.uint(1, uint64(time.Now().Unix()))) != nil {
-				m.close()
-				return
-			}
 		}
 	}
 }
@@ -304,6 +331,21 @@ func (m *mumbleConn) reader() error {
 		switch t {
 		case mUDPTunnel:
 			m.voiceIn(b)
+		case mPing: // 0.9.5: our own ping answered: the time it took
+			for _, f := range pbRead(b) {
+				if f.n == 1 && f.wt == 0 {
+					if d := time.Now().UnixMilli() - int64(f.v); d >= 0 && d < 60000 {
+						m.srvRTT.Store(d)
+						m.out(map[string]any{"t": "lat", "server": d})
+					}
+				}
+			}
+		case mVideo: // 0.9.5: a shared screen's frame: [FF FF FF FF][session 4][flags][data]
+			if m.video.Load() && len(b) > 5 && m.videoOut != nil {
+				m.videoOut(b)
+			}
+		case mVideoKey:
+			m.out(map[string]any{"t": "vkey"})
 		case mReject:
 			why := ""
 			for _, f := range pbRead(b) {
@@ -413,6 +455,14 @@ func (m *mumbleConn) reader() error {
 					u["prioritySpeaker"] = f.v != 0
 				case 19:
 					u["recording"] = f.v != 0
+				case usPTT: // 0.9.5: the cluster's server tells more
+					u["ptt"] = f.v != 0
+				case usLatency:
+					u["latency"] = f.v
+				case usShare:
+					u["share"] = string(f.b)
+				case usGuestBy:
+					u["guestBy"] = string(f.b)
 				}
 			}
 			cp := map[string]any{"t": "user"}
@@ -631,20 +681,28 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 				continue
 			}
+			if len(raw) > 2 && raw[0] == 0x10 { // 0.9.5: a frame of the screen shared: [0x10][flags][data]
+				if mc != nil {
+					mc.send(mVideo, raw[1:])
+				}
+				continue
+			}
 			txt := string(raw)
 			var in struct {
-				T        string `json:"t"`
-				Server   string `json:"server"`
-				User     string `json:"user"`
-				Password string `json:"password"`
-				Pin      string `json:"pin"`
-				Device   string `json:"device"`
-				Text     string `json:"text"`
-				Channel  uint32 `json:"channel"`
-				On       bool   `json:"on"`
-				Name     string `json:"name"`    // mkchan (0.7.9)
-				Session  uint32 `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
-				Parent   uint32 `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
+				T        string  `json:"t"`
+				Server   string  `json:"server"`
+				User     string  `json:"user"`
+				Password string  `json:"password"`
+				Pin      string  `json:"pin"`
+				Device   string  `json:"device"`
+				Text     string  `json:"text"`
+				Channel  uint32  `json:"channel"`
+				On       bool    `json:"on"`
+				Name     string  `json:"name"`    // mkchan (0.7.9)
+				Session  uint32  `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
+				Parent   uint32  `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
+				TS       float64 `json:"ts"`      // 0.9.5: ping
+				RTT      float64 `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -666,6 +724,36 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					continue
 				}
 				mc.out, mc.voice = sendJSON, sendBin
+				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
+				// page skips frames (until the sharer's next keyframe) and voice never waits
+				vq := make(chan []byte, 8)
+				wait := map[uint32]bool{}
+				m := mc
+				mc.videoOut = func(b []byte) {
+					sess, key := binary.BigEndian.Uint32(b), b[4]&1 != 0
+					if wait[sess] && !key {
+						return
+					}
+					select {
+					case vq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFF}, b...):
+						delete(wait, sess)
+					default:
+						if !wait[sess] {
+							m.send(mVideoKey, binary.BigEndian.AppendUint32(nil, sess))
+						}
+						wait[sess] = true
+					}
+				}
+				go func() {
+					for {
+						select {
+						case <-m.closed:
+							return
+						case b := <-vq:
+							sendBin(b)
+						}
+					}
+				}()
 				go mc.pinger()
 				go func(m *mumbleConn) {
 					err := m.reader()
@@ -722,6 +810,30 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			case "deaf":
 				if mc != nil {
 					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).boolean(10, in.On).boolean(9, in.On))
+				}
+			case "ping": // 0.9.5: answered, so the page can time the trip; it tells the last one it timed
+				if in.RTT > 0 && in.RTT < 60000 && mc != nil {
+					mc.pageRTT.Store(int64(in.RTT))
+				}
+				if in.TS != 0 {
+					sendJSON(map[string]any{"t": "pong", "ts": in.TS})
+				}
+			case "ptt": // 0.9.5: talking by push to talk (others see a mark)
+				if mc != nil {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).boolean(usPTT, in.On))
+				}
+			case "share": // 0.9.5: sharing the screen (name: the codec) or not ("")
+				if mc != nil && len(in.Name) <= 40 {
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usShare, in.Name))
+				}
+			case "video": // 0.9.5: shows screen shares (or stops)
+				if mc != nil {
+					mc.video.Store(in.On)
+					mc.send(mVideoWant, []byte{map[bool]byte{true: 1, false: 0}[in.On]})
+				}
+			case "vkey": // 0.9.5: a keyframe from that sharer, please
+				if mc != nil && in.Session != 0 {
+					mc.send(mVideoKey, binary.BigEndian.AppendUint32(nil, in.Session))
 				}
 			case "bye":
 				return

@@ -32,14 +32,15 @@ import (
 )
 
 type voiceGuest struct {
-	ID      string `json:"id"`
-	Hash    string `json:"hash"`
-	Label   string `json:"label"`
-	Room    uint32 `json:"room"`
-	Exp     int64  `json:"exp"`
-	By      string `json:"by"`
-	Created int64  `json:"created"`
-	Uses    int    `json:"uses"`
+	ID       string `json:"id"`
+	Hash     string `json:"hash"`
+	Label    string `json:"label"`
+	Room     uint32 `json:"room"`
+	RoomName string `json:"roomName,omitempty"` // 0.9.5: made again if that channel went
+	Exp      int64  `json:"exp"`
+	By       string `json:"by"`
+	Created  int64  `json:"created"`
+	Uses     int    `json:"uses"`
 }
 
 var guestMu sync.Mutex
@@ -165,9 +166,10 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	switch r.Method {
 	case http.MethodPost:
 		var in struct {
-			Hours float64 `json:"hours"`
-			Room  uint32  `json:"room"`
-			Label string  `json:"label"`
+			Hours    float64 `json:"hours"`
+			Room     uint32  `json:"room"`
+			Label    string  `json:"label"`
+			RoomName string  `json:"roomName"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 			fail(w, 400, "bad request")
@@ -185,6 +187,9 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), By: c.Name, Created: time.Now().Unix()}
 		if len(g.Label) > 60 {
 			g.Label = g.Label[:60]
+		}
+		if n := strings.TrimSpace(in.RoomName); in.Room != 0 && len(n) <= 64 {
+			g.RoomName = n
 		}
 		guestMu.Lock()
 		l := a.guestsLocked()

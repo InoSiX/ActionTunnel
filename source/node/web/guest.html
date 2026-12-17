@@ -30,7 +30,15 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .ptt.on{background:#16a34a;border-color:#16a34a;color:#fff}
 .bar{border-top:1px solid var(--line);padding:8px;flex-wrap:wrap}
 @media (max-width:640px){.mbc{grid-template-columns:1fr;height:auto}.mbl{border-right:0;border-bottom:1px solid var(--line);max-height:220px}.log{min-height:200px;max-height:40vh}}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:100;padding:12px}
+.dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:480px;width:100%;max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.fld,.vkf{display:flex;flex-direction:column;gap:4px;font-size:13px}.fld>span,.vkf>span{color:var(--muted)}
+select{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:8px}
+.banner{background:color-mix(in srgb,#f59e0b 18%,var(--card));border:1px solid #f59e0b;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}
+#tf{flex-wrap:nowrap}#tf input{flex:1;width:auto;min-width:0}
+.mbu .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
+<script src="/assets/voice-kit.js"></script>
 </head>
 <body>
 <main id="app"></main>
@@ -44,87 +52,136 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
 const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_guest_tok")||"";try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
-const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||""};
+const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||"",
+ // 0.9.5: the way back after a dropped connection (phone locked, tab in the background, Wi-Fi to mobile data)
+ joined:false,tries:0,retryT:0,stay:null};
+// 0.9.5: this browser's settings: push-to-talk key, voice activation level, microphone, open microphone
+const GC=Object.assign({ptt:"Space",vad:-50,mic:"",open:false},(()=>{try{return JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")}catch(e){return {}}})());G.open=!!GC.open;
+const gcSave=()=>{try{localStorage.setItem("at_guest_cfg",JSON.stringify(GC))}catch(e){}};
+const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4",Mouse5:"Mouse button 5",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||String(c).replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
+const mouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
 const can=typeof AudioEncoder!=="undefined"&&typeof AudioDecoder!=="undefined"&&!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
 function send(o){if(G.ws&&G.ws.readyState===1)G.ws.send(JSON.stringify(o))}
 function plain(h){const d=new DOMParser().parseFromString(h,"text/html");return d.body.textContent||""}
+const talking=u=>u.session===G.me?(G.open?G.vadOn||G.held:G.tx)&&!G.muted:G.talk[u.session]>Date.now();
 function draw(){const el=$("#app");
  if(!TOKEN){el.innerHTML=`<h1>Voice chat</h1><p class="muted">This link is incomplete. Ask for a new one.</p>`;return}
- if(!G.me){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
+ if(!G.me&&!G.joined){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
   <p class="muted small">You were invited to talk in an Action Tunnel voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" required autofocus><button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Joining…":"Join"}</button></form>
   <p class="crit small" id="err">${esc(G.err)}</p></div>`;
-  $("#jf").onsubmit=e=>{e.preventDefault();G.name=$("#nm").value.trim();if(!G.name)return;try{localStorage.setItem("at_guest_name",G.name)}catch(_){}connect()};return}
- const me=G.users[G.me]||{},cur=me.channel||0,now=Date.now();
+  $("#jf").onsubmit=e=>{e.preventDefault();G.name=$("#nm").value.trim();if(!G.name)return;try{localStorage.setItem("at_guest_name",G.name)}catch(_){}G.stay=null;connect()};return}
+ const me=G.users[G.me]||{},cur=me.channel||0;
  const kids=p=>Object.values(G.chans).filter(c=>c.id!==0&&(+c.parent)===p).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name));
  const tree=(c,d)=>`<button class="mbch${c.id===cur?" on":""}" data-join="${c.id}" style="padding-left:${8+d*14}px" title="Join ${esc(c.name)}">🔊 <span class="grow">${esc(c.name||"Root")}</span></button>
-  ${Object.values(G.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${G.talk[u.session]>now||(u.session===G.me&&G.tx)?" talk":""}" style="padding-left:${26+d*14}px"><span class="dot"></span><span class="grow">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
+  ${Object.values(G.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" style="padding-left:${26+d*14}px" title="${esc(u.name)}${u.session===G.me?"":" · right-click or hold for volume"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${VK.marks(u.session===G.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${u.session!==G.me&&VK.lmute(u.name)?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
   ${kids(c.id).map(k=>tree(k,d+1)).join("")}`;
  const root=G.chans[0]||{id:0,name:"Voice"};
  const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${esc(l.text)}</p>`).join("");
- if($("#tree")){$("#tree").innerHTML=tree(root,0);const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();return}
- el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there.</div></div><button class="btn sm" id="bye">Leave</button></div>
+ const ban=!G.me?`<div class="banner">${esc(G.err||"Reconnecting…")}</div>`:"";
+ if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
+ el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</div></div><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><div id="ban">${ban}</div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
- <div class="mbm"><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
+ <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
-  <div class="row bar" id="ctl"></div></div></div><p class="crit small" id="err">${esc(G.err)}</p>`;
+  <div class="row bar" id="ctl"></div></div></div><p class="crit small" id="err"></p>`;
  $("#log").scrollTop=1e9;
- $("#bye").onclick=()=>{send({t:"bye"});try{G.ws.close()}catch(_){}G.ws=null;G.me=0;micOff();draw()};
+ $("#bye").onclick=()=>{G.joined=false;G.stay=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
+ $("#set").onclick=settings;
  $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";send({t:"text",text:esc(t),channel:cur});G.log.push({from:me.name,text:t});draw()};
- $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};ctl()}
-function ctl(){const c=$("#ctl");if(!c)return;const talking=G.open?G.vadOn||G.held:G.tx;
- const lbl="🎙 "+(G.muted?"Muted":G.open?(talking?"Speaking…":"Open mic · quiet"):talking?"Talking…":"Hold to talk");
+ $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};
+ $("#tree").oncontextmenu=e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();const u=G.users[+r.dataset.sess];if(!u)return;
+  if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
+  VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw))};
+ ctl();extras(cur)}
+function extras(cur){VK.sync($("#shares"),G.users,G.me,cur,send);const l=$("#lat");if(l){const ms=VK.myLat();l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
+function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.tx;
+ const lbl="🎙 "+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic · quiet"):tk?"Talking…":"Hold to talk");
  // 0.8.9: the talk button is kept, not drawn again, while the settings are the same: drawing it
  // again under the finger let go of it on phones
- const sig=`${G.open}|${G.muted}|${G.deaf}`,old=$("#ptt");
- if(old&&c.dataset.sig===sig){old.classList.toggle("on",!!talking);if(old.textContent!==lbl)old.textContent=lbl;return}c.dataset.sig=sig;
- c.innerHTML=`<button class="btn pri ptt${talking?" on":""}" id="ptt">🎙 ${G.muted?"Muted":G.open?(talking?"Speaking…":"Open mic · quiet"):talking?"Talking…":"Hold to talk"}</button>
-  <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label><span class="grow"></span>
+ const sig=`${G.open}|${G.muted}|${G.deaf}|${!!VK.share}|${GC.ptt}`,old=$("#ptt");
+ if(old&&c.dataset.sig===sig){old.classList.toggle("on",!!tk);if(old.textContent!==lbl)old.textContent=lbl;return}c.dataset.sig=sig;
+ c.innerHTML=`<button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
+  <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.canShare()?`<button class="btn sm${VK.share?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share?"Stop sharing":"Share screen"}</button>`:""}<span class="grow"></span>
   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
  pttBind($("#ptt"),()=>talk(true),()=>talk(false));
- $("#om").onchange=e=>{G.open=e.target.checked;G.held=false;G.vadOn=false;G.hang=0;if(G.open)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}};
- $("#mu").onclick=()=>{G.muted=!G.muted;send({t:"mute",on:G.muted});if(G.muted){G.stopAfter=2;G.tx=false}ctl()};
- $("#de").onclick=()=>{G.deaf=!G.deaf;G.muted=G.deaf||G.muted;send({t:"deaf",on:G.deaf});ctl()}}
-function connect(){G.err="";G.users={};G.chans={};G.me=0;G.log=[];
+ $("#om").onchange=e=>setOpen(e.target.checked);
+ const sh=$("#shr");if(sh)sh.onclick=async()=>{if(VK.share){VK.shareStop();ctl();return}try{await VK.shareStart(G.ws,send,()=>ctl());ctl()}catch(x){if(x&&x.name!=="NotAllowedError"){G.log.push({sys:1,text:x.message});draw()}}};
+ $("#mu").onclick=()=>{G.muted=!G.muted;send({t:"mute",on:G.muted});if(G.muted){G.stopAfter=2;G.tx=false}ctl();draw()};
+ $("#de").onclick=()=>{G.deaf=!G.deaf;G.muted=G.deaf||G.muted;send({t:"deaf",on:G.deaf});ctl();draw()}}
+function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held=false;G.vadOn=false;G.hang=0;if(on)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}}
+// 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard
+async function settings(){let devs=[];try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications")}catch(e){}
+ let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
+ d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Settings"><h1 style="margin:0">Settings</h1>
+  <label class="fld"><span>How you are heard</span><select id="smode"><option value="ptt"${G.open?"":" selected"}>Push to talk: while you hold the key or the button</option><option value="open"${G.open?" selected":""}>Open microphone: whenever you speak</option></select></label>
+  <div class="fld"><span>Push-to-talk key</span><div class="row"><button class="btn sm" type="button" id="skey">${esc(keyName(key))}</button><span class="xs muted">Press it, then the key (or mouse button 4/5, middle) to hold while talking. Space works when no text box has the focus; F1–F12 also while typing.</span></div></div>
+  <label class="fld"><span>Voice activation level (open microphone): <b id="svadv">${GC.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${GC.vad}"></label>
+  <label class="fld"><span>Microphone</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
+  ${VK.cfgHTML()}
+  <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
+ document.body.appendChild(d);const kb=d.querySelector("#skey");
+ d.querySelector("#svad").oninput=e=>d.querySelector("#svadv").textContent=e.target.value+" dB";
+ kb.onclick=()=>{kb.textContent="Press a key or mouse button…";const fin=()=>{kb.textContent=keyName(key);removeEventListener("keydown",h,true);removeEventListener("mousedown",m,true)};
+  const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")key=ev.code;fin()},m=ev=>{const c=mouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();key=c;fin()};
+  setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
+ d.querySelector("#sno").onclick=()=>d.remove();
+ d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;gcSave();
+  const open=d.querySelector("#smode").value==="open";d.remove();if(open!==G.open)setOpen(open);
+  if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}}
+function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;if(!G.stay)G.log=[];
  try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume()}catch(_){}
  const ws=G.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/voice");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:TOKEN,user:G.name}));
- ws.onmessage=e=>{if(typeof e.data!=="string"){voice(new Uint8Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch(_){return}
-  switch(m.t){case"ready":G.me=m.me;break;
+ ws.onmessage=e=>{if(ws!==G.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(b.length>9&&b[0]===255&&b[1]===255&&b[2]===255&&b[3]===255)VK.videoIn(b);else voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
+  if(VK.onMsg(m)){if(m.t==="lat")extras((G.users[G.me]||{}).channel||0);return}
+  switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;VK.pingStart(send);const st=G.stay;G.stay=null;
+    setTimeout(()=>{send({t:"ptt",on:!G.open});if(st){if(st.channel)send({t:"join",channel:st.channel});if(G.deaf)send({t:"deaf",on:true});else if(G.muted)send({t:"mute",on:true})}},200);
+    if(st)G.log.push({sys:1,text:"Reconnected"});if(G.open&&!G.muted)setTimeout(()=>talk(true,"open"),300);break}
    case"state":m.users.forEach(u=>G.users[u.session]=u);m.channels.forEach(c=>G.chans[c.id]=c);break;
    case"user":{const old=G.users[m.session];if(G.me&&!old)G.log.push({sys:1,text:m.name+" connected"});G.users[m.session]=Object.assign(old||{},m);break}
-   case"userGone":{const u=G.users[m.session];if(m.session===G.me){G.err=m.reason?"You were removed: "+m.reason:"You were removed from voice.";G.me=0;micOff();break}if(u)G.log.push({sys:1,text:u.name+" left"});delete G.users[m.session];break}
+   case"userGone":{const u=G.users[m.session];if(m.session===G.me){G.err=m.reason?"You were removed: "+m.reason:"You were removed from voice.";G.joined=false;G.stay=null;G.me=0;micOff();VK.reset();break}if(u)G.log.push({sys:1,text:u.name+" left"});delete G.users[m.session];break}
    case"channel":G.chans[m.id]=Object.assign(G.chans[m.id]||{},m);break;case"channelGone":delete G.chans[m.id];break;
-   case"text":G.log.push({from:m.welcome?"":m.from,text:plain(m.text),sys:m.welcome});break;
+   case"text":if(m.welcome&&G.log.some(l=>l.welcome))break;G.log.push({from:m.welcome?"":m.from,text:plain(m.text),sys:m.welcome,welcome:m.welcome});break;
    case"notice":G.log.push({sys:1,text:m.text});break;
-   case"error":G.err=m.text;G.me=0;try{ws.close()}catch(_){}G.ws=null;break;
-   case"closed":if(G.me)G.err=m.text;G.me=0;micOff();break}
+   case"error":G.err=m.text;G.me=0;G.joined=false;G.stay=null;try{ws.close()}catch(_){}G.ws=null;break;
+   case"closed":if(G.me)G.err=m.text;dropped();break}
   if(G.log.length>400)G.log=G.log.slice(-400);draw()};
- ws.onclose=()=>{if(G.ws===ws){if(G.me)G.err="The connection closed.";G.me=0;G.ws=null;micOff();draw()}};draw()}
+ ws.onclose=()=>{if(G.ws===ws){G.ws=null;if(G.joined)dropped();else{if(G.me)G.err="The connection closed.";G.me=0;micOff()}draw()}};draw()}
+// 0.9.5: a connection that drops (not Leave, not removed, not an ended link) comes back by
+// itself, in the same room with the same mute: a phone locked or the tab in the background
+// no longer sends the guest back to the name screen
+function dropped(){const me=G.users[G.me]||{};if(G.me)G.stay={channel:me.channel||0};G.me=0;micOff();VK.reset();if(!G.joined)return;
+ if(!G.stay)G.stay={channel:0};G.err="The connection dropped. Reconnecting…";const w=G.ws;G.ws=null;try{w&&w.close()}catch(_){}
+ clearTimeout(G.retryT);G.tries++;G.retryT=setTimeout(()=>{if(G.joined&&!G.ws)connect()},document.hidden?Math.min(30000,2000*G.tries):Math.min(15000,800*G.tries))}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;try{G.ctx&&G.ctx.resume()}catch(_){}
+ if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
+addEventListener("online",()=>{if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
 function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b.byteOffset).getUint32(0);
  const first=!(G.talk[s]>Date.now());G.talk[s]=Date.now()+350;clearTimeout(G.tt);G.tt=setTimeout(draw,400);if(first)draw();
- let d=G.dec[s];if(!d||d.state==="closed"){d=G.dec[s]=new AudioDecoder({output:a=>play(s,a),error:()=>{delete G.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
+ let d=G.dec[s];if(!d||d.state==="closed"){d=G.dec[s]=new AudioDecoder({output:a=>VK.play(G.ctx,s,(G.users[s]||{}).name||"",a,G.next),error:()=>{delete G.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
  const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(G.ts+=20000),data}))}catch(_){}}
-function play(s,a){const c=G.ctx,n=a.numberOfFrames,buf=c.createBuffer(1,n,a.sampleRate),ch=new Float32Array(n);
- try{a.copyTo(ch,{planeIndex:0,format:"f32-planar"})}catch(e){try{a.copyTo(ch,{planeIndex:0})}catch(_){a.close();return}}a.close();buf.copyToChannel(ch,0);
- const src=c.createBufferSource();src.buffer=buf;src.connect(c.destination);const now=c.currentTime;let t=G.next[s]||0;if(t<now+0.03||t>now+0.6)t=now+0.08;src.start(t);G.next[s]=t+buf.duration}
 async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot send voice.";draw();return false}
  try{const c=G.ctx||(G.ctx=new AudioContext({sampleRate:48000}));await c.resume();
-  G.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  await c.audioWorklet.addModule("/assets/mumble-worklet.js");const src=c.createMediaStreamSource(G.stream),node=new AudioWorkletNode(c,"mic-capture");src.connect(node);G.mic={src,node};
+  G.stream=await navigator.mediaDevices.getUserMedia({audio:VK.audioIn(GC.mic)});
+  await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,G.stream,node);G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});
   G.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
   let t=0;node.port.onmessage=e=>{if(!G.sending||G.muted)return;const enc=last=>{G.last=last;const a=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:960,numberOfChannels:1,timestamp:(t+=20000),data:e.data});G.enc.encode(a);a.close()};
    if(G.open&&!G.held){let q=0;const x=e.data;for(let i=0;i<x.length;i++)q+=x[i]*x[i];const db=20*Math.log10(Math.sqrt(q/x.length)+1e-9);
-    if(db>=-50)G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}
+    if(db>=(+GC.vad||-50)+(G.vadOn?0:VK.guard()))G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}
    enc(false);if(G.stopAfter&&--G.stopAfter===0){G.last=true}};return true}
  catch(e){G.err="The microphone could not be used: "+e.message;micOff();draw();return false}}
-function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.src.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{G.stream&&G.stream.getTracks().forEach(t=>t.stop())}catch(_){}G.mic=G.enc=G.stream=null}
+function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{G.stream&&G.stream.getTracks().forEach(t=>t.stop())}catch(_){}G.mic=G.enc=G.stream=null}
 async function talk(on,src){if(on){if(G.muted)return;if(!await micOn())return;G.stopAfter=0;G.last=false;G.sending=true;G.tx=true;G.held=src!=="open"}
  else{const was=G.held;G.held=false;if(!G.open){G.stopAfter=2;G.tx=false}else if(was)G.vadOn=true}ctl();draw()}
-addEventListener("keydown",e=>{if(e.code==="Space"&&!e.repeat&&G.me&&document.activeElement.tagName!=="INPUT"){e.preventDefault();talk(true)}});
-addEventListener("keyup",e=>{if(e.code==="Space"&&G.me&&document.activeElement.tagName!=="INPUT")talk(false)});
+// 0.9.5: the push-to-talk key chosen under Settings (Space unless changed; F-keys work while typing)
+const keyOk=e=>e.code===GC.ptt&&(!e.target.closest("input,textarea,select,button")||(/^F\d+$|^Pause$|^ScrollLock$/.test(GC.ptt)&&!e.target.closest("button,select")));
+addEventListener("keydown",e=>{if(e.repeat||!G.me||document.querySelector(".dlg")||!keyOk(e))return;e.preventDefault();talk(true)});
+addEventListener("keyup",e=>{if(e.code!==GC.ptt||!G.me||!(G.tx||G.held)||G.open&&!G.held)return;talk(false)});
+addEventListener("mousedown",e=>{if(!G.me||!GC.ptt.startsWith("Mouse")||mouseCode(e.button)!==GC.ptt||document.querySelector(".dlg"))return;e.preventDefault();talk(true)});
+addEventListener("mouseup",e=>{if(!G.me||!GC.ptt.startsWith("Mouse")||mouseCode(e.button)!==GC.ptt)return;e.preventDefault();if(G.tx||G.held)talk(false)});
 draw();
 </script>
 </body>
