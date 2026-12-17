@@ -265,18 +265,18 @@ fun HomeScreen() {
     val cols = if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
     LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        if (nodes.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
                 IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
             }
         }
-        nodes.forEach { n ->
+        nodes.forEachIndexed { idx, n ->
             val id = n.s("id")
             val mine = enabled.filter { it.startsWith("$id:") }.map { it.substringAfter(":") }
                 .filter { k -> tileKinds(n).any { it.kind == k } || AppState.nodes().isEmpty() }
                 .filter { k -> n.b("online") || k == "wake" }
-            item(key = "h$id", span = { GridItemSpan(maxLineSpan) }) { DeviceHeader(n) { info = n } }
+            item(key = "h$id", span = { GridItemSpan(maxLineSpan) }) { DeviceHeader(n, onLayout = if (idx == 0) ({ layout = true }) else null) { info = n } }
             if (!n.b("online")) Metrics.lastDisks(id)?.let { ld ->
                 item(key = "sd$id", span = { GridItemSpan(maxLineSpan) }) { OfflineDisks(ld) }
             }
@@ -363,7 +363,7 @@ fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, conten
 }
 
 @Composable
-fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
+fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Unit) {
     val online = n.b("online")
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // the device's icon and name are one button: tap for "about this device" (0.6.2, replaces the (i))
@@ -389,6 +389,7 @@ fun DeviceHeader(n: JSONObject, onInfo: () -> Unit) {
         Spacer(Modifier.weight(1f))
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
         if (n.b("relay") && AppState.can("devices.config", n.s("id"))) IconButton({ openDeviceSettings(n.s("id")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Settings, "Cluster Master settings", Modifier.size(18.dp), tint = muted()) }
+        if (onLayout != null) IconButton(onLayout, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
     }
 }
 
