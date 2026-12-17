@@ -82,9 +82,11 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
  const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
  lab("Quality",qs);lab("Frames per second",fp);{const cc=w.querySelector(".rtccodec");if(cc){const l=document.createElement("div");cc.style.cssText="gap:4px";l.style.cssText="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';l.appendChild(cc);drop.appendChild(l)}}lab("Path",w.querySelector(".rtcpath"));
- if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Takes effect after Action Tunnel restarts.";
-  l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(after a restart)</span>`;
-  l.querySelector("input").onchange=e=>{try{localStorage.setItem("at_hwdec",e.target.checked?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(e.target.checked?1:0));wvRestartAsk()};drop.appendChild(l)}
+ if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
+  l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
+  l.querySelector("input").onchange=e=>{const on=e.target.checked;try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(on?1:0));
+   if(POP){WV.postMessage("win:reopen");return}
+   const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};drop.appendChild(l)}
  {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
