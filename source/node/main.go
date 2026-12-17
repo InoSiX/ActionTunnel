@@ -237,6 +237,7 @@ type App struct {
 	unreach     map[string]time.Time // node ID -> last failed attempt to reach it (cleared on success)
 	netKick     chan bool            // runs the reachability loop now; true = reset first
 	lastHolder  string               // relay holder last seen by holderWatch
+	resumedAt   time.Time            // when onResume last ran, for wake-up settle window
 	upSince     map[string]time.Time // when each device last came online, for handing the relay back
 	candHolder  string               // holder being confirmed by holderWatch
 	candSince   time.Time

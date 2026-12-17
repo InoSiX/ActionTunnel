@@ -166,6 +166,7 @@ func (a *App) resumeWatch() {
 	// Windows and Linux), so a monotonic difference never showed the gap and the
 	// refresh after a wake never ran.
 	last := time.Now().Round(0)
+	var lastResume time.Time
 	for {
 		select {
 		case <-time.After(5 * time.Second):
@@ -177,6 +178,12 @@ func (a *App) resumeWatch() {
 		if gap < 45*time.Second && !resumed.Swap(false) {
 			continue
 		}
+		// OS power events (e.g. PBT_APMRESUMEAUTOMATIC + PBT_APMRESUMESUSPEND) often
+		// fire multiple times within a few seconds; debounce so we refresh once.
+		if !lastResume.IsZero() && now.Sub(lastResume) < 15*time.Second {
+			continue
+		}
+		lastResume = now
 		a.onResume(gap)
 	}
 }
@@ -202,6 +209,7 @@ func (a *App) onResume(gap time.Duration) {
 	{
 		logf("woke up after %s; refreshing addresses and connections", gap.Round(time.Second))
 		a.mu.Lock()
+		a.resumedAt = time.Now()
 		a.addrs = map[string]string{}
 		a.unreach = map[string]time.Time{}
 		for id := range a.online {

@@ -560,6 +560,14 @@ type igd struct {
 	local   string
 }
 
+var lastGatewayIP atomic.Value // string; updated when findIGD finds the router
+
+// cachedGatewayIP returns the last discovered UPnP router IP without blocking on SSDP.
+func cachedGatewayIP() string {
+	v, _ := lastGatewayIP.Load().(string)
+	return v
+}
+
 var igdCache struct {
 	sync.Mutex
 	g   *igd
@@ -700,6 +708,11 @@ func findIGD() (*igd, error) {
 						c.Close()
 					}
 					igdCache.g, igdCache.at = g, time.Now()
+					if u, err := url.Parse(g.control); err == nil {
+						if h := u.Hostname(); h != "" {
+							lastGatewayIP.Store(h)
+						}
+					}
 					return g, nil
 				}
 			}
@@ -1208,6 +1221,10 @@ func (a *App) netChangeLoop() {
 		a.mu.Lock()
 		a.publishSelfLocked()
 		a.mu.Unlock()
+		if strings.TrimSpace(now) == "" {
+			// Interfaces are transiently down (sleep/wake); do not tear down UPnP yet.
+			continue
+		}
 		select {
 		case a.netKick <- true: // forget the old public address and look again
 		default:
@@ -1276,6 +1293,11 @@ func (a *App) netOnce(reset bool) {
 		netState.Unlock()
 		a.mu.Lock()
 		prefer := a.node.PublicPort
+		if prefer == 0 && !had {
+			if self := decode[NodeRec](a.recGet("node", a.node.NodeID)); self != nil && self.PubPort > 0 {
+				prefer = self.PubPort
+			}
+		}
 		a.mu.Unlock()
 		if prefer == 0 && had {
 			prefer = oldPort

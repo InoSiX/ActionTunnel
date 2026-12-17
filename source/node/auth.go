@@ -537,7 +537,9 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 			a.online[from] = time.Now()
 			// learn where it answers from, so this node can reach it too
 			if n := decode[NodeRec](a.recGet("node", from)); n != nil && a.addrs[from] == "" && n.Port > 0 {
-				a.addrs[from] = net.JoinHostPort(clientIP(r), strconv.Itoa(n.Port))
+				if cip := clientIP(r); shouldCachePeerIP(cip, n) {
+					a.addrs[from] = net.JoinHostPort(cip, strconv.Itoa(n.Port))
+				}
 			}
 		} else if r.URL.Path == "/api/peer/sync" && a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) >= 0 {
 			// a removed node may still sync once: it receives only its own removal, and leaves.
@@ -566,6 +568,32 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// shouldCachePeerIP avoids caching the router's NAT-loopback gateway IP as a peer's
+// direct address when a LAN peer connects through the router's public IP.
+func shouldCachePeerIP(cip string, n *NodeRec) bool {
+	if cip == "" {
+		return false
+	}
+	if gw := cachedGatewayIP(); gw != "" && cip == gw {
+		return false
+	}
+	if ip := net.ParseIP(cip); ip != nil && ip.IsPrivate() && len(n.Nets) > 0 {
+		for _, x := range n.Nets {
+			if x.IP == cip {
+				return true
+			}
+		}
+		// If the peer already advertises a LAN IP on the same subnet as cip, cip is
+		// almost certainly a router/NAT-loopback address rather than the peer itself.
+		for _, x := range n.Nets {
+			if sameSubnet(ifInfo{IP: cip, Mask: x.Mask}, x) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (a *App) newSession(u *UserRec, kind, dev string, key ed25519.PrivateKey, r *http.Request) *Session {

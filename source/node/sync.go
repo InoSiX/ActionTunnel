@@ -87,6 +87,12 @@ func (a *App) relayHolder() string {
 		}
 	}
 	cur := a.lastHolder
+	// Right after waking from sleep, onResume shifts every peer's online timestamp
+	// back until sync answers; give the previous holder 25 seconds to answer before
+	// claiming Cluster Master (VPN/voice/chat) on this device.
+	if cur != "" && cur != a.node.NodeID && a.recGet("node", cur) != nil && !a.isOnline(cur) && !a.resumedAt.IsZero() && time.Since(a.resumedAt) < 25*time.Second {
+		return cur
+	}
 	for _, id := range order {
 		if a.recGet("node", id) == nil || !a.isOnline(id) {
 			continue
