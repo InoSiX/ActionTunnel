@@ -228,9 +228,9 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 	}{
 		{"localtunnel", "cloudflare"},
 		{"lt", "cloudflare"},
+		{"bore", "cloudflare"},
 		{"cloudflare", "cloudflare"},
 		{"pinggy", "pinggy"},
-		{"bore", "bore"},
 		{"none", "none"},
 		{"invalid", ""},
 	} {

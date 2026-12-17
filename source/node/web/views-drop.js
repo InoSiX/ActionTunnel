@@ -3,7 +3,7 @@
 // Supports:
 //   - External Guest Upload Links (resumable chunked uploads to Cluster Master)
 //   - Cluster Master Content Sharing (select files/folders, expiry & max uses, resumable Range downloads)
-//   - 3 Zero-Account Tunnels: Cloudflare (default), Pinggy, Bore
+//   - 2 HTTPS Zero-Account Tunnels: Cloudflare (default), Pinggy
 
 VIEWS.drop = function (V) {
   let state = null;
@@ -13,12 +13,11 @@ VIEWS.drop = function (V) {
 
   const TUNNEL_OPTS = [
     ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
-    ["pinggy", "Pinggy (SSH)"],
-    ["bore", "Bore (bore.pub)"]
+    ["pinggy", "Pinggy (SSH)"]
   ];
 
   function tunnelName(id) {
-    const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", bore: "Bore", none: "Direct" };
+    const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", none: "Direct" };
     return m[id] || id || "Direct";
   }
 
@@ -139,9 +138,7 @@ VIEWS.drop = function (V) {
     const usesStr = res.maxUses > 0 ? ` · Max ${res.maxUses} use${res.maxUses === 1 ? "" : "s"}` : "";
     const tunStr = res.tunnelUrl ? `Via ${tunnelName(res.tunnelProvider)} zero-account tunnel` : "Direct cluster link";
     const e2eBanner = res.e2e
-      ? (res.tunnelProvider === "bore"
-        ? `<div class="banner warn small"><span>Bore uses plain HTTP: browsers block Web Crypto E2EE on non-HTTPS origins. Use Cloudflare or Pinggy for full AES-256-GCM E2EE.</span></div>`
-        : `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`)
+      ? `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`
       : "";
 
     const d = document.createElement("dialog");

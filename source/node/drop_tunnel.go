@@ -2,13 +2,13 @@ package main
 
 // ---------- Zero-Account Tunnels for File Drop ----------
 //
-// Supports 3 zero-account tunnel providers on the Cluster Master:
+// Supports 2 HTTPS zero-account tunnel providers on the Cluster Master:
 //   - cloudflare  (default; cloudflared Quick Tunnel: *.trycloudflare.com)
 //   - pinggy      (SSH remote forward to a.pinggy.io:443)
-//   - bore        (bore local <port> --to bore.pub; plain HTTP, no browser Web Crypto E2EE)
 //
-// Localtunnel (*.loca.lt) was removed because it injects an un-bypassable browser
-// phishing/IP-entry interstitial for external guests.
+// Localtunnel (*.loca.lt) was removed because its browser interstitial warning page
+// cannot be bypassed for guests. Bore (bore.pub) was removed because it uses plain HTTP
+// and does not support browser Web Crypto AES-256-GCM E2EE.
 //
 // All tunnels forward to a loopback-only HTTP server (127.0.0.1:<ephemeral>) serving
 // a.dropGuestHandler(), and are kept open only while at least one File Drop job or
@@ -16,7 +16,6 @@ package main
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -41,7 +40,6 @@ import (
 const (
 	dropTunnelCloudflare = "cloudflare"
 	dropTunnelPinggy     = "pinggy"
-	dropTunnelBore       = "bore"
 	dropTunnelNone       = "none"
 )
 
@@ -54,7 +52,6 @@ var (
 	dropToolInstMu  sync.Mutex
 	reTryCloudflare = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
 	rePinggyURL     = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:a\.pinggy\.link|free\.pinggy\.link|pinggy\.link|pinggy\.online)`)
-	reBoreAddr      = regexp.MustCompile(`bore\.pub:(\d+)`)
 )
 
 type dropTunnelState struct {
@@ -79,12 +76,10 @@ func (s *dropTunnelState) markReady() {
 
 func normalizeDropTunnelProvider(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
-	case "", dropTunnelCloudflare, "cloudflared", "cf", "localtunnel", "lt":
+	case "", dropTunnelCloudflare, "cloudflared", "cf", "localtunnel", "lt", "bore":
 		return dropTunnelCloudflare
 	case dropTunnelPinggy:
 		return dropTunnelPinggy
-	case dropTunnelBore:
-		return dropTunnelBore
 	case dropTunnelNone, "off", "false", "direct":
 		return dropTunnelNone
 	default:
@@ -98,8 +93,6 @@ func dropTunnelDisplayName(p string) string {
 		return "Cloudflare Quick Tunnel"
 	case dropTunnelPinggy:
 		return "Pinggy"
-	case dropTunnelBore:
-		return "Bore"
 	default:
 		return "Direct (No Tunnel)"
 	}
@@ -181,8 +174,6 @@ func (a *App) dropTunnelAvailable(provider string) bool {
 		return a.findDropTool("ssh") != ""
 	case dropTunnelCloudflare:
 		return a.findDropTool("cloudflared") != ""
-	case dropTunnelBore:
-		return a.findDropTool("bore") != ""
 	default:
 		return false
 	}
@@ -307,7 +298,7 @@ func (a *App) stopAllDropTunnels() {
 }
 
 func (a *App) dropTunnelsStatus() []map[string]any {
-	order := []string{dropTunnelCloudflare, dropTunnelPinggy, dropTunnelBore}
+	order := []string{dropTunnelCloudflare, dropTunnelPinggy}
 	dropTunnelMu.Lock()
 	defer dropTunnelMu.Unlock()
 	out := make([]map[string]any, 0, len(order))
@@ -407,8 +398,6 @@ func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider s
 		err = a.runCloudflareTunnel(ctx, st, localPort)
 	case dropTunnelPinggy:
 		err = a.runPinggyTunnel(ctx, st, localPort)
-	case dropTunnelBore:
-		err = a.runBoreTunnel(ctx, st, localPort)
 	default:
 		err = fmt.Errorf("unsupported tunnel provider %q", provider)
 	}
@@ -448,6 +437,8 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 	}
 	args := []string{
 		"-p", "443",
+		"-T",
+		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null",
 		"-o", "ServerAliveInterval=30",
@@ -456,23 +447,14 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 		"-R", fmt.Sprintf("0:127.0.0.1:%d", localPort),
 		"a.pinggy.io",
 	}
-	return a.runLineTunnelCmd(ctx, st, sshBin, args, nil, rePinggyURL, "")
-}
-
-// ---------- 4. Bore (bore.pub zero-account TCP tunnel) ----------
-
-func (a *App) runBoreTunnel(ctx context.Context, st *dropTunnelState, localPort int) error {
-	bin := a.findDropTool("bore")
-	if bin == "" {
-		var err error
-		bin, err = a.installDropTool("bore")
-		if err != nil {
-			return err
-		}
+	err := a.runLineTunnelCmd(ctx, st, sshBin, args, nil, rePinggyURL, "")
+	if err != nil && strings.Contains(err.Error(), "Connection closed") {
+		return fmt.Errorf("%w (a.pinggy.io closed the SSH connection; use Cloudflare Quick Tunnel instead)", err)
 	}
-	args := []string{"local", fmt.Sprintf("%d", localPort), "--to", "bore.pub"}
-	return a.runLineTunnelCmd(ctx, st, bin, args, nil, reBoreAddr, "http://bore.pub:%s")
+	return err
 }
+
+// Bore (bore.pub) was removed: plain HTTP breaks browser Web Crypto E2EE.
 
 // runLineTunnelCmd executes a tunnel CLI, keeps stdin open, scans combined stdout/stderr
 // for the assigned public URL, and waits until the process exits or ctx is cancelled.
@@ -558,7 +540,7 @@ func (a *App) runLineTunnelCmd(ctx context.Context, st *dropTunnelState, bin str
 	return waitErr
 }
 
-// ---------- Auto-install helper for cloudflared and bore ----------
+// ---------- Auto-install helper for cloudflared ----------
 
 func (a *App) installDropTool(name string) (string, error) {
 	dropToolInstMu.Lock()
@@ -574,8 +556,6 @@ func (a *App) installDropTool(name string) (string, error) {
 	switch name {
 	case "cloudflared":
 		return a.installCloudflared()
-	case "bore":
-		return a.installBore()
 	default:
 		return "", fmt.Errorf("%s is not installed", name)
 	}
@@ -623,66 +603,6 @@ func (a *App) installCloudflared() (string, error) {
 	return dst, nil
 }
 
-func (a *App) installBore() (string, error) {
-	var target string
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "windows/amd64":
-		target = "x86_64-pc-windows-msvc.zip"
-	case "linux/amd64":
-		target = "x86_64-unknown-linux-musl.tar.gz"
-	case "linux/arm64":
-		target = "aarch64-unknown-linux-musl.tar.gz"
-	case "linux/arm":
-		target = "arm-unknown-linux-musleabihf.tar.gz"
-	case "darwin/amd64":
-		target = "x86_64-apple-darwin.tar.gz"
-	case "darwin/arm64":
-		target = "aarch64-apple-darwin.tar.gz"
-	default:
-		return "", fmt.Errorf("bore auto-install is not available for %s/%s; please install bore manually", runtime.GOOS, runtime.GOARCH)
-	}
-
-	relData, err := downloadBytes("https://api.github.com/repos/ekzhang/bore/releases/latest", 2<<20)
-	if err != nil {
-		return "", fmt.Errorf("could not query bore release: %w", err)
-	}
-	var rel struct {
-		Assets []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.Unmarshal(relData, &rel); err != nil {
-		return "", err
-	}
-	var dlURL string
-	for _, as := range rel.Assets {
-		if strings.Contains(as.Name, target) {
-			dlURL = as.BrowserDownloadURL
-			break
-		}
-	}
-	if dlURL == "" {
-		return "", fmt.Errorf("no bore release asset found for %s", target)
-	}
-	data, err := downloadBytes(dlURL, 50<<20)
-	if err != nil {
-		return "", fmt.Errorf("could not download bore: %w", err)
-	}
-	dst := filepath.Join(a.dropToolsDir(), dropExeName("bore"))
-	if strings.HasSuffix(target, ".zip") {
-		if err := extractSingleFromZip(data, "bore.exe", dst); err != nil {
-			return "", err
-		}
-	} else {
-		if err := extractSingleFromTarGz(data, "bore", dst); err != nil {
-			return "", err
-		}
-	}
-	logf("drop tunnel: installed bore to %s", dst)
-	return dst, nil
-}
-
 func downloadBytes(rawURL string, maxBytes int64) ([]byte, error) {
 	hc := &http.Client{Timeout: 2 * time.Minute}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
@@ -699,28 +619,6 @@ func downloadBytes(rawURL string, maxBytes int64) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
-}
-
-func extractSingleFromZip(data []byte, wantName, dst string) error {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return err
-	}
-	for _, f := range zr.File {
-		if strings.EqualFold(filepath.Base(f.Name), wantName) {
-			rc, err := f.Open()
-			if err != nil {
-				return err
-			}
-			b, err := io.ReadAll(rc)
-			_ = rc.Close()
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(dst, b, 0o755)
-		}
-	}
-	return fmt.Errorf("%s not found in zip archive", wantName)
 }
 
 func extractSingleFromTarGz(data []byte, wantName, dst string) error {
@@ -818,8 +716,6 @@ func (a *App) hDropTunnelInstall(w http.ResponseWriter, r *http.Request, c *Ctx)
 	switch normalizeDropTunnelProvider(in.Provider) {
 	case dropTunnelCloudflare:
 		tool = "cloudflared"
-	case dropTunnelBore:
-		tool = "bore"
 	default:
 		fail(w, 400, "no install needed for this provider")
 		return
