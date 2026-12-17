@@ -462,6 +462,7 @@ func (a *App) dropGuestHandler() http.Handler {
 func (a *App) dropPortLoop() {
 	time.Sleep(4 * time.Second)
 	upnpMappedPort := 0
+	upnpCheckTick := 0
 	for {
 		a.mu.Lock()
 		inSite := a.inSite()
@@ -487,14 +488,18 @@ func (a *App) dropPortLoop() {
 			a.stopAllDropTunnels()
 		}
 		if want && upnp {
-			if upnpMappedPort != cfg.Port {
-				if upnpMap(cfg.Port, "TCP", "Action Tunnel File Drop") == nil {
+			if upnpMappedPort != cfg.Port || upnpCheckTick%8 == 0 {
+				if _, err := upnpEnsure(cfg.Port, "TCP", "Action Tunnel File Drop"); err == nil {
 					upnpMappedPort = cfg.Port
+				} else if upnpMappedPort != cfg.Port {
+					logf("drop: UPnP map TCP %d failed: %v", cfg.Port, err)
 				}
 			}
+			upnpCheckTick++
 		} else if upnpMappedPort > 0 {
 			upnpUnmap(upnpMappedPort, "TCP")
 			upnpMappedPort = 0
+			upnpCheckTick = 0
 		}
 		if want {
 			a.reconcileDropTunnels()
