@@ -124,8 +124,18 @@ function xfIcon(P,e,sz){
  if(e.store)return `<span class="xdev">${svg(e.store.type==="cloud"?"cloud":"nas",Math.round(sz*.62))}</span>`;
  if(e.dir)return xfFolder(sz,e.share?(e.sys?"#8a93a0":"#4a9eef"):undefined);
  const vt=!P.cached&&sz>=48&&xfVidThumb(P,e.name);
- if(!P.cached&&(xfThumbable(e.name)||vt)&&sz>=48)return `<span class="xthumb${vt?" vid":""}" style="height:${sz}px"><img loading="lazy" decoding="async" alt="" src="/api/fs/thumb?loc=${encodeURIComponent(joinLoc(P.loc,e.name))}" onerror="const c=this.closest('.xic');if(c)c.innerHTML=c.dataset.f">${vt?`<i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i>`:""}</span>`;
+ if(!P.cached&&(xfThumbable(e.name)||vt)&&sz>=48)return `<span class="xthumb${vt?" vid":""}" style="height:${sz}px"><img decoding="async" alt="" data-thumb="/api/fs/thumb?loc=${encodeURIComponent(joinLoc(P.loc,e.name))}">${vt?`<i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i>`:""}</span>`;
  return xfPage(sz,e)}
+function xfThumbPump(){XF.tin=XF.tin||0;XF.tq=XF.tq||[];
+ while(XF.tin<3&&XF.tq.length){const im=XF.tq.shift();if(!im.isConnected||!im.dataset.thumb)continue;
+  const u=im.dataset.thumb;delete im.dataset.thumb;XF.tin++;
+  const done=()=>{XF.tin=Math.max(0,XF.tin-1);xfThumbPump()};
+  im.onload=done;im.onerror=()=>{const c=im.closest(".xic");if(c)c.innerHTML=c.dataset.f;done()};im.src=u}}
+function xfThumbQueue(el){const body=el.querySelector(".xbody");if(!body)return;const imgs=[...body.querySelectorAll("img[data-thumb]")];if(!imgs.length)return;
+ XF.tq=(XF.tq||[]).filter(x=>x.isConnected);
+ const enq=im=>{if(im.dataset.thumb&&!XF.tq.includes(im))XF.tq.push(im);xfThumbPump()};
+ if(typeof IntersectionObserver==="function"){const io=new IntersectionObserver(ents=>{for(const en of ents)if(en.isIntersecting){io.unobserve(en.target);enq(en.target)}},{root:body,rootMargin:"200px"});imgs.forEach(im=>io.observe(im))}
+ else imgs.forEach(enq)}
 function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;const list=XF.view==="list",z=list?20:XF.zoom,vis=xfVisible(P);
  const fav=XF.favs.includes(P.loc);
  const bad=xfBad(P.loc);el.classList.toggle("act",XF.act===i);el.classList.toggle("bad",!!bad);el.dataset.dloc=xfLocRoot(P.loc)&&!P.cached?P.loc:"";
@@ -139,6 +149,7 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;c
    const ub=e.vloc&&xfBad(e.vloc)?" unav":"";
    return list?`<div class="xrow xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
     :`<div class="xtile xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${e.vloc&&xfBad(e.vloc)?'<span class="xsub xred">'+svg("warn",12)+' Not available</span>':e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
+ xfThumbQueue(el);
  if(XF.act===i){xfInfo();xfStatus()}}
 function xfDrawAll(){[0,1].forEach(xfPane);xfSide()}
 
@@ -156,7 +167,7 @@ async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return
  const kv=r=>`<dl class="xkv">${r.filter(x=>x&&x[1]!=="").map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
  let h=`<div class="xih">${svg("info",14)}<b>Info</b></div>`;
  if(sel.length===1){const e=sel[0],loc=xfEntLoc(P,e),k=fkind(e.name);
-  const pv=!e.dir&&!P.cached&&k==="image"&&/\.(jpe?g|png|gif|webp|bmp|svg|avif)$/i.test(e.name)&&e.size<=8<<20?`<img src="/api/fs/read?preview=1&loc=${encodeURIComponent(loc)}" alt="" onerror="this.onerror=null;this.src='/api/fs/thumb?loc=${encodeURIComponent(loc)}'">`:!e.dir&&!P.cached&&(k==="video"||xfThumbable(e.name))?`<img src="/api/fs/thumb?loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:xfIcon(P,e,96);
+  const pv=!e.dir&&!P.cached&&(k==="video"||xfThumbable(e.name))?`<img src="/api/fs/thumb?loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:!e.dir&&!P.cached&&k==="image"&&/\.(webp|bmp|svg|avif)$/i.test(e.name)&&e.size<=8<<20?`<img src="/api/fs/read?preview=1&loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:xfIcon(P,e,96);
   h+=`<div class="xprev">${pv}</div><div class="xiname">${esc(e.name)}</div>`+kv([["Type",e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":(fext(e.name).toUpperCase()||"File")+" file"],["Size",e.dir?(e.tree?bytes(e.tree):`<span id="xisz" class="muted">${e.vloc&&!xfLocRoot(e.vloc)?"":"…"}</span>`):bytes(e.size)+` <span class="muted">(${(e.size||0).toLocaleString()} bytes)</span>`],["Modified",e.mod?esc(when(e.mod)):""],["Location",esc(e.vloc?"":locLabel(P.loc))]]);
   if(e.dev)h+=kv([["Status",e.off?"Asleep":"Online"],["Shared folders",String((XF.roots.nodes.find(n=>"n/"+n.id===e.vloc)||{folders:[]}).folders.length)]]);
   if(e.store&&e.store.free)h+=kv([["Free",bytes(e.store.free)]]);
