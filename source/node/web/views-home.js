@@ -108,7 +108,7 @@ ACT.homeCustomize=async()=>{const hid=homeHidden(),items=[...S.site.nodes.map(n=
   onOk:(_,d)=>{const hide=[...d.querySelectorAll("[data-hvis]")].filter(i=>!i.checked).map(i=>i.dataset.hvis);try{localStorage.setItem("at_home_hide",JSON.stringify(hide))}catch(e){}route()}})};
 ACT.pwr=async(a,b)=>{const n=nodeById(a),act=POWER_ACTS.find(x=>x[0]===b.dataset.a);
  const why=act[0]==="shutdown"?` It turns off completely${n.wake==="ready"?"; you can wake it again from here":"; someone may need to press its power button to turn it back on"}.${n.relay?" It is the Cluster Master right now: phones away from home lose their connection until another device takes over.":""}`:"";
- if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 3 seconds to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
+ if(!await dialog({title:`${act[1]} · ${n.name}`,body:`<p>${esc(act[1])} <b>${esc(n.name)}</b>?${why}</p><p class="small muted">Hold the button for 1 second to send.</p>`,ok:"Hold to "+act[1].toLowerCase(),okDanger:!!act[4],hold:true}))return;
  await sendPower(a,{action:act[0]});toast(act[1]+": sent to "+n.name)};
 ACT.devInfo=async a=>{const n=nodeById(a),m=S.metrics[a];
  await dialog({title:n.name,cancel:"Close",body:`${n.desc?`<p>${esc(n.desc)}</p>`:""}<dl class="kv"><dt>Status</dt><dd>${n.online?'<span class="good">Online</span>':notAnswering(n)?'<span class="warn">Seen, but not answering</span>':esc(offLabel(n))+" · seen "+ago(n.lastSeen)}</dd>
