@@ -317,7 +317,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .mgrid .tile .rz{position:absolute;right:2px;bottom:2px;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,var(--accent) 50%);border-radius:0 0 8px 0}
 .mgrid .tile.dragging{transition:none;z-index:10;box-shadow:0 12px 32px rgba(0,0,0,.35);opacity:.95;cursor:grabbing}
 .tile-ph{position:absolute;left:0;top:0;border:2px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,transparent);transition:transform .12s}
-.mgrid .tile .big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.mgrid .tile .li{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.mgrid .tile .big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.mgrid .tile .li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;align-items:center;min-width:0}.mgrid .tile .li>:first-child{min-width:0;max-width:100%}.mgrid .tile .li>:last-child{flex-shrink:0;white-space:nowrap;margin-left:auto}
 /* 0.7.6 */
 .sigrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}.sigrid .card{padding:10px 12px;min-width:0}.sigrid .kv{grid-template-columns:minmax(0,auto) minmax(55%,1fr);gap:6px 12px}.sigrid .kv dt{color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .mgrid .tile .tb2.sc{padding-right:8px}
@@ -339,7 +339,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .fitbox{container-type:size;width:100%;gap:2px}
 .mgrid .tile .tb2:has(>.tscale){position:relative;overflow:hidden;padding-right:0}.mgrid .tile .tscale{position:absolute;transform-origin:0 0;display:flex;flex-direction:column;gap:4px;overflow:hidden auto;min-height:0}
 .wolw{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;container-type:size;padding:4px}.wolw .fitv{display:flex;align-items:center;gap:6px;font-weight:700;line-height:1.1;white-space:nowrap;max-width:100%;overflow:hidden;font-size:clamp(12px,min(11cqw,32cqh),44px)}.wolw .fitl{font-size:clamp(9px,min(7cqw,16cqh),16px)}.mgrid .tile .wolw{height:100%;border-radius:10px}.wolw .fitv svg{width:1em;height:1em}
-.fitbox .fitv{font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05;font-size:clamp(13px,min(24cqw,46cqh),34px);white-space:nowrap}
+.fitbox .fitv{font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05;font-size:clamp(13px,min(24cqw,46cqh),34px);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .fitbox .fitl{font-size:clamp(9px,min(10cqw,18cqh),13px);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
 .dashg.dstack{display:flex;flex-direction:column;gap:3px;flex:0 0 44%;min-height:0}
 .dstk{display:grid;grid-template-columns:32px 1fr 46px;align-items:center;gap:6px;flex:1;min-height:0}.dstk .num{text-align:right}
@@ -359,7 +359,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .mgrid .tile{cursor:default}
 .mgrid .tile .center{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center;min-width:0}
 .mgrid .tile .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mgrid .tile .cores{display:grid;grid-template-columns:repeat(auto-fill,minmax(18px,1fr));gap:3px}
-.mgrid .tile .spark{height:40px}.tile .kv{font-size:12px}
+.mgrid .tile .spark{height:40px}.tile .kv{font-size:12px;grid-template-columns:minmax(0,auto) minmax(50%,1fr);gap:4px 10px}.tile .kv dt{min-width:0;overflow-wrap:anywhere}
 .addgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
 #winbar{display:none}
 body.framed #winbar{display:flex;position:fixed;top:0;right:0;z-index:50;height:40px;align-items:center}
