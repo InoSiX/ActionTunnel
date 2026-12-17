@@ -29,6 +29,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
+import android.view.Surface
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -144,6 +147,9 @@ object NativeVoice {
     var level by mutableFloatStateOf(-90f)
     var tick by mutableIntStateOf(0)
     var target by mutableStateOf(VoiceTarget())
+    val hiddenShares = mutableStateMapOf<Long, Boolean>()
+    private var videoWanted = false
+    private val watchedCodecs = HashMap<Long, String>()
 
     /** The channel to stay in (a watch room's voice), or "" for wherever the person goes. */
     var wantChan = ""
@@ -197,8 +203,9 @@ object NativeVoice {
         send(jobj("t" to "bye"))
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
-        Mic.stop(); Speaker.stop()
-        ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); held = false; speaking = false; target = VoiceTarget() }
+        Mic.stop(); Speaker.stop(); ScreenViewer.stopAll()
+        videoWanted = false; watchedCodecs.clear()
+        ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); hiddenShares.clear(); held = false; speaking = false; target = VoiceTarget() }
         VoiceService.stop(AppState.ctx)
     }
 
@@ -228,9 +235,15 @@ object NativeVoice {
             ui { if (g == gen) onJson(m) }
         }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (g != gen || deaf) return
+            if (g != gen) return
             val b = bytes.toByteArray()
-            if (b.size < 6) return
+            if (b.size > 9 && b[0] == (-1).toByte() && b[1] == (-1).toByte() && b[2] == (-1).toByte() && b[3] == (-1).toByte()) {
+                val sess = ByteBuffer.wrap(b, 4, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
+                val key = (b[8].toInt() and 1) != 0
+                ScreenViewer.frame(sess, key, b, 9, b.size - 9)
+                return
+            }
+            if (deaf || b.size < 6) return
             val s = ByteBuffer.wrap(b, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
             if (s !in sessMuted) Speaker.frame(s, b, 5, b.size - 5)
             val until = System.currentTimeMillis() + 350
@@ -239,12 +252,14 @@ object NativeVoice {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
+            ScreenViewer.stopAll(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
             VLog.i("socket closed: $code $reason")
+            ScreenViewer.stopAll(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection closed ($code ${reason.ifEmpty { "no reason" }})"); status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
@@ -262,11 +277,12 @@ object NativeVoice {
                 if (wantChan.isNotEmpty()) send(jobj("t" to "mkchan", "name" to wantChan))
                 if (muted || deaf) send(jobj("t" to if (deaf) "deaf" else "mute", "on" to true))
                 Mic.update(); VoiceService.refresh()
+                syncVideo()
             }
             "state" -> {
                 m.a("users").objs().forEach { users[it.optLong("session")] = it }
                 m.a("channels").objs().forEach { chans[it.optLong("id")] = it }
-                people()
+                people(); syncVideo()
             }
             "user" -> {
                 val s = m.optLong("session"); val old = users[s]
@@ -283,7 +299,7 @@ object NativeVoice {
                 }
                 val n = JSONObject(old?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }
                 users[s] = n
-                people()
+                people(); syncVideo()
             }
             "userGone" -> {
                 val s = m.optLong("session")
@@ -296,9 +312,9 @@ object NativeVoice {
                     note("${it.s("name")} " + if (m.s("by").isNotEmpty()) "was removed by ${m.s("by")}" + (if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else "") else "left")
                     if (it.optLong("channel") == myChannel()) Sounds.leave()
                 }
-                users.remove(s); talking.remove(s)
+                users.remove(s); talking.remove(s); hiddenShares.remove(s)
                 if (target.session == s) target = VoiceTarget()
-                people()
+                people(); syncVideo()
             }
             "channel" -> { val id = m.optLong("id"); val n = JSONObject(chans[id]?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }; chans[id] = n }
             "channelGone" -> { val id = m.optLong("id"); chans.remove(id); perms.remove(id); if (target.chan == id) target = VoiceTarget() }
@@ -327,6 +343,37 @@ object NativeVoice {
             if (p.vol != 1f) sessGain[s] = p.vol
             if (p.mute) sessMuted.add(s)
         }
+    }
+
+    /** Syncs screen-share video subscription with who is sharing in the current channel. */
+    fun syncVideo() {
+        val ch = myChannel()
+        val active = if (!connected) emptyMap() else users.values
+            .filter { val s = it.optLong("session"); s != me && it.optLong("channel") == ch && it.s("share").isNotEmpty() && hiddenShares[s] != true }
+            .associate { it.optLong("session") to it.s("share") }
+        ScreenViewer.sync(active)
+        val want = active.isNotEmpty()
+        if (want != videoWanted) {
+            videoWanted = want
+            send(jobj("t" to "video", "on" to want))
+        }
+        watchedCodecs.keys.filter { it !in active }.forEach { watchedCodecs.remove(it) }
+        active.forEach { (s, codec) ->
+            if (watchedCodecs[s] != codec) {
+                watchedCodecs[s] = codec
+                requestKeyFrame(s)
+            }
+        }
+    }
+
+    fun isShareHidden(session: Long) = hiddenShares[session] == true
+    fun setShareHidden(session: Long, hide: Boolean) {
+        if (hide) hiddenShares[session] = true else hiddenShares.remove(session)
+        syncVideo()
+        tick++
+    }
+    fun requestKeyFrame(session: Long) {
+        if (connected) send(jobj("t" to "vkey", "session" to session))
     }
 
     private fun note(t: String) { log.add(VoiceMsg("", t, sys = true)); trim() }
@@ -847,7 +894,210 @@ fun TalkButton(modifier: Modifier = Modifier, onDark: Boolean = false) {
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Icon(if (v.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Decodes and renders shared screens received over the voice WebSocket (`[FF FF FF FF][session 4][flags 1][data]`).
+ */
+object ScreenViewer {
+    class ScreenState {
+        var aspect by mutableFloatStateOf(16f / 9f)
+        var live by mutableStateOf(false)
+        var err by mutableStateOf("")
+    }
+
+    private class Packet(val key: Boolean, val data: ByteArray)
+
+    private class Slot(val session: Long, var codec: String) {
+        val state = ScreenState()
+        val queue = LinkedBlockingQueue<Packet>(60)
+        @Volatile var surface: Surface? = null
+        @Volatile var resetRequested = false
+        @Volatile var running = true
+        var thread: Thread? = null
+
+        fun start() {
+            if (thread != null) return
+            thread = Thread({ loop() }, "voice-video-$session").apply { isDaemon = true; start() }
+        }
+
+        fun stop() {
+            running = false
+            queue.clear()
+            thread?.interrupt()
+            thread = null
+        }
+
+        private fun mimeFor(c: String): String = when {
+            c.startsWith("avc1", ignoreCase = true) -> MediaFormat.MIMETYPE_VIDEO_AVC
+            c.startsWith("vp8", ignoreCase = true) -> MediaFormat.MIMETYPE_VIDEO_VP8
+            c.startsWith("vp09", ignoreCase = true) || c.startsWith("vp9", ignoreCase = true) -> MediaFormat.MIMETYPE_VIDEO_VP9
+            c.startsWith("hev1", ignoreCase = true) || c.startsWith("hvc1", ignoreCase = true) -> MediaFormat.MIMETYPE_VIDEO_HEVC
+            else -> MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+
+        private fun loop() {
+            var dec: MediaCodec? = null
+            var curSurface: Surface? = null
+            var curCodec = ""
+            var waitKey = true
+            var ptsUs = 0L
+            val info = MediaCodec.BufferInfo()
+
+            fun releaseDec() {
+                try { dec?.stop() } catch (_: Exception) {}
+                try { dec?.release() } catch (_: Exception) {}
+                dec = null
+                curSurface = null
+                waitKey = true
+            }
+
+            try {
+                while (running) {
+                    val s = surface
+                    if (s == null || !s.isValid) {
+                        if (dec != null) releaseDec()
+                        Thread.sleep(25)
+                        continue
+                    }
+                    if (resetRequested || s !== curSurface || codec != curCodec) {
+                        resetRequested = false
+                        releaseDec()
+                        curSurface = s
+                        curCodec = codec
+                        main.post { state.live = false; state.err = "" }
+                        try {
+                            val fmt = MediaFormat.createVideoFormat(mimeFor(curCodec), 1280, 720)
+                            val mc = MediaCodec.createDecoderByType(mimeFor(curCodec))
+                            mc.configure(fmt, s, null, 0)
+                            mc.start()
+                            dec = mc
+                            waitKey = true
+                            NativeVoice.requestKeyFrame(session)
+                        } catch (e: Exception) {
+                            VLog.w("screen decoder init failed ($curCodec): $e")
+                            main.post { state.err = "Cannot decode this screen ($curCodec)." }
+                            releaseDec()
+                            Thread.sleep(500)
+                            continue
+                        }
+                    }
+
+                    val pkt = queue.poll(30, TimeUnit.MILLISECONDS) ?: continue
+                    val mc = dec ?: continue
+                    if (waitKey) {
+                        if (!pkt.key) continue
+                        waitKey = false
+                    }
+                    try {
+                        val inIdx = mc.dequeueInputBuffer(10_000)
+                        if (inIdx >= 0) {
+                            val buf = mc.getInputBuffer(inIdx)
+                            if (buf != null) {
+                                buf.clear()
+                                if (pkt.data.size <= buf.capacity()) {
+                                    buf.put(pkt.data)
+                                    ptsUs += 66_666L
+                                    mc.queueInputBuffer(inIdx, 0, pkt.data.size, ptsUs, if (pkt.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                                } else {
+                                    mc.queueInputBuffer(inIdx, 0, 0, ptsUs, 0)
+                                }
+                            }
+                        }
+                        var outIdx = mc.dequeueOutputBuffer(info, 0)
+                        while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                                val f = mc.outputFormat
+                                val w = if (f.containsKey("crop-right") && f.containsKey("crop-left")) {
+                                    f.getInteger("crop-right") - f.getInteger("crop-left") + 1
+                                } else f.getInteger(MediaFormat.KEY_WIDTH)
+                                val h = if (f.containsKey("crop-bottom") && f.containsKey("crop-top")) {
+                                    f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1
+                                } else f.getInteger(MediaFormat.KEY_HEIGHT)
+                                if (w > 0 && h > 0) {
+                                    val ratio = w.toFloat() / h.toFloat()
+                                    main.post { state.aspect = ratio }
+                                }
+                            } else if (outIdx >= 0) {
+                                mc.releaseOutputBuffer(outIdx, true)
+                                if (!state.live) main.post { state.live = true }
+                            }
+                            outIdx = mc.dequeueOutputBuffer(info, 0)
+                        }
+                    } catch (e: Exception) {
+                        VLog.w("screen decode error: $e")
+                        releaseDec()
+                        main.post { state.live = false }
+                        NativeVoice.requestKeyFrame(session)
+                    }
+                }
+            } catch (_: InterruptedException) {
+            } finally {
+                releaseDec()
+            }
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val slots = ConcurrentHashMap<Long, Slot>()
+
+    fun state(session: Long, codec: String): ScreenState {
+        val slot = slots.computeIfAbsent(session) { Slot(session, codec).also { it.start() } }
+        if (slot.codec != codec) {
+            slot.codec = codec
+            slot.resetRequested = true
+        }
+        return slot.state
+    }
+
+    fun sync(active: Map<Long, String>) {
+        slots.keys.filter { it !in active }.forEach { s ->
+            slots.remove(s)?.stop()
+        }
+        active.forEach { (s, codec) ->
+            val slot = slots[s]
+            if (slot == null) {
+                slots[s] = Slot(s, codec).also { it.start() }
+            } else if (slot.codec != codec) {
+                slot.codec = codec
+                slot.resetRequested = true
+            }
+        }
+    }
+
+    fun attachSurface(session: Long, codec: String, surface: Surface) {
+        val slot = slots.computeIfAbsent(session) { Slot(session, codec).also { it.start() } }
+        slot.codec = codec
+        slot.surface = surface
+        slot.resetRequested = true
+    }
+
+    fun detachSurface(session: Long, surface: Surface) {
+        val slot = slots[session] ?: return
+        if (slot.surface === surface) {
+            slot.surface = null
+            main.post { slot.state.live = false }
+        }
+    }
+
+    fun frame(session: Long, key: Boolean, src: ByteArray, off: Int, len: Int) {
+        val slot = slots[session] ?: return
+        if (len <= 0) return
+        val copy = src.copyOfRange(off, off + len)
+        if (!slot.queue.offer(Packet(key, copy))) {
+            // Drop stale buffered frames if behind, keeping the newest keyframe
+            if (key) {
+                slot.queue.clear()
+                slot.queue.offer(Packet(true, copy))
+            }
+        }
+    }
+
+    fun stopAll() {
+        slots.values.forEach { it.stop() }
+        slots.clear()
     }
 }
 
