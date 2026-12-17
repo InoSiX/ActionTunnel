@@ -89,6 +89,7 @@ function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP
 const popPixel=()=>WV&&!(window.webkit&&window.webkit.messageHandlers);
 function popGlass(){if(!POP)return;const solid=popSolid(),a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
  if(fa<1)r.style.setProperty("--popfade",fa.toFixed(2));else r.style.removeProperty("--popfade");
+ if(a<1)r.style.setProperty("--popbar-fg",a.toFixed(2));else r.style.removeProperty("--popbar-fg");
  if(a>=1&&ta>=1&&fa>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
  const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";const mix=(c,x)=>`color-mix(in srgb, ${c} ${Math.round(x*100)}%, transparent)`;
  r.style.setProperty("--bg",mix(v.bg,a));r.style.setProperty("--popbar",mix(v.surface,a));

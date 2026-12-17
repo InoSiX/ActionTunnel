@@ -407,7 +407,7 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
 #popbar{display:none}
 body.popwin #app{grid-template-columns:1fr!important;grid-template-rows:40px minmax(0,1fr)}
 body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
-body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0}
+body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0;opacity:var(--popbar-fg,1);transition:opacity .12s}
 body.popwin #popbar>b,body.popwin #popbar>.pbicon{app-region:drag;-webkit-app-region:drag;align-self:stretch;align-items:center}body.popwin #popbar>b{line-height:39px}
 body.popwin #popbar b{font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.popwin #popbar button{width:36px;height:32px;border:0;background:none;color:var(--muted);border-radius:8px;display:grid;place-items:center}
