@@ -42,12 +42,21 @@ const peerSNI = "peer.actiontunnel.invalid"
 
 // ClusterCertCfg: signed record "settings"/"clustercert" (the master only).
 type ClusterCertCfg struct {
-	Src     string `json:"src,omitempty"`     // "router" (default), "paste", "off"
+	Src     string `json:"src,omitempty"`     // "router" (default), "paste", "acme" (0.9.5), "off"
 	Conn    string `json:"conn,omitempty"`    // the ASUS router addon to copy from ("" = the first one)
 	VPNConn string `json:"vpnConn,omitempty"` // the router the VPN's certificate comes from ("" = the cluster's)
 	CertPEM string `json:"certPem,omitempty"` // pasted
 	KeyPEM  string `json:"keyPem,omitempty"`
 	NoServe bool   `json:"noServe,omitempty"` // only on the front door, not on the devices' own ports
+	// 0.9.5: from a free certificate authority (clustercert_acme.go)
+	ACMECA       string   `json:"acmeCa,omitempty"`       // "letsencrypt" (default), "zerossl", "google", "letsencrypt-staging", "custom"
+	ACMEURL      string   `json:"acmeUrl,omitempty"`      // the ACME directory, for "custom"
+	ACMEEmail    string   `json:"acmeEmail,omitempty"`    // the account's contact (needed by ZeroSSL)
+	ACMENames    []string `json:"acmeNames,omitempty"`    // "" = the cluster's internet name (DDNS)
+	ACMEChal     string   `json:"acmeChal,omitempty"`     // "auto" (default), "tls", "http", "cloudflare", "duckdns"
+	ACMEDNSToken string   `json:"acmeDnsToken,omitempty"` // the DNS host's API token
+	EABKid       string   `json:"eabKid,omitempty"`       // external account binding (ZeroSSL, Google, others)
+	EABHMAC      string   `json:"eabHmac,omitempty"`
 	set     bool   // a record exists (not stored)
 }
 
@@ -257,6 +266,7 @@ func clusterCertForSNI(sni string) *tls.Certificate {
 // for its names and with own otherwise.
 func withClusterCert(own tls.Certificate) *tls.Config {
 	return &tls.Config{Certificates: []tls.Certificate{own}, MinVersion: tls.VersionTLS12,
+		GetConfigForClient: acmeALPNConfig, // 0.9.5: a free certificate authority checking the name (TLS-ALPN-01)
 		GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return clusterCertForSNI(h.ServerName), nil // nil: the device's own (Certificates)
 		}}
@@ -299,6 +309,18 @@ func (a *App) clusterCertRound(now bool) error {
 		ccClear("main")
 	case "paste":
 		keep(ccInstall("main", []byte(cfg.CertPEM), []byte(cfg.KeyPEM), "paste", ""))
+	case "acme":
+		switch keeper {
+		case "fetch":
+			keep(a.ccACME("main", cfg, now))
+		case "copy":
+			a.ccLoadSavedAs("main", "", "acme")
+			if other != "" {
+				keep(a.ccCopyFrom(other, "main", now))
+			}
+		default:
+			ccClear("main")
+		}
 	default:
 		switch keeper {
 		case "fetch":
@@ -332,7 +354,9 @@ func (a *App) clusterCertRound(now bool) error {
 }
 
 // ccLoadSaved: the copy on disk, when nothing is in use yet.
-func (a *App) ccLoadSaved(slot, conn string) {
+func (a *App) ccLoadSaved(slot, conn string) { a.ccLoadSavedAs(slot, conn, "router") }
+
+func (a *App) ccLoadSavedAs(slot, conn, source string) {
 	cc.Lock()
 	have := cc.slots[slot] != nil && cc.slots[slot].cert != nil
 	cc.Unlock()
@@ -340,7 +364,7 @@ func (a *App) ccLoadSaved(slot, conn string) {
 		return
 	}
 	if c, k, err := readClusterCert(a.dir, slot); err == nil {
-		ccInstall(slot, c, k, "router", conn)
+		ccInstall(slot, c, k, source, conn)
 	}
 }
 
@@ -508,7 +532,12 @@ func (a *App) hClusterCert(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if hasKey {
 		cfg.KeyPEM = "set"
 	}
-	writeJSON(w, 200, map[string]any{"cfg": cfg, "saved": cfg.set, "status": clusterCertStatus(), "routers": routers, "holder": holder,
+	cfg.ACMEDNSToken, cfg.EABHMAC = acmeSecretMark(cfg.ACMEDNSToken), acmeSecretMark(cfg.EABHMAC)
+	cas := []map[string]string{}
+	for _, id := range []string{"letsencrypt", "zerossl", "google", "letsencrypt-staging"} {
+		cas = append(cas, map[string]string{"id": id, "name": acmeCAs[id].name})
+	}
+	writeJSON(w, 200, map[string]any{"cfg": cfg, "saved": cfg.set, "acmeCas": cas, "acmeHttpPort": a.acmeHTTPPort(), "status": clusterCertStatus(), "routers": routers, "holder": holder,
 		"holderName": a.nodeNameOf(holder), "isHolder": holder == self, "keeper": keeper, "ddns": ddns})
 }
 
@@ -523,7 +552,7 @@ func (a *App) hClusterCertSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	switch in.Src {
-	case "", "router", "paste", "off":
+	case "", "router", "paste", "acme", "off":
 	default:
 		fail(w, 400, "unknown certificate source")
 		return
@@ -549,6 +578,21 @@ func (a *App) hClusterCertSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	} else {
 		in.CertPEM, in.KeyPEM = "", ""
+	}
+	if in.Src == "acme" { // 0.9.5
+		in.ACMEDNSToken = acmeKeepSecret(in.ACMEDNSToken, old.ACMEDNSToken)
+		in.EABHMAC = acmeKeepSecret(in.EABHMAC, old.EABHMAC)
+		in.ACMEEmail, in.EABKid, in.ACMEURL = strings.TrimSpace(in.ACMEEmail), strings.TrimSpace(in.EABKid), strings.TrimSpace(in.ACMEURL)
+		if in.ACMEEmail != "" && (!strings.Contains(in.ACMEEmail, "@") || strings.ContainsAny(in.ACMEEmail, " <>")) {
+			fail(w, 400, "that email address does not look right")
+			return
+		}
+		if err := acmeCheckCfg(&in, a.acmeNamesLocked(in)); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	} else {
+		in.ACMECA, in.ACMEURL, in.ACMEEmail, in.ACMENames, in.ACMEChal, in.ACMEDNSToken, in.EABKid, in.EABHMAC = "", "", "", nil, "", "", "", ""
 	}
 	known := map[string]bool{"": true}
 	for _, rt := range a.asusRoutersLocked() {

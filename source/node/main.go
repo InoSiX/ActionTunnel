@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	version       = "0.9.4"
+	version       = "0.9.5"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
@@ -669,7 +669,7 @@ func (a *App) routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}[filepath.Ext(name)]
+		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8"}[filepath.Ext(name)]
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(b)
@@ -683,6 +683,14 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
 	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
 	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
+	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
+	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
+	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)
+	m.HandleFunc("GET /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
+	m.HandleFunc("POST /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
+	m.HandleFunc("GET /api/peer/wmedia", a.peer(a.hPeerWatchMedia))
+	m.HandleFunc("POST /api/peer/wguestend", a.peer(a.hPeerWatchGuestEnd))
+	watchGuestGone = a.wgVoiceEnd
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
 	m.HandleFunc("POST /api/setup", a.hSetup)
@@ -759,6 +767,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/watch", node("files.read", a.hWatch))
 	m.HandleFunc("GET /api/watch/room", node("", a.hWatchRoom))
 	m.HandleFunc("POST /api/watch/ctl", node("", a.hWatchCtl))
+	m.HandleFunc("GET /api/watch/guests", node("", a.hWatchGuests)) // 0.9.5: guest links to a room
+	m.HandleFunc("POST /api/watch/guests", node("", a.hWatchGuests))
+	m.HandleFunc("DELETE /api/watch/guests", node("", a.hWatchGuests))
 	m.HandleFunc("GET /api/watch/marks", site("", a.hWatchMarks)) // 0.8.0: a video's bookmarks
 	m.HandleFunc("POST /api/watch/marks", site("", a.hWatchMarks))
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))
@@ -1019,7 +1030,7 @@ func (a *App) routes() http.Handler {
 			a.mu.Unlock()
 		}
 		h.Set("Strict-Transport-Security", "max-age=31536000")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && !privateIP(clientIP(r)) {
 			noteInboundHTTP(la, r.RemoteAddr) // 0.8.2: which of its addresses the router forwards to
 		}

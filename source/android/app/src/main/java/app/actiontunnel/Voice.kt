@@ -157,6 +157,12 @@ object NativeVoice {
     private var lastTry = 0L
     private var healAt = 0L
     private var pingAt = 0L
+    // 0.9.5: latency, phone to the device it is connected to (timed here) and that device to the
+    // voice server (it tells us); everyone's shows next to their name
+    var rtt by mutableStateOf(0L)
+    var srv by mutableStateOf(0L)
+    val myLat get() = if (rtt > 0 || srv > 0) rtt + srv else 0L
+    fun sendPtt() = send(jobj("t" to "ptt", "on" to (VoiceCfg.mode == VoiceCfg.PTT)))
     private var loopOn = false
 
     // read by the player's thread: each person's volume (1 = as sent) and who is muted here
@@ -252,6 +258,7 @@ object NativeVoice {
                 VLog.i("voice ready (session $me)")
                 Speaker.start() // plays silence until someone talks: keeps call audio steady
                 rootPerms = m.optLong("perms", VP_TEXT or VP_MAKE_TEMP)
+                sendPtt(); pingAt = 0L
                 if (wantChan.isNotEmpty()) send(jobj("t" to "mkchan", "name" to wantChan))
                 if (muted || deaf) send(jobj("t" to if (deaf) "deaf" else "mute", "on" to true))
                 Mic.update(); VoiceService.refresh()
@@ -304,6 +311,8 @@ object NativeVoice {
                 if (!m.b("welcome")) { unread++; VoiceNotify.message(msg) }
             }
             "notice" -> note(m.s("text"))
+            "pong" -> { val d = System.currentTimeMillis() - m.optDouble("ts", 0.0).toLong(); if (d in 0..59_999) rtt = if (rtt == 0L) d else (rtt * 3 + d * 2) / 5 }
+            "lat" -> srv = m.optLong("server")
             "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
             "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
         }
@@ -331,7 +340,8 @@ object NativeVoice {
             delay(1000)
             val now = System.currentTimeMillis()
             talkUntil.forEach { (s, u) -> talking[s] = u }; talkUntil.clear()
-            if (connected && now - pingAt > 15_000) { pingAt = now; send(jobj("t" to "ping")) } // keeps routers from closing a quiet line
+            // keeps routers from closing a quiet line; 0.9.5: and times the trip (latency)
+            if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt)) }
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
             if (status == "off" && now - lastTry > 10_000) { VLog.i("reconnecting"); connect() }

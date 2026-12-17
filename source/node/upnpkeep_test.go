@@ -33,10 +33,10 @@ func TestUPnPMappingsAreRenewed(t *testing.T) {
 	oldG, oldAt := igdCache.g, igdCache.at
 	igdCache.g, igdCache.at = &igd{control: srv.URL + "/ctl", svc: "urn:schemas-upnp-org:service:WANIPConnection:1", local: "127.0.0.1"}, time.Now()
 	igdCache.Unlock()
-	oldEvery := upnpKeepEvery
-	upnpKeepEvery = 30 * time.Millisecond
+	oldEvery := upnpKeepEvery.Load()
+	upnpKeepEvery.Store(int64(30 * time.Millisecond))
 	defer func() {
-		upnpKeepEvery = oldEvery
+		upnpKeepEvery.Store(oldEvery)
 		igdCache.Lock()
 		igdCache.g, igdCache.at = oldG, oldAt
 		igdCache.Unlock()

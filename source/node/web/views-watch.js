@@ -90,6 +90,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
     <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
+    <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("link",16)}</button>
     <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
     <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
@@ -137,6 +138,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
+  invite:()=>wtInvite(W),
   set:()=>ACT.mbAudio(null,null,true),
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},
@@ -478,7 +480,8 @@ function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)re
  if(v.paused){W.progAt=Date.now();v.play().catch(()=>{const c=W.box.querySelector(".wtcover");c.style.display="";c.innerHTML=`<button class="btn pri" data-wt="go">${svg("play",16)}Join the playback</button><p class="xs muted" style="margin-top:8px">The ${WV?"app":"browser"} needs one click before it plays sound.</p>`})}}
 
 // the people in the room, each with a microphone that lights up while they talk
-function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLowerCase(),nk=(m.nick||"").toLowerCase();
+function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLowerCase(),nk=(m.nick||"").toLowerCase(),vn=(m.vname||"").toLowerCase();
+ if(m.guest)return vn?us.find(x=>(x.name||"").toLowerCase()===vn):null; // 0.9.5: "<name> (guest)" in voice
  return us.find(x=>{const n=(x.name||"").toLowerCase();return n===nk||n===u||n.startsWith(u+"@")||n.startsWith(u+" ")})}
 // 0.8.2: a panel floating at the top left of the picture, faint until the pointer is over it: who is in
 // the room and who hosts; the host can hand the room on, remove someone, or end the room
@@ -487,7 +490,7 @@ function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.
  if(!force&&sig===W.pplSig)return;
  if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
  el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
-  return `<div class="wtpr${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa"><button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button><button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
+  return `<div class="wtpr${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
   +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`)}
 
 // the room's chat: only its own channel
@@ -559,3 +562,37 @@ VIEWS.watch=V=>{const id=POP?POP.arg:S.sub;if(!POP&&!wtPhone()){ACT.popOut("watc
 
 // "#/pop/rooms": the rooms and Create room on their own (the Android app's Media player)
 VIEWS.rooms=V=>{document.body.classList.add("mediapop");V.innerHTML='<div id="wtlist" style="padding:12px"></div>';toolsWatch($("#wtlist"))};
+
+// ---- 0.9.5: guest links to a room: friends watch along in a web browser, without an account ----
+// As voice's Invite (ACT.mbInvite): a link (and QR code) that lasts the hours chosen or until the
+// room closes. Guests see the picture in step, the room's chat and who is in it, and can talk in
+// the room's voice channel; they never play, pause or host. The host, the link's maker and the
+// master or an administrator can remove a guest, or end a link (removing everyone it let in).
+function wtInvite(W){if(!W.room)return;dialog({title:"Invite guests to this room",cancel:"Close",wide:true,body:'<div id="wtgv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
+ init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);wtgList(W,d.querySelector("#wtgv"))}})}
+async function wtgList(W,box,err){const id=W.id;let r;try{r=await api(`/api/watch/guests?id=${encodeURIComponent(id)}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,wtHub())}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const links=r.links||[];
+ box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge, Firefox or Safari to watch this room with you, without Action Tunnel or an account. They type a name and see the picture in step with everyone, the room's chat, and can talk in its voice channel. Only the host plays and pauses.</p>
+  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
+  <label class="f">Lasts<select name="hours">${MBG_HOURS.map(x=>`<option value="${x[0]}"${x[0]===24?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label></div>
+  <p class="xs muted">A link also ends when the room closes.</p>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="wtgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="wtgerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${links.map(g=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.guests.length?g.guests.length+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-wtgend="${esc(g.id)}" title="End the link: everyone in by it leaves">End</button></div>
+   ${g.guests.map(x=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(x.name)} <span class="xs muted">(guest)</span></span><button class="btn sm ghost" type="button" data-wtgrm="${esc(x.sid)}" title="Remove ${esc(x.name)} from the room's picture, chat and voice">Remove</button></div>`).join("")}</div>`).join("")}</div>`:""}`;
+ const v=k=>box.querySelector(`[name="${k}"]`).value,del=async q=>{try{await api(`/api/watch/guests?id=${encodeURIComponent(id)}&device=${encodeURIComponent(S.me.node)}&${q}`,"DELETE",undefined,wtHub());wtgList(W,box)}catch(e){wtgList(W,box,e.message)}};
+ box.querySelectorAll("[data-wtgend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this guest link? Everyone who came in by it leaves the room.","End link",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.wtgend))});
+ box.querySelectorAll("[data-wtgrm]").forEach(b=>b.onclick=()=>{b.disabled=true;del("guest="+encodeURIComponent(b.dataset.wtgrm))});
+ box.querySelector("#wtgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#wtgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
+  try{const m=await api("/api/watch/guests","POST",{id,device:S.me.node,hours:+v("hours"),label:v("label").trim()},wtHub());await wtgMade(W,box,m)}
+  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
+async function wtgMade(W,box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/watch#"+m.token; // no internet address: this page's own (works at home)
+ const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="wtgback">${svg("plus",14)}Another link</button></div>`;
+ if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
+ else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
+  box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${copyField("Link",m.url,m.url)}
+   <p class="small">Friends open it (or scan the code) in Chrome, Edge, Firefox or Safari, type a name and watch along. It works until ${esc(when(m.exp))}, or until the room closes. Copy it now: it is shown only this once.</p>
+   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
+   ${navigator.share?`<div><button class="btn sm" type="button" id="wtgshare">Share…</button></div>`:""}</div></div>`+back;
+  const sh=box.querySelector("#wtgshare");if(sh)sh.onclick=()=>navigator.share({title:"Watch Together",text:"Watch with me: "+m.url}).catch(()=>{})}
+ box.querySelector("#wtgback").onclick=()=>wtgList(W,box)}
