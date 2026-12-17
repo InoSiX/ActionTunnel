@@ -572,7 +572,7 @@ function wtInvite(W){if(!W.room)return;dialog({title:"Invite guests to this room
  init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);wtgList(W,d.querySelector("#wtgv"))}})}
 async function wtgList(W,box,err){const id=W.id;let r;try{r=await api(`/api/watch/guests?id=${encodeURIComponent(id)}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,wtHub())}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const links=r.links||[];
- box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge or Safari to watch this room with you, without Action Tunnel or an account. They type a name and see the picture in step with everyone, the room's chat, and can talk in its voice channel. Only the host plays and pauses.</p>
+ box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge, Firefox or Safari to watch this room with you, without Action Tunnel or an account. They type a name and see the picture in step with everyone, the room's chat, and can talk in its voice channel. Only the host plays and pauses.</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
   <label class="f">Lasts<select name="hours">${MBG_HOURS.map(x=>`<option value="${x[0]}"${x[0]===24?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label></div>
   <p class="xs muted">A link also ends when the room closes.</p>
@@ -591,7 +591,7 @@ async function wtgMade(W,box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+
  else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
    <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${copyField("Link",m.url,m.url)}
-   <p class="small">Friends open it (or scan the code) in Chrome, Edge or Safari, type a name and watch along. It works until ${esc(when(m.exp))}, or until the room closes. Copy it now: it is shown only this once.</p>
+   <p class="small">Friends open it (or scan the code) in Chrome, Edge, Firefox or Safari, type a name and watch along. It works until ${esc(when(m.exp))}, or until the room closes. Copy it now: it is shown only this once.</p>
    ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
    ${navigator.share?`<div><button class="btn sm" type="button" id="wtgshare">Share…</button></div>`:""}</div></div>`+back;
   const sh=box.querySelector("#wtgshare");if(sh)sh.onclick=()=>navigator.share({title:"Watch Together",text:"Watch with me: "+m.url}).catch(()=>{})}

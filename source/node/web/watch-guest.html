@@ -47,7 +47,7 @@ const W={sid:sessionStorage.getItem("at_wg_sid")||"",name:localStorage.getItem("
 async function call(op,method,body,q){const h={"Content-Type":"application/json"};if(W.sid)h["X-AT-Guest"]=W.sid;
  const r=await fetch("/api/guest/watch/"+op+(q?"?"+q:""),{method:method||"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
  let j={};try{j=await r.json()}catch(_){}if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.status=r.status;throw e}return j}
-function gone(why){if(W.ended)return;W.gen=(W.gen||0)+1;clearInterval(W.ts);clearTimeout(W.startT);leaveVoice();W.ended=why||"You are no longer in the room.";W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}
+function gone(why){if(W.ended)return;if(W.mse){W.mse.stop();W.mse=null}W.gen=(W.gen||0)+1;clearInterval(W.ts);clearTimeout(W.startT);leaveVoice();W.ended=why||"You are no longer in the room.";W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}
  const v=$("video");if(v){try{v.pause()}catch(_){}v.removeAttribute("src");v.load()}draw()}
 
 function draw(){const el=$("#app");
@@ -74,7 +74,12 @@ function draw(){const el=$("#app");
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>follow(true));
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
- v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;const c=$("#cover");c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${v.error&&v.error.message?": "+esc(v.error.message):""}.</p><p class="xs muted">Chat and voice still work. Try Chrome or Edge.</p>`});
+ const cant=m=>{const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
+ // 0.9.5b: only when the browser gives up on the file does the device that has it convert it as it plays
+ v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;
+  if(!W.mse&&window.MediaSource){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
+   const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
+  cant(v.error&&v.error.message)});
  $("#bye").onclick=async()=>{try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.")};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)gone(x.message)})};
  $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";follow(true)}};
@@ -98,7 +103,7 @@ async function clock(){const gen=W.gen;while(!W.ended&&gen===W.gen){let best=nul
  for(let i=0;i<4&&!W.ended;i++){const t0=Date.now();try{const r=await call("room","GET",null,"ver=0&wait=0");const t1=Date.now();const s={rtt:t1-t0,off:r.now-(t0+t1)/2};if(!best||s.rtt<best.rtt)best=s}catch(_){}await new Promise(ok=>setTimeout(ok,150))}
  if(best)W.off=W.synced?W.off*0.5+best.off*0.5:best.off,W.synced=true;await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
 
-function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;const art=st.querySelector(".art");if(art)art.remove();
+function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;if(W.mse){W.mse.stop();W.mse=null}const art=st.querySelector(".art");if(art)art.remove();
  if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
  v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);
  if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
@@ -122,6 +127,43 @@ async function chatLoop(){const log=$("#log"),gen=W.gen;
   log.innerHTML=W.msgs.filter(m=>m.kind!=="delete").map(m=>{const who=esc(m.nick.split("@")[0]);
    return m.kind==="msg"?`<p><b>${who}</b>: ${esc(m.text)}</p>`:m.kind==="action"?`<p><i>* ${who} ${esc(m.text)}</i></p>`:`<p class="muted xs">${who} ${esc(m.text)}</p>`}).join("");
   if(end)log.scrollTop=log.scrollHeight}}
+
+// the file as MP4 through Media Source (as wtMse in views-watch.js): ffmpeg copies what the browser
+// takes as it is and converts the rest; the file's own times are kept, so following the room works
+// unchanged. A seek outside what has arrived starts the stream again from there.
+function mse(vid,base,fail){let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="";
+ const sleep=t=>new Promise(ok=>setTimeout(ok,t));
+ const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
+ const wait=async()=>{while(sb&&sb.updating)await new Promise(ok=>sb.addEventListener("updateend",ok,{once:true}))};
+ const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
+ const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
+ const onSeek=()=>{if(!stopped&&!has(vid.currentTime))run(vid.currentTime)};
+ const err=async resp=>{let j={};try{j=await resp.json()}catch(_){}return new Error(j.needFfmpeg?"the device that has it cannot convert it (no ffmpeg there)":j.error||"request failed ("+resp.status+")")};
+ async function run(t){const my=++gen;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
+  await wait();if(my!==gen)return;if(ms.readyState==="open"){try{sb.abort()}catch(_){}}
+  if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(_){}await wait();if(my!==gen)return}
+  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}&t=${Math.max(0,t).toFixed(3)}`,{signal:sig,cache:"no-store"})}catch(e){if(my===gen&&!stopped)fail(e);return}
+  if(!resp.ok){const e=await err(resp);if(my===gen)fail(e);return}
+  const rd=resp.body.getReader();
+  try{for(;;){while(my===gen&&ahead()>90&&vid.isConnected)await sleep(400);
+    if(!vid.isConnected)ctl.stop();if(my!==gen){rd.cancel().catch(()=>{});return}
+    const {done,value}=await rd.read();if(done)break;
+    for(;;){await wait();if(my!==gen){rd.cancel().catch(()=>{});return}
+     try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}
+    const b=sb.buffered;if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(_){}}}
+   await wait();if(my===gen&&ms.readyState==="open")try{ms.endOfStream()}catch(_){}
+  }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
+ (async()=>{let p;try{const r=await fetch(base+"&probe=1",{cache:"no-store"});if(!r.ok)throw await err(r);p=await r.json()}catch(e){fail(e);return}
+  if(stopped)return;
+  const ok=c=>{try{return !!c&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(_){return false}};
+  const cs=[];if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}if(p.audio){am=ok(p.audio.copy)?"c":"x";cs.push(am==="c"?p.audio.copy:p.ax)}
+  const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
+  if(!MediaSource.isTypeSupported(type)){fail(new Error("this browser cannot play "+type));return}
+  ms=new MediaSource();url=URL.createObjectURL(ms);vid.src=url;
+  await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
+  try{sb=ms.addSourceBuffer(type);if(p.dur>0)ms.duration=p.dur}catch(e){fail(e);return}
+  vid.addEventListener("seeking",onSeek);run(vid.currentTime||0)})();
+ return ctl}
 
 // voice: the room's voice channel, through the voice guest page in a frame (push to talk, open microphone)
 function voiceDraw(){const el=$("#voice");if(!el)return;

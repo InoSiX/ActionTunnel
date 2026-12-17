@@ -579,6 +579,7 @@ func (a *App) wgMedia(w http.ResponseWriter, r *http.Request, loc, host string) 
 	}
 	a.mu.Unlock()
 	q := url.Values{"loc": {loc}, "user": {host}}
+	wgPlayArgs(r.URL.Query(), q)
 	if target != "" {
 		r2 := r.Clone(r.Context())
 		r2.URL.RawQuery = q.Encode()
@@ -608,9 +609,31 @@ func (a *App) wgMediaLocal(w http.ResponseWriter, r *http.Request, loc, user str
 		return
 	}
 	r2 := r.Clone(r.Context())
-	r2.URL.RawQuery = url.Values{"loc": {loc}, "preview": {"1"}}.Encode()
+	q := url.Values{"loc": {loc}, "preview": {"1"}}
+	wgPlayArgs(r.URL.Query(), q)
+	r2.URL.RawQuery = q.Encode()
 	// Proxied: read here only, never passed on again
-	a.hFsRead(w, r2, &Ctx{U: u, Name: u.Name, IP: r.Header.Get("X-AT-Client"), Proxied: true})
+	c := &Ctx{U: u, Name: u.Name, IP: r.Header.Get("X-AT-Client"), Proxied: true}
+	if q.Get("play") == "1" {
+		// 0.9.5b: the guest's browser could not play the file: ffmpeg on the device that has it
+		// turns it into MP4 as it plays (as /api/fs/play does for members), only then
+		a.hFsPlay(w, r2, c)
+		return
+	}
+	a.hFsRead(w, r2, c)
+}
+
+// wgPlayArgs: the conversion's settings (play=1, probe, t, v, a), passed along unchanged.
+func wgPlayArgs(from, to url.Values) {
+	if from.Get("play") != "1" {
+		return
+	}
+	to.Set("play", "1")
+	for _, k := range []string{"probe", "t", "v", "a"} {
+		if v := from.Get(k); v != "" && len(v) < 32 {
+			to.Set(k, v)
+		}
+	}
 }
 
 // ---------- voice ----------
