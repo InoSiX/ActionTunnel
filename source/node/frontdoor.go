@@ -586,8 +586,10 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 		// opening a screen: only a browser's own navigation gets Action Tunnel there
 		nav := fdNavigation(r)
 		if dp := a.dropProxyName(); dp != "" && seg == dp && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			a.hDropPage(w, r)
-			return
+			if a.isDropMaster() {
+				a.hDropPage(w, r)
+				return
+			}
 		}
 		if v, ok := fdViews[seg]; ok && nav && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			http.Redirect(w, r, "/#/"+v, http.StatusFound)

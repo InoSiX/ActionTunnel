@@ -928,6 +928,39 @@ type phoneInfo struct {
 	Via     string
 }
 
+// reservedServicePortsLocked returns the outside ports reserved for Cluster Master
+// services (Discovery, VPN, Web UI relay, Remote Screen, File Drop, ACME, Voice, Front Door).
+// Regular cluster nodes must never acquire these ports via UPnP so there are no port
+// collisions or confusion when Primary/Secondary Cluster Master hands off. Holds a.mu.
+func (a *App) reservedServicePortsLocked() map[int]bool {
+	out := map[int]bool{}
+	base := a.node.Port
+	if base <= 0 {
+		base = 47110
+	}
+	for i := 1; i <= 8; i++ {
+		if base+i < 65536 {
+			out[base+i] = true
+		}
+	}
+	s := a.settings()
+	out[discoveryPort] = true
+	out[s.outPort("vpn", vpnPort)] = true
+	out[s.outPort("voice", 64738)] = true
+	dropMu.Lock()
+	dp := a.dropConfigLocked().Port
+	dropMu.Unlock()
+	if dp > 0 && dp < 65536 {
+		out[dp] = true
+	}
+	if fd := a.frontDoorCfgLocked(); fd.On {
+		if fp := fd.outPort(); fp > 0 && fp < 65536 {
+			out[fp] = true
+		}
+	}
+	return out
+}
+
 // clusterOutsidePortsLocked (0.8.7): outside TCP ports this device must not ask the
 // router for. A hand-made forward on the router does not show in its UPnP list, so a
 // mapping on the Cluster Master's ports could look free and then either never get the
@@ -949,10 +982,9 @@ func (a *App) clusterOutsidePortsLocked() map[int]bool {
 		}
 	}
 	if holder != self {
-		s := a.settings()
-		out[discoveryPort] = true
-		out[s.outPort("vpn", vpnPort)] = true
-		out[s.outPort("voice", 64738)] = true
+		for p := range a.reservedServicePortsLocked() {
+			out[p] = true
+		}
 	}
 	return out
 }

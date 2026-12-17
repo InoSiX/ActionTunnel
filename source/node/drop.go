@@ -70,8 +70,9 @@ type DropJob struct {
 	CreatedBy     string     `json:"createdBy"`
 	TokenHash     string     `json:"tokenHash,omitempty"`
 	E2EKey        string     `json:"e2eKey,omitempty"`
-	Status        string     `json:"status"` // awaiting, transferring, disconnected, completed, expired
-	CreatedAt     int64      `json:"createdAt"`
+	Status         string     `json:"status"` // awaiting, transferring, disconnected, completed, expired
+	TunnelProvider string     `json:"tunnelProvider,omitempty"`
+	CreatedAt      int64      `json:"createdAt"`
 	UpdatedAt     int64      `json:"updatedAt"`
 	ExpiresAt     int64      `json:"expiresAt"`
 	TotalBytes    int64      `json:"totalBytes"`
@@ -101,7 +102,7 @@ func (a *App) dropConfigLocked() DropConfig {
 		SaveDir:         filepath.Join(a.dir, "guest-drops"),
 		Port:            a.node.Port + 6, // 47116 by default
 		ProxyName:       defaultDropProxyName,
-		DefaultTunnel:   dropTunnelLocaltunnel,
+		DefaultTunnel:   dropTunnelCloudflare,
 		TunnelByDefault: true,
 	}
 	if b, err := os.ReadFile(a.dropCfgFile()); err == nil {
@@ -335,6 +336,26 @@ func dropLinkWarn(urlStr, tunnelErr string) string {
 	return ""
 }
 
+func (a *App) isDropMaster() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.inSite() {
+		return true
+	}
+	h := a.relayHolder()
+	return h == "" || h == a.node.NodeID
+}
+
+func (a *App) dropMasterOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !a.isDropMaster() {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (a *App) dropMasterCheck(w http.ResponseWriter, r *http.Request, c *Ctx) bool {
 	a.mu.Lock()
 	master := a.relayHolder()
@@ -440,10 +461,12 @@ func (a *App) dropGuestHandler() http.Handler {
 
 func (a *App) dropPortLoop() {
 	time.Sleep(4 * time.Second)
+	upnpMappedPort := 0
 	for {
 		a.mu.Lock()
 		inSite := a.inSite()
 		master := a.relayHolder() == a.node.NodeID
+		upnp := a.node.UPnP
 		a.mu.Unlock()
 		cfg := a.dropConfig()
 		dropSrvMu.Lock()
@@ -453,10 +476,28 @@ func (a *App) dropPortLoop() {
 
 		want := inSite && master && cfg.Port > 0
 		if want && (curSrv == nil || curPort != cfg.Port) {
+			if upnpMappedPort > 0 && upnpMappedPort != cfg.Port {
+				upnpUnmap(upnpMappedPort, "TCP")
+				upnpMappedPort = 0
+			}
 			a.dropPortStop()
 			a.dropPortStart(cfg.Port)
 		} else if !want && curSrv != nil {
 			a.dropPortStop()
+			a.stopAllDropTunnels()
+		}
+		if want && upnp {
+			if upnpMappedPort != cfg.Port {
+				if upnpMap(cfg.Port, "TCP", "Action Tunnel File Drop") == nil {
+					upnpMappedPort = cfg.Port
+				}
+			}
+		} else if upnpMappedPort > 0 {
+			upnpUnmap(upnpMappedPort, "TCP")
+			upnpMappedPort = 0
+		}
+		if want {
+			a.reconcileDropTunnels()
 		}
 		time.Sleep(15 * time.Second)
 	}
@@ -871,6 +912,7 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		_ = os.Rename(partPath, finalPath)
 	}
 
+	jobCompleted := false
 	dropMu.Lock()
 	jobs = a.dropJobsLocked()
 	idx = a.dropFindByTokenLocked(jobs, tok)
@@ -902,12 +944,16 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		if allDone {
 			j.Status = "completed"
 			j.RateBps = 0
+			jobCompleted = true
 		} else {
 			j.Status = "transferring"
 		}
 		_ = a.dropSaveJobsLocked(jobs)
 	}
 	dropMu.Unlock()
+	if jobCompleted {
+		a.reconcileDropTunnels()
+	}
 
 	writeJSON(w, 200, map[string]any{"ok": true, "received": newRecv, "completed": fileCompleted})
 }
@@ -922,10 +968,10 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dropMu.Lock()
-	defer dropMu.Unlock()
 	jobs := a.dropJobsLocked()
 	idx := a.dropFindByTokenLocked(jobs, strings.TrimSpace(in.Token))
 	if idx < 0 || jobs[idx].ID != in.JobID {
+		dropMu.Unlock()
 		fail(w, 404, "invalid upload session")
 		return
 	}
@@ -938,6 +984,7 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !allDone {
+		dropMu.Unlock()
 		fail(w, 409, "not all files have completed")
 		return
 	}
@@ -946,6 +993,8 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 	j.TokenHash = "" // retire token on completion
 	j.UpdatedAt = time.Now().Unix()
 	_ = a.dropSaveJobsLocked(jobs)
+	dropMu.Unlock()
+	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -1146,13 +1195,6 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	dropMu.Lock()
 	cfg := a.dropConfigLocked()
-	jobs := a.dropJobsLocked()
-	err := a.dropSaveJobsLocked(append(jobs, j))
-	dropMu.Unlock()
-	if err != nil {
-		fail(w, 500, err.Error())
-		return
-	}
 	useTunnel := cfg.TunnelByDefault
 	if in.UseTunnel != nil {
 		useTunnel = *in.UseTunnel
@@ -1165,6 +1207,15 @@ func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if !useTunnel {
 		provider = dropTunnelNone
+	} else {
+		j.TunnelProvider = provider
+	}
+	jobs := a.dropJobsLocked()
+	err := a.dropSaveJobsLocked(append(jobs, j))
+	dropMu.Unlock()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
 	}
 	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
 	logf("drop: %s created upload link %s (tunnel=%s)", c.Name, j.ID, provider)
@@ -1209,6 +1260,19 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	now := time.Now()
 	dropMu.Lock()
 	cfg := a.dropConfigLocked()
+	useTunnel := cfg.TunnelByDefault
+	if in.UseTunnel != nil {
+		useTunnel = *in.UseTunnel
+	}
+	provider := cfg.DefaultTunnel
+	if strings.TrimSpace(in.TunnelProvider) != "" {
+		if norm := normalizeDropTunnelProvider(in.TunnelProvider); norm != "" {
+			provider = norm
+		}
+	}
+	if !useTunnel {
+		provider = dropTunnelNone
+	}
 	jobs := a.dropJobsLocked()
 	found := false
 	var exp int64
@@ -1224,6 +1288,11 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			e2eKey = jobs[i].E2EKey
 			jobs[i].TokenHash = dropHashToken(tok)
+			if useTunnel {
+				jobs[i].TunnelProvider = provider
+			} else {
+				jobs[i].TunnelProvider = ""
+			}
 			jobs[i].ExpiresAt = now.Add(time.Duration(in.Hours * float64(time.Hour))).Unix()
 			if jobs[i].Status == "expired" {
 				if jobs[i].ReceivedBytes > 0 {
@@ -1249,22 +1318,9 @@ func (a *App) hDropLinkRegen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	dropMu.Unlock()
-
-	useTunnel := cfg.TunnelByDefault
-	if in.UseTunnel != nil {
-		useTunnel = *in.UseTunnel
-	}
-	provider := cfg.DefaultTunnel
-	if strings.TrimSpace(in.TunnelProvider) != "" {
-		if norm := normalizeDropTunnelProvider(in.TunnelProvider); norm != "" {
-			provider = norm
-		}
-	}
-	if !useTunnel {
-		provider = dropTunnelNone
-	}
 	logf("drop: %s regenerated upload link for job %s (tunnel=%s)", c.Name, in.JobID, provider)
 	urlStr, directURL, tunnelURL, tunnelErr := a.dropBuildExternalLink(cfg, tok, e2eKey, provider)
+	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{
 		"ok":             true,
 		"jobId":          in.JobID,
@@ -1312,5 +1368,6 @@ func (a *App) hDropJobDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	_ = a.dropSaveJobsLocked(out)
 	dropMu.Unlock()
+	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
