@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860526597,
+  "expires": 1860558196,
   "files": {
     "linux-amd64": {
-      "sha256": "87bf6001ed1bfcb74d79f78b72dce428601efbaf17fb4a2f4f6434987ad1fa73",
-      "size": "27058360",
+      "sha256": "0b96d31826b261cfcb6aa0e277c6dad00b471499509318e628fb110c699230aa",
+      "size": "27779256",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "c466178cfba9b9d31e442bef8773386732d766bcf42703f025b313e16d598ddc",
-      "size": "25755832",
+      "sha256": "584029d703a21f63f716496a6542a4cdd20e365b1fac3b9c9dac49dee4035907",
+      "size": "26411192",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "0a68637c0b54a45753a40ce00a1fadc2ccb516c609dca1aa458259f07278d11a",
+      "sha256": "12db76295ea21fecde7801c2d3c26616aaed254257ebbc7a1af962063aa19706",
       "size": "31451159",
-      "url": "android/ActionTunnel-0.9.4.apk"
+      "url": "android/ActionTunnel-0.9.5.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "5bd4052fd913515da157c070fcc9aab75af87247afea65ef0753b61ff420a117",
-      "size": "9102246",
-      "url": "linux-x64/actiontunnel_0.9.4_amd64.deb"
+      "sha256": "942752c0493eee335032618f8a3cadde321aa94f84d85446cd87aca6e0c76675",
+      "size": "9332058",
+      "url": "linux-x64/actiontunnel_0.9.5_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "2548b6c5028edceaa6416a083cee3a7da602288de9090631eb6f07987febd4ea",
-      "size": "8322478",
-      "url": "raspberry-pi-arm64/actiontunnel_0.9.4_arm64.deb"
+      "sha256": "17f17afe6fe2577a0724db50fadb9648db53e9921d01f2471b3aa6946d6104c9",
+      "size": "8540004",
+      "url": "raspberry-pi-arm64/actiontunnel_0.9.5_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "18276e0bf60a05f7c9cb556d76be211be159a598600adecea9e0383841efcbf1",
-      "size": "10741760",
-      "url": "synology/ActionTunnel-0.9.4-x86_64.spk"
+      "sha256": "b0efaa74e6d591d115af2e5f334763ec0bbead5adb7ab3714a452e5279bfb93b",
+      "size": "11120640",
+      "url": "synology/ActionTunnel-0.9.5-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "6b8ce15d6fefa20fc7df66672596c516c53505f1a44e1560813ac5868ad8dae0",
-      "size": "10278805",
-      "url": "windows/ActionTunnel-0.9.4-Setup.exe"
+      "sha256": "fe92be90c6218c3da13853e9be3321aaa38e3daeaaa36c27cdc2cfef8e3844d9",
+      "size": "10498736",
+      "url": "windows/ActionTunnel-0.9.5-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "6b8ce15d6fefa20fc7df66672596c516c53505f1a44e1560813ac5868ad8dae0",
-      "size": "10278805",
-      "url": "windows/ActionTunnel-0.9.4-Setup.exe"
+      "sha256": "fe92be90c6218c3da13853e9be3321aaa38e3daeaaa36c27cdc2cfef8e3844d9",
+      "size": "10498736",
+      "url": "windows/ActionTunnel-0.9.5-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "013c5b6f9f1cc216abc60ff0474fb6c18af5273f980b742834fa49dc2c5ac911",
-      "size": "27897856",
+      "sha256": "2a537f33d7bdad5c29108916558ddd0e9be5cc6631c7d66c0e3ad120dbc736fd",
+      "size": "28623872",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "a2dfaac300f02e61e6465fef9af804506a9d7dbba027e85c653558f1f6bcf4f6",
-      "size": "553472",
+      "sha256": "c9e157f2b7954723bf3e1b9d71fd2b1b57a90653ab26ca2ae1b37d93c187eea6",
+      "size": "553984",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "713382fbb2165c1eb6efef91c8c225b7050472b60c5472cc8287247d489e591c",
+      "sha256": "ff5a52cf2bfa49bd08ca29fd6a96a9a5dc184a400953e1a518f3124e9b021e15",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Memory watchdog, UPnP keep-alive (VPN from away), grouped menu, file index on disk with changes-only sync, phone restore, website backup via hidden browser, codec buttons, WoL picker. Full list in NOTES-0.9.4.md.",
-  "sig": "sFJAOdnfcTC0lvhTI5Ub8KsqXS8llb0oABIzi8FwEtCe82Bc2CnEX49TgAkjqpYoU4rhfJ8CAj8EPeHCjibjDg==",
-  "version": "0.9.4"
+  "notes": "Watch Together guest links, voice screen share/volume/drag move/PTT marks/latency/RNNoise/guest reconnect, free HTTPS certificate from Let's Encrypt/ZeroSSL/Google, Windows window layout fix after un-maximise. Full list in NOTES-0.9.5.md.",
+  "sig": "mzKhPslIuvgIfbosISKIZ7Tx5pggXbFbfNz/ZZrxbzXZ5EV3r0RR+7L/ZjWXAeUTjpaO1d+HAIk8PXiD4/L2DA==",
+  "version": "0.9.5"
 }
