@@ -131,16 +131,17 @@ fun AppFooter() {
     // the edit button is three dots at the far right, a border along the top (around the tab) and bottom
     Column(Modifier.fillMaxWidth().drawBehind {
         val w = 1.dp.toPx()
+        val line = TAB_LINE.toPx() - w / 2
         // 0.9.4: closed, only the tab shows; no strip of the drawer along the bottom
         if (!Footer.open) return@drawBehind
-        drawRect(face, androidx.compose.ui.geometry.Offset(0f, TAB_LINE.toPx()), androidx.compose.ui.geometry.Size(size.width, size.height - TAB_LINE.toPx()))
+        drawRect(face, androidx.compose.ui.geometry.Offset(0f, line), androidx.compose.ui.geometry.Size(size.width, size.height - line))
         drawLine(edge, androidx.compose.ui.geometry.Offset(0f, size.height - w / 2), androidx.compose.ui.geometry.Offset(size.width, size.height - w / 2), w)
     }) {
         // the handle: always there. 0.7.8: only the tab itself opens or closes the footer (not the
         // line out to the screen's edges); it widens when open to hold the three dots that
         // choose the apps, which show only then
         val tabW by androidx.compose.animation.core.animateDpAsState(if (Footer.open) 132.dp else 92.dp, label = "tabW")
-        Box(Modifier.fillMaxWidth().height(if (Footer.open) TAB_LINE + 2.dp else TAB_LINE).drawBehind {
+        Box(Modifier.fillMaxWidth().height(TAB_LINE).drawBehind {
             val w = 1.dp.toPx(); val line = TAB_LINE.toPx() - w / 2; val top = w / 2
             val half = tabW.toPx() / 2; val slant = 14.dp.toPx(); val cx = size.width / 2
             val x0 = cx - half - slant; val x1 = cx - half; val x2 = cx + half; val x3 = cx + half + slant
@@ -150,7 +151,15 @@ fun AppFooter() {
                 lineTo(x2, top)
                 cubicTo(x2 + slant * 0.45f, top, x3 - slant * 0.55f, line, x3, line)
             }
-            drawPath(androidx.compose.ui.graphics.Path().apply { addPath(tab); close() }, face)
+            // Fill all the way to size.height (below line) so no sliver of the page pokes through under the tab
+            val fill = androidx.compose.ui.graphics.Path().apply {
+                moveTo(x0, size.height)
+                lineTo(x0, line)
+                addPath(tab)
+                lineTo(x3, size.height)
+                close()
+            }
+            drawPath(fill, face)
             // closed: just the tab's own outline, not the drawer's top edge out to the screen's sides
             val outline = if (Footer.open) androidx.compose.ui.graphics.Path().apply { moveTo(0f, line); lineTo(x0, line); addPath(tab); lineTo(size.width, line) } else tab
             drawPath(outline, edge, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
