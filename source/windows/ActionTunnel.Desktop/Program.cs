@@ -1070,17 +1070,37 @@ namespace ActionTunnel.Desktop
             "emoji", "spellCheck", "spellCheckSuggestion", "spellCheckAddToDictionary", "spellCheckIgnore", "spellCheckLanguage", "other"
         };
 
+        protected static string VncArgs(string exe, string host, string port)
+        {
+            var n = Path.GetFileName(exe).ToLowerInvariant();
+            var p = exe.ToLowerInvariant();
+            return (p.Contains("tigervnc") || n.Contains("tvnviewer") || n.StartsWith("vncviewer64")) ? host + "::" + port : host + ":" + port;
+        }
+
         // 0.8.9: userAuth: the server signs in only with a user name and password (a Raspberry
         // Pi's wayvnc: RSA-AES / VeNCrypt). TightVNC Viewer and UltraVNC can't, so only TigerVNC
         // and RealVNC Viewer are tried, before a registered vnc:// handler.
         protected static bool OpenVnc(string addr, bool userAuth = false)
         {
             var host = addr.Split(':')[0]; var port = addr.Split(':')[1];
-            var pf = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) };
+            var saved = WinStore.Get("app", "vncviewer");
+            if (!string.IsNullOrEmpty(saved) && File.Exists(saved))
+            {
+                try { Process.Start(new ProcessStartInfo(saved, VncArgs(saved, host, port)) { UseShellExecute = false }); return true; } catch { }
+            }
+            var pf = new[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            };
             var known = new (string path, string args, bool user)[]
             {
                 (@"TightVNC\tvnviewer.exe", host + "::" + port, false),
                 (@"TigerVNC\vncviewer.exe", host + "::" + port, true),
+                (@"TigerVNC Viewer\vncviewer.exe", host + "::" + port, true),
+                (@"TigerVNC\vncviewer64.exe", host + "::" + port, true),
+                (@"TigerVNC Viewer\vncviewer64.exe", host + "::" + port, true),
+                (@"TigerVNC server\vncviewer.exe", host + "::" + port, true),
                 (@"RealVNC\VNC Viewer\vncviewer.exe", host + ":" + port, true),
                 (@"uvnc bvba\UltraVNC\vncviewer.exe", host + ":" + port, false),
                 (@"UltraVNC\vncviewer.exe", host + ":" + port, false),
@@ -1093,6 +1113,15 @@ namespace ActionTunnel.Desktop
                     if (!File.Exists(exe)) continue;
                     try { Process.Start(new ProcessStartInfo(exe, k.args) { UseShellExecute = false }); return true; } catch { }
                 }
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => !string.IsNullOrEmpty(d)))
+            {
+                foreach (var bin in userAuth ? new[] { "vncviewer.exe", "vncviewer64.exe" } : new[] { "vncviewer.exe", "vncviewer64.exe", "tvnviewer.exe" })
+                {
+                    var exe = Path.Combine(dir.Trim(), bin);
+                    if (!File.Exists(exe)) continue;
+                    try { Process.Start(new ProcessStartInfo(exe, VncArgs(exe, host, port)) { UseShellExecute = false }); return true; } catch { }
+                }
+            }
             // a viewer registered for vnc:// links
             try
             {
@@ -1328,6 +1357,27 @@ namespace ActionTunnel.Desktop
             {
                 var list = LocalPlayer.Players().Select(p => new Dictionary<string, string> { { "name", p.Key }, { "exe", p.Value } }).ToList();
                 Reply("players:" + msg.Substring(12) + ":" + new JavaScriptSerializer().Serialize(list));
+                return true;
+            }
+            if (msg.StartsWith("win:pickvnc:"))
+            {
+                var parts = msg.Split(new[] { ':' }, 4);
+                if (parts.Length == 4 && System.Text.RegularExpressions.Regex.IsMatch(parts[3], @"^127\.0\.0\.1:\d{1,5}$"))
+                {
+                    var rid = parts[2]; var vaddr = parts[3];
+                    var hp = vaddr.Split(':');
+                    BeginInvoke((Action)(() =>
+                    {
+                        bool ok = false;
+                        using (var d = new OpenFileDialog { Title = "Choose a VNC viewer", Filter = "VNC viewers (*.exe)|*.exe", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
+                            if (d.ShowDialog(this) == DialogResult.OK && File.Exists(d.FileName))
+                            {
+                                WinStore.Set("app", "vncviewer", d.FileName);
+                                try { Process.Start(new ProcessStartInfo(d.FileName, VncArgs(d.FileName, hp[0], hp[1])) { UseShellExecute = false }); ok = true; } catch { }
+                            }
+                        Reply("clip:" + rid + ":" + (ok ? "ok" : "none"));
+                    }));
+                }
                 return true;
             }
             if (msg.StartsWith("win:pickexe:"))
