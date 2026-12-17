@@ -229,6 +229,14 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		disp := guestName(strings.TrimSuffix(name, " (guest)"))
 		return "guest:" + id, disp, nil
 	}
+	if strings.HasPrefix(pass, "atw:") {
+		// 0.9.5: a Watch Together guest, for their room's voice channel
+		sid, _, err := a.watchVoiceTicketOK(pass)
+		if err != nil {
+			return "", "", err
+		}
+		return "wguest:" + sid, guestName(strings.TrimSuffix(name, " (guest)")), nil
+	}
 	if strings.HasPrefix(pass, "at3") {
 		// at3<hex user|dev|exp>x<hex mac>: rewritten into the at2 form and checked below
 		body, mac, ok := strings.Cut(strings.TrimPrefix(pass, "at3"), "x")
@@ -379,7 +387,13 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		roomVoice = ms.a.watchVoiceFor(user, dev)
 	}
 	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), closed: make(chan struct{})}
-	if id, ok := strings.CutPrefix(user, "guest:"); ok {
+	if sid, ok := strings.CutPrefix(user, "wguest:"); ok {
+		// 0.9.5: a Watch Together guest starts (and stays) in their room's voice channel
+		s.guest = "w:" + sid
+		if _, ch, err := ms.a.watchVoiceTicketOK(pass); err == nil {
+			roomVoice = ch
+		}
+	} else if id, ok := strings.CutPrefix(user, "guest:"); ok {
 		s.guest = id
 		if g := ms.a.guestLink(id); g != nil {
 			s.c2 = g.Room
@@ -546,6 +560,11 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 	for _, f := range pbRead(b) {
 		switch f.n {
 		case 5:
+			if strings.HasPrefix(s.guest, "w:") && uint32(f.v) != s.ch {
+				// 0.9.5: a Watch Together guest was invited to the room, not to the cluster's voice
+				s.queue(mPermDenied, pbuf{}.str(4, "Guests stay in their room's voice channel.").uint(5, 1))
+				continue
+			}
 			if _, ok := ms.chans[uint32(f.v)]; ok {
 				s.ch = uint32(f.v)
 			}

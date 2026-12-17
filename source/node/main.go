@@ -676,6 +676,14 @@ func (a *App) routes() http.Handler {
 	// open
 	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
+	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
+	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
+	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)
+	m.HandleFunc("GET /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
+	m.HandleFunc("POST /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
+	m.HandleFunc("GET /api/peer/wmedia", a.peer(a.hPeerWatchMedia))
+	m.HandleFunc("POST /api/peer/wguestend", a.peer(a.hPeerWatchGuestEnd))
+	watchGuestGone = a.wgVoiceEnd
 	m.HandleFunc("GET /api/status", a.hStatus)
 	m.HandleFunc("GET /api/peer/hop", a.hPeerHop) // checks the peer, its epoch and Lockdown itself
 	m.HandleFunc("POST /api/setup", a.hSetup)
@@ -752,6 +760,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/watch", node("files.read", a.hWatch))
 	m.HandleFunc("GET /api/watch/room", node("", a.hWatchRoom))
 	m.HandleFunc("POST /api/watch/ctl", node("", a.hWatchCtl))
+	m.HandleFunc("GET /api/watch/guests", node("", a.hWatchGuests)) // 0.9.5: guest links to a room
+	m.HandleFunc("POST /api/watch/guests", node("", a.hWatchGuests))
+	m.HandleFunc("DELETE /api/watch/guests", node("", a.hWatchGuests))
 	m.HandleFunc("GET /api/watch/marks", site("", a.hWatchMarks)) // 0.8.0: a video's bookmarks
 	m.HandleFunc("POST /api/watch/marks", site("", a.hWatchMarks))
 	m.HandleFunc("POST /api/chat/file", node("", a.hChatFileUp))

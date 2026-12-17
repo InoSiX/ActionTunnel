@@ -43,7 +43,9 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  b.addEventListener("contextmenu",e=>e.preventDefault());let id=null;
  b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
-const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_guest_tok")||"";try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
+// 0.9.5: "#atw:…&n=<name>": the voice of a Watch Together guest page (watch-guest.html), which holds this page in a frame and joins at once
+const HASH=location.hash.slice(1).split("&"),HP=new URLSearchParams(HASH.slice(1).join("&")),ROOMV=HASH[0].startsWith("atw:");
+const TOKEN=HASH[0]||sessionStorage.getItem("at_guest_tok")||"";if(!ROOMV)try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
 const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||""};
 const can=typeof AudioEncoder!=="undefined"&&typeof AudioDecoder!=="undefined"&&!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
 function send(o){if(G.ws&&G.ws.readyState===1)G.ws.send(JSON.stringify(o))}
@@ -64,7 +66,7 @@ function draw(){const el=$("#app");
  const root=G.chans[0]||{id:0,name:"Voice"};
  const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${esc(l.text)}</p>`).join("");
  if($("#tree")){$("#tree").innerHTML=tree(root,0);const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();return}
- el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there.</div></div><button class="btn sm" id="bye">Leave</button></div>
+ el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">${ROOMV?"You are a guest in this room's voice.":"You are a guest. Tap a room to move there."}</div></div><button class="btn sm" id="bye">Leave</button></div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
  <div class="mbm"><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
@@ -126,6 +128,7 @@ async function talk(on,src){if(on){if(G.muted)return;if(!await micOn())return;G.
 addEventListener("keydown",e=>{if(e.code==="Space"&&!e.repeat&&G.me&&document.activeElement.tagName!=="INPUT"){e.preventDefault();talk(true)}});
 addEventListener("keyup",e=>{if(e.code==="Space"&&G.me&&document.activeElement.tagName!=="INPUT")talk(false)});
 draw();
+if(ROOMV&&HP.get("n")){G.name=HP.get("n");connect()}
 </script>
 </body>
 </html>

@@ -40,14 +40,17 @@ type watchRoom struct {
 	Created int64   `json:"created"`
 	Title   string  `json:"title"` // 0.8.2: the room's name, set by the host ("" shows the file's)
 	members map[string]*watchMember
-	order   []string        // who came first: the next host when the host leaves
-	banned  map[string]bool // 0.8.2: removed by the host; they cannot come back to this room
+	order   []string               // who came first: the next host when the host leaves
+	banned  map[string]bool        // 0.8.2: removed by the host; they cannot come back to this room
+	links   map[string]*watchLink  // 0.9.5: guest links to this room (watch_guest.go)
+	guests  map[string]*watchGuest // 0.9.5: guests in by them, by session id
 }
 
 type watchMember struct {
 	nick, user string
 	seen       time.Time
-	seekMs     int64 // 0.8.6: how long a seek takes to play on this member's player, as it says
+	seekMs     int64  // 0.8.6: how long a seek takes to play on this member's player, as it says
+	guest      string // 0.9.5: a guest's session id (in by a guest link), else ""
 }
 
 var watchHub = struct {
@@ -103,8 +106,9 @@ func watchPruneLocked() {
 				changed = true
 			}
 		}
-		if len(r.members) == 0 {
-			delete(watchHub.rooms, id)
+		// 0.9.5: guests alone do not keep a room open
+		if _, ok := watchHub.rooms[id]; ok && !watchHasPeopleLocked(r) {
+			watchCloseLocked(r)
 			changed = true
 		}
 		if changed {
@@ -114,6 +118,10 @@ func watchPruneLocked() {
 }
 
 func watchLeaveLocked(r *watchRoom, nick string) {
+	if m := r.members[nick]; m != nil && m.guest != "" {
+		delete(r.guests, m.guest)
+		go watchGuestGone(m.guest)
+	}
 	delete(r.members, nick)
 	for i, n := range r.order {
 		if n == nick {
@@ -122,9 +130,14 @@ func watchLeaveLocked(r *watchRoom, nick string) {
 		}
 	}
 	// the host left: whoever came next plays and pauses now
-	if nick == r.Host && len(r.order) > 0 {
-		r.Host = r.order[0]
-		r.HostUser = r.members[r.Host].user
+	// (0.9.5: never a guest)
+	if nick == r.Host {
+		for _, n := range r.order {
+			if m := r.members[n]; m != nil && m.guest == "" {
+				r.Host, r.HostUser = n, m.user
+				break
+			}
+		}
 	}
 }
 
@@ -132,7 +145,14 @@ func (r *watchRoom) view(me string) map[string]any {
 	mem := []map[string]any{}
 	for _, n := range r.order {
 		if m := r.members[n]; m != nil {
-			mem = append(mem, map[string]any{"nick": n, "user": m.user, "host": n == r.Host})
+			e := map[string]any{"nick": n, "user": m.user, "host": n == r.Host}
+			if m.guest != "" { // 0.9.5: in by a guest link; their voice name is "<name> (guest)"
+				e["guest"] = true
+				if g := r.guests[m.guest]; g != nil {
+					e["sid"], e["name"], e["vname"] = g.sid, g.name, guestName(g.name)
+				}
+			}
+			mem = append(mem, e)
 		}
 	}
 	return map[string]any{"id": r.ID, "name": r.Name, "title": r.Title, "loc": r.Loc, "chan": r.Chan, "voice": r.Voice, "host": r.Host,
@@ -324,8 +344,8 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	switch in.Op {
 	case "leave":
 		watchLeaveLocked(rm, nick)
-		if len(rm.members) == 0 {
-			delete(watchHub.rooms, rm.ID)
+		if !watchHasPeopleLocked(rm) {
+			watchCloseLocked(rm)
 		}
 		watchWakeLocked(rm)
 		okJSON(w)
@@ -356,8 +376,14 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 400, "that is you")
 			return
 		}
+		if in.Op == "host" && m.guest != "" {
+			fail(w, 400, "guests cannot host the room")
+			return
+		}
 		if in.Op == "host" {
 			rm.Host, rm.HostUser = in.Nick, m.user
+		} else if m.guest != "" {
+			watchRemoveGuestLocked(a, rm, m.guest, "removed")
 		} else {
 			if rm.banned == nil {
 				rm.banned = map[string]bool{}
@@ -371,7 +397,7 @@ func (a *App) hWatchCtl(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	if in.Op == "end" {
-		delete(watchHub.rooms, rm.ID)
+		watchCloseLocked(rm)
 		watchWakeLocked(rm)
 		okJSON(w)
 		return

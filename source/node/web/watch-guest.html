@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Watch Together · Action Tunnel</title>
+<link rel="icon" href="/assets/icon-64.png">
+<style>
+/* 0.9.5: the page a Watch Together guest link opens: watch a room along from a browser */
+:root{--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1400px;margin:0 auto;padding:12px}
+h1{font-size:19px;margin:2px 0}.muted{color:var(--muted)}.small{font-size:13px}.xs{font-size:12px}.crit{color:var(--crit)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:9px;padding:8px 14px;font:inherit;cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.sm{padding:5px 10px;font-size:13px}
+input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:9px 11px;width:100%}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:start}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+.stage video{width:100%;height:100%;object-fit:contain;background:#000}
+.cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:rgba(0,0,0,.72);color:#fff;gap:10px}
+.art{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#ccd;gap:8px;pointer-events:none}
+.bar{padding:8px 4px;flex-wrap:wrap}
+.side{display:flex;flex-direction:column;gap:12px}
+.ppl{padding:8px}.pr{display:flex;align-items:center;gap:6px;padding:3px 6px;font-size:13px}.tag{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 5px;color:var(--muted)}
+.chat{display:flex;flex-direction:column;height:340px}.log{flex:1;overflow:auto;padding:8px 10px}.log p{margin:3px 0;font-size:13px;word-wrap:break-word}
+.say{border-top:1px solid var(--line);padding:8px}
+.voice iframe{width:100%;height:430px;border:0;border-radius:0 0 14px 14px;background:var(--bg)}
+.hd{padding:8px 10px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
+@media (max-width:900px){.g{grid-template-columns:1fr}}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
+const isAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
+// the token stays out of the address bar and history; the session id (not the token) is kept for a reload of this tab
+const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_wg_tok")||"";try{if(TOKEN)sessionStorage.setItem("at_wg_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname);
+const W={sid:sessionStorage.getItem("at_wg_sid")||"",name:localStorage.getItem("at_guest_name")||"",room:null,ver:0,off:0,seq:0,msgs:[],loc:null,err:"",ended:"",joining:false,voice:false};
+async function call(op,method,body,q){const h={"Content-Type":"application/json"};if(W.sid)h["X-AT-Guest"]=W.sid;
+ const r=await fetch("/api/guest/watch/"+op+(q?"?"+q:""),{method:method||"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
+ let j={};try{j=await r.json()}catch(_){}if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.status=r.status;throw e}return j}
+function gone(why){if(W.ended)return;W.gen=(W.gen||0)+1;clearInterval(W.ts);clearTimeout(W.startT);leaveVoice();W.ended=why||"You are no longer in the room.";W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}
+ const v=$("video");if(v){try{v.pause()}catch(_){}v.removeAttribute("src");v.load()}draw()}
+
+function draw(){const el=$("#app");
+ if(W.ended){el.innerHTML=`<div class="card" style="max-width:480px;margin:8vh auto 0;padding:20px"><h1>Watch Together</h1><p>${esc(W.ended)}</p>${TOKEN?`<button class="btn" id="again">Join again</button>`:""}</div>`;
+  const a=$("#again");if(a)a.onclick=()=>{W.ended="";W.room=null;W.ver=0;W.seq=0;W.msgs=[];W.loc=null;draw()};return}
+ if(!TOKEN&&!W.sid){el.innerHTML=`<h1>Watch Together</h1><p class="muted">This link is incomplete. Ask for a new one.</p>`;return}
+ if(!W.room){if(W.sid&&!W.joining){resume();el.innerHTML='<p class="small"><span class="spin"></span> Joining the room…</p>';return}
+  el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Watch together</h1>
+  <p class="muted small">You were invited to watch along in an Action Tunnel room. Nothing to install: type your name and join. Whoever hosts the room plays and pauses for everyone; you can chat and talk.</p>
+  <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(W.name)}" required autofocus><button class="btn pri" ${W.joining?"disabled":""}>${W.joining?"Joining…":"Join"}</button></form>
+  <p class="crit small">${esc(W.err)}</p></div>`;
+  $("#jf").onsubmit=e=>{e.preventDefault();W.name=$("#nm").value.trim();if(!W.name)return;try{localStorage.setItem("at_guest_name",W.name)}catch(_){}join()};return}
+ if($("#room"))return head();
+ el.innerHTML=`<div id="room"><div class="row" style="margin-bottom:10px"><div class="grow"><h1 class="ell" id="ttl"></h1><div class="xs muted" id="sub"></div></div><button class="btn sm" id="bye">Leave</button></div>
+ <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto"></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
+  <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="grow"></span><button class="btn sm" id="mute">Mute</button><input type="range" id="vol" min="0" max="100" value="${+(localStorage.getItem("at_wtvol")||80)}" aria-label="Your volume" title="Your volume, only for you"><button class="btn sm" id="full">Full screen</button></div></div>
+ <div class="side"><div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
+  <div class="card chat"><div class="hd ell" id="chan"></div><div class="log" id="log" role="log" aria-live="polite"></div><form class="row say" id="say" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message to the room"><button class="btn sm">Send</button></form></div>
+  <div class="card voice" id="voice"></div></div></div></div>`;
+ const v=$("video"),vol=$("#vol");v.volume=vol.value/100;
+ vol.oninput=()=>{v.volume=vol.value/100;v.muted=false;$("#mute").textContent="Mute";try{localStorage.setItem("at_wtvol",vol.value)}catch(_){}};
+ $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute"};
+ $("#full").onclick=()=>{const s=$("#stage");document.fullscreenElement?document.exitFullscreen().catch(()=>{}):s.requestFullscreen&&s.requestFullscreen().catch(()=>{})};
+ v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
+ v.addEventListener("loadedmetadata",()=>follow(true));
+ v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
+ v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;const c=$("#cover");c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${v.error&&v.error.message?": "+esc(v.error.message):""}.</p><p class="xs muted">Chat and voice still work. Try Chrome or Edge.</p>`});
+ $("#bye").onclick=async()=>{try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.")};
+ $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)gone(x.message)})};
+ $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";follow(true)}};
+ voiceDraw();load();head();roomLoop();chatLoop();clock();W.ts=setInterval(()=>follow(false),500)}
+
+function head(){const r=W.room;if(!r||!$("#ttl"))return;$("#ttl").textContent=(r.title||r.name||"Nothing chosen yet");document.title=(r.title||r.name||"Watch Together")+" · Watch Together";
+ $("#sub").textContent=`${r.host?r.host.split("@")[0]+" hosts":"No host"} · you are a guest`;$("#chan").textContent=r.chan;
+ $("#ppl").innerHTML=r.members.map(m=>`<div class="pr"><span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${m.nick===r.me?' <span class="xs muted">(you)</span>':""}</span>${m.host?'<span class="tag">host</span>':""}${m.guest?'<span class="tag">guest</span>':""}</div>`).join("")}
+
+async function join(){W.joining=true;W.err="";draw();
+ try{const j=await call("join","POST",{token:TOKEN,name:W.name});W.sid=j.sid;W.name=j.name;try{sessionStorage.setItem("at_wg_sid",j.sid)}catch(_){}W.joining=false;apply(j.room)}
+ catch(e){W.joining=false;W.err=e.message;draw()}}
+async function resume(){W.joining=true;try{const r=await call("room","GET",null,"ver=0&wait=0");W.joining=false;apply(r)}catch(e){W.joining=false;W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}draw()}}
+function apply(r){if(!r||(W.room&&r.ver<W.ver))return;const first=!W.room;W.room=r;W.ver=r.ver;if(first){draw();return}if(r.loc!==W.loc)load();head();follow(true)}
+
+async function roomLoop(){const gen=W.gen;while(!W.ended&&gen===W.gen){let r;
+ try{r=await call("room","GET",null,`ver=${W.ver}&wait=1${W.seekMs?"&seek="+W.seekMs:""}`)}catch(e){if(e.status===410||e.status===403){gone(e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
+ apply(r)}}
+// this browser's clock against the room's, as NTP does it: the quickest of a few answers counts
+async function clock(){const gen=W.gen;while(!W.ended&&gen===W.gen){let best=null;
+ for(let i=0;i<4&&!W.ended;i++){const t0=Date.now();try{const r=await call("room","GET",null,"ver=0&wait=0");const t1=Date.now();const s={rtt:t1-t0,off:r.now-(t0+t1)/2};if(!best||s.rtt<best.rtt)best=s}catch(_){}await new Promise(ok=>setTimeout(ok,150))}
+ if(best)W.off=W.synced?W.off*0.5+best.off*0.5:best.off,W.synced=true;await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
+
+function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;const art=st.querySelector(".art");if(art)art.remove();
+ if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
+ v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);
+ if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
+ c.style.display="none"}
+// every player follows the room's timeline on the shared clock (as the room window does)
+function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)return;if(!v.readyState&&!force)return;
+ const rt=r.rate||1,now=Date.now()+(W.off||0),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
+ const jump=t=>{if(!v.readyState||v.seeking||(v.duration&&t>=v.duration))return;v.currentTime=t};
+ const hold=()=>{if(!v.paused)v.pause()};
+ if(r.playing&&wait>25){hold();if(Math.abs(v.currentTime-r.pos)>0.05)jump(r.pos);v.playbackRate=rt;
+  if(W.startFor!==r.ver+":"+r.at){W.startFor=r.ver+":"+r.at;clearTimeout(W.startT);W.startT=setTimeout(()=>{if(W.room===r)follow(true)},wait)}return}
+ if(!r.playing){hold();if(Math.abs(v.currentTime-target)>0.25)jump(target);if(v.playbackRate!==rt)v.playbackRate=rt;return}
+ const diff=target-v.currentTime;if(v.duration&&target>=v.duration){hold();return}
+ let want=rt;if(Math.abs(diff)>1)jump(target);else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
+ if(Math.abs(v.playbackRate-want)>0.001)v.playbackRate=want;
+ if(v.paused)v.play().catch(()=>{const c=$("#cover");c.style.display="";c.innerHTML=`<button class="btn pri" id="go">▶ Join the playback</button><p class="xs">The browser needs one click before it plays sound.</p>`})}
+
+async function chatLoop(){const log=$("#log"),gen=W.gen;
+ while(!W.ended&&gen===W.gen){let r;try{r=await call("chat","GET",null,`since=${W.seq}&wait=${W.seq?1:0}`)}catch(e){if(e.status===410){gone(e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
+  W.seq=r.seq;if(!r.msgs.length)continue;W.msgs=W.msgs.concat(r.msgs).slice(-300);const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+  log.innerHTML=W.msgs.filter(m=>m.kind!=="delete").map(m=>{const who=esc(m.nick.split("@")[0]);
+   return m.kind==="msg"?`<p><b>${who}</b>: ${esc(m.text)}</p>`:m.kind==="action"?`<p><i>* ${who} ${esc(m.text)}</i></p>`:`<p class="muted xs">${who} ${esc(m.text)}</p>`}).join("");
+  if(end)log.scrollTop=log.scrollHeight}}
+
+// voice: the room's voice channel, through the voice guest page in a frame (push to talk, open microphone)
+function voiceDraw(){const el=$("#voice");if(!el)return;
+ if(!W.voice){el.innerHTML=`<div class="hd">Voice</div><div style="padding:10px" class="col"><button class="btn sm" id="vj">🎙 Connect to voice</button><p class="xs muted">Talk with the people in this room. Your browser will ask to use the microphone.</p><p class="xs crit" id="verr"></p></div>`;
+  $("#vj").onclick=async()=>{const b=$("#vj");b.disabled=true;try{const t=await call("voice");W.voice=true;el.innerHTML=`<div class="hd row"><span class="grow">Voice</span><button class="btn sm" id="vl">Leave voice</button></div><iframe allow="microphone; autoplay" title="Voice" src="/guest#${encodeURIComponent(t.ticket).replace(/%3A/gi,":")}&n=${encodeURIComponent(t.name)}"></iframe>`;$("#vl").onclick=()=>{leaveVoice();voiceDraw()}}
+   catch(e){b.disabled=false;$("#verr").textContent=e.message;if(e.status===410)gone(e.message)}};return}}
+function leaveVoice(){W.voice=false;const f=document.querySelector("#voice iframe");if(f)f.remove()}
+draw();
+</script>
+</body>
+</html>

@@ -289,7 +289,10 @@ func (a *App) hGuestPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Frame-Options", "DENY")
+	// 0.9.5: SAMEORIGIN, so a Watch Together guest page can hold it for the room's voice
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	h := w.Header()
+	h.Set("Content-Security-Policy", strings.ReplaceAll(h.Get("Content-Security-Policy"), "frame-ancestors 'none'", "frame-ancestors 'self'"))
 	w.Write(b)
 }
 
@@ -315,6 +318,20 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 		guestFails.Unlock()
 		if recent >= 10 {
 			return "", "", "", "", false, errors.New("too many tries: wait a few minutes")
+		}
+		if strings.HasPrefix(in.Password, "atw:") {
+			// 0.9.5: a Watch Together guest (watch_guest.go): the ticket is checked again by the voice server
+			if _, _, err := a.watchVoiceTicketOK(in.Password); err != nil {
+				return "", "", "", "", false, err
+			}
+			a.mu.Lock()
+			self := a.roleHolder("voice") == a.node.NodeID
+			off := a.settings().MumbleOff
+			a.mu.Unlock()
+			if off || !self {
+				return "", "", "", "", false, errors.New("voice chat is not available here right now")
+			}
+			return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), guestName(in.User), in.Password, a.mumblePins(a.node.Name), true, nil
 		}
 		sum := sha256.Sum256([]byte(in.Password))
 		h := hex.EncodeToString(sum[:])
