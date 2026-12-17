@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FiberManualRecord
@@ -57,6 +58,8 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,15 +146,24 @@ fun VoiceScreen() {
         }
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))) {
             // header: server/channel title, Invite and Leave
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Cluster voice · ${v.chanName(0).ifEmpty { "Action Tunnel" }}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val hereCount = v.users.values.count { it.optLong("channel") == curChan }
                     Text("In ${v.chanName(curChan).ifEmpty { "Root" }} · $hereCount ${if (hereCount == 1) "person" else "people"}" + if (v.myLat > 0) " · ${v.myLat} ms" else "",
                         fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                TextButton({ invite = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp) }
-                TextButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Leave", fontSize = 13.sp) }
+                FilledTonalButton({ invite = true }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(34.dp)) {
+                    Icon(Icons.Outlined.PersonAdd, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Invite", fontSize = 13.sp)
+                }
+                OutlinedButton({ v.stop() }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(34.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = crit())) {
+                    Icon(Icons.AutoMirrored.Outlined.ExitToApp, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Leave", fontSize = 13.sp)
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // shared screens in this channel (inline above the tabs, with fullscreen & hide)

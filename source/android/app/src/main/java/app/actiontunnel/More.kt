@@ -101,12 +101,13 @@ fun MoreScreen() {
         "backup", "backups" -> Sub("Backups") { BackupsScreen("phone") }
         "clip" -> Sub("Universal clipboard") { ClipboardScreen() }
         "fsync" -> Sub("Backups") { BackupsScreen("sync") }
+        "websites" -> Sub("Backups") { BackupsScreen("web") }
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
                 Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
                 Triple("voice", "Voice", Icons.Outlined.Mic) to true,
-                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.canAny("files.write") || AppState.canAny("files.transfer")),
+                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to true,
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
@@ -445,16 +446,23 @@ fun NotesScreen() {
 }
 
 
-/** Backups (0.7.6): phone backup and folder sync side by side, as the Backups section on the web. */
+/** Backups (0.7.6): phone backup, folder sync and website backup under Backups. */
 @Composable
 fun BackupsScreen(start: String) {
     val tabs = buildList {
         if (AppState.canAny("files.write")) add("phone" to "Phone backup")
         if (AppState.canAny("files.transfer")) add("sync" to "Folder sync")
+        add("web" to "Website backup")
     }
-    var tab by remember { mutableStateOf(start.takeIf { s -> tabs.any { it.first == s } } ?: tabs.firstOrNull()?.first ?: "phone") }
+    var tab by remember { mutableStateOf(start.takeIf { s -> tabs.any { it.first == s } } ?: tabs.firstOrNull()?.first ?: "web") }
     Column(Modifier.fillMaxSize()) {
         if (tabs.size > 1) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(tabs, tab) { tab = it } }
-        Box(Modifier.weight(1f)) { if (tab == "sync") FolderSyncScreen() else PhoneBackupScreen() }
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                "sync" -> FolderSyncScreen()
+                "web" -> WebsitesScreen()
+                else -> PhoneBackupScreen()
+            }
+        }
     }
 }
