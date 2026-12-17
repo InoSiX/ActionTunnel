@@ -40,16 +40,17 @@ const PW={hover:false,focus:document.hasFocus(),preview:0};
 // tiles' own background has a slider of its own, so tiles can float on the desktop. With no
 // tile on show the window stays at least a little visible, so it cannot be lost.
 const popHasTiles=()=>!!document.querySelector("#view .tile");
-const popBgT=()=>POP?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
-const popTileT=()=>POP?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
+const popTiles=()=>POP&&/^(monitor|addon)$/.test(POP.kind);
+const popBgT=()=>popTiles()?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
+const popTileT=()=>popTiles()?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
 const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
   <span id="pbtools" class="pbtools"></span>
-  ${WV&&!popPlain()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
-  <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>
+  ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
+  <label class="pslide" title="Tile background transparency (text stays solid)">${svg("tiles",14)}<input type="range" data-pws="tileT" min="0" max="100" step="5" value="${popTileT()}" aria-label="Tile background transparency"></label>`:""}
   <label class="pslide" title="Transparency of everything in the window">${svg("eye",14)}<input type="range" data-pws="fgT" min="0" max="90" step="5" value="${popFgT()}" aria-label="Content transparency"></label>
   <button data-pw="top" aria-pressed="${!!POP.cfg.top}" title="Keep on top of other windows" aria-label="Keep on top">${svg("pin",16)}</button>`:""}
   <button data-pw="gear" title="This window's theme" aria-label="Window theme">${svg("settings",16)}</button>
