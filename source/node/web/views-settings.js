@@ -356,9 +356,10 @@ ACT.browse=async()=>{let cur=($("#ffold [name=path]").value||"").trim();const lo
  if(r){const f=$("#ffold");f.elements.path.value=r;if(!f.elements.name.value)f.elements.name.value=r.replace(/[\\/]+$/,"").split(/[\\/]/).pop().replace(":","")||"Drive"}};
 
 async function setPower(el){const c=await nodeCfg(),n=c.node,st=S.site.settings||{};const nd=nodeById(S.node);
- FORMS.fpow=async v=>{await saveNode({noWake:!v.wakeOn,keepAwake:!!v.keepAwake,keepAwakeOff:!v.keepAwake,warnSec:+v.warnSec,wakePort:+v.wakePort||n.wakePort,wakeRepeat:+v.wakeRepeat||n.wakeRepeat,bwLimitKb:+v.bwLimitKb||0,rclonePath:v.rclonePath||""});
-  if(S.adv&&v.routerWake!==undefined)await api("/api/site/settings","POST",{routerWake:v.routerWake})};
- el.innerHTML=`<div id="wolc"></div>`+card("Sleep and shut-down behaviour",form("fpow",[{key:"wakeOn",label:"Wake-on-LAN: let the cluster wake this device",type:"check",value:!n.noWake,help:"On by default for PCs and Linux devices. Off hides the Wake button and refuses wake requests for this device."},{key:"keepAwake",label:"Keep this device awake while transfers and scheduled jobs run",type:"check",value:!n.keepAwakeOff},
+ FORMS.fpow=async v=>{await saveNode({noWake:!v.wakeOn,wakeTimersOff:!v.wakeTimers,keepAwake:!!v.keepAwake,keepAwakeOff:!v.keepAwake,warnSec:+v.warnSec,wakePort:+v.wakePort||n.wakePort,wakeRepeat:+v.wakeRepeat||n.wakeRepeat,bwLimitKb:+v.bwLimitKb||0,rclonePath:v.rclonePath||""});
+  if(S.adv&&v.routerWake!==undefined)await api("/api/site/settings","POST",{routerWake:v.routerWake});
+  setTimeout(()=>setPower(el),350)};
+ el.innerHTML=`<div id="wolc"></div>`+card("Sleep and shut-down behaviour",form("fpow",[{key:"wakeOn",label:"Wake-on-LAN: let the cluster wake this device",type:"check",value:!n.noWake,help:"On by default for PCs and Linux devices. Off hides the Wake button and refuses wake requests for this device."},{key:"wakeTimers",label:"Allow wake timers to wake this device",type:"check",value:!n.wakeTimersOff,help:"When off, scheduled tasks and OS wake timers cannot wake this PC from sleep (Wake-on-LAN still works)."},{key:"keepAwake",label:"Keep this device awake while transfers and scheduled jobs run",type:"check",value:!n.keepAwakeOff},
   {key:"warnSec",label:"Countdown shown to a signed-in user before sleep or shut-down (seconds)",type:"number",value:n.warnSec},
   {key:"wakePort",label:"Wake packet port",type:"number",value:n.wakePort,adv:true},{key:"wakeRepeat",label:"Send each wake packet this many times",type:"number",value:n.wakeRepeat,adv:true},
   {key:"routerWake",label:"Router forward for waking from the internet (host:port, best effort)",value:st.routerWake||"",adv:true,help:"Forward a UDP port on the router to the subnet broadcast address; many routers refuse, so this is labelled best-effort."},
@@ -526,7 +527,7 @@ ACT.profImport=async()=>{const f=await pickFile(".json,application/json");if(!f)
  if(!await confirmDo("Replace your theme, units and layouts with the ones in this file?","Import"))return;
  if(j.layout&&typeof j.layout==="object")S.prefs=j.layout;if(j.theme&&j.theme.pal){theme=Object.assign(theme,j.theme)}
  await api("/api/me/prefs","POST",{layout:S.prefs,theme});applyTheme();toast("Profile imported");route()};
-const CFG_KEYS=["mode","upnp","port","publicPort","ddnsProvider","ddnsDomain","ddnsUrl","publicIpUrl","homeNet","sampleSec","historyDays","keepAwake","keepAwakeOff","warnSec","wakePort","wakeRepeat","chunkKb","bwLimitKb","rclonePath","autoUpdate","updateChannel","logLevel","notifyConnect","pushGateway","desc","webUi"];
+const CFG_KEYS=["mode","upnp","port","publicPort","ddnsProvider","ddnsDomain","ddnsUrl","publicIpUrl","homeNet","sampleSec","historyDays","keepAwake","keepAwakeOff","wakeTimersOff","warnSec","wakePort","wakeRepeat","chunkKb","bwLimitKb","rclonePath","autoUpdate","updateChannel","logLevel","notifyConnect","pushGateway","desc","webUi"];
 ACT.cfgExport=async()=>{const c=await nodeCfg(),n=c.node,o={};CFG_KEYS.forEach(k=>{if(n[k]!==undefined)o[k]=n[k]});o.keepAwake=!n.keepAwakeOff;o.keepAwakeOff=!!n.keepAwakeOff;downloadJSON(`ActionTunnel-settings-${n.name}.json`,{type:"actiontunnel-settings",version:1,from:n.name,os:c.os,exported:new Date().toISOString(),settings:o})};
 ACT.cfgImport=async()=>{const f=await pickFile(".json,application/json");if(!f)return;let j;try{j=JSON.parse(await f.text())}catch(e){toast("That file is not a settings export");return}
  if(!j||j.type!=="actiontunnel-settings"||typeof j.settings!=="object"){toast("That file is not an Action Tunnel settings export");return}

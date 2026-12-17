@@ -149,6 +149,7 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	nn.SiteKey, nn.Pending, nn.VPN = a.node.SiteKey, a.node.Pending, a.node.VPN
 	applyKeepAwake(&nn, in)
 	fwChanged := nn.FwPrivateOnly != a.node.FwPrivateOnly
+	wakeTimersChanged := nn.WakeTimersOff != a.node.WakeTimersOff
 	nn.Name = strings.TrimSpace(nn.Name)
 	if nn.Name == "" || len(nn.Name) > 40 {
 		a.mu.Unlock()
@@ -191,6 +192,9 @@ func (a *App) hNodeSettingsSave(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	a.auditLog(c, "node.settings", "", true)
 	if fwChanged {
 		go firewallAtStart(a)
+	}
+	if wakeTimersChanged {
+		go applyWakeTimers(!nn.WakeTimersOff)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "restartNeeded": staged || len(pend) > 0, "pending": pend})
 }

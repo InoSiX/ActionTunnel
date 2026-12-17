@@ -174,6 +174,7 @@ type NodeConf struct {
 	FwPrivateOnly bool                     `json:"fwPrivateOnly,omitempty"` // Windows: accept connections on Private networks only
 	NicRoles      map[string]string        `json:"nicRoles,omitempty"`      // 0.9.3: the adapter's address for each function (discovery.go)
 	NoWake        bool                     `json:"noWake,omitempty"`        // wake-on-LAN turned off for this device
+	WakeTimersOff bool                     `json:"wakeTimersOff,omitempty"` // disable OS wake timers on this device
 	VPN           VPNConf                  `json:"vpn,omitempty"`
 	PresetSites   []string                 `json:"-"`
 }

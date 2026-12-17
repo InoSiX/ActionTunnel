@@ -978,13 +978,16 @@ func wolReadiness() WolReport {
 			Name, Mac, Media, Desc, Status string
 			Magic                          string
 		}
-		Armed []string
-		Avail string
+		Armed      []string
+		Avail      string
+		LastWake   string
+		WakeTimers string
 	}
 	psJSON(`$a=@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { $pm = Get-NetAdapterPowerManagement -Name $_.Name -ErrorAction SilentlyContinue;
  [pscustomobject]@{Name=$_.Name;Mac=$_.MacAddress;Media=[string]$_.MediaType;Desc=$_.InterfaceDescription;Status=[string]$_.Status;Magic=$(if($pm){[string]$pm.WakeOnMagicPacket}else{''})} });
  $w=@(powercfg /devicequery wake_armed); $v=(powercfg /a | Out-String);
- [pscustomobject]@{Adapters=$a;Armed=$w;Avail=$v} | ConvertTo-Json -Compress -Depth 4`, 40*time.Second, &raw)
+ $lw=(powercfg /lastwake | Out-String); $wt=(powercfg /query SCHEME_CURRENT SUB_SLEEP BD3B718A-0680-4D9D-8AB2-E1D2B4AC806D | Out-String);
+ [pscustomobject]@{Adapters=$a;Armed=$w;Avail=$v;LastWake=$lw;WakeTimers=$wt} | ConvertTo-Json -Compress -Depth 4`, 40*time.Second, &raw)
 	armed := strings.ToLower(strings.Join(raw.Armed, "\n"))
 	for _, ad := range raw.Adapters {
 		w := WolAdapter{Name: ad.Name, MAC: strings.ToLower(strings.ReplaceAll(ad.Mac, "-", ":")), Wired: strings.Contains(ad.Media, "802.3"), Up: ad.Status == "Up",
@@ -1003,8 +1006,22 @@ func wolReadiness() WolReport {
 	}
 	r.ModernStandby = strings.Contains(av, "S0 Low Power Idle")
 	r.Hibernate = strings.Contains(av, "Hibernate")
+	r.LastWake = parseLastWake(raw.LastWake, r.Adapters)
+	r.WakeTimers = parseWakeTimers(raw.WakeTimers)
 	finishWolReport(&r)
 	return r
+}
+
+func applyWakeTimers(allow bool) error {
+	val := "0"
+	if allow {
+		val = "1"
+	}
+	if err := exec.Command("powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "BD3B718A-0680-4D9D-8AB2-E1D2B4AC806D", val).Run(); err != nil {
+		return err
+	}
+	_ = exec.Command("powercfg", "/setdcvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "BD3B718A-0680-4D9D-8AB2-E1D2B4AC806D", val).Run()
+	return exec.Command("powercfg", "/setactive", "SCHEME_CURRENT").Run()
 }
 
 func wolFix(what string) error {
