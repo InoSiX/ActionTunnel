@@ -70,7 +70,7 @@ object VoiceCfg {
     var readAloud by mutableStateOf(Store.bool("voiceTts", false))
     var joinSounds by mutableStateOf(Store.bool("voiceJoinSounds", true))
 
-    fun changeMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update() }
+    fun changeMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update(); NativeVoice.sendPtt() }
     fun set(key: String, v: Boolean) {
         Store.putBool(key, v)
         when (key) {
