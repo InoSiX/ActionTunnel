@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
@@ -53,6 +54,10 @@ object VoiceScreenShare {
     private var inputSurface: Surface? = null
     private var thread: Thread? = null
     private var announced = false
+    private var curW = 0
+    private var curH = 0
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var appCtx: Context? = null
 
     fun toggle(ctx: Context) {
         if (active || running) {
@@ -142,11 +147,14 @@ object VoiceScreenShare {
             encoder = codec
             inputSurface = surf
             virtualDisplay = vd
+            curW = w; curH = h
+            appCtx = ctx.applicationContext
             running = true
             announced = true
             main.post { active = true; err = "" }
             NativeVoice.send(jobj("t" to "share", "name" to CODEC_NAME))
-            thread = Thread({ drainLoop(codec) }, "voice-share-enc").apply { isDaemon = true; start() }
+            thread = Thread({ drainLoop(codec, surf) }, "voice-share-enc").apply { isDaemon = true; start() }
+            watchRotation(ctx)
             VLog.i("voice screen share started (${w}x${h})")
             return true
         }
@@ -169,6 +177,7 @@ object VoiceScreenShare {
             wasAnnounced = announced
             announced = false
             t = thread; thread = null
+            unwatchRotation()
             try { virtualDisplay?.release() } catch (_: Exception) {}
             virtualDisplay = null
             try { projection?.stop() } catch (_: Exception) {}
@@ -194,7 +203,16 @@ object VoiceScreenShare {
         val rawW: Int
         val rawH: Int
         val dpi: Int
-        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+        val disp = ctx.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        if (disp != null) {
+            // the real display in its current rotation (a Service has no window of its own)
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            disp.getRealMetrics(dm)
+            rawW = dm.widthPixels.coerceAtLeast(320)
+            rawH = dm.heightPixels.coerceAtLeast(320)
+            dpi = dm.densityDpi.coerceAtLeast(160)
+        } else if (Build.VERSION.SDK_INT >= 30 && wm != null) {
             val b = wm.currentWindowMetrics.bounds
             rawW = b.width().coerceAtLeast(320)
             rawH = b.height().coerceAtLeast(320)
@@ -212,6 +230,67 @@ object VoiceScreenShare {
         val w = ((rawW * scale).toInt() and 1.inv()).coerceAtLeast(2)
         val h = ((rawH * scale).toInt() and 1.inv()).coerceAtLeast(2)
         return Triple(w, h, dpi)
+    }
+
+    /**
+     * The virtual display keeps the size it was made with, so after the phone turns the picture
+     * was letterboxed into the old shape (tiny landscape picture inside a portrait frame). On a
+     * rotation the capture gets a new encoder and the virtual display the new shape.
+     */
+    private fun watchRotation(ctx: Context) {
+        val dm = ctx.getSystemService(DisplayManager::class.java) ?: return
+        val l = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) reshape()
+            }
+        }
+        displayListener = l
+        main.post { if (displayListener === l) dm.registerDisplayListener(l, main) }
+    }
+
+    private fun unwatchRotation() {
+        val l = displayListener ?: return
+        displayListener = null
+        val dm = appCtx?.getSystemService(DisplayManager::class.java) ?: return
+        main.post { try { dm.unregisterDisplayListener(l) } catch (_: Exception) {} }
+    }
+
+    private fun reshape() {
+        val ctx = appCtx ?: return
+        synchronized(lock) {
+            if (!running) return
+            val vd = virtualDisplay ?: return
+            val (w, h, dpi) = captureSize(ctx)
+            if (w == curW && h == curH) return
+            val codec: MediaCodec
+            val surf: Surface
+            try {
+                codec = openEncoder(w, h)
+                surf = codec.createInputSurface()
+                codec.start()
+            } catch (e: Exception) {
+                VLog.w("voice screen share re-size failed: $e")
+                return
+            }
+            try {
+                vd.resize(w, h, dpi)
+                vd.surface = surf
+            } catch (e: Exception) {
+                VLog.w("voice screen share virtual display re-size failed: $e")
+                try { codec.stop() } catch (_: Exception) {}
+                try { codec.release() } catch (_: Exception) {}
+                try { surf.release() } catch (_: Exception) {}
+                return
+            }
+            // the old drain thread sees encoder != its codec, stops and frees the old encoder
+            encoder = codec
+            inputSurface = surf
+            curW = w; curH = h
+            thread = Thread({ drainLoop(codec, surf) }, "voice-share-enc").apply { isDaemon = true; start() }
+            VLog.i("voice screen share turned (${w}x${h})")
+        }
     }
 
     private fun openEncoder(w: Int, h: Int): MediaCodec {
@@ -255,12 +334,12 @@ object VoiceScreenShare {
         return false
     }
 
-    private fun drainLoop(codec: MediaCodec) {
+    private fun drainLoop(codec: MediaCodec, surf: Surface) {
         val info = MediaCodec.BufferInfo()
         var csd: ByteArray? = null
         var lastKeyAt = System.currentTimeMillis()
         try {
-            while (running && NativeVoice.connected) {
+            while (running && NativeVoice.connected && encoder === codec) {
                 val now = System.currentTimeMillis()
                 if (now - lastKeyAt > 5_000L) {
                     lastKeyAt = now
@@ -307,12 +386,18 @@ object VoiceScreenShare {
                 }
             }
         } catch (e: Exception) {
-            if (running) {
+            if (running && encoder === codec) {
                 VLog.w("voice screen share error: $e")
                 main.post { err = "Screen sharing stopped: ${e.message ?: e.javaClass.simpleName}" }
             }
         } finally {
-            stop()
+            if (encoder === codec) stop()
+            else {
+                // replaced after a rotation: free this encoder only
+                try { codec.stop() } catch (_: Exception) {}
+                try { codec.release() } catch (_: Exception) {}
+                try { surf.release() } catch (_: Exception) {}
+            }
         }
     }
 }
