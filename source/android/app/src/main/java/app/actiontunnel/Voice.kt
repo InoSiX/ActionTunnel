@@ -15,6 +15,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.ToneGenerator
@@ -203,7 +204,7 @@ object NativeVoice {
         send(jobj("t" to "bye"))
         val w = ws; ws = null; gen++
         try { w?.close(1000, "bye") } catch (_: Exception) {}
-        Mic.stop(); Speaker.stop(); ScreenViewer.stopAll()
+        Mic.stop(); Speaker.stop(); ScreenViewer.stopAll(); VoiceScreenShare.stop()
         videoWanted = false; watchedCodecs.clear()
         ui { status = "off"; me = 0; users.clear(); chans.clear(); talking.clear(); perms.clear(); hiddenShares.clear(); held = false; speaking = false; target = VoiceTarget() }
         VoiceService.stop(AppState.ctx)
@@ -252,14 +253,14 @@ object NativeVoice {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (g != gen) return
             VLog.w("socket failed: $t")
-            ScreenViewer.stopAll(); videoWanted = false; watchedCodecs.clear()
+            ScreenViewer.stopAll(); VoiceScreenShare.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection lost (${t.javaClass.simpleName}: ${t.message ?: "network"})"); if (stay) err = "Voice lost its connection: ${t.message ?: "network"}. Reconnecting…"; status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (g != gen) return
             VLog.i("socket closed: $code $reason")
-            ScreenViewer.stopAll(); videoWanted = false; watchedCodecs.clear()
+            ScreenViewer.stopAll(); VoiceScreenShare.stop(); videoWanted = false; watchedCodecs.clear()
             ui { if (g == gen) { dropped("connection closed ($code ${reason.ifEmpty { "no reason" }})"); status = "off"; me = 0; speaking = false } }
             Mic.stop()
         }
@@ -329,8 +330,9 @@ object NativeVoice {
             "notice" -> note(m.s("text"))
             "pong" -> { val d = System.currentTimeMillis() - m.optDouble("ts", 0.0).toLong(); if (d in 0..59_999) rtt = if (rtt == 0L) d else (rtt * 3 + d * 2) / 5 }
             "lat" -> srv = m.optLong("server")
+            "vkey" -> VoiceScreenShare.requestKeyFrame()
             "error" -> { VLog.w("server error: ${m.s("text")}"); dropped(m.s("text")); err = m.s("text"); me = 0; status = "off" }
-            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop() }
+            "closed" -> { VLog.w("voice server closed: ${m.s("text")}"); dropped(m.s("text")); if (stay && me != 0L) err = m.s("text"); me = 0; status = "off"; Mic.stop(); VoiceScreenShare.stop() }
         }
         tick++
     }
@@ -938,11 +940,38 @@ object ScreenViewer {
             else -> MediaFormat.MIMETYPE_VIDEO_AVC
         }
 
+        private fun createDecoder(mime: String, s: Surface): MediaCodec {
+            val fmt = MediaFormat.createVideoFormat(mime, 1920, 1080).apply {
+                setInteger(MediaFormat.KEY_MAX_WIDTH, 1920)
+                setInteger(MediaFormat.KEY_MAX_HEIGHT, 1080)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1_048_576)
+            }
+            try {
+                return MediaCodec.createDecoderByType(mime).apply {
+                    configure(fmt, s, null, 0)
+                    start()
+                }
+            } catch (hwErr: Exception) {
+                VLog.w("default decoder failed ($mime), trying software fallback: $hwErr")
+            }
+            val swName = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .firstOrNull { info ->
+                    !info.isEncoder &&
+                        info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                        (if (android.os.Build.VERSION.SDK_INT >= 29) info.isSoftwareOnly else info.name.startsWith("OMX.google.", ignoreCase = true) || info.name.startsWith("c2.android.", ignoreCase = true))
+                }?.name ?: throw IllegalStateException("No decoder available for $mime")
+            return MediaCodec.createByCodecName(swName).apply {
+                configure(fmt, s, null, 0)
+                start()
+            }
+        }
+
         private fun loop() {
             var dec: MediaCodec? = null
             var curSurface: Surface? = null
             var curCodec = ""
             var waitKey = true
+            var lastKeyReqMs = 0L
             var ptsUs = 0L
             val info = MediaCodec.BufferInfo()
 
@@ -969,12 +998,9 @@ object ScreenViewer {
                         curCodec = codec
                         main.post { state.live = false; state.err = "" }
                         try {
-                            val fmt = MediaFormat.createVideoFormat(mimeFor(curCodec), 1280, 720)
-                            val mc = MediaCodec.createDecoderByType(mimeFor(curCodec))
-                            mc.configure(fmt, s, null, 0)
-                            mc.start()
-                            dec = mc
+                            dec = createDecoder(mimeFor(curCodec), s)
                             waitKey = true
+                            lastKeyReqMs = System.currentTimeMillis()
                             NativeVoice.requestKeyFrame(session)
                         } catch (e: Exception) {
                             VLog.w("screen decoder init failed ($curCodec): $e")
@@ -982,6 +1008,14 @@ object ScreenViewer {
                             releaseDec()
                             Thread.sleep(500)
                             continue
+                        }
+                    }
+
+                    if (waitKey) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastKeyReqMs > 2_000L) {
+                            lastKeyReqMs = now
+                            NativeVoice.requestKeyFrame(session)
                         }
                     }
 
@@ -1002,7 +1036,11 @@ object ScreenViewer {
                                     ptsUs += 66_666L
                                     mc.queueInputBuffer(inIdx, 0, pkt.data.size, ptsUs, if (pkt.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                                 } else {
+                                    VLog.w("screen packet (${pkt.data.size} B) exceeds decoder input buffer (${buf.capacity()} B); resyncing")
                                     mc.queueInputBuffer(inIdx, 0, 0, ptsUs, 0)
+                                    waitKey = true
+                                    lastKeyReqMs = System.currentTimeMillis()
+                                    NativeVoice.requestKeyFrame(session)
                                 }
                             }
                         }

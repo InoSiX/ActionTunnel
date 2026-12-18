@@ -305,6 +305,21 @@ class MainActivity : FragmentActivity() {
     }
     private val hookActivity: suspend (Intent) -> Boolean = { forResult(it) }
 
+    private var screenCapDone: CompletableDeferred<Pair<Int, Intent>?>? = null
+    private val screenCapLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = screenCapDone; screenCapDone = null
+        val data = r.data
+        d?.complete(if (r.resultCode == RESULT_OK && data != null) r.resultCode to data else null)
+    }
+    suspend fun requestScreenCapture(): Pair<Int, Intent>? {
+        val mpm = getSystemService(android.media.projection.MediaProjectionManager::class.java) ?: return null
+        val d = CompletableDeferred<Pair<Int, Intent>?>()
+        screenCapDone?.complete(null); screenCapDone = d
+        try { screenCapLauncher.launch(mpm.createScreenCaptureIntent()) } catch (_: Exception) { screenCapDone = null; return null }
+        return d.await()
+    }
+    private val hookScreenCapture: suspend () -> Pair<Int, Intent>? = { requestScreenCapture() }
+
     /** 0.8.7: with the voice setting on, the volume-down key is the talk button while the app is open. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && VoiceCfg.volKey && VoiceCfg.mode == VoiceCfg.PTT && NativeVoice.connected) {
@@ -334,6 +349,7 @@ class MainActivity : FragmentActivity() {
         Act.deleteMedia = hookDeleteMedia
         Act.photo = hookPhoto
         Act.activity = hookActivity
+        Act.screenCapture = hookScreenCapture
         setContent { AppTheme { Root() } }
         openFrom(intent)
     }
@@ -350,7 +366,9 @@ class MainActivity : FragmentActivity() {
         if (Act.deleteMedia === hookDeleteMedia) Act.deleteMedia = null
         if (Act.photo === hookPhoto) Act.photo = null
         if (Act.activity === hookActivity) Act.activity = null
+        if (Act.screenCapture === hookScreenCapture) Act.screenCapture = null
         actDone?.complete(false); actDone = null
+        screenCapDone?.complete(null); screenCapDone = null
         scanResult?.complete(null); scanResult = null
         notifDone?.complete(false); notifDone = null
         delDone?.complete(false); delDone = null
@@ -457,6 +475,7 @@ object Act {
     var scan: (suspend () -> String?)? = null
     var photo: (suspend () -> String?)? = null
     var activity: (suspend (Intent) -> Boolean)? = null
+    var screenCapture: (suspend () -> Pair<Int, Intent>?)? = null
 }
 
 @Composable
