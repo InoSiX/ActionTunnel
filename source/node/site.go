@@ -608,7 +608,7 @@ func (a *App) validKind(r, prev *Record) error {
 				oldWC.Loc != newWC.Loc || oldWC.Start != newWC.Start || oldWC.Saved != newWC.Saved ||
 				oldWC.Files != newWC.Files || oldWC.Bytes != newWC.Bytes || oldWC.Node != newWC.Node ||
 				oldWC.Videos != newWC.Videos {
-				return errors.New("signer may only change hidden elements on saved copies")
+				return errors.New("signer may only change viewer settings on saved copies")
 			}
 		}
 		return nil

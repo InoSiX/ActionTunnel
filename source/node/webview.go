@@ -10,8 +10,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -216,26 +220,385 @@ window.addEventListener("message",function(e){
  else if(d.at==="setHidden"&&Array.isArray(d.list)){
   ensureStyle().textContent=d.list.map(function(s){return s+"{display:none!important}"}).join("\n")
  }
+ else if(d.at==="getScripts"){
+  try{parent.postMessage({at:"scripts",list:window.__AT_SCRIPTS||[],path:location.pathname},"*")}catch(err){}
+ }
 });
-try{parent.postMessage({at:"ready",path:location.pathname},"*")}catch(err){}
+try{parent.postMessage({at:"ready",path:location.pathname,scripts:window.__AT_SCRIPTS||[]},"*")}catch(err){}
+// Reattach captured local videos when a saved page's JS player fails to load or leaves <video> detached.
+(function(){
+ var vids=window.__AT_VIDEOS;if(!Array.isArray(vids)||!vids.length)return;
+ function needsFallback(v){
+  var s=(v.getAttribute("src")||v.currentSrc||"").trim();
+  if(!s||/^blob:/i.test(s)||/^https?:/i.test(s))return true;
+  if(v.error||v.networkState===3)return true;
+  return false;
+ }
+ function attach(){
+  var els=[].slice.call(document.querySelectorAll("video"));
+  if(!els.length)return;
+  var idx=0;
+  els.forEach(function(v){
+   if(v.dataset.atBound||idx>=vids.length)return;
+   v.addEventListener("error",function(){
+    if(v.dataset.atBound||idx>=vids.length)return;
+    v.dataset.atBound="1";v.src=vids[idx++];v.controls=true;v.preload="metadata";
+   },{once:true});
+   if(needsFallback(v)){
+    v.dataset.atBound="1";
+    while(v.firstChild)v.removeChild(v.firstChild);
+    v.src=vids[idx++];v.controls=true;v.preload="metadata";
+   }
+  });
+ }
+ setTimeout(attach,400);setTimeout(attach,1800);
+})();
 })();`
+
+// scriptInfo describes one <script> element discovered on a saved HTML page.
+type scriptInfo struct {
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"` // "external" or "inline"
+	Src     string   `json:"src,omitempty"`
+	Host    string   `json:"host,omitempty"`
+	Label   string   `json:"label"`
+	Flags   []string `json:"flags,omitempty"`
+	Blocked bool     `json:"blocked"`
+}
+
+func validScriptBlockID(id string) bool {
+	if len(id) < 4 || len(id) > 320 || strings.ContainsAny(id, "\r\n\x00") {
+		return false
+	}
+	return strings.HasPrefix(id, "src:") || strings.HasPrefix(id, "inline:") || strings.HasPrefix(id, "host:")
+}
+
+var (
+	scPopupRe      = regexp.MustCompile(`(?i)\b(?:window\.open|popunder|popads|popcash|propellerads|adsterra|exoclick)\b|target\s*=\s*["']?_blank|["']_blank["']|\.blur\s*\(\s*\)`)
+	scClickRe      = regexp.MustCompile(`(?i)(?:document|window|body)\.addEventListener\s*\(\s*["'](?:click|mousedown|pointerdown|mouseup)["']|(?:document|window|body)\.on(?:click|mousedown|mouseup)\s*=`)
+	scObfRe        = regexp.MustCompile(`(?i)\b(?:eval|Function)\s*\(|\batob\s*\(|String\.fromCharCode|_0x[0-9a-f]{4,}|(?:\\x[0-9a-f]{2}){6,}`)
+	scNonSpaceRe   = regexp.MustCompile(`\s+`)
+)
+
+func isThirdPartyHost(host, siteHost string) bool {
+	h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(host)), "www.")
+	s := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(siteHost)), "www.")
+	if h == "" || s == "" {
+		return false
+	}
+	return h != s && !strings.HasSuffix(h, "."+s)
+}
+
+func analyzeScriptFlags(src, body, host, siteHost string) []string {
+	flags := []string{}
+	add := func(f string) {
+		for _, x := range flags {
+			if x == f {
+				return
+			}
+		}
+		flags = append(flags, f)
+	}
+	if isThirdPartyHost(host, siteHost) {
+		add("3rd-party")
+	}
+	if scPopupRe.MatchString(src) || scPopupRe.MatchString(body) {
+		add("popup")
+	}
+	if scClickRe.MatchString(body) {
+		add("click-hijack")
+	}
+	if scObfRe.MatchString(body) {
+		add("obfuscated")
+	}
+	return flags
+}
+
+// scriptHostFromSavedSrc extracts the original hostname for a saved script src.
+// Website backups store files under "<host>/<path>" relative to the backup folder.
+func scriptHostFromSavedSrc(src, pageRel string) string {
+	s := strings.TrimSpace(src)
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		return strings.ToLower(u.Hostname())
+	}
+	target := path.Clean(path.Join(path.Dir(pageRel), s))
+	if strings.HasPrefix(target, "../") || target == ".." || target == "." {
+		return ""
+	}
+	if i := strings.IndexByte(target, '/'); i > 0 {
+		h := target[:i]
+		// Strip port suffix inserted by mirror.localPath (e.g. "cdn.example.com_8080")
+		if j := strings.LastIndexByte(h, '_'); j > 0 {
+			allDigits := true
+			for _, r := range h[j+1:] {
+				if r < '0' || r > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				h = h[:j]
+			}
+		}
+		return strings.ToLower(h)
+	}
+	return ""
+}
+
+func isAtInternalScript(n *html.Node, body string) bool {
+	for _, at := range n.Attr {
+		k := strings.ToLower(at.Key)
+		if k == "id" && (at.Val == "at-picker-script" || at.Val == "at-popup-guard" || at.Val == "at-scripts-data") {
+			return true
+		}
+	}
+	return strings.Contains(body, "at-miss-note")
+}
+
+func isExecutableScriptType(n *html.Node) bool {
+	for _, at := range n.Attr {
+		if strings.ToLower(at.Key) != "type" {
+			continue
+		}
+		t := strings.ToLower(strings.TrimSpace(strings.Split(at.Val, ";")[0]))
+		if t == "" || t == "module" || t == "text/javascript" || t == "application/javascript" || t == "text/ecmascript" || t == "application/ecmascript" {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+func setAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if strings.ToLower(n.Attr[i].Key) == strings.ToLower(key) {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}
+
+func getAttr(n *html.Node, key string) string {
+	for _, at := range n.Attr {
+		if strings.ToLower(at.Key) == strings.ToLower(key) {
+			return at.Val
+		}
+	}
+	return ""
+}
+
+const viewerPopupGuardScript = `(function(){
+var origOpen=window.open;
+function note(u){try{parent.postMessage({at:"popupBlocked",url:String(u||"")},"*")}catch(e){}}
+window.open=function(u){note(u);return null};
+document.addEventListener("click",function(e){
+ if(e.isTrusted)return;
+ var a=e.target&&e.target.closest&&e.target.closest("a[target]");
+ if(a&&/^_blank$/i.test(a.getAttribute("target")||"")){e.preventDefault();e.stopPropagation();note(a.href)}
+},true);
+})();`
+
+// savedVideosForPage reads Videos.html from a saved copy and returns relative paths from
+// pageRel to any captured playable video files (preferring entries whose source page matches
+// pageURL when multiple pages have videos).
+func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
+	doc, err := html.Parse(bytes.NewReader(videosHTML))
+	if err != nil {
+		return nil
+	}
+	type entry struct {
+		src  string
+		page string
+	}
+	var all []entry
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "li" {
+			var src, pg string
+			var inner func(*html.Node)
+			inner = func(x *html.Node) {
+				if x.Type == html.ElementNode {
+					if x.Data == "video" && src == "" {
+						src = strings.TrimSpace(getAttr(x, "src"))
+					} else if x.Data == "small" && pg == "" {
+						for c := x.FirstChild; c != nil; c = c.NextSibling {
+							if c.Type == html.ElementNode && c.Data == "a" {
+								pg = strings.TrimSpace(getAttr(c, "href"))
+								break
+							}
+						}
+					}
+				}
+				for c := x.FirstChild; c != nil; c = c.NextSibling {
+					inner(c)
+				}
+			}
+			inner(n)
+			if src != "" {
+				all = append(all, entry{src: src, page: pg})
+			}
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if len(all) == 0 {
+		return nil
+	}
+	normURL := func(s string) string {
+		u, err := url.Parse(strings.TrimSpace(s))
+		if err != nil {
+			return strings.TrimRight(strings.TrimSpace(s), "/")
+		}
+		u.Fragment = ""
+		return strings.TrimRight(u.String(), "/")
+	}
+	wantPage := normURL(pageURL)
+	var matched []entry
+	if wantPage != "" {
+		for _, e := range all {
+			if normURL(e.page) == wantPage {
+				matched = append(matched, e)
+			}
+		}
+	}
+	pick := matched
+	if len(pick) == 0 && len(all) <= 3 {
+		// Small / single-page backup: fall back to the captured video(s) directly.
+		pick = all
+	}
+	out := make([]string, 0, len(pick))
+	seen := map[string]bool{}
+	for _, e := range pick {
+		dec, err := url.PathUnescape(e.src)
+		if err != nil {
+			dec = e.src
+		}
+		dec = strings.TrimPrefix(dec, "/")
+		if seen[dec] || strings.HasPrefix(dec, "..") {
+			continue
+		}
+		seen[dec] = true
+		out = append(out, rel(pageRel, dec))
+	}
+	return out
+}
 
 // enhanceSavedHTML applies missing-link markers, persisted hidden-element CSS rules, and the
 // dormant element-picker bridge script (controlled via postMessage from the viewer shell).
 func enhanceSavedHTML(body []byte, pageRel string, has func(rel string) bool, hidden []string) []byte {
+	return enhanceSavedHTMLFull(body, pageRel, "", has, nil, hidden, nil, true, nil)
+}
+
+// enhanceSavedHTMLFull adds script inventory, heuristic popup/obfuscation flags, non-destructive
+// script blocking (rewriting blocked <script> tags to type="text/blocked-by-at"), a
+// top-of-<head> popup guard when popups are disabled, and local video reattachment.
+func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel string) bool, readLocal func(rel string) []byte, hidden, blockedScripts []string, allowPopups bool, fallbackVideos []string) []byte {
 	body = markMissingLinks(body, pageRel, has)
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return body
 	}
+	blocked := make(map[string]bool, len(blockedScripts))
+	for _, b := range blockedScripts {
+		blocked[strings.TrimSpace(b)] = true
+	}
 	var head, bodyEl *html.Node
+	scripts := []scriptInfo{}
+	seenID := map[string]bool{}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
-			if n.Data == "head" && head == nil {
-				head = n
-			} else if n.Data == "body" && bodyEl == nil {
-				bodyEl = n
+			switch n.Data {
+			case "head":
+				if head == nil {
+					head = n
+				}
+			case "body":
+				if bodyEl == nil {
+					bodyEl = n
+				}
+			case "script":
+				if !isExecutableScriptType(n) {
+					return
+				}
+				var sb strings.Builder
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					if c.Type == html.TextNode {
+						sb.WriteString(c.Data)
+					}
+				}
+				inlineBody := sb.String()
+				if isAtInternalScript(n, inlineBody) {
+					return
+				}
+				src := strings.TrimSpace(getAttr(n, "src"))
+				var info scriptInfo
+				if src != "" {
+					id := "src:" + src
+					if len(id) > 320 {
+						h := sha1.Sum([]byte(src))
+						id = "src:" + hex.EncodeToString(h[:8])
+					}
+					host := scriptHostFromSavedSrc(src, pageRel)
+					sample := ""
+					if readLocal != nil {
+						if u, err := url.Parse(src); err == nil && u.Scheme == "" && u.Host == "" && u.Path != "" && !strings.HasPrefix(u.Path, "/") {
+							rel := path.Clean(path.Join(path.Dir(pageRel), u.Path))
+							if !strings.HasPrefix(rel, "../") && rel != ".." {
+								sample = string(readLocal(rel))
+							}
+						}
+					}
+					label := path.Base(src)
+					if label == "" || label == "." || label == "/" {
+						label = src
+					}
+					if i := strings.IndexByte(label, '?'); i > 0 {
+						label = label[:i]
+					}
+					info = scriptInfo{
+						ID:      id,
+						Kind:    "external",
+						Src:     src,
+						Host:    host,
+						Label:   label,
+						Flags:   analyzeScriptFlags(src, sample, host, siteHost),
+						Blocked: blocked[id] || (host != "" && blocked["host:"+host]),
+					}
+				} else {
+					trimmed := strings.TrimSpace(inlineBody)
+					if trimmed == "" {
+						return
+					}
+					h := sha1.Sum([]byte(trimmed))
+					id := "inline:" + hex.EncodeToString(h[:6])
+					preview := strings.TrimSpace(scNonSpaceRe.ReplaceAllString(trimmed, " "))
+					if len(preview) > 72 {
+						preview = preview[:72] + "…"
+					}
+					info = scriptInfo{
+						ID:      id,
+						Kind:    "inline",
+						Label:   preview,
+						Flags:   analyzeScriptFlags("", inlineBody, "", siteHost),
+						Blocked: blocked[id],
+					}
+				}
+				if info.Blocked {
+					orig := getAttr(n, "type")
+					if orig != "" {
+						setAttr(n, "data-at-orig-type", orig)
+					}
+					setAttr(n, "type", "text/blocked-by-at")
+				}
+				if !seenID[info.ID] {
+					seenID[info.ID] = true
+					scripts = append(scripts, info)
+				}
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -243,6 +606,15 @@ func enhanceSavedHTML(body []byte, pageRel string, has func(rel string) bool, hi
 		}
 	}
 	walk(doc)
+	if !allowPopups {
+		pg := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-popup-guard"}}}
+		pg.AppendChild(&html.Node{Type: html.TextNode, Data: viewerPopupGuardScript})
+		if head != nil {
+			head.InsertBefore(pg, head.FirstChild)
+		} else if bodyEl != nil {
+			bodyEl.InsertBefore(pg, bodyEl.FirstChild)
+		}
+	}
 	if css := buildHiddenCSS(hidden); css != "" {
 		st := &html.Node{Type: html.ElementNode, Data: "style", Attr: []html.Attribute{{Key: "id", Val: "at-hidden-style"}}}
 		st.AppendChild(&html.Node{Type: html.TextNode, Data: css})
@@ -252,9 +624,17 @@ func enhanceSavedHTML(body []byte, pageRel string, has func(rel string) bool, hi
 			bodyEl.AppendChild(st)
 		}
 	}
+	sjson, _ := json.Marshal(scripts)
+	// Escape </script inside JSON so inline previews cannot break out of the script element.
+	sjsonStr := strings.ReplaceAll(string(sjson), "</", `<\/`)
+	vjson, _ := json.Marshal(fallbackVideos)
+	vjsonStr := strings.ReplaceAll(string(vjson), "</", `<\/`)
+	dataSc := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-scripts-data"}}}
+	dataSc.AppendChild(&html.Node{Type: html.TextNode, Data: "window.__AT_SCRIPTS=" + sjsonStr + ";window.__AT_VIDEOS=" + vjsonStr + ";"})
 	sc := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-picker-script"}}}
 	sc.AppendChild(&html.Node{Type: html.TextNode, Data: viewerPickerScript})
 	if bodyEl != nil {
+		bodyEl.AppendChild(dataSc)
 		bodyEl.AppendChild(sc)
 	}
 	var out bytes.Buffer

@@ -35,6 +35,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,6 +122,7 @@ type mirror struct {
 	br       *mirrorBrowser
 	brName   string
 	captured map[string][]*url.URL // page -> videos its players asked for
+	moved    map[string]string     // redirected URL -> final signed URL seen by the browser
 	doms     map[string][]byte     // page -> the page after its scripts ran
 }
 
@@ -330,6 +332,26 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", false
 		}
+		if !page {
+			// Follow redirects captured by the browser (e.g. /vfile/42.mp4 -> signed CDN URL)
+			// so saved <video>/<source> tags point at the file that was actually downloaded.
+			m.mu.Lock()
+			for hops := 0; hops < 8 && m.moved != nil; hops++ {
+				nxt := m.moved[keyOf(u)]
+				if nxt == "" {
+					nxt = m.moved[u.String()]
+				}
+				if nxt == "" {
+					break
+				}
+				nu, nerr := url.Parse(nxt)
+				if nerr != nil || (nu.Scheme != "http" && nu.Scheme != "https") || keyOf(nu) == keyOf(u) {
+					break
+				}
+				u = nu
+			}
+			m.mu.Unlock()
+		}
 		vk := videoKind(u)
 		if page && vk != "" && !m.noVideos { // a link straight to a video: saved, wherever it is
 			page = false
@@ -364,6 +386,10 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		}
 		return strings.Join(parts, ", ")
 	}
+	m.mu.Lock()
+	capVids := append([]*url.URL(nil), m.captured[keyOf(base)]...)
+	m.mu.Unlock()
+	capIdx := 0
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
@@ -408,6 +434,42 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 								n.Attr[i].Val = l
 							}
 						}
+					}
+				}
+			}
+			if tag == "video" && !m.noVideos && len(capVids) > 0 {
+				// If a JS player left <video> empty or pointing at blob:, attach the captured local video file.
+				hasSrc := false
+				hasControls := false
+				for i, at := range n.Attr {
+					k := strings.ToLower(at.Key)
+					if k == "controls" {
+						hasControls = true
+					}
+					if k == "src" && at.Val != "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(at.Val)), "blob:") {
+						hasSrc = true
+					} else if k == "src" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(at.Val)), "blob:") {
+						n.Attr[i].Val = ""
+					}
+				}
+				if !hasSrc {
+					for c := n.FirstChild; c != nil; c = c.NextSibling {
+						if c.Type == html.ElementNode && c.Data == "source" {
+							sv := strings.TrimSpace(getAttr(c, "src"))
+							if sv != "" && !strings.HasPrefix(strings.ToLower(sv), "blob:") {
+								hasSrc = true
+								break
+							}
+						}
+					}
+				}
+				if !hasSrc && capIdx < len(capVids) {
+					cu := capVids[capIdx]
+					capIdx++
+					lp := rel(self, m.localPath(cu, ""))
+					setAttr(n, "src", lp)
+					if !hasControls {
+						setAttr(n, "controls", "")
 					}
 				}
 			}
@@ -1053,9 +1115,11 @@ type WebCopy struct {
 	Saved   int64  `json:"saved"`
 	Files   int    `json:"files"`
 	Bytes   int64  `json:"bytes"`
-	Node    string              `json:"node"`             // the device that downloaded it
-	Videos  int                 `json:"videos,omitempty"` // videos found and saved (0.9.3), listed on Videos.html
-	Hidden  map[string][]string `json:"hidden,omitempty"` // saved CSS selectors removed by the user, keyed by page path
+	Node           string              `json:"node"`                     // the device that downloaded it
+	Videos         int                 `json:"videos,omitempty"`         // videos found and saved (0.9.3), listed on Videos.html
+	Hidden         map[string][]string `json:"hidden,omitempty"`         // saved CSS selectors removed by the user, keyed by page path
+	BlockedScripts []string            `json:"blockedScripts,omitempty"` // script IDs ("src:...", "inline:...", "host:...") disabled in viewer
+	AllowPopups    bool                `json:"allowPopups,omitempty"`    // allow popups/modals in the viewer sandbox (false by default)
 }
 
 func (a *App) hWebCopies(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -1145,7 +1209,230 @@ func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for _, s := range strings.Split(x.Start, "/") {
 		p = append(p, url.PathEscape(s))
 	}
-	writeJSON(w, 200, map[string]any{"url": "/webcopy/" + t + "/" + strings.Join(p, "/"), "title": x.Title, "hidden": x.Hidden})
+	writeJSON(w, 200, map[string]any{
+		"url":            "/webcopy/" + t + "/" + strings.Join(p, "/"),
+		"title":          x.Title,
+		"hidden":         x.Hidden,
+		"blockedScripts": x.BlockedScripts,
+		"allowPopups":    x.AllowPopups,
+	})
+}
+
+// POST /api/webcopies/scripts updates persisted script-blocking rules and popup policy for a
+// saved website copy (non-destructive: saved JS files stay intact on disk).
+func (a *App) hWebCopyScripts(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID             string   `json:"id"`
+		Action         string   `json:"action"` // toggle, set, popups
+		ScriptID       string   `json:"scriptId"`
+		Blocked        bool     `json:"blocked"`
+		BlockedScripts []string `json:"blockedScripts"`
+		AllowPopups    bool     `json:"allowPopups"`
+	}
+	if !readJSON(w, r, &in) || in.ID == "" {
+		fail(w, 400, "missing copy id")
+		return
+	}
+	a.mu.Lock()
+	x := decode[WebCopy](a.recGet("webcopy", in.ID))
+	if x == nil {
+		a.mu.Unlock()
+		fail(w, 404, "saved copy not found")
+		return
+	}
+	if l, err := parseLoc(x.Loc); err != nil || a.fsAuthLocked(c, l) != nil {
+		a.mu.Unlock()
+		fail(w, 403, "no permission for that folder")
+		return
+	}
+	switch in.Action {
+	case "toggle":
+		id := strings.TrimSpace(in.ScriptID)
+		if !validScriptBlockID(id) {
+			a.mu.Unlock()
+			fail(w, 400, "invalid script id")
+			return
+		}
+		out := make([]string, 0, len(x.BlockedScripts)+1)
+		seen := false
+		for _, v := range x.BlockedScripts {
+			if v == id {
+				if in.Blocked && !seen {
+					out = append(out, v)
+					seen = true
+				}
+				continue
+			}
+			out = append(out, v)
+		}
+		if in.Blocked && !seen {
+			if len(out) >= 500 {
+				a.mu.Unlock()
+				fail(w, 400, "too many blocked scripts")
+				return
+			}
+			out = append(out, id)
+		}
+		x.BlockedScripts = out
+	case "set":
+		out := make([]string, 0, len(in.BlockedScripts))
+		seen := map[string]bool{}
+		for _, raw := range in.BlockedScripts {
+			id := strings.TrimSpace(raw)
+			if !validScriptBlockID(id) || seen[id] {
+				continue
+			}
+			if len(out) >= 500 {
+				break
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+		x.BlockedScripts = out
+	case "popups":
+		x.AllowPopups = in.AllowPopups
+	default:
+		a.mu.Unlock()
+		fail(w, 400, "unknown action")
+		return
+	}
+	err := a.sput(c, "webcopy", in.ID, *x, false)
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":             true,
+		"blockedScripts": x.BlockedScripts,
+		"allowPopups":    x.AllowPopups,
+	})
+}
+
+// copyTreeNode represents a folder or file inside a saved website copy with rolled-up size.
+type copyTreeNode struct {
+	Name  string          `json:"name"`
+	Path  string          `json:"path"`
+	Dir   bool            `json:"dir,omitempty"`
+	Size  int64           `json:"size"`
+	Files int             `json:"files"`
+	Kids  []*copyTreeNode `json:"kids,omitempty"`
+}
+
+func walkCopyTree(st Store, base, relPath string, depth int, count *int, truncated *bool) *copyTreeNode {
+	node := &copyTreeNode{Name: path.Base(relPath), Path: relPath, Dir: true}
+	if relPath == "" {
+		node.Name = path.Base(base)
+		if node.Name == "" || node.Name == "." || node.Name == "/" {
+			node.Name = "Saved copy"
+		}
+	}
+	if depth > 20 || *count >= 10000 {
+		*truncated = true
+		return node
+	}
+	full := cleanRel(base)
+	if relPath != "" {
+		full = cleanRel(base + "/" + relPath)
+	}
+	ents, err := st.List(full)
+	if err != nil {
+		return node
+	}
+	for _, e := range ents {
+		if e.Name == "" || e.Name == "." || e.Name == ".." {
+			continue
+		}
+		if *count >= 10000 {
+			*truncated = true
+			break
+		}
+		*count++
+		childRel := e.Name
+		if relPath != "" {
+			childRel = relPath + "/" + e.Name
+		}
+		if e.Dir {
+			ch := walkCopyTree(st, base, childRel, depth+1, count, truncated)
+			node.Size += ch.Size
+			node.Files += ch.Files
+			node.Kids = append(node.Kids, ch)
+		} else {
+			node.Size += e.Size
+			node.Files++
+			node.Kids = append(node.Kids, &copyTreeNode{
+				Name:  e.Name,
+				Path:  childRel,
+				Size:  e.Size,
+				Files: 1,
+			})
+		}
+	}
+	sort.Slice(node.Kids, func(i, j int) bool {
+		if node.Kids[i].Size != node.Kids[j].Size {
+			return node.Kids[i].Size > node.Kids[j].Size
+		}
+		return node.Kids[i].Name < node.Kids[j].Name
+	})
+	return node
+}
+
+// GET /api/webcopies/tree?id=<copyID> returns a size-sorted tree of files in a saved copy.
+func (a *App) hWebCopyTree(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		fail(w, 400, "missing copy id")
+		return
+	}
+	a.mu.Lock()
+	x := decode[WebCopy](a.recGet("webcopy", id))
+	if x == nil || x.Loc == "" {
+		a.mu.Unlock()
+		fail(w, 404, "saved copy not found")
+		return
+	}
+	l, err := parseLoc(x.Loc)
+	if err != nil || a.fsAuthLocked(c, l) != nil {
+		a.mu.Unlock()
+		fail(w, 403, "no permission for that folder")
+		return
+	}
+	self := a.node.NodeID
+	via := ""
+	if l.Kind == "s" {
+		if rec := decode[StorageRec](a.recGet("storage", l.ID)); rec != nil {
+			via = a.storageViaLocked(rec)
+		}
+	}
+	a.mu.Unlock()
+	target := ""
+	if l.Kind == "n" && l.ID != self {
+		target = l.ID
+	} else if via != "" && via != self {
+		target = via
+	}
+	if target != "" {
+		if c.Proxied {
+			fail(w, 400, "already forwarded")
+			return
+		}
+		a.proxy(w, r, c, target)
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	count, truncated := 0, false
+	root := walkCopyTree(st, l.Path, "", 0, &count, &truncated)
+	writeJSON(w, 200, map[string]any{
+		"tree":      root,
+		"entries":   count,
+		"truncated": truncated,
+		"loc":       x.Loc,
+	})
 }
 
 // POST /api/webcopies/hide saves, removes, or clears hidden element CSS selectors for a saved
@@ -1415,12 +1702,33 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user
-	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'")
+	var hidden, blockedScripts []string
+	var siteHost string
+	allowPopups := false
+	if t.ID != "" {
+		a.mu.Lock()
+		if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil {
+			hidden = wc.Hidden[crel]
+			blockedScripts = wc.BlockedScripts
+			allowPopups = wc.AllowPopups
+			if su, err := url.Parse(wc.URL); err == nil {
+				siteHost = strings.ToLower(su.Hostname())
+			}
+		}
+		a.mu.Unlock()
+	}
+	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user.
+	// Popups and modals are blocked by default unless explicitly enabled for this saved copy.
+	sb := "sandbox allow-scripts allow-forms allow-downloads"
+	if allowPopups {
+		sb += " allow-popups allow-modals"
+	}
+	w.Header().Set("Content-Security-Policy", sb+"; frame-ancestors 'self'")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", ct)
-	// 0.7.3: links to pages that are not in the copy get a red ✕, plus saved hidden elements and picker bridge
+	// 0.7.3: links to pages that are not in the copy get a red ✕, plus saved hidden elements,
+	// popup guard, script inventory/blocking, and picker bridge
 	if strings.HasPrefix(ct, "text/html") && e.Size < 16<<20 && r.Header.Get("Range") == "" {
 		rd, err := st.Open(p, 0)
 		if err != nil {
@@ -1428,20 +1736,46 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer rd.Close()
-		var hidden []string
-		if t.ID != "" {
-			a.mu.Lock()
-			if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil {
-				hidden = wc.Hidden[crel]
-			}
-			a.mu.Unlock()
-		}
 		raw, err := io.ReadAll(rd)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		body := enhanceSavedHTML(raw, crel, dirLister(st, cleanRel(l.Path)), hidden)
+		readJS := func(rel string) []byte {
+			cr, ok := safeWebCopyRel(rel)
+			if !ok {
+				return nil
+			}
+			jp, ok := joinWebCopyPath(l.Path, cr)
+			if !ok {
+				return nil
+			}
+			if fe, err := st.Stat(jp); err != nil || fe.Dir || fe.Size > 512<<10 {
+				return nil
+			}
+			fr, err := st.Open(jp, 0)
+			if err != nil {
+				return nil
+			}
+			defer fr.Close()
+			b, _ := io.ReadAll(io.LimitReader(fr, 512<<10))
+			return b
+		}
+		var pageURL string
+		if t.ID != "" {
+			a.mu.Lock()
+			if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil {
+				pageURL = wc.URL
+			}
+			a.mu.Unlock()
+		}
+		var fallbackVideos []string
+		if !strings.EqualFold(path.Base(crel), "Videos.html") {
+			if vhtml := readJS("Videos.html"); len(vhtml) > 0 {
+				fallbackVideos = savedVideosForPage(vhtml, crel, pageURL)
+			}
+		}
+		body := enhanceSavedHTMLFull(raw, crel, siteHost, dirLister(st, cleanRel(l.Path)), readJS, hidden, blockedScripts, allowPopups, fallbackVideos)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(body)), 10))
 		if r.Method != http.MethodHead {

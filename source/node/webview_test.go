@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,4 +195,161 @@ func TestWebCopyServeRangeAndHide(t *testing.T) {
 func mustMarshal(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func TestScriptAnalysisAndBlocking(t *testing.T) {
+	page := `<html><head><title>T</title><script type="text/javascript" src="../ads.example/pop.js"></script></head><body><script>document.addEventListener("click",()=>{window.open("https://evil.example")});eval("x")</script><script src="app.js"></script></body></html>`
+	readLocal := func(rel string) []byte {
+		if rel == "ads.example/pop.js" {
+			return []byte(`window.open("https://pop.example");`)
+		}
+		return []byte(`console.log("ok")`)
+	}
+	out := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, []string{"host:ads.example"}, false, nil))
+	if !strings.Contains(out, `id="at-popup-guard"`) {
+		t.Fatalf("expected popup guard when allowPopups=false")
+	}
+	if !strings.Contains(out, `type="text/blocked-by-at"`) || !strings.Contains(out, `data-at-orig-type="text/javascript"`) {
+		t.Fatalf("expected blocked external script to be rewritten: %s", out)
+	}
+	if !strings.Contains(out, `"3rd-party"`) || !strings.Contains(out, `"popup"`) || !strings.Contains(out, `"click-hijack"`) || !strings.Contains(out, `"obfuscated"`) {
+		t.Fatalf("expected heuristic flags in window.__AT_SCRIPTS: %s", out)
+	}
+	if !strings.Contains(out, `window.__AT_SCRIPTS=`) {
+		t.Fatalf("missing scripts metadata in %s", out)
+	}
+	// With allowPopups=true, popup guard is omitted.
+	out2 := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, nil, true, nil))
+	if strings.Contains(out2, `id="at-popup-guard"`) {
+		t.Fatalf("did not expect popup guard when allowPopups=true")
+	}
+}
+
+func TestWebCopyScriptsEndpointAndCSP(t *testing.T) {
+	a := newTestApp(t)
+	v, err := openVault(a.dir)
+	if err != nil {
+		t.Fatalf("openVault: %v", err)
+	}
+	a.vault = v
+	a.node.SiteKey = []byte("0123456789abcdef0123456789abcdef")
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := UserRec{Name: "alice", Status: "active", Master: true, PubKey: base64.StdEncoding.EncodeToString(pub)}
+	a.db.Recs[rkey("user", "alice")] = &Record{Kind: "user", ID: "alice", Data: mustMarshal(u)}
+	rootDir := t.TempDir()
+	siteDir := filepath.Join(rootDir, "ex.com")
+	if err := os.MkdirAll(siteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siteDir, "index.html"), []byte(`<html><head><script src="../ads.example/pop.js"></script></head><body>ok</body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.node.Folders = []Folder{{Name: "Backups", Path: rootDir}}
+	wc := WebCopy{Website: "ws1", Title: "Ex", URL: "https://ex.com/", Loc: "n/" + a.node.NodeID + "/Backups", Start: "ex.com/index.html", Saved: time.Now().Unix()}
+	a.db.Recs[rkey("webcopy", "wc1")] = &Record{Kind: "webcopy", ID: "wc1", Data: mustMarshal(wc)}
+	tb, _ := json.Marshal(webTicket{ID: "wc1", L: wc.Loc, U: "alice", E: time.Now().Add(time.Hour).Unix()})
+	tok := base64.RawURLEncoding.EncodeToString(tb) + "." + a.webTicketMAC(tb)
+
+	// Default CSP blocks popups and modals.
+	rw := httptest.NewRecorder()
+	a.hWebCopyServe(rw, httptest.NewRequest("GET", "/webcopy/"+tok+"/ex.com/index.html", nil))
+	if csp := rw.Header().Get("Content-Security-Policy"); strings.Contains(csp, "allow-popups") || strings.Contains(csp, "allow-modals") {
+		t.Fatalf("expected popups/modals blocked by default CSP, got %q", csp)
+	}
+
+	// Block ads.example host via POST /api/webcopies/scripts.
+	alice := &Ctx{Name: "alice", U: &u, Sess: &Session{Priv: priv}}
+	rw = httptest.NewRecorder()
+	a.hWebCopyScripts(rw, httptest.NewRequest("POST", "/api/webcopies/scripts", bytes.NewBufferString(`{"id":"wc1","action":"toggle","scriptId":"host:ads.example","blocked":true}`)), alice)
+	if rw.Code != 200 {
+		t.Fatalf("toggle block failed: %d %s", rw.Code, rw.Body.String())
+	}
+	rw = httptest.NewRecorder()
+	a.hWebCopyServe(rw, httptest.NewRequest("GET", "/webcopy/"+tok+"/ex.com/index.html", nil))
+	if !strings.Contains(rw.Body.String(), `type="text/blocked-by-at"`) {
+		t.Fatalf("expected script to be blocked in served HTML: %s", rw.Body.String())
+	}
+
+	// Allow popups explicitly -> CSP updates and popup guard disappears.
+	rw = httptest.NewRecorder()
+	a.hWebCopyScripts(rw, httptest.NewRequest("POST", "/api/webcopies/scripts", bytes.NewBufferString(`{"id":"wc1","action":"popups","allowPopups":true}`)), alice)
+	if rw.Code != 200 {
+		t.Fatalf("popups toggle failed: %d %s", rw.Code, rw.Body.String())
+	}
+	rw = httptest.NewRecorder()
+	a.hWebCopyServe(rw, httptest.NewRequest("GET", "/webcopy/"+tok+"/ex.com/index.html", nil))
+	if csp := rw.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "allow-popups") {
+		t.Fatalf("expected allow-popups after enabling, got %q", csp)
+	}
+	if strings.Contains(rw.Body.String(), `id="at-popup-guard"`) {
+		t.Fatalf("did not expect popup guard after enabling popups")
+	}
+}
+
+func TestSavedVideosForPageAndRewrite(t *testing.T) {
+	vhtml := `<!doctype html><ol><li><video controls preload="metadata" src="cdn.example/fs/clip%201.mp4"></video><a href="cdn.example/fs/clip%201.mp4">clip 1.mp4</a> (video file)<br><small>From <a href="https://ex.com/watch/42/">https://ex.com/watch/42/</a><br>Address: https://cdn.example/fs/clip%201.mp4</small></li></ol>`
+	got := savedVideosForPage([]byte(vhtml), "ex.com/watch/42/index.html", "https://ex.com/watch/42/")
+	if len(got) != 1 || got[0] != "../../../cdn.example/fs/clip%201.mp4" {
+		t.Fatalf("savedVideosForPage = %v, want [../../../cdn.example/fs/clip%%201.mp4]", got)
+	}
+	// Verify rewriteHTML resolves redirected videos via m.moved and binds empty <video> tags from m.captured.
+	base := mustParseURL(t, "https://ex.com/watch/42/")
+	m := &mirror{
+		root:     base,
+		local:    map[string]string{},
+		queued:   map[string]bool{},
+		moved:    map[string]string{"https://ex.com/vfile/42.mp4": "https://cdn.example/fs/42_720p.mp4?t=signed"},
+		captured: map[string][]*url.URL{keyOf(base): {mustParseURL(t, "https://cdn.example/fs/42_720p.mp4?t=signed")}},
+	}
+	noopAdd := func(*url.URL, int, bool) {}
+	raw := `<html><body><video id="a" src="/vfile/42.mp4"></video><video id="b"></video></body></html>`
+	rewritten := string(m.rewriteHTML([]byte(raw), base, "ex.com/watch/42/index.html", 0, noopAdd))
+	if strings.Contains(rewritten, "vfile/42.mp4") {
+		t.Fatalf("expected redirected video URL to be rewritten to CDN path: %s", rewritten)
+	}
+	if strings.Count(rewritten, "cdn.example/fs/42_720p_") < 2 {
+		t.Fatalf("expected both redirected and empty <video> tags to bind saved CDN video: %s", rewritten)
+	}
+}
+
+func TestWebCopyTree(t *testing.T) {
+	a := newTestApp(t)
+	rootDir := t.TempDir()
+	mustWrite := func(rel string, n int) {
+		p := filepath.Join(rootDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, bytes.Repeat([]byte("x"), n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("ex.com/index.html", 100)
+	mustWrite("cdn.example/videos/big.mp4", 5000)
+	mustWrite("cdn.example/img/thumb.jpg", 300)
+	a.node.Folders = []Folder{{Name: "Backups", Path: rootDir}}
+	wc := WebCopy{Website: "ws1", Title: "Ex", URL: "https://ex.com/", Loc: "n/" + a.node.NodeID + "/Backups", Start: "ex.com/index.html"}
+	a.db.Recs[rkey("webcopy", "wc1")] = &Record{Kind: "webcopy", ID: "wc1", Data: mustMarshal(wc)}
+	alice := &Ctx{Name: "alice", U: &UserRec{Name: "alice", Status: "active", Master: true}}
+	rw := httptest.NewRecorder()
+	a.hWebCopyTree(rw, httptest.NewRequest("GET", "/api/webcopies/tree?id=wc1", nil), alice)
+	if rw.Code != 200 {
+		t.Fatalf("hWebCopyTree = %d: %s", rw.Code, rw.Body.String())
+	}
+	var resp struct {
+		Tree    *copyTreeNode `json:"tree"`
+		Entries int           `json:"entries"`
+	}
+	if err := json.Unmarshal(rw.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Tree == nil || resp.Tree.Size != 5400 || resp.Tree.Files != 3 {
+		t.Fatalf("unexpected tree root: %+v", resp.Tree)
+	}
+	if len(resp.Tree.Kids) != 2 || resp.Tree.Kids[0].Name != "cdn.example" || resp.Tree.Kids[0].Size != 5300 {
+		t.Fatalf("expected largest folder first (cdn.example=5300), got %+v", resp.Tree.Kids)
+	}
 }

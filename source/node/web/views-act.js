@@ -76,19 +76,39 @@ ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
  try{[r,jobs,copies]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[])])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
- if(!el.isConnected)return;S.webcopies=copies;const keep=el.querySelector(".wcgal"),scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
+ if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const busy=jobs.some(j=>j.mode==="website"&&!j.finished),wasOpen=(el.querySelector("details.wsrc")||{}).open;
- el.innerHTML=(copies.length?webGallery(copies):`<section class="card"><p class="empty">No saved websites yet. ${canAny("files.transfer")?`Press <b>Add a website</b>: Action Tunnel asks for its address and where to keep the copy, then saves it so it opens and works without the internet.`:""}</p></section>`)+
-  `<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
+ let gc=el.querySelector("#wcsec-host"),wc=el.querySelector("#wsrc-host");
+ if(!gc||!wc){el.innerHTML=`<div id="wcsec-host"></div><div id="wsrc-host"></div>`;gc=el.querySelector("#wcsec-host");wc=el.querySelector("#wsrc-host")}
+ // Update the saved-copies gallery in place so existing thumbnail iframes are never detached
+ // (re-inserting an iframe reloads it from scratch, flashing white every refresh).
+ const galSig=copies.map(c=>`${c.id}:${c.copy.saved}:${c.copy.files}:${c.copy.bytes}:${c.copy.videos||0}`).sort().join("|");
+ if(gc.dataset.sig!==galSig){
+  if(!copies.length){gc.innerHTML=`<section class="card"><p class="empty">No saved websites yet. ${canAny("files.transfer")?`Press <b>Add a website</b>: Action Tunnel asks for its address and where to keep the copy, then saves it so it opens and works without the internet.`:""}</p></section>`}
+  else{
+   let gal=gc.querySelector(".wcgal");
+   if(!gal){gc.innerHTML=webGallery(copies);gal=gc.querySelector(".wcgal")}
+   else{
+    const l=copies.slice().sort((a,b)=>b.copy.saved-a.copy.saved),want=new Set(l.map(x=>x.id));
+    gal.querySelectorAll(".wc").forEach(n=>{if(!want.has(n.dataset.wc))n.remove()});
+    l.forEach((item,idx)=>{const cur=gal.querySelector(`.wc[data-wc="${CSS.escape(item.id)}"]`);
+     if(!cur){const tmp=document.createElement("div");tmp.innerHTML=webCardHTML(item);const elNew=tmp.firstElementChild;
+      const at=gal.children[idx];if(at)gal.insertBefore(elNew,at);else gal.appendChild(elNew)}
+     else{const sig=`${item.copy.saved}:${item.copy.files}:${item.copy.bytes}:${item.copy.videos||0}`;
+      if(cur.dataset.sig!==sig){cur.dataset.sig=sig;const meta=cur.querySelector(".wcmeta");
+       if(meta)meta.innerHTML=`<b class="ell" title="${esc(item.copy.title)}">${esc(item.copy.title)}</b><span class="xs muted ell">${esc(item.copy.url)}</span><span class="xs muted">${day(item.copy.saved)} · ${item.copy.files} files · ${bytes(item.copy.bytes)}${item.copy.videos?` · ${item.copy.videos} video${item.copy.videos>1?"s":""}`:""}</span>`}}})}
+  }
+  gc.dataset.sig=galSig}
+ wc.innerHTML=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
- if(keep&&el.querySelector(".wcgal"))keepThumbs(keep,el.querySelector(".wcgal"));const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
+ const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
  // follow running ones
  if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
 ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
@@ -203,13 +223,15 @@ function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr){if(!jobId)return;
 
 // ---- saved copies: a gallery with each site's picture and title, as tiles or a list ----
 const WC={tickets:{}};
+function webCardHTML({id,copy:c}){const sig=`${c.saved}:${c.files}:${c.bytes}:${c.videos||0}`;
+ return `<div class="wc" data-wc="${esc(id)}" data-sig="${esc(sig)}"><button class="wcthumb" data-act="wcView" data-arg="${esc(id)}" title="View ${esc(c.title)}" aria-label="View ${esc(c.title)}"><span class="wcph">${svg("globe",28)}</span></button>
+   <div class="wcmeta"><b class="ell" title="${esc(c.title)}">${esc(c.title)}</b><span class="xs muted ell">${esc(c.url)}</span><span class="xs muted">${day(c.saved)} · ${c.files} files · ${bytes(c.bytes)}${c.videos?` · ${c.videos} video${c.videos>1?"s":""}`:""}</span></div>
+   <div class="row nowrap wcbtn" style="gap:4px"><button class="btn sm" data-act="wcView" data-arg="${esc(id)}" title="View it here">${svg("eye",14)}View</button>${c.videos?`<button class="btn sm icon ghost" data-act="wcVideos" data-arg="${esc(id)}" title="Videos found on this site" aria-label="Videos">${svg("play",14)}</button>`:""}<button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(id)}" title="Pop out" aria-label="Pop out">${svg("popout",14)}</button><button class="btn sm icon ghost" data-act="webOpen" data-arg="${esc(c.loc)}" title="Show in Files" aria-label="Show in Files">${svg("folder",14)}</button>${canAny("files.transfer")?`<button class="btn sm icon ghost danger" data-act="wcDel" data-arg="${esc(id)}" title="Delete this copy and its files" aria-label="Delete">${svg("trash",14)}</button>`:""}</div></div>`}
 function webGallery(copies){if(!copies.length)return"";const mode=(S.prefs.wcMode||"tiles");
  const l=copies.slice().sort((a,b)=>b.copy.saved-a.copy.saved);
  return `<section class="card wcsec"><div class="row between"><div><h3>Saved copies</h3><p class="small muted">View a copy here, or pop it out into a window of its own. It works without the internet; links to pages that are not in the copy show a <b class="crit">✕</b>.</p></div>
   <div class="seg" role="group" aria-label="Show as"><button class="btn sm ${mode==="tiles"?"pri":"ghost"}" data-act="wcMode" data-arg="tiles" aria-pressed="${mode==="tiles"}">${svg("tiles",14)}Tiles</button><button class="btn sm ${mode==="list"?"pri":"ghost"}" data-act="wcMode" data-arg="list" aria-pressed="${mode==="list"}">${svg("tasks",14)}List</button></div></div>
-  <div class="wcgal ${mode}">${l.map(({id,copy:c})=>`<div class="wc" data-wc="${esc(id)}"><button class="wcthumb" data-act="wcView" data-arg="${esc(id)}" title="View ${esc(c.title)}" aria-label="View ${esc(c.title)}"><span class="wcph">${svg("globe",28)}</span></button>
-   <div class="wcmeta"><b class="ell" title="${esc(c.title)}">${esc(c.title)}</b><span class="xs muted ell">${esc(c.url)}</span><span class="xs muted">${day(c.saved)} · ${c.files} files · ${bytes(c.bytes)}${c.videos?` · ${c.videos} video${c.videos>1?"s":""}`:""}</span></div>
-   <div class="row nowrap wcbtn" style="gap:4px"><button class="btn sm" data-act="wcView" data-arg="${esc(id)}" title="View it here">${svg("eye",14)}View</button>${c.videos?`<button class="btn sm icon ghost" data-act="wcVideos" data-arg="${esc(id)}" title="Videos found on this site" aria-label="Videos">${svg("play",14)}</button>`:""}<button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(id)}" title="Pop out" aria-label="Pop out">${svg("popout",14)}</button><button class="btn sm icon ghost" data-act="webOpen" data-arg="${esc(c.loc)}" title="Show in Files" aria-label="Show in Files">${svg("folder",14)}</button>${canAny("files.transfer")?`<button class="btn sm icon ghost danger" data-act="wcDel" data-arg="${esc(id)}" title="Delete this copy and its files" aria-label="Delete">${svg("trash",14)}</button>`:""}</div></div>`).join("")}</div></section>`}
+  <div class="wcgal ${mode}">${l.map(webCardHTML).join("")}</div></section>`}
 // a live, script-free picture of the saved first page
 async function wcTicket(id){const t=WC.tickets[id];if(t&&t.at>Date.now()-6*3600e3)return t;const r=await api("/api/webcopies/open","POST",{id});WC.tickets[id]={url:r.url,title:r.title,at:Date.now()};return WC.tickets[id]}
 function fillThumbs(root){root.querySelectorAll(".wc").forEach(async w=>{const b=w.querySelector(".wcthumb");if(b.dataset.done)return;b.dataset.done="1";
@@ -227,7 +249,7 @@ ACT.wcView=async a=>{const host=document.getElementById("wcview");if(!host){ACT.
  host.dataset.id=a;
  host.innerHTML=`<section class="card wcv"><div class="row between nowrap wcvbar"><div class="row nowrap" style="gap:8px;min-width:0">${svg("globe",18)}<div style="min-width:0"><b class="ell" style="display:block">${esc(t.title||(c&&c.copy.title)||"Saved copy")}</b>${c?`<span class="xs muted ell" style="display:block">Saved ${day(c.copy.saved)} from ${esc(c.copy.url)}</span>`:""}</div></div>
    <div class="row nowrap" style="gap:4px"><button class="btn sm icon ghost" data-act="wcNav" data-arg="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm icon ghost" data-act="wcNav" data-arg="home" title="First page" aria-label="First page">${svg("home",16)}</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(a)}" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button><button class="btn sm icon ghost" data-act="wcClose" title="Close" aria-label="Close">${svg("x",16)}</button></div></div>
-  <div class="wcvframe"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title||"Saved copy")}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
+  <div class="wcvframe"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title||"Saved copy")}" sandbox="allow-scripts allow-forms allow-downloads"></iframe></div>
   <p class="xs muted"><b class="crit">✕</b> marks a link to a page that is not in this copy: it was beyond the links to follow, on another site, or could not be downloaded.</p></section>`;
  host.scrollIntoView({block:"start",behavior:"smooth"})};
 ACT.wcNav=a=>{const host=document.getElementById("wcview"),f=host&&host.querySelector("iframe");if(!f)return;if(a==="home"){const t=WC.tickets[host.dataset.id];if(t)f.src=safeUrl(t.url)}else{try{f.contentWindow.history.back()}catch(_){}}};
