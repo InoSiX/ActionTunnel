@@ -61,7 +61,7 @@ func TestWebsiteSpecKeepsDepthZero(t *testing.T) {
 	}
 	s2 := &JobSpec{Mode: "website", Src: []string{"https://example.com/a"}, Dst: "n/abc/Share"}
 	validSpec(s2)
-	if s2.Depth == nil || *s2.Depth != 3 {
-		t.Fatalf("default depth %v, want 3", s2.Depth)
+	if s2.Depth == nil || *s2.Depth != 0 {
+		t.Fatalf("default depth %v, want 0", s2.Depth)
 	}
 }

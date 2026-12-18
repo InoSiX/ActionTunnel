@@ -1051,7 +1051,11 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 			m.captured = map[string][]*url.URL{}
 		}
 		m.captured[keyOf(p.final)] = p.media
-		for from := range p.moved {
+		for from, to := range p.moved {
+			if m.moved == nil {
+				m.moved = map[string]string{}
+			}
+			m.moved[from] = to
 			if m.queued != nil {
 				m.queued[from] = true // the unsigned address leads to the same file
 			}
