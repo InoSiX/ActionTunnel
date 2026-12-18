@@ -44,7 +44,7 @@ const popTiles=()=>POP&&/^(monitor|addon)$/.test(POP.kind);
 const popBgT=()=>popTiles()?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
 const popTileT=()=>popTiles()?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
 const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
-function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");
+function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&POP.kind==="monitor")document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
@@ -89,11 +89,13 @@ function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP
 // app has no glass: there the window itself fades.
 const popPixel=()=>WV&&!(window.webkit&&window.webkit.messageHandlers);
 function popGlass(){if(!POP)return;const solid=popSolid(),a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
+ r.dataset.popfocus=PW.focus?"1":"0";
  if(fa<1)r.style.setProperty("--popfade",fa.toFixed(2));else r.style.removeProperty("--popfade");
  if(a<1)r.style.setProperty("--popbar-fg",a.toFixed(2));else r.style.removeProperty("--popbar-fg");
- if(a>=1&&ta>=1&&fa>=1){if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
+ if(a>=1&&ta>=1&&fa>=1){r.style.removeProperty("--popborder");if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
  const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,isDark());r.dataset.glass="1";const mix=(c,x)=>`color-mix(in srgb, ${c} ${Math.round(x*100)}%, transparent)`;
  r.style.setProperty("--bg",mix(v.bg,a));r.style.setProperty("--popbar",mix(v.surface,a));
+ if(a<1)r.style.setProperty("--popborder",a<=0?"transparent":mix(`color-mix(in srgb,${v.line} 72%,${v.text} 28%)`,a));else r.style.removeProperty("--popborder");
  ["surface","raised"].forEach(k=>r.style.setProperty("--"+k,mix(v[k],ta)));
  // fully clear tiles lose their outline as well: only the text floats
  if(v.line)r.style.setProperty("--line",mix(v.line,Math.min(1,ta*1.5)))}

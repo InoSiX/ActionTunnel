@@ -405,7 +405,9 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
 @media (max-width:820px){.hcols{grid-template-columns:1fr}.hgrid{grid-template-columns:repeat(2,1fr)}}
 /* pop-out windows (0.6.8): one part of Action Tunnel in a window of its own */
 #popbar{display:none}
-body.popwin #app{grid-template-columns:1fr!important;grid-template-rows:40px minmax(0,1fr);border:1px solid color-mix(in srgb,var(--line) 72%,var(--text) 28%)}
+body.popwin #app{grid-template-columns:1fr!important;grid-template-rows:40px minmax(0,1fr);border:1px solid var(--popborder,color-mix(in srgb,var(--line) 72%,var(--text) 28%));transition:border-color .12s}
+html[data-popfocus="0"] body.popwin.popmon #app{border-color:transparent}
+html[data-popfocus="0"] body.popwin.popmon #popbar{opacity:0;pointer-events:none}
 body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
 body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0;opacity:var(--popbar-fg,1);transition:opacity .12s}
 body.popwin #popbar>b,body.popwin #popbar>.pbicon{app-region:drag;-webkit-app-region:drag;align-self:stretch;align-items:center}body.popwin #popbar>b{line-height:39px}
