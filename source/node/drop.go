@@ -528,6 +528,11 @@ func (a *App) dropPortStart(port int) {
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          log.New(io.Discard, "", 0),
+		HTTP2: &http.HTTP2Config{
+			MaxReadFrameSize:              1 << 20, // 1 MiB frames (up from 16 KiB)
+			MaxReceiveBufferPerConnection: 3 << 20, // 3 MiB window (up from 1 MiB)
+			MaxReceiveBufferPerStream:     3 << 20, // 3 MiB per-stream window
+		},
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
