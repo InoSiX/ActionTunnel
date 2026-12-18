@@ -1044,6 +1044,180 @@ func wolFix(what string) error {
 	return errors.New("unknown fix")
 }
 
+func wolDiag() WolDiagReport {
+	rep := WolDiagReport{
+		Readiness: wolReadiness(),
+		Bios: WolBiosInfo{
+			Note: "Windows does not expose raw BIOS/UEFI setup toggles (such as Power on by PCI-E or ErP); verify those in firmware setup if wake from S5/off fails.",
+		},
+	}
+	rep.Bios.FastStartup = rep.Readiness.FastStartup
+
+	var raw struct {
+		Adapters []struct {
+			Name, Desc, Mac, Media, Status, LinkSpeed string
+			Magic, Pattern, SleepOnDisc               string
+			Adv                                       []struct {
+				DisplayName, DisplayValue, RegistryKeyword string
+			}
+		}
+		Armed         []string
+		Avail         string
+		WakeTimersOut string
+		Bios          struct {
+			Manufacturer, Version, ReleaseDate, Board string
+		}
+		Tasks []struct {
+			TaskName, TaskPath, State, Author, Description, NextRun, LastRun, Action string
+		}
+	}
+
+	psJSON(`$a=@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object {
+ $n=$_.Name; $pm=Get-NetAdapterPowerManagement -Name $n -ErrorAction SilentlyContinue;
+ $adv=@(Get-NetAdapterAdvancedProperty -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'Wake|WoL|Magic|Pattern|Shutdown|Link|PME|Energy|EEE|Green' -or $_.RegistryKeyword -match 'Wake|EEE' } | ForEach-Object {
+  [pscustomobject]@{DisplayName=[string]$_.DisplayName;DisplayValue=[string]$_.DisplayValue;RegistryKeyword=[string]$_.RegistryKeyword}
+ });
+ [pscustomobject]@{Name=$n;Desc=[string]$_.InterfaceDescription;Mac=[string]$_.MacAddress;Media=[string]$_.MediaType;Status=[string]$_.Status;LinkSpeed=[string]$_.LinkSpeed;
+  Magic=$(if($pm){[string]$pm.WakeOnMagicPacket}else{''});Pattern=$(if($pm){[string]$pm.WakeOnPattern}else{''});SleepOnDisc=$(if($pm){[string]$pm.DeviceSleepOnDisconnect}else{''});Adv=$adv}
+});
+$w=@(powercfg /devicequery wake_armed); $v=(powercfg /a | Out-String); $wt=(powercfg /waketimers | Out-String);
+$b=Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue | Select-Object -First 1;
+$mb=Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1;
+$bi=[pscustomobject]@{Manufacturer=$(if($b){[string]$b.Manufacturer}else{''});Version=$(if($b){[string]$b.SMBIOSBIOSVersion}else{''});ReleaseDate=$(if($b -and $b.ReleaseDate){$b.ReleaseDate.ToString('yyyy-MM-dd')}else{''});Board=$(if($mb){($mb.Manufacturer+' '+$mb.Product).Trim()}else{''})};
+$tk=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.Settings.WakeToRun -eq $true } | ForEach-Object {
+ $info=$_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue;
+ [pscustomobject]@{TaskName=[string]$_.TaskName;TaskPath=[string]$_.TaskPath;State=[string]$_.State;Author=[string]$_.Author;Description=[string]$_.Description;
+  NextRun=$(if($info -and $info.NextRunTime){$info.NextRunTime.ToString('yyyy-MM-dd HH:mm:ss')}else{''});
+  LastRun=$(if($info -and $info.LastRunTime -and $info.LastRunTime.Year -gt 1990){$info.LastRunTime.ToString('yyyy-MM-dd HH:mm:ss')}else{''});
+  Action=(@($_.Actions | ForEach-Object { ($_.Execute+' '+$_.Arguments).Trim() }) -join '; ')}
+});
+[pscustomobject]@{Adapters=$a;Armed=$w;Avail=$v;WakeTimersOut=$wt;Bios=$bi;Tasks=$tk} | ConvertTo-Json -Compress -Depth 5`, 45*time.Second, &raw)
+
+	armed := strings.ToLower(strings.Join(raw.Armed, "\n"))
+	for _, ad := range raw.Adapters {
+		hw := WolNicHw{
+			Name:         ad.Name,
+			Desc:         ad.Desc,
+			MAC:          strings.ToLower(strings.ReplaceAll(ad.Mac, "-", ":")),
+			Status:       ad.Status,
+			LinkSpeed:    ad.LinkSpeed,
+			Wired:        strings.Contains(ad.Media, "802.3"),
+			AllowWake:    "off",
+			MagicPacket:  ad.Magic,
+			PatternMatch: ad.Pattern,
+			SleepOnDisc:  ad.SleepOnDisc,
+		}
+		if strings.Contains(armed, strings.ToLower(ad.Desc)) && ad.Desc != "" {
+			hw.AllowWake = "on"
+		}
+		for _, f := range ad.Adv {
+			hw.Flags = append(hw.Flags, WolFlag{Name: f.DisplayName, Keyword: f.RegistryKeyword, Value: f.DisplayValue})
+		}
+		rep.Hardware = append(rep.Hardware, hw)
+	}
+
+	rep.Bios.Manufacturer = raw.Bios.Manufacturer
+	rep.Bios.Version = raw.Bios.Version
+	rep.Bios.ReleaseDate = raw.Bios.ReleaseDate
+	rep.Bios.Board = raw.Bios.Board
+	section := ""
+	for _, line := range strings.Split(raw.Avail, "\n") {
+		tr := strings.TrimSpace(line)
+		low := strings.ToLower(tr)
+		switch {
+		case strings.Contains(low, "following sleep states are available"):
+			section = "avail"
+		case strings.Contains(low, "following sleep states are not available"):
+			section = "unavail"
+		case tr == "":
+		case section == "avail" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(tr, "The "):
+			rep.Bios.SleepStates = append(rep.Bios.SleepStates, tr)
+		case section == "unavail" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(tr, "The ") && !strings.HasPrefix(tr, "An "):
+			rep.Bios.Unavailable = append(rep.Bios.Unavailable, tr)
+		}
+	}
+
+	for _, t := range raw.Tasks {
+		rep.WakeSources = append(rep.WakeSources, WolWakeSource{
+			ID:          "task:" + t.TaskPath + t.TaskName,
+			Kind:        "task",
+			Name:        t.TaskName,
+			Path:        t.TaskPath,
+			State:       t.State,
+			CanWake:     true,
+			CanDisable:  true,
+			Author:      t.Author,
+			Description: t.Description,
+			Action:      t.Action,
+			NextRun:     t.NextRun,
+			LastRun:     t.LastRun,
+		})
+	}
+
+	// Also parse active OS wake timers from `powercfg /waketimers`
+	var cur *WolWakeSource
+	for _, line := range strings.Split(raw.WakeTimersOut, "\n") {
+		tr := strings.TrimSpace(line)
+		if strings.HasPrefix(tr, "Timer set by ") {
+			if cur != nil {
+				rep.WakeSources = append(rep.WakeSources, *cur)
+			}
+			kind := "timer"
+			if strings.Contains(tr, "[SERVICE]") {
+				kind = "service"
+			}
+			cur = &WolWakeSource{
+				ID:      "timer:" + tr,
+				Kind:    kind,
+				Name:    strings.TrimPrefix(tr, "Timer set by "),
+				State:   "Active",
+				CanWake: true,
+			}
+		} else if cur != nil && strings.HasPrefix(tr, "Reason:") {
+			cur.Description = strings.TrimSpace(strings.TrimPrefix(tr, "Reason:"))
+		}
+	}
+	if cur != nil {
+		rep.WakeSources = append(rep.WakeSources, *cur)
+	}
+
+	return rep
+}
+
+func disableWakeSource(id, kind, mode string) error {
+	if id == "global:waketimers" || kind == "global" {
+		return applyWakeTimers(false)
+	}
+	if kind == "task" || strings.HasPrefix(id, "task:") {
+		full := strings.TrimPrefix(id, "task:")
+		idx := strings.LastIndex(full, `\`)
+		if idx < 0 {
+			return errors.New("invalid task path")
+		}
+		taskPath := full[:idx+1]
+		taskName := full[idx+1:]
+		if taskName == "" {
+			return errors.New("missing task name")
+		}
+		script := `$t = Get-ScheduledTask -TaskPath $env:AT_TP -TaskName $env:AT_TN -ErrorAction Stop; $t.Settings.WakeToRun = $false; Set-ScheduledTask -InputObject $t | Out-Null`
+		if mode == "disable" {
+			script = `Disable-ScheduledTask -TaskPath $env:AT_TP -TaskName $env:AT_TN -ErrorAction Stop | Out-Null`
+		}
+		cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+		cmd.Env = append(os.Environ(), "AT_TP="+taskPath, "AT_TN="+taskName)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg != "" {
+				return errors.New(msg)
+			}
+			return err
+		}
+		return nil
+	}
+	return errors.New("this wake source cannot be disabled individually; disable Wake Timers globally instead")
+}
+
 // ---------- tools ----------
 
 func pingArgs(n int) []string { return []string{"-n", strconv.Itoa(n), "-w", "2000"} }

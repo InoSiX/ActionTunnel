@@ -2,10 +2,10 @@
 // Tools, Connectors
 
 VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}
- const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["usage","Disk usage"],["dupes","Duplicate files"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+ const tl=[["network","Diagnostics"],["lan","Devices on the network"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
- ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,usage:toolsUsage,dupes:toolsDupes,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
+ ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
 function toolsNet(el,n){const others=S.site.nodes.filter(x=>x.id!==n.id&&x.online);
  // four boxes of one size (0.6.9): same height, the form on top, the buttons in one row, the result filling the rest
  el.innerHTML=`<div class="dgrid">
@@ -413,3 +413,47 @@ function dnsFixHTML(r){return `<p><b>${esc(r.name)}</b> port ${r.port}${r.isSite
  <h4 style="margin:12px 0 4px">What each DNS server says</h4><div class="scroll"><table class="small"><thead><tr><th>Server</th><th>Answer</th><th class="r">Time</th></tr></thead><tbody>${(r.resolvers||[]).map(x=>`<tr><td>${esc(x.label)}</td><td>${x.error?`<span class="${x.nx?"warn":"crit"}">${esc(x.error)}</span>`:esc(x.answers.join(", "))+(x.cname?` <span class="muted">(via ${esc(x.cname)})</span>`:"")}</td><td class="r num">${x.ms} ms</td></tr>`).join("")}</tbody></table></div>
  ${(r.connect||[]).length?`<h4 style="margin:12px 0 4px">Connecting to each address</h4><div class="scroll"><table class="small"><tbody>${r.connect.map(c=>`<tr><td>${esc(c.addr)}</td><td>${c.ok?`<span class="good">answers</span> in ${c.ms} ms`:`<span class="crit">${esc(c.error||"no answer")}</span>`}</td></tr>`).join("")}</tbody></table></div>`:""}
  ${r.https?`<h4 style="margin:12px 0 4px">Certificate under this name</h4>${httpsDiagHTML(r.https)}`:""}`}
+
+function toolsWol(el,n){
+ el.innerHTML=`<section class="card"><div class="row between"><h3>Wake-on-LAN diagnostics · ${esc(n.name)}</h3><button class="btn sm" data-act="wolDiagLoad">${svg("refresh",14)}Refresh</button></div><div id="owol"><p class="empty"><span class="spin"></span> Reading NIC, BIOS and wake-timer settings…</p></div></section>`;
+ ACT.wolDiagLoad()}
+ACT.wolDiagLoad=async()=>{const o=$("#owol");if(o===NOWHERE)return;const nd=S.node;
+ try{const r=await nodeApi("/api/tools/wol");S.wolDiag=r;const rd=r.readiness||{},bios=r.bios||{},hw=r.hardware||[],ws=r.wakeSources||[],cfg=can("devices.config",nd);
+  const wtTxt={off:"Disabled",on:"Allowed",important:"Important wake timers only"}[rd.wakeTimers]||rd.wakeTimers||"Unknown";
+  const flagPill=v=>{const s=String(v||"");if(/^(enabled|on|true|yes|up)$/i.test(s))return `<span class="pill good">${esc(s)}</span>`;if(/^(disabled|off|false|no|disconnected)$/i.test(s))return `<span class="pill warn">${esc(s)}</span>`;return `<span class="pill">${esc(s||"—")}</span>`};
+  o.innerHTML=`<div class="col" style="gap:16px;margin-top:8px">
+   ${typeof wolCard==="function"?wolCard(rd,nd):""}
+   <section class="card"><h3>NIC hardware flags</h3>${hw.length?hw.map(a=>`<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">
+    <div class="row between"><div><b>${esc(a.name)}</b> <span class="small muted">${esc(a.desc||"")}</span></div><div class="row" style="gap:6px"><span class="pill ${a.allowWake==="on"?"good":"warn"}">Wake-armed: ${esc(a.allowWake)}</span>${a.status?flagPill(a.status):""}</div></div>
+    <p class="xs muted">${a.wired?"Wired":"Wireless"}${a.mac?` · <span class="mono">${esc(a.mac)}</span>`:""}${a.linkSpeed?` · ${esc(a.linkSpeed)}`:""}${a.magicPacket?` · Magic packet: <b>${esc(a.magicPacket)}</b>`:""}${a.patternMatch?` · Pattern match: <b>${esc(a.patternMatch)}</b>`:""}${a.sleepOnDisconnect?` · Sleep on disconnect: <b>${esc(a.sleepOnDisconnect)}</b>`:""}</p>
+    ${(a.flags||[]).length?`<div class="scroll"><table class="small"><thead><tr><th>Hardware flag</th><th>Keyword</th><th class="r">Value</th></tr></thead><tbody>${a.flags.map(f=>`<tr><td>${esc(f.name)}</td><td class="mono xs muted">${esc(f.keyword||"—")}</td><td class="r">${flagPill(f.value)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="xs muted">No WoL driver flags reported for this adapter.</p>'}
+   </div>`).join(""):'<p class="small muted">No physical network adapters found.</p>'}</section>
+   <section class="card"><h3>BIOS &amp; power states</h3><dl class="kv">
+    ${bios.manufacturer||bios.version?`<dt>BIOS / Firmware</dt><dd>${esc([bios.manufacturer,bios.version,bios.releaseDate].filter(Boolean).join(" · "))}</dd>`:""}
+    ${bios.board?`<dt>Motherboard</dt><dd>${esc(bios.board)}</dd>`:""}
+    ${bios.fastStartup&&bios.fastStartup!=="n/a"?`<dt>Fast Startup</dt><dd>${esc(bios.fastStartup)}</dd>`:""}
+    <dt>Available sleep states</dt><dd>${(bios.sleepStates||[]).length?bios.sleepStates.map(esc).join(", "):"Unknown"}</dd>
+    ${(bios.unavailable||[]).length?`<dt>Unavailable sleep states</dt><dd class="muted">${bios.unavailable.map(esc).join(", ")}</dd>`:""}
+   </dl>${bios.note?`<p class="xs muted" style="margin-top:8px">${esc(bios.note)}</p>`:""}</section>
+   <section class="card"><div class="row between"><div><h3>Services &amp; tasks that can wake this PC</h3><p class="xs muted">Global wake timers: <b>${esc(wtTxt)}</b></p></div>
+    ${cfg&&rd.wakeTimers&&rd.wakeTimers!=="off"&&rd.wakeTimers!=="n/a"?`<button class="btn sm danger" data-act="wolWakeDisable" data-arg="global:waketimers" data-kind="global" data-mode="timers_off" data-name="All wake timers">Disable wake timers</button>`:""}</div>
+    ${ws.length?ws.map((w,i)=>`<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)">
+     <div class="row between"><div class="grow"><b>${esc(w.name)}</b> <span class="pill">${esc(w.kind)}</span> <span class="pill ${/ready|active|running/i.test(w.state||"")?"warn":""}">${esc(w.state||"")}</span></div>
+      ${cfg&&w.canDisable?`<div class="row" style="gap:6px"><button class="btn sm danger" data-act="wolWakeDisable" data-arg="${esc(w.id)}" data-kind="${esc(w.kind)}" data-mode="wake" data-name="${esc(w.name)}">Disable wake</button>${w.kind==="task"?`<button class="btn sm ghost danger" data-act="wolWakeDisable" data-arg="${esc(w.id)}" data-kind="${esc(w.kind)}" data-mode="disable" data-name="${esc(w.name)}">Disable task</button>`:""}</div>`:""}</div>
+     ${w.description?`<p class="small muted">${esc(w.description)}</p>`:""}
+     <details class="small"><summary class="xs muted">Details</summary><dl class="kv" style="margin-top:6px">
+      ${w.path?`<dt>Path</dt><dd class="mono xs">${esc(w.path)}</dd>`:""}
+      ${w.author?`<dt>Author</dt><dd>${esc(w.author)}</dd>`:""}
+      ${w.action?`<dt>Command</dt><dd class="mono xs">${esc(w.action)}</dd>`:""}
+      ${w.nextRun?`<dt>Next run</dt><dd>${esc(w.nextRun)}</dd>`:""}
+      ${w.lastRun?`<dt>Last run</dt><dd>${esc(w.lastRun)}</dd>`:""}
+      ${w.detail?`<dt>Detail</dt><dd>${esc(w.detail)}</dd>`:""}
+     </dl></details>
+    </div>`).join(""):'<p class="small muted" style="margin-top:8px">No scheduled tasks, timers or services with wake permission were found.</p>'}
+   </section>
+  </div>`}
+ catch(e){o.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
+ACT.wolWakeDisable=async(id,b)=>{const kind=b.dataset.kind||"",mode=b.dataset.mode||"wake",nm=b.dataset.name||id;
+ const msg=kind==="global"?"Disable all OS wake timers on this device? Scheduled tasks will no longer wake it from sleep (Wake-on-LAN still works).":mode==="disable"?`Disable the scheduled task <b>${esc(nm)}</b> completely?`:`Stop <b>${esc(nm)}</b> from waking the PC from sleep? (It will still run normally while the PC is awake.)`;
+ if(!await confirmDo(msg,"Disable",true))return;
+ await nodeApi("/api/tools/wol/wake-disable","POST",{id,kind,mode});toast("Disabled");ACT.wolDiagLoad()};
