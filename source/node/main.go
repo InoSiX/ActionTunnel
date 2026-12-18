@@ -954,6 +954,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/webcopies", a.api("", false, a.hWebCopies))
 	m.HandleFunc("DELETE /api/webcopies", a.api("files.transfer", false, a.hWebCopyDel))
 	m.HandleFunc("POST /api/webcopies/open", a.api("", false, a.hWebCopyOpen))
+	m.HandleFunc("POST /api/webcopies/hide", a.api("files.transfer", false, a.hWebCopyHide))
 	m.HandleFunc("GET /webcopy/", a.hWebCopyServe)
 	m.HandleFunc("POST /api/folders", node("devices.config", a.hFolderAdd))
 	m.HandleFunc("DELETE /api/folders", node("devices.config", a.hFolderDel))

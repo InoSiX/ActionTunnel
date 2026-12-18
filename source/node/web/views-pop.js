@@ -177,9 +177,48 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
 VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Opening the saved copy…</p>';document.body.classList.add("mediapop");
  let t;try{t=await api("/api/webcopies/open","POST",{id})}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(POP){POP.title=t.title;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}}
+ const canEdit=canAny("files.transfer");
+ const hidden=Object.assign({},t.hidden||{});
+ let curPage="",picking=false;
+ const relFromPath=p=>{if(!p)return"";const m=/^\/webcopy\/[^/]+\/(.*)$/.exec(p);return m?decodeURIComponent(m[1]):""};
+ curPage=relFromPath(t.url);
  V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title)}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe></div>
-  <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted">Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
- const f=V.querySelector("iframe");V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};
+  <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted" data-svstat>Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
+ const f=V.querySelector("iframe"),stat=V.querySelector("[data-svstat]");
+ const post=msg=>{try{f.contentWindow&&f.contentWindow.postMessage(msg,"*")}catch(_){}};
+ const countPage=()=>((hidden[curPage]||[]).length);
+ const drawTools=()=>{const slot=$("#pbtools");if(slot===NOWHERE||!canEdit)return;const n=countPage();
+  slot.innerHTML=(n?`<button data-svt="hidden" title="Manage ${n} removed element${n===1?"":"s"} on this page" aria-label="Manage removed elements">${svg("eye",16)}</button>`:"")+
+   `<button data-svt="pick" aria-pressed="${picking}" title="${picking?"Click an element on the page to remove it (Esc to stop)":"Remove elements from this saved copy"}" aria-label="Remove elements"${picking?' style="color:var(--crit)"':""}>${svg("trash",16)}</button>`;
+  slot.onclick=e=>{const b=e.target.closest("[data-svt]");if(!b)return;
+   if(b.dataset.svt==="pick")setPick(!picking);
+   else if(b.dataset.svt==="hidden")manageHidden()}};
+ const setPick=v=>{picking=!!v;post({at:"pick",on:picking});drawTools();
+  stat.textContent=picking?"Remove mode: click any element on the page to hide it permanently (Esc to stop).":"Saved copy · works without the internet."};
+ const manageHidden=async()=>{const list=(hidden[curPage]||[]).slice();
+  if(!list.length){toast("No hidden elements on this page");return}
+  await dialog({title:"Removed elements on this page",cancel:"Close",
+   extra:`<button class="btn danger" type="button" id="hcclear">Restore all</button>`,
+   body:`<p class="small muted">These elements are hidden whenever you open this page.</p><div class="col" style="gap:6px;margin-top:8px">${list.map((s,i)=>`<div class="row between nowrap" style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:6px"><code class="xs ell grow" title="${esc(s)}">${esc(s)}</code><button class="btn sm ghost" type="button" data-unhide="${i}">Restore</button></div>`).join("")}</div>`,
+   init:d=>{d.querySelectorAll("[data-unhide]").forEach(b=>b.onclick=async()=>{const sel=list[+b.dataset.unhide];
+     const r=await api("/api/webcopies/hide","POST",{id,page:curPage,selector:sel,action:"remove"});
+     hidden[curPage]=r.list||[];if(!hidden[curPage].length)delete hidden[curPage];
+     post({at:"setHidden",list:hidden[curPage]||[]});b.closest(".row").remove();drawTools();
+     if(!d.querySelector("[data-unhide]"))d.close()});
+    const clr=d.querySelector("#hcclear");if(clr)clr.onclick=async()=>{
+     await api("/api/webcopies/hide","POST",{id,page:curPage,action:"clear"});
+     delete hidden[curPage];post({at:"setHidden",list:[]});drawTools();toast("Restored all elements on this page");d.close()}}})};
+ if(window._atSiteMsg)removeEventListener("message",window._atSiteMsg);
+ window._atSiteMsg=async e=>{if(!f.isConnected||e.source!==f.contentWindow)return;const d=e.data;if(!d||typeof d!=="object")return;
+  if(d.at==="ready"){const np=relFromPath(d.path);if(np)curPage=np;if(picking)post({at:"pick",on:true});drawTools()}
+  else if(d.at==="pickEnd"){setPick(false)}
+  else if(d.at==="picked"&&d.selector&&canEdit){const pg=relFromPath(d.path)||curPage;
+   try{const r=await api("/api/webcopies/hide","POST",{id,page:pg,selector:d.selector,action:"add"});
+    hidden[r.page||pg]=r.list||[];drawTools();toast("Removed "+(d.label||"element")+" (saved for future visits)")}
+   catch(err){toast(err.message,5000)}}};
+ addEventListener("message",window._atSiteMsg);
+ drawTools();
+ V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};
 
 // ---------- 0.9.3: the Monitor's controls in the title bar ----------
 // In a Monitor pop-out everything that is not a tile moves into the title bar as small icon

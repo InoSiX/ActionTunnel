@@ -85,7 +85,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
     <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
-    <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??3)?(x.depth??3)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
+    <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
  if(keep&&el.querySelector(".wcgal"))keepThumbs(keep,el.querySelector(".wcgal"));const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
@@ -95,7 +95,7 @@ ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
 ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
- const x=w||{url:"https://",depth:3,maxPages:500,maxMb:4096,exec:""},mn=nodeName(roleId("websites"));let defRoot=x.dst||"";
+ const x=w||{url:"https://",depth:0,maxPages:500,maxMb:4096,exec:""},mn=nodeName(roleId("websites"));let defRoot=x.dst||"";
  if(!defRoot){const m=F.roots.nodes.find(n=>n.id===roleId("websites")&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);defRoot=m?`n/${m.id}/${m.folders[0]}`:""}
  const rootOf=l=>l.split("/").slice(0,l.startsWith("n/")?3:2).join("/"),subOf=l=>l.split("/").slice(l.startsWith("n/")?3:2).join("/");
  const r=await dialog({title:a?"Edit website":"Add a website",ok:a?"Save":"Save and download now",
@@ -103,7 +103,7 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
   fields:[{key:"url",label:"Website address",value:x.url,required:true,placeholder:"https://example.com/"},{key:"name",label:"Name in the list (optional)",value:x.name||""},
    {key:"root",label:"Save on",type:"select",value:rootOf(defRoot),options:[]},{key:"sub",label:"Folder in it",browse:{base:"f_root"},value:defRoot?subOf(defRoot)||"Website backups":"Website backups"},
    {key:"exec",label:"Download with",type:"select",value:x.exec||"",options:[["",mn+" (runs website downloads; a PC with a browser when it has none)"]].concat(S.site.nodes.filter(n=>n.id!==roleId("websites")).map(n=>[n.id,n.name]))},
-   {key:"depth",label:"Links to follow from the first page (0 = only that page)",type:"number",value:x.depth??3,min:0,max:20},{key:"maxPages",label:"Pages at most",type:"number",value:x.maxPages||500,min:1,max:20000},
+   {key:"depth",label:"Links to follow from the first page (0 = only that page)",type:"number",value:x.depth??0,min:0,max:20},{key:"maxPages",label:"Pages at most",type:"number",value:x.maxPages||500,min:1,max:20000},
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs},
    {key:"browser",label:"Download through a hidden browser (Edge or Chrome), so the site sees an ordinary visitor and its players reveal their video links",type:"check",value:!x.direct},
    {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities}],

@@ -1241,7 +1241,7 @@ func validSpec(s *JobSpec) error {
 			s.Name = "Website " + u.Host
 		}
 		if s.Depth == nil {
-			d := 3
+			d := 0
 			s.Depth = &d
 		}
 		if s.MaxPages == 0 {

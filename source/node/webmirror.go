@@ -502,7 +502,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		return
 	}
 	jar, _ := cookiejar.New(nil)
-	m := &mirror{q: q, j: j, root: root, subs: j.Subs, noVideos: j.NoVideos, allQualities: j.AllQualities, depth: max(0, min(20, derefInt(j.Depth, 3))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
+	m := &mirror{q: q, j: j, root: root, subs: j.Subs, noVideos: j.NoVideos, allQualities: j.AllQualities, depth: max(0, min(20, derefInt(j.Depth, 0))), maxPages: max(1, min(20000, j.MaxPages)), maxBytes: int64(max(10, min(200000, j.MaxMB))) << 20,
 		dst: dstStore, base: strings.Trim(dst.Path, "/"),
 		cl: &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: safeDialControl}).DialContext, TLSHandshakeTimeout: 15 * time.Second,
@@ -1053,8 +1053,9 @@ type WebCopy struct {
 	Saved   int64  `json:"saved"`
 	Files   int    `json:"files"`
 	Bytes   int64  `json:"bytes"`
-	Node    string `json:"node"`             // the device that downloaded it
-	Videos  int    `json:"videos,omitempty"` // videos found and saved (0.9.3), listed on Videos.html
+	Node    string              `json:"node"`             // the device that downloaded it
+	Videos  int                 `json:"videos,omitempty"` // videos found and saved (0.9.3), listed on Videos.html
+	Hidden  map[string][]string `json:"hidden,omitempty"` // saved CSS selectors removed by the user, keyed by page path
 }
 
 func (a *App) hWebCopies(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -1103,9 +1104,10 @@ func (a *App) hWebCopyDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // cluster can check a ticket (the cluster key signs it) and passes the request on to the device
 // that holds the files.
 type webTicket struct {
-	L string `json:"l"` // the copy's folder
-	U string `json:"u"`
-	E int64  `json:"e"`
+	ID string `json:"id,omitempty"` // webcopy record ID (for persisted hidden elements)
+	L  string `json:"l"`            // the copy's folder
+	U  string `json:"u"`
+	E  int64  `json:"e"`
 }
 
 func (a *App) webTicketMAC(b []byte) string {
@@ -1137,13 +1139,148 @@ func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, err.Error())
 		return
 	}
-	b, _ := json.Marshal(webTicket{L: x.Loc, U: c.Name, E: time.Now().Add(12 * time.Hour).Unix()})
+	b, _ := json.Marshal(webTicket{ID: in.ID, L: x.Loc, U: c.Name, E: time.Now().Add(12 * time.Hour).Unix()})
 	t := base64.RawURLEncoding.EncodeToString(b) + "." + a.webTicketMAC(b)
 	p := []string{}
 	for _, s := range strings.Split(x.Start, "/") {
 		p = append(p, url.PathEscape(s))
 	}
-	writeJSON(w, 200, map[string]any{"url": "/webcopy/" + t + "/" + strings.Join(p, "/"), "title": x.Title})
+	writeJSON(w, 200, map[string]any{"url": "/webcopy/" + t + "/" + strings.Join(p, "/"), "title": x.Title, "hidden": x.Hidden})
+}
+
+// POST /api/webcopies/hide saves, removes, or clears hidden element CSS selectors for a saved
+// website page so removals persist across future visits and sync across the cluster.
+func (a *App) hWebCopyHide(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID       string `json:"id"`
+		Page     string `json:"page"`
+		Selector string `json:"selector"`
+		Action   string `json:"action"` // add (default), remove, clear
+	}
+	if !readJSON(w, r, &in) || in.ID == "" {
+		fail(w, 400, "missing copy id")
+		return
+	}
+	page, ok := safeWebCopyRel(in.Page)
+	if !ok {
+		fail(w, 400, "bad page path")
+		return
+	}
+	act := in.Action
+	if act == "" {
+		act = "add"
+	}
+	var sel string
+	if act == "add" || act == "remove" {
+		sel, ok = cleanHideSelector(in.Selector)
+		if !ok {
+			fail(w, 400, "invalid selector")
+			return
+		}
+	}
+	a.mu.Lock()
+	x := decode[WebCopy](a.recGet("webcopy", in.ID))
+	if x == nil {
+		a.mu.Unlock()
+		fail(w, 404, "saved copy not found")
+		return
+	}
+	if l, err := parseLoc(x.Loc); err != nil || a.fsAuthLocked(c, l) != nil {
+		a.mu.Unlock()
+		fail(w, 403, "no permission for that folder")
+		return
+	}
+	if x.Hidden == nil {
+		x.Hidden = map[string][]string{}
+	}
+	list := x.Hidden[page]
+	switch act {
+	case "add":
+		exists := false
+		for _, v := range list {
+			if v == sel {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			if len(list) >= 200 {
+				a.mu.Unlock()
+				fail(w, 400, "too many hidden elements on this page")
+				return
+			}
+			list = append(list, sel)
+		}
+		x.Hidden[page] = list
+	case "remove":
+		out := make([]string, 0, len(list))
+		for _, v := range list {
+			if v != sel {
+				out = append(out, v)
+			}
+		}
+		if len(out) == 0 {
+			delete(x.Hidden, page)
+		} else {
+			x.Hidden[page] = out
+		}
+	case "clear":
+		delete(x.Hidden, page)
+	default:
+		a.mu.Unlock()
+		fail(w, 400, "unknown action")
+		return
+	}
+	err := a.sput(c, "webcopy", in.ID, *x, false)
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "page": page, "list": x.Hidden[page], "hidden": x.Hidden})
+}
+
+// parseHTTPRange parses a single HTTP byte range (bytes=start-, bytes=start-end, bytes=-suffix).
+func parseHTTPRange(hdr string, size int64) (from, to int64, ranged, ok bool) {
+	if hdr == "" {
+		return 0, size - 1, false, true
+	}
+	if !strings.HasPrefix(hdr, "bytes=") || size <= 0 {
+		return 0, 0, true, false
+	}
+	spec := strings.TrimSpace(strings.TrimPrefix(hdr, "bytes="))
+	if strings.Contains(spec, ",") {
+		spec, _, _ = strings.Cut(spec, ",")
+	}
+	a, z, hasDash := strings.Cut(strings.TrimSpace(spec), "-")
+	if !hasDash {
+		return 0, 0, true, false
+	}
+	if a == "" {
+		n, err := strconv.ParseInt(z, 10, 64)
+		if err != nil || n <= 0 {
+			return 0, 0, true, false
+		}
+		if n > size {
+			n = size
+		}
+		return size - n, size - 1, true, true
+	}
+	start, err := strconv.ParseInt(a, 10, 64)
+	if err != nil || start < 0 || start >= size {
+		return 0, 0, true, false
+	}
+	end := size - 1
+	if z != "" {
+		e, err := strconv.ParseInt(z, 10, 64)
+		if err != nil || e < start {
+			return 0, 0, true, false
+		}
+		if e < end {
+			end = e
+		}
+	}
+	return start, end, true, true
 }
 
 // safeWebCopyRel normalises a relative webcopy path, rejecting any ".." traversal
@@ -1274,33 +1411,72 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "This part of the website was not saved.", 404)
 		return
 	}
-	rd, err := st.Open(p, 0)
-	if err != nil {
-		http.Error(w, err.Error(), 404)
-		return
-	}
-	defer rd.Close()
 	ct := mime.TypeByExtension(path.Ext(p))
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	var body io.Reader = rd
-	size := e.Size
-	// 0.7.3: links to pages that are not in the copy get a red ✕ (and do not leave the copy)
-	if strings.HasPrefix(ct, "text/html") && e.Size < 16<<20 && r.Header.Get("Range") == "" {
-		if raw, err := io.ReadAll(rd); err == nil {
-			raw = markMissingLinks(raw, crel, dirLister(st, cleanRel(l.Path)))
-			body, size = bytes.NewReader(raw), int64(len(raw))
-		}
-	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	// scripts run, but in a sandbox of their own: no cookies, storage or calls as the user
 	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", ct)
+	// 0.7.3: links to pages that are not in the copy get a red ✕, plus saved hidden elements and picker bridge
+	if strings.HasPrefix(ct, "text/html") && e.Size < 16<<20 && r.Header.Get("Range") == "" {
+		rd, err := st.Open(p, 0)
+		if err != nil {
+			http.Error(w, err.Error(), 404)
+			return
+		}
+		defer rd.Close()
+		var hidden []string
+		if t.ID != "" {
+			a.mu.Lock()
+			if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil {
+				hidden = wc.Hidden[crel]
+			}
+			a.mu.Unlock()
+		}
+		raw, err := io.ReadAll(rd)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		body := enhanceSavedHTML(raw, crel, dirLister(st, cleanRel(l.Path)), hidden)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(body)), 10))
+		if r.Method != http.MethodHead {
+			w.Write(body)
+		}
+		return
+	}
+	// Byte-range serving so HTML5 video/audio players can seek inside saved files.
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	io.CopyBuffer(w, body, make([]byte, 256<<10))
+	w.Header().Set("Accept-Ranges", "bytes")
+	size := e.Size
+	from, to, ranged, ok := parseHTTPRange(r.Header.Get("Range"), size)
+	if !ok {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	length := to - from + 1
+	if size == 0 {
+		length = 0
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	if ranged {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, size))
+		w.WriteHeader(http.StatusPartialContent)
+	}
+	if r.Method == http.MethodHead || length == 0 {
+		return
+	}
+	rd, err := st.Open(p, from)
+	if err != nil {
+		return
+	}
+	defer rd.Close()
+	io.CopyBuffer(w, io.LimitReader(rd, length), make([]byte, 256<<10))
 }
 
 // writeHint explains a write failure in words, with the usual fix for a NAS package.

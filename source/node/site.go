@@ -593,8 +593,23 @@ func (a *App) validKind(r, prev *Record) error {
 		if err != nil {
 			return err
 		}
-		if !r.Del || !canSome(su, "files.transfer") {
-			return errors.New("signer may only remove saved copies")
+		if !canSome(su, "files.transfer") {
+			return errors.New("signer may not modify saved copies")
+		}
+		if !r.Del {
+			if prev == nil || prev.Del {
+				return errors.New("signer may only update or remove saved copies")
+			}
+			var oldWC, newWC WebCopy
+			if json.Unmarshal(prev.Data, &oldWC) != nil || json.Unmarshal(r.Data, &newWC) != nil {
+				return errors.New("bad webcopy record")
+			}
+			if oldWC.Website != newWC.Website || oldWC.Title != newWC.Title || oldWC.URL != newWC.URL ||
+				oldWC.Loc != newWC.Loc || oldWC.Start != newWC.Start || oldWC.Saved != newWC.Saved ||
+				oldWC.Files != newWC.Files || oldWC.Bytes != newWC.Bytes || oldWC.Node != newWC.Node ||
+				oldWC.Videos != newWC.Videos {
+				return errors.New("signer may only change hidden elements on saved copies")
+			}
 		}
 		return nil
 	}
