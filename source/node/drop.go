@@ -629,6 +629,8 @@ func (a *App) hDropVerify(w http.ResponseWriter, r *http.Request) {
 		"encrypted":       r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		"e2e":             j.E2EKey != "",
 		"expiresAt":       j.ExpiresAt,
+		"tunnelProvider":  j.TunnelProvider,
+		"tunnelExpiresAt": dropTunnelExpiresAt(j.TunnelProvider),
 		"files":           filesOut,
 	})
 }

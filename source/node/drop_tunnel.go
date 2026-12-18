@@ -45,6 +45,7 @@ const (
 	dropTunnelCloudflare = "cloudflare"
 	dropTunnelPinggy     = "pinggy"
 	dropTunnelNone       = "none"
+	pinggyFreeTTLSeconds = 3600 // Pinggy free zero-account tunnels expire after 60 minutes
 )
 
 var (
@@ -316,6 +317,7 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 			"url":       "",
 			"error":     "",
 			"startedAt": int64(0),
+			"expiresAt": int64(0),
 		}
 		if st := dropTunnels[p]; st != nil {
 			st.mu.Lock()
@@ -323,11 +325,34 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 			item["url"] = st.url
 			item["error"] = st.err
 			item["startedAt"] = st.startedAt
+			if p == dropTunnelPinggy && st.running && st.startedAt > 0 {
+				item["expiresAt"] = st.startedAt + pinggyFreeTTLSeconds
+			}
 			st.mu.Unlock()
 		}
 		out = append(out, item)
 	}
 	return out
+}
+
+// dropTunnelExpiresAt returns the Unix expiry timestamp of a time-limited zero-account
+// tunnel (currently Pinggy free tunnels, which expire 60 minutes after starting), or 0.
+func dropTunnelExpiresAt(provider string) int64 {
+	if normalizeDropTunnelProvider(provider) != dropTunnelPinggy {
+		return 0
+	}
+	dropTunnelMu.Lock()
+	st := dropTunnels[dropTunnelPinggy]
+	dropTunnelMu.Unlock()
+	if st == nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.running && st.startedAt > 0 {
+		return st.startedAt + pinggyFreeTTLSeconds
+	}
+	return 0
 }
 
 // activeDropTunnelProviders returns the set of tunnel providers currently needed by

@@ -59,6 +59,15 @@ textarea{min-height:76px;resize:vertical}
 .hide{display:none!important}
 .muted{color:var(--muted)}
 .small{font-size:13px}
+.expiry-box{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;border-radius:12px;margin-bottom:16px;background:rgba(91,140,255,.10);border:1px solid rgba(91,140,255,.35);flex-wrap:wrap}
+.expiry-box.warn{background:rgba(245,158,11,.13);border-color:rgba(245,158,11,.42)}
+.expiry-box.crit{background:rgba(240,82,82,.14);border-color:rgba(240,82,82,.45)}
+.expiry-left{display:flex;align-items:center;gap:12px}
+.expiry-lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.expiry-val{font-size:24px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--text);margin-top:2px}
+.expiry-box.warn .expiry-val{color:#fcd34d}
+.expiry-box.crit .expiry-val{color:#fca5a5}
+.expiry-sub{font-size:13px;color:var(--muted);text-align:right}
 </style>
 </head>
 <body>
@@ -121,6 +130,65 @@ function fmtBytes(b){
   return(i===0?n:n.toFixed(n>=100?0:n>=10?1:2))+" "+u[i];
 }
 function fmtRate(bps){return bps>0?fmtBytes(bps)+"/s":"0 B/s"}
+
+function fmtCountdown(sec){
+  if(sec<=0)return"Expired";
+  const d=Math.floor(sec/86400);
+  const h=Math.floor((sec%86400)/3600);
+  const m=Math.floor((sec%3600)/60);
+  const s=sec%60;
+  const pad=n=>String(n).padStart(2,"0");
+  if(d>0)return`${d}d ${pad(h)}h ${pad(m)}m ${pad(s)}s`;
+  if(h>0)return`${h}h ${pad(m)}m ${pad(s)}s`;
+  if(m>0)return`${m}m ${pad(s)}s`;
+  return`${s}s`;
+}
+
+function effectiveExpiry(info){
+  if(!info)return{ts:0,viaTunnel:false};
+  const linkExp=info.expiresAt||0;
+  const tunExp=info.tunnelExpiresAt||0;
+  if(tunExp>0&&(linkExp<=0||tunExp<linkExp))return{ts:tunExp,viaTunnel:true};
+  return{ts:linkExp,viaTunnel:false};
+}
+
+function renderExpiryBox(){
+  if(!S.info||S.done)return"";
+  const exp=effectiveExpiry(S.info);
+  if(!exp.ts)return"";
+  const rem=Math.max(0,exp.ts-Math.floor(Date.now()/1000));
+  const cls=rem<=300?"crit":rem<=900?"warn":"";
+  const title=rem<=0?"Link Expired":(exp.viaTunnel?"Tunnel Link Expires In":"Link Expires In");
+  const sub=rem<=0
+    ?"Ask the sender for a new link."
+    :`Expires ${new Date(exp.ts*1000).toLocaleString()}${exp.viaTunnel?" (Pinggy free tunnel)":""}`;
+  return`<div id="expBox" class="expiry-box ${cls}" data-exp-ts="${exp.ts}" data-exp-tun="${exp.viaTunnel?"1":"0"}">
+    <div class="expiry-left">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div>
+        <div id="expLbl" class="expiry-lbl">${esc(title)}</div>
+        <div id="expVal" class="expiry-val">${esc(fmtCountdown(rem))}</div>
+      </div>
+    </div>
+    <div id="expSub" class="expiry-sub">${esc(sub)}</div>
+  </div>`;
+}
+
+function tickExpiry(){
+  const box=$("#expBox");
+  if(!box)return;
+  const ts=+box.dataset.expTs||0;
+  if(!ts)return;
+  const viaTun=box.dataset.expTun==="1";
+  const rem=Math.max(0,ts-Math.floor(Date.now()/1000));
+  const cls=rem<=300?"crit":rem<=900?"warn":"";
+  box.className="expiry-box"+(cls?" "+cls:"");
+  const lbl=$("#expLbl"),val=$("#expVal"),sub=$("#expSub");
+  if(lbl)lbl.textContent=rem<=0?"Link Expired":(viaTun?"Tunnel Link Expires In":"Link Expires In");
+  if(val)val.textContent=fmtCountdown(rem);
+  if(sub)sub.textContent=rem<=0?"Ask the sender for a new link.":`Expires ${new Date(ts*1000).toLocaleString()}${viaTun?" (Pinggy free tunnel)":""}`;
+}
+setInterval(tickExpiry,1000);
 
 function updateTLS(serverEncrypted){
   const b=$("#tlsBadge"),t=$("#tlsText");
@@ -271,6 +339,7 @@ function render(){
     ?`<div class="banner warn">This job already has ${S.info.files.length} file(s) on record. Re-selecting matching files will automatically resume where it left off.</div>`:"";
 
   el.innerHTML=`
+    ${renderExpiryBox()}
     <div class="card">
       ${prevNote}
       ${S.err?`<div class="banner crit">${esc(S.err)}</div>`:""}
@@ -448,6 +517,7 @@ function renderShareView(el){
   const anyActive=files.some(f=>f.status==="downloading");
 
   el.innerHTML=`
+    ${renderExpiryBox()}
     <div class="card">
       <div class="job-meta">
         <strong>${esc(S.info.title||"Shared Content")}</strong>
