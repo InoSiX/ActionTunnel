@@ -3,7 +3,7 @@
 // Supports:
 //   - External Guest Upload Links (resumable chunked uploads to Cluster Master)
 //   - Cluster Master Content Sharing (select files/folders, expiry & max uses, resumable Range downloads)
-//   - 2 HTTPS Zero-Account Tunnels: Cloudflare (default), Pinggy
+//   - 2 HTTPS Zero-Account Tunnels: Cloudflare Quick Tunnel (default), localhost.run (Built-in SSH)
 
 VIEWS.drop = function (V) {
   let state = null;
@@ -11,15 +11,15 @@ VIEWS.drop = function (V) {
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
-    ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
-    ["pinggy", "Pinggy (SSH)"]
+    ["cloudflare", "Cloudflare Quick Tunnel (Recommended)"],
+    ["localhostrun", "localhost.run (Not recommended — slow/throttled fallback)"]
   ];
 
   // 0.9.8: one "Link type" choice; a direct link works but is not recommended (it needs the
   // router's port open, shows the home address, and some networks block odd ports)
   const LINK_OPTS = [
     ["cloudflare", "Cloudflare tunnel (Recommended)"],
-    ["pinggy", "Pinggy tunnel"],
+    ["localhostrun", "localhost.run tunnel (Slow fallback)"],
     ["direct", "Direct link (Not recommended)"]
   ];
   const DIRECT_WARN = "Not recommended: a direct link points at your home internet address and File Drop port. It only works while that port is open on the router, it shows your address to whoever gets the link, and some work or school networks block it. Use a tunnel unless the tunnel cannot start.";
@@ -52,8 +52,85 @@ VIEWS.drop = function (V) {
   }
 
   function tunnelName(id) {
-    const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", none: "Direct" };
+    const m = { cloudflare: "Cloudflare", localhostrun: "localhost.run", none: "Direct" };
     return m[id] || id || "Direct";
+  }
+
+  function fmtCountdown(sec) {
+    if (sec <= 0) return "Expired";
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const pad = n => String(n).padStart(2, "0");
+    if (d > 0) return `${d}d ${pad(h)}h ${pad(m)}m ${pad(s)}s`;
+    if (h > 0) return `${h}h ${pad(m)}m ${pad(s)}s`;
+    if (m > 0) return `${m}m ${pad(s)}s`;
+    return `${s}s`;
+  }
+
+  function tunnelExpiresAt(provider) {
+    if (!state || !state.tunnels || !provider) return 0;
+    const t = state.tunnels.find(x => x.id === provider);
+    if (!t || !t.running) return 0;
+    return t.expiresAt || 0;
+  }
+
+  function effectiveExpiry(expiresAt, tunnelProvider) {
+    const linkExp = expiresAt || 0;
+    const tunExp = tunnelExpiresAt(tunnelProvider);
+    if (tunExp > 0 && (linkExp <= 0 || tunExp < linkExp)) {
+      return { ts: tunExp, viaTunnel: true };
+    }
+    return { ts: linkExp, viaTunnel: false };
+  }
+
+  function expiryBannerHTML(expiresAt, tunnelProvider) {
+    const exp = effectiveExpiry(expiresAt, tunnelProvider);
+    if (!exp.ts) return "";
+    const rem = Math.max(0, exp.ts - Math.floor(Date.now() / 1000));
+    const cls = rem <= 300 ? "crit" : rem <= 900 ? "warn" : "";
+    const bg = cls === "crit"
+      ? "rgba(240,82,82,.13);border-color:rgba(240,82,82,.42)"
+      : cls === "warn"
+        ? "rgba(245,158,11,.13);border-color:rgba(245,158,11,.42)"
+        : "rgba(91,140,255,.10);border-color:rgba(91,140,255,.35)";
+    const valCol = cls === "crit" ? "#fca5a5" : cls === "warn" ? "#fcd34d" : "var(--text)";
+    const lbl = rem <= 0 ? "Link Expired" : (exp.viaTunnel ? "Tunnel Link Expires In" : "Link Expires In");
+    const sub = rem <= 0
+      ? "Expired"
+      : `${when(exp.ts)}${exp.viaTunnel ? " (tunnel limit)" : ""}`;
+    return `<div class="row" data-exp-box data-exp-ts="${exp.ts}" data-exp-tun="${exp.viaTunnel ? "1" : "0"}" style="justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;margin-top:10px;border-radius:10px;border:1px solid;background:${bg};flex-wrap:wrap">
+      <div class="col" style="gap:1px">
+        <span data-exp-lbl style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)">${esc(lbl)}</span>
+        <span data-exp-val style="font-size:20px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;color:${valCol}">${esc(fmtCountdown(rem))}</span>
+      </div>
+      <span data-exp-sub class="xs muted">${esc(sub)}</span>
+    </div>`;
+  }
+
+  function tickCountdowns(root) {
+    const scope = root || V;
+    if (!scope) return;
+    const now = Math.floor(Date.now() / 1000);
+    scope.querySelectorAll("[data-exp-box]").forEach(box => {
+      const ts = +box.dataset.expTs || 0;
+      if (!ts) return;
+      const viaTun = box.dataset.expTun === "1";
+      const rem = Math.max(0, ts - now);
+      const cls = rem <= 300 ? "crit" : rem <= 900 ? "warn" : "";
+      box.style.background = cls === "crit" ? "rgba(240,82,82,.13)" : cls === "warn" ? "rgba(245,158,11,.13)" : "rgba(91,140,255,.10)";
+      box.style.borderColor = cls === "crit" ? "rgba(240,82,82,.42)" : cls === "warn" ? "rgba(245,158,11,.42)" : "rgba(91,140,255,.35)";
+      const lbl = box.querySelector("[data-exp-lbl]");
+      const val = box.querySelector("[data-exp-val]");
+      const sub = box.querySelector("[data-exp-sub]");
+      if (lbl) lbl.textContent = rem <= 0 ? "Link Expired" : (viaTun ? "Tunnel Link Expires In" : "Link Expires In");
+      if (val) {
+        val.textContent = fmtCountdown(rem);
+        val.style.color = cls === "crit" ? "#fca5a5" : cls === "warn" ? "#fcd34d" : "var(--text)";
+      }
+      if (sub) sub.textContent = rem <= 0 ? "Expired" : `${when(ts)}${viaTun ? " (tunnel limit)" : ""}`;
+    });
   }
 
   function jobBarHTML(j) {
@@ -129,6 +206,7 @@ VIEWS.drop = function (V) {
     const tun = j.tunnelProvider ? tunnelName(j.tunnelProvider) + " tunnel" : "Direct link";
     return `
       <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${statusPill(j.status)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
+      ${!done ? expiryBannerHTML(j.expiresAt, j.tunnelProvider) : ""}
       ${jobBarHTML(j)}
       <dl class="kv">
         <dt>Created by</dt><dd>${esc(j.createdBy || "unknown")}</dd>
@@ -243,6 +321,7 @@ VIEWS.drop = function (V) {
           ${shareStatusPill(s)}
         </div>
       </div>
+      ${expiryBannerHTML(s.expiresAt, s.tunnel)}
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="btn sm ghost" data-share-files="${esc(s.id)}">${isExp ? "Hide files" : `Files (${(s.files || []).length})`}</button>
         ${canDel ? `<button class="btn sm ghost" data-share-del="${esc(s.id)}" title="Revoke & remove share" aria-label="Remove share">${svg("trash", 14)}</button>` : ""}
@@ -264,11 +343,17 @@ VIEWS.drop = function (V) {
       ? `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`
       : "";
 
+    const lhrWarn = res.tunnelUrl && res.tunnelProvider === "localhostrun"
+      ? `<div class="banner warn small">${svg("warn", 16)}<span><b>Not recommended:</b> localhost.run's free tier is heavily throttled when busy and capped at 192 KB chunks, which can cause slow or stalled uploads. Use <b>Cloudflare Quick Tunnel</b> instead whenever possible.</span></div>`
+      : "";
+
     const d = document.createElement("dialog");
     d.innerHTML = `
       <div class="dh"><h3>${esc(titleText)}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
       <div class="db col" style="gap:10px">
+        ${expiryBannerHTML(res.expiresAt, res.tunnelProvider)}
         ${e2eBanner}
+        ${lhrWarn}
         ${res.warn ? `<div class="banner warn small">${svg("warn", 16)}<span>${esc(res.warn)}</span></div>` : ""}
         <p class="small muted">${esc(tunStr)} · ${esc(expStr)}${esc(usesStr)}.</p>
         <div class="row nowrap" style="gap:6px">
@@ -285,7 +370,10 @@ VIEWS.drop = function (V) {
       </div>
       <div class="df"><button class="btn" data-x>Done</button></div>`;
     document.body.appendChild(d);
-    d.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { d.close(); d.remove(); });
+    const dlgTimer = setInterval(() => tickCountdowns(d), 1000);
+    const closeDlg = () => { clearInterval(dlgTimer); d.close(); d.remove(); };
+    d.addEventListener("close", () => clearInterval(dlgTimer));
+    d.querySelectorAll("[data-x]").forEach(b => b.onclick = closeDlg);
     const cp = d.querySelector("#dropCopyBtn");
     if (cp) cp.onclick = async () => {
       const val = d.querySelector("#dropLinkOut").value;
@@ -329,14 +417,15 @@ VIEWS.drop = function (V) {
             ? `<span class="pill good">Running</span>`
             : t.available
               ? `<span class="pill">Ready</span>`
-              : `<span class="pill warn">${t.id === "pinggy" ? "Needs ssh" : "Not installed"}</span>`;
+              : `<span class="pill warn">Not installed</span>`;
           const tip = t.url || t.error || "";
           return `<div class="row nowrap" style="gap:6px;align-items:center;padding:4px 6px 4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:999px" ${tip ? `title="${esc(tip)}"` : ""}>
             <b class="small">${esc(t.name)}</b>
             ${isDef ? `<span class="pill acc">Default</span>` : ""}
+            ${t.id === "localhostrun" ? `<span class="pill warn" title="Not recommended: free tier is heavily throttled and capped at 192 KB chunks. Prefer Cloudflare Quick Tunnel.">Slow fallback</span>` : ""}
             ${badge}
             ${t.error && !t.running ? `<span class="xs crit" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.error)}</span>` : ""}
-            ${!t.available && !t.builtIn && t.id !== "pinggy" && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
+            ${!t.available && !t.builtIn && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
             ${t.running ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>` : ""}
           </div>`;
         }).join("")}
@@ -753,4 +842,5 @@ VIEWS.drop = function (V) {
   }
   render();
   every(3000, load);
+  every(1000, () => tickCountdowns(V));
 };

@@ -48,11 +48,17 @@ func virtualIf(name string) bool {
 	return false
 }
 
+// ifUsable reports whether a network interface is up, connected (carrier/running),
+// non-loopback, has an Ethernet MAC, and is not a virtual adapter.
+func ifUsable(i net.Interface) bool {
+	return i.Flags&net.FlagUp != 0 && i.Flags&net.FlagRunning != 0 && i.Flags&net.FlagLoopback == 0 && len(i.HardwareAddr) == 6 && !virtualIf(i.Name)
+}
+
 func localNets() []ifInfo {
 	var out []ifInfo
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || len(i.HardwareAddr) != 6 || virtualIf(i.Name) {
+		if !ifUsable(i) {
 			continue
 		}
 		addrs, _ := i.Addrs()

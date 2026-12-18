@@ -273,8 +273,8 @@ func dropViaText(p string) string {
 	switch p {
 	case dropTunnelCloudflare:
 		return " via Cloudflare tunnel"
-	case dropTunnelPinggy:
-		return " via Pinggy tunnel"
+	case dropTunnelLocalhostRun:
+		return " via localhost.run tunnel"
 	}
 	return " via direct link"
 }
