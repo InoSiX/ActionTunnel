@@ -135,6 +135,11 @@ object Rooms {
     suspend fun create(loc: String, title: String = ""): String =
         AppState.api("POST", "/api/watch", jobj("loc" to loc, "title" to title, "device" to AppState.me.s("device")), hub()).s("id")
     fun open(id: String) = AppState.go("more", "watch/$id")
+
+    @Volatile private var lastVideoPlayingAt = 0L
+    fun markVideoPlaying() { lastVideoPlayingAt = System.currentTimeMillis() }
+    fun clearVideoPlaying() { lastVideoPlayingAt = 0L }
+    fun isVideoPlaying(): Boolean = System.currentTimeMillis() - lastVideoPlayingAt < 5_000L
 }
 
 // ---------- the open rooms, and Create room ----------
@@ -362,6 +367,10 @@ class RoomSession(val id: String) {
                 delay(250)
                 posMs = player.currentPosition
                 if (player.duration > 0) durMs = player.duration
+                val r = room
+                if (!closed && r != null && r.s("loc").isNotEmpty() && (r.b("playing") || player.isPlaying)) {
+                    Rooms.markVideoPlaying()
+                }
                 if (++n % 2 == 0) follow(false)
             }
         }
@@ -525,6 +534,7 @@ class RoomSession(val id: String) {
     fun close() {
         if (closed) return
         closed = true
+        Rooms.clearVideoPlaying()
         startJob?.cancel(); scope.cancel()
         try { player.release() } catch (_: Exception) {}
         MediaPlay.forget()

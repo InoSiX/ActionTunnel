@@ -109,6 +109,7 @@ class App : Application() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("alerts", "Alerts from your devices", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("voice", "Voice channel", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("push", "Alert connection", NotificationManager.IMPORTANCE_MIN))
         AppState.init(this)
     }
@@ -729,6 +730,7 @@ fun MainScaffold() {
             // three-button navigation the icons were squeezed and hard to press.
             if (!wide) Column {
                 AppFooter() // 0.7.5: the apps the person chose, above the navigation
+                VoiceDockBar()
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(64.dp)) {
                     NAV.forEach { n -> NavigationBarItem(AppState.tab == n.key, { AppState.go(n.key) }, { Icon(n.icon, n.label) }, label = { Text(n.label, fontSize = 11.sp) }) }
@@ -760,6 +762,7 @@ fun MainScaffold() {
                 // shortcuts to addons, behind a tab on the right edge (0.6.5)
                 ShortcutEdge(Modifier.align(Alignment.CenterEnd))
                 }
+                if (wide) VoiceDockBar()
                 if (wide) AppFooter()
             }
         }

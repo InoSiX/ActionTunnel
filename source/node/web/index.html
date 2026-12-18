@@ -146,6 +146,13 @@ body.has-sc #adocks{right:92px}
 .adock .awb{padding:8px 12px;max-height:40vh;overflow:auto}
 /* 0.7.8: the Transfers dock fits a speed like "999.9 MB/s"; names that do not fit scroll */
 .adock.xdock{width:400px}.xspd{flex:none;min-width:84px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.adock.vdock{width:300px}.adock.vdock .awb{display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+.adock.vdock .vdch{display:flex;align-items:center;gap:6px;min-width:0;cursor:pointer;border:0;background:none;padding:0;color:inherit;text-align:left;width:100%}
+.adock.vdock .vdch:hover b{text-decoration:underline}
+.adock.vdock .vddot{width:8px;height:8px;border-radius:50%;background:var(--good);flex:none;transition:box-shadow .15s}
+.adock.vdock .vddot.talk{box-shadow:0 0 0 3px color-mix(in srgb,var(--good) 45%,transparent)}
+.adock.vdock .vdbtns{display:flex;gap:6px;align-items:center}
+.adock.vdock .vdbtns .btn{flex:1;min-width:0;padding:0 8px}
 .mq{display:block;overflow:hidden;white-space:nowrap;min-width:0}.mq>span{display:inline-block;white-space:nowrap}
 .mq.run>span{animation:mqs var(--mqt,6s) ease-in-out infinite alternate}
 @keyframes mqs{0%,15%{transform:translateX(0)}85%,100%{transform:translateX(var(--mqd,0))}}

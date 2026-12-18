@@ -76,6 +76,7 @@ function wtOpen(id){if(POP&&POP.kind==="rooms"){location.replace(location.href.s
  ACT.popOut("watch/"+id)}
 
 function wtLeave(){const W=WT.w;if(!W)return;WT.w=null;W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT);document.removeEventListener("keydown",W.keys,true);
+ try{localStorage.removeItem("at_wtplay")}catch(e){}
  api("/api/watch/ctl","POST",{id:W.id,op:"leave",device:S.me.node},wtHub()).catch(()=>{});
  if(W.room)api("/api/chat","POST",{chan:W.room.chan,text:"/part",device:S.me.node},wtHub()).catch(()=>{});
  if(MB.wantChan){MB.wantChan="";if(MB.me)ACT.mbBye()}}
@@ -462,7 +463,9 @@ function wtRole(W){const h=W.room.amHost,b=W.box;W.vid.controls=false;b.querySel
 // starts at that instant. While playing, a drift of more than 40 ms is evened out by playing up to 8 %
 // faster or slower (unnoticeable); more than a second is closed with a jump.
 const wtNow=W=>Date.now()+(W.off||0);
-function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)return;if(!v.readyState&&!force)return;
+function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)return;
+ if(r.playing&&!W.closed){try{localStorage.setItem("at_wtplay",String(Date.now()))}catch(e){}}
+ if(!v.readyState&&!force)return;
  const rt=r.rate||1,rs=W.box.querySelector(".wtrate");if(rs&&document.activeElement!==rs)rs.value=String(rt);
  const now=wtNow(W),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
  const jump=t=>{if(!v.readyState||v.seeking||(v.duration&&t>=v.duration))return;v.currentTime=t};
@@ -523,7 +526,7 @@ function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(
  const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+u.name).join("|");if(el.dataset.sig===sig)return;el.dataset.sig=sig;
  el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,[n,d]=String(u.name).split("@");
   return `<div class="wtpr${t?" talk":""}" title="${esc(u.name)}${t?" · talking":m?" · muted":""}"><span class="wtmic${m?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${d?` <span class="xs muted">${esc(d)}</span>`:""}${u.session===MB.me?' <span class="xs muted">(you)</span>':""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}</div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
-function wtVoiceLeave(){const W=WT.w;if(W)W.voiceOn=false;MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);wtVoiceDraw();if(W)wtPeople(W,true)}
+function wtVoiceLeave(){const W=WT.w;if(W)W.voiceOn=false;if(typeof mbIdleStop==="function")mbIdleStop();MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);if(typeof mbDock==="function")mbDock();wtVoiceDraw();if(W)wtPeople(W,true)}
 function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;MB.wantChan=W.room.voice;W.voiceOn=true;
  if(MB.me&&MB.ws){mbSend({t:"mkchan",name:W.room.voice});return}
  mbConnect({server:""});wtVoiceDraw()}

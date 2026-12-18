@@ -88,6 +88,94 @@ import org.json.JSONObject
 
 private val TALK = Color(0xFF3FB950)
 
+/**
+ * Docked voice channel status bar shown across the app while connected to a voice channel
+ * (hidden on the Voice screen itself, which already shows the full controls).
+ */
+@Composable
+fun VoiceDockBar() {
+    val v = NativeVoice
+    @Suppress("UNUSED_VARIABLE") val t = v.tick
+    if (v.status == "off") return
+    if (AppState.tab == "more" && AppState.sub == "voice") return
+    val curChan = v.myChannel()
+    val chanLabel = if (v.connected) v.chanName(curChan).ifEmpty { "Root" } else "Connecting…"
+    val now = System.currentTimeMillis()
+    val here = if (v.connected) v.users.values.filter { it.optLong("channel") == curChan } else emptyList()
+    val activeNames = here.filter {
+        val s = it.optLong("session")
+        (v.talking[s] ?: 0L) > now || (s == v.me && v.speaking)
+    }.map { it.s("name").substringBefore("@") }
+    val sub = when {
+        !v.connected -> "Connecting to voice"
+        v.deaf -> "Deafened"
+        v.muted -> "Muted"
+        activeNames.isNotEmpty() -> "Speaking: ${activeNames.joinToString(", ")}"
+        else -> "${here.size} ${if (here.size == 1) "person" else "people"} in channel" + if (v.myLat > 0) " · ${v.myLat} ms" else ""
+    }
+    val openVoice = {
+        if (v.owner.startsWith("room:")) AppState.go("more", "watch/${v.owner.removePrefix("room:")}")
+        else AppState.go("more", "voice")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, if (v.connected) TALK.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline)
+            .clickable { openVoice() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(if (v.connected) TALK else MaterialTheme.colorScheme.primary)
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Voice · $chanLabel",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                sub,
+                fontSize = 11.sp,
+                color = if (activeNames.isNotEmpty()) TALK else muted(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton({ v.toggleMute() }, Modifier.size(34.dp)) {
+            Icon(
+                if (v.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                if (v.muted) "Unmute" else "Mute",
+                Modifier.size(18.dp),
+                tint = if (v.muted) crit() else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton({ v.toggleDeaf() }, Modifier.size(34.dp)) {
+            Icon(
+                if (v.deaf) Icons.Outlined.HeadsetOff else Icons.Outlined.Headset,
+                if (v.deaf) "Undeafen" else "Deafen",
+                Modifier.size(18.dp),
+                tint = if (v.deaf) crit() else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton({ v.stop() }, Modifier.size(34.dp)) {
+            Icon(
+                Icons.AutoMirrored.Outlined.ExitToApp,
+                "Disconnect from voice",
+                Modifier.size(18.dp),
+                tint = crit(),
+            )
+        }
+    }
+}
+
 
 
 /**
