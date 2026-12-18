@@ -548,6 +548,15 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 			"modTime": f.ModTime,
 		})
 	}
+	dropLiveTouch("send:"+sh.ID+":"+sid, "send", sh.ID, dropTunOf(sh.Tunnel))
+	dropLive.Lock()
+	if e := dropLive.m["send:"+sh.ID+":"+sid]; e != nil {
+		e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
+		for _, f := range sh.Files {
+			e.Sizes[f.ID] = f.Size
+		}
+	}
+	dropLive.Unlock()
 	title := sh.Title
 	shareID := sh.ID
 	expiresAt := sh.ExpiresAt
@@ -625,6 +634,22 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 410, "share link has expired")
 		return
 	}
+	sid := ""
+	if ck, err := r.Cookie("at_drop_sid"); err == nil {
+		sid = strings.TrimSpace(ck.Value)
+	}
+	liveKey := "send:" + sh.ID + ":" + sid
+	dropLiveTouch(liveKey, "send", sh.ID, dropTunOf(sh.Tunnel))
+	dropLive.Lock()
+	if e := dropLive.m[liveKey]; e != nil && len(e.Sizes) == 0 {
+		e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
+		for _, f := range sh.Files {
+			e.Sizes[f.ID] = f.Size
+		}
+	}
+	dropLive.Unlock()
+	dropLiveBusy(liveKey, 1)
+	defer dropLiveBusy(liveKey, -1)
 	var target *DropShareFile
 	for i := range sh.Files {
 		if sh.Files[i].ID == fileID {
@@ -712,10 +737,58 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write(sealed)
+		dropLiveSend(liveKey, target.ID, name, end+1)
 		return
 	}
 
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
 	w.Header().Set("Accept-Ranges", "bytes")
-	http.ServeContent(w, r, name, fi.ModTime(), f)
+	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
+	http.ServeContent(cw, r, name, fi.ModTime(), f)
+	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
+}
+
+// POST /api/drop/mkdir {path, name}: New folder in the Send dialog's browser (0.9.8), inside
+// the folders this user may browse there.
+func (a *App) hDropMkdir(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	if !a.dropMasterCheck(w, r, c) {
+		return
+	}
+	isAdmin := c.U.Master || c.U.can("devices.config", "*")
+	if !isAdmin && !c.U.can("files.write", a.node.NodeID) {
+		fail(w, 403, "files.write permission required")
+		return
+	}
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	p := filepath.Clean(strings.TrimSpace(in.Path))
+	if strings.TrimSpace(in.Path) == "" || !filepath.IsAbs(p) {
+		fail(w, 400, "open a folder first")
+		return
+	}
+	if !isAdmin && !dropPathWithinRoots(p, a.dropAllowedRootsForUser(c, a.dropConfig())) {
+		fail(w, 403, "path is outside your allowed folders")
+		return
+	}
+	n, err := mkdirName(in.Name)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	full := filepath.Join(p, n)
+	if err := os.Mkdir(full, 0o755); err != nil {
+		if os.IsExist(err) {
+			fail(w, 409, "a folder with that name is already there")
+			return
+		}
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "path": full})
 }

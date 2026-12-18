@@ -125,6 +125,22 @@ import java.net.URLEncoder
 
 fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+/** 0.9.8: NAS system folders (Synology @eaDir/@tmp/#recycle, QNAP .@__thumb, Windows $RECYCLE.BIN)
+ *  are hidden wherever NAS folders are browsed, unless "Hide NAS system folders" is cleared. On by default. */
+object SysDirs {
+    private val names = setOf("#recycle", "#snapshot", ".@__thumb", ".@__qini", ".@upload_cache", "\$RECYCLE.BIN", "System Volume Information",
+        "lost+found", ".TemporaryItems", ".AppleDouble", ".Trashes", ".fseventsd", ".Spotlight-V100", ".streams")
+    private val prefs get() = AppState.ctx.getSharedPreferences("at_files", android.content.Context.MODE_PRIVATE)
+    private var cur by mutableStateOf<Boolean?>(null)
+    var hide: Boolean
+        get() = cur ?: prefs.getBoolean("hide_sys", true).also { cur = it }
+        set(v) { cur = v; prefs.edit().putBoolean("hide_sys", v).apply() }
+    fun isSys(name: String) = name.startsWith("@") || name in names
+    fun isSysEntry(e: JSONObject) = e.b("dir") && isSys(e.s("name"))
+    /** keeps an entry unless it is a hidden system folder */
+    fun ok(e: JSONObject) = !(hide && isSysEntry(e))
+}
+
 /** One side of the Files split: a device (or storage), then a published folder, then its files. */
 class Pane {
     var dev by mutableStateOf("")       // "n/<node>" or "s/<storage>"; "" = none chosen
@@ -139,10 +155,10 @@ class Pane {
     var filtering by mutableStateOf(false)
     fun shown(): List<IndexedValue<JSONObject>> {
         val f = filter.trim()
-        if (f.isEmpty()) return entries.withIndex().toList()
+        if (f.isEmpty()) return entries.withIndex().filter { (_, e) -> SysDirs.ok(e) }
         val rx = if (f.any { it == '*' || it == '?' })
             Regex(f.split('*').joinToString(".*") { it.split('?').joinToString(".") { q -> Regex.escape(q) } }, RegexOption.IGNORE_CASE) else null
-        return entries.withIndex().filter { (_, e) -> e.b("dir") || (rx?.matches(e.s("name")) ?: e.s("name").contains(f, ignoreCase = true)) }
+        return entries.withIndex().filter { (_, e) -> SysDirs.ok(e) }.filter { (_, e) -> e.b("dir") || (rx?.matches(e.s("name")) ?: e.s("name").contains(f, ignoreCase = true)) }
     }
 }
 
@@ -430,6 +446,11 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                     OutlinedButton({ ixAsk = false; refreshIndex(nodeId, true, true) { loadPane(p) } }) { Text("Wake › Index › Sleep") }
                 } }, dismissButton = { TextButton({ ixAsk = false }) { Text("Cancel") } })
                 if (p.err.isNotEmpty()) Text(p.err, fontSize = 12.sp, color = crit(), modifier = Modifier.padding(6.dp))
+                val sysN = p.entries.count { SysDirs.isSysEntry(it) }
+                if (sysN > 0) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { SysDirs.hide = !SysDirs.hide }.padding(end = 6.dp)) {
+                    Checkbox(SysDirs.hide, { SysDirs.hide = it }, Modifier.size(36.dp))
+                    Text("Hide NAS system folders ($sysN)", fontSize = 12.sp, color = muted())
+                }
                 LazyColumn(Modifier.weight(1f)) {
                     // names are not unique everywhere (Google Drive allows two files of the same name in
                     // one folder), so the position is part of the key

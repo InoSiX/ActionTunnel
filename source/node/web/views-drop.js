@@ -8,13 +8,37 @@
 VIEWS.drop = function (V) {
   let state = null;
   let tunnelsExpanded = false;
-  const expanded = new Set();
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
     ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
     ["pinggy", "Pinggy (SSH)"]
   ];
+
+  // 0.9.8: one "Link type" choice; a direct link works but is not recommended (it needs the
+  // router's port open, shows the home address, and some networks block odd ports)
+  const LINK_OPTS = [
+    ["cloudflare", "Cloudflare tunnel (Recommended)"],
+    ["pinggy", "Pinggy tunnel"],
+    ["direct", "Direct link (Not recommended)"]
+  ];
+  const DIRECT_WARN = "Not recommended: a direct link points at your home internet address and File Drop port. It only works while that port is open on the router, it shows your address to whoever gets the link, and some work or school networks block it. Use a tunnel unless the tunnel cannot start.";
+  function linkDefault(cfg) {
+    return cfg.tunnelByDefault !== false ? (cfg.defaultTunnel || "cloudflare") : "direct";
+  }
+  function linkBody(cfg, v) {
+    return v === "direct"
+      ? { useTunnel: false, tunnelProvider: cfg.defaultTunnel || "cloudflare" }
+      : { useTunnel: true, tunnelProvider: v || "cloudflare" };
+  }
+  function linkWarnHTML(on) {
+    return `<div class="banner warn small ${on ? "" : "hide"}" data-direct-warn>${svg("warn", 16)}<span>${esc(DIRECT_WARN)}</span></div>`;
+  }
+  function wireLinkType(root) {
+    const sel = root.querySelector("[name=linkType],#shLinkType");
+    const w = root.querySelector("[data-direct-warn]");
+    if (sel && w) sel.addEventListener("change", () => w.classList.toggle("hide", sel.value !== "direct"));
+  }
 
   function tunnelName(id) {
     const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", none: "Direct" };
@@ -50,48 +74,140 @@ VIEWS.drop = function (V) {
     }
   }
 
-  function filesDetailHTML(j) {
-    if (!expanded.has(j.id) || !j.files || !j.files.length) return "";
-    return `<div class="col" style="gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
-      ${j.files.map(f => {
-        const fp = f.size > 0 ? Math.min(100, Math.round(((f.received || 0) / f.size) * 100)) : (f.status === "completed" ? 100 : 0);
-        return `<div class="row xs" style="justify-content:space-between;gap:8px">
-          <span class="ell grow">${esc(f.name)}</span>
-          <span class="muted">${fp}% · ${bytes(f.received || 0)} / ${bytes(f.size || 0)}${f.rateBps > 0 ? " · " + rate(f.rateBps) : ""}</span>
-        </div>`;
-      }).join("")}
+  function jobPct(j) {
+    const tot = j.totalBytes || 0;
+    return j.status === "completed" ? 100 : (tot > 0 ? Math.min(100, Math.round(((j.receivedBytes || 0) / tot) * 100)) : 0);
+  }
+
+  // 0.9.8: jobs are small squares with the essentials; a double click opens the full details
+  function jobTileHTML(j) {
+    const p = jobPct(j);
+    const done = j.status === "completed";
+    const n = (j.files || []).length;
+    const sub = done
+      ? `${n} file${n === 1 ? "" : "s"} · ${bytes(j.totalBytes || 0)}`
+      : j.status === "awaiting" ? "Waiting for sender"
+        : `${bytes(j.receivedBytes || 0)} / ${bytes(j.totalBytes || 0)}`;
+    const rateTxt = j.status === "transferring" && j.rateBps > 0 ? " · " + rate(j.rateBps) : "";
+    return `<div class="droptile${done ? " done" : ""}" tabindex="0" role="button" data-drop-tile="${esc(j.id)}" title="${esc(j.title || "File Drop")}: double-click for details" aria-label="${esc(j.title || "File Drop")}, ${esc(j.status)}. Double-click for details">
+      <div>${statusPill(j.status)}</div>
+      <b class="dtt">${esc(j.title || "File Drop")}</b>
+      <div class="dtp">${p}%</div>
+      <div class="dtbar"><div style="width:${p}%"></div></div>
+      <span class="xs muted ell">${esc(sub + rateTxt)}</span>
     </div>`;
   }
 
-  function jobCardHTML(j, isCompleted) {
-    const canDel = S.me && (S.me.master || j.createdBy === S.me.user || can("devices.config", "*"));
-    const hasFiles = j.files && j.files.length > 0;
-    return `<div class="card" style="padding:14px 16px">
-      <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px">
-        <div class="col grow" style="min-width:0;gap:2px">
-          <div class="row" style="gap:8px;flex-wrap:wrap">
-            <b>${esc(j.title || "File Drop")}</b>
-            ${j.comment ? `<span class="small muted">${esc(j.comment)}</span>` : ""}
-          </div>
-        </div>
-        <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
-          <span class="xs muted">Created by <b>${esc(j.createdBy || "unknown")}</b></span>
-          ${statusPill(j.status)}
-        </div>
-      </div>
+  const TILE_CSS = `<style>
+    .dropgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
+    .droptile{aspect-ratio:1;display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card,var(--bg));cursor:default;user-select:none;min-width:0;overflow:hidden}
+    .droptile:hover,.droptile:focus-visible{border-color:var(--accent);outline:none}
+    .droptile .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .droptile .dtt{font-size:13px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+    .droptile .dtp{font-size:24px;font-weight:700;margin-top:auto;line-height:1}
+    .droptile .dtbar{height:6px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+    .droptile .dtbar>div{height:100%;background:var(--accent);border-radius:999px;transition:width .2s}
+    .droptile.done .dtbar>div{background:var(--good,#22c55e)}
+  </style>`;
+
+  let detailId = null;
+  function jobDetailBody(j) {
+    const p = jobPct(j);
+    const done = j.status === "completed";
+    const files = j.files || [];
+    const tun = j.tunnelProvider ? tunnelName(j.tunnelProvider) + " tunnel" : "Direct link";
+    return `
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${statusPill(j.status)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
       ${jobBarHTML(j)}
-      <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
-        <div class="row" style="gap:8px">
-          ${hasFiles ? `<button class="btn sm ghost" data-drop-files="${esc(j.id)}">${expanded.has(j.id) ? "Hide files" : `Files (${j.files.length})`}</button>` : ""}
-          <span class="xs muted">Updated ${ago(j.updatedAt)}</span>
-        </div>
-        <div class="row" style="gap:8px">
-          ${!isCompleted ? `<button class="btn sm pri" data-drop-regen="${esc(j.id)}">${svg("link", 14)} Generate Link Again</button>` : `<button class="btn sm" data-act="go" data-arg="files">${svg("folder", 14)} Open in Files</button>`}
-          ${canDel ? `<button class="btn sm ghost" data-drop-del="${esc(j.id)}" title="Remove job" aria-label="Remove job">${svg("trash", 14)}</button>` : ""}
-        </div>
-      </div>
-      ${filesDetailHTML(j)}
-    </div>`;
+      <dl class="kv">
+        <dt>Created by</dt><dd>${esc(j.createdBy || "unknown")}</dd>
+        ${j.linkLabel ? `<dt>Link label</dt><dd>${esc(j.linkLabel)}</dd>` : ""}
+        <dt>Link</dt><dd>${esc(tun)}</dd>
+        <dt>Created</dt><dd>${esc(when(j.createdAt))}</dd>
+        <dt>Last activity</dt><dd>${esc(when(j.updatedAt))} (${esc(ago(j.updatedAt))})</dd>
+        ${!done && j.expiresAt ? `<dt>Link expires</dt><dd>${esc(when(j.expiresAt))}</dd>` : ""}
+        <dt>Received</dt><dd>${p}% · ${bytes(j.receivedBytes || 0)} of ${bytes(j.totalBytes || 0)}${j.rateBps > 0 && !done ? " · " + rate(j.rateBps) : ""}</dd>
+        ${j.saveSubdir ? `<dt>Saved in</dt><dd class="mono small">${esc(((state && state.config && state.config.saveDir) || "") + "/" + j.saveSubdir)}</dd>` : ""}
+      </dl>
+      <h4 class="lbl" style="margin:6px 0 0">Files (${files.length})</h4>
+      ${files.length ? `<div class="col" style="gap:6px;max-height:260px;overflow:auto">
+        ${files.map(f => {
+          const fp = f.size > 0 ? Math.min(100, Math.round(((f.received || 0) / f.size) * 100)) : (f.status === "completed" ? 100 : 0);
+          return `<div class="row xs" style="justify-content:space-between;gap:8px">
+            <span class="ell grow">${esc(f.name)}</span>
+            <span class="muted">${fp}% · ${bytes(f.received || 0)} / ${bytes(f.size || 0)}${f.rateBps > 0 ? " · " + rate(f.rateBps) : ""}</span>
+          </div>`;
+        }).join("")}
+      </div>` : `<p class="small muted">No files yet.</p>`}`;
+  }
+
+  function findJob(id) {
+    if (!state) return null;
+    return (state.incomplete || []).concat(state.completed || []).find(j => j.id === id) || null;
+  }
+
+  function openJobDetails(id) {
+    const j = findJob(id);
+    if (!j) return;
+    const cfg = (state && state.config) || {};
+    const done = j.status === "completed";
+    const canDel = S.me && (S.me.master || j.createdBy === S.me.user || can("devices.config", "*"));
+    const old = document.getElementById("dropJobDlg");
+    if (old) { old.close(); old.remove(); }
+    const d = document.createElement("dialog");
+    d.id = "dropJobDlg";
+    d.className = "wide";
+    d.innerHTML = `
+      <div class="dh"><h3 class="ell">${esc(j.title || "File Drop")}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
+      <div class="db col" style="gap:10px" id="dropJobBody">${jobDetailBody(j)}</div>
+      <div class="df">
+        ${canDel ? `<button class="btn ghost" data-del>${svg("trash", 14)} Remove</button>` : ""}
+        <button class="btn" data-x>Close</button>
+        ${done
+          ? `<button class="btn pri" data-open>${svg("folder", 14)} Open in Files</button>`
+          : `<button class="btn pri" data-regen>${svg("link", 14)} Generate Link Again</button>`}
+      </div>`;
+    document.body.appendChild(d);
+    detailId = id;
+    const close = () => { detailId = null; d.close(); d.remove(); };
+    d.addEventListener("close", () => { detailId = null; if (d.isConnected) d.remove(); });
+    d.querySelectorAll("[data-x]").forEach(b => b.onclick = close);
+    const ob = d.querySelector("[data-open]");
+    if (ob) ob.onclick = () => { close(); go("files"); };
+    const rb = d.querySelector("[data-regen]");
+    if (rb) rb.onclick = () => { close(); regenJob(cfg, id); };
+    const db = d.querySelector("[data-del]");
+    if (db) db.onclick = async () => {
+      if (!await confirmDo("Remove this guest upload job from the list? Uploaded files on disk are kept.", "Remove")) return;
+      try {
+        await api("/api/drop/job?id=" + encodeURIComponent(id), "DELETE");
+        toast("Job removed");
+        close();
+        await load();
+      } catch (e) { toast(e.message); }
+    };
+    d.showModal();
+  }
+
+  async function regenJob(cfg, id) {
+    await dialog({
+      title: "Generate Link Again",
+      ok: "Generate Link",
+      body: linkWarnHTML(linkDefault(cfg) === "direct"),
+      fields: [
+        { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
+        { key: "linkType", label: "Link type", type: "select", value: linkDefault(cfg), options: LINK_OPTS }
+      ],
+      init: d => wireLinkType(d),
+      onOk: async v => {
+        const res = await api("/api/drop/regen", "POST", Object.assign({
+          jobId: id,
+          hours: +v.hours || 72
+        }, linkBody(cfg, v.linkType)));
+        await load();
+        showLinkDialog(res, "New Link Generated for Incomplete Job");
+      }
+    });
   }
 
   function shareStatusPill(s) {
@@ -136,7 +252,7 @@ VIEWS.drop = function (V) {
     const hasBoth = direct && url && direct !== url;
     const expStr = res.expiresAt > 0 ? `valid until ${when(res.expiresAt)}` : "set to never expire";
     const usesStr = res.maxUses > 0 ? ` · Max ${res.maxUses} use${res.maxUses === 1 ? "" : "s"}` : "";
-    const tunStr = res.tunnelUrl ? `Via ${tunnelName(res.tunnelProvider)} zero-account tunnel` : "Direct cluster link";
+    const tunStr = res.tunnelUrl ? `Via ${tunnelName(res.tunnelProvider)} zero-account tunnel` : "Direct cluster link (not recommended)";
     const e2eBanner = res.e2e
       ? `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`
       : "";
@@ -153,7 +269,7 @@ VIEWS.drop = function (V) {
           <button type="button" class="btn pri sm" id="dropCopyBtn">${svg("copy", 14)} Copy</button>
         </div>
         ${hasBoth ? `<div class="col" style="gap:4px;margin-top:4px">
-          <span class="xs muted">Direct / Front Door Fallback Link</span>
+          <span class="xs muted">Direct link (Not recommended: use only if the tunnel link does not open)</span>
           <div class="row nowrap" style="gap:6px">
             <input type="text" readonly value="${esc(direct)}" id="dropDirectOut">
             <button type="button" class="btn sm" id="dropCopyDirect">${svg("copy", 14)} Copy</button>
@@ -197,7 +313,7 @@ VIEWS.drop = function (V) {
           </div>
           <span class="xs muted">Tunnels open only while an active File Drop job or share needs them, and close automatically when all jobs finish or expire.</span>
         </div>
-        <button type="button" class="btn sm ghost" id="dropTunToggle">${tunnelsExpanded ? "Roll up" : `Show all (${tunnels.length})`}</button>
+        <button type="button" class="btn sm ghost" id="dropTunToggle" style="${tunnelsExpanded ? "font-size:18px;font-weight:700;min-width:34px;justify-content:center" : ""}" title="${tunnelsExpanded ? "Roll up" : "Show all tunnels"}" aria-label="${tunnelsExpanded ? "Roll up" : "Show all tunnels"}">${tunnelsExpanded ? "^" : `Show all (${tunnels.length})`}</button>
       </div>
       ${shown.length ? `<div class="col" style="gap:8px">
         ${shown.map(t => {
@@ -237,7 +353,7 @@ VIEWS.drop = function (V) {
     const close = () => { d.close(); d.remove(); };
 
     d.innerHTML = `
-      <div class="dh"><h3>Share Cluster Master Content</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
+      <div class="dh"><h3>Send files from the Cluster Master</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
       <div class="db col" style="gap:12px">
         <div class="col" style="gap:6px">
           <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
@@ -245,11 +361,13 @@ VIEWS.drop = function (V) {
               <button type="button" class="btn sm ghost" id="shUp" disabled title="Up">${svg("up", 14)}</button>
               <b class="small ell" id="shWhere">Cluster Master</b>
             </div>
+            <button type="button" class="btn sm ghost" id="shMk" disabled title="New folder in here">${svg("folderplus", 14)} New folder</button>
             <span class="xs muted" id="shSelCount">0 items selected</span>
           </div>
           <div id="shList" class="col fplist" style="gap:2px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:6px;background:var(--bg)">
             <p class="empty small">Loading Cluster Master files…</p>
           </div>
+          <div class="row" style="justify-content:space-between">${sysChkHTML()}<span class="xs muted" id="shHid"></span></div>
         </div>
         <div id="shSelBar" class="row hide" style="gap:6px;flex-wrap:wrap"></div>
         <div class="row" style="gap:10px;flex-wrap:wrap">
@@ -283,21 +401,33 @@ VIEWS.drop = function (V) {
           </label>
         </div>
         <div class="row" style="gap:14px;align-items:center;flex-wrap:wrap">
-          <label class="chk"><input type="checkbox" id="shUseTun" ${cfg.tunnelByDefault !== false ? "checked" : ""}><span>Use zero-account tunnel</span></label>
-          <label class="f" style="min-width:200px">Tunnel provider
-            <select id="shTunProv">
-              ${TUNNEL_OPTS.map(([v, l]) => `<option value="${esc(v)}" ${(cfg.defaultTunnel || "cloudflare") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
+          <label class="f" style="min-width:260px">Link type
+            <select id="shLinkType">
+              ${LINK_OPTS.map(([v, l]) => `<option value="${esc(v)}" ${linkDefault(cfg) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
             </select>
           </label>
         </div>
+        ${linkWarnHTML(linkDefault(cfg) === "direct")}
         <p class="crit small hide" id="shErr"></p>
       </div>
       <div class="df">
         <button type="button" class="btn" data-x>Cancel</button>
-        <button type="button" class="btn pri" id="shCreate">Generate Share Link</button>
+        <button type="button" class="btn pri" id="shCreate">Create Send Link</button>
       </div>`;
 
     d.querySelectorAll("[data-x]").forEach(b => b.onclick = close);
+    wireLinkType(d);
+    sysChkWire(d, () => renderList());
+    d.querySelector("#shMk").onclick = async () => {
+      if (!curPath) return;
+      const n = await askFolderName();
+      if (!n) return;
+      try {
+        await api("/api/drop/mkdir", "POST", { path: curPath, name: n });
+        toast("Folder created");
+        await loadDir(curPath);
+      } catch (e) { toast(e.message, 6000); }
+    };
     const maxUsesSel = d.querySelector("#shMaxUses");
     const customWrap = d.querySelector("#shCustomUsesWrap");
     maxUsesSel.onchange = () => customWrap.classList.toggle("hide", maxUsesSel.value !== "custom");
@@ -323,9 +453,13 @@ VIEWS.drop = function (V) {
 
     function renderList() {
       const list = d.querySelector("#shList");
-      const entries = (browseData && browseData.entries) || [];
+      const all = (browseData && browseData.entries) || [];
+      const entries = browseData && browseData.roots ? all : all.filter(sysOK);
+      const hid = all.length - entries.length;
+      d.querySelector("#shHid").textContent = hid ? `${hid} system folder${hid === 1 ? "" : "s"} hidden` : "";
       d.querySelector("#shWhere").textContent = curPath || "Cluster Master Drives & Folders";
       d.querySelector("#shUp").disabled = !curPath;
+      d.querySelector("#shMk").disabled = !curPath;
       if (!entries.length) {
         list.innerHTML = `<p class="empty small">No files or folders here.</p>`;
         return;
@@ -389,12 +523,11 @@ VIEWS.drop = function (V) {
           title: d.querySelector("#shTitle").value.trim(),
           hours: +d.querySelector("#shHours").value,
           maxUses,
-          useTunnel: d.querySelector("#shUseTun").checked,
-          tunnelProvider: d.querySelector("#shTunProv").value
+          ...linkBody(cfg, d.querySelector("#shLinkType").value)
         });
         close();
         await load();
-        showLinkDialog(res, "Cluster Share Link Created");
+        showLinkDialog(res, "Send Link Created");
       } catch (e) {
         errEl.textContent = e.message;
         errEl.classList.remove("hide");
@@ -427,7 +560,7 @@ VIEWS.drop = function (V) {
             <span class="xs muted">Upload Save Location (Cluster Master)</span>
             <div class="row" style="gap:8px;flex-wrap:wrap">
               <code class="mono small" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${esc(cfg.saveDir || "")}</code>
-              ${cfg.canEdit ? `<button class="btn sm" id="dropPickDir">${svg("folder", 14)} Change Folder</button>` : ""}
+              ${cfg.canEdit ? `<button class="btn sm" id="dropPickDir">${svg("folder", 14)} ${cfg.saveDirChosen ? "Change Folder" : "Choose Folder"}</button>` : ""}
             </div>
           </div>
           <div class="col" style="gap:4px">
@@ -438,10 +571,11 @@ VIEWS.drop = function (V) {
             </div>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button class="btn pri" id="dropShareContent">${svg("folder", 16)} Share Cluster Content</button>
-            <button class="btn" id="dropNewLink">${svg("plus", 16)} Create Upload Link</button>
+            <button class="btn pri" id="dropShareContent" title="Send files from the Cluster Master to someone with a link">${svg("up", 16)} Send</button>
+            <button class="btn" id="dropNewLink" title="Make a link someone can use to send files to the Cluster Master">${svg("down", 16)} Receive</button>
           </div>
         </div>
+        ${!cfg.saveDirChosen ? `<div class="banner warn small" style="margin-top:12px">${svg("folder", 16)}<span>${cfg.canEdit ? "Choose the folder where File Drop saves the files people send you before you send or receive." : "An admin has to choose File Drop's save folder before files can be received."}</span></div>` : ""}
       </div>
 
       ${tunnelsCardHTML(cfg, tunnels)}
@@ -454,66 +588,49 @@ VIEWS.drop = function (V) {
         ${shares.length ? shares.map(shareCardHTML).join("") : `<div class="card"><p class="small muted" style="margin:0">No shared Cluster Master content links yet.</p></div>`}
       </div>
 
+      ${TILE_CSS}
       <div class="row" style="gap:8px;margin:20px 0 10px">
         <h3 style="margin:0">Incomplete Upload Jobs</h3>
         <span class="pill">${inc.length}</span>
+        ${inc.length || comp.length ? `<span class="xs muted">Double-click a job for its details</span>` : ""}
       </div>
-      <div class="col" style="gap:10px">
-        ${inc.length ? inc.map(j => jobCardHTML(j, false)).join("") : `<div class="card"><p class="small muted" style="margin:0">No incomplete guest upload jobs.</p></div>`}
-      </div>
+      ${inc.length ? `<div class="dropgrid">${inc.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No incomplete guest upload jobs.</p></div>`}
 
       <div class="row" style="gap:8px;margin:22px 0 10px">
         <h3 style="margin:0">Completed Upload Jobs</h3>
         <span class="pill">${comp.length}</span>
       </div>
-      <div class="col" style="gap:10px">
-        ${comp.length ? comp.map(j => jobCardHTML(j, true)).join("") : `<div class="card"><p class="small muted" style="margin:0">No completed guest upload jobs yet.</p></div>`}
-      </div>
+      ${comp.length ? `<div class="dropgrid">${comp.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No completed guest upload jobs yet.</p></div>`}
     `;
 
     const shareBtn = V.querySelector("#dropShareContent");
-    if (shareBtn) shareBtn.onclick = () => openShareDialog(cfg);
+    if (shareBtn) shareBtn.onclick = () => needFolder(cfg, () => openShareDialog(cfg));
 
     const newBtn = V.querySelector("#dropNewLink");
-    if (newBtn) newBtn.onclick = async () => {
+    if (newBtn) newBtn.onclick = () => needFolder(cfg, async () => {
       await dialog({
-        title: "Create Guest Upload Link",
+        title: "Receive files",
         ok: "Create Link",
-        body: `<p class="small muted">Create a shareable, AES-256-GCM end-to-end encrypted link for someone without Action Tunnel access to upload files to the Cluster Master.</p>`,
+        body: `<p class="small muted">Create a shareable, AES-256-GCM end-to-end encrypted link for someone without Action Tunnel access to send files to the Cluster Master.</p>${linkWarnHTML(linkDefault(cfg) === "direct")}`,
         fields: [
           { key: "label", label: "Link label (optional)", placeholder: "e.g. Client Video Assets", wide: true },
           { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
-          { key: "useTunnel", label: "Use zero-account tunnel", type: "check", value: cfg.tunnelByDefault !== false },
-          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS }
+          { key: "linkType", label: "Link type", type: "select", value: linkDefault(cfg), options: LINK_OPTS }
         ],
+        init: d => wireLinkType(d),
         onOk: async v => {
-          const res = await api("/api/drop/link", "POST", {
+          const res = await api("/api/drop/link", "POST", Object.assign({
             label: v.label || "",
-            hours: +v.hours || 72,
-            useTunnel: !!v.useTunnel,
-            tunnelProvider: v.tunnelProvider || "cloudflare"
-          });
+            hours: +v.hours || 72
+          }, linkBody(cfg, v.linkType)));
           await load();
-          showLinkDialog(res, "Guest Upload Link Created");
+          showLinkDialog(res, "Receive Link Created");
         }
       });
-    };
+    });
 
     const pickBtn = V.querySelector("#dropPickDir");
-    if (pickBtn) pickBtn.onclick = () => {
-      const dummy = { value: cfg.saveDir || "" };
-      const proxyInp = {
-        get value() { return dummy.value; },
-        set value(v) {
-          dummy.value = v;
-          api("/api/drop/config", "POST", { saveDir: v }).then(() => {
-            toast("Save location updated");
-            load();
-          }).catch(e => toast(e.message));
-        }
-      };
-      folderPick(proxyInp, { abs: 1, node: cfg.masterNodeId || S.node });
-    };
+    if (pickBtn) pickBtn.onclick = () => pickSaveDir(cfg);
 
     const netBtn = V.querySelector("#dropEditNet");
     if (netBtn) netBtn.onclick = async () => {
@@ -592,47 +709,42 @@ VIEWS.drop = function (V) {
       } catch (e) { toast(e.message); }
     });
 
-    V.querySelectorAll("[data-drop-files]").forEach(b => b.onclick = () => {
-      const id = b.dataset.dropFiles;
-      if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
-      render();
+    V.querySelectorAll("[data-drop-tile]").forEach(t => {
+      t.ondblclick = () => openJobDetails(t.dataset.dropTile);
+      t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openJobDetails(t.dataset.dropTile); } };
     });
 
-    V.querySelectorAll("[data-drop-regen]").forEach(b => b.onclick = async () => {
-      const id = b.dataset.dropRegen;
-      await dialog({
-        title: "Generate Link Again",
-        ok: "Generate Link",
-        fields: [
-          { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
-          { key: "useTunnel", label: "Use zero-account tunnel", type: "check", value: cfg.tunnelByDefault !== false },
-          { key: "tunnelProvider", label: "Tunnel provider", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS }
-        ],
-        onOk: async v => {
-          const res = await api("/api/drop/regen", "POST", {
-            jobId: id,
-            hours: +v.hours || 72,
-            useTunnel: !!v.useTunnel,
-            tunnelProvider: v.tunnelProvider || "cloudflare"
-          });
+  }
+
+  // 0.9.8: File Drop asks where to save before it is used the first time
+  function pickSaveDir(cfg, then) {
+    // folderPick fills in .value and fires change: saving happens then
+    const inp = {
+      value: cfg.saveDirChosen ? (cfg.saveDir || "") : "",
+      dispatchEvent(ev) {
+        if (ev.type !== "change" || !this.value) return;
+        api("/api/drop/config", "POST", { saveDir: this.value }).then(async () => {
+          toast("Save location updated");
           await load();
-          showLinkDialog(res, "New Link Generated for Incomplete Job");
-        }
-      });
-    });
-
-    V.querySelectorAll("[data-drop-del]").forEach(b => b.onclick = async () => {
-      const id = b.dataset.dropDel;
-      if (!await confirmDo("Remove this guest upload job from the list? Uploaded files on disk are kept.", "Remove")) return;
-      try {
-        await api("/api/drop/job?id=" + encodeURIComponent(id), "DELETE");
-        toast("Job removed");
-        await load();
-      } catch (e) { toast(e.message); }
+          if (then && state && state.config && state.config.saveDirChosen) then(state.config);
+        }).catch(e => toast(e.message, 6000));
+      }
+    };
+    folderPick(inp, {
+      abs: 1,
+      node: cfg.masterNodeId || S.node,
+      title: cfg.saveDirChosen ? "Choose a folder" : "Choose where File Drop saves files",
+      intro: cfg.saveDirChosen ? "" : "Pick the folder on the Cluster Master where files people send you are saved. You can make a new one here, and change it later."
     });
   }
 
-  async function load() {
+  function needFolder(cfg, fn) {
+    if (cfg.saveDirChosen) return fn();
+    if (!cfg.canEdit) { toast("An admin has to choose File Drop's save folder first", 6000); return; }
+    pickSaveDir(cfg, c => fn(c));
+  }
+
+  async function loadState() {
     try {
       state = await api("/api/drop/admin");
       if (S.view === "drop") render();
@@ -643,6 +755,16 @@ VIEWS.drop = function (V) {
     }
   }
 
+  let asked = false;
+  async function load() {
+    await loadState();
+    const cfg = state && state.config;
+    if (cfg && !asked && S.view === "drop" && !cfg.saveDirChosen && cfg.canEdit) { asked = true; pickSaveDir(cfg); }
+    if (detailId && S.view === "drop") {
+      const j = findJob(detailId), b = document.getElementById("dropJobBody");
+      if (j && b) b.innerHTML = jobDetailBody(j);
+    }
+  }
   render();
   every(3000, load);
 };

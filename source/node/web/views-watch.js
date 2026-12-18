@@ -51,7 +51,7 @@ async function wtPick(title,ok,allowNone,askName){let roots=[];try{roots=(await 
   init:d=>{let base=d.querySelector("#wtroot").value,sub=[];
    const list=async()=>{const ls=d.querySelector("#wtls"),cr=d.querySelector("#wtcr");ls.innerHTML='<p class="small"><span class="spin"></span></p>';
     cr.innerHTML=`<button type="button" data-wtc="0">${esc(roots.find(x=>x[0]===base)[1])}</button>`+sub.map((x,i)=>`/<button type="button" data-wtc="${i+1}">${esc(x)}</button>`).join("");
-    let e;try{e=(await api("/api/fs/list?loc="+encodeURIComponent(base+(sub.length?"/"+sub.join("/"):"")))).entries||[]}catch(x){ls.innerHTML=`<p class="warn small">${esc(x.message)}</p>`;return}
+    let e;try{e=((await api("/api/fs/list?loc="+encodeURIComponent(base+(sub.length?"/"+sub.join("/"):"")))).entries||[]).filter(sysOK)}catch(x){ls.innerHTML=`<p class="warn small">${esc(x.message)}</p>`;return}
     const ds=e.filter(x=>x.dir).sort((x,y)=>x.name.localeCompare(y.name)),fs=e.filter(x=>!x.dir&&wtMedia(x.name)).sort((x,y)=>x.name.localeCompare(y.name));
     ls.innerHTML=ds.map(x=>`<button type="button" class="wtit" data-wtd="${esc(x.name)}">${svg("folder",16)}<span class="ell grow">${esc(x.name)}</span></button>`).join("")+fs.map(x=>{const loc=base+"/"+sub.concat(x.name).join("/");return `<button type="button" class="wtit${loc===pick?" on":""}" data-wtf="${esc(loc)}" role="option" aria-selected="${loc===pick}">${svg(wtAudio(x.name)?"audio":"play",16)}<span class="ell grow">${esc(x.name)}</span><span class="xs muted">${bytes(x.size||0)}</span></button>`}).join("")||'<p class="small muted" style="padding:8px">No video or music here.</p>'};
    d.querySelector("#wtroot").onchange=e=>{base=e.target.value;sub=[];list()};

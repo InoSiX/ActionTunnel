@@ -361,6 +361,10 @@ func (a *App) activeDropTunnelProviders() map[string]bool {
 		}
 	}
 	dropMu.Unlock()
+	// 0.9.8: a tunnel a guest used in the last few minutes stays open (see drop_live.go)
+	for p := range dropLiveProviders() {
+		needed[p] = true
+	}
 	return needed
 }
 

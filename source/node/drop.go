@@ -50,6 +50,9 @@ type DropConfig struct {
 	ProxyName       string `json:"proxyName"`
 	DefaultTunnel   string `json:"defaultTunnel"`
 	TunnelByDefault bool   `json:"tunnelByDefault"`
+	// SaveDirChosen: the save folder was picked by a person (0.9.8: File Drop asks for one the
+	// first time it is used, instead of quietly using the data folder)
+	SaveDirChosen bool `json:"-"`
 }
 
 type DropFile struct {
@@ -63,23 +66,23 @@ type DropFile struct {
 }
 
 type DropJob struct {
-	ID            string     `json:"id"`
-	Title         string     `json:"title"`
-	Comment       string     `json:"comment,omitempty"`
-	LinkLabel     string     `json:"linkLabel,omitempty"`
-	CreatedBy     string     `json:"createdBy"`
-	TokenHash     string     `json:"tokenHash,omitempty"`
-	E2EKey        string     `json:"e2eKey,omitempty"`
+	ID             string     `json:"id"`
+	Title          string     `json:"title"`
+	Comment        string     `json:"comment,omitempty"`
+	LinkLabel      string     `json:"linkLabel,omitempty"`
+	CreatedBy      string     `json:"createdBy"`
+	TokenHash      string     `json:"tokenHash,omitempty"`
+	E2EKey         string     `json:"e2eKey,omitempty"`
 	Status         string     `json:"status"` // awaiting, transferring, disconnected, completed, expired
 	TunnelProvider string     `json:"tunnelProvider,omitempty"`
 	CreatedAt      int64      `json:"createdAt"`
-	UpdatedAt     int64      `json:"updatedAt"`
-	ExpiresAt     int64      `json:"expiresAt"`
-	TotalBytes    int64      `json:"totalBytes"`
-	ReceivedBytes int64      `json:"receivedBytes"`
-	RateBps       int64      `json:"rateBps"`
-	SaveSubdir    string     `json:"saveSubdir,omitempty"`
-	Files         []DropFile `json:"files"`
+	UpdatedAt      int64      `json:"updatedAt"`
+	ExpiresAt      int64      `json:"expiresAt"`
+	TotalBytes     int64      `json:"totalBytes"`
+	ReceivedBytes  int64      `json:"receivedBytes"`
+	RateBps        int64      `json:"rateBps"`
+	SaveSubdir     string     `json:"saveSubdir,omitempty"`
+	Files          []DropFile `json:"files"`
 }
 
 var (
@@ -116,6 +119,7 @@ func (a *App) dropConfigLocked() DropConfig {
 		if json.Unmarshal(b, &saved) == nil {
 			if strings.TrimSpace(saved.SaveDir) != "" {
 				cfg.SaveDir = strings.TrimSpace(saved.SaveDir)
+				cfg.SaveDirChosen = true
 			}
 			if saved.Port > 0 && saved.Port < 65536 {
 				cfg.Port = saved.Port
@@ -141,6 +145,9 @@ func (a *App) dropConfig() DropConfig {
 }
 
 func (a *App) dropSaveConfigLocked(cfg DropConfig) error {
+	if !cfg.SaveDirChosen && cfg.SaveDir == filepath.Join(a.dir, "guest-drops") {
+		cfg.SaveDir = "" // the default is not saved, so File Drop still asks for a folder
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	tmp := a.dropCfgFile() + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
@@ -595,6 +602,7 @@ func (a *App) hDropVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := jobs[idx]
+	dropLiveTouch("recv:"+j.ID, "recv", j.ID, dropTunOf(j.TunnelProvider))
 	if j.Status == "completed" {
 		dropMu.Unlock()
 		fail(w, 410, "This upload job has already been completed.")
@@ -665,6 +673,7 @@ func (a *App) hDropInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &jobs[idx]
+	dropLiveTouch("recv:"+j.ID, "recv", j.ID, dropTunOf(j.TunnelProvider))
 	if j.Status == "completed" {
 		dropMu.Unlock()
 		fail(w, 410, "This upload job has already been completed.")
@@ -854,6 +863,7 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &jobs[idx]
+	dropLiveTouch("recv:"+j.ID, "recv", j.ID, dropTunOf(j.TunnelProvider))
 	if isE2E && j.E2EKey != "" {
 		plain, decErr := dropDecryptGCM(j.E2EKey, body)
 		if decErr != nil {
@@ -869,6 +879,15 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if j.Status == "completed" {
+		// 0.9.8: a resent last chunk (its first reply was lost, e.g. by a tunnel) of a file that
+		// arrived whole is answered OK, so the guest page does not report a failed upload
+		for _, f := range j.Files {
+			if f.Name == fileName && f.Size == size && f.Fingerprint == fp && f.Status == "completed" {
+				dropMu.Unlock()
+				writeJSON(w, 200, map[string]any{"ok": true, "received": f.Size, "completed": true})
+				return
+			}
+		}
 		dropMu.Unlock()
 		fail(w, 410, "job already completed")
 		return
@@ -956,11 +975,11 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		_ = a.dropSaveJobsLocked(jobs)
 	}
 	dropMu.Unlock()
+	// the reply goes out first: closing a tunnel before it lost the last chunk's answer
+	writeJSON(w, 200, map[string]any{"ok": true, "received": newRecv, "completed": fileCompleted})
 	if jobCompleted {
 		a.reconcileDropTunnels()
 	}
-
-	writeJSON(w, 200, map[string]any{"ok": true, "received": newRecv, "completed": fileCompleted})
 }
 
 func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
@@ -981,6 +1000,7 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &jobs[idx]
+	dropLiveTouch("recv:"+j.ID, "recv", j.ID, dropTunOf(j.TunnelProvider))
 	allDone := len(j.Files) > 0
 	for _, f := range j.Files {
 		if f.Status != "completed" {
@@ -999,8 +1019,8 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 	j.UpdatedAt = time.Now().Unix()
 	_ = a.dropSaveJobsLocked(jobs)
 	dropMu.Unlock()
-	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{"ok": true})
+	a.reconcileDropTunnels()
 }
 
 // ---------- Authenticated Action Tunnel Admin Handlers ----------
@@ -1075,6 +1095,7 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	writeJSON(w, 200, map[string]any{
 		"config": map[string]any{
 			"saveDir":         cfg.SaveDir,
+			"saveDirChosen":   cfg.SaveDirChosen,
 			"port":            cfg.Port,
 			"proxyName":       cfg.ProxyName,
 			"defaultTunnel":   cfg.DefaultTunnel,
@@ -1119,6 +1140,7 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		cfg.SaveDir = dir
+		cfg.SaveDirChosen = true
 	}
 	if in.Port > 0 {
 		if in.Port < 1024 || in.Port > 65535 {

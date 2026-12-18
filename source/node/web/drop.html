@@ -408,7 +408,13 @@ async function startUpload(){
       refreshProgress();
     }
 
-    await postJSON("/api/drop/complete",{token:TOKEN,jobId:S.jobId});
+    // 0.9.8: every byte is already saved once the last chunk is answered (the server marks the job
+    // complete then). Through a tunnel this last call could be lost; that is not a failed upload,
+    // so it is tried a few times and the transfer is reported complete either way.
+    for(let i=0;i<4;i++){
+      try{await postJSON("/api/drop/complete",{token:TOKEN,jobId:S.jobId});break}
+      catch(e){if(/not all files/i.test(e.message||""))throw e;await new Promise(r=>setTimeout(r,1500*(i+1)))}
+    }
     S.uploading=false;S.done=true;S.rateBps=0;
     render();
   }catch(err){

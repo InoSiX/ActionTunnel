@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -63,4 +65,51 @@ func (a *App) hFsDirs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		parent = ""
 	}
 	writeJSON(w, 200, map[string]any{"path": p, "parent": parent, "dirs": dirs, "sep": string(filepath.Separator)})
+}
+
+// POST /api/fs/dirs {path, name}: makes a folder inside a full path, for the folder pickers'
+// New folder button (0.9.8). Same permission as listing the drives (devices.config).
+func (a *App) hFsMkdirAbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	p := filepath.Clean(strings.TrimSpace(in.Path))
+	if strings.TrimSpace(in.Path) == "" || !filepath.IsAbs(p) {
+		fail(w, 400, "give a full path")
+		return
+	}
+	n, err := mkdirName(in.Name)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if st, err := os.Stat(p); err != nil || !st.IsDir() {
+		fail(w, 404, "the folder is not available")
+		return
+	}
+	full := filepath.Join(p, n)
+	if err := os.Mkdir(full, 0o755); err != nil {
+		if os.IsExist(err) {
+			fail(w, 409, "a folder with that name is already there")
+			return
+		}
+		fail(w, 400, err.Error())
+		return
+	}
+	logf("fs: %s made folder %s", c.Name, full)
+	writeJSON(w, 200, map[string]any{"ok": true, "path": full})
+}
+
+// mkdirName checks a new folder's name: one name, no path separators or reserved characters.
+func mkdirName(s string) (string, error) {
+	n := strings.TrimSpace(s)
+	if n == "" || n == "." || n == ".." || len(n) > 200 || strings.ContainsAny(n, `\/:*?"<>|`) || strings.ContainsRune(n, 0) {
+		return "", errors.New(`give a folder name without \ / : * ? " < > |`)
+	}
+	return n, nil
 }

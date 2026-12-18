@@ -100,13 +100,13 @@ async function xfMount(V,pop){XF.pop=pop;
    <button class="xb" data-xf="back" title="Back (Alt+Left)" aria-label="Back">${svg("back",16)}</button><button class="xb" data-xf="fwd" title="Forward (Alt+Right)" aria-label="Forward">${svg("fwd",16)}</button><button class="xb" data-xf="up" title="Up (Backspace)" aria-label="Up">${svg("upw",16)}</button><button class="xb" data-xf="home" title="Home: all devices" aria-label="Home">${svg("home",16)}</button>
    <label class="xsearch">${svg("search",14)}<input type="search" id="xq" placeholder="Filter this folder, e.g. .mkv or *2024*" aria-label="Filter the active pane"></label>
    <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button><button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
-   <span class="xsep"></span>${pop?"":`<button class="xb" data-xf="classic" title="Back to the classic view (two lists)" aria-label="Classic view">${svg("list",16)}</button><button class="xb" data-xf="popout" title="Open in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}<button class="xb" data-xf="tree" aria-pressed="${XF.tree}" title="Folder tree: browse every device's folders in the side bar" aria-label="Folder tree">${svg("ftree",16)}</button><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>
+   <span class="xsep"></span><span class="xsys">${sysChkHTML()}</span><span class="xsep"></span>${pop?"":`<button class="xb" data-xf="classic" title="Back to the classic view (two lists)" aria-label="Classic view">${svg("list",16)}</button><button class="xb" data-xf="popout" title="Open in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}<button class="xb" data-xf="tree" aria-pressed="${XF.tree}" title="Folder tree: browse every device's folders in the side bar" aria-label="Folder tree">${svg("ftree",16)}</button><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>
   </div>
   <div class="xmid"><nav class="xside" id="xside" aria-label="Places"></nav>
    <div class="xpanes"><section class="xpane" id="xp0" data-i="0"></section><section class="xpane" id="xp1" data-i="1"></section></div>
    <aside class="xinfo" id="xinfo" aria-label="Info"></aside></div>
   <div class="xstat" id="xstat"></div></div>`;
- xfSide();xfStatus();[0,1].forEach(i=>xfLoad(i));xfWire(V);xfProbe();S.timers.push(setInterval(()=>{if(!document.hidden)xfProbe()},60000));
+ xfSide();xfStatus();[0,1].forEach(i=>xfLoad(i));xfWire(V);sysChkWire(V,()=>{if(XF.tc)XF.tc.clear();[0,1].forEach(i=>xfLoad(i));xfSide()});xfProbe();S.timers.push(setInterval(()=>{if(!document.hidden)xfProbe()},60000));
  S.timers.push(setInterval(()=>{if(document.hidden||XD.src)return;[0,1].forEach(xfWatch)},4000));
  every(3000,async()=>{if(!$("#xstat").isConnected)return;try{const r=await api("/api/jobs");XF.jobs=r.jobs.filter(j=>!j.finished);xfStatus()}catch(e){}})};
 function xfKnown(loc){const p=loc.split("/");if(p[0]==="n")return XF.roots.nodes.some(n=>n.id===p[1]);if(p[0]==="s")return XF.roots.storage.some(s=>s.id===p[1]);return false}
@@ -118,7 +118,7 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
  if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet. Share one in Settings › Shared folders.";xfPane(i);return}
  if(!quiet){P.ents=[];P.loading=true;xfPane(i)}
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
-  P.ents=r.entries.slice().sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";
+  P.ents=r.entries.filter(sysOK).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";
   if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
   if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}
@@ -335,7 +335,7 @@ function xfTreeShow(on){XF.tree=on;xfSave();const b=$("#xw [data-xf=tree]");if(b
 function xfTreeKids(loc){const p=loc.split("/");if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);return n?n.folders.map(f=>`n/${n.id}/${f}`):[]}
  const c=XF.tc.get(loc);return Array.isArray(c)?c.map(x=>joinLoc(loc,x)):null}
 async function xfTreeFetch(loc){if(loc.split("/").length<3||Array.isArray(XF.tc.get(loc))||XF.tc.get(loc)==="busy")return;XF.tc.set(loc,"busy");
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));XF.tc.set(loc,r.entries.filter(e=>e.dir).map(e=>e.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"})))}catch(e){XF.tc.set(loc,{err:e.message})}xfSide()}
+ try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));XF.tc.set(loc,r.entries.filter(e=>e.dir&&sysOK(e)).map(e=>e.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"})))}catch(e){XF.tc.set(loc,{err:e.message})}xfSide()}
 function xfTreeToggle(loc){if(XF.tx.has(loc))XF.tx.delete(loc);else{XF.tx.add(loc);xfTreeFetch(loc)}xfSide()}
 // open every folder above loc (and loc's own device)
 function xfTreeOpenPath(loc){if(!loc)return;const p=loc.split("/");if(p[0]!=="n")return;for(let k=2;k<p.length;k++){const a=p.slice(0,k).join("/");XF.tx.add(a);xfTreeFetch(a)}}
@@ -414,6 +414,7 @@ body.popwin.xferpop main{padding:0;gap:0;flex:1 1 auto;min-height:0}body.xferpop
 .xb{width:34px;height:32px;border:0;border-radius:6px;background:none;color:var(--xtext);display:inline-grid;place-items:center;flex:none;cursor:pointer}
 .xb:hover:not(:disabled){background:var(--xhov)}.xb:disabled{opacity:.35;cursor:default}.xb[aria-pressed=true]{background:var(--xhov);color:var(--accent)}.xb.sm{width:28px;height:26px}
 .xsep{width:1px;height:18px;background:var(--xline);margin:0 6px;flex:none}
+.xsys{display:flex;align-items:center;white-space:nowrap;padding:0 4px}.xsys .chk{gap:6px;margin:0}
 .xsearch{flex:1;max-width:520px;margin:0 auto;display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:6px;background:rgba(255,255,255,.055);border:1px solid var(--xline);border-bottom-color:rgba(255,255,255,.16);color:var(--xmuted)}
 .xsearch input{flex:1;background:none;border:0;outline:0;color:var(--xtext);min-height:0;padding:0;font-size:13px}.xsearch:focus-within{border-bottom:2px solid var(--accent)}
 .xmid{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr) 270px;min-height:0;border-top:1px solid var(--xline);border-bottom:1px solid var(--xline)}.xw.noinfo .xmid{grid-template-columns:minmax(150px,210px) minmax(0,1fr)}.xw.noinfo .xinfo{display:none}
