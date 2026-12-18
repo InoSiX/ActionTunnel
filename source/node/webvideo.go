@@ -896,7 +896,7 @@ func (m *mirror) fetchRange(u, orig *url.URL, off, size int64) (io.ReadCloser, e
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", mirrorUA)
+	req.Header.Set("User-Agent", deviceMirrorUA())
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Referer", m.refOf(orig))
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
@@ -939,18 +939,29 @@ func (m *mirror) freshLink(u *url.URL) *url.URL {
 	}
 	want := path.Base(u.Path)
 	found := findVideoURLs(body, page)
+	var captured []*url.URL
 	if m.br != nil { // the page was opened again: its players asked for the file anew
-		found = append(m.browserVideos(page), found...)
+		captured = m.browserVideos(page)
+		found = append(append([]*url.URL(nil), captured...), found...)
+	}
+	remember := func(f *url.URL) *url.URL {
+		m.mu.Lock()
+		if m.refs == nil {
+			m.refs = map[string]string{}
+		}
+		m.refs[keyOf(f)] = page.String()
+		m.mu.Unlock()
+		return f
 	}
 	for _, f := range found {
 		if path.Base(f.Path) == want && keyOf(f) != keyOf(u) {
-			m.mu.Lock()
-			if m.refs == nil {
-				m.refs = map[string]string{}
-			}
-			m.refs[keyOf(f)] = page.String()
-			m.mu.Unlock()
-			return f
+			return remember(f)
+		}
+	}
+	// If the CDN signed URL changed its path or filename, fall back to a newly captured browser video URL.
+	for _, f := range captured {
+		if keyOf(f) != keyOf(u) {
+			return remember(f)
 		}
 	}
 	return nil

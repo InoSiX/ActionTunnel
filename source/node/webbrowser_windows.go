@@ -3,11 +3,31 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// devicePlatformVersion returns the Chromium UA-CH platformVersion for this Windows machine.
+func devicePlatformVersion() string {
+	if k, ok := regOpen(`SOFTWARE\Microsoft\Windows NT\CurrentVersion`); ok {
+		build, _ := strconv.Atoi(regStr(k, "CurrentBuild"))
+		k.Close()
+		switch {
+		case build >= 26100:
+			return "19.0.0"
+		case build >= 22621:
+			return "15.0.0"
+		case build >= 22000:
+			return "14.0.0"
+		case build > 0:
+			return "10.0.0"
+		}
+	}
+	return "10.0.0"
+}
 
 // canShowBrowserWindow: the app itself runs on a desktop, or the service has a signed-in
 // person at the console whose desktop the browser can open on.

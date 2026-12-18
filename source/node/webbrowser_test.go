@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,4 +175,188 @@ func TestWebsiteHumanCheck(t *testing.T) {
 	if x, _ := os.ReadFile(b[0]); !strings.Contains(string(x), "Welcome") {
 		t.Fatalf("saved the check, not the site: %s", x)
 	}
+}
+
+func TestBuildUAMetadataAndDeviceHW(t *testing.T) {
+	hw := deviceHWInfo()
+	if hw.Cores != runtime.NumCPU() {
+		t.Fatalf("cores = %d, want %d", hw.Cores, runtime.NumCPU())
+	}
+	if hw.Platform == "" || hw.Architecture == "" || hw.Bitness == "" {
+		t.Fatalf("incomplete hardware info: %+v", hw)
+	}
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.6998.89 Safari/537.36"
+	meta := buildUAMetadata(`C:\Program Files\Google\Chrome\Application\chrome.exe`, ua, hw)
+	if len(meta.Brands) < 3 || len(meta.FullVersionList) < 3 {
+		t.Fatalf("expected populated brands and fullVersionList, got %+v", meta)
+	}
+	if meta.FullVersion != "134.0.6998.89" || meta.Platform != hw.Platform || meta.Architecture != hw.Architecture || meta.Bitness != hw.Bitness {
+		t.Fatalf("unexpected metadata: %+v", meta)
+	}
+	hasChrome := false
+	for _, br := range meta.Brands {
+		if br.Brand == "Google Chrome" && br.Version == "134" {
+			hasChrome = true
+		}
+	}
+	if !hasChrome {
+		t.Fatalf("missing Google Chrome brand: %+v", meta.Brands)
+	}
+	if dUA := deviceMirrorUA(); runtime.GOOS == "windows" && !strings.Contains(dUA, "Windows") {
+		t.Fatalf("expected Windows in deviceMirrorUA, got %s", dUA)
+	}
+}
+
+func TestBrowserIdentityAndHeaders(t *testing.T) {
+	testBrowser(t)
+	var mu sync.Mutex
+	var acceptLang, userAgent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		acceptLang = r.Header.Get("Accept-Language")
+		userAgent = r.Header.Get("User-Agent")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>Check</title></head><body>ok</body></html>`)
+	}))
+	defer srv.Close()
+
+	b, err := startBrowser(findBrowser())
+	if err != nil {
+		t.Fatalf("startBrowser: %v", err)
+	}
+	defer b.Close()
+	// Force UA override path (as in headless mode) to verify userAgentMetadata and Accept-Language.
+	if b.ua == "" {
+		var ver struct{ UserAgent string }
+		if err := b.call(context.Background(), "", "Browser.getVersion", nil, &ver); err != nil {
+			t.Fatalf("getVersion: %v", err)
+		}
+		b.ua = strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+		b.uaMeta = buildUAMetadata(findBrowser(), b.ua, b.hw)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tab, err := b.newTab(ctx)
+	if err != nil {
+		t.Fatalf("newTab: %v", err)
+	}
+	if err := tab.navigate(ctx, mustParseURL(t, srv.URL+"/")); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	var info struct {
+		Webdriver bool `json:"webdriver"`
+		Brands    int  `json:"brands"`
+		Cores     int  `json:"cores"`
+	}
+	if err := tab.eval(ctx, `({webdriver: navigator.webdriver, brands: (navigator.userAgentData && navigator.userAgentData.brands ? navigator.userAgentData.brands.length : 0), cores: navigator.hardwareConcurrency})`, &info); err != nil {
+		t.Fatalf("eval: %v", err)
+	}
+	if info.Webdriver {
+		t.Fatalf("navigator.webdriver = true, want false")
+	}
+	if info.Brands == 0 {
+		t.Fatalf("navigator.userAgentData.brands is empty")
+	}
+	if info.Cores != runtime.NumCPU() {
+		t.Fatalf("navigator.hardwareConcurrency = %d, want %d", info.Cores, runtime.NumCPU())
+	}
+	mu.Lock()
+	al, ua := acceptLang, userAgent
+	mu.Unlock()
+	if strings.Contains(al, ";q=0.9;q=0.9") || al == "" {
+		t.Fatalf("malformed Accept-Language: %q", al)
+	}
+	if strings.Contains(ua, "Headless") {
+		t.Fatalf("Headless still present in User-Agent: %q", ua)
+	}
+}
+
+func TestBrowserCDNVideoDownload(t *testing.T) {
+	testBrowser(t)
+	allowLoopbackDial(t)
+	payload := bytes.Repeat([]byte("MP4DATA!"), 1024)
+	var mu sync.Mutex
+	cdnHits := 0
+	var siteURL string
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("sig") != "ok" || !strings.HasPrefix(r.Header.Get("Referer"), siteURL) || r.Header.Get("Sec-Fetch-Mode") == "" {
+			http.Error(w, "hotlink", 403)
+			return
+		}
+		mu.Lock()
+		cdnHits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		http.ServeContent(w, r, "clip.mp4", time.Time{}, bytes.NewReader(payload))
+	}))
+	defer cdn.Close()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprintf(w, `<!doctype html><html><head><title>CDN Video</title></head><body>
+<video id="v" preload="none"></video>
+<script>const v=document.getElementById("v");const orig=v.play.bind(v);
+v.play=function(){if(!v.src)v.src=location.origin+"/play/clip.mp4";return orig()};</script></body></html>`)
+		case "/play/clip.mp4":
+			http.Redirect(w, r, cdn.URL+"/media/clip.mp4?sig=ok", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	siteURL = site.URL
+
+	dir := t.TempDir()
+	q := &JobQueue{}
+	j := &Job{}
+	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{site.URL + "/"}, new(int), 5, 50
+	var st string
+	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
+	if !strings.HasPrefix(st, "done") {
+		t.Fatalf("status %s; log %v; skipped %v", st, j.Log, j.SkipLog)
+	}
+	f, _ := filepath.Glob(filepath.Join(dir, "*", "*", "media", "clip*.mp4"))
+	if len(f) != 1 {
+		t.Fatalf("CDN video not downloaded through browser: %v; skipped %v", f, j.SkipLog)
+	}
+	got, _ := os.ReadFile(f[0])
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("saved %d bytes, want %d", len(got), len(payload))
+	}
+	mu.Lock()
+	hits := cdnHits
+	mu.Unlock()
+	if hits == 0 {
+		t.Fatal("CDN was never hit through browser")
+	}
+}
+
+func TestWebsite403SuggestsWindowsOrLinux(t *testing.T) {
+	allowLoopbackDial(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "forbidden", 403)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	q := &JobQueue{}
+	j := &Job{NodeName: "NAS"}
+	j.Src, j.Depth, j.MaxPages, j.MaxMB, j.Direct = []string{srv.URL + "/"}, new(int), 5, 50, true
+	var st string
+	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
+	if !strings.HasPrefix(st, "failed") || !strings.Contains(st, "403") || !strings.Contains(st, "Windows or Linux") {
+		t.Fatalf("expected 403 message suggesting Windows or Linux, got: %s", st)
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

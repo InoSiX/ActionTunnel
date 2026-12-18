@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,7 +63,33 @@ type WebsiteRec struct {
 	Created int64  `json:"created"`
 }
 
-const mirrorUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ActionTunnel-Backup"
+// deviceMirrorUA builds the direct-download User-Agent using the downloading device's
+// actual OS and CPU architecture instead of a hardcoded platform.
+func deviceMirrorUA() string {
+	var plat string
+	switch runtime.GOOS {
+	case "windows":
+		if runtime.GOARCH == "386" {
+			plat = "Windows NT 10.0; WOW64"
+		} else {
+			plat = "Windows NT 10.0; Win64; x64"
+		}
+	case "darwin":
+		plat = "Macintosh; Intel Mac OS X 10_15_7"
+	default:
+		switch runtime.GOARCH {
+		case "arm64":
+			plat = "X11; Linux aarch64"
+		case "arm":
+			plat = "X11; Linux armv7l"
+		case "386":
+			plat = "X11; Linux i686"
+		default:
+			plat = "X11; Linux x86_64"
+		}
+	}
+	return "Mozilla/5.0 (" + plat + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 ActionTunnel-Backup"
+}
 
 type mirror struct {
 	q        *JobQueue
@@ -242,9 +269,9 @@ func (m *mirror) fetch(u *url.URL) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", mirrorUA)
+	req.Header.Set("User-Agent", deviceMirrorUA())
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Accept-Language", "en,*;q=0.5")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	// 0.9.3: the page that uses it, as a browser sends; a CDN often refuses video without it,
 	// and players fetch streams from another server with an Origin header
 	ref := m.refOf(u)
@@ -533,10 +560,16 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	if resp.StatusCode >= 400 {
 		why := "the site may refuse automatic downloads, or need a sign-in"
 		switch {
+		case resp.StatusCode == 403 && m.br == nil:
+			why = "try running this backup on a Windows or Linux machine with Edge or Chrome (choose one in Download with)"
+		case resp.StatusCode == 403 && !m.br.b.window:
+			why = "opened headless in " + m.brName + "; try running this backup on a Windows or Linux machine with a desktop browser"
+		case resp.StatusCode == 403:
+			why = "opened in " + m.brName + "; try running this backup on a Windows or Linux machine with a desktop browser, or check if a sign-in is required"
 		case m.br != nil:
 			why = "the first page, opened in " + m.brName + "; it may need a sign-in"
 		case !j.Direct:
-			why = "downloading directly, because this device has no Edge or Chrome to use; choose a PC in Download with"
+			why = "downloading directly, because this device has no Edge or Chrome to use; choose a Windows or Linux machine in Download with"
 		}
 		finish("failed", fmt.Sprintf("%s answered %d to %s (%s)", root.Host, resp.StatusCode, j.NodeName, why))
 		return
@@ -747,8 +780,9 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		return
 	}
 	defer resp.Body.Close()
-	if (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 410) && !m.noVideos && m.isNotedVideo(it.u) {
+	if (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 410) && !m.noVideos && (m.isNotedVideo(it.u) || videoKind(it.u) != "") {
 		// 0.9.3: a signed video link that ran out while waiting its turn: the page gives a new one
+		// (in browser mode, reloading the page runs the play+seek CDN script again)
 		if f := m.freshLink(it.u); f != nil {
 			if r2, err := m.get(f, false); err == nil {
 				if r2.StatusCode < 400 {
@@ -767,8 +801,14 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		m.mu.Unlock()
 		why := fmt.Sprintf("server answered %d", resp.StatusCode)
 		switch resp.StatusCode {
-		case 401, 403:
-			why += " (refused: sign-in needed or downloads blocked)"
+		case 401:
+			why += " (refused: sign-in needed)"
+		case 403:
+			if m.br == nil {
+				why += " (blocked: try running this backup on a Windows or Linux machine with Edge or Chrome)"
+			} else {
+				why += " (blocked: try running this backup on a Windows or Linux machine with a desktop browser, or check if sign-in is needed)"
+			}
 		case 404, 410:
 			why += " (not found)"
 		case 429:
@@ -841,7 +881,7 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		return
 	}
 	var resume func(int64) (io.ReadCloser, error)
-	if !m.noVideos && (strings.HasPrefix(ct, "video/") || m.isNotedVideo(it.u)) && resp.ContentLength > 0 {
+	if m.br == nil && !m.noVideos && (strings.HasPrefix(ct, "video/") || m.isNotedVideo(it.u)) && resp.ContentLength > 0 {
 		// 0.9.3: a long video whose connection breaks carries on from where it stopped
 		final, size := base, resp.ContentLength
 		resume = func(off int64) (io.ReadCloser, error) { return m.fetchRange(final, it.u, off, size) }
