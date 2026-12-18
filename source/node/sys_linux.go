@@ -686,6 +686,120 @@ func wolFix(what string) error {
 	return nil
 }
 
+func wolDiag() WolDiagReport {
+	rep := WolDiagReport{
+		Readiness: wolReadiness(),
+		Bios: WolBiosInfo{
+			FastStartup: "n/a",
+			Note:        "BIOS/UEFI setup toggles (such as Power on by PCI-E or ErP) are not exposed to Linux; check firmware setup if wake from off fails.",
+		},
+	}
+	readTrim := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	rep.Bios.Manufacturer = readTrim("/sys/class/dmi/id/bios_vendor")
+	rep.Bios.Version = readTrim("/sys/class/dmi/id/bios_version")
+	rep.Bios.ReleaseDate = readTrim("/sys/class/dmi/id/bios_date")
+	rep.Bios.Board = strings.TrimSpace(readTrim("/sys/class/dmi/id/board_vendor") + " " + readTrim("/sys/class/dmi/id/board_name"))
+	if st := readTrim("/sys/power/state"); st != "" {
+		rep.Bios.SleepStates = strings.Fields(st)
+	}
+	haveEthtool := lookPath("ethtool")
+	for _, n := range localNets() {
+		_, werr := os.Stat("/sys/class/net/" + n.Name + "/wireless")
+		hw := WolNicHw{
+			Name:      n.Name,
+			MAC:       n.MAC,
+			Wired:     werr != nil,
+			AllowWake: "unknown",
+		}
+		if haveEthtool {
+			if o, err := runCmd(5*time.Second, "ethtool", n.Name); err == nil {
+				for _, l := range strings.Split(o, "\n") {
+					tr := strings.TrimSpace(l)
+					if idx := strings.Index(tr, ":"); idx > 0 {
+						k := strings.TrimSpace(tr[:idx])
+						v := strings.TrimSpace(tr[idx+1:])
+						switch k {
+						case "Supports Wake-on", "Wake-on", "Link detected", "Speed":
+							hw.Flags = append(hw.Flags, WolFlag{Name: k, Value: v})
+						}
+						if k == "Wake-on" {
+							if strings.Contains(v, "g") {
+								hw.AllowWake = "on"
+								hw.MagicPacket = "Enabled"
+							} else {
+								hw.AllowWake = "off"
+								hw.MagicPacket = "Disabled"
+							}
+						}
+						if k == "Speed" {
+							hw.LinkSpeed = v
+						}
+					}
+				}
+			}
+		}
+		rep.Hardware = append(rep.Hardware, hw)
+	}
+	if o, err := runCmd(5*time.Second, "systemctl", "list-timers", "--all", "--no-legend", "--no-pager"); err == nil {
+		for _, l := range strings.Split(o, "\n") {
+			fields := strings.Fields(l)
+			if len(fields) == 0 {
+				continue
+			}
+			unit := ""
+			for _, f := range fields {
+				if strings.HasSuffix(f, ".timer") {
+					unit = f
+					break
+				}
+			}
+			if unit == "" {
+				continue
+			}
+			if sh, err := runCmd(3*time.Second, "systemctl", "show", unit, "-p", "WakeSystem", "-p", "Description", "-p", "ActiveState", "-p", "UnitFileState"); err == nil {
+				kv := map[string]string{}
+				for _, sl := range strings.Split(sh, "\n") {
+					if i := strings.Index(sl, "="); i > 0 {
+						kv[sl[:i]] = strings.TrimSpace(sl[i+1:])
+					}
+				}
+				if kv["WakeSystem"] == "yes" {
+					rep.WakeSources = append(rep.WakeSources, WolWakeSource{
+						ID:          "timer:" + unit,
+						Kind:        "timer",
+						Name:        unit,
+						State:       kv["ActiveState"] + " (" + kv["UnitFileState"] + ")",
+						CanWake:     true,
+						CanDisable:  true,
+						Description: kv["Description"],
+					})
+				}
+			}
+		}
+	}
+	return rep
+}
+
+func disableWakeSource(id, kind, mode string) error {
+	unit := strings.TrimPrefix(id, "timer:")
+	if unit == "" || !strings.HasSuffix(unit, ".timer") {
+		return errors.New("invalid timer unit")
+	}
+	for _, r := range unit {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == '@') {
+			return errors.New("invalid timer unit name")
+		}
+	}
+	_, err := runCmd(10*time.Second, "systemctl", "disable", "--now", unit)
+	return err
+}
+
 var (
 	inhibitMu sync.Mutex
 	inhibit   *exec.Cmd

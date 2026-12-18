@@ -587,6 +587,60 @@ type WolCheck struct {
 	Fix   string `json:"fix,omitempty"`
 }
 
+type WolFlag struct {
+	Name    string `json:"name"`
+	Keyword string `json:"keyword,omitempty"`
+	Value   string `json:"value"`
+}
+
+type WolNicHw struct {
+	Name         string    `json:"name"`
+	Desc         string    `json:"desc,omitempty"`
+	MAC          string    `json:"mac,omitempty"`
+	Status       string    `json:"status,omitempty"`
+	LinkSpeed    string    `json:"linkSpeed,omitempty"`
+	Wired        bool      `json:"wired"`
+	AllowWake    string    `json:"allowWake"` // on, off, unknown
+	MagicPacket  string    `json:"magicPacket,omitempty"`
+	PatternMatch string    `json:"patternMatch,omitempty"`
+	SleepOnDisc  string    `json:"sleepOnDisconnect,omitempty"`
+	Flags        []WolFlag `json:"flags,omitempty"`
+}
+
+type WolBiosInfo struct {
+	Manufacturer string   `json:"manufacturer,omitempty"`
+	Version      string   `json:"version,omitempty"`
+	ReleaseDate  string   `json:"releaseDate,omitempty"`
+	Board        string   `json:"board,omitempty"`
+	FastStartup  string   `json:"fastStartup,omitempty"`
+	SleepStates  []string `json:"sleepStates,omitempty"`
+	Unavailable  []string `json:"unavailable,omitempty"`
+	Note         string   `json:"note,omitempty"`
+}
+
+type WolWakeSource struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // task, service, timer, global
+	Name        string `json:"name"`
+	Path        string `json:"path,omitempty"`
+	State       string `json:"state,omitempty"`
+	CanWake     bool   `json:"canWake"`
+	CanDisable  bool   `json:"canDisable"`
+	Author      string `json:"author,omitempty"`
+	Description string `json:"description,omitempty"`
+	Action      string `json:"action,omitempty"`
+	NextRun     string `json:"nextRun,omitempty"`
+	LastRun     string `json:"lastRun,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+type WolDiagReport struct {
+	Readiness   WolReport       `json:"readiness"`
+	Hardware    []WolNicHw      `json:"hardware"`
+	Bios        WolBiosInfo     `json:"bios"`
+	WakeSources []WolWakeSource `json:"wakeSources"`
+}
+
 func parseLastWake(out string, adapters []WolAdapter) *LastWake {
 	lines := strings.Split(out, "\n")
 	kv := map[string]string{}
@@ -735,6 +789,34 @@ func (a *App) hWolFix(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.publishSelfLocked()
 	a.mu.Unlock()
 	writeJSON(w, 200, rep)
+}
+
+func (a *App) hWolDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	rep := wolDiag()
+	a.met.setWake(rep.Readiness.Summary, rep.Readiness.Why)
+	writeJSON(w, 200, rep)
+}
+
+func (a *App) hWolWakeDisable(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	var in struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+		Mode string `json:"mode"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.ID) == "" {
+		fail(w, 400, "missing id")
+		return
+	}
+	err := disableWakeSource(in.ID, in.Kind, in.Mode)
+	a.auditLog(c, "wol.wake.disable", in.ID+" ("+in.Mode+")", err == nil)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // ---------- session helper (tray app) queue ----------

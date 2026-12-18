@@ -941,6 +941,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/power", node("", a.hPowerState))
 	m.HandleFunc("GET /api/wol/readiness", node("metrics.view", a.hWolReadiness))
 	m.HandleFunc("POST /api/wol/fix", node("devices.config", a.hWolFix))
+	m.HandleFunc("GET /api/tools/wol", node("metrics.view", a.hWolDiag))
+	m.HandleFunc("POST /api/tools/wol/wake-disable", node("devices.config", a.hWolWakeDisable))
 	m.HandleFunc("GET /api/node/settings", node("devices.config", a.hNodeSettings))
 	m.HandleFunc("POST /api/node/settings", node("devices.config", a.hNodeSettingsSave))
 	m.HandleFunc("GET /api/node/pending", node("devices.config", a.hPending))
