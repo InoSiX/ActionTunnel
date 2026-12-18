@@ -34,6 +34,17 @@ VIEWS.drop = function (V) {
   function linkWarnHTML(on) {
     return `<div class="banner warn small ${on ? "" : "hide"}" data-direct-warn>${svg("warn", 16)}<span>${esc(DIRECT_WARN)}</span></div>`;
   }
+  // 0.9.8: short "Expires in [72] h" box on the same line as the link type
+  function linkRowHTML(cfg, hours) {
+    return `<div class="row nowrap" style="gap:10px;align-items:flex-end;margin-top:8px">
+      <label class="f" style="flex:0 0 auto;width:120px;margin:0">Expires in (h)
+        <input type="number" name="hours" value="${esc(hours)}" min="1" max="720" style="width:100%">
+      </label>
+      <label class="f grow" style="margin:0;min-width:0">Link type
+        <select name="linkType">${LINK_OPTS.map(([v, l]) => `<option value="${esc(v)}" ${linkDefault(cfg) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+      </label>
+    </div>`;
+  }
   function wireLinkType(root) {
     const sel = root.querySelector("[name=linkType],#shLinkType");
     const w = root.querySelector("[data-direct-warn]");
@@ -193,11 +204,7 @@ VIEWS.drop = function (V) {
     await dialog({
       title: "Generate Link Again",
       ok: "Generate Link",
-      body: linkWarnHTML(linkDefault(cfg) === "direct"),
-      fields: [
-        { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
-        { key: "linkType", label: "Link type", type: "select", value: linkDefault(cfg), options: LINK_OPTS }
-      ],
+      body: linkRowHTML(cfg, 72) + `<div style="margin-top:10px">${linkWarnHTML(linkDefault(cfg) === "direct")}</div>`,
       init: d => wireLinkType(d),
       onOk: async v => {
         const res = await api("/api/drop/regen", "POST", Object.assign({
@@ -374,7 +381,7 @@ VIEWS.drop = function (V) {
           <label class="f grow" style="min-width:200px">Share title (optional)
             <input type="text" id="shTitle" placeholder="e.g. Project Deliverable">
           </label>
-          <label class="f" style="min-width:160px">Expires after
+          <label class="f" style="min-width:140px">Expires in
             <select id="shHours">
               <option value="1">1 hour</option>
               <option value="6">6 hours</option>
@@ -611,12 +618,10 @@ VIEWS.drop = function (V) {
       await dialog({
         title: "Receive files",
         ok: "Create Link",
-        body: `<p class="small muted">Create a shareable, AES-256-GCM end-to-end encrypted link for someone without Action Tunnel access to send files to the Cluster Master.</p>${linkWarnHTML(linkDefault(cfg) === "direct")}`,
-        fields: [
-          { key: "label", label: "Link label (optional)", placeholder: "e.g. Client Video Assets", wide: true },
-          { key: "hours", label: "Expires after (hours)", type: "number", value: 72, min: 1, max: 720 },
-          { key: "linkType", label: "Link type", type: "select", value: linkDefault(cfg), options: LINK_OPTS }
-        ],
+        body: `<p class="small muted" style="margin-top:0">Create a shareable, AES-256-GCM end-to-end encrypted link for someone without Action Tunnel access to send files to the Cluster Master.</p>
+          <label class="f" style="margin:0">Link label (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Client Video Assets" autocomplete="off"></label>
+          ${linkRowHTML(cfg, 72)}
+          <div style="margin-top:10px">${linkWarnHTML(linkDefault(cfg) === "direct")}</div>`,
         init: d => wireLinkType(d),
         onOk: async v => {
           const res = await api("/api/drop/link", "POST", Object.assign({
