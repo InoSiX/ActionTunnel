@@ -88,7 +88,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.8.0: the connection settings drop down from the gear in the title bar
  const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
  const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
- lab("Quality",qs);lab("Frames per second",fp);{const cc=w.querySelector(".rtccodec");if(cc){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';cc.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(cc);const cn=rtcCodecNote(cfg);if(cn){const s=document.createElement("span");s.className="xs muted";s.textContent=cn;l.appendChild(s)}drop.appendChild(l)}}lab("Path",w.querySelector(".rtcpath"));
+ const cdc=w.querySelector(".rtccodec"),pth=w.querySelector(".rtcpath"); // 0.9.9: kept here; they move into the drop-down, outside w
+ lab("Quality",qs);lab("Frames per second",fp);{const cc=cdc;if(cc){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';cc.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(cc);const cn=rtcCodecNote(cfg);if(cn){const s=document.createElement("span");s.className="xs muted";s.textContent=cn;l.appendChild(s)}drop.appendChild(l)}}lab("Path",pth);
  if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
   l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
   l.querySelector("input").onchange=e=>{const on=e.target.checked;try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(on?1:0));
@@ -115,6 +116,9 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
   clearInterval(R.t);R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>{send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
+ // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
+ // screen again only brought this closing window to the front, so nothing reconnected)
+ const reopen=()=>{const nid=n.id,fx=fixed;close();if(POP){setTimeout(()=>location.reload(),300);return}setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)};
  const save=()=>{try{localStorage.setItem("at_rtc",JSON.stringify({q:qs.value,mon:+mon.value,fps:fp.value?+fp.value:0,direct:!!st.direct,codec:st.codec||""}))}catch(e){}};
  // moving and front-most, like the other windows
  w.querySelector(".awh").addEventListener("pointerdown",e=>{if(e.target.closest("button,select"))return;e.preventDefault();const x0=e.clientX-w.offsetLeft,y0=e.clientY-w.offsetTop;
@@ -125,8 +129,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const pb=w.querySelector("[data-rw=pop]");if(pb)pb.onclick=()=>{const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};
  const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);fsExitBtn(w);
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
- qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};{const cdc=w.querySelector(".rtccodec");if(cdc)cdc.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
-  const nid=n.id,fx=fixed;close();setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)}}{const pth=w.querySelector(".rtcpath");if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")}}fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
+ qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
+  reopen()};if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
  w.querySelectorAll("[data-rw=g]").forEach(b=>b.onclick=()=>{send({t:"g",a:b.dataset.g});cv.focus()});
  // 0.7.4: clipboard both ways. Text goes to the PC's clipboard (then Ctrl+V there); "Get" asks for the PC's and copies it here.
  const clb=w.querySelector("[data-rw=clip]");if(clb)clb.onclick=async()=>{let mine="";try{mine=await clipRead()}catch(e){}
@@ -249,7 +253,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    // 0.7.9: connected but no picture: say so and offer pictures instead of video
    if(R.up&&!R.stallTold&&Date.now()-(R.lastPic||R.upAt||Date.now())>12000){R.stallTold=true;
     say(`No picture from ${esc(n.name)} for 12 seconds. ${R.video?`<button class="btn sm" type="button" data-rtcjpeg="1">Retry with pictures (JPEG)</button>`:""} <button class="btn sm" type="button" data-rtcalt3="1">Use Remote Desktop or VNC</button>`,true);
-    const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}const nid=n.id,fx=fixed;close();setTimeout(()=>ACT.rtcOpen(nid+(fx!=null?"/"+fx:"")),400)};
+    const bj=w.querySelector("[data-rtcjpeg]");if(bj)bj.onclick=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec="p";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}reopen()};
     const ba=w.querySelector("[data-rtcalt3]");if(ba)ba.onclick=()=>{close();ACT.rdp(n.id)}}
    if(R.stallTold&&R.lastPic&&Date.now()-R.lastPic<3000){R.stallTold=false;msg.style.display="none"}const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
    try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the Cluster Master":"direct"}})}catch(e){}

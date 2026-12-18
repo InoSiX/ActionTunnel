@@ -168,8 +168,12 @@ func TestFrontDoorPaths(t *testing.T) {
 	}
 	// signed in but back from another site (Plex's sign-in): the strict cookie is not sent; the
 	// page loads itself again rather than going to Action Tunnel's start and losing its address
-	if w := req("GET", "/dsm/web/index.html?x=1", "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "cross-site"); w.Code != 200 || !strings.Contains(w.Body.String(), "location.replace(location.href)") {
+	if w := req("GET", "/dsm/web/index.html?x=1", "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "cross-site"); w.Code != 200 || !strings.Contains(w.Body.String(), "location.replace(") || !strings.Contains(w.Body.String(), fdMark) {
 		t.Fatalf("cross-site return: %d %s", w.Code, w.Body)
+	}
+	// the marked address, still without the cookie: sign in, and come back without the mark
+	if w := req("GET", "/dsm/web/index.html?x=1&"+fdMark, "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "same-origin"); w.Header().Get("Location") != "/?next="+url.QueryEscape("/dsm/web/index.html?x=1") {
+		t.Fatalf("marked, signed out: %s", w.Header().Get("Location"))
 	}
 	if w := req("GET", "/dsm/web/index.html?x=1", "", "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "same-origin"); w.Header().Get("Location") != "/?next="+url.QueryEscape("/dsm/web/index.html?x=1") {
 		t.Fatalf("signed out, next: %s", w.Header().Get("Location"))
@@ -197,6 +201,14 @@ func TestFrontDoorPaths(t *testing.T) {
 	sc := strings.Join(w.Header().Values("Set-Cookie"), "\n")
 	if strings.Contains(strings.ToLower(sc), "domain=") || !strings.Contains(sc, "at_fd_last=dsm") {
 		t.Fatalf("set-cookie: %s", sc)
+	}
+	// the marked address with the cookie: back to the page's own address, not passed to the page
+	got = nil
+	if w := req("GET", "/dsm/web/index.html?"+fdMark, ck, "Accept", "text/html", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "same-origin"); w.Code != 302 || w.Header().Get("Location") != "/dsm/web/index.html" || got != nil {
+		t.Fatalf("marked, signed in: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if w := req("GET", "/dsm/web/index.html?a=1&"+fdMark+"&b=2", ck); w.Header().Get("Location") != "/dsm/web/index.html?a=1&b=2" {
+		t.Fatalf("marked with a query: %s", w.Header().Get("Location"))
 	}
 	if w := req("GET", "/dsm/old", ck); w.Header().Get("Location") != "/dsm/new" {
 		t.Fatalf("redirect: %s", w.Header().Get("Location"))
