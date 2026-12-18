@@ -163,6 +163,10 @@ object NativeVoice {
     private var lastTry = 0L
     private var healAt = 0L
     private var pingAt = 0L
+    // Auto-disconnect after 20 minutes with no sound from parties (unless watching a video in Watch Together).
+    const val IDLE_TIMEOUT_MS = 20L * 60_000L
+    @Volatile var lastSoundAt = 0L
+    fun markSound() { lastSoundAt = System.currentTimeMillis() }
     // 0.9.5: latency, phone to the device it is connected to (timed here) and that device to the
     // voice server (it tells us); everyone's shows next to their name
     var rtt by mutableStateOf(0L)
@@ -243,7 +247,9 @@ object NativeVoice {
                 ScreenViewer.frame(sess, key, b, 9, b.size - 9)
                 return
             }
-            if (deaf || b.size < 6) return
+            if (b.size < 6) return
+            markSound()
+            if (deaf) return
             val s = ByteBuffer.wrap(b, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
             if (s !in sessMuted) Speaker.frame(s, b, 5, b.size - 5)
             val until = System.currentTimeMillis() + 350
@@ -270,6 +276,7 @@ object NativeVoice {
         when (m.s("t")) {
             "ready" -> {
                 me = m.optLong("me"); status = "on"; err = ""
+                markSound()
                 VLog.i("voice ready (session $me)")
                 Speaker.start() // plays silence until someone talks: keeps call audio steady
                 rootPerms = m.optLong("perms", VP_TEXT or VP_MAKE_TEMP)
@@ -282,7 +289,7 @@ object NativeVoice {
             "state" -> {
                 m.a("users").objs().forEach { users[it.optLong("session")] = it }
                 m.a("channels").objs().forEach { chans[it.optLong("id")] = it }
-                people(); syncVideo()
+                people(); syncVideo(); VoiceService.refresh()
             }
             "user" -> {
                 val s = m.optLong("session"); val old = users[s]
@@ -299,7 +306,7 @@ object NativeVoice {
                 }
                 val n = JSONObject(old?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }
                 users[s] = n
-                people(); syncVideo()
+                people(); syncVideo(); VoiceService.refresh()
             }
             "userGone" -> {
                 val s = m.optLong("session")
@@ -314,7 +321,7 @@ object NativeVoice {
                 }
                 users.remove(s); talking.remove(s); hiddenShares.remove(s)
                 if (target.session == s) target = VoiceTarget()
-                people(); syncVideo()
+                people(); syncVideo(); VoiceService.refresh()
             }
             "channel" -> { val id = m.optLong("id"); val n = JSONObject(chans[id]?.toString() ?: "{}"); m.keys().forEach { if (it != "t") n.put(it, m.get(it)) }; chans[id] = n }
             "channelGone" -> { val id = m.optLong("id"); chans.remove(id); perms.remove(id); if (target.chan == id) target = VoiceTarget() }
@@ -391,6 +398,23 @@ object NativeVoice {
             if (connected && now - pingAt > 5_000) { pingAt = now; send(jobj("t" to "ping", "ts" to now.toDouble(), "rtt" to rtt)) }
             talking.keys.filter { (talking[it] ?: 0L) < now }.forEach { talking.remove(it) }
             if (!stay) continue
+            if (connected) {
+                if (Rooms.isVideoPlaying()) {
+                    markSound()
+                } else if (lastSoundAt > 0L && now - lastSoundAt >= IDLE_TIMEOUT_MS) {
+                    val msg = "Disconnected from voice after inactivity (no sound)"
+                    VLog.i("idle timeout reached, disconnecting")
+                    ui {
+                        dropped("auto-disconnected: idle")
+                        stop()
+                        err = msg
+                        note(msg)
+                        AppState.toast(msg)
+                    }
+                    VoiceNotify.idleDisconnected()
+                    continue
+                }
+            }
             if (status == "off" && now - lastTry > 10_000) { VLog.i("reconnecting"); connect() }
             else if (connected && wantChan.isNotEmpty() && chanName(myChannel()) != wantChan && now - healAt > 4000) {
                 healAt = now; send(jobj("t" to "mkchan", "name" to wantChan))
@@ -475,6 +499,20 @@ object VoiceNotify {
     }
 
     fun clear() { n = 0; try { AppState.ctx.getSystemService(NotificationManager::class.java).cancel(51) } catch (_: Exception) {} }
+
+    fun idleDisconnected() {
+        if (AppState.foreground) return
+        try {
+            val ctx = AppState.ctx
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel("voice", "Voice channel", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(ctx, 55, Intent(ctx, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(56, NotificationCompat.Builder(ctx, "voice").setSmallIcon(R.drawable.ic_stat).setAutoCancel(true)
+                .setContentTitle("Disconnected from voice")
+                .setContentText("No sound was detected in the voice channel.")
+                .setContentIntent(open).build())
+        } catch (_: Exception) {}
+    }
 
     private fun speak(t: String) {
         val e = tts
@@ -778,7 +816,10 @@ internal object Mic {
                     }
                     else -> false
                 }
-                if (on) { sending = true; tail = 2 }
+                if (on) {
+                    sending = true; tail = 2
+                    if (mode != VoiceCfg.ALWAYS || db >= VoiceCfg.vad) NativeVoice.markSound()
+                }
                 else if (sending && tail > 0) tail--
                 val feed = on || (sending && tail >= 0)
                 if (feed) {
@@ -816,21 +857,26 @@ class VoiceService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            "leave" -> { NativeVoice.stop(); return START_NOT_STICKY }
+            "disconnect", "leave" -> { NativeVoice.stop(); stopSelf(); return START_NOT_STICKY }
             "mute" -> NativeVoice.toggleMute()
             "deaf" -> NativeVoice.toggleDeaf()
         }
         val v = NativeVoice
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("voice", "Voice channel", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 48, Intent(this, MainActivity::class.java).putExtra("open", "voice").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        fun act(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, VoiceService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
+        fun act(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, VoiceService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val where = if (v.connected) v.chanName(v.myChannel()).ifEmpty { "Root" } else "connecting…"
+        val hereCount = if (v.connected) v.users.values.count { it.optLong("channel") == v.myChannel() } else 0
+        val countText = if (v.connected) "$hereCount ${if (hereCount == 1) "person" else "people"} in channel" else "Connecting to voice"
         val state = when { v.deaf -> " · deafened"; v.muted -> " · muted"; else -> "" }
-        val n = NotificationCompat.Builder(this, "downloads").setSmallIcon(R.drawable.ic_stat).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle("Voice chat · $where").setContentText("Connected to your cluster's voice$state: tap to go back")
+        val n = NotificationCompat.Builder(this, "voice").setSmallIcon(R.drawable.ic_stat).setOngoing(true).setOnlyAlertOnce(true)
+            .setSilent(true).setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentTitle("Voice · $where").setContentText("$countText$state · tap to open")
             .setContentIntent(open)
             .addAction(0, if (v.muted) "Unmute" else "Mute", act("mute", 53))
             .addAction(0, if (v.deaf) "Undeafen" else "Deafen", act("deaf", 54))
-            .addAction(0, "Leave", act("leave", 49)).build()
+            .addAction(0, "Disconnect", act("disconnect", 49)).build()
         val mic = ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val type = if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK

@@ -189,7 +189,49 @@ VIEWS.chat=V=>{document.body.classList.add("mediapop");V.innerHTML='<div id="act
 // ---------- Voice: a Mumble client (0.7.1) ----------
 // The device this page is connected to (this PC in the Windows app) connects to the Mumble
 // server, never through the Cluster Master. Voice is Opus, encoded and decoded here.
-const MB={ws:null,users:{},chans:{},me:0,log:[],talk:{},dec:{},next:{},ctx:null,enc:null,mic:null,tx:false,open:false,last:false,ts:0,muted:false,deaf:false,cfg:{}};
+// Auto-disconnect after 20 minutes with no sound from parties (unless watching a video in Watch Together).
+const MB_IDLE_MS=20*60*1000;
+const MB={ws:null,users:{},chans:{},me:0,log:[],talk:{},dec:{},next:{},ctx:null,enc:null,mic:null,tx:false,open:false,last:false,ts:0,muted:false,deaf:false,cfg:{},lastSoundAt:0,idleT:0};
+function mbWatchPlaying(){
+ if(typeof WT!=="undefined"&&WT.w&&!WT.w.closed&&WT.w.room&&WT.w.room.loc&&WT.w.room.playing)return true;
+ try{return Date.now()-(+localStorage.getItem("at_wtplay")||0)<5000}catch(e){return false}}
+function mbSoundNow(){MB.lastSoundAt=Date.now()}
+function mbIdleStart(){clearInterval(MB.idleT);MB.lastSoundAt=Date.now();
+ MB.idleT=setInterval(()=>{
+  if(!MB.me||!MB.ws||MB.ws.readyState>1){mbIdleStop();mbDock();return}
+  if(mbWatchPlaying()){MB.lastSoundAt=Date.now()}
+  else if(Date.now()-MB.lastSoundAt>=MB_IDLE_MS){
+   mbIdleStop();
+   if(typeof WT!=="undefined"&&WT.w)WT.w.voiceOn=false;
+   MB.wantChan="";MB.noRetry=true;MB.resume=null;
+   mbSend({t:"bye"});try{MB.ws.close()}catch(e){}
+   MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();
+   MB.err="Disconnected from voice after inactivity (no sound).";
+   MB.log.push({sys:1,text:MB.err});
+   toast("Disconnected from voice after inactivity",6000);
+   mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw();if(typeof WT!=="undefined"&&WT.w&&typeof wtPeople==="function")wtPeople(WT.w,true);
+   return}
+  mbDock()},1000)}
+function mbIdleStop(){clearInterval(MB.idleT);MB.idleT=0}
+function mbDock(){
+ const old=document.getElementById("voicedock");
+ if(POP||!MB.me||!MB.ws||MB.ws.readyState>1){if(old)old.remove();return}
+ const me=MB.users[MB.me]||{},cur=me.channel||0,ch=MB.chans[cur]||{name:"Root"};
+ const here=Object.values(MB.users).filter(u=>(u.channel||0)===cur);
+ const talking=here.filter(u=>mbTalking(u)).map(u=>String(u.name||"").split("@")[0]);
+ const ms=VK.myLat();
+ const state=MB.deaf?"Deafened":MB.muted?"Muted":talking.length?"Speaking: "+talking.join(", "):here.length+(here.length===1?" person":" people")+" in channel";
+ const sig=`${cur}|${ch.name}|${here.length}|${talking.join(",")}|${MB.muted}|${MB.deaf}|${ms}`;
+ let w=old;
+ if(!w){
+  let dk=document.getElementById("adocks");if(!dk){dk=document.createElement("div");dk.id="adocks";document.body.appendChild(dk)}
+  w=document.createElement("div");w.className="adock vdock";w.id="voicedock";w.setAttribute("role","status");w.setAttribute("aria-label","Voice channel status");
+  dk.appendChild(w)}
+ if(w.dataset.sig===sig)return;w.dataset.sig=sig;
+ w.innerHTML=`<header class="awh"><span class="awt"><span class="vddot${talking.length?" talk":""}"></span><b class="ell">Voice Connected</b>${VK.latHTML(ms)}</span>
+  <span class="awctl"><button class="awbtn" data-act="go" data-arg="activities/voice" title="Open Voice" aria-label="Open Voice">${svg("audio",14)}</button><button class="awbtn x" data-act="mbBye" title="Disconnect from voice" aria-label="Disconnect">${svg("x",14)}</button></span></header>
+  <div class="awb"><button type="button" class="vdch" data-act="go" data-arg="activities/voice" title="Open voice channel"><span class="col grow" style="gap:1px;min-width:0"><b class="small ell">${esc(ch.name||"Root")}</b><span class="xs ${talking.length?"good":"muted"} ell">${esc(state)}</span></span></button>
+  <div class="vdbtns"><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button><button class="btn sm danger" data-act="mbBye">Disconnect</button></div></div>`}
 try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}");if(MB.cfg&&"password" in MB.cfg){delete MB.cfg.password;localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}}catch(e){}
 function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></section>`;mbDraw()}
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';
@@ -206,14 +248,14 @@ function mbHandGive(back){const me=MB.users[MB.me]||{},v0=MB.lastV||{server:""},
  try{localStorage.setItem("at_mbhand",JSON.stringify(h))}catch(e){}}
 function mbHandTake(){let h=null;try{h=JSON.parse(localStorage.getItem("at_mbhand")||"null");localStorage.removeItem("at_mbhand")}catch(e){}return h&&Date.now()-h.at<30000?h:null}
 const mbPopOpen=()=>{try{return Date.now()-(+localStorage.getItem("at_mbpop")||0)<6000}catch(e){return false}};
-ACT.mbPop=()=>{if(MB.me){mbHandGive(false);MB.noRetry=true;mbSend({t:"bye"});MB.handed=true;try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false)}ACT.popOut("voice/x");setTimeout(mbDraw,300)};
+ACT.mbPop=()=>{if(MB.me){mbIdleStop();mbHandGive(false);MB.noRetry=true;mbSend({t:"bye"});MB.handed=true;try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);mbDock()}ACT.popOut("voice/x");setTimeout(mbDraw,300)};
 addEventListener("storage",e=>{if(POP||e.key!=="at_mbhand"||!e.newValue)return;let h;try{h=JSON.parse(e.newValue)}catch(_){return}
  if(h&&h.back&&Date.now()-h.at<30000){mbHandTake();MB.handed=false;mbConnect(h.v,h);toast("Voice is back in this window")}});
 // the window asks to be as big as its controls need, so nothing scrolls (Windows app)
 function mbFit(){if(!WV||!POP)return;setTimeout(()=>{const ctl=document.querySelector(".mbctl"),frm=$("#mbt"),bar=$("#popbar");
  const w=Math.max(720,260+(ctl?ctl.scrollWidth:440)+24),h=Math.max(520,(bar!==NOWHERE?bar.offsetHeight:40)+360+(frm!==NOWHERE?frm.offsetHeight:52)+(ctl?ctl.offsetHeight:52)+16);
  try{WV.postMessage("win:fit:"+Math.round(w)+":"+Math.round(h))}catch(e){}},400)}
-function mbDraw(){const el=$("#mbc");if(el===NOWHERE)return;
+function mbDraw(){mbDock();const el=$("#mbc");if(el===NOWHERE)return;
  if(!POP&&MB.handed&&(!MB.ws||!MB.me)&&mbPopOpen()){el.innerHTML=`<div class="col" style="gap:10px;padding:16px"><h3>Voice is in its own window</h3><p class="small muted">Close that window to bring voice back here.</p><div><button class="btn" data-act="popOut" data-arg="voice/x">${svg("popout",16)}Show the window</button></div></div>`;setTimeout(()=>{if($("#mbc")!==NOWHERE&&!mbPopOpen()){MB.handed=false;mbDraw()}},6500);return}
  if(!MB.ws||MB.ws.readyState>1||!MB.me){const c=MB.cfg;
   el.innerHTML=`<div class="col" style="gap:10px;max-width:520px;padding:16px"><h3>Mumble voice chat</h3><p class="small muted">${esc(nodeName(roleId("voice")))}, hosts the cluster's own voice server: join it with one click, nothing to set up. ${esc(nodeName(S.me.node))}, the device this ${WV?"app":"page"} is connected to, connects to it for you.</p>
@@ -325,7 +367,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
  ws.onopen=()=>{if(ws!==MB.ws)return;ws.send(JSON.stringify({t:"connect",server:v.server||"",user:v.server?v.user:"",password:v.password||"",device:S.me.node,pin:v.server?(MB.cfg.pins||{})[v.server]||"":""}))};
  ws.onmessage=e=>{if(ws!==MB.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(b.length>9&&b[0]===255&&b[1]===255&&b[2]===255&&b[3]===255)VK.videoIn(b);else mbVoice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")mbDraw();return}
-  switch(m.t){case"ready":MB.me=m.me;MB.mod=!!((+m.perms||0)&0x20);MB.tries=0;VK.pingStart(mbSend);mbGlobalPtt(true);setTimeout(()=>mbSend({t:"ptt",on:MBDEV.mode!=="open"}),250);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the start
+  switch(m.t){case"ready":MB.me=m.me;MB.mod=!!((+m.perms||0)&0x20);MB.tries=0;mbIdleStart();VK.pingStart(mbSend);mbGlobalPtt(true);setTimeout(()=>mbSend({t:"ptt",on:MBDEV.mode!=="open"}),250);if(!hand&&MBDEV.mode==="open"&&!MB.muted){MB.open=true;setTimeout(()=>mbTalk(true,"open"),300)} // 0.8.0: the chosen way of talking from the start
    if(MB.wantChan)setTimeout(()=>mbSend({t:"mkchan",name:MB.wantChan}),200); // 0.7.9: a watch room's voice channel
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
@@ -334,9 +376,9 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
    case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome});break;
    case"notice":toast(m.text,5000);break;
-   case"error":MB.err=m.text;MB.me=0;MB.noRetry=true;break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();break}
+   case"error":MB.err=m.text;MB.me=0;MB.noRetry=true;mbIdleStop();break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbIdleStop();mbMicOff();mbGlobalPtt(false);VK.reset();break}
   if(MB.log.length>500)MB.log=MB.log.slice(-500);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
- ws.onclose=()=>{if(ws!==MB.ws)return;if(MB.me){const me=MB.users[MB.me]||{};
+ ws.onclose=()=>{if(ws!==MB.ws)return;mbIdleStop();if(MB.me){const me=MB.users[MB.me]||{};
    // 0.9.3: closed while the phone was locked or the page hidden: joined again on return.
    // 0.9.5: and any connection that drops (not a Leave) tries again by itself, in the same
    // channel, a few times, also while the page is in the background
@@ -345,7 +387,7 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    if(MB.resume&&(MB.tries=(MB.tries||0)+1)<=8)setTimeout(mbResume,Math.min(30000,1500*MB.tries))}MB.noRetry=false;mbMicOff();mbGlobalPtt(false);VK.reset();mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
 // voice in: [session 4 bytes][last 1 byte][opus]
-function mbVoice(b){if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);
+function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);
  MB.talk[s]=Date.now()+350;clearTimeout(MB.talkT);MB.talkT=setTimeout(()=>mbDraw(),400);if(!MB.talkDrawn||Date.now()-MB.talkDrawn>300){MB.talkDrawn=Date.now();mbDraw()}
  let d=MB.dec[s];if(!d||d.state==="closed"){d=MB.dec[s]=new AudioDecoder({output:a=>mbPlay(s,a),error:()=>{delete MB.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
  const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(MB.ts+=20000),data}))}catch(e){}}
@@ -356,7 +398,7 @@ async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefin
  try{const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await c.resume();
   MB.stream=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn()});
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");MB.mic=await VK.micChain(c,MB.stream,node);MB.mic.node=node;
-  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1)MB.ws.send(d);if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
+  MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1){MB.ws.send(d);mbSoundNow()}if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
   MB.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
   let t=0;node.port.onmessage=e=>{if(!MB.sending||MB.muted)return;
    // 0.7.7: open microphone sends only while the voice is over the activation level (plus 0.4 s)
@@ -373,7 +415,7 @@ async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}
 const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
 // 0.9.5: your own name lights up too while you are heard
 function mbSelfLight(){const r=document.querySelector(`#mbtree .mbu[data-sess="${MB.me}"]`);if(r)r.classList.toggle("talk",mbTalking(MB.users[MB.me]||{session:MB.me}))}
-function mbPtt(){mbSelfLight();const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("audio",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
+function mbPtt(){mbSelfLight();mbDock();const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("audio",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
  const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("audio",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
 ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();mbSend({t:"ptt",on:!MB.open});MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
 // 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls
@@ -385,7 +427,7 @@ const mbMouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
 ACT.mbJoin=a=>mbSend({t:"join",channel:+a});
 ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
 ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
-ACT.mbBye=()=>{MB.noRetry=true;MB.resume=null;mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbDraw()};
+ACT.mbBye=()=>{mbIdleStop();MB.noRetry=true;MB.resume=null;mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();mbDraw()};
 ACT.mbCluster=()=>{MB.cfg=Object.assign(MB.cfg,{server:""});try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect({server:""})};
 // hold the space bar to talk, when no text box has the focus
 // (0.7.6: or the key chosen under Audio settings; a key with Ctrl/Alt or a function key also works while typing)
