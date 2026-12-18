@@ -339,9 +339,7 @@ VIEWS.drop = function (V) {
             <div class="row grow" style="gap:8px;justify-content:flex-end;flex-wrap:wrap">
               ${t.url ? `<code class="mono xs ell" style="max-width:260px">${esc(t.url)}</code>` : (t.error ? `<span class="xs crit">${esc(t.error)}</span>` : "")}
               ${!t.available && !t.builtIn && t.id !== "pinggy" && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
-              ${t.running
-                ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>`
-                : `<button class="btn sm" data-tun-start="${esc(t.id)}">Start</button>`}
+              ${t.running ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>` : ""}
             </div>
           </div>`;
         }).join("")}
@@ -663,20 +661,6 @@ VIEWS.drop = function (V) {
 
     const tunToggle = V.querySelector("#dropTunToggle");
     if (tunToggle) tunToggle.onclick = () => { tunnelsExpanded = !tunnelsExpanded; render(); };
-
-    V.querySelectorAll("[data-tun-start]").forEach(b => b.onclick = async () => {
-      const p = b.dataset.tunStart;
-      b.disabled = true;
-      toast("Starting " + tunnelName(p) + " tunnel…");
-      try {
-        await api("/api/drop/tunnel/start", "POST", { provider: p });
-        toast(tunnelName(p) + " tunnel started");
-        await load();
-      } catch (e) {
-        toast(e.message);
-        await load();
-      }
-    });
 
     V.querySelectorAll("[data-tun-stop]").forEach(b => b.onclick = async () => {
       const p = b.dataset.tunStop;
