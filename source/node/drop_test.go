@@ -529,3 +529,27 @@ func TestDropMasterOnlyAndReservedServicePorts(t *testing.T) {
 		}
 	}
 }
+
+func TestPinggyURLRegexAndBuiltInAvailability(t *testing.T) {
+	a := newTestApp(t)
+	if !a.dropTunnelAvailable(dropTunnelPinggy) {
+		t.Fatal("expected pinggy to be built-in and always available")
+	}
+
+	for _, tc := range []struct {
+		line string
+		want string
+	}{
+		{"https://ggveg-69-110-132-124.free.pinggy.net", "https://ggveg-69-110-132-124.free.pinggy.net"},
+		{"https://itaej-69-110-132-124.run.pinggy-free.link", "https://itaej-69-110-132-124.run.pinggy-free.link"},
+		{"https://abcde.a.pinggy.link", "https://abcde.a.pinggy.link"},
+		{"https://abcde.free.pinggy.link", "https://abcde.free.pinggy.link"},
+		{"https://abcde.pinggy.online", "https://abcde.pinggy.online"},
+		{"Upgrade to Pinggy Pro: https://dashboard.pinggy.io", ""},
+	} {
+		got := rePinggyURL.FindString(tc.line)
+		if got != tc.want {
+			t.Fatalf("rePinggyURL.FindString(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}

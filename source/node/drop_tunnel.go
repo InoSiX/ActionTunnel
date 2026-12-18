@@ -4,7 +4,7 @@ package main
 //
 // Supports 2 HTTPS zero-account tunnel providers on the Cluster Master:
 //   - cloudflare  (default; cloudflared Quick Tunnel: *.trycloudflare.com)
-//   - pinggy      (SSH remote forward to a.pinggy.io:443)
+//   - pinggy      (built-in Go SSH remote forward to a.pinggy.io:443)
 //
 // Localtunnel (*.loca.lt) was removed because its browser interstitial warning page
 // cannot be bypassed for guests. Bore (bore.pub) was removed because it uses plain HTTP
@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +37,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -51,7 +55,7 @@ var (
 	dropLoopMu      sync.Mutex
 	dropToolInstMu  sync.Mutex
 	reTryCloudflare = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
-	rePinggyURL     = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:a\.pinggy\.link|free\.pinggy\.link|pinggy\.link|pinggy\.online)`)
+	rePinggyURL     = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:pinggy\.link|pinggy-free\.link|pinggy\.net|pinggy\.online)`)
 )
 
 type dropTunnelState struct {
@@ -171,7 +175,7 @@ func (a *App) findDropTool(name string) string {
 func (a *App) dropTunnelAvailable(provider string) bool {
 	switch provider {
 	case dropTunnelPinggy:
-		return a.findDropTool("ssh") != ""
+		return true
 	case dropTunnelCloudflare:
 		return a.findDropTool("cloudflared") != ""
 	default:
@@ -307,7 +311,7 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 			"id":        p,
 			"name":      dropTunnelDisplayName(p),
 			"available": a.dropTunnelAvailable(p),
-			"builtIn":   false,
+			"builtIn":   p == dropTunnelPinggy,
 			"running":   false,
 			"url":       "",
 			"error":     "",
@@ -428,30 +432,204 @@ func (a *App) runCloudflareTunnel(ctx context.Context, st *dropTunnelState, loca
 	return a.runLineTunnelCmd(ctx, st, bin, args, nil, reTryCloudflare, "")
 }
 
-// ---------- 3. Pinggy (SSH zero-account tunnel) ----------
+// ---------- 3. Pinggy (built-in Go SSH zero-account tunnel) ----------
 
 func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPort int) error {
-	sshBin := a.findDropTool("ssh")
-	if sshBin == "" {
-		return errors.New("ssh client not found in PATH (required for Pinggy)")
+	_, priv, err := ed25519.GenerateKey(crand.Reader)
+	if err != nil {
+		return fmt.Errorf("pinggy keygen: %w", err)
 	}
-	args := []string{
-		"-p", "443",
-		"-T",
-		"-o", "BatchMode=yes",
-		"-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile=/dev/null",
-		"-o", "ServerAliveInterval=30",
-		"-o", "ExitOnForwardFailure=yes",
-		"-o", "NumberOfPasswordPrompts=0",
-		"-R", fmt.Sprintf("0:127.0.0.1:%d", localPort),
-		"a.pinggy.io",
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return fmt.Errorf("pinggy signer: %w", err)
 	}
-	err := a.runLineTunnelCmd(ctx, st, sshBin, args, nil, rePinggyURL, "")
-	if err != nil && strings.Contains(err.Error(), "Connection closed") {
-		return fmt.Errorf("%w (a.pinggy.io closed the SSH connection; use Cloudflare Quick Tunnel instead)", err)
+
+	const pinggyAddr = "a.pinggy.io:443"
+	rawConn, err := (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", pinggyAddr)
+	if err != nil {
+		return fmt.Errorf("pinggy dial: %w", err)
 	}
-	return err
+
+	// Ensure context cancellation interrupts the SSH handshake too.
+	handshakeDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = rawConn.Close()
+		case <-handshakeDone:
+		}
+	}()
+
+	sshCfg := &ssh.ClientConfig{
+		User: "actiontunnel",
+		Auth: []ssh.AuthMethod{
+			ssh.PublicKeys(signer),
+			ssh.Password(""),
+		},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         15 * time.Second,
+	}
+	cc, chans, reqs, err := ssh.NewClientConn(rawConn, pinggyAddr, sshCfg)
+	close(handshakeDone)
+	if err != nil {
+		_ = rawConn.Close()
+		return fmt.Errorf("pinggy ssh handshake: %w", err)
+	}
+	client := ssh.NewClient(cc, chans, reqs)
+	defer client.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = client.Close()
+		case <-done:
+		}
+	}()
+
+	ln, err := client.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		return fmt.Errorf("pinggy remote forward: %w", err)
+	}
+	defer ln.Close()
+
+	// Forward incoming tunnel connections to the local loopback File Drop server.
+	targetAddr := fmt.Sprintf("127.0.0.1:%d", localPort)
+	go func() {
+		for {
+			remote, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go proxyPinggyConn(remote, targetAddr)
+		}
+	}()
+
+	// Periodic SSH keepalive (matching ServerAliveInterval=30).
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+					return
+				}
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	sess, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("pinggy session: %w", err)
+	}
+	defer sess.Close()
+
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("pinggy stdout: %w", err)
+	}
+	stderr, err := sess.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("pinggy stderr: %w", err)
+	}
+	// Keep stdin open so Pinggy does not exit immediately on EOF.
+	stdinPipe, err := sess.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("pinggy stdin: %w", err)
+	}
+	defer stdinPipe.Close()
+
+	if err := sess.Shell(); err != nil {
+		return fmt.Errorf("pinggy shell: %w", err)
+	}
+
+	var tailMu sync.Mutex
+	var tailLines []string
+	scanPipe := func(r io.Reader) {
+		sc := bufio.NewScanner(r)
+		sc.Buffer(make([]byte, 4096), 64*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			tailMu.Lock()
+			if len(tailLines) >= 8 {
+				tailLines = tailLines[1:]
+			}
+			tailLines = append(tailLines, line)
+			tailMu.Unlock()
+
+			if m := rePinggyURL.FindStringSubmatch(line); len(m) > 0 {
+				found := strings.TrimRight(m[0], "/")
+				st.mu.Lock()
+				already := st.url != ""
+				if !already {
+					st.url = found
+				}
+				st.mu.Unlock()
+				if !already {
+					logf("drop tunnel (%s): %s", st.provider, found)
+					st.markReady()
+				}
+			}
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); scanPipe(stdout) }()
+	go func() { defer wg.Done(); scanPipe(stderr) }()
+
+	waitErr := sess.Wait()
+	wg.Wait()
+
+	st.mu.Lock()
+	hasURL := st.url != ""
+	st.mu.Unlock()
+	if !hasURL && ctx.Err() == nil {
+		tailMu.Lock()
+		msg := strings.Join(tailLines, " | ")
+		tailMu.Unlock()
+		if msg != "" {
+			return fmt.Errorf("pinggy failed: %s", msg)
+		}
+		if waitErr != nil {
+			return fmt.Errorf("pinggy failed: %w", waitErr)
+		}
+		return errors.New("pinggy closed before providing a public URL")
+	}
+	return waitErr
+}
+
+func proxyPinggyConn(remote net.Conn, targetAddr string) {
+	defer remote.Close()
+	local, err := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+	if err != nil {
+		return
+	}
+	defer local.Close()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(local, remote)
+		if tc, ok := local.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(remote, local)
+		if cw, ok := remote.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}()
+	wg.Wait()
 }
 
 // Bore (bore.pub) was removed: plain HTTP breaks browser Web Crypto E2EE.
