@@ -16,14 +16,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
       # 0.8.7: the same debug key every time (kept in the Actions cache, never in the repo), so
       # a new test APK installs over the last one instead of failing with "update incompatible"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ~/.android/debug.keystore
           key: android-test-debug-keystore-v1
@@ -32,7 +32,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug -PatTest --stacktrace
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ActionTunnel-test-apk
           path: source/android/app/build/outputs/apk/debug/*.apk
