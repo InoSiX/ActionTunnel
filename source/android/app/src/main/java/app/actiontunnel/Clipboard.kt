@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,21 +51,37 @@ fun ClipboardScreen() {
     var text by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var open by remember { mutableStateOf(setOf<String>()) }
+    // 0.9.9: a spinner until the first answer, so opening the clipboard never looks empty or stuck
+    var loaded by remember { mutableStateOf(false) }
+    // 0.9.9: "Copy what arrives" puts new items from your other devices on this phone's clipboard
+    // while this screen is open; on by default
+    var auto by remember { mutableStateOf(Store.bool("clipCopyArrives", true)) }
+    var lastSeq by remember { mutableStateOf(-1L) }
     val host = clipHolder().ifEmpty { null }
+    fun from() = "Phone · ${phoneName()}"
+    fun copy(t: String, note: String = "Copied") {
+        val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
+        cb.setPrimaryClip(android.content.ClipData.newPlainText("Action Tunnel", t)); AppState.toast(note)
+    }
     suspend fun load() {
-        try { items = AppState.api("GET", "/api/clip?since=-1", null, host).a("items").objs(); err = "" }
-        catch (e: Exception) { err = e.message ?: "The clipboard did not answer" }
+        try {
+            val got = AppState.api("GET", "/api/clip?since=-1", null, host).a("items").objs()
+            val top = got.maxOfOrNull { it.l("seq") } ?: 0L
+            if (lastSeq >= 0 && auto) {
+                val me = AppState.me.s("device")
+                got.filter { it.l("seq") > lastSeq && it.s("fromId") != me && it.s("from") != from() }
+                    .maxByOrNull { it.l("seq") }
+                    ?.let { copy(if (it.s("kind") == "code") it.s("text").trim() else it.s("text"), "Copied from ${it.s("from")}") }
+            }
+            lastSeq = maxOf(lastSeq, top); items = got; err = ""
+        } catch (e: Exception) { err = e.message ?: "The clipboard did not answer" }
+        loaded = true
     }
     Every(3000) { load() }
-    fun from() = "Phone · ${phoneName()}"
     fun send(t: String) = AppState.scope.launchSafe {
         if (t.isBlank()) { AppState.toast("Nothing to send"); return@launchSafe }
         AppState.api("POST", "/api/clip", jobj("text" to t, "from" to from(), "fromId" to AppState.me.s("device")), host)
         AppState.toast("Sent to your devices"); load()
-    }
-    fun copy(t: String) {
-        val cb = ctx.getSystemService(android.content.ClipboardManager::class.java)
-        cb.setPrimaryClip(android.content.ClipData.newPlainText("Action Tunnel", t)); AppState.toast("Copied")
     }
     val now = System.currentTimeMillis() / 1000
     val list = items.filter { it.l("exp") == 0L || it.l("exp") > now }
@@ -79,10 +97,16 @@ fun ClipboardScreen() {
                         send(cb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty())
                     }
                 }
+                Toggle("Copy what arrives from my other devices", auto) { auto = it; Store.putBool("clipCopyArrives", it) }
+            }
+        }
+        if (!loaded) item {
+            Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Text("  Loading your clipboard…", color = muted())
             }
         }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
-        if (list.isEmpty() && err.isEmpty()) item { Empty("Nothing yet. Send something from here, Share › Action Tunnel in any app, or a Windows PC (Ctrl+Alt+C).") }
+        if (loaded && list.isEmpty() && err.isEmpty()) item { Empty("Nothing yet. Send something from here, Share › Action Tunnel in any app, or a Windows PC (Ctrl+Alt+C).") }
         items(list, key = { it.s("id") }) { i ->
             val id = i.s("id"); val full = id in open
             Card(Modifier.clickable { copy(if (i.s("kind") == "code") i.s("text").trim() else i.s("text")) }, padding = 12) {

@@ -8,7 +8,7 @@
 // be popped out into a window of its own, or shrunk to the dock.
 
 IC.clipboard='<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 9h6M9 13h6M9 17h4"/>';
-const CLIP={items:[],seq:-1,loop:0,auto:false,dev:""};try{CLIP.auto=localStorage.getItem("at_clipauto")==="1"}catch(e){}
+const CLIP={items:[],seq:-1,loop:0,auto:false,dev:""};CLIP.auto=true;try{CLIP.auto=localStorage.getItem("at_clipauto")!=="0"}catch(e){} // 0.9.9: "Copy what arrives" is on by default
 const clipHost=()=>roleId("clipboard")||S.me.node;
 
 // one long poll per page: the history, then each change as it happens
