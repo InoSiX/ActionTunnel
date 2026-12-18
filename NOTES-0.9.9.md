@@ -12,3 +12,7 @@
 
 ## Remote screen
 - **The video codec choice works.** Picking AV1, VP9, VP8, H.264 or JPEG in the screen window's gear menu did nothing: the window stayed on JPEG and opening it again went back to Auto. The menu moves its controls out of the window, so the change handler was never attached; the choice is now saved and the screen reconnects with it. The Path choice (Auto / Direct only) had the same fault and is fixed too, as is the "Use pictures" button shown when video stalls.
+
+## Universal clipboard
+- **Loading shows.** Opening the clipboard on the Android app now shows a spinner with "Loading your clipboard…" until the history arrives, instead of a blank or "Nothing yet" screen.
+- **Copy what arrives is on by default.** The Android app has a new "Copy what arrives from my other devices" switch (on by default): while the clipboard screen is open, a new item sent from another device goes straight onto the phone's clipboard. The same switch in the web and Windows app clipboard window is now on by default too (anyone who turned it off keeps it off).
