@@ -148,7 +148,7 @@ function dialog(o){
    return d._origAdd(type,fn,opts)};
  }
  d.innerHTML=`<div class="dh"><h3>${esc(o.title)}</h3><button class="btn icon ghost" data-close aria-label="Close">${svg("x")}</button></div>
- <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row end">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
+ <form class="db" method="dialog" id="dform">${o.body||""}${o.fields?`<div class="row start">${o.fields.map(fieldHTML).join("")}</div>`:""}<p class="crit small hide" id="derr"></p></form>
  <div class="df">${o.extra||""}<button class="btn" data-close>${esc(o.cancel||"Cancel")}</button>${o.mid||""}${o.ok?`<button class="btn ${o.okDanger?"danger":"pri"}" id="dok">${esc(o.ok)}</button>`:""}</div>`;
  return new Promise(res=>{
   let done=false;const res1=res;res=v=>{if(done)return;done=true;if(d._res===res)d._res=null;res1(v)};d._res=res;
@@ -218,7 +218,9 @@ function ringSVG(p,big,sub,kind,label){p=Math.max(0,Math.min(100,+p||0));const i
   <circle cx="50" cy="50" r="${r}" fill="none" stroke="url(#${id})" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(p/100*C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/>
   ${label?`<text x="50" y="34" text-anchor="middle" class="rlbl">${esc(label)}</text>`:""}<text x="50" y="${label?57:55}" text-anchor="middle" class="rbig ${hot}">${esc(big)}</text>${sub?`<text x="50" y="${label?70:68}" text-anchor="middle" class="rsub">${esc(sub)}</text>`:""}</svg>`}
 // a fan that turns faster as its speed rises
-function fanSVG(rpm,size){const s=rpm>0?Math.max(.25,Math.min(3,1800/rpm)):0;return `<svg class="fanspin" width="${size||40}" height="${size||40}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="${s?`animation-duration:${s.toFixed(2)}s`:"animation:none"}"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s2 4-2 7M14 12c4 0 7 1 7 4s-4 2-7-2M12 14c0 4-1 7-4 7s-2-4 2-7M10 12c-4 0-7-1-7-4s4-2 7 2"/></svg>`}
+function fanRate(rpm){return rpm>0?Math.max(1/3,Math.min(4,rpm/1800)):0}
+function fanSync(svgEl,rpm){if(!svgEl||!svgEl.getAnimations)return;const r=fanRate(rpm);const go=()=>{const a=svgEl.getAnimations().find(x=>x.animationName==="fanspin");if(a){if(Math.abs(a.playbackRate-r)>0.01)a.updatePlaybackRate(r);return true}return false};if(!go())requestAnimationFrame(go)}
+function fanSVG(rpm,size,steady){const s=steady?1:(rpm>0?Math.max(.25,Math.min(3,1800/rpm)):0);return `<svg class="fanspin" width="${size||40}" height="${size||40}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="${s?`animation-duration:${s.toFixed(2)}s`:"animation:none"}"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s2 4-2 7M14 12c4 0 7 1 7 4s-4 2-7-2M12 14c0 4-1 7-4 7s-2-4 2-7M10 12c-4 0-7-1-7-4s4-2 7 2"/></svg>`}
 function lineChart(points,key,fmt,max){
  if(!points||points.length<2)return '<p class="muted small">Not enough history yet.</p>';
  const vals=points.map(p=>p[key]||0),mx=max||Math.max(1,...vals)*1.1,w=600,h=160,t0=points[0].t,t1=points[points.length-1].t;

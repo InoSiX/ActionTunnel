@@ -8,11 +8,11 @@
 ACT.popOut=a=>{if(!a)return;$("#dlg").open&&$("#dlg").close();
  if(WV){WV.postMessage("win:pop:"+a);return}
  const base=location.href.split("#")[0];
- const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"||a==="dupes"?"popup,width=1240,height=780":"popup,width=760,height=640");
+ const w=window.open(base+"#/pop/"+a,"atpop_"+a.replace(/\W/g,"_"),a==="xfer"||a==="dupes"?"popup,width=1240,height=780":a.startsWith("tile/")?"popup,width=380,height=320":"popup,width=760,height=640");
  if(!w){toast("The browser blocked the window. Allow popups for this address and try again.",6000);return}
  try{w.focus()}catch(e){}};
 
-const POPKINDS={monitor:["Monitor","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"]};
+const POPKINDS={monitor:["Monitor","monitor"],tile:["Tile","monitor"],addon:["Addon","connectors"],screen:["Screen","pc"],media:["Viewer","play"],site:["Offline website","globe"],chat:["Chat","chat"],voice:["Voice","audio"],clip:["Universal clipboard","clipboard"],transfers:["Transfers","transfers"],usage:["Disk usage","pie"],xfer:["File transfer","transfers"],dupes:["Duplicate copies","copy"],watch:["Watch Together","play"],rooms:["Watch Together","play"],phone:["Screen","phone"],shell:["Shell","code"]};
 // plain windows (0.7.1): minimise, maximise, close and the theme; no transparency or keep-on-top
 const popPlain=()=>POP&&/^(media|site|dupes)$/.test(POP.kind);
 function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),"window"];
@@ -28,6 +28,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}
  if(POP.kind==="shell"){const n=nodeById(POP.arg);return "Shell"+(n?" · "+n.name:"")}
  if(POP.kind==="screen"){const [nid,mon]=POP.arg.split("/"),n=nodeById(nid);return (+mon===-1?"All screens":"Screen "+((+mon||0)+1))+(n?" · "+n.name:"")}
+ if(POP.kind==="tile"){const [nid]=POP.arg.split("/"),n=nid.startsWith("p:")?(S.site.devices||[]).find(x=>x.id===nid.slice(2)):nodeById(nid);return (POP.tileTitle||"Tile")+(n?" · "+n.name.split(" (")[0]:"")}
  const n=nodeById(POP.arg);return k[0]+(n?" · "+n.name:"")}
 
 // Transparency (0.6.9): two sliders in the title bar. "Background" makes the window's
@@ -40,11 +41,11 @@ const PW={hover:false,focus:document.hasFocus(),preview:0};
 // tiles' own background has a slider of its own, so tiles can float on the desktop. With no
 // tile on show the window stays at least a little visible, so it cannot be lost.
 const popHasTiles=()=>!!document.querySelector("#view .tile");
-const popTiles=()=>POP&&/^(monitor|addon)$/.test(POP.kind);
+const popTiles=()=>POP&&/^(monitor|tile|addon)$/.test(POP.kind);
 const popBgT=()=>popTiles()?Math.max(0,Math.min(popHasTiles()?100:90,+POP.cfg.bgT||0)):0;
 const popTileT=()=>popTiles()?Math.max(0,Math.min(100,POP.cfg.tileT!=null?+POP.cfg.tileT:popBgT())):0;
 const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.round(100-(POP.cfg.opacity||1)*100))):0;
-function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&POP.kind==="monitor")document.body.classList.add("popmon");
+function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&(POP.kind==="monitor"||POP.kind==="tile"))document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
@@ -185,6 +186,7 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
 // so the window holds only tiles.
 const HOIST_IC={monAdd:"plus",monLayout:"tiles",monReset:"restart",monEdit:"edit",metricsCheck:"search",sysInfo:"info",monOpts:"more",pawnInfo:"warn"};
 function popHoist(V){const slot=$("#pbtools");if(slot===NOWHERE)return;
+ if(POP&&POP.kind==="tile"){document.body.classList.add("popmon");const tid=MG.single;slot.innerHTML=tid?`<button data-act="monTile" data-arg="${esc(tid)}" title="Tile options" aria-label="Tile options">${svg("more",16)}</button>`:"";return}
  if(!POP||POP.kind!=="monitor"){slot.innerHTML="";return}
  document.body.classList.add("popmon");
  const ph=V.querySelector(":scope>.ph"),pw=V.querySelector(":scope>#pawnb");

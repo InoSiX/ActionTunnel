@@ -58,7 +58,7 @@ const TILES={
    return `<div class="cgrid" style="grid-template-columns:repeat(${cols},1fr)">${c.map((v,i)=>`<div title="Core ${i}: ${pct(v)}" style="--v:${Math.max(4,v).toFixed(0)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>`}},
  cpuRing:{name:"CPU ring",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[3,3],[4,4]],draw:m=>`<div class="center">${ringSVG(m.cpu,pct(m.cpu),cpuTemp(m)!=null?temp(cpuTemp(m)):"","cpu","CPU")}</div>`},
  memRing:{name:"Memory ring",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[3,3],[4,4]],draw:m=>`<div class="center">${ringSVG(memPct(m),pct(memPct(m)),bytes(m.memUsed)+" / "+bytes(m.memTotal),"mem","RAM")}</div>`},
- fanRing:{name:"Fan",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3]],draw:function(m){const f=fanMain(m);if(needDriver(m))return noDriver();const t=arguments[2]||{w:2,h:2};return `<div class="fanw${t.w>t.h?" row":""}"><span class="fanico">${fanSVG(f,"100%")}</span><span class="fanv"><b class="num">${f>0?Math.round(f):"–"}</b><span class="muted">RPM</span></span></div>`}},
+ fanRing:{name:"Fan",modern:1,widget:1,fit:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3]],draw:function(m){const f=fanMain(m);if(needDriver(m))return noDriver();const t=arguments[2]||{w:2,h:2};return `<div class="fanw${t.w>t.h?" row":""}"><span class="fanico">${fanSVG(f,"100%",true)}</span><span class="fanv"><b class="num">${f>0?Math.round(f):"–"}</b><span class="muted">RPM</span></span></div>`}},
  cpuGauge:{name:"CPU gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(m.cpu,"CPU")},
  memGauge:{name:"Memory gauge",widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge(memPct(m),"Memory")},
  // 0.9.2: the sensors that count can be chosen in the tile menu (a loose probe can read 100 °C)
@@ -87,6 +87,9 @@ const TILES={
  topNet:{name:"Top network apps",modern:1,widget:1,sizes:[[3,2],[4,2],[3,3],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top Network")+topRows("net",MG.top)},
  topDisk:{name:"Top disk apps",modern:1,widget:1,sizes:[[3,2],[2,2],[2,3],[3,3],[4,2],[4,3]],perm:"procs.view",draw:(m,sh,t)=>topHead(t,"Top Disk")+topRows("disk",MG.top)},
  todo:{name:"To-do list",modern:1,widget:1,sizes:[[2,2],[2,3],[2,4],[3,2],[3,3],[4,3],[4,4]],draw:(m,on,t)=>todoHTML(t)},
+ pcName:{name:"PC name",modern:1,widget:1,fit:1,noScale:1,sizes:[[3,2],[2,1],[3,1],[4,1],[2,2],[4,2],[5,2],[3,3],[4,3]],
+  draw:(m,on,t)=>{const nm=(m&&m.name)||(nodeById(S.node)||{}).name||"My PC";const fs=t&&+t.fontSize>0?Math.max(10,Math.min(200,Math.round(+t.fontSize))):0;
+   return `<div class="center fitbox pcname"><span class="pcnv"${fs?` style="font-size:${fs}px"`:""} title="${esc(nm)}">${esc(nm)}</span></div>`}},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
  pbattery:{name:"Battery",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
   draw:(m,on,t)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';if(low(t))return lowRow(esc(b.percent)+"%",b.percent,b.charging?"charging":"on battery",b.percent<15&&!b.charging?"crit":"");return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${esc(b.percent)}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
@@ -142,7 +145,9 @@ function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._p
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
  return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
-let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const l=MG.tiles.map(({id,type,x,y,w,h,hide,pick,text,title,todo,todoTitle})=>({id,type,x,y,w,h,hide,pick,text,title,todo,todoTitle}));S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
+let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const pick=({id,type,x,y,w,h,hide,pick:pk,text,title,todo,todoTitle,fontSize})=>({id,type,x,y,w,h,hide,pick:pk,text,title,todo,todoTitle,fontSize});
+ let l;if(MG.single&&MG.tiles[0]){const full=monLayout();const i=full.findIndex(x=>x.id===MG.single);if(i>=0)full[i]=MG.tiles[0];l=full.map(pick)}else l=MG.tiles.map(pick);
+ S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
 
 // Place tiles: the anchored tile keeps its square; every other tile keeps its column and
 // rises as high as it can without overlapping (tiles below are pushed down).
@@ -156,7 +161,7 @@ function packTiles(tiles,cols,anchor){
   t.y=y;placed.push(t)}
  return tiles}
 
-VIEWS.monitor=V=>{if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))return phoneMonitor(V);S.phone=null;const n=nodeById(S.node);
+VIEWS.monitor=V=>{MG.single=null;if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))return phoneMonitor(V);S.phone=null;const n=nodeById(S.node);
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
   :`<button class="btn ghost" data-act="sysInfo" data-arg="${esc(S.node)}" title="System information: OS, model, firmware, processor, graphics, disks">${svg("info",16)}System info</button><button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own">${svg("popout",18)}Pop out</button>`}`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${Math.max(1,+S.prefs.refresh||2)} s`,tools)+pawnBanner()+monChips()+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
@@ -180,7 +185,7 @@ function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols(
 // 0.9.2: tiles take any size. A size the tile was not drawn for shows the drawing of its
 // nearest designed shape, scaled up or down to fill it with its proportions kept.
 const MAXH=24;
-function baseSize(T,t){if(!t||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return null;const r=Math.log(t.w/t.h),a=t.w*t.h;
+function baseSize(T,t){if(!t||MG.single||T.noScale||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return null;const r=Math.log(t.w/t.h),a=t.w*t.h;
  return T.sizes.slice().sort((x,y)=>Math.abs(Math.log(x[0]/x[1])-r)-Math.abs(Math.log(y[0]/y[1])-r)||((x[0]*x[1]<=a)===(y[0]*y[1]<=a)?(x[0]*x[1]<=a?y[0]*y[1]-x[0]*x[1]:x[0]*x[1]-y[0]*y[1]):(x[0]*x[1]<=a?-1:1)))[0]}
 // sizes come from the layout, not the screen, so a tile still sliding to its new size scales right
 function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const tile=el.closest(".tile");if(!tile)return;
@@ -189,16 +194,22 @@ function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const 
 // 0.9.3: the Top apps widgets show what they measure ("Top CPU"), or the tile's own title
 function topHead(t,def){return `<div class="toph ell">${esc(t&&t.title||def)}</div>`}
 function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
-function placeAll(skip){const g=$("#mgrid");let rows=0;
+function placeAll(skip){const g=$("#mgrid");if(MG.single){g.style.height="";return}let rows=0;
  MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
  g.style.height=(rows*(CELL+GAP))+"px"}
 function fillTiles(){const m=MG.m,g=$("#mgrid");
  if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p>${S.phone?`<button class="btn sm" data-act="phoneNow" style="align-self:flex-start">${svg("refresh",14)}Update now</button>`:`<button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`}`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
- MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];const bs=baseSize(TILES[t.type],t);let html;try{html=TILES[t.type].draw(m,on,bs?Object.assign({},t,{w:bs[0],h:bs[1]}):t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
+ MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];const bs=baseSize(TILES[t.type],t);
+  // Keep fanRing SVG in-place across refreshes so its CSS spin animation never resets/jumps
+  if(t.type==="fanRing"&&!needDriver(m)){const fw=el.querySelector(".fanw"),f=fanMain(m),szKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;
+   if(fw&&el._fwKey===szKey){const bv=fw.querySelector(".fanv b");if(bv)bv.textContent=f>0?String(Math.round(f)):"–";fanSync(fw.querySelector(".fanspin"),f);tileScale(el,t);return}}
+  let html;try{html=TILES[t.type].draw(m,on,bs?Object.assign({},t,{w:bs[0],h:bs[1]}):t)}catch(e){html=`<p class="xs crit">${esc(e.message)}</p>`}
   if(bs)html=`<div class="tscale" data-bw="${bs[0]}" data-bh="${bs[1]}">${html}</div>`;
   // 0.7.6: unchanged tiles are left alone (a to-do being typed, a list scrolled), and a tile
   // that scrolls gets room between its scroll bar and its values
-  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}tileScale(el,t);tileFit(el.querySelector(".tscale")||el)})}
+  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}
+  if(t.type==="fanRing"&&!needDriver(m)){el._fwKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;fanSync(el.querySelector(".fanspin"),fanMain(m))}else delete el._fwKey;
+  tileScale(el,t);tileFit(el.querySelector(".tscale")||el)})}
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
@@ -234,17 +245,32 @@ addEventListener("hashchange",()=>{if(S.view!=="monitor"&&MG.edit){MG.edit=false
 
 // ---- tile menu, adding tiles, options ----
 ACT.monTile=async a=>{const t=MG.tiles.find(x=>x.id===a),T=TILES[t.type];const items=typeof T.items==="function"?T.items(MG.m||{}):(T.items||[]);
- const f=[{key:"sw",label:"Width (squares)",type:"number",min:1,max:MG.cols,value:t.w,help:"Default "+T.sizes[0][0]+" × "+T.sizes[0][1]},{key:"sh",label:"Height (squares)",type:"number",min:1,max:MAXH,value:t.h}];
- if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items});
- else if(items.length)items.forEach((it,i)=>f.push({key:"i"+i,label:it[1],type:"check",value:!(t.hide||{})[it[0]]}));
+ const f=[{key:"title",label:"Tile name",value:t.title||T.name,wide:true},{key:"sw",label:"Width (squares)",type:"number",min:1,max:MG.cols,value:t.w,help:"Default "+T.sizes[0][0]+" × "+T.sizes[0][1]},{key:"sh",label:"Height (squares)",type:"number",min:1,max:MAXH,value:t.h}];
+ if(T.single)f.push({key:"pick",label:"Show",type:"select",value:t.pick||(items[0]||[""])[0],options:items,wide:true});
  if(t.type==="note")f.push({key:"text",label:"Note",type:"textarea",value:t.text||"",wide:true});
- f.unshift({key:"title",label:"Tile name",value:t.title||T.name});
+ if(t.type==="pcName")f.push({key:"fontSize",label:"Font size (px)",type:"number",min:10,max:200,value:t.fontSize||"",placeholder:"Auto",help:"Leave blank for automatic sizing",wide:true});
  const fans=t.type==="fans"?sensorsOf(MG.m||{},"fan"):[];fans.forEach((s,i)=>f.push({key:"fn"+i,label:"Name for "+s.name,value:fanName(S.node,s.name)}));
  const temps=t.type==="temps"?sensorsOf(MG.m||{},"temp").filter(s=>s.value>0&&s.value<150):[];temps.forEach((s,i)=>f.push({key:"tn"+i,label:"Name for "+s.name+" ("+s.hw+")",value:tempName(S.node,s.name)}));
- const r=await dialog({title:t.title||T.name,body:!T.single&&items.length?'<p class="small muted">Line items shown in this tile:</p>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${esc(a)}">Remove tile</button>`});
+ const pcPrev=t.type==="pcName",hasChks=!T.single&&items.length>0;
+ const r=await dialog({title:t.title||T.name,body:pcPrev?'<div class="tprev" style="margin-bottom:10px"><p class="xs muted">Preview</p><div id="pcprev"></div></div>':"",fields:f,ok:"Apply",extra:`<button class="btn danger" type="button" data-act="monRemove" data-arg="${esc(a)}">Remove tile</button>`,
+  init:d=>{
+   if(hasChks){const form=d.querySelector("#dform"),err=d.querySelector("#derr"),sec=document.createElement("div");
+    sec.className="col";sec.style.cssText="gap:6px;margin-top:6px";
+    sec.innerHTML=`<p class="small muted">Line items shown in this tile:</p><div class="chkgrid">${items.map((it,i)=>`<label class="chk"><input type="checkbox" name="i${i}" ${!(t.hide||{})[it[0]]?"checked":""}><span>${esc(it[1])}</span></label>`).join("")}</div>`;
+    form.insertBefore(sec,err)}
+   if(pcPrev){const box=d.querySelector("#pcprev");const upd=()=>{const v=formValues(d.querySelector("#dform"));
+    const w=Math.max(1,Math.min(MG.cols,Math.round(+v.sw)||t.w)),h=Math.max(1,Math.min(MAXH,Math.round(+v.sh)||t.h));
+    const fs=Math.round(+v.fontSize||0),eff=fs>0?Math.max(10,Math.min(200,fs)):0;
+    const p=px({x:0,y:0,w,h}),k2=Math.min(1,440/p.width,240/p.height);
+    const body=T.draw(MG.m||SAMPLE_M,()=>true,{id:"preview",hide:{},w,h,fontSize:eff});
+    box.innerHTML=`<div class="tprevbox mgrid" style="width:${p.width*k2}px;height:${p.height*k2}px"><section class="tile card wdg fit" style="position:absolute;left:0;top:0;width:${p.width}px;height:${p.height}px;transform:scale(${k2});transform-origin:0 0"><div class="tb2">${body}</div></section></div><p class="xs muted" id="pcprevmeta" style="margin-top:6px">${w}×${h} squares · ${eff?eff+" px":"Auto"}</p>`;
+    const sp=box.querySelector(".pcnv"),meta=box.querySelector("#pcprevmeta");
+    if(sp&&meta&&(sp.scrollWidth>sp.clientWidth+1||sp.scrollHeight>sp.clientHeight+1))meta.innerHTML+=` · <span class="warn">Text is clipped</span>`};
+    d.addEventListener("input",upd);d.addEventListener("change",upd);upd()}}});
  if(!r)return;t.w=Math.max(1,Math.min(MG.cols,Math.round(+r.sw)||t.w));t.h=Math.max(1,Math.min(MAXH,Math.round(+r.sh)||t.h));
  if(T.single)t.pick=r.pick;else{t.hide={};items.forEach((it,i)=>{if(!r["i"+i])t.hide[it[0]]=true})}
  if(t.type==="note")t.text=r.text;
+ if(t.type==="pcName"){const fs=Math.round(+r.fontSize||0);if(fs>0)t.fontSize=Math.max(10,Math.min(200,fs));else delete t.fontSize}
  {const nt=(r.title||"").trim();if(nt&&nt!==T.name)t.title=nt.slice(0,40);else delete t.title}
  if(temps.length){S.prefs.tempNames=S.prefs.tempNames||{};const mine=S.prefs.tempNames[S.node]=S.prefs.tempNames[S.node]||{};temps.forEach((s,i)=>{const v=(r["tn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
  if(fans.length){S.prefs.fanNames=S.prefs.fanNames||{};const mine=S.prefs.fanNames[S.node]=S.prefs.fanNames[S.node]||{};fans.forEach((s,i)=>{const v=(r["fn"+i]||"").trim();if(v&&v!==s.name)mine[s.name]=v;else delete mine[s.name]})}
@@ -378,3 +404,52 @@ function wakeTileHTML(t){const l=wakeTargets(),d=l.find(x=>x.id===t.pick)||(!t.p
  return `<button class="btn ghost wolw" data-act="wakeAsk" data-arg="${esc(d.id)}" ${on?"disabled":""} title="${on?esc(d.name)+" is online":"Wake "+esc(d.name)}"><span class="fitv ${on?"good":"acc"}">${svg("bolt",16)} ${esc(d.name)}</span><span class="fitl muted">${st}</span></button>`}
 ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;
  if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;ACT.wake(a)};
+
+// ---------- Single-tile pop-out ("#/pop/tile/<node>/<tileId>") & tile right-click menu ----------
+document.addEventListener("contextmenu",e=>{if(S.view!=="monitor"&&S.view!=="tile")return;
+ if(e.target.closest("input,textarea,.tdx[data-todo-note]"))return;
+ const tileEl=e.target.closest(".mgrid .tile[data-tile]");if(!tileEl)return;
+ const t=MG.tiles.find(x=>x.id===tileEl.dataset.tile);if(!t)return;
+ e.preventDefault();e.stopPropagation();
+ const prev=document.getElementById("fctx");if(prev)prev.remove();
+ const it=[];
+ if(!(POP&&POP.kind==="tile"))it.push({icon:"popout",label:"Pop out tile",fn:()=>ACT.popOut("tile/"+monKey()+"/"+t.id)});
+ it.push({icon:"settings",label:"Tile options…",fn:()=>ACT.monTile(t.id)});
+ if(MG.edit&&!MG.single)it.push(null,{icon:"x",label:"Remove tile",cls:"crit",fn:()=>ACT.monRemove(t.id)});
+ const m=document.createElement("div");m.id="fctx";m.className="ctxmenu";m.setAttribute("role","menu");
+ m.innerHTML=it.map((x,n)=>x?`<button role="menuitem" data-n="${n}" class="${x.cls||""}">${svg(x.icon,16)}<span>${esc(x.label)}</span></button>`:'<hr>').join("");
+ document.body.appendChild(m);const r=m.getBoundingClientRect();
+ m.style.left=Math.max(8,Math.min(e.clientX,innerWidth-r.width-8))+"px";
+ m.style.top=Math.max(8,Math.min(e.clientY,innerHeight-r.height-8))+"px";
+ const close=()=>{const x=document.getElementById("fctx");if(x)x.remove()};
+ m.onclick=ev=>{const b=ev.target.closest("[data-n]");if(!b)return;close();Promise.resolve(it[+b.dataset.n].fn()).catch(err=>toast(err.message))};
+ const f=m.querySelector("button");m.dataset.t=Date.now();if(f)f.focus({preventScroll:true});
+ m.onkeydown=ev=>{const bs=[...m.querySelectorAll("button")],k2=bs.indexOf(document.activeElement);if(ev.key==="ArrowDown"){ev.preventDefault();(bs[k2+1]||bs[0]).focus()}else if(ev.key==="ArrowUp"){ev.preventDefault();(bs[k2-1]||bs[bs.length-1]).focus()}else if(ev.key==="Escape")close()}});
+
+VIEWS.tile=V=>{const raw=POP?POP.arg:(S.sub||""),slash=raw.indexOf("/");
+ const key=slash>0?raw.slice(0,slash):raw,tid=slash>0?raw.slice(slash+1):"";
+ const isPhone=key.startsWith("p:");
+ if(isPhone){S.phone=key.slice(2)}else{S.phone=null;if(key&&nodeById(key))S.node=key}
+ MG.single=tid;MG.edit=false;
+ const all=monLayout(),t=all.find(x=>x.id===tid&&TILES[x.type]);
+ if(!t){V.innerHTML='<p class="empty">This tile was removed from Monitor.</p>';return}
+ const T=TILES[t.type];
+ V.innerHTML='<div id="mgrid" class="mgrid singletile"></div>';
+ MG.tiles=[t];MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
+ buildGrid();
+ if(POP){POP.tileTitle=t.title||T.name;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}popApply()}
+ if(WV){const p=px(t);WV.postMessage("win:fit:"+Math.max(220,p.width+24)+":"+Math.max(180,p.height+64))}
+ const g0=S.gen;
+ if(isPhone){const d=(S.site.devices||[]).find(x=>x.id===S.phone);PH.dev=d;PH.st=null;
+  MG.m=(d&&d.metrics)||null;MG.err=MG.m?"":"No report from this phone yet.";fillTiles();
+  const watch=async now=>{if(!liveFor(g0))return;try{const st=await api("/api/phone/watch","POST",{dev:S.phone,now:!!now});if(!liveFor(g0))return;PH.st=st;if(PH.st.metrics){MG.m=PH.st.metrics;MG.err="";fillTiles()}}catch(e){if(liveFor(g0)){MG.err=e.message;fillTiles()}}};
+  every(60000,()=>watch(false));return}
+ const n=nodeById(S.node);
+ if(!n||!n.online){$("#mgrid").outerHTML=`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p></div>`;return}
+ const want=S.node;
+ every(Math.max(1,+S.prefs.refresh||2)*1000,async()=>{let m,err="";try{m=await nodeApi("/api/metrics");if(!m||m.cpu===undefined)throw new Error("The device sent no readings.");if(m.node&&m.node!==want)throw new Error(nodeName(m.node)+" answered instead")}catch(e){err="No metrics from "+nodeName(want)+": "+e.message;m=null}
+  if(!liveFor(g0)||S.node!==want)return;MG.m=m;MG.err=err;if(S.view==="tile")fillTiles()});
+ const tk=({topCpu:"cpu",topGpu:"gpu",topNet:"net",topDisk:"disk"})[t.type];
+ if(tk)every(Math.max(3,+S.prefs.refresh||2)*1000,async()=>{let r;try{r=await nodeApi("/api/top?n=5&k="+tk)}catch(e){r={cpuError:e.message,gpuError:e.message,netError:e.message,diskError:e.message}}if(!liveFor(g0)||S.node!==want)return;MG.top=r;if(S.view==="tile"&&MG.m)fillTiles()});
+ if(t.type==="procs")every(4000,async()=>{try{const p=(await nodeApi("/api/processes")).procs;if(liveFor(g0)){MG.procs=p;if(MG.m)fillTiles()}}catch(e){}});
+ if(t.type==="history")every(300000,async()=>{try{const h=await nodeApi("/api/history?hours=24");if(!liveFor(g0))return;MG.hist=h;fillTiles()}catch(e){}})};
