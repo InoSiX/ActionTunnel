@@ -105,6 +105,159 @@ type cdpMsg struct {
 	SessionID string                    `json:"sessionId,omitempty"`
 }
 
+type cdpBrand struct {
+	Brand   string `json:"brand"`
+	Version string `json:"version"`
+}
+
+type cdpUAMetadata struct {
+	Brands          []cdpBrand `json:"brands"`
+	FullVersionList []cdpBrand `json:"fullVersionList"`
+	FullVersion     string     `json:"fullVersion"`
+	Platform        string     `json:"platform"`
+	PlatformVersion string     `json:"platformVersion"`
+	Architecture    string     `json:"architecture"`
+	Model           string     `json:"model"`
+	Mobile          bool       `json:"mobile"`
+	Bitness         string     `json:"bitness"`
+	Wow64           bool       `json:"wow64"`
+}
+
+// deviceHW captures the downloading device's real OS and hardware details so browser
+// client hints, navigator properties, and direct-download headers match the host machine.
+type deviceHW struct {
+	Platform        string
+	PlatformVersion string
+	Architecture    string
+	Bitness         string
+	Cores           int
+	MemoryGB        float64
+}
+
+func deviceHWInfo() deviceHW {
+	hw := deviceHW{
+		PlatformVersion: devicePlatformVersion(),
+		Cores:           runtime.NumCPU(),
+	}
+	if hw.Cores < 1 {
+		hw.Cores = 1
+	}
+	switch runtime.GOOS {
+	case "windows":
+		hw.Platform = "Windows"
+	case "darwin":
+		hw.Platform = "macOS"
+	default:
+		hw.Platform = "Linux"
+	}
+	switch runtime.GOARCH {
+	case "arm64":
+		hw.Architecture, hw.Bitness = "arm", "64"
+	case "arm":
+		hw.Architecture, hw.Bitness = "arm", "32"
+	case "386":
+		hw.Architecture, hw.Bitness = "x86", "32"
+	default:
+		hw.Architecture, hw.Bitness = "x86", "64"
+	}
+	if total, _ := memInfo(); total > 0 {
+		gb := float64(total) / float64(1<<30)
+		// Chromium's navigator.deviceMemory uses power-of-two buckets capped at 8 GB.
+		switch {
+		case gb >= 6:
+			hw.MemoryGB = 8
+		case gb >= 3:
+			hw.MemoryGB = 4
+		case gb >= 1.5:
+			hw.MemoryGB = 2
+		case gb >= 0.75:
+			hw.MemoryGB = 1
+		case gb >= 0.375:
+			hw.MemoryGB = 0.5
+		default:
+			hw.MemoryGB = 0.25
+		}
+	}
+	return hw
+}
+
+var (
+	uaChromeVerRe = regexp.MustCompile(`Chrome/(\d+(?:\.\d+)*)`)
+	uaEdgeVerRe   = regexp.MustCompile(`Edg/(\d+(?:\.\d+)*)`)
+)
+
+func majorVer(v string) string {
+	if i := strings.IndexByte(v, '.'); i > 0 {
+		return v[:i]
+	}
+	return v
+}
+
+// buildUAMetadata constructs CDP UserAgentMetadata matching the real browser binary and
+// downloading device hardware so navigator.userAgentData and Sec-CH-UA* headers stay populated.
+func buildUAMetadata(browserPath, ua string, hw deviceHW) *cdpUAMetadata {
+	chromeFull := "131.0.0.0"
+	if sm := uaChromeVerRe.FindStringSubmatch(ua); sm != nil {
+		chromeFull = sm[1]
+	}
+	chromeMajor := majorVer(chromeFull)
+	edgeFull := ""
+	if sm := uaEdgeVerRe.FindStringSubmatch(ua); sm != nil {
+		edgeFull = sm[1]
+	}
+	brands := []cdpBrand{
+		{Brand: "Not_A Brand", Version: "24"},
+		{Brand: "Chromium", Version: chromeMajor},
+	}
+	fullList := []cdpBrand{
+		{Brand: "Not_A Brand", Version: "24.0.0.0"},
+		{Brand: "Chromium", Version: chromeFull},
+	}
+	base := strings.ToLower(filepath.Base(browserPath))
+	switch {
+	case edgeFull != "" || strings.Contains(base, "msedge") || strings.Contains(base, "edge"):
+		ef := edgeFull
+		if ef == "" {
+			ef = chromeFull
+		}
+		brands = append(brands, cdpBrand{Brand: "Microsoft Edge", Version: majorVer(ef)})
+		fullList = append(fullList, cdpBrand{Brand: "Microsoft Edge", Version: ef})
+	case strings.Contains(base, "brave"):
+		brands = append(brands, cdpBrand{Brand: "Brave", Version: chromeMajor})
+		fullList = append(fullList, cdpBrand{Brand: "Brave", Version: chromeFull})
+	case strings.Contains(base, "chrome") && !strings.Contains(base, "chromium"):
+		brands = append(brands, cdpBrand{Brand: "Google Chrome", Version: chromeMajor})
+		fullList = append(fullList, cdpBrand{Brand: "Google Chrome", Version: chromeFull})
+	}
+	return &cdpUAMetadata{
+		Brands:          brands,
+		FullVersionList: fullList,
+		FullVersion:     chromeFull,
+		Platform:        hw.Platform,
+		PlatformVersion: hw.PlatformVersion,
+		Architecture:    hw.Architecture,
+		Model:           "",
+		Mobile:          false,
+		Bitness:         hw.Bitness,
+		Wow64:           false,
+	}
+}
+
+// tabInitJS runs before any page script in a new tab: ensures navigator.webdriver is false
+// and aligns hardware properties with the downloading device.
+func tabInitJS(hw deviceHW) string {
+	var b strings.Builder
+	b.WriteString(`(()=>{try{Object.defineProperty(Navigator.prototype,"webdriver",{get:()=>false,configurable:true})}catch(e){}`)
+	if hw.Cores > 0 {
+		fmt.Fprintf(&b, `try{Object.defineProperty(Navigator.prototype,"hardwareConcurrency",{get:()=>%d,configurable:true})}catch(e){}`, hw.Cores)
+	}
+	if hw.MemoryGB > 0 {
+		fmt.Fprintf(&b, `try{Object.defineProperty(Navigator.prototype,"deviceMemory",{get:()=>%g,configurable:true})}catch(e){}`, hw.MemoryGB)
+	}
+	b.WriteString(`})();`)
+	return b.String()
+}
+
 type cdpBrowser struct {
 	proc    *os.Process
 	dir     string
@@ -119,6 +272,8 @@ type cdpBrowser struct {
 	subs    map[string]func(method string, params json.RawMessage) // by session
 	closed  chan struct{}
 	ua      string
+	uaMeta  *cdpUAMetadata
+	hw      deviceHW
 }
 
 // browserProfileMu: the kept profile is used by one backup at a time; another one at the same
@@ -132,7 +287,7 @@ var browserProfileMu sync.Mutex
 // signed in, a Linux device without a display) it runs headless as before.
 func startBrowser(path string) (*cdpBrowser, error) {
 	window := canShowBrowserWindow()
-	b := &cdpBrowser{pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{}), window: window}
+	b := &cdpBrowser{pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{}), window: window, hw: deviceHWInfo()}
 	args := func(profileBase string) []string {
 		if profileBase != "" && browserProfileMu.TryLock() {
 			b.dir, b.unlock = filepath.Join(profileBase, "ActionTunnel", "Website browser"), browserProfileMu.Unlock
@@ -144,6 +299,7 @@ func startBrowser(path string) (*cdpBrowser, error) {
 		}
 		a := []string{"--remote-debugging-port=0", "--remote-allow-origins=*", "--user-data-dir=" + b.dir,
 			"--no-first-run", "--no-default-browser-check", "--disable-features=Translate,MediaRouter,OptimizationHints",
+			"--disable-blink-features=AutomationControlled",
 			"--mute-audio", "--autoplay-policy=no-user-gesture-required", "--lang=en-US",
 			// off screen or behind other windows, its pages and players keep running
 			"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
@@ -199,9 +355,13 @@ func startBrowser(path string) (*cdpBrowser, error) {
 		b.Close()
 		return nil, err
 	}
-	if !window {
-		// headless says so in its user agent; the window browser is left exactly as it is
-		b.ua = strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+	if !window || strings.Contains(ver.UserAgent, "Headless") {
+		// headless says so in its user agent; replace it and populate full userAgentMetadata
+		// so navigator.userAgentData and Sec-CH-UA* headers remain intact and consistent
+		ua := strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+		ua = strings.Replace(ua, "HeadlessEdg", "Edg", 1)
+		b.ua = ua
+		b.uaMeta = buildUAMetadata(path, ua, b.hw)
 	}
 	return b, nil
 }
@@ -365,9 +525,21 @@ func (b *cdpBrowser) newTab(ctx context.Context) (*cdpTab, error) {
 		m string
 		p any
 	}
-	steps := []step{{"Page.enable", nil}, {"Network.enable", map[string]any{"maxTotalBufferSize": 64 << 20, "maxResourceBufferSize": 32 << 20}}}
+	steps := []step{
+		{"Page.enable", nil},
+		{"Network.enable", map[string]any{"maxTotalBufferSize": 64 << 20, "maxResourceBufferSize": 32 << 20}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": tabInitJS(b.hw)}},
+		{"Emulation.setHardwareConcurrencyOverride", map[string]any{"hardwareConcurrency": b.hw.Cores}},
+	}
 	if b.ua != "" {
-		steps = append(steps, step{"Network.setUserAgentOverride", map[string]any{"userAgent": b.ua}})
+		uaParams := map[string]any{
+			"userAgent":      b.ua,
+			"acceptLanguage": "en-US,en",
+		}
+		if b.uaMeta != nil {
+			uaParams["userAgentMetadata"] = b.uaMeta
+		}
+		steps = append(steps, step{"Network.setUserAgentOverride", uaParams})
 	}
 	for _, c := range steps {
 		if err := b.call(ctx, s.SessionID, c.m, c.p, nil); err != nil {
@@ -526,8 +698,9 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	// lazy pictures and players appear as the page scrolls
 	t.eval(ctx, `(async()=>{const h=()=>Math.max(document.body?document.body.scrollHeight:0,document.documentElement.scrollHeight);for(let y=0,i=0;y<h()&&i<40;y+=innerHeight*0.8,i++){scrollTo(0,y);await new Promise(r=>setTimeout(r,150))}scrollTo(0,0)})()`, nil)
 	t.settle(ctx, 1000*time.Millisecond, 8*time.Second)
+	var seekSrcs []string
 	if seek {
-		t.eval(ctx, seekJS, nil)
+		t.eval(ctx, seekJS, &seekSrcs)
 		t.settle(ctx, 1000*time.Millisecond, 6*time.Second)
 	}
 	p := &browserPage{moved: map[string]string{}}
@@ -547,13 +720,20 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			p.moved[f] = r.url
 		}
 		manifest := strings.Contains(r.mime, "mpegurl") || strings.Contains(r.mime, "dash+xml") || videoKind(ru) == "hls" || videoKind(ru) == "dash"
-		media := r.typ == "Media" && (strings.HasPrefix(r.mime, "video/") || strings.HasPrefix(r.mime, "application/octet-stream") || videoKind(ru) == "file" || r.mime == "")
+		media := (r.typ == "Media" && (strings.HasPrefix(r.mime, "video/") || strings.HasPrefix(r.mime, "application/octet-stream") || videoKind(ru) == "file" || r.mime == "")) ||
+			((r.typ == "Fetch" || r.typ == "XHR" || r.typ == "Other") && r.status < 400 && (strings.HasPrefix(r.mime, "video/") || videoKind(ru) == "file"))
 		if (manifest || media) && !seen[keyOf(ru)] {
 			seen[keyOf(ru)] = true
 			p.media = append(p.media, ru)
 		}
 	}
 	t.mu.Unlock()
+	for _, s := range seekSrcs {
+		if ru, err := url.Parse(s); err == nil && (ru.Scheme == "http" || ru.Scheme == "https") && !seen[keyOf(ru)] {
+			seen[keyOf(ru)] = true
+			p.media = append(p.media, ru)
+		}
+	}
 	if doc == nil {
 		return nil, errors.New("the page did not load")
 	}
@@ -603,26 +783,35 @@ func (t *cdpTab) settle(ctx context.Context, quiet, max time.Duration) {
 const seekJS = `(async()=>{
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=(v,ev,ms)=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;v.removeEventListener(ev,f);r(true)}};v.addEventListener(ev,f);setTimeout(()=>{if(!d){d=true;r(false)}},ms)});
-let vids=[...document.querySelectorAll("video")];
+const collect=(root,sel,out=[])=>{
+ try{for(const el of root.querySelectorAll(sel))out.push(el)}catch(e){}
+ try{for(const el of root.querySelectorAll("*")){if(el.shadowRoot)collect(el.shadowRoot,sel,out)}}catch(e){}
+ try{for(const fr of root.querySelectorAll("iframe")){try{if(fr.contentDocument)collect(fr.contentDocument,sel,out)}catch(e){}}}catch(e){}
+ return out};
+let vids=collect(document,"video");
 if(!vids.some(v=>v.currentSrc||v.src||v.querySelector("source"))){
  for(const s of [".vjs-big-play-button",".jw-display-icon-container",".plyr__control--overlaid",".ytp-large-play-button",".play-button",".btn-play","[class*=play-button]","[aria-label*=Play i]","[title*=Play i]"]){
-  const b=document.querySelector(s);if(b){try{b.click()}catch(e){}await sleep(1500);break}}
- vids=[...document.querySelectorAll("video")]}
+  const bs=collect(document,s);
+  if(bs.length){for(const b of bs.slice(0,3)){try{b.click()}catch(e){}}await sleep(1500);break}}
+ vids=collect(document,"video")}
+const srcs=[];
 for(const v of vids.slice(0,6)){try{
  v.muted=true;if(v.preload==="none")v.preload="auto";
  const p=v.play();if(p&&p.catch)p.catch(()=>{});
  if(!(v.readyState>=1))await wait(v,"loadedmetadata",10000);
  const d=v.duration;
  if(isFinite(d)&&d>0){v.currentTime=d*0.5;await wait(v,"seeked",4000);await sleep(800);v.currentTime=Math.max(0,d*0.9);await wait(v,"seeked",4000);await sleep(800)}
+ const u=v.currentSrc||v.src;if(u&&/^https?:/i.test(u)&&!srcs.includes(u))srcs.push(u);
  v.pause()}catch(e){}}
-return vids.length})()`
+return srcs})()`
 
 // ---------- downloads through the browser ----------
 
 // fetchJS reads one byte range (or the whole file) with the browser's fetch and returns it as
 // base64, with the answer's status and headers.
 const fetchJS = `(async(u,ref,a,b)=>{const h={};if(a>=0)h.Range="bytes="+a+"-"+b;
-const r=await fetch(u,{referrer:ref||undefined,referrerPolicy:"strict-origin-when-cross-origin",credentials:"include",headers:h,cache:"no-store",redirect:"follow"});
+let safeRef=undefined;if(ref){try{if(new URL(ref,location.href).origin===location.origin)safeRef=ref}catch(e){}}
+const r=await fetch(u,{referrer:safeRef,referrerPolicy:"strict-origin-when-cross-origin",credentials:"include",headers:h,cache:"no-store",redirect:"follow"});
 const blob=await r.blob();const d=await new Promise((ok,bad)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>bad(f.error);f.readAsDataURL(blob)});
 return {status:r.status,url:r.url,ct:r.headers.get("content-type")||"",cr:r.headers.get("content-range")||"",b64:d.slice(d.indexOf(",")+1)}})`
 
@@ -683,6 +872,13 @@ func (t *cdpTab) browserGet(ctx context.Context, u, ref string, maxBytes int64) 
 	if err != nil {
 		return 0, "", "", nil, err
 	}
+	if r.Status == 416 {
+		// Some servers/CDNs reject Range on small files or manifests; retry without Range.
+		r, data, err = t.fetchPart(ctx, u, ref, -1, -1)
+		if err != nil {
+			return 0, "", "", nil, err
+		}
+	}
 	ct := strings.ToLower(r.CT)
 	if r.Status >= 400 {
 		return r.Status, ct, r.URL, io.NopCloser(strings.NewReader("")), nil
@@ -732,14 +928,36 @@ func (b *browserBody) Close() error { return nil }
 
 // mirrorBrowser: the browser a website backup runs through.
 type mirrorBrowser struct {
-	b      *cdpBrowser
-	page   *cdpTab // pages are opened here, one at a time
-	pageMu sync.Mutex
-	dl     *cdpTab // files are downloaded from here (a tab on the site, for its cookies)
-	ctx    context.Context
-	cancel func()
-	cache  map[string]*browserPage // the first page, loaded once for the reachability check
-	cmu    sync.Mutex
+	b        *cdpBrowser
+	page     *cdpTab // pages are opened here, one at a time
+	pageMu   sync.Mutex
+	dl       *cdpTab // files are downloaded from here (a tab on the site, for its cookies)
+	dlMu     sync.Mutex
+	dlOrigin string
+	ctx      context.Context
+	cancel   func()
+	cache    map[string]*browserPage // the first page, loaded once for the reachability check
+	cmu      sync.Mutex
+}
+
+// ensureDownloadOrigin navigates the download tab when the referring page is on a different
+// origin (e.g. a subdomain or embedded player), so fetch() can send the exact Referer/Origin.
+func (mb *mirrorBrowser) ensureDownloadOrigin(ref string) {
+	ru, err := url.Parse(ref)
+	if err != nil || (ru.Scheme != "http" && ru.Scheme != "https") || ru.Host == "" {
+		return
+	}
+	origin := strings.ToLower(ru.Scheme + "://" + ru.Host)
+	mb.dlMu.Lock()
+	defer mb.dlMu.Unlock()
+	if mb.dlOrigin == origin {
+		return
+	}
+	ctx, cancel := context.WithTimeout(mb.ctx, 45*time.Second)
+	defer cancel()
+	if mb.dl.navigate(ctx, ru) == nil {
+		mb.dlOrigin = origin
+	}
 }
 
 // openBrowser starts the browser for a backup; nil (and why) when this device has none.
@@ -854,7 +1072,9 @@ func (m *mirror) get(u *url.URL, page bool) (*http.Response, error) {
 		}
 		return &http.Response{StatusCode: p.status, Header: h, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body)), Request: &http.Request{URL: p.final}}, nil
 	}
-	st, ct, final, body, err := m.br.dl.browserGet(m.br.ctx, u.String(), m.refOf(u), m.maxBytes)
+	ref := m.refOf(u)
+	m.br.ensureDownloadOrigin(ref)
+	st, ct, final, body, err := m.br.dl.browserGet(m.br.ctx, u.String(), ref, m.maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -896,9 +1116,7 @@ func (m *mirror) rootCheck(root *url.URL) (*http.Response, error) {
 		resp.Body = io.NopCloser(bytes.NewReader(b))
 		// the download tab sits on the site, so its requests carry the site's cookies and
 		// a same-site referrer
-		ctx, cancel := context.WithTimeout(m.br.ctx, 90*time.Second)
-		m.br.dl.navigate(ctx, resp.Request.URL)
-		cancel()
+		m.br.ensureDownloadOrigin(resp.Request.URL.String())
 	}
 	return resp, nil
 }
