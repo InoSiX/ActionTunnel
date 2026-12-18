@@ -49,6 +49,7 @@ case "$1" in
       echo "Program: $("$BIN" -version 2>/dev/null || echo 'cannot run')"
       echo "Package: $(grep '^version=' /var/packages/ActionTunnel/INFO 2>/dev/null)"
       if [ -f "$PID" ] && is_at_pid "$(cat "$PID" 2>/dev/null)"; then echo "Running: yes (pid $(cat "$PID"))"; else echo "Running: NO"; fi
+      if [ -S "$DATA/dsm-helper.sock" ]; then echo "DSM root helper: socket present ($DATA/dsm-helper.sock)"; else echo "DSM root helper: not running"; fi
       echo "Disk: $(df -h "$DATA" 2>/dev/null | tail -1)"
       for f in crash-last.log crash.log; do
         [ -s "$DATA/$f" ] && { echo; echo "===== $f ====="; tail -n 120 "$DATA/$f"; }

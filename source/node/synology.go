@@ -307,3 +307,87 @@ func (s *synoConn) Poll() ([]connEvent, error) {
 	}
 	return ev, nil
 }
+
+// synoShareInfo describes a DSM shared folder returned by SYNO.Core.Share list.
+type synoShareInfo struct {
+	Name    string `json:"name"`
+	VolPath string `json:"vol_path"`
+}
+
+func (s *synoConn) ListShares() ([]synoShareInfo, error) {
+	var out struct {
+		Shares []synoShareInfo `json:"shares"`
+	}
+	err := s.call("SYNO.Core.Share", "list", 1, url.Values{
+		"share_type": {"all"},
+		"additional": {`["vol_path"]`},
+	}, &out)
+	return out.Shares, err
+}
+
+// resolveShareName finds the DSM shared folder name owning folderPath (e.g.
+// "/volume2/SLOT_2" or "/volume2/SLOT_2/sub" -> "SLOT_2").
+func (s *synoConn) resolveShareName(folderPath, fallback string) string {
+	clean := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(folderPath), "\\", "/"), "/")
+	if shares, err := s.ListShares(); err == nil {
+		for _, sh := range shares {
+			full := strings.TrimRight(sh.VolPath, "/") + "/" + sh.Name
+			if clean == full || strings.HasPrefix(clean, full+"/") {
+				return sh.Name
+			}
+		}
+	}
+	// Fallback: second path segment of /volumeX/<ShareName>/...
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	if len(parts) >= 2 && strings.HasPrefix(parts[0], "volume") && parts[1] != "" {
+		return parts[1]
+	}
+	return fallback
+}
+
+// GrantSharePermission grants a DSM system internal user (e.g. "ActionTunnel")
+// Read/Write access on the shared folder owning folderPath via SYNO.Core.Share.Permission.
+func (s *synoConn) GrantSharePermission(folderPath, shareName, account string) error {
+	if account == "" {
+		account = "ActionTunnel"
+	}
+	target := s.resolveShareName(folderPath, shareName)
+	if target == "" {
+		return errors.New("could not determine which DSM shared folder owns that path")
+	}
+	permJSON, _ := json.Marshal([]map[string]any{{
+		"name":        account,
+		"is_readonly": false,
+		"is_writable": true,
+		"is_deny":     false,
+	}})
+	return s.call("SYNO.Core.Share.Permission", "set", 1, url.Values{
+		"name":            {target},
+		"user_group_type": {"system"},
+		"permissions":     {string(permJSON)},
+	}, nil)
+}
+
+// CreateShare creates a top-level DSM shared folder on volPath (e.g. "/volume5")
+// via SYNO.Core.Share and grants Read/Write permission to account ("ActionTunnel").
+func (s *synoConn) CreateShare(name, volPath, desc, account string) error {
+	name = strings.TrimSpace(name)
+	volPath = strings.TrimRight(strings.TrimSpace(volPath), "/")
+	if name == "" || volPath == "" {
+		return errors.New("share name and volume path are required")
+	}
+	shareInfo, _ := json.Marshal(map[string]any{
+		"name":               name,
+		"vol_path":           volPath,
+		"desc":               desc,
+		"enable_recycle_bin": true,
+		"recycle_bin_admin_only": true,
+	})
+	if err := s.call("SYNO.Core.Share", "create", 1, url.Values{
+		"name":       {name},
+		"shareinfo":  {string(shareInfo)},
+	}, nil); err != nil {
+		return err
+	}
+	return s.GrantSharePermission(volPath+"/"+name, name, account)
+}

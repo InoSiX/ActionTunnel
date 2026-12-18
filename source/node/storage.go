@@ -120,6 +120,16 @@ type localStore struct {
 	exclude []string
 }
 
+// folderAccessError distinguishes a missing/wrong published path from a
+// permission refusal so the UI can show explicit diagnostics and actions.
+type folderAccessError struct {
+	Reason string // "missing_path" or "no_permission"
+	Path   string // filesystem path that failed
+	Msg    string
+}
+
+func (e *folderAccessError) Error() string { return e.Msg }
+
 func (s *localStore) abs(p string) (string, error) {
 	if s.noSub && strings.Contains(cleanRel(p), "/") {
 		return "", errors.New("subfolders of this folder are not published")
@@ -133,7 +143,10 @@ func (s *localStore) abs(p string) (string, error) {
 	}
 	base, err := filepath.EvalSymlinks(s.base)
 	if err != nil {
-		return "", errors.New("the folder is not available")
+		if errors.Is(err, os.ErrPermission) {
+			return "", &folderAccessError{Reason: "no_permission", Path: s.base, Msg: folderErr(err).Error()}
+		}
+		return "", &folderAccessError{Reason: "missing_path", Path: s.base, Msg: fmt.Sprintf("the published path %q does not exist on this device", s.base)}
 	}
 	// resolve the deepest existing parent and make sure it stays inside the folder
 	probe := full
@@ -203,6 +216,12 @@ func (s *localStore) List(p string) ([]Entry, error) {
 	}
 	ents, err := os.ReadDir(f)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, &folderAccessError{Reason: "no_permission", Path: f, Msg: folderErr(err).Error()}
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, &folderAccessError{Reason: "missing_path", Path: f, Msg: fmt.Sprintf("the folder path %q no longer exists on this device", f)}
+		}
 		return nil, folderErr(err)
 	}
 	out := make([]Entry, 0, len(ents))

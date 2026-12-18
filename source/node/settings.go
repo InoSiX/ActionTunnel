@@ -54,6 +54,15 @@ func (a *App) hNodeSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"rclone": a.rclonePath(), "providers": cloudProviders, "fp": a.certFP, "autoType": autoDeviceType(a.node.Laptop),
 		"defaultIp": localIPToward("1.1.1.1")} // 0.9.3: the adapter the default route leaves by
 	a.mu.Unlock()
+	if osName() == "synology" || isDSM() {
+		hasHelper, hasAddon, taskCmd := a.dsmFolderGrantInfo()
+		out["dsmHelper"] = map[string]any{
+			"helperRunning": hasHelper,
+			"hasDSMAddon":   hasAddon,
+			"canGrant":      hasHelper || hasAddon,
+			"taskCommand":   taskCmd,
+		}
+	}
 	writeJSON(w, 200, out)
 }
 

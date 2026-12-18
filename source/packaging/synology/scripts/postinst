@@ -1,5 +1,11 @@
 #!/bin/sh
 # Store the install wizard's answers; the agent creates or joins the site when it starts.
 "$SYNOPKG_PKGDEST/bin/actiontunnel" -firstrun-from-env -data "$SYNOPKG_PKGVAR" >> "$SYNOPKG_TEMP_LOGFILE" 2>&1
-echo "Action Tunnel is installed. Open it from the DSM main menu to finish or change its settings." >> "$SYNOPKG_TEMP_LOGFILE" 2>/dev/null
+cat <<'EOF' >> "$SYNOPKG_TEMP_LOGFILE" 2>/dev/null
+Action Tunnel is installed. Open it from the DSM main menu to finish or change its settings.
+
+Optional (for automatic shared folder creation and one-click folder permissions without clicking through Control Panel):
+In DSM Control Panel > Task Scheduler > Create > Triggered Task > User-defined script (User: root, Event: Boot-up), run:
+  /var/packages/ActionTunnel/target/bin/actiontunnel -dsm-helper -data /var/packages/ActionTunnel/var
+EOF
 exit 0
