@@ -322,7 +322,7 @@ VIEWS.drop = function (V) {
         </div>
         <button type="button" class="btn sm ghost" id="dropTunToggle" style="${tunnelsExpanded ? "font-size:18px;font-weight:700;min-width:34px;justify-content:center" : ""}" title="${tunnelsExpanded ? "Roll up" : "Show all tunnels"}" aria-label="${tunnelsExpanded ? "Roll up" : "Show all tunnels"}">${tunnelsExpanded ? "^" : `Show all (${tunnels.length})`}</button>
       </div>
-      ${shown.length ? `<div class="col" style="gap:8px">
+      ${shown.length ? `<div class="row" style="gap:8px;flex-wrap:wrap">
         ${shown.map(t => {
           const isDef = t.id === def;
           const badge = t.running && t.url
@@ -330,17 +330,14 @@ VIEWS.drop = function (V) {
             : t.available
               ? `<span class="pill">Ready</span>`
               : `<span class="pill warn">${t.id === "pinggy" ? "Needs ssh" : "Not installed"}</span>`;
-          return `<div class="row" style="justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;flex-wrap:wrap">
-            <div class="row" style="gap:8px;min-width:180px">
-              <b>${esc(t.name)}</b>
-              ${isDef ? `<span class="pill acc">Default</span>` : ""}
-              ${badge}
-            </div>
-            <div class="row grow" style="gap:8px;justify-content:flex-end;flex-wrap:wrap">
-              ${t.url ? `<code class="mono xs ell" style="max-width:260px">${esc(t.url)}</code>` : (t.error ? `<span class="xs crit">${esc(t.error)}</span>` : "")}
-              ${!t.available && !t.builtIn && t.id !== "pinggy" && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
-              ${t.running ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>` : ""}
-            </div>
+          const tip = t.url || t.error || "";
+          return `<div class="row nowrap" style="gap:6px;align-items:center;padding:4px 6px 4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:999px" ${tip ? `title="${esc(tip)}"` : ""}>
+            <b class="small">${esc(t.name)}</b>
+            ${isDef ? `<span class="pill acc">Default</span>` : ""}
+            ${badge}
+            ${t.error && !t.running ? `<span class="xs crit" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.error)}</span>` : ""}
+            ${!t.available && !t.builtIn && t.id !== "pinggy" && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
+            ${t.running ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>` : ""}
           </div>`;
         }).join("")}
       </div>` : ""}
