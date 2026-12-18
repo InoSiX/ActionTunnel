@@ -46,6 +46,8 @@ func (a *App) hActivity(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	sort.Slice(active, func(i, k int) bool { return active[i].Order < active[k].Order })
+	// 0.9.8: File Drop sends and receives show as transfers too (dock, window, button)
+	active = append(active, a.dropActivityFor(c)...)
 	a.mu.Lock()
 	sched := []map[string]any{}
 	horizon := time.Now().Add(7 * 24 * time.Hour)

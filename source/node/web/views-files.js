@@ -54,8 +54,9 @@ const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
 const filesClassic=()=>{try{return localStorage.getItem("at_files_view")==="classic"}catch(e){return false}};
 ACT.filesView=a=>{try{localStorage.setItem("at_files_view",a)}catch(e){}route()};
 VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
+ sysChkWire(V,()=>[0,1].forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of [0,1]){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
   // 0.7.1: a folder that is a whole system disk ("/" on a NAS) is never chosen by itself
@@ -82,7 +83,7 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  // screen until the new one is ready: it used to blank to "Loading…" every few seconds
  if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
-  P.ents=r.entries;P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
+  P.ents=r.entries.filter(sysOK);P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
   if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
  catch(e){if(quiet||P.gen!==gen||P.loc!==loc)return;const fl=el.querySelector(".filelist");if(fl)fl.innerHTML=`<p class="empty">${esc(e.message)}</p>`}}
@@ -220,6 +221,10 @@ async function drawQueue(){const el=$("#fqueue");if(el===NOWHERE)return;try{cons
 
 // ---------- Transfers ----------
 function jobRow(j){const p=j.total?100*j.done/j.total:0,st=j.status;
+ // 0.9.8: a File Drop send or receive (a guest's browser on the other end): shown, not controlled from here
+ if(j.source==="filedrop")return `<div class="col" style="gap:6px;padding:10px 0;border-top:1px solid var(--line)"><div class="row between nowrap"><div class="grow" style="min-width:0"><b class="mq"><span>${esc(j.name)}</span></b><p class="small muted ell">${esc(j.path||"File Drop")} · on ${esc(j.nodeName)}</p></div><span class="pill acc">${esc(cap(st))}</span></div>
+  ${barHTML(p,100,101)}<div class="row between small muted"><span>${pct(p)} · ${bytes(j.done)} of ${bytes(j.total)} · ${j.filesDone}/${j.files} files${j.current?" · "+esc(j.current):""}</span><span>${j.speed?rate(j.speed)+(j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):""}</span></div>
+  <div class="row" style="gap:6px"><button class="btn sm" data-act="go" data-arg="drop">${svg("share",14)}Open File Drop</button></div></div>`;
  const route=`${esc((j.src||[]).map(locLabel).join(", ").slice(0,90))} → ${esc(locLabel(j.dst))}`;
  const att=j.attention?`<div class="banner warn"><div class="grow"><b>${esc(j.attention.msg)}</b></div>${(j.attention.options||[]).map(o=>`<button class="btn sm ${o==="cancel"?"danger":""}" data-act="jobans" data-arg="${esc(o)}" data-id="${esc(j.id)}" data-node="${esc(j.node)}" data-item="${esc(j.attention.item||"")}">${{choose:"Choose path",skip:"Skip item",cancel:"Cancel",retry:"Try again"}[o]||esc(o)}</button>`).join("")}</div>`:"";
  const acts=j.finished?`<button class="btn sm" data-act="jobact" data-arg="rerun" data-id="${esc(j.id)}" data-node="${esc(j.node)}">Run again</button><button class="btn sm ghost" data-act="jobact" data-arg="remove" data-id="${esc(j.id)}" data-node="${esc(j.node)}">Remove</button>`

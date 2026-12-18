@@ -107,25 +107,52 @@ function fieldHTML(f){
 function browseBtn(cfg){return `<button type="button" class="btn sm" data-browse="${esc(JSON.stringify(cfg))}" title="Pick the folder">${svg("folder",14)} Browse…</button>`}
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-browse]");if(!b)return;e.preventDefault();e.stopPropagation();
  const inp=b.parentElement.querySelector("input")||b.closest("label,form").querySelector("input");if(inp)folderPick(inp,JSON.parse(b.dataset.browse))},true);
+// 0.9.8: NAS system folders (Synology @eaDir/@tmp/#recycle…, QNAP .@__thumb, Windows $RECYCLE.BIN)
+// are hidden in every place that browses folders, unless the "Hide NAS system folders" box is cleared.
+// One setting for all of them (kept in this browser), on by default.
+const SYSDIRS=new Set(["#recycle","#snapshot",".@__thumb",".@__qini",".@upload_cache","$RECYCLE.BIN","System Volume Information","lost+found",".TemporaryItems",".AppleDouble",".Trashes",".fseventsd",".Spotlight-V100",".streams"]);
+function isSysDir(n){return !!n&&(n[0]==="@"||SYSDIRS.has(n))}
+function sysHide(){try{return localStorage.getItem("at_hide_sys")!=="0"}catch(e){return true}}
+function sysSet(on){try{localStorage.setItem("at_hide_sys",on?"1":"0")}catch(e){}}
+// keeps an entry (a name, or {name, dir|isDir}) unless it is a hidden system folder
+function sysOK(e){if(!sysHide())return true;if(typeof e==="string")return !isSysDir(e);return !(e&&(e.dir||e.isDir)&&isSysDir(e.name))}
+function sysChkHTML(id){return `<label class="chk xs" title="Hides @eaDir, @tmp, #recycle, #snapshot and other folders the NAS keeps for itself"><input type="checkbox" data-sysdirs ${id?`id="${id}"`:""} ${sysHide()?"checked":""}><span>Hide NAS system folders</span></label>`}
+// wires every "Hide NAS system folders" box under root; redraw runs after a change
+function sysChkWire(root,redraw){root.querySelectorAll("[data-sysdirs]").forEach(c=>c.onchange=()=>{sysSet(c.checked);document.querySelectorAll("[data-sysdirs]").forEach(o=>o.checked=c.checked);redraw&&redraw()})}
+// asks for a new folder's name (a small dialog of its own, so the picker under it stays open)
+function askFolderName(){return new Promise(res=>{const d=document.createElement("dialog");d.className="fpick";document.body.appendChild(d);
+ d.innerHTML=`<div class="dh"><h3>New folder</h3></div><form class="db col" style="gap:8px"><label class="f">Folder name<input type="text" name="n" required maxlength="200" autocomplete="off"></label><p class="crit small hide" data-e></p></form><div class="df"><button class="btn" type="button" data-x>Cancel</button><button class="btn pri" type="button" data-ok>Create</button></div>`;
+ const inp=d.querySelector("input"),done=v=>{d.close();d.remove();res(v)};
+ const ok=()=>{const v=inp.value.trim();if(!v||/[\\/:*?"<>|]/.test(v)||v==="."||v===".."){const e=d.querySelector("[data-e]");e.textContent='Give a name without \\ / : * ? " < > |';e.classList.remove("hide");return}done(v)};
+ d.querySelector("[data-x]").onclick=()=>done(null);d.querySelector("[data-ok]").onclick=ok;d.querySelector("form").onsubmit=e=>{e.preventDefault();ok()};
+ d.addEventListener("cancel",e=>{e.preventDefault();done(null)});d.showModal();inp.focus()})}
 async function folderPick(inp,cfg){const base=cfg.loc||(cfg.base?((document.getElementById(cfg.base)||{}).value||""):"");
  if(!cfg.abs&&!base){toast("Choose where it goes first");return}
  const d=document.createElement("dialog");d.className="fpick";document.body.appendChild(d);
- let cur=cfg.abs?(inp.value||"").trim():(inp.value||"").replace(/^[\\/]+|[\\/]+$/g,""),sep="/",tries=0;
- const close=()=>{d.close();d.remove()};
+ let cur=cfg.abs?(inp.value||"").trim():(inp.value||"").replace(/^[\\/]+|[\\/]+$/g,""),sep="/",tries=0,last=null;
+ const close=()=>{d.close();d.remove();if(cfg.onClose)cfg.onClose()};
+ const draw=()=>{const {dirs:all,roots,err}=last;const dirs=roots?all:all.filter(sysOK);const hid=all.length-dirs.length;
+  const where=cfg.abs?(cur||"This device's drives"):((typeof locLabel==="function"?locLabel(base):base)+(cur?" › "+cur.split("/").join(" › "):""));
+  d.innerHTML=`<div class="dh"><h3>${esc(cfg.title||"Choose a folder")}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
+   <div class="db">${cfg.intro?`<p class="small muted" style="margin-top:0">${esc(cfg.intro)}</p>`:""}<div class="row nowrap" style="gap:6px"><button class="btn sm ghost" data-up ${(!cur)?"disabled":""} title="Up">${svg("up",14)}</button><b class="small ell grow" title="${esc(where)}">${esc(where)}</b><button class="btn sm ghost" data-mk ${cfg.abs&&!cur?"disabled":""} title="New folder in here">${svg("folderplus",14)} New folder</button></div>
+   ${err?`<p class="crit small">${esc(err)}</p>`:""}<div class="col fplist" style="gap:2px">${dirs.length?dirs.map(x=>`<button type="button" class="btn ghost" style="justify-content:flex-start" data-d="${esc(x)}">${svg(roots?"disk":"folder",16)}<span class="ell">${esc(x)}</span></button>`).join(""):'<p class="empty small">No folders in here.</p>'}</div>
+   <div class="row" style="justify-content:space-between;margin-top:6px">${sysChkHTML()}${hid?`<span class="xs muted">${hid} system folder${hid===1?"":"s"} hidden</span>`:""}</div></div>
+   <div class="df">${cfg.noCancel?"":`<button class="btn" data-x>Cancel</button>`}<button class="btn pri" data-ok ${cfg.abs&&!cur?"disabled":""}>Use ${cur?"this folder":"the top"}</button></div>`;
+  d.querySelectorAll("[data-x]").forEach(b=>b.onclick=close);
+  sysChkWire(d,draw);
+  d.querySelector("[data-up]").onclick=()=>{tries=0;cur=cfg.abs?last.parent:(cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"");show()};
+  d.querySelector("[data-mk]").onclick=async()=>{const n=await askFolderName();if(!n)return;
+   try{if(cfg.abs)await api("/api/fs/dirs","POST",{path:cur,name:n},cfg.node);
+    else await api("/api/fs/op","POST",{op:"mkdir",loc:cur?base.replace(/\/$/,"")+"/"+cur:base,name:n});
+    cur=cfg.abs?(cur.endsWith(sep)?cur+n:cur+sep+n):(cur?cur+"/"+n:n);tries=0;show()}catch(e){toast(e.message,6000)}};
+  d.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{tries=0;const n=b.dataset.d;cur=cfg.abs?(roots?n:(cur.endsWith(sep)?cur+n:cur+sep+n)):(cur?cur+"/"+n:n);show()});
+  d.querySelector("[data-ok]").onclick=()=>{inp.value=cur;inp.dispatchEvent(new Event("input",{bubbles:true}));inp.dispatchEvent(new Event("change",{bubbles:true}));close()}};
  const show=async()=>{let dirs=[],parent="",roots=false,err="";
   try{if(cfg.abs){const r=await api("/api/fs/dirs?path="+encodeURIComponent(cur),undefined,undefined,cfg.node);dirs=r.dirs;parent=r.parent||"";roots=!!r.roots;sep=r.sep||"/";cur=r.path}
    else{const r=await api("/api/fs/list?loc="+encodeURIComponent(cur?base.replace(/\/$/,"")+"/"+cur:base));dirs=(r.entries||[]).filter(x=>x.dir).map(x=>x.name);parent=cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"";}}
   catch(e){if(tries++<3&&cur){cur=cfg.abs?(cur.replace(/[\\/][^\\/]*$/,"")||""):(cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"");return show()}err=e.message}
-  const where=cfg.abs?(cur||"This device's drives"):((typeof locLabel==="function"?locLabel(base):base)+(cur?" › "+cur.split("/").join(" › "):""));
-  d.innerHTML=`<div class="dh"><h3>Choose a folder</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
-   <div class="db"><div class="row nowrap" style="gap:6px"><button class="btn sm ghost" data-up ${(!cur)?"disabled":""} title="Up">${svg("up",14)}</button><b class="small ell grow" title="${esc(where)}">${esc(where)}</b></div>
-   ${err?`<p class="crit small">${esc(err)}</p>`:""}<div class="col fplist" style="gap:2px">${dirs.length?dirs.map(x=>`<button type="button" class="btn ghost" style="justify-content:flex-start" data-d="${esc(x)}">${svg(roots?"disk":"folder",16)}<span class="ell">${esc(x)}</span></button>`).join(""):'<p class="empty small">No folders in here.</p>'}</div></div>
-   <div class="df"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok ${cfg.abs&&!cur?"disabled":""}>Use ${cur?"this folder":"the top"}</button></div>`;
-  d.querySelectorAll("[data-x]").forEach(b=>b.onclick=close);
-  d.querySelector("[data-up]").onclick=()=>{tries=0;cur=cfg.abs?parent:(cur.includes("/")?cur.slice(0,cur.lastIndexOf("/")):"");show()};
-  d.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{tries=0;const n=b.dataset.d;cur=cfg.abs?(roots?n:(cur.endsWith(sep)?cur+n:cur+sep+n)):(cur?cur+"/"+n:n);show()});
-  d.querySelector("[data-ok]").onclick=()=>{inp.value=cur;inp.dispatchEvent(new Event("input",{bubbles:true}));inp.dispatchEvent(new Event("change",{bubbles:true}));close()}};
- d.showModal();d.innerHTML='<div class="db"><p class="empty">Loading…</p></div>';d.addEventListener("cancel",e=>{e.preventDefault();close()});await show()}
+  last={dirs,parent,roots,err};draw()};
+ d.showModal();d.innerHTML='<div class="db"><p class="empty">Loading…</p></div>';d.addEventListener("cancel",e=>{e.preventDefault();if(!cfg.noCancel)close()});await show()}
 function formValues(root){const o={};root.querySelectorAll("[name]").forEach(e=>{if(e.type==="radio"){if(e.checked)o[e.name]=e.value;return}o[e.name]=e.type==="checkbox"?e.checked:e.type==="number"?(e.value===""?0:+e.value):e.value});return o}
 // dialog({title, body, fields, ok, okDanger, wide, onOk(values, dlg) -> close?})
 function dialog(o){

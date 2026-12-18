@@ -54,6 +54,7 @@ function xferWindow(){if(POP)return;const x=$("#xferdock");if(x!==NOWHERE){clear
 ACT.xferMin=()=>{const w=document.getElementById("xferwin");if(w){clearInterval(w._t);w.remove()}xferDock()};
 // what a transfer is doing right now, in a few words (the dock had only the bar and the path)
 function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
+ if(j.source==="filedrop")return (/^drop-send/.test(j.id)?"Guest downloading ":"Guest uploading ")+(j.current||"files")+(j.path?" · "+j.path.replace(/^Guest (upload|download) /,""):"");
  if(j.phase==="verifying")return (/^Checking/.test(j.current||"")?j.current.replace(/…$/,""):"Checking the copy"+(j.current?" of "+j.current:""))+(j.mode==="move"?" before deleting the original":"")+"…";
  if(j.phase==="deleting")return "Deleting the originals"+(j.current?": "+j.current:"");
  if(j.status==="queued")return "Waiting for its turn";if(j.status==="waiting")return j.current||"Waiting for the device";if(j.status==="paused")return "Paused";
