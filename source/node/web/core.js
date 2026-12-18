@@ -851,7 +851,7 @@ ACT.mobileBarEdit=async()=>{const cur=mobileTabs(),opts=NAV.filter(n=>navVisible
 // Critical events (0.6.5): an administrator sees each one as a popup on whichever device they
 // use. It stays until it is dismissed, then fades away. Dismissed ones are remembered.
 function noteAction(n){const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node),nq=nd?"?node="+encodeURIComponent(nd.id):"";
- switch(n.type){case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
+ switch(n.type){case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"website_human":return ["Open Backups › Websites","backups/websites"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
 function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("users.manage","*")))return;
  let seen=[];try{seen=JSON.parse(localStorage.getItem("at_crit")||"[]")}catch(e){}
  const fresh=(notes||[]).filter(n=>n.level==="critical"&&!seen.includes(n.id)&&Date.now()/1000-n.t<7*86400);if(!fresh.length)return;
@@ -974,7 +974,8 @@ function pwShow(nid,o){const n=nodeById(nid),name=n?n.name:(o.node||"the device"
   extra:n&&can("power.sleep",n.id)?`<button class="btn" type="button" id="pwagain">Send again…</button>`:"",
   init:d=>{const b=d.querySelector("#pwagain");if(b)b.onclick=()=>{d.close();powerMenu(n.id)}}})}
 // notes that answer this window (its power actions) pop up too, for ones it no longer watches
-function notePopups(notes){(notes||[]).filter(x=>x.type==="power_cancelled"&&x.client&&x.client===S.cid&&Date.now()/1000-x.t<3600).forEach(x=>{if(PW_SHOWN.has(x.id))return;let seen=[];try{seen=JSON.parse(localStorage.getItem("at_pwseen")||"[]")}catch(e){}if(seen.includes(x.id))return;
+function notePopups(notes){if((notes||[]).some(x=>x.type==="website_human"&&x.client&&x.client===S.cid&&Date.now()/1000-x.t<900)&&typeof pollActivity==="function")pollActivity();
+ (notes||[]).filter(x=>x.type==="power_cancelled"&&x.client&&x.client===S.cid&&Date.now()/1000-x.t<3600).forEach(x=>{if(PW_SHOWN.has(x.id))return;let seen=[];try{seen=JSON.parse(localStorage.getItem("at_pwseen")||"[]")}catch(e){}if(seen.includes(x.id))return;
  try{localStorage.setItem("at_pwseen",JSON.stringify(seen.concat(x.id).slice(-100)))}catch(e){}const m=/wrote: "([\s\S]*)"$/.exec(x.body||"");const nd=(S.site&&S.site.nodes||[]).find(y=>y.name===x.node);
  if(nd&&PWW[nd.id]&&PWW[nd.id].out)return;pwPopup(nd?nd.id:"",{noteId:x.id,id:x.id,action:(/: (\w+) cancelled$/.exec(x.title)||[])[1],msg:m?m[1]:"",t:x.t,node:x.node})})}
 ACT.tab=a=>{location.hash="#/"+S.view+"/"+a};

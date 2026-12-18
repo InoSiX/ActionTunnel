@@ -498,6 +498,7 @@ type cdpTab struct {
 	// onHuman is called when a page is a "prove you are human" check that does not clear by
 	// itself (0.9.9); it shows the browser to the person and waits for them
 	onHuman func(ctx context.Context, u *url.URL) error
+	jobCtx  context.Context // job-level context (survives the per-page load timeout)
 }
 
 type netReq struct {
@@ -689,8 +690,18 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			if t.onHuman == nil {
 				return nil, errors.New("the site shows a \"prove you are human\" check")
 			}
-			if err := t.onHuman(ctx, u); err != nil {
+			hctx := ctx
+			if t.jobCtx != nil {
+				hctx = t.jobCtx
+			}
+			if err := t.onHuman(hctx, u); err != nil {
 				return nil, err
+			}
+			// Give the post-check settle/scroll/seek phase a fresh timeout derived from the job context.
+			if ctx.Err() != nil && t.jobCtx != nil && t.jobCtx.Err() == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(t.jobCtx, 3*time.Minute)
+				defer cancel()
 			}
 		}
 		t.settle(ctx, 1500*time.Millisecond, 15*time.Second)
@@ -977,6 +988,7 @@ func (m *mirror) openBrowser() (string, error) {
 	}
 	if err == nil {
 		mb.page.onHuman = m.askHuman
+		mb.page.jobCtx = ctx
 	}
 	if err != nil {
 		cancel()
@@ -1194,29 +1206,53 @@ func (t *cdpTab) showWindow(ctx context.Context, show bool) {
 // testHumanHook stands in for the person in tests.
 var testHumanHook func(t *cdpTab)
 
-// askHuman: a page wants the person to prove they are human (a box to tick). The browser
-// window is brought onto the desktop of the device doing the download, the job says so (and
-// the owner gets an alert), and the backup waits up to 15 minutes for the person to do it.
-// The kept profile remembers the pass, so the next backup of the site usually needs nothing.
+// askHuman: a page wants the person to prove they are human (a box to tick). It presents
+// the challenged tab directly to the user who requested the backup inside Action Tunnel
+// (live view + click/scroll/type forwarding, works even remotely or in headless mode), and
+// when a local desktop window is available it brings that window on screen too. It waits up
+// to 15 minutes for the person to pass the check. The kept profile remembers the pass, so
+// the next backup of the site usually needs nothing.
 func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 	q, j := m.q, m.j
-	if !m.br.b.window {
-		return fmt.Errorf("%s shows a \"prove you are human\" check, and %s cannot show its browser to anyone (nobody is signed in on it, or it has no screen); run the backup with a PC someone is using", u.Host, j.NodeName)
+	baseCtx := ctx
+	if m.br != nil && m.br.ctx != nil {
+		baseCtx = m.br.ctx
 	}
-	msg := fmt.Sprintf("%s wants to check that a person is visiting. On %s, the browser window that just opened shows the check: complete it (usually a tick box) and the backup carries on.", u.Host, j.NodeName)
-	m.br.page.showWindow(ctx, true)
+	hctx, hcancel := context.WithTimeout(baseCtx, 15*time.Minute)
+	defer hcancel()
+	msg := fmt.Sprintf("%s wants to check that a person is visiting. Open the check in Action Tunnel to click it and carry on.", u.Host)
+	if m.br.b.window {
+		msg = fmt.Sprintf("%s wants to check that a person is visiting. Complete the check in Action Tunnel (or in the browser window on %s) and the backup carries on.", u.Host, j.NodeName)
+		m.br.page.showWindow(hctx, true)
+	}
+	registerHumanCheck(j.ID, j.Owner, m.br.page, u, j.NodeName)
 	q.set(j, func() {
-		j.Status, j.Current, j.Attention = "attention", msg, &Attn{Msg: msg}
-		j.logf("%s asked for a human check; waiting for you in the browser window on %s", u.Host, j.NodeName)
+		j.Status, j.Current = "attention", msg
+		j.Attention = &Attn{
+			Msg:  msg,
+			Kind: "human",
+			URL:  u.String(),
+			Node: j.Node,
+		}
+		if m.br.b.window {
+			j.logf("%s asked for a human check; waiting for you in Action Tunnel or in the browser window on %s", u.Host, j.NodeName)
+		} else {
+			j.logf("%s asked for a human check; waiting for you in Action Tunnel", u.Host)
+		}
 	})
 	if a := q.a; a != nil && j.Owner != "" {
-		go a.raiseFor([]string{j.Owner}, "website_human", j.NodeName, "Website backup needs you", msg, "warn")
+		go a.raiseForClient([]string{j.Owner}, j.Client, "website_human", j.NodeName, "Website backup needs you", msg, "warn")
 	}
 	if testHumanHook != nil {
 		go testHumanHook(m.br.page)
 	}
-	ok := m.br.page.waitClear(ctx, 15*time.Minute)
-	m.br.page.showWindow(ctx, false)
+	ok := m.br.page.waitClear(hctx, 15*time.Minute)
+	finishHumanCheck(j.ID, ok)
+	if m.br.b.window {
+		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+		m.br.page.showWindow(sctx, false)
+		scancel()
+	}
 	q.set(j, func() {
 		j.Status, j.Attention = "running", nil
 		if ok {
@@ -1224,8 +1260,8 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 		}
 	})
 	if !ok {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if baseCtx.Err() != nil {
+			return baseCtx.Err()
 		}
 		return fmt.Errorf("%s's \"prove you are human\" check was not completed within 15 minutes", u.Host)
 	}

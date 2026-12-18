@@ -49,13 +49,17 @@ type JobSpec struct {
 	// 0.9.3: skip the videos found in a page's scripts and JSON; keep every stream quality
 	NoVideos     bool `json:"noVideos,omitempty"`
 	AllQualities bool `json:"allQualities,omitempty"`
-	Direct       bool `json:"direct,omitempty"` // 0.9.4: not through a hidden browser
+	Direct       bool   `json:"direct,omitempty"` // 0.9.4: not through a hidden browser
+	Client       string `json:"client,omitempty"` // requesting browser window (shows human check to requester)
 }
 
 type Attn struct {
 	Msg     string   `json:"msg"`
 	Item    string   `json:"item"`
 	Options []string `json:"options"`
+	Kind    string   `json:"kind,omitempty"` // "human" for a website bot check
+	URL     string   `json:"url,omitempty"`
+	Node    string   `json:"node,omitempty"`
 }
 
 type Job struct {

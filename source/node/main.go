@@ -772,6 +772,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/websites", site("", a.hWebsites))
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
+	m.HandleFunc("GET /api/websites/human", node("", a.hWebHumanState))
+	m.HandleFunc("POST /api/websites/human", node("", a.hWebHumanAct))
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))
 	m.HandleFunc("DELETE /api/chat", node("", a.hChatDelete)) // 0.7.7
 	m.HandleFunc("GET /api/watch", node("", a.hWatch))        // 0.7.9: watch together

@@ -114,10 +114,10 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
  if(!r)return;if(!a)await webStart(r.id,r.rec);else route()};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
-async function webStart(id,x,exec){let j;try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,website:id,exec:exec||x.exec||"",wake:true,name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
+async function webStart(id,x,exec){let j;try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
  toast("Saving "+(x.name||x.url)+" on "+j.nodeName+"…",5000);route();
  const t0=Date.now(),poll=async()=>{let l;try{l=(await api("/api/jobs")).jobs}catch(e){return}const k=l.find(y=>y.id===j.id);if(!k)return;
-  if(!k.finished){if(Date.now()-t0<6*3600e3)setTimeout(poll,4000);return}
+  if(!k.finished){if(k.status==="attention"&&k.attention&&k.attention.kind==="human")maybeOpenHumanCheck(k);if(Date.now()-t0<6*3600e3)setTimeout(poll,3000);return}
   if(k.status==="done"){toast(`${x.name||x.url} saved: ${k.filesDone} files, ${bytes(k.done)}`,7000);return}
   if(k.status!=="failed")return;
   const here=S.me.node;if(k.node!==here&&nodeById(here)){
@@ -127,12 +127,79 @@ async function webStart(id,x,exec){let j;try{j=await api("/api/jobs","POST",{mod
 
 // one line per website: what its last download did, its rate, and why things were skipped
 function webJobLine(j,x){const st=j.status,run=!j.finished,rs=Object.entries(j.reasons||{}).sort((a,b)=>b[1]-a[1]);
+ const isHuman=run&&j.attention&&j.attention.kind==="human";
  const why=rs.length?`<details class="xs" style="margin-top:4px"><summary class="muted">${j.skipped} skipped: ${esc(rs.slice(0,2).map(([k,n])=>n+" "+k).join(", "))}${rs.length>2?"…":""}</summary>
   <ul style="margin:6px 0 0 16px">${rs.map(([k,n])=>`<li><b class="num">${n}</b> ${esc(k)}</li>`).join("")}</ul>${(j.skipLog||[]).length?`<div class="mono xs muted" style="max-height:140px;overflow:auto;margin-top:6px">${j.skipLog.slice().reverse().map(l=>esc(l)).join("<br>")}</div>`:""}</details>`:"";
  const head=st==="done"?`Saved ${ago(j.finished)} · ${j.filesDone} files · ${bytes(j.done)}`:st==="failed"?"Failed: "+esc(j.error||""):st==="canceled"?"Canceled":
   `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${bytes(j.done)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>`:run&&st==="running"?" · waiting for the site…":""}`;
- return `<div class="small" style="margin-top:4px"><div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
-  ${run&&j.current?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
+ const hc=isHuman?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div><button class="btn sm pri" data-act="webHuman" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-url="${esc(j.attention.url||"")}" data-nodename="${esc(j.nodeName||"")}">Complete check</button></div>`:"";
+ return `<div class="small" style="margin-top:4px">${hc}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
+  ${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
+
+// ---- interactive human check modal (shown to the user making the request) ----
+const HC_CLOSED=new Set();let HC_OPEN="";
+function hcEnsureCSS(){if(document.getElementById("hccss"))return;const st=document.createElement("style");st.id="hccss";
+ st.textContent=`dialog.hcdlg{max-width:min(96vw,1080px);width:min(96vw,960px);padding:0}
+ .hcwrap{position:relative;background:#111;border:1px solid var(--line);border-radius:8px;overflow:hidden;min-height:240px;display:flex;align-items:center;justify-content:center}
+ .hcimg{display:block;width:100%;height:auto;max-height:68vh;object-fit:contain;cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:manipulation}
+ .hcbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+ .hcbar input[type="text"]{flex:1;min-width:140px}`;
+ document.head.appendChild(st)}
+function maybeOpenHumanCheck(j){if(!j||!j.attention||j.attention.kind!=="human"||j.finished)return;
+ const key=j.id+"|"+(j.attention.url||"");
+ if(HC_OPEN===j.id||HC_CLOSED.has(key))return;
+ openHumanCheck(j.id,j.node||"",j.attention.url||"",j.nodeName||"")}
+ACT.webHuman=(a,b)=>{openHumanCheck(b.dataset.id,b.dataset.node||"",b.dataset.url||"",b.dataset.nodename||"")};
+function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr){if(!jobId)return;
+ hcEnsureCSS();
+ const old=document.querySelector("dialog.hcdlg");if(old){old._stop&&old._stop();old.remove()}
+ HC_OPEN=jobId;
+ const key=jobId+"|"+(siteUrl||"");
+ let host="";try{host=new URL(siteUrl).host}catch(e){host=siteUrl||"the website"}
+ const d=document.createElement("dialog");d.className="hcdlg";
+ d.innerHTML=`<div class="dh"><div style="min-width:0"><h3 class="ell">Human check · ${esc(host)}</h3><span class="xs muted ell" style="display:block">Click the check below to continue the backup${nodeNameStr?" on "+esc(nodeNameStr):""}</span></div><button class="btn icon ghost" data-hcx aria-label="Close">${svg("x")}</button></div>
+  <div class="db"><div class="hcwrap"><img class="hcimg hide" alt="Browser check view" draggable="false"><p class="small muted" data-hcwait>Loading browser view…</p></div>
+  <p class="small muted" data-hcstat style="margin-top:8px">Waiting for you to complete the check…</p>
+  <form class="hcbar" data-hcform><input type="text" data-hctxt placeholder="Type text here if asked, then Send" maxlength="256" autocomplete="off"><button class="btn sm" type="submit">Send text</button><button class="btn sm" type="button" data-hcbtn="reload">${svg("refresh",14)}Reload</button></form></div>
+  <div class="df"><button class="btn sm danger" type="button" data-hccancel>Cancel backup</button><span class="grow"></span><button class="btn" type="button" data-hcx>Close (keep waiting)</button></div>`;
+ document.body.appendChild(d);
+ const img=d.querySelector(".hcimg"),waitEl=d.querySelector("[data-hcwait]"),statEl=d.querySelector("[data-hcstat]");
+ let alive=true,timer=0,busySend=false;
+ const stop=(markClosed)=>{if(!alive)return;alive=false;clearTimeout(timer);if(HC_OPEN===jobId)HC_OPEN="";if(markClosed)HC_CLOSED.add(key);if(d.open)d.close();d.remove()};
+ d._stop=()=>stop(false);
+ const qUrl="/api/websites/human?id="+encodeURIComponent(jobId);
+ const act=async body=>{if(!alive)return;try{await api("/api/websites/human","POST",Object.assign({id:jobId},body),nodeId||undefined);setTimeout(()=>alive&&poll(),180)}catch(e){if(alive)statEl.textContent=e.message}};
+ const poll=async()=>{if(!alive)return;
+  try{const r=await api(qUrl,undefined,undefined,nodeId||undefined);if(!alive)return;
+   if(!r.active){statEl.textContent=r.passed?"Check passed! Continuing the backup…":"The check ended.";
+    if(r.passed){HC_CLOSED.delete(key);toast("Human check passed — continuing backup",4000)}
+    setTimeout(()=>stop(false),r.passed?900:400);return}
+   if(r.frame){img.src=r.frame;img.classList.remove("hide");waitEl.classList.add("hide")}
+   else if(r.error){statEl.textContent="Waiting for browser view… ("+r.error+")"}
+   if(r.url&&r.url!==siteUrl){siteUrl=r.url;try{d.querySelector("h3").textContent="Human check · "+new URL(r.url).host}catch(e){}}
+   if(!r.error)statEl.textContent="Click the check above to complete it. The backup continues automatically once it clears."}
+  catch(e){if(alive)statEl.textContent=e.message}
+  if(alive)timer=setTimeout(poll,450)};
+ const normXY=e=>{const rect=img.getBoundingClientRect();if(!rect.width||!rect.height)return null;
+  const natW=img.naturalWidth||rect.width,natH=img.naturalHeight||rect.height;
+  const imgRatio=natW/natH,boxRatio=rect.width/rect.height;
+  let drawW=rect.width,drawH=rect.height,offX=0,offY=0;
+  if(imgRatio>boxRatio){drawH=rect.width/imgRatio;offY=(rect.height-drawH)/2}else{drawW=rect.height*imgRatio;offX=(rect.width-drawW)/2}
+  const x=(e.clientX-rect.left-offX)/drawW,y=(e.clientY-rect.top-offY)/drawH;
+  if(x<0||x>1||y<0||y>1)return null;return {x,y}};
+ img.addEventListener("click",e=>{if(busySend)return;const pt=normXY(e);if(!pt)return;
+  busySend=true;act({action:"click",x:pt.x,y:pt.y,button:"left",clickCount:1}).finally(()=>{busySend=false})});
+ img.addEventListener("wheel",e=>{e.preventDefault();const pt=normXY(e);if(!pt)return;
+  act({action:"wheel",x:pt.x,y:pt.y,dx:e.deltaX,dy:e.deltaY})},{passive:false});
+ d.addEventListener("keydown",e=>{if(e.target&&(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"))return;
+  if(["Enter","Tab","Backspace","Escape"," ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();act({action:"key",key:e.key,code:e.code,vk:e.keyCode||0})}});
+ d.querySelector("[data-hcform]").onsubmit=e=>{e.preventDefault();const inp=d.querySelector("[data-hctxt]"),v=inp.value;if(!v)return;inp.value="";act({action:"text",text:v})};
+ d.querySelector('[data-hcbtn="reload"]').onclick=()=>act({action:"reload"});
+ d.querySelector("[data-hccancel]").onclick=async()=>{if(!await confirmDo("Cancel this website backup?","Cancel backup",true))return;
+  try{await api("/api/jobs/action","POST",{id:jobId,node:nodeId||"",action:"cancel"});toast("Backup canceled");stop(true)}catch(e){toast(e.message)}};
+ d.querySelectorAll("[data-hcx]").forEach(b=>b.onclick=()=>stop(true));
+ d.addEventListener("cancel",e=>{e.preventDefault();stop(true)});
+ d.showModal();poll()}
 
 // ---- saved copies: a gallery with each site's picture and title, as tiles or a list ----
 const WC={tickets:{}};
