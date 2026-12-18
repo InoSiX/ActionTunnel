@@ -119,7 +119,7 @@ async function e2eDecrypt(u8){
   return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv},e2eCryptoKey,ct));
 }
 
-const CHUNK_SIZE=2*1024*1024;
+const CHUNK_SIZE=/\.lhr\.life$/i.test(location.hostname)?192*1024:2*1024*1024;
 const S={info:null,err:"",files:[],uploading:false,done:false,paused:false,jobId:"",totalBytes:0,sentBytes:0,rateBps:0,startedAt:0,abort:false};
 
 function fmtBytes(b){

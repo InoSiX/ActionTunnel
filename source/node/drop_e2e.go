@@ -4,7 +4,7 @@ package main
 //
 // Each upload or share link gets a 256-bit AES-GCM key placed in the URL #fragment
 // (#<token>.<keyHex>). Because URL fragments are never transmitted in HTTP request lines
-// or seen by tunnel proxies (e.g. Cloudflare), tunnel providers
+// or seen by tunnel proxies (Cloudflare, localhost.run), tunnel providers
 // only ever see AES-256-GCM ciphertext.
 
 import (

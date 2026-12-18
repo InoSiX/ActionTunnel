@@ -3,7 +3,7 @@
 // Supports:
 //   - External Guest Upload Links (resumable chunked uploads to Cluster Master)
 //   - Cluster Master Content Sharing (select files/folders, expiry & max uses, resumable Range downloads)
-//   - HTTPS Zero-Account Tunnel: Cloudflare Quick Tunnel (default)
+//   - 2 HTTPS Zero-Account Tunnels: Cloudflare Quick Tunnel (default), localhost.run (Built-in SSH)
 
 VIEWS.drop = function (V) {
   let state = null;
@@ -12,11 +12,12 @@ VIEWS.drop = function (V) {
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
-    ["cloudflare", "Cloudflare Quick Tunnel (Default)"]
+    ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
+    ["localhostrun", "localhost.run (Built-in SSH)"]
   ];
 
   function tunnelName(id) {
-    const m = { cloudflare: "Cloudflare", none: "Direct" };
+    const m = { cloudflare: "Cloudflare", localhostrun: "localhost.run", none: "Direct" };
     return m[id] || id || "Direct";
   }
 

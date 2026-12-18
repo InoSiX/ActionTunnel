@@ -230,7 +230,12 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 		{"lt", "cloudflare"},
 		{"bore", "cloudflare"},
 		{"pinggy", "cloudflare"},
+		{"serveo", "cloudflare"},
+		{"serveo.net", "cloudflare"},
 		{"cloudflare", "cloudflare"},
+		{"localhostrun", "localhostrun"},
+		{"localhost.run", "localhostrun"},
+		{"lhr", "localhostrun"},
 		{"none", "none"},
 		{"invalid", ""},
 	} {
@@ -526,6 +531,26 @@ func TestDropMasterOnlyAndReservedServicePorts(t *testing.T) {
 	for _, p := range []int{47110, 47111, 47112, 47113, 47114, 47115, 47116, 47118, 64738} {
 		if !avoid[p] {
 			t.Fatalf("expected reserved service port %d in clusterOutsidePortsLocked on non-master node", p)
+		}
+	}
+}
+
+func TestSSHTunnelURLRegexAndBuiltInAvailability(t *testing.T) {
+	a := newTestApp(t)
+	if !a.dropTunnelAvailable(dropTunnelLocalhostRun) {
+		t.Fatal("expected localhost.run to be built-in and always available")
+	}
+
+	for _, tc := range []struct {
+		line string
+		want string
+	}{
+		{"a1b2c3d4.lhr.life tunneled with tls termination, https://a1b2c3d4.lhr.life", "https://a1b2c3d4.lhr.life"},
+		{"da9ef6ffa5af08.app.lhr.life tunneled with tls termination, https://da9ef6ffa5af08.app.lhr.life", "https://da9ef6ffa5af08.app.lhr.life"},
+		{"Manage at https://admin.localhost.run", ""},
+	} {
+		if got := reLocalhostRunURL.FindString(tc.line); got != tc.want {
+			t.Fatalf("reLocalhostRunURL.FindString(%q) = %q, want %q", tc.line, got, tc.want)
 		}
 	}
 }
