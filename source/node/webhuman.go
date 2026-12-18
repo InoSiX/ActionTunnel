@@ -83,6 +83,14 @@ func finishHumanCheck(jobID string, passed bool) {
 	hc.endedAt = time.Now()
 	hc.tab = nil
 	hc.mu.Unlock()
+	// the requester's window reads the result for a little while, then the record goes
+	time.AfterFunc(2*time.Minute+time.Second, func() {
+		humanChecksMu.Lock()
+		if humanChecks[jobID] == hc {
+			delete(humanChecks, jobID)
+		}
+		humanChecksMu.Unlock()
+	})
 }
 
 func getHumanCheck(jobID string) *humanCheck {
@@ -207,7 +215,8 @@ func (a *App) hWebHumanState(w http.ResponseWriter, r *http.Request, c *Ctx) {
 					fail(w, 403, "this is someone else's website backup")
 					return
 				}
-				writeJSON(w, 200, map[string]any{"active": false, "passed": j.Finished == 0 || j.Status == "done"})
+				// no record (the device restarted, or it was cleared): passed only if the job got past it
+				writeJSON(w, 200, map[string]any{"active": false, "passed": j.Status == "running" || j.Status == "done"})
 				return
 			}
 		}

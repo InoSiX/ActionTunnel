@@ -697,8 +697,9 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			if err := t.onHuman(hctx, u); err != nil {
 				return nil, err
 			}
-			// Give the post-check settle/scroll/seek phase a fresh timeout derived from the job context.
-			if ctx.Err() != nil && t.jobCtx != nil && t.jobCtx.Err() == nil {
+			// The person may take up to 15 minutes, longer than the page's own timeout: the
+			// settle/scroll/seek phase after the check always gets a fresh timeout.
+			if t.jobCtx != nil && t.jobCtx.Err() == nil {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(t.jobCtx, 3*time.Minute)
 				defer cancel()
