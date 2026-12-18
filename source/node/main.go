@@ -572,6 +572,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.diskIndexLoop()
 	go a.netLoop()
 	go a.nameBrowseLoop()
+	go a.netAnnounceLoop() // 0.9.9: the names in Windows' Network view (netannounce.go)
 	go a.netChangeLoop()
 	go a.folderSyncLoop()
 	go a.holderWatch()

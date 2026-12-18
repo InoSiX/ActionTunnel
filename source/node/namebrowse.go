@@ -488,6 +488,8 @@ type namesView struct {
 	By      string    `json:"by"`              // the device that browsed
 	Local   bool      `json:"local,omitempty"` // the Cluster Master did not answer
 	Browser string    `json:"browser"`         // the master browser's name
+	// Announce (0.9.9): what the Cluster Master shows in Windows' Network view
+	Announce *annStatus `json:"announce,omitempty"`
 }
 
 func (a *App) localNamesView(refresh bool) namesView {
@@ -498,8 +500,10 @@ func (a *App) localNamesView(refresh bool) namesView {
 	l, at := nameTable()
 	a.mu.Lock()
 	self := a.node.NodeID
+	off := a.settings().NetAnnounceOff
 	a.mu.Unlock()
-	return namesView{Names: l, At: at.Unix(), By: self}
+	st := annStatusNow(off)
+	return namesView{Names: l, At: at.Unix(), By: self, Announce: &st}
 }
 
 // namesFromMaster: the Cluster Master's table, or this device's own browse when it
