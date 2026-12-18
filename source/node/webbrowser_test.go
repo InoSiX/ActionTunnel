@@ -125,8 +125,8 @@ v.addEventListener("play",()=>{},{once:true});const orig=v.play.bind(v);v.play=f
 }
 
 // A site behind a "prove you are human" check that needs a click: the window is shown, the
-// job asks for the person, and once they pass the backup carries on (window mode); without a
-// window it fails saying why.
+// job asks for the person, and once they pass the backup carries on; without a window the
+// check is shown to the requester inside Action Tunnel instead.
 func TestWebsiteHumanCheck(t *testing.T) {
 	testBrowser(t)
 	allowLoopbackDial(t)
@@ -154,12 +154,7 @@ func TestWebsiteHumanCheck(t *testing.T) {
 	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{site.URL + "/"}, new(int), 10, 100
 	var st string
 	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
-	if !canShowBrowserWindow() {
-		if !strings.Contains(st, "prove you are human") || !strings.Contains(st, "cannot show its browser") {
-			t.Fatalf("headless: %s", st)
-		}
-		return
-	}
+	// 0.9.9: with or without a window, the person is asked (in Action Tunnel) and the backup carries on
 	select {
 	case <-asked:
 	default:

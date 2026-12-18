@@ -14,7 +14,8 @@ S.activity={count:0,active:[],scheduled:[]};
 async function pollActivity(){try{const r=await api("/api/activity");S.activity=r;const b=$("#actbtn"),nb=$("#navact");
  nb.classList.toggle("hide",!r.count);$("#navactn").textContent=r.count;nb.title=r.active.length?`${r.active.length} running, ${r.scheduled.length} scheduled`:`${r.scheduled.length} scheduled`;
  b.classList.toggle("hide",!r.count);b.innerHTML=`${svg("transfers",18)}<span class="small">${r.active.length?r.active.length+" running":r.scheduled.length+" scheduled"}</span>`;
- b.title=r.active.length?`${r.active.length} transfer${r.active.length===1?"":"s"} running`:`${r.scheduled.length} transfer${r.scheduled.length===1?"":"s"} scheduled`;xferAuto()}catch(e){}}
+ b.title=r.active.length?`${r.active.length} transfer${r.active.length===1?"":"s"} running`:`${r.scheduled.length} transfer${r.scheduled.length===1?"":"s"} scheduled`;xferAuto();
+ if(typeof maybeOpenHumanCheck==="function")(r.active||[]).forEach(j=>{if(j.attention&&j.attention.kind==="human"&&((j.client&&j.client===S.cid)||(!j.client&&S.me&&j.owner===S.me.user)))maybeOpenHumanCheck(j)})}catch(e){}}
 // 0.7.6: the Transfers window updates itself every 5 seconds while it is open (it was a
 // snapshot before: the Windows app showed nothing new until it was closed and opened again).
 // It can be minimised to a dock along the bottom, or popped out into a window of its own.
