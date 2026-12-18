@@ -171,8 +171,8 @@ async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.no
  <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fclnet">Save for the whole cluster</button></form></section>
  <section class="card" id="ccert"><h3>HTTPS certificate</h3><p class="empty">Loading…</p></section>
  <section class="card" id="fdoor"><h3>Front door</h3><p class="empty">Loading…</p></section>
- ${um?`<section class="card" id="ipbans"><h3>Blocked internet addresses</h3><p class="empty">Loading…</p></section>`:""}`;
- ccertLoad();fdoorLoad();if($("#ipbans"))ipbansLoad()}
+ ${um?`<section class="card" id="ipbans"><h3>Blocked internet addresses</h3><p class="empty">Loading…</p></section><section class="card" id="floodg"><h3>Flood protection</h3><p class="empty">Loading…</p></section>`:""}`;
+ ccertLoad();fdoorLoad();if($("#ipbans"))ipbansLoad();if($("#floodg"))floodgLoad()}
 
 // ---------- 0.9.3: Settings › Cluster › Cluster Masters ----------
 async function setClusterMasters(el){const st=S.site.settings||{};
@@ -259,8 +259,17 @@ FORMS.fvpncert=async v=>{const c=CCR.r.cfg||{};try{await api("/api/clustercert",
 async function ipbansLoad(){const el=$("#ipbans");if(!el)return;let r;try{r=await api("/api/ipbans")}catch(e){el.innerHTML=`<h3>Blocked internet addresses</h3><div class="banner warn">${esc(e.message)}</div>`;return}
  const b=r.bans||[];el.innerHTML=`<div class="row between"><h3>Blocked internet addresses</h3>${b.length>1?`<button class="btn sm" data-act="ipbanLift" data-arg="*">Lift all</button>`:""}</div>
  <p class="small muted">An address on the internet that gets the web sign-in wrong ${r.tries} times is blocked on every device for ${r.hours} hours, and administrators get an alert. Home network and VPN addresses are never blocked (they get a five-minute pause), and paired phones and PCs are not affected.</p>
- ${b.length?b.map(x=>`<div class="row between"><span class="small"><b>${esc(x.ip)}</b> · ${x.tries} tries${x.user?` as “${esc(x.user)}”`:""} on ${esc(x.node||"?")} · ${esc(ago(x.at))} · until ${esc(new Date(x.until*1000).toLocaleString())}</span><button class="btn sm" data-act="ipbanLift" data-arg="${esc(x.ip)}">Lift</button></div>`).join(""):`<p class="empty">No address is blocked.</p>`}`}
+ ${b.length?b.map(x=>`<div class="row between"><span class="small"><b>${esc(x.ip)}</b> · ${x.why==="flood"?"flooding":x.tries+" tries"}${x.user?` as “${esc(x.user)}”`:""} on ${esc(x.node||"?")} · ${esc(ago(x.at))} · until ${esc(new Date(x.until*1000).toLocaleString())}</span><button class="btn sm" data-act="ipbanLift" data-arg="${esc(x.ip)}">Lift</button></div>`).join(""):`<p class="empty">No address is blocked.</p>`}`}
 ACT.ipbanLift=async(ip,b)=>{b.disabled=true;try{const r=await api("/api/ipbans/lift","POST",{ip});toast(r.lifted===1?"Block lifted":r.lifted+" blocks lifted");ipbansLoad()}finally{b.disabled=false}};
+// ---------- 0.9.9: flood protection (attack mode when the cluster is swarmed from the internet) ----------
+async function floodgLoad(){const el=$("#floodg");if(!el)return;let r;try{r=await api("/api/floodguard")}catch(e){el.innerHTML=`<h3>Flood protection</h3><div class="banner warn">${esc(e.message)}</div>`;return}
+ const L=r.limits||{},dv=r.devices||[];
+ el.innerHTML=`<div class="row between"><h3>Flood protection</h3>${r.hot?`<button class="btn sm" data-act="floodEnd">End attack mode</button>`:""}</div>
+ ${r.hot?`<div class="banner crit"><b>Under attack.</b> ${dv.length?dv.map(d=>`${esc(d.node)} since ${esc(new Date(d.since*1000).toLocaleTimeString())} (${esc(d.reason)}, ${d.refused} refused)`).join("; "):esc(r.reason||"")}. Until it ends, internet addresses that have not signed in recently get low limits, and sign-in, setup, guest links and File Drop are paused for them. Signed-in people, paired phones and the VPN keep working.</div>`:`<p class="small">Normal. No device of the cluster is under attack.</p>`}
+ <p class="small muted">Each internet address may keep ${L.openPerIP} connections open, open ${L.connsPerMin} a minute and make about ${L.reqRate} requests a second; one that keeps going over is dropped for ${L.blockMin} minutes. When a device is swarmed, the whole cluster goes into attack mode for at least ${L.attackMin} minutes and administrators get a critical alert. Home network and VPN addresses are never limited. A flood big enough to fill the internet line can only be stopped by the internet provider.</p>
+ <dl class="kv"><dt>This device</dt><dd>${r.open} internet connections open · ${r.blockedNow} addresses dropped now${r.attack?` · ${r.refused} refused, ${r.blocked} blocked this attack`:""}</dd></dl>
+ ${(r.top||[]).length&&r.hot?`<p class="small"><b>Busiest addresses</b>: ${r.top.map(x=>`${esc(x.ip)} (${x.n})`).join(", ")}</p>`:""}`}
+ACT.floodEnd=async(_,b)=>{b.disabled=true;try{const r=await api("/api/floodguard/end","POST",{});toast("Attack mode ended on "+r.ended+" device(s). It starts again if the flood goes on.");floodgLoad()}finally{b.disabled=false}};
 // ---------- 0.8.9: the front door: one HTTPS address with a trusted certificate, names instead of ports ----------
 const FDR={};
 async function fdoorLoad(){const el=$("#fdoor");if(!el)return;const h=(S.site.nodes||[]).find(n=>n.relay);

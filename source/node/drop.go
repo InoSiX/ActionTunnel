@@ -530,7 +530,7 @@ func (a *App) dropPortStart(port int) {
 	}
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),
-		Handler:           a.dropGuestHandler(),
+		Handler:           a.floodWrap(a.dropGuestHandler()), // 0.9.9: flood guard
 		TLSConfig:         tc,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -541,7 +541,7 @@ func (a *App) dropPortStart(port int) {
 			MaxReceiveBufferPerStream:     3 << 20, // 3 MiB per-stream window
 		},
 	}
-	ln, err := net.Listen("tcp", srv.Addr)
+	ln, err := a.guardListen(srv.Addr)
 	if err != nil {
 		logf("drop: listen :%d failed: %v", port, err)
 		return

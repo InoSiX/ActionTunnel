@@ -34,6 +34,7 @@ type ipBanRec struct {
 	Tries int    `json:"tries"`
 	User  string `json:"user,omitempty"` // the last user name tried
 	Node  string `json:"node,omitempty"` // the device that saw the attempts
+	Why   string `json:"why,omitempty"`  // 0.9.9: "flood" when the flood guard blocked it (floodguard.go)
 }
 
 type webFail struct {
@@ -159,7 +160,7 @@ func (a *App) hIPBans(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	now := time.Now().Unix()
 	for _, rr := range a.recList("ipban") {
 		if b := decode[ipBanRec](rr); b != nil && b.Until > now {
-			out = append(out, map[string]any{"ip": rr.ID, "until": b.Until, "at": b.At, "tries": b.Tries, "user": b.User, "node": b.Node})
+			out = append(out, map[string]any{"ip": rr.ID, "until": b.Until, "at": b.At, "tries": b.Tries, "user": b.User, "node": b.Node, "why": b.Why})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["at"].(int64) > out[j]["at"].(int64) })

@@ -55,10 +55,14 @@ func (a *App) webUIRelayLoop() {
 	port, upnp := a.webUIPort(), a.node.UPnP
 	cert := a.cert
 	a.mu.Unlock()
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: http.HandlerFunc(a.serveWebUIRelay),
-		TLSConfig: withClusterCert(cert), ReadHeaderTimeout: 15 * time.Second}
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: a.floodWrapMode(http.HandlerFunc(a.serveWebUIRelay), false), // 0.9.9: flood guard
+		TLSConfig: withClusterCert(cert), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10}
 	go func() {
-		if err := srv.ListenAndServeTLS("", ""); err != nil {
+		ln, err := a.guardListen(srv.Addr)
+		if err == nil {
+			err = srv.ServeTLS(ln, "", "")
+		}
+		if err != nil {
 			wui.Lock()
 			wui.err = err.Error()
 			wui.Unlock()

@@ -257,8 +257,8 @@ func (a *App) frontDoorStart(port int) {
 		}
 		return &own, nil
 	}}
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
-	ln, err := net.Listen("tcp", srv.Addr)
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: a.floodWrap(h), TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	ln, err := a.guardListen(srv.Addr) // 0.9.9: flood guard
 	fd.Lock()
 	defer fd.Unlock()
 	if err != nil {
