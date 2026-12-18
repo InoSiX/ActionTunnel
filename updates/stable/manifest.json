@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860634356,
+  "expires": 1860646634,
   "files": {
     "linux-amd64": {
-      "sha256": "d1dccfc326d4f58bd84ae71d43224213b49747e286d69896026a27e780def98b",
-      "size": "28127416",
+      "sha256": "3cd2e9a29254de58d12f7eab8b15dfa3a93995c09e8316b5c4a21be0652440fc",
+      "size": "28278968",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "a64d75f26f6f1670b7c2b0214c8aa499a6e2c68a615b3180079430d162488b85",
-      "size": "26804408",
+      "sha256": "6c82a06cb990949808bf7e7792df4ef80e58a23d7adf82167287a7a1fdc47b0f",
+      "size": "26935480",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "1887a050c88849c3e052618c2a12b34c93a0940f0725a3259280fa6a5f4522cf",
+      "sha256": "65b5b1bea8dfa594a9377b5a3dafead03f72014b866aa15702860f13f673befd",
       "size": "31500335",
-      "url": "android/ActionTunnel-0.9.7.apk"
+      "url": "android/ActionTunnel-0.9.8.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "71aab8108e55fb0f41fcc6a7cbd67083c512cdb767d4cf2176faef45d30bd4c2",
-      "size": "9427464",
-      "url": "linux-x64/actiontunnel_0.9.7_amd64.deb"
+      "sha256": "c27fee849a8dab54970591c998768b17405e00c6b6cb8dff7cbcc710956cc7c4",
+      "size": "9470344",
+      "url": "linux-x64/actiontunnel_0.9.8_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "0d55755b38945581791eda94b11f7f3883a657f1635b113a0e660e2ab0c6a2f5",
-      "size": "8628298",
-      "url": "raspberry-pi-arm64/actiontunnel_0.9.7_arm64.deb"
+      "sha256": "e06cc486a1a77734f646b40011d50d3014257e2396b4d5dbede62a946cc1f8e4",
+      "size": "8665766",
+      "url": "raspberry-pi-arm64/actiontunnel_0.9.8_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "49758081c069deddbdd24bb348f59998711145106d4b699a5c3fa56dbaf8f9c9",
-      "size": "11243520",
-      "url": "synology/ActionTunnel-0.9.7-x86_64.spk"
+      "sha256": "1129eb4007a92265f83461219bf01df1350bbda484c0d1b45b78e9d79976ea65",
+      "size": "11304960",
+      "url": "synology/ActionTunnel-0.9.8-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "1c8d9e395361b36e4881c740866fe5c842ff92e2658a8d92bb93434c896b642d",
-      "size": "10591204",
-      "url": "windows/ActionTunnel-0.9.7-Setup.exe"
+      "sha256": "a8972d5f6dac08b661794d08bb69a6b598f793844f7bb38b648f09a2a39f4239",
+      "size": "10628651",
+      "url": "windows/ActionTunnel-0.9.8-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "1c8d9e395361b36e4881c740866fe5c842ff92e2658a8d92bb93434c896b642d",
-      "size": "10591204",
-      "url": "windows/ActionTunnel-0.9.7-Setup.exe"
+      "sha256": "a8972d5f6dac08b661794d08bb69a6b598f793844f7bb38b648f09a2a39f4239",
+      "size": "10628651",
+      "url": "windows/ActionTunnel-0.9.8-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "49e4300044871876607d423a52959ac2e7b0e56388531c3cdfb16e2d1855f96b",
-      "size": "28982272",
+      "sha256": "7ddfdf59f3fcc434e25afed2e6d06ff21a58430d04242926f581235c68862a02",
+      "size": "29120000",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "4657ee9c34a95fe74c33d2a5f1dd6a72b51dbd6946d410755556e5bb6e68946c",
+      "sha256": "aade5f9803e1cb0a54d024249ac945ab665178c036782b95039613faad4a1015",
       "size": "559104",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "633b2c5148a48c08999a6c8bf40e8ea90459e50510923bdf068fb4fd12229c07",
+      "sha256": "c8a3004f2c26f01df0f0bd2e70d714363af7de4b3754a1eb5cfacb0c52cfe5cd",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Android voice screen share, voice status bar + idle disconnect, PC name tile, File Drop on Cluster Master only with Cloudflare default, reserved master ports. See NOTES-0.9.7.md.",
-  "sig": "GdjjXcSQ8y3NGLXa42RkMVoFqrXlFScaYyXEdGZSvA7wpofSLE9nsLA/Dmhg/jTp++7HBQCLXs1Mgbdiz4BqDw==",
-  "version": "0.9.7"
+  "notes": "File Drop Send/Receive, localhost.run fallback tunnel, expiry countdowns, faster transfers, hidden NAS system folders, Cloudflare upload fix, codec dropdown back. See NOTES-0.9.8.md.",
+  "sig": "Wc2mVMJPr2ntPJ2/DXhEdcfD0yH/xMdg+GaAWxBvs+6te/i6hc9eG6HP1yUt4S/6tPu0Ddz6WhTaKWFgzsTCAQ==",
+  "version": "0.9.8"
 }
