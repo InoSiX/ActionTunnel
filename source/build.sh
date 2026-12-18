@@ -42,6 +42,12 @@ rm -f "$OUT/windows/Install.cmd" "$OUT/windows/Uninstall.cmd" "$OUT/windows/"Act
 makensis -V2 -DVERSION="$VERSION" -DAPPDIR="$OUT/windows/app" -DICON="$SRC/assets/icon.ico" \
   -DOUTFILE="$OUT/windows/ActionTunnel-$VERSION-Setup.exe" "$SRC/packaging/windows/ActionTunnel.nsi"
 
+# keep only the previous release's .deb/.spk next to the new one (older ones stay in git history)
+prune_old() { ls -1 $1 2>/dev/null | grep -v -e "_${VERSION}_" -e "-${VERSION}-" | sort -V | head -n -1 | xargs -r rm -f; }
+prune_old "$OUT/synology/ActionTunnel-*-x86_64.spk"
+prune_old "$OUT/linux-x64/actiontunnel_*_amd64.deb"
+prune_old "$OUT/raspberry-pi-arm64/actiontunnel_*_arm64.deb"
+
 echo "== Synology package (DSM 7, x86-64)"
 T="$(mktemp -d)"
 mkdir -p "$T/pkg/bin" "$T/pkg/ui/images" "$T/pkg/app" "$T/spk/scripts" "$T/spk/conf"
