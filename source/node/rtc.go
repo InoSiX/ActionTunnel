@@ -216,8 +216,8 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcMonitors.Lock()
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
-	codecs, _ := a.rtcCodecs() // 0.9.3: what this PC can send as video, best first
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs})
+	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
@@ -313,19 +313,35 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if err == nil {
 			if snd, err := pc.AddTrack(tr); err == nil {
 				s.video = tr
-				go func() { // the viewer asks for a fresh key frame after a loss (PLI/FIR)
+				go func() { // the viewer asks for a fresh key frame after a loss (PLI/FIR), and reports packet loss (RR)
+					var lastBW time.Time
 					for {
 						pkts, _, err := snd.ReadRTCP()
 						if err != nil {
 							return
 						}
+						maxLoss := -1
 						for _, p := range pkts {
-							switch p.(type) {
+							switch rp := p.(type) {
 							case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 								select {
 								case s.input <- `{"t":"kf"}`:
 								default:
 								}
+							case *rtcp.ReceiverReport:
+								for _, rr := range rp.Reports {
+									if int(rr.FractionLost) > maxLoss {
+										maxLoss = int(rr.FractionLost)
+									}
+								}
+							}
+						}
+						if maxLoss >= 0 && time.Since(lastBW) >= 750*time.Millisecond {
+							lastBW = time.Now()
+							lossPct := float64(maxLoss) * 100.0 / 256.0
+							select {
+							case s.input <- fmt.Sprintf(`{"t":"bw","loss":%.1f}`, lossPct):
+							default:
 							}
 						}
 					}
