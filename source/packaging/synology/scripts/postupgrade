@@ -1,2 +1,8 @@
 #!/bin/sh
+if [ ! -S "$SYNOPKG_PKGVAR/dsm-helper.sock" ]; then
+  cat <<'EOF' >> "$SYNOPKG_TEMP_LOGFILE" 2>/dev/null
+Optional: to enable automatic DSM shared folder creation and one-click folder permissions, add a root Boot-up task in DSM Task Scheduler:
+  /var/packages/ActionTunnel/target/bin/actiontunnel -dsm-helper -data /var/packages/ActionTunnel/var
+EOF
+fi
 exit 0

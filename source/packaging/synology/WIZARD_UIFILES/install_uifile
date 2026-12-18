@@ -31,4 +31,15 @@
     "desc": "Password (10 characters or more for a new master account)",
     "subitems": [{"key": "wiz_password", "desc": "Password"}]
   }]
+}, {
+  "step_title": "Optional: Automatic folder permissions (DSM 7)",
+  "items": [{
+    "type": "textfield",
+    "desc": "DSM 7 runs third-party packages as an unprivileged user (ActionTunnel). To let Action Tunnel grant itself folder permissions and create DSM shared folders without clicking through Control Panel, you can either link the Synology NAS addon later, or add a one-time Boot-up Task Scheduler script as root (Control Panel > Task Scheduler > Create > Triggered Task > User-defined script > User: root, Event: Boot-up) with the command below:",
+    "subitems": [{
+      "key": "wiz_helper_cmd",
+      "desc": "Root Task Scheduler command (copy if desired; also shown in Settings > Shared folders)",
+      "defaultValue": "/var/packages/ActionTunnel/target/bin/actiontunnel -dsm-helper -data /var/packages/ActionTunnel/var"
+    }]
+  }]
 }]

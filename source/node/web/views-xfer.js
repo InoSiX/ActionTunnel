@@ -50,21 +50,38 @@ const xfVidThumb=(P,n)=>P.vthumbs&&/\.(mp4|mkv|avi|mov|wmv|m4v|webm|ts|mpg|mpeg|
 const xfLocRoot=loc=>{const p=(loc||"").split("/");return p[0]==="n"?p.length>=3:p[0]==="s"&&p.length>=2};
 function xfLabel(loc){if(!loc)return"Home";const p=loc.split("/");if(p[0]==="n"&&p.length===2)return nodeName(p[1]);return locLabel(loc).split(" / ").pop()||loc}
 
-// 0.9.1b: a shared folder whose place on the device is gone (a removed drive, a deleted or
-// renamed folder, a disconnected share) is marked everywhere: red in the sidebar and on its
-// tile, a large banner in a pane that shows it, and drops onto it are refused up front.
+// 0.9.1b / 0.9.7: distinguish a missing/wrong published path from a permission refusal
+// so the user gets explicit diagnostics (and a one-click Synology grant button) instead of
+// a single generic error.
 const xfRootOf=loc=>{const p=(loc||"").split("/");return p[0]==="n"?p.slice(0,3).join("/"):p.slice(0,2).join("/")};
-const xfBadMsg=e=>/not available|cannot find|no such file|not exist/i.test(e||"");
+const xfBadReason=e=>{const d=e&&e.data;if(d&&(d.reason==="missing_path"||d.reason==="no_permission"))return d.reason;const m=typeof e==="string"?e:(e&&e.message)||"";if(/no permission|permission denied|access is denied/i.test(m))return"no_permission";if(/not available|cannot find|no such file|not exist|does not exist/i.test(m))return"missing_path";return""};
+const xfBadMsg=e=>!!xfBadReason(e);
 const xfBad=loc=>xfLocRoot(loc)?XF.bad.get(xfRootOf(loc)):undefined;
-function xfMark(loc,bad,msg){const r=xfRootOf(loc),was=XF.bad.has(r);if(bad)XF.bad.set(r,msg||"the folder is not available");else XF.bad.delete(r);if(was!==!!bad){xfSide();[0,1].forEach(i=>{const P=XF.panes[i];if(!xfLocRoot(P.loc)||xfRootOf(P.loc)===r)xfPane(i)})}}
+const xfBadLabel=b=>b&&b.reason==="no_permission"?"No permission":"Path not found";
+function xfBadInfo(e){if(e&&typeof e==="object"&&e.reason)return e;const d=(e&&e.data)||{},reason=xfBadReason(e)||"missing_path",msg=typeof e==="string"?e:(e&&e.message)||d.error||"the folder is not available";return {reason,msg,path:d.path||"",os:d.os||"",canGrant:!!d.canGrant,hasHelper:!!d.hasHelper,hasDSMAddon:!!d.hasDSMAddon,helperCmd:d.helperCmd||""}}
+function xfMark(loc,bad,err){const r=xfRootOf(loc),prev=XF.bad.get(r);if(bad){const info=xfBadInfo(err);XF.bad.set(r,info);if(!prev||prev.reason!==info.reason||prev.path!==info.path||prev.canGrant!==info.canGrant){xfSide();[0,1].forEach(i=>{const P=XF.panes[i];if(!xfLocRoot(P.loc)||xfRootOf(P.loc)===r)xfPane(i)})}}else if(prev){XF.bad.delete(r);xfSide();[0,1].forEach(i=>{const P=XF.panes[i];if(!xfLocRoot(P.loc)||xfRootOf(P.loc)===r)xfPane(i)})}}
 async function xfProbe(){if(!XF.roots)return;for(const n of XF.roots.nodes){if(!n.online)continue;for(const f of n.folders){const loc=`n/${n.id}/${f}`;
- try{await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));xfMark(loc,false)}catch(e){if(xfBadMsg(e.message))xfMark(loc,true,e.message)}}}}
-function xfBadBanner(loc){const p=xfRootOf(loc).split("/"),dev=p[0]==="n"?nodeName(p[1]):"",f=p[0]==="n"?p[2]:xfLabel(xfRootOf(loc));
- return `<div class="xbad" role="alert">${svg("warn",28)}<div><b>The shared folder “${esc(f)}”${dev?` on ${esc(dev)}`:""} is not available</b>
-  <p>Its place on the device is missing or can't be reached: a drive that was removed, a folder that was deleted or renamed, or a network share that is disconnected. Nothing can be copied or uploaded here until it is back.</p>
-  <p class="xs">Fix it on that device, or change its path in Settings › Shared folders.</p>
-  <button class="xbtn" data-xf="retry">${svg("refresh",14)}Check again</button></div></div>`}
-function xfRefuse(loc){const p=xfRootOf(loc).split("/");dialog({title:"That folder is not available",cancel:"Close",body:`<p class="small">The shared folder <b>${esc(p[0]==="n"?p[2]:xfLabel(loc))}</b>${p[0]==="n"?` on <b>${esc(nodeName(p[1]))}</b>`:""} can't be reached right now, so nothing was copied or uploaded.</p><p class="xs muted">Its place on the device is missing (a removed drive, or a deleted or renamed folder) or a network share is disconnected. Fix it on that device, or change its path in Settings › Shared folders.</p>`})}
+ try{await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));xfMark(loc,false)}catch(e){if(xfBadMsg(e))xfMark(loc,true,e)}}}}
+function xfBadBanner(loc,i){const r=xfRootOf(loc),info=XF.bad.get(r)||{reason:"missing_path"},p=r.split("/"),nid=p[0]==="n"?p[1]:"",dev=nid?nodeName(nid):"",f=nid?p[2]:xfLabel(r),pi=i!=null?` data-i="${i}"`:"";
+ if(info.reason==="no_permission"){
+  const grantBtn=info.canGrant&&nid&&can("devices.config",nid)?`<button class="xbtn pri" data-xf="grantPerm"${pi} data-loc="${esc(r)}">${svg("check",14)}Grant permission</button>`:"";
+  const helperTip=info.os==="synology"&&!info.hasHelper&&info.helperCmd?`<details class="xs" style="margin-top:8px"><summary style="cursor:pointer">Option: set up the Synology root Task Scheduler helper (one-time)</summary><p style="margin:6px 0 4px">In DSM: <b>Control Panel › Task Scheduler › Create › Triggered Task › User-defined script</b> (User: <b>root</b>, Event: <b>Boot-up</b>), paste this command, save, and run it once:</p><div class="row nowrap" style="gap:6px;align-items:center"><code style="user-select:all;word-break:break-all;flex:1">${esc(info.helperCmd)}</code><button class="xbtn" type="button" data-xf="copyCmd" data-cmd="${esc(info.helperCmd)}">Copy</button></div></details>`:"";
+  const manualHint=info.os==="synology"&&!info.canGrant?`<p class="xs">Link your Synology NAS in <b>Addons › Add › Synology NAS</b> (or set up the root Task Scheduler helper below) for one-click permission grants, or grant <b>ActionTunnel</b> Read/Write in DSM Control Panel › Shared Folder › Edit › Permissions › System internal user.</p>`:`<p class="xs">${info.hasHelper?"Action Tunnel's Synology root helper is active and can grant access directly.":info.hasDSMAddon?"Your Synology NAS addon is linked and can grant ActionTunnel Read/Write access via DSM.":"Grant the Action Tunnel service account read/write permission on this folder, then check again."}</p>`;
+  return `<div class="xbad" role="alert">${svg("warn",28)}<div><b>No permission to open “${esc(f)}”${dev?` on ${esc(dev)}`:""}</b>
+   <p>The folder exists${info.path?` at <code>${esc(info.path)}</code>`:""}, but Action Tunnel does not have permission to read it.</p>
+   ${manualHint}
+   <div class="row" style="gap:8px;margin-top:6px">${grantBtn}<button class="xbtn" data-xf="retry"${pi}>${svg("refresh",14)}Check again</button></div>${helperTip}</div></div>`;
+ }
+ return `<div class="xbad" role="alert">${svg("warn",28)}<div><b>Published path not found for “${esc(f)}”${dev?` on ${esc(dev)}`:""}</b>
+  <p>${info.path?`Action Tunnel is configured to open <code>${esc(info.path)}</code>, which does not exist${dev?` on ${esc(dev)}`:""}.`:`The configured path for this shared folder does not exist${dev?` on ${esc(dev)}`:""}.`} The drive may be disconnected, the folder may have been renamed, or its volume number may have changed.</p>
+  <p class="xs">Update the path in <b>Settings › Shared folders</b>${dev?` on ${esc(dev)}`:""}, or reconnect the drive.</p>
+  <div class="row" style="gap:8px;margin-top:6px"><button class="xbtn" data-xf="retry"${pi}>${svg("refresh",14)}Check again</button></div></div></div>`}
+function xfRefuse(loc){const r=xfRootOf(loc),info=XF.bad.get(r)||{reason:"missing_path"},p=r.split("/"),name=p[0]==="n"?p[2]:xfLabel(loc),dev=p[0]==="n"?nodeName(p[1]):"";
+ if(info.reason==="no_permission"){
+  dialog({title:"No permission for that folder",cancel:"Close",body:`<p class="small">Action Tunnel does not have permission to access <b>${esc(name)}</b>${dev?` on <b>${esc(dev)}</b>`:""}${info.path?` (<code>${esc(info.path)}</code>)`:""}, so nothing was copied or uploaded.</p><p class="xs muted">Open the folder to grant permission (if your Synology NAS is linked or the root helper is running), or grant ActionTunnel Read/Write access in DSM Control Panel.</p>`});
+  return;
+ }
+ dialog({title:"Published path not found",cancel:"Close",body:`<p class="small">The configured path for <b>${esc(name)}</b>${dev?` on <b>${esc(dev)}</b>`:""}${info.path?` (<code>${esc(info.path)}</code>)`:""} does not exist right now, so nothing was copied or uploaded.</p><p class="xs muted">Reconnect the drive, or update the folder's path in Settings › Shared folders.</p>`})}
 
 VIEWS.xfer=V=>{if(!POP){ACT.popOut("xfer");V.innerHTML=`<p class="empty">The file transfer window opened on its own. <button class="btn" data-act="xferOpen">Open it again</button></p>`;return}return xfMount(V,true)};
 // the explorer view: in its own window (pop) or in the Files tab (inline, with the switch back)
@@ -105,7 +122,7 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
   if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
   if(P.focus){const f=P.focus;P.focus="";if(P.ents.some(e=>e.name===f)){P.sel=new Set([f]);P.anchor=f;xfPane(i);xfFocusShow(i,f);return}}}
- catch(e){if(P.gen!==gen)return;P.loading=false;if(xfBadMsg(e.message)){P.ents=[];P.err=e.message;xfMark(loc,true,e.message);xfPane(i);return}if(quiet)return;P.ents=[];P.err=e.message}
+ catch(e){if(P.gen!==gen)return;P.loading=false;if(xfBadMsg(e)){P.ents=[];P.err=e.message;xfMark(loc,true,e);xfPane(i);return}if(quiet)return;P.ents=[];P.err=e.message}
  xfPane(i)}
 async function xfWatchFfmpeg(i,loc,gen){const P=XF.panes[i],node=loc.split("/")[1];if(!node||P.ffWatching)return;P.ffWatching=true;
  try{for(let k=0;k<60;k++){await sleep(2500);if(P.gen!==gen||P.loc!==loc)return;
@@ -151,12 +168,12 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;c
   <button class="xb sm" data-xf="send" data-i="${i}" title="${i?"Copy the selected items to the source pane":"Copy the selected items to the destination pane"}" aria-label="Copy to the other pane" ${P.sel.size&&xfLocRoot(P.loc)&&xfLocRoot(XF.panes[1-i].loc)?"":"disabled"}>${svg(i?"back":"fwd",14)}</button></div>
   ${P.cached?`<div class="xnote">This device is asleep. Showing its saved index from ${ago(P.indexAt)}. Transfers wake it first.</div>`:""}
   ${!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="installing"?`<div class="xnote">Installing ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))} for video thumbnails… <button class="xlink" data-xf="deps" data-i="${i}">Programs</button></div>`:!P.cached&&P.loc.startsWith("n/")&&P.ffmpegState==="missing"?`<div class="xnote">Video thumbnails need ffmpeg on ${esc(nodeName(P.loc.split("/")[1]))}. <button class="xlink" data-xf="instffmpeg" data-i="${i}">Install ffmpeg</button></div>`:""}
-  ${bad?xfBadBanner(P.loc):""}<div class="xdz">Drop on empty space: add to ${esc(xfLabel(P.loc))} · on a folder: add into it</div><div class="xbody${list?" list":""}" tabindex="0">${bad?"":P.loading?'<p class="empty">Loading…</p>':P.err?`<p class="empty">${esc(P.err)}</p>`:!vis.length?`<p class="empty">${P.ents.length?"Nothing matches the filter":"This folder is empty. Drop files here to upload them."}</p>`:
+  ${bad?xfBadBanner(P.loc,i):""}<div class="xdz">Drop on empty space: add to ${esc(xfLabel(P.loc))} · on a folder: add into it</div><div class="xbody${list?" list":""}" tabindex="0">${bad?"":P.loading?'<p class="empty">Loading…</p>':P.err?`<p class="empty">${esc(P.err)}</p>`:!vis.length?`<p class="empty">${P.ents.length?"Nothing matches the filter":"This folder is empty. Drop files here to upload them."}</p>`:
   (list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+vis.map(e=>{const sel=P.sel.has(e.name),dl=e.dir&&(e.vloc?xfLocRoot(e.vloc):!P.cached)?xfEntLoc(P,e):"",
    sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size),fb=e.dir||e.dev||e.store?"":esc(xfPage(z,e));
    const ub=e.vloc&&xfBad(e.vloc)?" unav":"";
    return list?`<div class="xrow xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
-    :`<div class="xtile xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${e.vloc&&xfBad(e.vloc)?'<span class="xsub xred">'+svg("warn",12)+' Not available</span>':e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
+    :`<div class="xtile xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${e.vloc&&xfBad(e.vloc)?'<span class="xsub xred">'+svg("warn",12)+' '+esc(xfBadLabel(xfBad(e.vloc)))+'</span>':e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
  xfThumbQueue(el);
  if(XF.act===i){xfInfo();xfStatus()}}
 function xfDrawAll(){[0,1].forEach(xfPane);xfSide()}
@@ -165,9 +182,9 @@ function xfDrawAll(){[0,1].forEach(xfPane);xfSide()}
 function xfSide(){const el=$("#xside");if(!el.isConnected)return;const cur=XF.panes[XF.act].loc,self=XF.roots.self;
  const it=(loc,ic,label,extra,cls)=>`<button class="xsi${cur===loc?" on":""} ${cls||""}" data-xgo="${esc(loc)}" ${xfLocRoot(loc)?`data-dloc="${esc(loc)}"`:""} title="${esc(label)}">${ic}<span class="ell">${esc(label)}</span>${extra||""}</button>`;
  el.innerHTML=it("",`<span class="xsic" style="color:#f0a93b">${svg("home",16)}</span>`,"Home")+
-  (XF.favs.length?`<div class="xsh">Favorites</div>`+XF.favs.map(l=>it(l,`<span class="xsic" style="color:#f5c542">${svg("star",15)}</span>`,xfLabel(l),xfBad(l)?`<small class="xred" title="Not available">${svg("warn",14)}</small>`:"",xfBad(l)?"fav unav":"fav")).join(""):"")+
+  (XF.favs.length?`<div class="xsh">Favorites</div>`+XF.favs.map(l=>it(l,`<span class="xsic" style="color:#f5c542">${svg("star",15)}</span>`,xfLabel(l),xfBad(l)?`<small class="xred" title="${esc(xfBadLabel(xfBad(l)))}">${svg("warn",14)}</small>`:"",xfBad(l)?"fav unav":"fav")).join(""):"")+
   `<div class="xsh">Devices${XF.tree?" · folder tree":""}</div>`+(XF.tree?xfTreeHTML(cur):XF.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).map(n=>{const nd=nodeById(n.id)||n,open=n.id===self||XF.panes.some(P=>P.loc===("n/"+n.id)||P.loc.startsWith("n/"+n.id+"/"));
-   return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,(n.id===self?'<small>this PC</small>':"")+(n.online?"":'<i class="dot off"></i>'))+(open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,xfBad(`n/${n.id}/${f}`)?`<small class="xred" title="Not available">${svg("warn",14)}</small>`:"",xfBad(`n/${n.id}/${f}`)?"sub unav":"sub")).join(""):"")}).join(""))+
+   return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,(n.id===self?'<small>this PC</small>':"")+(n.online?"":'<i class="dot off"></i>'))+(open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,xfBad(`n/${n.id}/${f}`)?`<small class="xred" title="${esc(xfBadLabel(xfBad(`n/${n.id}/${f}`)))}">${svg("warn",14)}</small>`:"",xfBad(`n/${n.id}/${f}`)?"sub unav":"sub")).join(""):"")}).join(""))+
   (XF.roots.storage.length?`<div class="xsh">Storage</div>`+XF.roots.storage.map(s=>it("s/"+s.id,`<span class="xsic">${svg(s.type==="cloud"?"cloud":"nas",16)}</span>`,s.name,s.free?`<small>${bytes(s.free)} free</small>`:"")).join(""):"")}
 
 // ---- the Info pane: a preview and the details of what is selected ----
@@ -186,7 +203,7 @@ async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return
  if(sel.length>1){const tot=sel.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);el.innerHTML=h+`<div class="xprev multi">${xfFolder(56)}${xfPage(56,{name:"x.jpg"})}</div><div class="xiname">${sel.length} items selected</div>`+kv([["Folders",String(sel.filter(e=>e.dir).length)],["Files",String(sel.filter(e=>!e.dir).length)],["Total size",bytes(tot)+(sel.some(e=>e.dir&&!e.tree)?"+":"")]])+`<p class="xhint">Drag them to the other pane, or onto a folder, to copy or move them.</p>`;return}
  const tot=P.ents.reduce((a,e)=>a+((e.dir?e.tree:e.size)||0),0);
  el.innerHTML=h+`<div class="xprev">${!P.loc?`<span class="xdev">${svg("home",72)}</span>`:xfFolder(96,P.loc.split("/").length===2&&P.loc[0]==="n"?"#4a9eef":undefined)}</div><div class="xiname">${esc(xfLabel(P.loc))}</div>`+
-  kv([xfBad(P.loc)?["Status",`<span class="xred">${svg("warn",12)} Not available</span>`]:null,["Items",String(P.ents.length)],["Size",xfLocRoot(P.loc)?bytes(tot)+(P.ents.some(e=>e.dir&&!e.tree)?"+":""):""],["Location",xfLocRoot(P.loc)?esc(locLabel(P.loc)):""]])+
+  kv([xfBad(P.loc)?["Status",`<span class="xred">${svg("warn",12)} ${esc(xfBadLabel(xfBad(P.loc)))}</span>`]:null,["Items",String(P.ents.length)],["Size",xfLocRoot(P.loc)?bytes(tot)+(P.ents.some(e=>e.dir&&!e.tree)?"+":""):""],["Location",xfLocRoot(P.loc)?esc(locLabel(P.loc)):""]])+
   `<p class="xhint">Drag files from your computer onto a folder or a pane to upload them there.</p>`}
 
 // ---- the status bar: counts, transfers and uploads, view and icon size ----
@@ -232,7 +249,7 @@ async function xfUpload(dst,list){if(xfBad(dst)){xfRefuse(dst);return}if(XF.up){
    while(!U.stop&&(off<f.size||(off===0&&f.size===0))){const blob=f.slice(off,Math.min(off+(8<<20),f.size));
     const r=await fetch("/api/fs/write?loc="+encodeURIComponent(loc)+"&off="+off,{method:"PUT",headers:{"X-AT":"1"},body:blob,credentials:"same-origin"});
     if(r.status===409){const j=await r.json().catch(()=>({}));if(typeof j.size!=="number"||j.size>f.size){bad++;break}off=j.size;continue}
-    if(!r.ok){const j=await r.json().catch(()=>({}));if(xfBadMsg(j.error)){xfMark(dst,true,j.error);U.stop=true;U.gone=true;break}toast(`${x.rel}: ${j.error||"upload failed ("+r.status+")"}`,6000);bad++;break}
+    if(!r.ok){const j=await r.json().catch(()=>({}));if(xfBadMsg({message:j.error,data:j})){xfMark(dst,true,{message:j.error,data:j});U.stop=true;U.gone=true;break}toast(`${x.rel}: ${j.error||"upload failed ("+r.status+")"}`,6000);bad++;break}
     off+=blob.size;U.done=base+off;if(Date.now()-last>400){last=Date.now();xfStatus()}if(f.size===0)break}
    U.done=base+f.size}}
  finally{XF.up=null;xfStatus()}
@@ -257,7 +274,10 @@ function xfWire(V){const W=$("#xw");
    else if(k==="list"||k==="grid"){XF.view=k;xfSave();[0,1].forEach(xfPane);xfStatus()}
    else if(k==="zin")xfZoom(xfZi(XF.zoom)+1);else if(k==="zout")xfZoom(xfZi(XF.zoom)-1);
    else if(k==="tree")xfTreeShow(!XF.tree);
-   else if(k==="retry"){xfLoad(i);xfProbe()}else if(k==="classic")ACT.filesView("classic");else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
+   else if(k==="retry"){xfLoad(i);xfProbe()}
+   else if(k==="grantPerm"){const loc=b.dataset.loc||xfRootOf(P.loc),info=XF.bad.get(loc)||{},p=loc.split("/"),nid=p[0]==="n"?p[1]:"",fname=p[0]==="n"?p[2]:"";if(!nid)return;b.disabled=true;b.textContent="Granting…";api("/api/dsm/folder/grant","POST",{folder:fname,path:info.path||"",inherit:true},nid).then(r=>{toast("Permission granted via "+(r.via==="helper"?"Synology root helper":"Synology DSM"));xfMark(loc,false);xfLoad(i);xfProbe()}).catch(err=>{b.disabled=false;b.innerHTML=`${svg("check",14)}Grant permission`;toast(err.message,7000)})}
+   else if(k==="copyCmd"){const cmd=b.dataset.cmd||"";if(cmd&&navigator.clipboard){navigator.clipboard.writeText(cmd).then(()=>toast("Command copied")).catch(()=>toast("Select and copy the command",4000))}}
+   else if(k==="classic")ACT.filesView("classic");else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
    else if(k==="deps"){const n=P.loc.split("/")[1];if(n)ACT.depsOpen(n)}
    else if(k==="instffmpeg"){const n=P.loc.split("/")[1];if(n){api("/api/deps/install","POST",{id:"ffmpeg"},n).then(()=>{P.ffmpegState="installing";xfPane(i);xfWatchFfmpeg(i,P.loc,P.gen)}).catch(err=>toast(err.message,6000))}}return}
   const tg=e.target.closest("[data-xtog]");if(tg){e.stopPropagation();xfTreeToggle(tg.dataset.xtog);return}
@@ -293,7 +313,7 @@ function xfWire(V){const W=$("#xw");
    if(XD.src.names.some(n=>d.loc===joinLoc(XD.src.loc,n)||d.loc.startsWith(joinLoc(XD.src.loc,n)+"/")))return null}return d};
  W.addEventListener("dragover",e=>{const ext=!XD.src&&[...(e.dataTransfer.types||[])].includes("Files");if(!XD.src&&!ext)return;
   e.preventDefault();clear();W.classList.add("dragging");clearTimeout(XF.dgt);XF.dgt=setTimeout(()=>W.classList.remove("dragging"),400);const d=target(e);if(!d){e.dataTransfer.dropEffect="none";dragTip("");return}
-  if(xfBad(d.loc)){e.dataTransfer.dropEffect="none";(d.tile||d.el).classList.add("xno");dragTip("✕ Not available: "+xfLabel(xfRootOf(d.loc)),e.clientX,e.clientY);const t=document.getElementById("fdtip");if(t)t.classList.add("xnotip");return}
+  if(xfBad(d.loc)){e.dataTransfer.dropEffect="none";(d.tile||d.el).classList.add("xno");dragTip("✕ "+xfBadLabel(xfBad(d.loc))+": "+xfLabel(xfRootOf(d.loc)),e.clientX,e.clientY);const t=document.getElementById("fdtip");if(t)t.classList.add("xnotip");return}
   e.dataTransfer.dropEffect=XD.src?"move":"copy";(d.tile||d.el.classList.contains("xsi")||d.el.classList.contains("xcrumb")?d.el:d.pane||d.el).classList.add("xover");
   dragTip((XD.src?"Place in ":"Upload to ")+xfLabel(d.loc),e.clientX,e.clientY)});
  W.addEventListener("dragleave",e=>{if(!e.relatedTarget||!W.contains(e.relatedTarget)){clear();dragTip("")}});

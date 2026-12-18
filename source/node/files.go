@@ -196,6 +196,24 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	ents, err := st.List(l.Path)
 	if err != nil {
+		var fae *folderAccessError
+		if errors.As(err, &fae) {
+			hasHelper, hasAddon, taskCmd := a.dsmFolderGrantInfo()
+			payload := map[string]any{
+				"error":  fae.Msg,
+				"reason": fae.Reason,
+				"path":   fae.Path,
+				"os":     osName(),
+			}
+			if fae.Reason == "no_permission" && (osName() == "synology" || isDSM()) {
+				payload["hasHelper"] = hasHelper
+				payload["hasDSMAddon"] = hasAddon
+				payload["canGrant"] = hasHelper || hasAddon
+				payload["helperCmd"] = taskCmd
+			}
+			writeJSON(w, 400, payload)
+			return
+		}
 		fail(w, 400, err.Error())
 		return
 	}

@@ -388,9 +388,17 @@ func main() {
 	recLocal := flag.Bool("recover-local", false, "lost the recovery card: a code to ask for a new one on this Cluster Master (administrator)")
 	cgi := flag.Bool("cgi", false, "relay one request from the Synology DSM window (used by the package)")
 	wizard := flag.Bool("firstrun-from-env", false, "store the Synology install wizard's answers (used by the package)")
+	dsmHelper := flag.Bool("dsm-helper", false, "run the privileged Synology DSM folder/ACL helper (started as root via Task Scheduler)")
 	flag.Parse()
 	if *cgi || strings.HasSuffix(os.Args[0], ".cgi") {
 		runCGI(*dataDir)
+		return
+	}
+	if *dsmHelper {
+		if err := runDSMHelper(*dataDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if *wizard {
@@ -943,6 +951,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/folders", node("devices.config", a.hFolderAdd))
 	m.HandleFunc("DELETE /api/folders", node("devices.config", a.hFolderDel))
 	m.HandleFunc("PUT /api/folders", node("devices.config", a.hFolderEdit))
+	m.HandleFunc("GET /api/dsm/helper/status", node("devices.config", a.hDSMHelperStatus))
+	m.HandleFunc("POST /api/dsm/folder/grant", node("devices.config", a.hDSMFolderGrant))
+	m.HandleFunc("POST /api/dsm/share/create", node("devices.config", a.hDSMShareCreate))
 	m.HandleFunc("GET /api/fs/shares", node("files.read", a.hShares))
 	m.HandleFunc("POST /api/tools/ping", node("net.diag", a.hPing))
 	m.HandleFunc("POST /api/tools/trace", node("net.diag", a.hTrace))
