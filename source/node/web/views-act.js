@@ -234,6 +234,11 @@ function mbDock(){
   <div class="vdbtns"><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button><button class="btn sm danger" data-act="mbBye">Disconnect</button></div></div>`}
 try{MB.cfg=JSON.parse(localStorage.getItem("at_mumble")||"{}");if(MB.cfg&&"password" in MB.cfg){delete MB.cfg.password;localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}}catch(e){}
 function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></section>`;mbDraw()}
+// 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
+VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
+VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ const el=$("#vkpv");el.ondblclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else el.requestFullscreen&&el.requestFullscreen()};VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
  const h=mbHandTake();if(h&&!MB.me)mbConnect(h.v,h);mbDraw();mbFit();
