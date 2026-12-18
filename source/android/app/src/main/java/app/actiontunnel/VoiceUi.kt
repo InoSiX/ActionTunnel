@@ -2,12 +2,18 @@
 
 package app.actiontunnel
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
@@ -17,15 +23,29 @@ import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.StopScreenShare
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -254,6 +274,20 @@ fun VoiceScreen() {
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (VoiceScreenShare.active) {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Outlined.ScreenShare, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton({ VoiceScreenShare.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Stop", fontSize = 12.sp, color = crit())
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             // shared screens in this channel (inline above the tabs, with fullscreen & hide)
             if (visibleSharers.isNotEmpty() && fullscreenSession == null) {
                 VoiceScreenShares(visibleSharers, onFullscreen = { fullscreenSession = it }, onHide = { v.setShareHidden(it, true) })
@@ -297,11 +331,18 @@ fun VoiceScreen() {
                     desc = if (v.deaf) "Undeafen" else "Deafen",
                     onClick = { v.toggleDeaf() },
                 )
+                VoiceIconToggle(
+                    on = VoiceScreenShare.active,
+                    icon = if (VoiceScreenShare.active) Icons.Outlined.StopScreenShare else Icons.Outlined.ScreenShare,
+                    desc = if (VoiceScreenShare.active) "Stop sharing screen" else "Share screen",
+                    onClick = { VoiceScreenShare.toggle(AppState.ctx) },
+                )
                 IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(40.dp)) {
                     Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp))
                 }
             }
         }
+        if (VoiceScreenShare.err.isNotEmpty()) Text(VoiceScreenShare.err, fontSize = 12.sp, color = crit())
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
         if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
     }
@@ -389,13 +430,72 @@ private fun ScreenSurface(session: Long, codec: String, modifier: Modifier) {
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
 @Composable
 private fun FullscreenShareDialog(session: Long, name: String, codec: String, onDismiss: () -> Unit) {
     val st = ScreenViewer.state(session, codec)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val ctx = LocalContext.current
+    var landscape by remember { mutableStateOf(false) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    DisposableEffect(landscape) {
+        val act = ctx.findActivity()
+        if (landscape) act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val win = (view.parent as? DialogWindowProvider)?.window
+            if (win != null) {
+                val ctl = WindowCompat.getInsetsController(win, view)
+                ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctl.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                val win2 = (view.parent as? DialogWindowProvider)?.window
+                if (win2 != null) {
+                    WindowCompat.getInsetsController(win2, view).show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero })
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (scale * zoom).coerceIn(1f, 4f)
+                        scale = next
+                        offset = if (next <= 1.01f) Offset.Zero else offset + pan
+                    }
+                }
+        ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Box(Modifier.fillMaxWidth().aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = true)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = true)
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y,
+                        )
+                ) {
                     ScreenSurface(session, codec, Modifier.fillMaxSize())
                 }
             }
@@ -407,6 +507,9 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, on
             Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("$name's screen", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton({ landscape = !landscape }) {
+                    Icon(Icons.Outlined.ScreenRotation, if (landscape) "Portrait" else "Landscape", tint = Color.White)
+                }
                 IconButton(onDismiss) { Icon(Icons.Outlined.CloseFullscreen, "Exit full screen", tint = Color.White) }
             }
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.Center) {

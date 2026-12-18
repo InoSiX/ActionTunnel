@@ -101,6 +101,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
 
+        <!-- screen sharing from this phone into a voice channel -->
+        <service
+            android:name=".VoiceShareService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <!-- keeps uploads and phone backup going with the app in the background (0.7.5) -->
         <service
             android:name=".TransferService"
