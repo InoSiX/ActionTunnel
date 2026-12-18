@@ -36,7 +36,7 @@ import (
 
 const (
 	defaultDropProxyName = "drop"
-	dropMaxChunkBytes    = 8 << 20 // 8 MiB max per chunk request
+	dropMaxChunkBytes    = 16 << 20 // 16 MiB max per chunk request
 	dropHeadroomBytes    = 16 << 20
 	dropMaxJobs          = 200
 	dropStaleTransferSec = 45
