@@ -613,6 +613,9 @@ func (a *App) validKind(r, prev *Record) error {
 	if r.Kind == "ipban" { // 0.9.2: blocked internet addresses (ipban.go)
 		return a.validIPBan(r, prev)
 	}
+	if r.Kind == "flood" { // 0.9.9: a device in attack mode (floodguard.go)
+		return a.validFloodRec(r, prev)
+	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)
 	}

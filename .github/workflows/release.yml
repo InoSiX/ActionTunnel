@@ -33,7 +33,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.27.x"
+          check-latest: true # the newest patch release (security fixes), not an older cached one
           cache: false
 
       - uses: actions/setup-dotnet@v4

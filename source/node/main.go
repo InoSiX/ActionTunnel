@@ -648,11 +648,16 @@ func (a *App) listen() []*http.Server {
 	a.mu.Lock()
 	a.rootH = h
 	a.mu.Unlock()
+	go a.floodLoop() // 0.9.9: flood guard (floodguard.go)
 	for _, ad := range addrs {
-		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
+		s := &http.Server{Addr: ad, Handler: a.floodWrap(h), TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 		out = append(out, s)
 		go func(s *http.Server) {
-			if err := s.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ln, err := a.guardListen(s.Addr)
+			if err == nil {
+				err = s.ServeTLS(ln, "", "")
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logf("cannot listen on %s: %v", s.Addr, err)
 				if len(addrs) == 1 {
 					os.Exit(1)
@@ -806,7 +811,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
 	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                         // 0.9.2: blocked internet addresses (ipban.go)
-	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))                // lift a block
+	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift)) // lift a block
+	m.HandleFunc("GET /api/floodguard", site("users.manage", a.hFloodGuard))          // 0.9.9: flood guard (floodguard.go)
+	m.HandleFunc("POST /api/floodguard/end", site("users.manage", a.hFloodGuardEnd)) // end attack mode everywhere
 	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))                 // 0.8.9: the front door (frontdoor.go)
 	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))            // its settings (the master)
 	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch))     // the router's certificate, now

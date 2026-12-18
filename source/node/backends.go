@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -26,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hirochachacha/go-smb2"
+	"github.com/cloudsoda/go-smb2"
 	"github.com/jlaffaye/ftp"
 	"github.com/pkg/sftp"
 	"github.com/studio-b12/gowebdav"
@@ -93,7 +94,9 @@ func openSMB(r *StorageRec) (Store, error) {
 		return nil, err
 	}
 	d := &smb2.Dialer{Initiator: &smb2.NTLMInitiator{User: r.User, Password: r.Pass, Domain: r.Opts["domain"]}}
-	s, err := d.Dial(c)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	s, err := d.DialConn(ctx, c, hostPort(r, 445))
+	cancel()
 	if err != nil {
 		c.Close()
 		return nil, fmt.Errorf("SMB sign-in failed: %v", err)
