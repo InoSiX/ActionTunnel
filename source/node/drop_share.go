@@ -555,6 +555,7 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 	uses := sh.Uses
 	totalBytes := sh.TotalBytes
 	hasE2E := sh.E2EKey != ""
+	tunnel := sh.Tunnel
 	dropMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -579,9 +580,11 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 		"shareId":    shareID,
 		"title":      title,
 		"encrypted":  encrypted,
-		"e2e":        hasE2E,
-		"expiresAt":  expiresAt,
-		"maxUses":    maxUses,
+		"e2e":             hasE2E,
+		"expiresAt":       expiresAt,
+		"tunnelProvider":  tunnel,
+		"tunnelExpiresAt": dropTunnelExpiresAt(tunnel),
+		"maxUses":         maxUses,
 		"uses":       uses,
 		"sessionId":  sid,
 		"totalBytes": totalBytes,

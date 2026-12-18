@@ -59,6 +59,15 @@ textarea{min-height:76px;resize:vertical}
 .hide{display:none!important}
 .muted{color:var(--muted)}
 .small{font-size:13px}
+.expiry-box{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;border-radius:12px;margin-bottom:16px;background:rgba(91,140,255,.10);border:1px solid rgba(91,140,255,.35);flex-wrap:wrap}
+.expiry-box.warn{background:rgba(245,158,11,.13);border-color:rgba(245,158,11,.42)}
+.expiry-box.crit{background:rgba(240,82,82,.14);border-color:rgba(240,82,82,.45)}
+.expiry-left{display:flex;align-items:center;gap:12px}
+.expiry-lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.expiry-val{font-size:24px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--text);margin-top:2px}
+.expiry-box.warn .expiry-val{color:#fcd34d}
+.expiry-box.crit .expiry-val{color:#fca5a5}
+.expiry-sub{font-size:13px;color:var(--muted);text-align:right}
 </style>
 </head>
 <body>
@@ -110,7 +119,26 @@ async function e2eDecrypt(u8){
   return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv},e2eCryptoKey,ct));
 }
 
-const CHUNK_SIZE=2*1024*1024;
+const IS_LHR=/\.lhr\.life$/i.test(location.hostname);
+const CHUNK_SIZE=IS_LHR?192*1024:8*1024*1024;
+const CHUNK_CONCURRENCY=IS_LHR?1:4;
+
+function xhrUploadChunk(hdrs,payload,onProgress){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open("POST","/api/drop/chunk",true);
+    for(const[k,v]of Object.entries(hdrs))xhr.setRequestHeader(k,v);
+    xhr.upload.onprogress=e=>{if(e.lengthComputable&&onProgress)onProgress(e.loaded,e.total)};
+    xhr.onload=()=>{
+      let data={};
+      try{data=JSON.parse(xhr.responseText||"{}")}catch(_){}
+      resolve({ok:xhr.status>=200&&xhr.status<300,status:xhr.status,data});
+    };
+    xhr.onerror=()=>reject(new Error("Network error"));
+    xhr.ontimeout=()=>reject(new Error("Upload timed out"));
+    xhr.send(payload);
+  });
+}
 const S={info:null,err:"",files:[],uploading:false,done:false,paused:false,jobId:"",totalBytes:0,sentBytes:0,rateBps:0,startedAt:0,abort:false};
 
 function fmtBytes(b){
@@ -121,6 +149,65 @@ function fmtBytes(b){
   return(i===0?n:n.toFixed(n>=100?0:n>=10?1:2))+" "+u[i];
 }
 function fmtRate(bps){return bps>0?fmtBytes(bps)+"/s":"0 B/s"}
+
+function fmtCountdown(sec){
+  if(sec<=0)return"Expired";
+  const d=Math.floor(sec/86400);
+  const h=Math.floor((sec%86400)/3600);
+  const m=Math.floor((sec%3600)/60);
+  const s=sec%60;
+  const pad=n=>String(n).padStart(2,"0");
+  if(d>0)return`${d}d ${pad(h)}h ${pad(m)}m ${pad(s)}s`;
+  if(h>0)return`${h}h ${pad(m)}m ${pad(s)}s`;
+  if(m>0)return`${m}m ${pad(s)}s`;
+  return`${s}s`;
+}
+
+function effectiveExpiry(info){
+  if(!info)return{ts:0,viaTunnel:false};
+  const linkExp=info.expiresAt||0;
+  const tunExp=info.tunnelExpiresAt||0;
+  if(tunExp>0&&(linkExp<=0||tunExp<linkExp))return{ts:tunExp,viaTunnel:true};
+  return{ts:linkExp,viaTunnel:false};
+}
+
+function renderExpiryBox(){
+  if(!S.info||S.done)return"";
+  const exp=effectiveExpiry(S.info);
+  if(!exp.ts)return"";
+  const rem=Math.max(0,exp.ts-Math.floor(Date.now()/1000));
+  const cls=rem<=300?"crit":rem<=900?"warn":"";
+  const title=rem<=0?"Link Expired":(exp.viaTunnel?"Tunnel Link Expires In":"Link Expires In");
+  const sub=rem<=0
+    ?"Ask the sender for a new link."
+    :`Expires ${new Date(exp.ts*1000).toLocaleString()}${exp.viaTunnel?" (tunnel limit)":""}`;
+  return`<div id="expBox" class="expiry-box ${cls}" data-exp-ts="${exp.ts}" data-exp-tun="${exp.viaTunnel?"1":"0"}">
+    <div class="expiry-left">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div>
+        <div id="expLbl" class="expiry-lbl">${esc(title)}</div>
+        <div id="expVal" class="expiry-val">${esc(fmtCountdown(rem))}</div>
+      </div>
+    </div>
+    <div id="expSub" class="expiry-sub">${esc(sub)}</div>
+  </div>`;
+}
+
+function tickExpiry(){
+  const box=$("#expBox");
+  if(!box)return;
+  const ts=+box.dataset.expTs||0;
+  if(!ts)return;
+  const viaTun=box.dataset.expTun==="1";
+  const rem=Math.max(0,ts-Math.floor(Date.now()/1000));
+  const cls=rem<=300?"crit":rem<=900?"warn":"";
+  box.className="expiry-box"+(cls?" "+cls:"");
+  const lbl=$("#expLbl"),val=$("#expVal"),sub=$("#expSub");
+  if(lbl)lbl.textContent=rem<=0?"Link Expired":(viaTun?"Tunnel Link Expires In":"Link Expires In");
+  if(val)val.textContent=fmtCountdown(rem);
+  if(sub)sub.textContent=rem<=0?"Ask the sender for a new link.":`Expires ${new Date(ts*1000).toLocaleString()}${viaTun?" (tunnel limit)":""}`;
+}
+setInterval(tickExpiry,1000);
 
 function updateTLS(serverEncrypted){
   const b=$("#tlsBadge"),t=$("#tlsText");
@@ -271,6 +358,7 @@ function render(){
     ?`<div class="banner warn">This job already has ${S.info.files.length} file(s) on record. Re-selecting matching files will automatically resume where it left off.</div>`:"";
 
   el.innerHTML=`
+    ${renderExpiryBox()}
     <div class="card">
       ${prevNote}
       ${S.err?`<div class="banner crit">${esc(S.err)}</div>`:""}
@@ -341,69 +429,122 @@ async function startUpload(){
     for(const item of S.files){
       if(item.status==="completed")continue;
       item.status="uploading";
-      let offset=item.received||0;
-      while(offset<item.size){
-        const end=Math.min(offset+CHUNK_SIZE,item.size);
-        const blob=item.file.slice(offset,end);
+      let baseOffset=item.received||0;
+      const chunks=[];
+      for(let off=baseOffset;off<item.size;off+=CHUNK_SIZE){
+        chunks.push({offset:off,end:Math.min(off+CHUNK_SIZE,item.size)});
+      }
+      if(!chunks.length){
+        item.status="completed";
+        item.received=item.size;
+        refreshProgress();
+        continue;
+      }
+      // Keep the final chunk separate so it only runs after every earlier chunk succeeds,
+      // ensuring the server never renames .part_ before parallel writes finish.
+      const finalChunk=chunks.pop();
+      let contiguous=baseOffset;
+      let confirmedBytes=baseOffset;
+      const doneRanges=new Map();
+      const inFlight=new Map();
+      let winBytes=0,winT0=performance.now(),lastPaint=0;
+      let fatalErr=null;
+
+      const sumInFlight=()=>{let t=0;for(const v of inFlight.values())t+=v;return t};
+      const updateRate=(delta,force)=>{
+        winBytes+=delta;
+        const now=performance.now();
+        const dt=(now-winT0)/1000;
+        if(dt>=0.2||force){
+          const bps=Math.round(winBytes/Math.max(0.05,dt));
+          item.rateBps=bps;
+          S.rateBps=bps;
+          if(dt>=2.0){winBytes=0;winT0=now;}
+        }
+        if(force||now-lastPaint>=100){
+          lastPaint=now;
+          item.received=Math.min(item.size,confirmedBytes+sumInFlight());
+          refreshProgress();
+        }
+      };
+
+      const sendChunk=async(ch,isFinal)=>{
+        const sz=ch.end-ch.offset;
+        const blob=item.file.slice(ch.offset,ch.end);
         let payload=blob;
-        const hdrs={
-          "X-Drop-Token":TOKEN,
-          "X-Drop-Job":S.jobId,
-          "X-Drop-File":encodeURIComponent(item.name),
-          "X-Drop-Offset":String(offset),
-          "X-Drop-Size":String(item.size),
-          "X-Drop-Fingerprint":item.fingerprint,
-          "X-Drop-Rate":String(Math.round(S.rateBps))
-        };
         if(e2eCryptoKey){
           payload=await e2eEncrypt(new Uint8Array(await blob.arrayBuffer()));
-          hdrs["X-Drop-E2E"]="1";
         }
         let attempt=0;
         while(true){
+          if(fatalErr)throw fatalErr;
+          let prevLoaded=0;
+          inFlight.set(ch.offset,0);
           try{
-            const t0=performance.now();
-            const r=await fetch("/api/drop/chunk",{
-              method:"POST",
-              headers:hdrs,
-              body:payload
+            const hdrs={
+              "X-Drop-Token":TOKEN,
+              "X-Drop-Job":S.jobId,
+              "X-Drop-File":encodeURIComponent(item.name),
+              "X-Drop-Offset":String(ch.offset),
+              "X-Drop-Size":String(item.size),
+              "X-Drop-Fingerprint":item.fingerprint,
+              "X-Drop-Rate":String(Math.round(S.rateBps)),
+              "X-Drop-Committed":String(isFinal?item.size:(ch.offset<=contiguous?ch.end:contiguous))
+            };
+            if(e2eCryptoKey)hdrs["X-Drop-E2E"]="1";
+            const r=await xhrUploadChunk(hdrs,payload,(loaded,total)=>{
+              const scaled=total>0?Math.min(sz,Math.round(sz*(loaded/total))):Math.min(sz,loaded);
+              const d=Math.max(0,scaled-prevLoaded);
+              prevLoaded=scaled;
+              inFlight.set(ch.offset,scaled);
+              if(d>0)updateRate(d,false);
             });
-            const data=await r.json().catch(()=>({}));
+            const data=r.data||{};
             if(!r.ok){
               if(r.status===507||r.status===404||r.status===410){
                 throw Object.assign(new Error(data.error||"Upload stopped"),{fatal:true});
               }
-              throw new Error(data.error||"Chunk failed");
+              throw new Error(data.error||`HTTP ${r.status}`);
             }
-            const dt=Math.max(0.05,(performance.now()-t0)/1000);
-            const bps=Math.round((end-offset)/dt);
-            item.rateBps=bps;
-            S.rateBps=bps;
+            const rem=Math.max(0,sz-prevLoaded);
+            inFlight.delete(ch.offset);
+            confirmedBytes+=sz;
+            doneRanges.set(ch.offset,ch.end);
+            while(doneRanges.has(contiguous)){
+              const next=doneRanges.get(contiguous);
+              doneRanges.delete(contiguous);
+              contiguous=next;
+            }
             S.paused=false;
-            offset=data.received||end;
-            item.received=offset;
-            refreshProgress();
-            break;
+            updateRate(rem,true);
+            return;
           }catch(err){
-            if(err.fatal)throw err;
+            inFlight.delete(ch.offset);
+            if(err.fatal){fatalErr=err;throw err;}
             attempt++;
             S.paused=true;
             item.rateBps=0;S.rateBps=0;
+            item.received=Math.min(item.size,confirmedBytes+sumInFlight());
             refreshProgress();
             await new Promise(res=>setTimeout(res,Math.min(10000,1500*attempt)));
-            // Re-sync offset on reconnect
-            try{
-              const sync=await postJSON("/api/drop/init",{
-                token:TOKEN,title,comment,
-                files:S.files.map(f=>({name:f.name,size:f.size,fingerprint:f.fingerprint}))
-              });
-              const match=(sync.files||[]).find(x=>x.name===item.name&&x.fingerprint===item.fingerprint);
-              if(match&&match.received>offset)offset=match.received;
-            }catch(_){}
           }
         }
+      };
+
+      if(chunks.length){
+        let nextIdx=0;
+        const workers=Array.from({length:Math.min(CHUNK_CONCURRENCY,chunks.length)},async()=>{
+          while(nextIdx<chunks.length&&!fatalErr){
+            const ch=chunks[nextIdx++];
+            await sendChunk(ch,false);
+          }
+        });
+        await Promise.all(workers);
+        if(fatalErr)throw fatalErr;
       }
+      await sendChunk(finalChunk,true);
       item.status="completed";
+      item.received=item.size;
       item.rateBps=0;
       refreshProgress();
     }
@@ -448,6 +589,7 @@ function renderShareView(el){
   const anyActive=files.some(f=>f.status==="downloading");
 
   el.innerHTML=`
+    ${renderExpiryBox()}
     <div class="card">
       <div class="job-meta">
         <strong>${esc(S.info.title||"Shared Content")}</strong>
@@ -526,17 +668,39 @@ async function downloadShareFile(i,restart){
   if(!f.writable&&!f.parts)f.parts=[];
   render();
 
-  const DL_CHUNK=2*1024*1024;
+  const DL_CHUNK=IS_LHR?512*1024:8*1024*1024;
+  const DL_CONCURRENCY=IS_LHR?1:4;
   try{
-    while(f.received<f.size){
-      if(f.paused){S.uploading=false;render();return}
-      const end=Math.min(f.received+DL_CHUNK-1,f.size-1);
+    const ranges=[];
+    for(let off=f.received;off<f.size;off+=DL_CHUNK){
+      ranges.push({idx:ranges.length,start:off,end:Math.min(off+DL_CHUNK-1,f.size-1)});
+    }
+    const ready=new Map();
+    let nextDispatch=0,nextFlush=0,flushing=false,fatalErr=null;
+    let winBytes=0,winT0=performance.now();
+
+    const flushReady=async()=>{
+      if(flushing)return;
+      flushing=true;
+      try{
+        while(ready.has(nextFlush)&&!f.paused){
+          const item=ready.get(nextFlush);
+          ready.delete(nextFlush);
+          if(f.writable)await f.writable.write({type:"write",position:item.start,data:item.buf});
+          else f.parts.push(item.buf);
+          f.received+=item.buf.byteLength;
+          nextFlush++;
+          render();
+        }
+      }finally{flushing=false;}
+    };
+
+    const fetchRange=async(rg)=>{
       let attempt=0;
       while(true){
-        if(f.paused){S.uploading=false;render();return}
+        if(f.paused||fatalErr)return;
         try{
-          const t0=performance.now();
-          const hdrs={"X-Drop-Token":TOKEN,"Range":`bytes=${f.received}-${end}`};
+          const hdrs={"X-Drop-Token":TOKEN,"Range":`bytes=${rg.start}-${rg.end}`};
           if(e2eCryptoKey)hdrs["X-Drop-E2E"]="1";
           const r=await fetch(`/api/drop/file?id=${encodeURIComponent(f.id)}`,{headers:hdrs});
           if(!r.ok&&r.status!==206){
@@ -547,15 +711,18 @@ async function downloadShareFile(i,restart){
           if(e2eCryptoKey&&r.headers.get("X-Drop-E2E")==="1"){
             buf=await e2eDecrypt(buf);
           }
-          if(f.writable)await f.writable.write({type:"write",position:f.received,data:buf});
-          else f.parts.push(buf);
-          const dt=Math.max(0.05,(performance.now()-t0)/1000);
-          f.rateBps=Math.round(buf.byteLength/dt);
-          f.received+=buf.byteLength;
-          render();
-          break;
+          winBytes+=buf.byteLength;
+          const now=performance.now();
+          const dt=(now-winT0)/1000;
+          if(dt>=0.2){
+            f.rateBps=Math.round(winBytes/Math.max(0.05,dt));
+            if(dt>=2.0){winBytes=0;winT0=now;}
+          }
+          ready.set(rg.idx,{start:rg.start,buf});
+          await flushReady();
+          return;
         }catch(err){
-          if(err.fatal)throw err;
+          if(err.fatal){fatalErr=err;throw err;}
           attempt++;
           f.rateBps=0;
           f.err="Connection interrupted — retrying automatically…";
@@ -564,7 +731,23 @@ async function downloadShareFile(i,restart){
           f.err="";
         }
       }
-    }
+    };
+
+    const workers=Array.from({length:Math.min(DL_CONCURRENCY,Math.max(1,ranges.length))},async()=>{
+      while(nextDispatch<ranges.length&&!f.paused&&!fatalErr){
+        // Bound memory if an earlier chunk is slow to flush
+        while(ready.size>=DL_CONCURRENCY*2&&!f.paused&&!fatalErr){
+          await new Promise(res=>setTimeout(res,50));
+        }
+        if(f.paused||fatalErr)break;
+        const rg=ranges[nextDispatch++];
+        await fetchRange(rg);
+      }
+    });
+    await Promise.all(workers);
+    await flushReady();
+    if(fatalErr)throw fatalErr;
+    if(f.paused){S.uploading=false;render();return}
     if(f.writable){
       await f.writable.close();
       f.writable=null;

@@ -3,12 +3,12 @@ package main
 // ---------- Zero-Account Tunnels for File Drop ----------
 //
 // Supports 2 HTTPS zero-account tunnel providers on the Cluster Master:
-//   - cloudflare  (default; cloudflared Quick Tunnel: *.trycloudflare.com)
-//   - pinggy      (built-in Go SSH remote forward to a.pinggy.io:443)
+//   - cloudflare    (default; cloudflared Quick Tunnel: *.trycloudflare.com)
+//   - localhostrun  (built-in Go SSH remote forward to nokey@localhost.run:22 -> *.lhr.life)
 //
-// Localtunnel (*.loca.lt) was removed because its browser interstitial warning page
-// cannot be bypassed for guests. Bore (bore.pub) was removed because it uses plain HTTP
-// and does not support browser Web Crypto AES-256-GCM E2EE.
+// Localtunnel (*.loca.lt), Pinggy (*.pinggy.*), and Serveo (serveo.net) were removed
+// because their free tiers show browser warning pages (and Serveo embeds the host IP in
+// the URL). Bore (bore.pub) was removed because it uses plain HTTP and breaks Web Crypto E2EE.
 //
 // All tunnels forward to a loopback-only HTTP server (127.0.0.1:<ephemeral>) serving
 // a.dropGuestHandler(), and are kept open only while at least one File Drop job or
@@ -20,8 +20,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
-	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,20 +40,20 @@ import (
 )
 
 const (
-	dropTunnelCloudflare = "cloudflare"
-	dropTunnelPinggy     = "pinggy"
-	dropTunnelNone       = "none"
+	dropTunnelCloudflare   = "cloudflare"
+	dropTunnelLocalhostRun = "localhostrun"
+	dropTunnelNone         = "none"
 )
 
 var (
-	dropTunnelMu    sync.Mutex
-	dropTunnels     = map[string]*dropTunnelState{}
-	dropLoopSrv     *http.Server
-	dropLoopPort    int
-	dropLoopMu      sync.Mutex
-	dropToolInstMu  sync.Mutex
-	reTryCloudflare = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
-	rePinggyURL     = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.(?:pinggy\.link|pinggy-free\.link|pinggy\.net|pinggy\.online)`)
+	dropTunnelMu      sync.Mutex
+	dropTunnels       = map[string]*dropTunnelState{}
+	dropLoopSrv       *http.Server
+	dropLoopPort      int
+	dropLoopMu        sync.Mutex
+	dropToolInstMu    sync.Mutex
+	reTryCloudflare   = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
+	reLocalhostRunURL = regexp.MustCompile(`https://[a-zA-Z0-9.-]+\.lhr\.life`)
 )
 
 type dropTunnelState struct {
@@ -80,10 +78,10 @@ func (s *dropTunnelState) markReady() {
 
 func normalizeDropTunnelProvider(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
-	case "", dropTunnelCloudflare, "cloudflared", "cf", "localtunnel", "lt", "bore":
+	case "", dropTunnelCloudflare, "cloudflared", "cf", "localtunnel", "lt", "bore", "pinggy", "serveo", "serveo.net":
 		return dropTunnelCloudflare
-	case dropTunnelPinggy:
-		return dropTunnelPinggy
+	case dropTunnelLocalhostRun, "localhost.run", "lhr":
+		return dropTunnelLocalhostRun
 	case dropTunnelNone, "off", "false", "direct":
 		return dropTunnelNone
 	default:
@@ -95,8 +93,8 @@ func dropTunnelDisplayName(p string) string {
 	switch p {
 	case dropTunnelCloudflare:
 		return "Cloudflare Quick Tunnel"
-	case dropTunnelPinggy:
-		return "Pinggy"
+	case dropTunnelLocalhostRun:
+		return "localhost.run"
 	default:
 		return "Direct (No Tunnel)"
 	}
@@ -174,10 +172,10 @@ func (a *App) findDropTool(name string) string {
 
 func (a *App) dropTunnelAvailable(provider string) bool {
 	switch provider {
-	case dropTunnelPinggy:
-		return true
 	case dropTunnelCloudflare:
 		return a.findDropTool("cloudflared") != ""
+	case dropTunnelLocalhostRun:
+		return true
 	default:
 		return false
 	}
@@ -264,6 +262,9 @@ func (a *App) ensureDropTunnel(provider string) (string, error) {
 
 func (a *App) stopDropTunnel(provider string) {
 	p := normalizeDropTunnelProvider(provider)
+	if p == "" {
+		p = provider
+	}
 	dropTunnelMu.Lock()
 	st := dropTunnels[p]
 	delete(dropTunnels, p)
@@ -302,7 +303,7 @@ func (a *App) stopAllDropTunnels() {
 }
 
 func (a *App) dropTunnelsStatus() []map[string]any {
-	order := []string{dropTunnelCloudflare, dropTunnelPinggy}
+	order := []string{dropTunnelCloudflare, dropTunnelLocalhostRun}
 	dropTunnelMu.Lock()
 	defer dropTunnelMu.Unlock()
 	out := make([]map[string]any, 0, len(order))
@@ -311,11 +312,12 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 			"id":        p,
 			"name":      dropTunnelDisplayName(p),
 			"available": a.dropTunnelAvailable(p),
-			"builtIn":   p == dropTunnelPinggy,
+			"builtIn":   p == dropTunnelLocalhostRun,
 			"running":   false,
 			"url":       "",
 			"error":     "",
 			"startedAt": int64(0),
+			"expiresAt": int64(0),
 		}
 		if st := dropTunnels[p]; st != nil {
 			st.mu.Lock()
@@ -328,6 +330,12 @@ func (a *App) dropTunnelsStatus() []map[string]any {
 		out = append(out, item)
 	}
 	return out
+}
+
+// dropTunnelExpiresAt returns the Unix expiry timestamp of a time-limited zero-account
+// tunnel, or 0 when the provider has no fixed TTL.
+func dropTunnelExpiresAt(provider string) int64 {
+	return 0
 }
 
 // activeDropTunnelProviders returns the set of tunnel providers currently needed by
@@ -400,8 +408,8 @@ func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider s
 	switch provider {
 	case dropTunnelCloudflare:
 		err = a.runCloudflareTunnel(ctx, st, localPort)
-	case dropTunnelPinggy:
-		err = a.runPinggyTunnel(ctx, st, localPort)
+	case dropTunnelLocalhostRun:
+		err = a.runSSHTunnel(ctx, st, localPort, "localhost.run:22", "nokey", reLocalhostRunURL)
 	default:
 		err = fmt.Errorf("unsupported tunnel provider %q", provider)
 	}
@@ -432,25 +440,19 @@ func (a *App) runCloudflareTunnel(ctx context.Context, st *dropTunnelState, loca
 	return a.runLineTunnelCmd(ctx, st, bin, args, nil, reTryCloudflare, "")
 }
 
-// ---------- 3. Pinggy (built-in Go SSH zero-account tunnel) ----------
+// ---------- 3. Built-in Go SSH Zero-Account Tunnel (localhost.run) ----------
 
-func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPort int) error {
-	_, priv, err := ed25519.GenerateKey(crand.Reader)
-	if err != nil {
-		return fmt.Errorf("pinggy keygen: %w", err)
-	}
-	signer, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		return fmt.Errorf("pinggy signer: %w", err)
-	}
+type sshTCPIPForwardReq struct {
+	BindAddr string
+	BindPort uint32
+}
 
-	const pinggyAddr = "a.pinggy.io:443"
-	rawConn, err := (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", pinggyAddr)
+func (a *App) runSSHTunnel(ctx context.Context, st *dropTunnelState, localPort int, sshAddr, sshUser string, urlRe *regexp.Regexp) error {
+	rawConn, err := (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", sshAddr)
 	if err != nil {
-		return fmt.Errorf("pinggy dial: %w", err)
+		return fmt.Errorf("%s dial: %w", st.provider, err)
 	}
 
-	// Ensure context cancellation interrupts the SSH handshake too.
 	handshakeDone := make(chan struct{})
 	go func() {
 		select {
@@ -461,19 +463,18 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 	}()
 
 	sshCfg := &ssh.ClientConfig{
-		User: "actiontunnel",
+		User: sshUser,
 		Auth: []ssh.AuthMethod{
-			ssh.PublicKeys(signer),
 			ssh.Password(""),
 		},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         15 * time.Second,
 	}
-	cc, chans, reqs, err := ssh.NewClientConn(rawConn, pinggyAddr, sshCfg)
+	cc, chans, reqs, err := ssh.NewClientConn(rawConn, sshAddr, sshCfg)
 	close(handshakeDone)
 	if err != nil {
 		_ = rawConn.Close()
-		return fmt.Errorf("pinggy ssh handshake: %w", err)
+		return fmt.Errorf("%s ssh handshake: %w", st.provider, err)
 	}
 	client := ssh.NewClient(cc, chans, reqs)
 	defer client.Close()
@@ -489,23 +490,28 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 		}
 	}()
 
-	ln, err := client.Listen("tcp", "0.0.0.0:0")
-	if err != nil {
-		return fmt.Errorf("pinggy remote forward: %w", err)
-	}
-	defer ln.Close()
-
-	// Forward incoming tunnel connections to the local loopback File Drop server.
+	// Accept incoming forwarded-tcpip channels and proxy them to the local loopback File Drop server.
 	targetAddr := fmt.Sprintf("127.0.0.1:%d", localPort)
+	forwardedChans := client.HandleChannelOpen("forwarded-tcpip")
 	go func() {
-		for {
-			remote, err := ln.Accept()
+		for newCh := range forwardedChans {
+			ch, creqs, err := newCh.Accept()
 			if err != nil {
-				return
+				continue
 			}
-			go proxyPinggyConn(remote, targetAddr)
+			go ssh.DiscardRequests(creqs)
+			go proxyTunnelConn(ch, targetAddr)
 		}
 	}()
+
+	// OpenSSH-style empty bind address ("") on port 80 (required by localhost.run).
+	ok, _, err := client.SendRequest("tcpip-forward", true, ssh.Marshal(sshTCPIPForwardReq{BindAddr: "", BindPort: 80}))
+	if err != nil {
+		return fmt.Errorf("%s remote forward: %w", st.provider, err)
+	}
+	if !ok {
+		return fmt.Errorf("%s remote forward denied by server", st.provider)
+	}
 
 	// Periodic SSH keepalive (matching ServerAliveInterval=30).
 	go func() {
@@ -525,29 +531,17 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 		}
 	}()
 
-	sess, err := client.NewSession()
+	// Open session channel directly and send "shell" with wantReply=false because
+	// localhost.run streams the tunnel URL without replying to the shell request.
+	ch, creqs, err := client.OpenChannel("session", nil)
 	if err != nil {
-		return fmt.Errorf("pinggy session: %w", err)
+		return fmt.Errorf("%s session: %w", st.provider, err)
 	}
-	defer sess.Close()
+	defer ch.Close()
+	go ssh.DiscardRequests(creqs)
 
-	stdout, err := sess.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("pinggy stdout: %w", err)
-	}
-	stderr, err := sess.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("pinggy stderr: %w", err)
-	}
-	// Keep stdin open so Pinggy does not exit immediately on EOF.
-	stdinPipe, err := sess.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("pinggy stdin: %w", err)
-	}
-	defer stdinPipe.Close()
-
-	if err := sess.Shell(); err != nil {
-		return fmt.Errorf("pinggy shell: %w", err)
+	if _, err := ch.SendRequest("shell", false, nil); err != nil {
+		return fmt.Errorf("%s shell: %w", st.provider, err)
 	}
 
 	var tailMu sync.Mutex
@@ -564,7 +558,7 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 			tailLines = append(tailLines, line)
 			tailMu.Unlock()
 
-			if m := rePinggyURL.FindStringSubmatch(line); len(m) > 0 {
+			if m := urlRe.FindStringSubmatch(line); len(m) > 0 {
 				found := strings.TrimRight(m[0], "/")
 				st.mu.Lock()
 				already := st.url != ""
@@ -582,10 +576,8 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); scanPipe(stdout) }()
-	go func() { defer wg.Done(); scanPipe(stderr) }()
-
-	waitErr := sess.Wait()
+	go func() { defer wg.Done(); scanPipe(ch) }()
+	go func() { defer wg.Done(); scanPipe(ch.Stderr()) }()
 	wg.Wait()
 
 	st.mu.Lock()
@@ -596,17 +588,14 @@ func (a *App) runPinggyTunnel(ctx context.Context, st *dropTunnelState, localPor
 		msg := strings.Join(tailLines, " | ")
 		tailMu.Unlock()
 		if msg != "" {
-			return fmt.Errorf("pinggy failed: %s", msg)
+			return fmt.Errorf("%s failed: %s", st.provider, msg)
 		}
-		if waitErr != nil {
-			return fmt.Errorf("pinggy failed: %w", waitErr)
-		}
-		return errors.New("pinggy closed before providing a public URL")
+		return fmt.Errorf("%s closed before providing a public URL", st.provider)
 	}
-	return waitErr
+	return nil
 }
 
-func proxyPinggyConn(remote net.Conn, targetAddr string) {
+func proxyTunnelConn(remote ssh.Channel, targetAddr string) {
 	defer remote.Close()
 	local, err := net.DialTimeout("tcp", targetAddr, 10*time.Second)
 	if err != nil {
@@ -625,13 +614,12 @@ func proxyPinggyConn(remote net.Conn, targetAddr string) {
 	go func() {
 		defer wg.Done()
 		_, _ = io.Copy(remote, local)
-		if cw, ok := remote.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = remote.CloseWrite()
 	}()
 	wg.Wait()
 }
 
+// Pinggy, Localtunnel, and Serveo were removed: free tiers show browser warning pages (Serveo also leaks host IP).
 // Bore (bore.pub) was removed: plain HTTP breaks browser Web Crypto E2EE.
 
 // runLineTunnelCmd executes a tunnel CLI, keeps stdin open, scans combined stdout/stderr

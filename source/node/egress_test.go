@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -85,5 +86,25 @@ func TestNoteInbound(t *testing.T) {
 	noteInbound(netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("174.254.91.17"), "TCP 47110")
 	if ip, _, _ := inboundAddr(); ip != "192.168.24.101" {
 		t.Fatalf("public local address must not count, got %s", ip)
+	}
+}
+
+func TestIfUsableRequiresRunning(t *testing.T) {
+	mac := net.HardwareAddr{0xb8, 0x27, 0xeb, 0x01, 0x02, 0x03}
+	connected := net.Interface{Name: "eth0", HardwareAddr: mac, Flags: net.FlagUp | net.FlagRunning}
+	if !ifUsable(connected) {
+		t.Fatalf("connected interface should be usable")
+	}
+	// Administratively up (e.g. static IP or unlinked port) but not connected/running
+	disconnected := net.Interface{Name: "wlan0", HardwareAddr: mac, Flags: net.FlagUp}
+	if ifUsable(disconnected) {
+		t.Fatalf("interface without FlagRunning must not be usable")
+	}
+	// Loopback or virtual adapters remain excluded even when running
+	if ifUsable(net.Interface{Name: "lo", HardwareAddr: mac, Flags: net.FlagUp | net.FlagRunning | net.FlagLoopback}) {
+		t.Fatalf("loopback interface must not be usable")
+	}
+	if ifUsable(net.Interface{Name: "docker0", HardwareAddr: mac, Flags: net.FlagUp | net.FlagRunning}) {
+		t.Fatalf("virtual interface must not be usable")
 	}
 }
