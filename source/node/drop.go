@@ -829,7 +829,13 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 	size, errSz := strconv.ParseInt(r.Header.Get("X-Drop-Size"), 10, 64)
 	fp := strings.TrimSpace(r.Header.Get("X-Drop-Fingerprint"))
 	rateBps, _ := strconv.ParseInt(r.Header.Get("X-Drop-Rate"), 10, 64)
-	if tok == "" || jobID == "" || errOff != nil || errSz != nil || offset < 0 || size < 0 || offset > size {
+	committedHdr := strings.TrimSpace(r.Header.Get("X-Drop-Committed"))
+	hasCommitted := committedHdr != ""
+	committed, errCom := int64(0), error(nil)
+	if hasCommitted {
+		committed, errCom = strconv.ParseInt(committedHdr, 10, 64)
+	}
+	if tok == "" || jobID == "" || errOff != nil || errSz != nil || errCom != nil || offset < 0 || size < 0 || offset > size || committed < 0 || committed > size {
 		fail(w, 400, "invalid chunk headers")
 		return
 	}
@@ -856,20 +862,7 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &jobs[idx]
-	if isE2E && j.E2EKey != "" {
-		plain, decErr := dropDecryptGCM(j.E2EKey, body)
-		if decErr != nil {
-			dropMu.Unlock()
-			fail(w, 400, "end-to-end decryption failed: invalid key or corrupted chunk")
-			return
-		}
-		body = plain
-	}
-	if offset+int64(len(body)) > size {
-		dropMu.Unlock()
-		fail(w, 400, "chunk exceeds file size")
-		return
-	}
+	e2eKey := j.E2EKey
 	if j.Status == "completed" {
 		dropMu.Unlock()
 		fail(w, 410, "job already completed")
@@ -887,15 +880,29 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "file not registered in job")
 		return
 	}
-	if !dropHasSpace(cfg.SaveDir, int64(len(body))) {
-		dropMu.Unlock()
-		fail(w, 507, "Unable to continue transfer: destination storage is full.")
-		return
-	}
+	saveDir := cfg.SaveDir
 	jobDir := filepath.Join(cfg.SaveDir, j.SaveSubdir)
 	partPath := filepath.Join(jobDir, ".part_"+fileName)
 	finalPath := filepath.Join(jobDir, fileName)
 	dropMu.Unlock()
+
+	// Decrypt outside dropMu so parallel chunks decrypt and write concurrently.
+	if isE2E && e2eKey != "" {
+		plain, decErr := dropDecryptGCM(e2eKey, body)
+		if decErr != nil {
+			fail(w, 400, "end-to-end decryption failed: invalid key or corrupted chunk")
+			return
+		}
+		body = plain
+	}
+	if offset+int64(len(body)) > size {
+		fail(w, 400, "chunk exceeds file size")
+		return
+	}
+	if !dropHasSpace(saveDir, int64(len(body))) {
+		fail(w, 507, "Unable to continue transfer: destination storage is full.")
+		return
+	}
 
 	if err := os.MkdirAll(jobDir, 0o755); err != nil {
 		fail(w, 500, "storage error")
@@ -914,7 +921,11 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newRecv := offset + int64(len(body))
-	fileCompleted := newRecv >= size
+	trackRecv := newRecv
+	if hasCommitted {
+		trackRecv = committed
+	}
+	fileCompleted := newRecv >= size && (!hasCommitted || committed >= size)
 	if fileCompleted {
 		_ = os.Rename(partPath, finalPath)
 	}
@@ -926,8 +937,8 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 	if idx >= 0 && fIdx < len(jobs[idx].Files) {
 		j := &jobs[idx]
 		df := &j.Files[fIdx]
-		if newRecv > df.Received {
-			df.Received = newRecv
+		if trackRecv > df.Received {
+			df.Received = trackRecv
 		}
 		df.UpdatedAt = time.Now().Unix()
 		if fileCompleted {

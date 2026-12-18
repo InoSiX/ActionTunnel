@@ -12,8 +12,8 @@ VIEWS.drop = function (V) {
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
-    ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
-    ["localhostrun", "localhost.run (Built-in SSH)"]
+    ["cloudflare", "Cloudflare Quick Tunnel (Recommended)"],
+    ["localhostrun", "localhost.run (Not recommended — slow/throttled fallback)"]
   ];
 
   function tunnelName(id) {
@@ -220,12 +220,17 @@ VIEWS.drop = function (V) {
       ? `<div class="banner good small"><span><b>End-to-End Encrypted (AES-256-GCM):</b> The encryption key stays in the URL <code>#fragment</code> and is never seen by tunnel providers.</span></div>`
       : "";
 
+    const lhrWarn = res.tunnelUrl && res.tunnelProvider === "localhostrun"
+      ? `<div class="banner warn small">${svg("warn", 16)}<span><b>Not recommended:</b> localhost.run's free tier is heavily throttled when busy and capped at 192 KB chunks, which can cause slow or stalled uploads. Use <b>Cloudflare Quick Tunnel</b> instead whenever possible.</span></div>`
+      : "";
+
     const d = document.createElement("dialog");
     d.innerHTML = `
       <div class="dh"><h3>${esc(titleText)}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
       <div class="db col" style="gap:10px">
         ${expiryBannerHTML(res.expiresAt, res.tunnelProvider)}
         ${e2eBanner}
+        ${lhrWarn}
         ${res.warn ? `<div class="banner warn small">${svg("warn", 16)}<span>${esc(res.warn)}</span></div>` : ""}
         <p class="small muted">${esc(tunStr)} · ${esc(expStr)}${esc(usesStr)}.</p>
         <div class="row nowrap" style="gap:6px">
@@ -290,11 +295,16 @@ VIEWS.drop = function (V) {
             : t.available
               ? `<span class="pill">Ready</span>`
               : `<span class="pill warn">Not installed</span>`;
+          const isLhr = t.id === "localhostrun";
           return `<div class="row" style="justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;flex-wrap:wrap">
-            <div class="row" style="gap:8px;min-width:180px">
-              <b>${esc(t.name)}</b>
-              ${isDef ? `<span class="pill acc">Default</span>` : ""}
-              ${badge}
+            <div class="col" style="gap:2px;min-width:180px">
+              <div class="row" style="gap:8px">
+                <b>${esc(t.name)}</b>
+                ${isDef ? `<span class="pill acc">Default</span>` : ""}
+                ${isLhr ? `<span class="pill warn">Slow fallback</span>` : ""}
+                ${badge}
+              </div>
+              ${isLhr ? `<span class="xs muted">Not recommended: free tier is heavily throttled and capped at 192 KB chunks. Prefer Cloudflare Quick Tunnel.</span>` : ""}
             </div>
             <div class="row grow" style="gap:8px;justify-content:flex-end;flex-wrap:wrap">
               ${t.url ? `<code class="mono xs ell" style="max-width:260px">${esc(t.url)}</code>` : (t.error ? `<span class="xs crit">${esc(t.error)}</span>` : "")}
