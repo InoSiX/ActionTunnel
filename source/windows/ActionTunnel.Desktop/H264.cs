@@ -72,9 +72,10 @@ namespace ActionTunnel.Desktop
                 if (codec != null)
                 {
                     Set(MF.CODECAPI_AVLowLatencyMode, true);
+                    Set(MF.CODECAPI_AVEncCommonQualityVsSpeed, 0u); // fastest / lowest latency
                     Set(MF.CODECAPI_AVEncCommonRateControlMode, 0u); // CBR: steady over slow links
                     Set(MF.CODECAPI_AVEncCommonMeanBitRate, (uint)bitrate);
-                    Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * 4)); // a key frame every 4 s at least
+                    Set(MF.CODECAPI_AVEncMPVGOPSize, (uint)(this.fps * 2)); // a key frame every 2 s at least
                 }
                 Check(mft.GetOutputStreamInfo(0, out var info));
                 providesSamples = (info.dwFlags & 0x100) != 0; // MFT_OUTPUT_STREAM_PROVIDES_SAMPLES
@@ -268,7 +269,7 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>BGRA (32 bpp) to NV12: full-size Y, then U and V interleaved at half size (BT.601, limited range).</summary>
-        static unsafe void ToNV12(Bitmap bmp, IntPtr dst, int w, int h)
+        internal static unsafe void ToNV12(Bitmap bmp, IntPtr dst, int w, int h)
         {
             var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             try
@@ -309,6 +310,56 @@ namespace ActionTunnel.Desktop
                 }
                 if ((long)w * h >= 300_000) Parallel.For(0, pairs, DoPair);
                 else for (int pair = 0; pair < pairs; pair++) DoPair(pair);
+            }
+            finally { bmp.UnlockBits(d); }
+        }
+
+        /// <summary>BGRA (32 bpp) to I420 (yuv420p): full-size Y, then planar U, then planar V (BT.601, limited range).</summary>
+        internal static unsafe void ToI420(Bitmap bmp, byte[] dst, int w, int h)
+        {
+            var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                fixed (byte* dstPtr = dst)
+                {
+                    long scan0 = (long)d.Scan0, dst0 = (long)dstPtr;
+                    int stride = d.Stride, pairs = (h + 1) >> 1, cw = w >> 1;
+                    long uOff = (long)w * h, vOff = uOff + (long)cw * ((h + 1) >> 1);
+                    void DoPair(int pair)
+                    {
+                        int y = pair << 1;
+                        byte* Y = (byte*)dst0, U = Y + uOff, V = Y + vOff;
+                        byte* row = (byte*)scan0 + (long)y * stride;
+                        byte* yr = Y + (long)y * w;
+                        for (int x = 0; x < w; x++)
+                        {
+                            int b = row[x * 4], g = row[x * 4 + 1], r = row[x * 4 + 2];
+                            yr[x] = (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                        }
+                        int y2 = y + 1;
+                        byte* row2 = y2 < h ? row + stride : row;
+                        if (y2 < h)
+                        {
+                            byte* yr2 = Y + (long)y2 * w;
+                            for (int x = 0; x < w; x++)
+                            {
+                                int b = row2[x * 4], g = row2[x * 4 + 1], r = row2[x * 4 + 2];
+                                yr2[x] = (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                            }
+                        }
+                        byte* ur = U + (long)pair * cw, vr = V + (long)pair * cw;
+                        for (int x = 0, cx = 0; x < w; x += 2, cx++)
+                        {
+                            int b = (row[x * 4] + row[x * 4 + 4] + row2[x * 4] + row2[x * 4 + 4]) >> 2;
+                            int g = (row[x * 4 + 1] + row[x * 4 + 5] + row2[x * 4 + 1] + row2[x * 4 + 5]) >> 2;
+                            int r = (row[x * 4 + 2] + row[x * 4 + 6] + row2[x * 4 + 2] + row2[x * 4 + 6]) >> 2;
+                            ur[cx] = (byte)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+                            vr[cx] = (byte)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                        }
+                    }
+                    if ((long)w * h >= 300_000) Parallel.For(0, pairs, DoPair);
+                    else for (int pair = 0; pair < pairs; pair++) DoPair(pair);
+                }
             }
             finally { bmp.UnlockBits(d); }
         }
@@ -420,6 +471,7 @@ namespace ActionTunnel.Desktop
         public static readonly Guid MF_LOW_LATENCY = new Guid("9c27891a-ed7a-40e1-88e8-b22727a024ee");
         public static readonly Guid CODECAPI_AVLowLatencyMode = new Guid("9c27891a-ed7a-40e1-88e8-b22727a024ee");
         public static readonly Guid CODECAPI_AVEncCommonRateControlMode = new Guid("1c0608e9-370c-4710-8a58-cb6181c42423");
+        public static readonly Guid CODECAPI_AVEncCommonQualityVsSpeed = new Guid("98332df8-03cd-476b-89fa-3f9e442dec9f");
         public static readonly Guid CODECAPI_AVEncCommonMeanBitRate = new Guid("f7222374-2144-4815-b550-a37f8e12ee52");
         public static readonly Guid CODECAPI_AVEncMPVGOPSize = new Guid("95f31b26-95a4-41aa-9303-246a7fc6eef1");
         public static readonly Guid CODECAPI_AVEncVideoForceKeyFrame = new Guid("398c1b98-8353-475a-9ef2-8f265d260345");
