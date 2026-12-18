@@ -92,6 +92,7 @@ type mirror struct {
 	pieces       map[string]bool
 	// 0.9.4: browser mode
 	br       *mirrorBrowser
+	brName   string
 	captured map[string][]*url.URL // page -> videos its players asked for
 	doms     map[string][]byte     // page -> the page after its scripts ran
 }
@@ -515,7 +516,12 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			q.set(j, func() { j.logf("downloading directly: %v", err) })
 		} else {
 			defer m.closeBrowser()
-			q.set(j, func() { j.logf("downloading through %s (hidden)", name) })
+			m.brName = name
+			how := "an off-screen window"
+			if !m.br.b.window {
+				how = "headless: no one is signed in to show a window to"
+			}
+			q.set(j, func() { j.logf("downloading through %s (%s)", name, how) })
 		}
 	}
 	resp, err := m.rootCheck(root)
@@ -526,8 +532,11 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		why := "the site may refuse automatic downloads, or need a sign-in"
-		if m.br != nil {
-			why = "even to a browser; it may need a sign-in"
+		switch {
+		case m.br != nil:
+			why = "the first page, opened in " + m.brName + "; it may need a sign-in"
+		case !j.Direct:
+			why = "downloading directly, because this device has no Edge or Chrome to use; choose a PC in Download with"
 		}
 		finish("failed", fmt.Sprintf("%s answered %d to %s (%s)", root.Host, resp.StatusCode, j.NodeName, why))
 		return

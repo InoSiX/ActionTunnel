@@ -106,8 +106,11 @@ type cdpMsg struct {
 }
 
 type cdpBrowser struct {
-	cmd     *exec.Cmd
+	proc    *os.Process
 	dir     string
+	tempDir bool // a throwaway profile, removed when the browser closes
+	unlock  func()
+	window  bool // a real window (not headless): can be shown to the person
 	ws      *websocket.Conn
 	wmu     sync.Mutex
 	mu      sync.Mutex
@@ -118,33 +121,55 @@ type cdpBrowser struct {
 	ua      string
 }
 
-// startBrowser runs the browser headless with a throwaway profile and connects to it.
+// browserProfileMu: the kept profile is used by one backup at a time; another one at the same
+// time gets a throwaway profile.
+var browserProfileMu sync.Mutex
+
+// startBrowser runs the browser and connects to it. 0.9.9: where it can, as an ordinary
+// browser window (on Windows in the signed-in person's desktop session, placed off screen),
+// with a kept profile, so sites see the same browser come back with its cookies (and any "you
+// are human" pass the person gave it). Where no window can be shown (a service with nobody
+// signed in, a Linux device without a display) it runs headless as before.
 func startBrowser(path string) (*cdpBrowser, error) {
-	dir, err := os.MkdirTemp("", "at-browser-")
+	window := canShowBrowserWindow()
+	b := &cdpBrowser{pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{}), window: window}
+	args := func(profileBase string) []string {
+		if profileBase != "" && browserProfileMu.TryLock() {
+			b.dir, b.unlock = filepath.Join(profileBase, "ActionTunnel", "Website browser"), browserProfileMu.Unlock
+			os.MkdirAll(b.dir, 0o700)
+			os.Remove(filepath.Join(b.dir, "DevToolsActivePort")) // from the last run
+		} else {
+			b.dir, _ = os.MkdirTemp("", "at-browser-")
+			b.tempDir = true
+		}
+		a := []string{"--remote-debugging-port=0", "--remote-allow-origins=*", "--user-data-dir=" + b.dir,
+			"--no-first-run", "--no-default-browser-check", "--disable-features=Translate,MediaRouter,OptimizationHints",
+			"--mute-audio", "--autoplay-policy=no-user-gesture-required", "--lang=en-US",
+			// off screen or behind other windows, its pages and players keep running
+			"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
+			// lets the download tab read files from the site's CDNs (the browser still sends what
+			// it always sends: Origin, Referer, cookies, Sec-Fetch headers)
+			"--disable-web-security", "--disable-site-isolation-trials"}
+		if window {
+			a = append(a, "--window-position=-32000,-32000", "--window-size=1280,900")
+		} else {
+			a = append(a, "--headless=new", "--window-size=1366,768")
+		}
+		if runtime.GOOS != "windows" && os.Geteuid() == 0 {
+			a = append(a, "--no-sandbox")
+		}
+		return append(a, "about:blank")
+	}
+	proc, err := launchBrowser(path, args)
 	if err != nil {
+		b.release()
 		return nil, err
 	}
-	args := []string{"--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*", "--user-data-dir=" + dir,
-		"--no-first-run", "--no-default-browser-check", "--disable-features=Translate,MediaRouter,OptimizationHints",
-		"--mute-audio", "--autoplay-policy=no-user-gesture-required", "--window-size=1366,768", "--lang=en-US",
-		// lets the download tab read files from the site's CDNs (the browser still sends what
-		// it always sends: Origin, Referer, cookies, Sec-Fetch headers)
-		"--disable-web-security", "--disable-site-isolation-trials"}
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-		args = append(args, "--no-sandbox")
-	}
-	args = append(args, "about:blank")
-	cmd := exec.Command(path, args...)
-	hideWindow(cmd)
-	if err := cmd.Start(); err != nil {
-		os.RemoveAll(dir)
-		return nil, err
-	}
-	b := &cdpBrowser{cmd: cmd, dir: dir, pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{})}
+	b.proc = proc
 	// the browser writes its port and address into the profile once it listens
 	var port, wpath string
 	for t := 0; t < 300; t++ {
-		if raw, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort")); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(b.dir, "DevToolsActivePort")); err == nil {
 			if l := strings.Split(strings.TrimSpace(string(raw)), "\n"); len(l) >= 2 {
 				port, wpath = strings.TrimSpace(l[0]), strings.TrimSpace(l[1])
 				break
@@ -174,9 +199,26 @@ func startBrowser(path string) (*cdpBrowser, error) {
 		b.Close()
 		return nil, err
 	}
-	// headless says so in its user agent; a site sees the same browser without the word
-	b.ua = strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+	if !window {
+		// headless says so in its user agent; the window browser is left exactly as it is
+		b.ua = strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
+	}
 	return b, nil
+}
+
+func (b *cdpBrowser) release() {
+	if b.tempDir {
+		for i := 0; i < 20; i++ { // Windows holds the profile's files a moment after exit
+			if os.RemoveAll(b.dir) == nil {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	if b.unlock != nil {
+		b.unlock()
+		b.unlock = nil
+	}
 }
 
 func (b *cdpBrowser) read() {
@@ -262,22 +304,20 @@ func (b *cdpBrowser) Close() {
 		cancel()
 		b.ws.Close()
 	}
-	if b.cmd != nil && b.cmd.Process != nil {
+	if b.proc != nil {
 		done := make(chan struct{})
-		go func() { b.cmd.Wait(); close(done) }()
+		go func() { b.proc.Wait(); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			b.cmd.Process.Kill()
-			<-done
+			b.proc.Kill()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
 		}
 	}
-	for i := 0; i < 20; i++ { // Windows holds the profile's files a moment after exit
-		if os.RemoveAll(b.dir) == nil {
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+	b.release()
 }
 
 // ---------- tabs ----------
@@ -293,6 +333,11 @@ type cdpTab struct {
 	inflight int
 	lastNet  time.Time
 	docID    string
+	frame    string // the page's own frame (not the frames inside it)
+	target   string
+	// onHuman is called when a page is a "prove you are human" check that does not clear by
+	// itself (0.9.9); it shows the browser to the person and waits for them
+	onHuman func(ctx context.Context, u *url.URL) error
 }
 
 type netReq struct {
@@ -300,6 +345,7 @@ type netReq struct {
 	from           []string // addresses it was redirected from
 	status         int
 	frame          string
+	mitigated      bool // Cloudflare's cf-mitigated: the answer is a bot check
 }
 
 func (b *cdpBrowser) newTab(ctx context.Context) (*cdpTab, error) {
@@ -311,15 +357,19 @@ func (b *cdpBrowser) newTab(ctx context.Context) (*cdpTab, error) {
 	if err := b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, &s); err != nil {
 		return nil, err
 	}
-	tab := &cdpTab{b: b, session: s.SessionID, reqs: map[string]*netReq{}}
+	tab := &cdpTab{b: b, session: s.SessionID, reqs: map[string]*netReq{}, target: t.TargetID}
 	b.mu.Lock()
 	b.subs[s.SessionID] = tab.event
 	b.mu.Unlock()
-	for _, c := range []struct {
+	type step struct {
 		m string
 		p any
-	}{{"Page.enable", nil}, {"Network.enable", map[string]any{"maxTotalBufferSize": 64 << 20, "maxResourceBufferSize": 32 << 20}},
-		{"Network.setUserAgentOverride", map[string]any{"userAgent": b.ua, "acceptLanguage": "en-US,en;q=0.9"}}} {
+	}
+	steps := []step{{"Page.enable", nil}, {"Network.enable", map[string]any{"maxTotalBufferSize": 64 << 20, "maxResourceBufferSize": 32 << 20}}}
+	if b.ua != "" {
+		steps = append(steps, step{"Network.setUserAgentOverride", map[string]any{"userAgent": b.ua}})
+	}
+	for _, c := range steps {
 		if err := b.call(ctx, s.SessionID, c.m, c.p, nil); err != nil {
 			return nil, err
 		}
@@ -353,20 +403,28 @@ func (t *cdpTab) event(method string, p json.RawMessage) {
 			t.inflight++
 		}
 		t.reqs[e.RequestID] = &netReq{url: e.Request.URL, typ: e.Type, frame: e.FrameID}
-		if e.Type == "Document" && t.docID == "" {
-			t.docID = e.RequestID
+		// the page itself: its first document, and any later one in the same frame (a bot
+		// check that reloads the page once it is satisfied)
+		if e.Type == "Document" && (t.docID == "" || e.FrameID == t.frame) {
+			t.docID, t.frame = e.RequestID, e.FrameID
 		}
 	case "Network.responseReceived":
 		var e struct {
 			RequestID string `json:"requestId"`
 			Response  struct {
 				Status   int
-				MimeType string `json:"mimeType"`
+				MimeType string         `json:"mimeType"`
+				Headers  map[string]any `json:"headers"`
 			}
 		}
 		if json.Unmarshal(p, &e) == nil {
 			if r := t.reqs[e.RequestID]; r != nil {
 				r.status, r.mime = e.Response.Status, strings.ToLower(e.Response.MimeType)
+				for k := range e.Response.Headers {
+					if strings.EqualFold(k, "cf-mitigated") {
+						r.mitigated = true
+					}
+				}
 			}
 		}
 	case "Network.loadingFinished", "Network.loadingFailed":
@@ -424,7 +482,7 @@ type browserPage struct {
 // and settle, scroll through it, and (videos) play and seek every player so it asks for the file.
 func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek bool) (*browserPage, error) {
 	t.mu.Lock()
-	t.reqs, t.order, t.inflight, t.docID = map[string]*netReq{}, nil, 0, ""
+	t.reqs, t.order, t.inflight, t.docID, t.frame = map[string]*netReq{}, nil, 0, "", ""
 	loaded := make(chan struct{})
 	t.loaded = loaded
 	t.mu.Unlock()
@@ -451,6 +509,20 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 		return nil, ctx.Err()
 	}
 	t.settle(ctx, 1500*time.Millisecond, 15*time.Second)
+	// 0.9.9: a "prove you are human" page (Cloudflare and others). A real browser usually
+	// passes on its own within seconds; when the check wants a click, the person is asked.
+	// Nothing here clicks it or tries to get around it.
+	if t.challenged(ctx) {
+		if !t.waitClear(ctx, 30*time.Second) {
+			if t.onHuman == nil {
+				return nil, errors.New("the site shows a \"prove you are human\" check")
+			}
+			if err := t.onHuman(ctx, u); err != nil {
+				return nil, err
+			}
+		}
+		t.settle(ctx, 1500*time.Millisecond, 15*time.Second)
+	}
 	// lazy pictures and players appear as the page scrolls
 	t.eval(ctx, `(async()=>{const h=()=>Math.max(document.body?document.body.scrollHeight:0,document.documentElement.scrollHeight);for(let y=0,i=0;y<h()&&i<40;y+=innerHeight*0.8,i++){scrollTo(0,y);await new Promise(r=>setTimeout(r,150))}scrollTo(0,0)})()`, nil)
 	t.settle(ctx, 1000*time.Millisecond, 8*time.Second)
@@ -685,6 +757,9 @@ func (m *mirror) openBrowser() (string, error) {
 	if mb.page, err = b.newTab(ctx); err == nil {
 		mb.dl, err = b.newTab(ctx)
 	}
+	if err == nil {
+		mb.page.onHuman = m.askHuman
+	}
 	if err != nil {
 		cancel()
 		b.Close()
@@ -842,6 +917,99 @@ func (t *cdpTab) navigate(ctx context.Context, u *url.URL) error {
 	case <-time.After(45 * time.Second):
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	return nil
+}
+
+// humanCheckJS: whether the page is a bot check rather than the site (title or the check's
+// own scripts and frames, on an almost empty page).
+const humanCheckJS = `(()=>{const t=document.title||"";const h=document.documentElement?document.documentElement.innerHTML:"";
+const title=/just a moment|attention required|checking (if the site connection is secure|your browser|you.re human)|verify you are human|are you a robot|ddos-guard|security check/i.test(t);
+const marks=/challenges\.cloudflare\.com|cf-chl-|cf_chl_|hcaptcha\.com|google\.com\/recaptcha|captcha-delivery\.com/i.test(h)&&(document.body?document.body.innerText.length:0)<3000;
+return {title,marks}})()`
+
+// challenged: the page in the tab is a "prove you are human" check.
+func (t *cdpTab) challenged(ctx context.Context) bool {
+	t.mu.Lock()
+	doc := t.reqs[t.docID]
+	status, mitig := 0, false
+	if doc != nil {
+		status, mitig = doc.status, doc.mitigated
+	}
+	t.mu.Unlock()
+	var r struct{ Title, Marks bool }
+	t.eval(ctx, humanCheckJS, &r)
+	return mitig || r.Title || (status >= 400 && r.Marks)
+}
+
+// waitClear waits up to d for a bot check to let the browser through.
+func (t *cdpTab) waitClear(ctx context.Context, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) && ctx.Err() == nil {
+		time.Sleep(time.Second)
+		if !t.challenged(ctx) {
+			return true
+		}
+	}
+	return false
+}
+
+// showWindow brings the browser on screen (for the person), or sends it off screen again.
+func (t *cdpTab) showWindow(ctx context.Context, show bool) {
+	var w struct {
+		WindowID int `json:"windowId"`
+	}
+	if t.b.call(ctx, "", "Browser.getWindowForTarget", map[string]any{"targetId": t.target}, &w) != nil {
+		return
+	}
+	t.b.call(ctx, "", "Browser.setWindowBounds", map[string]any{"windowId": w.WindowID, "bounds": map[string]any{"windowState": "normal"}}, nil)
+	b := map[string]any{"left": -32000, "top": -32000}
+	if show {
+		b = map[string]any{"left": 80, "top": 60, "width": 1280, "height": 900}
+	}
+	t.b.call(ctx, "", "Browser.setWindowBounds", map[string]any{"windowId": w.WindowID, "bounds": b}, nil)
+	if show {
+		t.b.call(ctx, t.session, "Page.bringToFront", nil, nil)
+	}
+}
+
+// testHumanHook stands in for the person in tests.
+var testHumanHook func(t *cdpTab)
+
+// askHuman: a page wants the person to prove they are human (a box to tick). The browser
+// window is brought onto the desktop of the device doing the download, the job says so (and
+// the owner gets an alert), and the backup waits up to 15 minutes for the person to do it.
+// The kept profile remembers the pass, so the next backup of the site usually needs nothing.
+func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
+	q, j := m.q, m.j
+	if !m.br.b.window {
+		return fmt.Errorf("%s shows a \"prove you are human\" check, and %s cannot show its browser to anyone (nobody is signed in on it, or it has no screen); run the backup with a PC someone is using", u.Host, j.NodeName)
+	}
+	msg := fmt.Sprintf("%s wants to check that a person is visiting. On %s, the browser window that just opened shows the check: complete it (usually a tick box) and the backup carries on.", u.Host, j.NodeName)
+	m.br.page.showWindow(ctx, true)
+	q.set(j, func() {
+		j.Status, j.Current, j.Attention = "attention", msg, &Attn{Msg: msg}
+		j.logf("%s asked for a human check; waiting for you in the browser window on %s", u.Host, j.NodeName)
+	})
+	if a := q.a; a != nil && j.Owner != "" {
+		go a.raiseFor([]string{j.Owner}, "website_human", j.NodeName, "Website backup needs you", msg, "warn")
+	}
+	if testHumanHook != nil {
+		go testHumanHook(m.br.page)
+	}
+	ok := m.br.page.waitClear(ctx, 15*time.Minute)
+	m.br.page.showWindow(ctx, false)
+	q.set(j, func() {
+		j.Status, j.Attention = "running", nil
+		if ok {
+			j.logf("the human check was passed; carrying on")
+		}
+	})
+	if !ok {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%s's \"prove you are human\" check was not completed within 15 minutes", u.Host)
 	}
 	return nil
 }

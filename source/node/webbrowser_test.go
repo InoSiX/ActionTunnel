@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -119,4 +120,57 @@ v.addEventListener("play",()=>{},{once:true});const orig=v.play.bind(v);v.play=f
 		t.Fatal("no Videos.html")
 	}
 	t.Logf("hits %v, %s", hits, strconv.Itoa(len(video)))
+}
+
+// A site behind a "prove you are human" check that needs a click: the window is shown, the
+// job asks for the person, and once they pass the backup carries on (window mode); without a
+// window it fails saying why.
+func TestWebsiteHumanCheck(t *testing.T) {
+	testBrowser(t)
+	allowLoopbackDial(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if c, _ := r.Cookie("passed"); c == nil {
+			w.Header().Set("cf-mitigated", "challenge")
+			w.WriteHeader(403)
+			fmt.Fprint(w, `<!doctype html><title>Just a moment...</title><p>Verify you are human</p><input type="checkbox" id="ok" onclick="document.cookie='passed=1; path=/';location.reload()">`)
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><title>The site</title><p>Welcome</p>`)
+	}))
+	defer site.Close()
+	asked := make(chan struct{}, 1)
+	testHumanHook = func(tab *cdpTab) {
+		asked <- struct{}{}
+		time.Sleep(2 * time.Second) // the person reads, then ticks the box
+		tab.eval(context.Background(), `document.getElementById("ok").click()`, nil)
+	}
+	defer func() { testHumanHook = nil }()
+	dir := t.TempDir()
+	q := &JobQueue{}
+	j := &Job{}
+	j.Src, j.Depth, j.MaxPages, j.MaxMB = []string{site.URL + "/"}, new(int), 10, 100
+	var st string
+	q.execWebsite(j, &localStore{base: dir}, Loc{}, func(s, m string) { st = s + " " + m })
+	if !canShowBrowserWindow() {
+		if !strings.Contains(st, "prove you are human") || !strings.Contains(st, "cannot show its browser") {
+			t.Fatalf("headless: %s", st)
+		}
+		return
+	}
+	select {
+	case <-asked:
+	default:
+		t.Fatal("the person was not asked")
+	}
+	if !strings.HasPrefix(st, "done") {
+		t.Fatalf("status %s; log %v", st, j.Log)
+	}
+	b, _ := filepath.Glob(filepath.Join(dir, "*", "*", "index.html"))
+	if len(b) != 1 {
+		t.Fatalf("page not saved: %v", b)
+	}
+	if x, _ := os.ReadFile(b[0]); !strings.Contains(string(x), "Welcome") {
+		t.Fatalf("saved the check, not the site: %s", x)
+	}
 }
