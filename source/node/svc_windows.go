@@ -192,6 +192,10 @@ func ensureFirewall(exe string, port int, privateOnly bool) {
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(mumblePort), "program="+exe, "profile="+prof)
 	// the front door (0.8.9, frontdoor.go): HTTPS on the device's port + 5, when a Windows PC is the Cluster Master
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port+5), "program="+exe, "profile="+prof)
+	// Windows' Network view (0.9.9, netannounce.go): WS-Discovery, SSDP and the device
+	// descriptions on port + 7, from the home network only
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport=3702,1900", "program="+exe, "profile="+prof, "remoteip=localsubnet")
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(port+7), "program="+exe, "profile="+prof, "remoteip=localsubnet")
 }
 
 // firewallAtStart keeps the rules in step with the settings and the program's
