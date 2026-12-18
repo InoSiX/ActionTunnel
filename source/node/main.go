@@ -572,6 +572,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.diskIndexLoop()
 	go a.netLoop()
 	go a.nameBrowseLoop()
+	go a.netAnnounceLoop() // 0.9.9: the names in Windows' Network view (netannounce.go)
 	go a.netChangeLoop()
 	go a.folderSyncLoop()
 	go a.holderWatch()
@@ -648,11 +649,16 @@ func (a *App) listen() []*http.Server {
 	a.mu.Lock()
 	a.rootH = h
 	a.mu.Unlock()
+	go a.floodLoop() // 0.9.9: flood guard (floodguard.go)
 	for _, ad := range addrs {
-		s := &http.Server{Addr: ad, Handler: h, TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
+		s := &http.Server{Addr: ad, Handler: a.floodWrap(h), TLSConfig: tc, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 		out = append(out, s)
 		go func(s *http.Server) {
-			if err := s.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ln, err := a.guardListen(s.Addr)
+			if err == nil {
+				err = s.ServeTLS(ln, "", "")
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logf("cannot listen on %s: %v", s.Addr, err)
 				if len(addrs) == 1 {
 					os.Exit(1)
@@ -679,7 +685,7 @@ func (a *App) routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8"}[filepath.Ext(name)]
+		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".json": "application/json", ".py": "text/plain; charset=utf-8"}[filepath.Ext(name)]
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(b)
@@ -806,7 +812,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
 	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                         // 0.9.2: blocked internet addresses (ipban.go)
-	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))                // lift a block
+	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift)) // lift a block
+	m.HandleFunc("GET /api/floodguard", site("users.manage", a.hFloodGuard))          // 0.9.9: flood guard (floodguard.go)
+	m.HandleFunc("POST /api/floodguard/end", site("users.manage", a.hFloodGuardEnd)) // end attack mode everywhere
 	m.HandleFunc("GET /api/frontdoor", node("devices.config", a.hFrontDoor))                 // 0.8.9: the front door (frontdoor.go)
 	m.HandleFunc("POST /api/frontdoor", site("devices.config", a.hFrontDoorSave))            // its settings (the master)
 	m.HandleFunc("POST /api/frontdoor/fetch", node("devices.config", a.hFrontDoorFetch))     // the router's certificate, now
@@ -1040,7 +1048,10 @@ func (a *App) routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
+		// 1.0 skins: a skin's board shows views as panes, each the view's own pop-out page in a
+		// frame of the main window. Frames stay limited to this same address; other sites still
+		// cannot frame the app.
+		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "no-referrer")
 		if r.Header.Get("X-AT-From") != "" {
 			a.mu.Lock()
@@ -1048,7 +1059,7 @@ func (a *App) routes() http.Handler {
 			a.mu.Unlock()
 		}
 		h.Set("Strict-Transport-Security", "max-age=31536000")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; font-src 'self' data:")
 		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && !privateIP(clientIP(r)) {
 			noteInboundHTTP(la, r.RemoteAddr) // 0.8.2: which of its addresses the router forwards to
 		}

@@ -534,6 +534,7 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if ok {
+			a.guard().markGood(clientIP(r)) // 0.9.9: a device of the cluster keeps normal limits in an attack
 			a.online[from] = time.Now()
 			// learn where it answers from, so this node can reach it too
 			if n := decode[NodeRec](a.recGet("node", from)); n != nil && a.addrs[from] == "" && n.Port > 0 {

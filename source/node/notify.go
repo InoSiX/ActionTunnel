@@ -369,7 +369,7 @@ var alertTypes = []map[string]string{
 	{"id": "offline", "name": "Device goes offline"}, {"id": "online", "name": "Device comes back online"},
 	{"id": "service_stopped", "name": "Service stopped"}, {"id": "reboot_pending", "name": "Restart pending"},
 	{"id": "transfer_done", "name": "Transfer finished"}, {"id": "transfer_failed", "name": "Transfer failed"},
-	{"id": "login_failed", "name": "Failed sign-ins"}, {"id": "ip_changed", "name": "Public IP changed"},
+	{"id": "login_failed", "name": "Failed sign-ins"}, {"id": "attack", "name": "Cluster under attack"}, {"id": "ip_changed", "name": "Public IP changed"},
 	{"id": "relay_changed", "name": "Cluster Master changed"}, {"id": "relay_held", "name": "Cluster Master not handed back"}, {"id": "update_available", "name": "Update available"}, {"id": "backup_failed", "name": "Backup failed"},
 	{"id": "connector", "name": "Connector event"},
 }

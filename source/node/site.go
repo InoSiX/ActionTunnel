@@ -286,6 +286,9 @@ type SiteSettings struct {
 	// they take the relay and the Cluster Master roles only when no other device is on.
 	LaptopMaster bool         `json:"laptopMaster,omitempty"`
 	MumbleOff    bool         `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
+	// NetAnnounceOff (0.9.9): the Cluster Master stops showing the devices its master
+	// browser found in Windows' Network view (netannounce.go). Absent: on.
+	NetAnnounceOff bool `json:"netAnnounceOff,omitempty"`
 	Deploy       []DeployLink `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`
@@ -612,6 +615,9 @@ func (a *App) validKind(r, prev *Record) error {
 	}
 	if r.Kind == "ipban" { // 0.9.2: blocked internet addresses (ipban.go)
 		return a.validIPBan(r, prev)
+	}
+	if r.Kind == "flood" { // 0.9.9: a device in attack mode (floodguard.go)
+		return a.validFloodRec(r, prev)
 	}
 	if r.Kind == "pwreset" { // 0.8.3: password reset requests (sessions.go)
 		return a.validPwReset(r, prev)

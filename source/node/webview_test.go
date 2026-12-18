@@ -23,15 +23,30 @@ func TestMarkMissingLinks(t *testing.T) {
 			t.Fatalf("%s marked:\n%s", id, out)
 		}
 	}
-	for _, want := range []string{
-		`id="live" href="https://ex.com/contact" data-at-missing="1" data-at-live="https://ex.com/contact"`,
-		`id="gone" href="blog/index.html" data-at-missing="1"`,
-		`id="up" href="../../etc/passwd" data-at-missing="1"`,
-		`id="at-missing-style"`,
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in\n%s", want, out)
+	// x/net/html may write attributes in any order: check each link's tag for its attributes
+	tagOf := func(id string) string {
+		i := strings.Index(out, `id="`+id+`"`)
+		if i < 0 {
+			return ""
 		}
+		st := strings.LastIndex(out[:i], "<")
+		en := strings.Index(out[i:], ">")
+		return out[st : i+en]
+	}
+	for id, want := range map[string][]string{
+		"live": {`href="https://ex.com/contact"`, `data-at-missing="1"`, `data-at-live="https://ex.com/contact"`},
+		"gone": {`href="blog/index.html"`, `data-at-missing="1"`},
+		"up":   {`href="../../etc/passwd"`, `data-at-missing="1"`},
+	} {
+		tag := tagOf(id)
+		for _, w := range want {
+			if !strings.Contains(tag, w) {
+				t.Fatalf("link %s: missing %q in %q\n%s", id, w, tag, out)
+			}
+		}
+	}
+	if !strings.Contains(out, `id="at-missing-style"`) {
+		t.Fatalf("missing style in\n%s", out)
 	}
 	if strings.Count(out, "data-at-missing=") != 3 {
 		t.Fatalf("want 3 marked:\n%s", out)
