@@ -54,7 +54,7 @@ const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
 const filesClassic=()=>{try{return localStorage.getItem("at_files_view")==="classic"}catch(e){return false}};
 ACT.filesView=a=>{try{localStorage.setItem("at_files_view",a)}catch(e){}route()};
 VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button><button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
+ V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button>${xfCanPublish()?`<button class="btn" data-act="filesPublish" title="Publish a folder on a device">${svg("pubfolder",16)}Publish a folder</button>`:""}<button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
  `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
  sysChkWire(V,()=>[0,1].forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
@@ -472,3 +472,6 @@ document.addEventListener("mouseover",e=>{if(e.target.closest("#fthumb.fhelp"))r
 // double-click a file (0.7.1): pictures, video, music, PDF and text open in a window of their own
 document.addEventListener("dblclick",e=>{const tr=e.target.closest(".filelist tr[data-fn]");if(!tr||e.target.closest("input,button,a"))return;const i=+tr.dataset.pane,P=F.panes[i];if(!P||P.cached)return;
  const nm=tr.dataset.fn;if(poppable(nm)){e.preventDefault();mediaPop(i,nm)}else if(isArchive(nm))archiveOpen(joinLoc(P.loc,nm),F.panes[1-i].loc||P.loc);else toast(IN_DSM&&/^(video|audio|image)$/.test(fkind(nm))?"This kind of file does not play in the DSM window. Open the full web interface or the app to play it.":"This kind of file has no viewer. Right-click it for more.")});
+
+// 0.9.9: the classic view opens the same Publish dialog as the explorer view
+ACT.filesPublish=async()=>{if(!XF.roots){try{XF.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}}await ACT.xfPublish(S.node);F.roots=XF.roots;[0,1].forEach(i=>{if(F.panes[i].loc)loadPane(i)})};

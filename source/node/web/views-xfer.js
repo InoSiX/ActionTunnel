@@ -99,7 +99,7 @@ async function xfMount(V,pop){XF.pop=pop;
   <div class="xtop">
    <button class="xb" data-xf="back" title="Back (Alt+Left)" aria-label="Back">${svg("back",16)}</button><button class="xb" data-xf="fwd" title="Forward (Alt+Right)" aria-label="Forward">${svg("fwd",16)}</button><button class="xb" data-xf="up" title="Up (Backspace)" aria-label="Up">${svg("upw",16)}</button><button class="xb" data-xf="home" title="Home: all devices" aria-label="Home">${svg("home",16)}</button>
    <label class="xsearch">${svg("search",14)}<input type="search" id="xq" placeholder="Filter this folder, e.g. .mkv or *2024*" aria-label="Filter the active pane"></label>
-   <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button><button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
+   <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button>${xfCanPublish()?`<button class="xb" data-xf="publish" title="Publish a folder: share a folder on the selected device in Action Tunnel" aria-label="Publish a folder">${svg("pubfolder",16)}</button>`:""}<button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
    <span class="xsep"></span><span class="xsys">${sysChkHTML()}</span><span class="xsep"></span>${pop?"":`<button class="xb" data-xf="classic" title="Back to the classic view (two lists)" aria-label="Classic view">${svg("list",16)}</button><button class="xb" data-xf="popout" title="Open in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}<button class="xb" data-xf="tree" aria-pressed="${XF.tree}" title="Folder tree: browse every device's folders in the side bar" aria-label="Folder tree">${svg("ftree",16)}</button><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>
   </div>
   <div class="xmid"><nav class="xside" id="xside" aria-label="Places"></nav>
@@ -115,7 +115,7 @@ function xfKnown(loc){const p=loc.split("/");if(p[0]==="n")return XF.roots.nodes
 async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="";if(!quiet){P.sel=new Set();P.anchor=""}
  const p=loc.split("/");
  if(!loc){P.cached=false;P.stamp="";P.ents=XF.roots.nodes.map(n=>({name:n.name,dir:true,vloc:"n/"+n.id,dev:nodeById(n.id)||n,off:!n.online,none:!n.folders.length})).concat(XF.roots.storage.map(s=>({name:s.name,dir:true,vloc:"s/"+s.id,store:s,size:0})));xfPane(i);return}
- if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet. Share one in Settings › Shared folders.";xfPane(i);return}
+ if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet."+(xfCanPublish()?"":" An admin can publish one.");xfPane(i);return}
  if(!quiet){P.ents=[];P.loading=true;xfPane(i)}
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
   P.ents=r.entries.filter(sysOK).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";
@@ -185,6 +185,7 @@ function xfSide(){const el=$("#xside");if(!el.isConnected)return;const cur=XF.pa
   (XF.favs.length?`<div class="xsh">Favorites</div>`+XF.favs.map(l=>it(l,`<span class="xsic" style="color:#f5c542">${svg("star",15)}</span>`,xfLabel(l),xfBad(l)?`<small class="xred" title="${esc(xfBadLabel(xfBad(l)))}">${svg("warn",14)}</small>`:"",xfBad(l)?"fav unav":"fav")).join(""):"")+
   `<div class="xsh">Devices${XF.tree?" · folder tree":""}</div>`+(XF.tree?xfTreeHTML(cur):XF.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).map(n=>{const nd=nodeById(n.id)||n,open=n.id===self||XF.panes.some(P=>P.loc===("n/"+n.id)||P.loc.startsWith("n/"+n.id+"/"));
    return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,(n.id===self?'<small>this PC</small>':"")+(n.online?"":'<i class="dot off"></i>'))+(open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,xfBad(`n/${n.id}/${f}`)?`<small class="xred" title="${esc(xfBadLabel(xfBad(`n/${n.id}/${f}`)))}">${svg("warn",14)}</small>`:"",xfBad(`n/${n.id}/${f}`)?"sub unav":"sub")).join(""):"")}).join(""))+
+  (xfCanPublish()&&!XF.tree?`<button class="xsi xpub" data-xf="publish" title="Publish a folder on the selected device"><span class="xsic">${svg("pubfolder",16)}</span><span class="ell">Publish a folder…</span></button>`:"")+
   (XF.roots.storage.length?`<div class="xsh">Storage</div>`+XF.roots.storage.map(s=>it("s/"+s.id,`<span class="xsic">${svg(s.type==="cloud"?"cloud":"nas",16)}</span>`,s.name,s.free?`<small>${bytes(s.free)} free</small>`:"")).join(""):"")}
 
 // ---- the Info pane: a preview and the details of what is selected ----
@@ -266,7 +267,7 @@ function xfWire(V){const W=$("#xw");
    if(k==="back"){if(P.hist.length){P.fwd.push(P.loc);xfGo(i,P.hist.pop(),true)}}
    else if(k==="fwd"){if(P.fwd.length){P.hist.push(P.loc);xfGo(i,P.fwd.pop(),true)}}
    else if(k==="up")xfUp(i);else if(k==="home")xfGo(i,"");else if(k==="refresh")xfLoad(i);
-   else if(k==="mkdir")ACT.xfMkdir();else if(k==="upload")ACT.xfUploadPick();
+   else if(k==="mkdir")ACT.xfMkdir();else if(k==="publish")ACT.xfPublish(b.dataset.node||"");else if(k==="upload")ACT.xfUploadPick();
    else if(k==="swap"){XF.panes.reverse();xfSave();xfDrawAll()}
    else if(k==="info"){XF.info=!XF.info;xfSave();W.classList.toggle("noinfo",!XF.info);b.setAttribute("aria-pressed",XF.info);xfInfo()}
    else if(k==="fav"){const l=P.loc,at=XF.favs.indexOf(l);at>=0?XF.favs.splice(at,1):XF.favs.push(l);xfSave();xfPane(i);xfSide()}
@@ -373,7 +374,8 @@ function xfJob(src,names,dst,mode){if(xfBad(dst)){xfRefuse(dst);return}return ap
 function xfContext(e){const tr0=e.target.closest(".xside [data-xgo]");if(tr0){e.preventDefault();xfTreeMenu(e,tr0.dataset.xgo);return}
  const pane=e.target.closest(".xpane");if(!pane)return;const i=+pane.dataset.i,P=XF.panes[i],O=XF.panes[1-i];e.preventDefault();xfActivate(i);
  const T=xfTileAt(e.target),real=xfLocRoot(P.loc)&&!P.cached&&!xfBad(P.loc),oth=xfLocRoot(O.loc)&&!O.cached&&!xfBad(O.loc)&&O.loc!==P.loc,tr=canAny("files.transfer"),A=(icon,label,fn,cls)=>({icon,label,fn,cls});
- if(!T||!T.e){if(!xfLocRoot(P.loc))return;
+ if(!T||!T.e){const pl=P.loc.split("/");if(pl[0]==="n"&&pl.length===2){if(xfCanPublish())xfMenu(e,[A("pubfolder","Publish a folder…",()=>ACT.xfPublish(pl[1])),A("refresh","Refresh",()=>xfLoad(i))]);return}
+  if(!xfLocRoot(P.loc))return;
   xfMenu(e,[real&&A("folderplus","New folder",()=>ACT.xfMkdir()),real&&A("up","Upload files here…",()=>ACT.xfUploadPick()),A("refresh","Refresh",()=>xfLoad(i)),null,
    A("star",XF.favs.includes(P.loc)?"Remove from Favorites":"Add to Favorites",()=>{const k=XF.favs.indexOf(P.loc);k>=0?XF.favs.splice(k,1):XF.favs.push(P.loc);xfSave();xfPane(i);xfSide()}),
    A("ftree","Show in the folder tree",()=>xfTreeReveal(P.loc)),
@@ -474,3 +476,37 @@ body.popwin.xferpop main{padding:0;gap:0;flex:1 1 auto;min-height:0}body.xferpop
 .xlink{border:0;background:none;color:var(--accent);display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer}
 @media (max-width:900px){.xmid{grid-template-columns:150px minmax(0,1fr)}.xinfo{display:none}}
 @media (max-width:640px){.xmid{grid-template-columns:minmax(0,1fr)}.xside{display:none}.xpanes{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}`;document.head.appendChild(st)})();
+
+// ---- 0.9.9: publish a folder from Files (admin or higher). The device is the one the active
+// pane shows (or this device on Home); the dialog can switch it. The folder is published on that
+// device through POST /api/folders, which checks devices.config there.
+const xfCanPublish=()=>!!(S.me&&(S.me.master||S.me.role==="admin"));
+function xfPubDevice(){const P=XF.panes[XF.act],p=(P.loc||"").split("/");if(p[0]==="n"&&p[1])return p[1];return XF.roots.self||(S.me||{}).node||S.node}
+ACT.xfPublish=async nid=>{if(!xfCanPublish()){toast("Only an admin can publish folders");return}
+ const nodes=(XF.roots.nodes||[]).map(n=>nodeById(n.id)||n).filter(n=>n.online!==false&&can("devices.config",n.id));
+ if(!nodes.length){toast("No device you may configure is online");return}
+ let id=nid||xfPubDevice();if(!nodes.some(n=>n.id===id))id=nodes[0].id;
+ const ph=n=>n&&n.os==="windows"?"D:\\Media":"/volume1/media";
+ const browse=n=>browseBtn({abs:1,node:n,title:"Choose the folder to publish"});
+ const r=await dialog({title:"Publish a folder",ok:"Publish",
+  body:`<p class="small muted" style="margin-top:0">The folder can then be browsed and copied through Action Tunnel. Choose who sees it in Admin › Users.</p>
+  <label class="f">Device<select name="node" id="xpbnode">${nodes.map(n=>`<option value="${esc(n.id)}" ${n.id===id?"selected":""}>${esc(n.name)}</option>`).join("")}</select></label>
+  <label class="f">Folder on the device<span class="row nowrap" style="gap:6px"><input name="path" id="xpbpath" required autocomplete="off" placeholder="${esc(ph(nodes.find(n=>n.id===id)))}"><span id="xpbbr">${browse(id)}</span></span></label>
+  <label class="f">Name<input name="name" id="xpbname" maxlength="40" autocomplete="off" placeholder="The name people see"></label>
+  <label class="chk" title="Subfolders can be opened and copied"><input type="checkbox" name="subfolders" checked><span>Include subfolders</span></label>`,
+  onOk:async(v,d)=>{const path=(v.path||"").trim();if(!path)throw new Error("Choose the folder to publish");
+   let name=(v.name||"").trim();if(!name)name=xfPubName(path);
+   await api("/api/folders","POST",{name,path,subfolders:!!v.subfolders},v.node);return {node:v.node,name}}});
+ if(!r||!r.name)return;
+ toast("Published "+r.name+" on "+nodeName(r.node));refreshSite();
+ try{XF.roots=await api("/api/fs/roots")}catch(e){}
+ const n=XF.roots.nodes.find(x=>x.id===r.node),f=n&&n.folders.find(x=>x===r.name||x.toLowerCase()===r.name.toLowerCase());
+ if(!$("#xw").isConnected)return;const o=1-XF.act;if(!XF.panes[o].loc||XF.panes[o].loc==="n/"+r.node)xfLoad(o);if(f)xfGo(XF.act,`n/${r.node}/${f}`);else{xfLoad(XF.act);xfSide()}};
+// a default name from the folder's own name ("D:\Media\Films" → "Films", "C:\" → "C drive")
+function xfPubName(path){const t=path.replace(/[\\\/]+$/,"");if(/^[A-Za-z]:$/.test(t))return t[0].toUpperCase()+" drive";const s=t.split(/[\\\/]/).pop()||"";return s.replace(/[\/\\:*?"<>|]/g,"").slice(0,40)}
+// the dialog follows the device choice (browse button and example path) and fills the name in
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.closest)return;
+ if(t.id==="xpbnode"){const br=document.getElementById("xpbbr"),pa=document.getElementById("xpbpath"),n=nodeById(t.value)||{};if(br)br.innerHTML=browseBtn({abs:1,node:t.value,title:"Choose the folder to publish"});if(pa){pa.value="";pa.placeholder=n.os==="windows"?"D:\\Media":"/volume1/media"}}
+ if(t.id==="xpbpath"){const nm=document.getElementById("xpbname");if(nm&&!nm.dataset.typed)nm.value=xfPubName(t.value.trim())}});
+document.addEventListener("input",e=>{const t=e.target;if(!t)return;if(t.id==="xpbname")t.dataset.typed=t.value?"1":"";else if(t.id==="xpbpath"){const nm=document.getElementById("xpbname");if(nm&&!nm.dataset.typed)nm.value=xfPubName(t.value.trim())}});
+IC.pubfolder='<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.2"/><path d="M8.8 13h6.4M12 9.8c1 1 1.4 2 1.4 3.2s-.4 2.2-1.4 3.2c-1-1-1.4-2-1.4-3.2s.4-2.2 1.4-3.2z"/>';
