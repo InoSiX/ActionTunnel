@@ -466,7 +466,7 @@ function unitsCard(){const p=S.prefs;
  ${row("units_size","Sizes",[["bin","1 KB = 1024 B"],["si","1 kB = 1000 B"]],p.units_size==="si"?"si":"bin")}
  ${row("units_clock","Clock",[["","Like this device"],["24","24-hour"],["12","12-hour"]],p.units_clock||"")}</section>`}
 ACT.unitSet=async a=>{const [k,v]=a.split(":");S.prefs[k]=v;await savePrefs();toast("Saved to your profile");route()};
-function setTheme(el){setThemeInner(el);el.insertAdjacentHTML("beforeend",unitsCard())}
+function setTheme(el){setThemeInner(el);el.insertAdjacentHTML("beforeend",unitsCard());if(window.skinCardHTML){el.insertAdjacentHTML("beforeend",skinCardHTML());skinCardFill()}}
 function setThemeInner(el){const dark=isDark();
  if(!S.themeOpen){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],v=vars(p,dark);
   el.innerHTML=`<section class="card"><div class="row between"><h3>Theme</h3><span class="swatch" style="min-height:0;flex-direction:row;align-items:center;background:${v.bg};color:${v.text};border:2px solid ${v.accent}">${p[0]} · ${cap(theme.mode)}</span></div>
