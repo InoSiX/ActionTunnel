@@ -229,8 +229,8 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 		{"localtunnel", "cloudflare"},
 		{"lt", "cloudflare"},
 		{"bore", "cloudflare"},
+		{"pinggy", "cloudflare"},
 		{"cloudflare", "cloudflare"},
-		{"pinggy", "pinggy"},
 		{"none", "none"},
 		{"invalid", ""},
 	} {
@@ -239,15 +239,15 @@ func TestDropTunnelConfigDefaults(t *testing.T) {
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/drop/config", strings.NewReader(`{"defaultTunnel":"pinggy","tunnelByDefault":false}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/drop/config", strings.NewReader(`{"defaultTunnel":"cloudflare","tunnelByDefault":false}`))
 	rec := httptest.NewRecorder()
 	a.hDropConfigSave(rec, req, c)
 	if rec.Code != 200 {
 		t.Fatalf("config save failed: %d %s", rec.Code, rec.Body.String())
 	}
 	cfg2 := a.dropConfig()
-	if cfg2.DefaultTunnel != "pinggy" || cfg2.TunnelByDefault {
-		t.Fatalf("expected pinggy and tunnelByDefault=false, got %+v", cfg2)
+	if cfg2.DefaultTunnel != "cloudflare" || cfg2.TunnelByDefault {
+		t.Fatalf("expected cloudflare and tunnelByDefault=false, got %+v", cfg2)
 	}
 }
 
@@ -457,17 +457,17 @@ func TestDropTunnelLifecycleReconcile(t *testing.T) {
 
 	dropTunnelMu.Lock()
 	dropTunnels[dropTunnelCloudflare] = &dropTunnelState{provider: dropTunnelCloudflare, running: true, url: "https://test.trycloudflare.com", ready: make(chan struct{})}
-	dropTunnels[dropTunnelPinggy] = &dropTunnelState{provider: dropTunnelPinggy, running: true, url: "https://test.pinggy.link", ready: make(chan struct{})}
+	dropTunnels["stale"] = &dropTunnelState{provider: "stale", running: true, url: "https://stale.example", ready: make(chan struct{})}
 	dropTunnelMu.Unlock()
 
-	// Pinggy has no active job so it closes; Cloudflare stays open for j1 & j2.
+	// Unused tunnel closes; Cloudflare stays open for j1 & j2.
 	a.reconcileDropTunnels()
 	dropTunnelMu.Lock()
 	_, hasCF := dropTunnels[dropTunnelCloudflare]
-	_, hasPinggy := dropTunnels[dropTunnelPinggy]
+	_, hasStale := dropTunnels["stale"]
 	dropTunnelMu.Unlock()
-	if !hasCF || hasPinggy {
-		t.Fatalf("expected cloudflare open and pinggy closed, got cf=%v pinggy=%v", hasCF, hasPinggy)
+	if !hasCF || hasStale {
+		t.Fatalf("expected cloudflare open and stale closed, got cf=%v stale=%v", hasCF, hasStale)
 	}
 
 	// Complete j1: j2 still active so Cloudflare stays open.
@@ -526,30 +526,6 @@ func TestDropMasterOnlyAndReservedServicePorts(t *testing.T) {
 	for _, p := range []int{47110, 47111, 47112, 47113, 47114, 47115, 47116, 47118, 64738} {
 		if !avoid[p] {
 			t.Fatalf("expected reserved service port %d in clusterOutsidePortsLocked on non-master node", p)
-		}
-	}
-}
-
-func TestPinggyURLRegexAndBuiltInAvailability(t *testing.T) {
-	a := newTestApp(t)
-	if !a.dropTunnelAvailable(dropTunnelPinggy) {
-		t.Fatal("expected pinggy to be built-in and always available")
-	}
-
-	for _, tc := range []struct {
-		line string
-		want string
-	}{
-		{"https://ggveg-69-110-132-124.free.pinggy.net", "https://ggveg-69-110-132-124.free.pinggy.net"},
-		{"https://itaej-69-110-132-124.run.pinggy-free.link", "https://itaej-69-110-132-124.run.pinggy-free.link"},
-		{"https://abcde.a.pinggy.link", "https://abcde.a.pinggy.link"},
-		{"https://abcde.free.pinggy.link", "https://abcde.free.pinggy.link"},
-		{"https://abcde.pinggy.online", "https://abcde.pinggy.online"},
-		{"Upgrade to Pinggy Pro: https://dashboard.pinggy.io", ""},
-	} {
-		got := rePinggyURL.FindString(tc.line)
-		if got != tc.want {
-			t.Fatalf("rePinggyURL.FindString(%q) = %q, want %q", tc.line, got, tc.want)
 		}
 	}
 }

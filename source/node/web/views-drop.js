@@ -3,7 +3,7 @@
 // Supports:
 //   - External Guest Upload Links (resumable chunked uploads to Cluster Master)
 //   - Cluster Master Content Sharing (select files/folders, expiry & max uses, resumable Range downloads)
-//   - 2 HTTPS Zero-Account Tunnels: Cloudflare (default), Pinggy
+//   - HTTPS Zero-Account Tunnel: Cloudflare Quick Tunnel (default)
 
 VIEWS.drop = function (V) {
   let state = null;
@@ -12,12 +12,11 @@ VIEWS.drop = function (V) {
   const expandedShares = new Set();
 
   const TUNNEL_OPTS = [
-    ["cloudflare", "Cloudflare Quick Tunnel (Default)"],
-    ["pinggy", "Pinggy (SSH)"]
+    ["cloudflare", "Cloudflare Quick Tunnel (Default)"]
   ];
 
   function tunnelName(id) {
-    const m = { cloudflare: "Cloudflare", pinggy: "Pinggy", none: "Direct" };
+    const m = { cloudflare: "Cloudflare", none: "Direct" };
     return m[id] || id || "Direct";
   }
 
@@ -64,7 +63,7 @@ VIEWS.drop = function (V) {
     const lbl = rem <= 0 ? "Link Expired" : (exp.viaTunnel ? "Tunnel Link Expires In" : "Link Expires In");
     const sub = rem <= 0
       ? "Expired"
-      : `${when(exp.ts)}${exp.viaTunnel ? " (Pinggy free tunnel)" : ""}`;
+      : `${when(exp.ts)}${exp.viaTunnel ? " (tunnel limit)" : ""}`;
     return `<div class="row" data-exp-box data-exp-ts="${exp.ts}" data-exp-tun="${exp.viaTunnel ? "1" : "0"}" style="justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;margin-top:10px;border-radius:10px;border:1px solid;background:${bg};flex-wrap:wrap">
       <div class="col" style="gap:1px">
         <span data-exp-lbl style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)">${esc(lbl)}</span>
@@ -94,7 +93,7 @@ VIEWS.drop = function (V) {
         val.textContent = fmtCountdown(rem);
         val.style.color = cls === "crit" ? "#fca5a5" : cls === "warn" ? "#fcd34d" : "var(--text)";
       }
-      if (sub) sub.textContent = rem <= 0 ? "Expired" : `${when(ts)}${viaTun ? " (Pinggy free tunnel)" : ""}`;
+      if (sub) sub.textContent = rem <= 0 ? "Expired" : `${when(ts)}${viaTun ? " (tunnel limit)" : ""}`;
     });
   }
 
@@ -289,7 +288,7 @@ VIEWS.drop = function (V) {
             ? `<span class="pill good">Running</span>`
             : t.available
               ? `<span class="pill">Ready</span>`
-              : `<span class="pill warn">${t.id === "pinggy" ? "Needs ssh" : "Not installed"}</span>`;
+              : `<span class="pill warn">Not installed</span>`;
           return `<div class="row" style="justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;flex-wrap:wrap">
             <div class="row" style="gap:8px;min-width:180px">
               <b>${esc(t.name)}</b>
@@ -298,7 +297,7 @@ VIEWS.drop = function (V) {
             </div>
             <div class="row grow" style="gap:8px;justify-content:flex-end;flex-wrap:wrap">
               ${t.url ? `<code class="mono xs ell" style="max-width:260px">${esc(t.url)}</code>` : (t.error ? `<span class="xs crit">${esc(t.error)}</span>` : "")}
-              ${!t.available && !t.builtIn && t.id !== "pinggy" && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
+              ${!t.available && !t.builtIn && cfg.canEdit ? `<button class="btn sm" data-tun-inst="${esc(t.id)}">Install</button>` : ""}
               ${t.running
                 ? `<button class="btn sm ghost" data-tun-stop="${esc(t.id)}">Stop</button>`
                 : `<button class="btn sm" data-tun-start="${esc(t.id)}">Start</button>`}

@@ -161,7 +161,7 @@ function renderExpiryBox(){
   const title=rem<=0?"Link Expired":(exp.viaTunnel?"Tunnel Link Expires In":"Link Expires In");
   const sub=rem<=0
     ?"Ask the sender for a new link."
-    :`Expires ${new Date(exp.ts*1000).toLocaleString()}${exp.viaTunnel?" (Pinggy free tunnel)":""}`;
+    :`Expires ${new Date(exp.ts*1000).toLocaleString()}${exp.viaTunnel?" (tunnel limit)":""}`;
   return`<div id="expBox" class="expiry-box ${cls}" data-exp-ts="${exp.ts}" data-exp-tun="${exp.viaTunnel?"1":"0"}">
     <div class="expiry-left">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -186,7 +186,7 @@ function tickExpiry(){
   const lbl=$("#expLbl"),val=$("#expVal"),sub=$("#expSub");
   if(lbl)lbl.textContent=rem<=0?"Link Expired":(viaTun?"Tunnel Link Expires In":"Link Expires In");
   if(val)val.textContent=fmtCountdown(rem);
-  if(sub)sub.textContent=rem<=0?"Ask the sender for a new link.":`Expires ${new Date(ts*1000).toLocaleString()}${viaTun?" (Pinggy free tunnel)":""}`;
+  if(sub)sub.textContent=rem<=0?"Ask the sender for a new link.":`Expires ${new Date(ts*1000).toLocaleString()}${viaTun?" (tunnel limit)":""}`;
 }
 setInterval(tickExpiry,1000);
 
