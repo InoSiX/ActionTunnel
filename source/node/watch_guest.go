@@ -132,7 +132,7 @@ func watchRemoveGuestLocked(a *App, r *watchRoom, sid, why string) {
 // ?id=&guest= removes one guest.
 func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	q := r.URL.Query()
-	base := a.guestBase()
+	base, _ := a.guestBase() // 1.0: the front door's address (no port) when it is on
 	if r.Method == http.MethodPost {
 		var in struct {
 			ID, Device, Label string

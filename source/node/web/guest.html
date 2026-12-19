@@ -53,6 +53,9 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
 // 0.9.5: "#atw:…&n=<name>": the voice of a Watch Together guest page (watch-guest.html), which holds this page in a frame and joins at once
 const HASH=location.hash.slice(1).split("&"),HP=new URLSearchParams(HASH.slice(1).join("&")),ROOMV=HASH[0].startsWith("atw:");
+// 1.0: guest links can point at /voice (the front door, the zero-account tunnel): without a
+// link there, this is someone opening Action Tunnel's Voice screen
+if(!HASH[0]&&location.pathname==="/voice"&&!sessionStorage.getItem("at_guest_tok"))location.replace("/#/voice");
 const TOKEN=HASH[0]||sessionStorage.getItem("at_guest_tok")||"";if(!ROOMV)try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
 const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||"",
  // 0.9.5: the way back after a dropped connection (phone locked, tab in the background, Wi-Fi to mobile data)
@@ -136,7 +139,7 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
  try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume()}catch(_){}
  const ws=G.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/voice");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:TOKEN,user:G.name}));
- ws.onmessage=e=>{if(ws!==G.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(b.length>9&&b[0]===255&&b[1]===255&&b[2]===255&&b[3]===255)VK.videoIn(b);else voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
+ ws.onmessage=e=>{if(ws!==G.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")extras((G.users[G.me]||{}).channel||0);return}
   switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;VK.pingStart(send);const st=G.stay;G.stay=null;
     setTimeout(()=>{send({t:"ptt",on:!G.open});if(st){if(st.channel)send({t:"join",channel:st.channel});if(G.deaf)send({t:"deaf",on:true});else if(G.muted)send({t:"mute",on:true})}},200);

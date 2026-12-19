@@ -281,7 +281,14 @@ fun VoiceScreen() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(Icons.Outlined.ScreenShare, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text("Sharing your screen with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(VoiceScreenShare.soundNote.ifEmpty { if (VoiceScreenShare.soundPausedUi) "Screen sound paused" else "With your apps' sound (not the voice chat)" },
+                            fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (VoiceScreenShare.soundNote.isEmpty()) TextButton({ VoiceScreenShare.pauseSound(!VoiceScreenShare.soundPausedUi) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(if (VoiceScreenShare.soundPausedUi) "Sound on" else "Mute sound", fontSize = 12.sp)
+                    }
                     TextButton({ VoiceScreenShare.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Text("Stop", fontSize = 12.sp, color = crit())
                     }
@@ -683,6 +690,8 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
                 if (!self && ch == v.myChannel()) {
                     val hidden = v.isShareHidden(session)
                     MenuItem(if (hidden) "Show their screen" else "Hide their screen") { v.setShareHidden(session, !hidden); close() }
+                    val soundOn = session !in v.shareSoundOff
+                    MenuItem(if (soundOn) "Turn off their screen's sound" else "Turn on their screen's sound") { v.setShareSound(session, !soundOn); close() }
                 }
             }
             if (comment.isNotEmpty()) Text(comment, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))

@@ -94,11 +94,22 @@ class VpnTileService : TileService() {
 
 class VpnWidget : AppWidgetProvider() {
     companion object {
-        fun views(c: Context): RemoteViews = RemoteViews(c.packageName, R.layout.widget_vpn).apply {
+        /** Same power button as the Wake-on-LAN widget: red off, yellow connecting, green online. */
+        fun views(c: Context): RemoteViews = RemoteViews(c.packageName, R.layout.widget_power).apply {
             val on = VpnQuick.on()
-            setTextViewText(R.id.w_title, "VPN " + if (on) "on" else "off")
-            setTextViewText(R.id.w_state, VpnQuick.label() + if (on) " · tap to switch off" else " · tap to connect")
-            setInt(R.id.w_icon, "setColorFilter", if (on && Vpn.handshake > 0) 0xFF3FB950.toInt() else if (on) 0xFFF2C744.toInt() else 0xFF8B98A5.toInt())
+            val online = on && Vpn.handshake > 0
+            setTextViewText(R.id.w_title, "Action Tunnel - VPN")
+            setTextViewText(R.id.w_state, when { online -> "Online"; on -> "Connecting…"; Vpn.state == "error" -> "Not connected"; else -> "Off" })
+            setTextViewText(R.id.w_sub, when {
+                online -> "Tap to switch off"
+                on -> VpnQuick.label().takeIf { it != "Connecting…" } ?: "Tap to cancel"
+                Vpn.state == "error" -> Vpn.detail.ifEmpty { "Tap to try again" }
+                else -> "Tap to connect"
+            })
+            setImageViewResource(R.id.w_btn, if (online) R.drawable.pwr_on else if (on) R.drawable.pwr_wait else R.drawable.pwr_off)
+            setViewVisibility(R.id.w_halo, if (on && !online) android.view.View.VISIBLE else android.view.View.GONE)
+            setContentDescription(R.id.w_btn, if (on) "Switch the VPN off" else "Connect the VPN")
+            setOnClickPendingIntent(R.id.w_btn, VpnQuick.toggleIntent(c))
             setOnClickPendingIntent(R.id.w_root, VpnQuick.toggleIntent(c))
         }
     }

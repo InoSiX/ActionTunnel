@@ -150,13 +150,15 @@ function nicWire(c){const f=$("#fnic");if(!f)return;const nets=c.nets||[],def=c.
 // ---------- 0.9.3: Settings › Cluster › Connection ----------
 async function setClusterConn(el){const st=S.site.settings||{},holder=(S.site.nodes||[]).find(x=>x.relay)||{},um=can("users.manage","*");
  const save=async ss=>{await api("/api/site/settings","POST",ss);await refreshSite();toast("Saved for the whole cluster");route()};
- FORMS.fcllan=v=>save({vpnOff:!v.vpnOn,mumbleOff:!v.mumbleOn});
+ FORMS.fcllan=v=>save({vpnOff:!v.vpnOn,mumbleOff:!v.mumbleOn,voiceTunnel:v.voiceTunnel||""});
  FORMS.fclnet=v=>{const ss={ddns:(v.siteDdns||"").trim().toLowerCase(),ddnsProvider:v.siteDdnsProv||"",ddnsUrl:v.siteDdnsUrl||"",outPorts:{voice:+v.outVoice||0,vpn:+v.outVpn||0,turn:+v.outTurn||0}};
   if(v.siteDdnsToken)ss.ddnsToken=v.siteDdnsToken;if(v.webInternet!==undefined)ss.webInternet=!!v.webInternet;return save(ss)};
  el.innerHTML=`${catHead("Local Network","What the cluster offers at home and to its own devices: the cluster's VPN, which puts phones and PCs away from home on the home network as if they were there, and voice chat. Devices find each other on the home network by themselves; a device's own adapters (and, on a Cluster Master with two, which one does what) are under that device's Connection tab.","hub")}
  ${um?`<section class="card"><h3>Services for the home network</h3><form class="col" id="fcllan">
  ${fieldHTML({key:"vpnOn",label:"VPN for the cluster's accounts, served by the Cluster Master (UDP 47112). Phones and PCs get an address in 100.88.x.x from it.",type:"check",value:!st.vpnOff})}
  ${fieldHTML({key:"mumbleOn",label:"Voice chat (Mumble) served by the Cluster Master (TCP 64738, home network and VPN). Turn off if you run your own Mumble server there.",type:"check",value:!st.mumbleOff})}
+ ${fieldHTML({key:"voiceTunnel",label:"Guest links for voice and chat: zero-account tunnel",type:"select",value:st.voiceTunnel||"",options:[["","Off: links use the internet name (router ports or the front door)"],["cloudflare","Cloudflare Quick Tunnel (free, no account, no router port)"],["localhostrun","localhost.run (free, no account, no router port)"]]})}
+ <p class="xs muted" style="margin-top:-4px">With a tunnel on, the Invite button's links (voice and its text chat) work from anywhere without opening ports on the router. The tunnel runs only while a link is in force, and its address changes when the voice server's device restarts, so links made before that stop working.</p>
  <button class="btn pri" style="align-self:flex-start" data-act="formSave" data-arg="fcllan">Save for the whole cluster</button></form></section>`:""}
  <section class="card"><h3>Home network adapters of the Cluster Masters</h3>${[S.site.relay,S.site.secondary].filter((x,i,l)=>x&&l.indexOf(x)===i).map(id=>{const x=nodeById(id)||{},ns=x.nets||[];
   return `<p class="small"><b>${esc(x.name||id)}</b>${id===S.site.relay?' <span class="pill acc xs">Cluster Master</span>':' <span class="pill xs">Secondary</span>'} · ${ns.map(y=>esc(y.name+" "+y.ip)).join(", ")||"no addresses known"}${ns.length>1?` · <a href="#/settings/connection" data-act="setDev" data-arg="${esc(id)}">Dual NIC (Split Functions)</a>`:""}</p>`}).join("")||'<p class="small muted">No Cluster Master yet.</p>'}</section>

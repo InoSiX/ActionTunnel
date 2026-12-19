@@ -90,8 +90,12 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 	_ = a.dropSaveConfigLocked(DropConfig{SaveDir: t.TempDir(), Port: 47116, ProxyName: "drop"})
 	dropMu.Unlock()
 
-	createShare := func(maxUses int) (tok, shareID string) {
-		body := `{"paths":[` + dropJS(src) + `],"title":"Movie","hours":24,"maxUses":` + dropItoa(maxUses) + `,"useTunnel":false}`
+	createShare := func(maxUses int, keep bool) (tok, shareID string) {
+		k := "false"
+		if keep {
+			k = "true"
+		}
+		body := `{"paths":[` + dropJS(src) + `],"title":"Movie","hours":24,"maxUses":` + dropItoa(maxUses) + `,"useTunnel":false,"keepTunnel":` + k + `}`
 		rec := httptest.NewRecorder()
 		a.hDropShareCreate(rec, httptest.NewRequest(http.MethodPost, "/api/drop/share", strings.NewReader(body)), c)
 		if rec.Code != 200 {
@@ -114,7 +118,7 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 	}
 
 	// --- Case 1: Single-use share auto-closes on ack=true, close=false ---
-	tok1, id1 := createShare(1)
+	tok1, id1 := createShare(1, false)
 	vr1 := httptest.NewRecorder()
 	a.hDropVerify(vr1, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok1+`"}`)))
 	if vr1.Code != 200 {
@@ -179,8 +183,9 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 		t.Fatal("tunnel stayed open after exhausted share handshake")
 	}
 
-	// --- Case 2: Unlimited share stays open on ack (close=false), closes on close=true ---
-	tok2, id2 := createShare(0)
+	// --- Case 2: Unlimited share made with "keep open" stays open on ack (close=false),
+	// closes on close=true ---
+	tok2, id2 := createShare(0, true)
 	vr2 := httptest.NewRecorder()
 	a.hDropVerify(vr2, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok2+`"}`)))
 	var v2 map[string]any
@@ -211,5 +216,64 @@ func TestDropShareCompleteHandshakeAndStatusPoll(t *testing.T) {
 	a.hDropVerify(vr2After, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok2+`"}`)))
 	if vr2After.Code != 404 && vr2After.Code != 410 {
 		t.Fatalf("expected 404/410 for closed share verify, got %d", vr2After.Code)
+	}
+
+	// --- Case 3 (after 0.9.9): unlimited share without "keep open" closes, with its tunnel,
+	// as soon as the guest page reports everything downloaded ---
+	tok3, id3 := createShare(0, false)
+	vr3 := httptest.NewRecorder()
+	a.hDropVerify(vr3, httptest.NewRequest(http.MethodPost, "/api/drop/verify", strings.NewReader(`{"token":"`+tok3+`"}`)))
+	var v3 map[string]any
+	_ = json.Unmarshal(vr3.Body.Bytes(), &v3)
+	if n, _ := v3["streams"].(float64); int(n) != dropDefaultDlStreams {
+		t.Fatalf("verify should tell the page %d parallel downloads, got %v", dropDefaultDlStreams, v3["streams"])
+	}
+	comp3 := httptest.NewRecorder()
+	a.hDropComplete(comp3, httptest.NewRequest(http.MethodPost, "/api/drop/complete", strings.NewReader(`{"token":"`+tok3+`","shareId":"`+id3+`","sessionId":"`+v3["sessionId"].(string)+`","ack":true,"close":false}`)))
+	var cr3 map[string]any
+	_ = json.Unmarshal(comp3.Body.Bytes(), &cr3)
+	if cr3["closed"] != true || cr3["tunnelClosing"] != true {
+		t.Fatalf("unlimited share without keep-open should close after the download, got %+v", cr3)
+	}
+}
+
+// One guest session may not run more parallel downloads than the master allows (+2 spare),
+// and a download that stopped sending bytes long ago no longer holds the tunnel.
+func TestDropSendLinkStreamCapAndStaleBusy(t *testing.T) {
+	a, c := newDropTestApp(t)
+	resetDropLiveAndTunnels(t, a)
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	cfg.DlStreams = 2
+	_ = a.dropSaveConfigLocked(cfg)
+	dropMu.Unlock()
+	src := filepath.Join(t.TempDir(), "a.txt")
+	_ = os.WriteFile(src, []byte("hello"), 0o644)
+	rec := httptest.NewRecorder()
+	a.hDropShareCreate(rec, httptest.NewRequest(http.MethodPost, "/api/drop/share", strings.NewReader(`{"paths":[`+dropJS(src)+`],"useTunnel":false}`)), c)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	tok, id := out["token"].(string), out["shareId"].(string)
+	get := func() int {
+		r := httptest.NewRequest(http.MethodGet, "/api/drop/file?id=0", nil)
+		r.Header.Set("X-Drop-Token", tok)
+		w := httptest.NewRecorder()
+		a.hDropFileDownload(w, r)
+		return w.Code
+	}
+	if code := get(); code != 200 {
+		t.Fatalf("download: %d", code)
+	}
+	key := "send:" + id + ":"
+	dropLiveBusy(key, 4) // 4 downloads already running = 2 streams + 2 spare
+	if code := get(); code != 503 {
+		t.Fatalf("download over the cap: want 503, got %d", code)
+	}
+	dropLive.Lock()
+	dropLive.m[key].Provider = dropTunnelCloudflare
+	dropLive.m[key].Last = time.Now().Add(-dropBusyStale - time.Second)
+	dropLive.Unlock()
+	if dropLiveProviders()[dropTunnelCloudflare] {
+		t.Fatal("a stuck download with no bytes for 10 minutes still holds the tunnel")
 	}
 }

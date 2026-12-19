@@ -381,7 +381,7 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
         if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
         // a wake-up the relay holder is following (0.6.2), whoever sent it
         when (n.optJSONObject("waking")?.s("state")) {
-            "waking" -> { Spacer(Modifier.width(6.dp)); Pill("Waking…", warnC()) }
+            "waking" -> { Spacer(Modifier.width(6.dp)); WakingPill(n) }
             "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
             else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else offLabel(n), if (notAnswering(n)) crit() else offColor(n)) }
         }
@@ -423,11 +423,14 @@ fun DeviceInfo(n: JSONObject) {
 
 fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
     val by = AppState.wake(id)
-    AppState.toast("Waking $name (sent by $by). This takes up to a minute…")
+    val avg = AppState.lastWake.i("avg")
+    AppState.toast("Waking $name (sent by $by). ${AppState.lastWake.s("typical").ifEmpty { "This takes up to a minute…" }}")
     // background time does not count, and coming back the app looks again before saying it failed
-    val up = AppState.waitFor(90_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }
-    if (up) AppState.toast("$name is online")
-    else if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within 90 seconds. Check that Wake-on-LAN is on for it.")
+    val lim = maxOf(90, avg * 2 + 30)
+    val t0 = System.currentTimeMillis()
+    val up = AppState.waitFor(lim * 1000L) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }
+    if (up) AppState.toast("$name is online after ${(System.currentTimeMillis() - t0) / 1000} s")
+    else if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within $lim seconds. Check that Wake-on-LAN is on for it.")
 }
 
 @Composable
@@ -465,7 +468,7 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Open", fontWeight = FontWeight.SemiBold) }
         }
         "cpuGraph", "memGraph", "netGraph", "tempGraph" -> TileBox(onClick = onOpen) {
-            Row(verticalAlignment = Alignment.CenterVertically) { TileLabel(def.label.removeSuffix(" graph")); Spacer(Modifier.weight(1f)); Text(tileValue(def.kind, m), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            Row(verticalAlignment = Alignment.CenterVertically) { TileLabel(def.label.removeSuffix(" graph")); Spacer(Modifier.weight(1f)); NumUnit(tileValue(def.kind, m), 13.sp, FontWeight.SemiBold) }
             val h = Metrics.hist[id] ?: emptyList()
             val vals = when (def.kind) { "cpuGraph" -> m?.a("cpuHist")?.nums()?.takeIf { it.size > 1 } ?: h.map { it.cpu }; "memGraph" -> h.map { it.mem }; "tempGraph" -> h.map { it.temp }; else -> h.map { it.net } }
             Spark(vals, if (def.kind == "netGraph") (vals.maxOrNull() ?: 1.0).coerceAtLeast(1.0) else 100.0, 34)
@@ -492,14 +495,14 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
             val angle by turn.animateFloat(0f, if (ms > 0) 360f else 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(maxOf(ms, 250), easing = androidx.compose.animation.core.LinearEasing)), label = "a")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FanGlyph(Modifier.size(26.dp).graphicsLayer { rotationZ = angle }, Color(0xFF22D3EE))
-                Spacer(Modifier.width(8.dp)); Text(if (rpm > 0) "${rpm.toInt()} rpm" else "–", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(8.dp)); NumUnit(if (rpm > 0) "${rpm.toInt()} rpm" else "–", 18.sp, FontWeight.SemiBold)
             }
         }
         else -> TileBox(onClick = onOpen) {
             TileLabel(def.label)
             val v = tileValue(def.kind, m)
             val warn = when (def.kind) { "temp" -> (Metrics.cpuTemp(m) ?: 0.0) > 85; "disk" -> (Metrics.diskPct(m) ?: 0.0) > 90; "cpu" -> (m?.d("cpu") ?: 0.0) > 90; else -> false }
-            Text(v, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, color = if (warn) crit() else Color.Unspecified)
+            NumUnit(v, 20.sp, FontWeight.SemiBold, if (warn) crit() else Color.Unspecified)
         }
     }
 }
@@ -994,4 +997,29 @@ fun RdpUserDialog() {
             Text("Long-press RDP to change these later.", fontSize = 12.sp, color = muted())
         }
     }, confirmButton = { TextButton({ done(true) }) { Text("Connect") } }, dismissButton = { TextButton({ done(false) }) { Text("Skip") } })
+}
+
+/**
+ * A reading such as "1250 rpm": on one line when it fits, otherwise the number over its unit,
+ * both centred, so the unit never breaks off on its own at the left.
+ */
+@Composable
+fun NumUnit(v: String, size: androidx.compose.ui.unit.TextUnit, weight: FontWeight? = null, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    val p = Regex("""^(\S+)\s(\S+)$""").find(v)
+    if (p == null) { Text(v, modifier, fontSize = size, fontWeight = weight, color = color, maxLines = 1); return }
+    androidx.compose.ui.layout.Layout(content = {
+        Text(p.groupValues[1], fontSize = size, fontWeight = weight, color = color, maxLines = 1, softWrap = false)
+        Text(p.groupValues[2], fontSize = size, fontWeight = weight, color = color, maxLines = 1, softWrap = false)
+    }, modifier) { ms, c ->
+        val free = androidx.compose.ui.unit.Constraints()
+        val a = ms[0].measure(free); val b = ms[1].measure(free)
+        val gap = (size.value * 0.3f).dp.roundToPx()
+        if (a.width + gap + b.width <= c.maxWidth) {
+            val h = maxOf(a.height, b.height)
+            layout(a.width + gap + b.width, h) { a.place(0, h - a.height); b.place(a.width + gap, h - b.height) }
+        } else {
+            val w = maxOf(a.width, b.width).coerceAtMost(c.maxWidth)
+            layout(w, a.height + b.height) { a.place((w - a.width) / 2, 0); b.place((w - b.width) / 2, a.height) }
+        }
+    }
 }

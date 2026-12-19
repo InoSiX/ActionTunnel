@@ -39,22 +39,26 @@ type DropShareFile struct {
 }
 
 type DropShare struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	CreatedBy  string          `json:"createdBy"`
-	TokenHash  string          `json:"tokenHash,omitempty"`
-	E2EKey     string          `json:"e2eKey,omitempty"`
-	CreatedAt  int64           `json:"createdAt"`
-	UpdatedAt  int64           `json:"updatedAt"`
-	ExpiresAt  int64           `json:"expiresAt"` // 0 = never expires
-	MaxUses    int             `json:"maxUses"`   // 0 = unlimited
-	Uses       int             `json:"uses"`
-	Sessions   []string        `json:"sessions,omitempty"`
-	TotalBytes int64           `json:"totalBytes"`
-	Tunnel     string          `json:"tunnel,omitempty"`
-	Closed     bool            `json:"closed,omitempty"`
-	ClosedAt   int64           `json:"closedAt,omitempty"`
-	Files      []DropShareFile `json:"files"`
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	CreatedBy  string   `json:"createdBy"`
+	TokenHash  string   `json:"tokenHash,omitempty"`
+	E2EKey     string   `json:"e2eKey,omitempty"`
+	CreatedAt  int64    `json:"createdAt"`
+	UpdatedAt  int64    `json:"updatedAt"`
+	ExpiresAt  int64    `json:"expiresAt"` // 0 = never expires
+	MaxUses    int      `json:"maxUses"`   // 0 = unlimited
+	Uses       int      `json:"uses"`
+	Sessions   []string `json:"sessions,omitempty"`
+	TotalBytes int64    `json:"totalBytes"`
+	Tunnel     string   `json:"tunnel,omitempty"`
+	Closed     bool     `json:"closed,omitempty"`
+	ClosedAt   int64    `json:"closedAt,omitempty"`
+	// KeepOpen (after 0.9.9): a link with uses left stays open (with its tunnel) after a guest
+	// finishes. Off by default: the first finished download closes the link and its tunnel,
+	// because a Cloudflare quick tunnel cannot come back under the same address.
+	KeepOpen bool            `json:"keepOpen,omitempty"`
+	Files    []DropShareFile `json:"files"`
 }
 
 func (a *App) dropSharesFile() string { return filepath.Join(a.dir, "drop-shares.json") }
@@ -278,6 +282,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		MaxUses        int      `json:"maxUses"` // 0 -> unlimited
 		UseTunnel      *bool    `json:"useTunnel"`
 		TunnelProvider string   `json:"tunnelProvider"`
+		KeepTunnel     bool     `json:"keepTunnel"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&in) != nil || len(in.Paths) == 0 {
 		fail(w, 400, "select at least one file or folder to share")
@@ -421,6 +426,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		ExpiresAt:  expiresAt,
 		MaxUses:    maxUses,
 		Tunnel:     provider,
+		KeepOpen:   in.KeepTunnel,
 		TotalBytes: totalBytes,
 		Files:      shareFiles,
 	}
@@ -449,6 +455,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"token":          tok,
 		"expiresAt":      sh.ExpiresAt,
 		"maxUses":        sh.MaxUses,
+		"keepOpen":       sh.KeepOpen,
 		"fileCount":      len(shareFiles),
 		"totalBytes":     totalBytes,
 		"warn":           dropLinkWarn(urlStr, tunnelErr),
@@ -572,6 +579,8 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 	totalBytes := sh.TotalBytes
 	hasE2E := sh.E2EKey != ""
 	tunnel := sh.Tunnel
+	keepOpen := sh.KeepOpen
+	streams := a.dropConfigLocked().DlStreams
 	dropMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -591,20 +600,22 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 
 	encrypted := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	writeJSON(w, 200, map[string]any{
-		"ok":         true,
-		"mode":       "share",
-		"shareId":    shareID,
-		"title":      title,
-		"encrypted":  encrypted,
+		"ok":              true,
+		"mode":            "share",
+		"shareId":         shareID,
+		"title":           title,
+		"encrypted":       encrypted,
 		"e2e":             hasE2E,
 		"expiresAt":       expiresAt,
 		"tunnelProvider":  tunnel,
 		"tunnelExpiresAt": dropTunnelExpiresAt(tunnel),
 		"maxUses":         maxUses,
-		"uses":       uses,
-		"sessionId":  sid,
-		"totalBytes": totalBytes,
-		"files":      filesOut,
+		"uses":            uses,
+		"sessionId":       sid,
+		"totalBytes":      totalBytes,
+		"files":           filesOut,
+		"keepOpen":        keepOpen,
+		"streams":         streams,
 	})
 	return true
 }
@@ -654,15 +665,27 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		sid = strings.TrimSpace(ck.Value)
 	}
 	liveKey := "send:" + sh.ID + ":" + sid
+	maxBusy := a.dropConfigLocked().DlStreams + 2 // a little slack for retries still closing
 	dropLiveTouch(liveKey, "send", sh.ID, dropTunOf(sh.Tunnel))
 	dropLive.Lock()
-	if e := dropLive.m[liveKey]; e != nil && len(e.Sizes) == 0 {
-		e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
-		for _, f := range sh.Files {
-			e.Sizes[f.ID] = f.Size
+	busy := 0
+	if e := dropLive.m[liveKey]; e != nil {
+		if len(e.Sizes) == 0 {
+			e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
+			for _, f := range sh.Files {
+				e.Sizes[f.ID] = f.Size
+			}
 		}
+		busy = e.Busy
 	}
 	dropLive.Unlock()
+	if busy >= maxBusy {
+		// after 0.9.9: one guest may not open more parallel downloads than the master allows
+		dropMu.Unlock()
+		w.Header().Set("Retry-After", "1")
+		fail(w, 503, "too many parallel downloads")
+		return
+	}
 	dropLiveBusy(liveKey, 1)
 	defer dropLiveBusy(liveKey, -1)
 	var target *DropShareFile
@@ -864,6 +887,12 @@ func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, sh
 	dropLiveClose("send:" + sh.ID + ":" + sid)
 
 	exhausted := sh.MaxUses > 0 && sh.Uses >= sh.MaxUses
+	// after 0.9.9: unless the link keeps its tunnel, a finished download closes it. Before,
+	// an unlimited-use link (the default) kept its tunnel for the whole 72 h unless the guest
+	// pressed "I'm Done".
+	if prov != "" && !sh.KeepOpen {
+		closeShare = true
+	}
 	closedNow := false
 	if closeShare || exhausted {
 		sh.Closed = true

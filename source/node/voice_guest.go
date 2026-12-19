@@ -41,6 +41,7 @@ type voiceGuest struct {
 	By       string `json:"by"`
 	Created  int64  `json:"created"`
 	Uses     int    `json:"uses"`
+	Tunnel   bool   `json:"tunnel,omitempty"` // 1.0: made through the zero-account tunnel
 }
 
 var guestMu sync.Mutex
@@ -124,10 +125,19 @@ func guestName(n string) string {
 	return n + " (guest)"
 }
 
-// guestBase: the address friends on the internet reach the Cluster Master at.
-func (a *App) guestBase() string {
+// guestBase: the address friends on the internet reach the Cluster Master at, and the path of
+// the guest page there. 1.0: with the front door on, "https://name/voice" (the router's HTTPS
+// port, the trusted certificate, no port number); else "https://name:port/guest".
+func (a *App) guestBase() (string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if fa := a.frontDoorAddrLocked(a.relayHolder()); fa != "" {
+		return "https://" + strings.TrimSuffix(fa, ":443"), "/voice"
+	}
+	return a.guestBaseLocked(), "/guest"
+}
+
+func (a *App) guestBaseLocked() string {
 	n := decode[NodeRec](a.recGet("node", a.roleHolder("voice")))
 	if n == nil {
 		return ""
@@ -162,7 +172,7 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.proxy(w, r, c, master)
 		return
 	}
-	base := a.guestBase()
+	base, page := a.guestBase()
 	switch r.Method {
 	case http.MethodPost:
 		var in struct {
@@ -181,10 +191,20 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if in.Hours > 24*7 {
 			in.Hours = 24 * 7
 		}
+		// 1.0: through the zero-account tunnel, when it is on
+		tunWarn, viaTun := "", false
+		if p := a.voiceTunnelProvider(); p != "" {
+			if u, err := a.ensureVoiceTunnel(p); err == nil {
+				base, page, viaTun = u, "/voice", true
+			} else {
+				tunWarn = "The zero-account tunnel did not start (" + err.Error() + "), so this link uses the cluster's internet name. "
+			}
+		}
 		tok := randHex(24)
 		sum := sha256.Sum256([]byte(tok))
 		g := voiceGuest{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), Room: in.Room,
-			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), By: c.Name, Created: time.Now().Unix()}
+			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), By: c.Name, Created: time.Now().Unix(),
+			Tunnel: viaTun}
 		if len(g.Label) > 60 {
 			g.Label = g.Label[:60]
 		}
@@ -207,10 +227,15 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		logf("voice: %s made a guest link (%s) until %s", c.Name, g.ID, time.Unix(g.Exp, 0).Format(time.RFC3339))
 		url := ""
 		if base != "" {
-			url = base + "/guest#" + tok
+			url = base + page + "#" + tok
 		}
-		writeJSON(w, 200, map[string]any{"id": g.ID, "url": url, "token": tok, "exp": g.Exp,
-			"warn": map[bool]string{true: "This cluster has no internet address yet (no DDNS name or public address), so the link only works at home.", false: ""}[base == ""]})
+		warn := tunWarn
+		if base == "" {
+			warn += "This cluster has no internet address yet (no DDNS name or public address), so the link only works at home."
+		} else if g.Tunnel {
+			warn += "This link goes through a free zero-account tunnel, so no router port is needed. Its address is new whenever the voice server's device restarts: make a new link then."
+		}
+		writeJSON(w, 200, map[string]any{"id": g.ID, "url": url, "token": tok, "exp": g.Exp, "tunnel": g.Tunnel, "warn": strings.TrimSpace(warn)})
 	case http.MethodDelete:
 		id := r.URL.Query().Get("id")
 		guestMu.Lock()
@@ -253,13 +278,13 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if g.By != c.Name && !c.U.Master && !c.U.can("users.manage", "*") {
 				continue
 			}
-			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID]})
+			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel})
 		}
 		rooms := []map[string]any{}
 		for i, n := range mumbleRooms {
 			rooms = append(rooms, map[string]any{"id": i + 1, "name": n})
 		}
-		writeJSON(w, 200, map[string]any{"links": list, "rooms": rooms, "base": base})
+		writeJSON(w, 200, map[string]any{"links": list, "rooms": rooms, "base": base, "page": page, "tunnel": a.voiceTunnelProvider(), "tunnelUrl": voiceTunnelURL()})
 	}
 }
 
