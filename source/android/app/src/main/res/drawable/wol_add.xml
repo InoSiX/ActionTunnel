@@ -1,0 +1,5 @@
+<!-- unconfigured WoL widget: a circle with a + in it -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="oval"><solid android:color="#14FFFFFF" /><stroke android:width="2dp" android:color="#FF8B98A5" android:dashWidth="4dp" android:dashGap="3dp" /></shape></item>
+    <item android:gravity="center" android:width="22dp" android:height="22dp" android:drawable="@drawable/ic_plus_glyph" />
+</layer-list>

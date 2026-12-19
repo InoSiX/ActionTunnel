@@ -65,7 +65,9 @@ const TILES={
  hottest:{name:"Hottest sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],items:m=>sensorsOf(m,"temp").map(s=>[s.hw+"|"+s.name,tempName(S.node,s.name)+" · "+s.hw+(s.value>0?" ("+temp(s.value)+")":"")]),
   draw:(m,on)=>{const t=sensorsOf(m,"temp").filter(s=>on(s.hw+"|"+s.name)&&s.value>0&&s.value<150).sort((a,b)=>b.value-a.value)[0];return t?`<div class="center fitbox xl"><span class="fitv ${t.value>85?"crit":t.value>70?"warn":""}">${temp(t.value)}</span><span class="fitl muted" title="${esc(t.name+" · "+t.hw)}">${esc(tempName(S.node,t.name))}</span></div>`:'<p class="xs muted">No sensors shown. Choose them in the tile menu.</p>'}},
  // 0.9.2: Wake-on-LAN for one chosen device (a Cluster Node or another device), asked to confirm first
- wakeBtn:{name:"Wake on LAN",widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[2,2]],single:true,items:()=>wakeTargets().map(d=>[d.id,d.name]),draw:(m,on,t)=>wakeTileHTML(t)},
+ // power button (red off, yellow waking, green awake); unconfigured until a device is picked; the title is that device
+ wakeBtn:{name:"Wake on LAN",widget:1,fit:1,noScale:1,sizes:[[2,1],[1,1],[3,1],[2,2]],single:true,items:()=>wakeTargets().map(d=>[d.id,d.name]),
+  title:t=>{const d=t.pick&&wakeTargets().find(x=>x.id===t.pick);return d?d.name:"Action Tunnel - WoL"},draw:(m,on,t)=>wakeTileHTML(t)},
  sensor:{name:"Single sensor",widget:1,fit:1,sizes:[[1,1],[2,1],[3,1],[2,2]],items:m=>(m.sensors||[]).map(s=>[s.hw+"|"+s.name+"|"+s.kind,s.name+" · "+s.hw]),single:true,
   draw:(m,on,t)=>{const s=(m.sensors||[]).find(s=>t.pick===s.hw+"|"+s.name+"|"+s.kind);if(!s)return '<p class="xs muted">Choose a sensor from the tile menu.</p>';
    const v=s.kind==="temp"?temp(s.value):s.kind==="fan"?Math.round(s.value)+" rpm":s.kind==="load"?pct(s.value):s.value.toFixed(2);return `<div class="center fitbox xl"><span class="fitv">${v}</span><span class="fitl muted" title="${esc(s.name+" · "+s.hw)}">${esc(s.name)}</span></div>`}},
@@ -91,25 +93,30 @@ const TILES={
   draw:(m,on,t)=>{const nm=(m&&m.name)||(nodeById(S.node)||{}).name||"My PC";const fs=t&&+t.fontSize>0?Math.max(10,Math.min(200,Math.round(+t.fontSize))):0;
    return `<div class="center fitbox pcname"><span class="pcnv"${fs?` style="font-size:${fs}px"`:""} title="${esc(nm)}">${esc(nm)}</span></div>`}},
  // ---- phone tiles (0.6.9): what the Android app reports, shown when a phone is picked ----
- pbattery:{name:"Battery",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
+ pbattery:{name:"Battery",phone:1,noScale:1,sizes:[[2,2],[2,1],[3,1],[3,2]],items:[["bar","Charge bar"],["temp","Temperature"],["health","Health"],["volt","Voltage"]],
   draw:(m,on,t)=>{const b=m.battery||{};if(!(b.percent>=0))return '<p class="xs muted">No battery reading.</p>';if(low(t))return lowRow(esc(b.percent)+"%",b.percent,b.charging?"charging":"on battery",b.percent<15&&!b.charging?"crit":"");return `<div class="row between"><span class="big ${b.percent<15&&!b.charging?"crit":""}">${esc(b.percent)}%</span><span class="small ${b.charging?"good":"muted"}">${b.charging?svg("bolt",14)+" charging"+(b.plug?" · "+esc(b.plug):""):"on battery"}</span></div>
    ${on("bar")?barHTML(b.percent,100,101):""}<dl class="kv">${on("temp")&&b.temp?`<dt>Temperature</dt><dd>${temp(b.temp)}</dd>`:""}${on("health")?`<dt>Health</dt><dd>${esc(cap(b.health||"unknown"))}</dd>`:""}${on("volt")&&b.voltage?`<dt>Voltage</dt><dd>${b.voltage.toFixed(2)} V</dd>`:""}</dl>`}},
- pstorage:{name:"Storage",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const st=m.storage||{};if(!st.total)return '<p class="xs muted">No storage reading.</p>';const u=100*(st.total-st.free)/st.total;if(low(t))return lowRow(pct(u),u,bytes(st.free)+" free");
+ pstorage:{name:"Storage",phone:1,noScale:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const st=m.storage||{};if(!st.total)return '<p class="xs muted">No storage reading.</p>';const u=100*(st.total-st.free)/st.total;if(low(t))return lowRow(pct(u),u,bytes(st.free)+" free");
   return `<div class="row between"><span class="big">${pct(u)}</span><span class="xs muted">used</span></div>${barHTML(u)}<p class="xs muted">${bytes(st.total-st.free)} of ${bytes(st.total)} · ${bytes(st.free)} free</p>`}},
- pmemory:{name:"Phone memory",phone:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const me=m.memory||{};if(!me.total)return '<p class="xs muted">No memory reading.</p>';const u=100*(me.total-me.available)/me.total;if(low(t))return lowRow(pct(u),u,me.low?"low":bytes(me.available)+" free",me.low?"warn":"");
+ pmemory:{name:"Phone memory",phone:1,noScale:1,sizes:[[2,2],[2,1],[3,1],[3,2]],draw:(m,on,t)=>{const me=m.memory||{};if(!me.total)return '<p class="xs muted">No memory reading.</p>';const u=100*(me.total-me.available)/me.total;if(low(t))return lowRow(pct(u),u,me.low?"low":bytes(me.available)+" free",me.low?"warn":"");
   return `<div class="row between"><span class="big">${pct(u)}</span>${me.low?'<span class="pill warn">Low</span>':""}</div>${barHTML(u)}<p class="xs muted">${bytes(me.total-me.available)} of ${bytes(me.total)}</p>`}},
- pnetwork:{name:"Phone network",phone:1,sizes:[[3,2],[2,3],[3,3]],items:[["type","Connection"],["wifi","Wi-Fi signal and speed"],["rate","Traffic"],["app","Used by Action Tunnel"]],
+ pnetwork:{name:"Phone network",phone:1,noScale:1,sizes:[[3,2],[2,3],[3,3]],items:[["type","Connection"],["wifi","Wi-Fi signal and speed"],["rate","Traffic"],["app","Used by Action Tunnel"]],
   draw:(m,on)=>{const n=m.network||{};return `${on("type")?`<div class="li"><b>${esc(n.type||"—")}</b><span class="small">${n.metered?'<span class="warn">metered</span>':""}${n.validated===false?' <span class="crit">no internet</span>':""}${n.vpn?" · VPN":""}</span></div>`:""}
-   <dl class="kv">${on("wifi")&&n.rssi?`<dt>Signal</dt><dd>${esc(n.rssi)} dBm${n.ghz?" · "+esc(n.ghz)+" GHz":""}</dd><dt>Link</dt><dd>${esc(n.linkMbps)} Mb/s</dd>`:""}${on("rate")&&n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}${on("app")?`<dt>Action Tunnel</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>`:""}</dl>`}},
- psite:{name:"Connection to the cluster",phone:1,sizes:[[3,2],[2,2]],draw:m=>{const si=m.site||{};const p={LAN:"Home network",relay:"Through the Cluster Master"}[si.path]||si.path||"—";
-  return `<dl class="kv"><dt>Path</dt><dd>${esc(p)}</dd>${si.via?`<dt>Via</dt><dd>${esc(si.via)}</dd>`:""}<dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>${PH.dev&&PH.dev.ip?`<dt>Address</dt><dd>${esc(PH.dev.ip)}</dd>`:""}</dl>`}},
- ppower:{name:"Power and heat",phone:1,sizes:[[2,2],[3,1],[3,2]],draw:(m,on,t)=>`<dl class="kv${low(t)?" kvrow":""}"><dt>Battery saver</dt><dd>${m.powerSave?'<span class="warn">On</span>':"Off"}</dd><dt>Heat</dt><dd class="${/severe|critical|shutdown/.test(m.thermal)?"crit":/moderate/.test(m.thermal)?"warn":""}">${esc(cap(m.thermal||"?"))}</dd><dt>Screen</dt><dd>${m.screenOn===false?"Off":"On"}</dd></dl>`},
- pdevice:{name:"Phone",phone:1,sizes:[[3,2],[2,2]],draw:m=>`<dl class="kv"><dt>Model</dt><dd>${esc(m.model||"")}</dd><dt>Android</dt><dd>${esc(m.android||"")}${m.sdk?" (API "+esc(m.sdk)+")":""}</dd><dt>App</dt><dd>${esc(m.app||"")}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd>${m.cores?`<dt>Cores</dt><dd>${esc(m.cores)}</dd>`:""}</dl>`},
+   <dl class="kv">${on("wifi")?wifiKV(n):""}${on("rate")&&n.rx!=null?`<dt>Traffic</dt><dd>↓ ${fmtRate(n.rx)} ↑ ${fmtRate(n.tx)}</dd>`:""}${on("app")?`<dt>Action Tunnel</dt><dd>↓ ${bytes(n.appRx)} ↑ ${bytes(n.appTx)}</dd>`:""}</dl>`}},
+ psite:{name:"Connection to the cluster",phone:1,noScale:1,sizes:[[3,2],[2,2]],draw:(m,on,t)=>{const si=m.site||{};const p={LAN:"Home network",relay:"Through the Cluster Master"}[si.path]||si.path||"—";
+  return `<dl class="kv${low(t)?" kvrow":""}"><dt>Path</dt><dd>${esc(p)}</dd>${si.via?`<dt>Via</dt><dd>${esc(si.via)}</dd>`:""}<dt>VPN</dt><dd>${esc(cap(si.vpn||"off"))}</dd>${PH.dev&&PH.dev.ip?`<dt>Address</dt><dd>${esc(PH.dev.ip)}</dd>`:""}</dl>`}},
+ ppower:{name:"Power and heat",phone:1,noScale:1,sizes:[[2,2],[3,1],[3,2]],draw:(m,on,t)=>`<dl class="kv${low(t)?" kvrow":""}"><dt>Battery saver</dt><dd>${m.powerSave?'<span class="warn">On</span>':"Off"}</dd><dt>Heat</dt><dd class="${/severe|critical|shutdown/.test(m.thermal)?"crit":/moderate/.test(m.thermal)?"warn":""}">${esc(cap(m.thermal||"?"))}</dd><dt>Screen</dt><dd>${m.screenOn===false?"Off":"On"}</dd></dl>`},
+ pdevice:{name:"Phone",phone:1,noScale:1,sizes:[[3,2],[2,2]],draw:(m,on,t)=>`<dl class="kv${low(t)?" kvrow":""}"><dt>Model</dt><dd>${esc(m.model||"")}</dd><dt>Android</dt><dd>${esc(m.android||"")}${m.sdk?" (API "+esc(m.sdk)+")":""}</dd><dt>App</dt><dd>${esc(m.app||"")}</dd><dt>Up for</dt><dd>${dur(m.uptime||0)}</dd>${m.cores?`<dt>Cores</dt><dd>${esc(m.cores)}</dd>`:""}</dl>`},
  pbatGauge:{name:"Battery gauge",phone:1,widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>gauge((m.battery||{}).percent,"Battery")},
  pstoreGauge:{name:"Storage gauge",phone:1,widget:1,fit:1,sizes:[[1,1],[2,1],[2,2],[3,3]],draw:m=>{const st=m.storage||{};return gauge(st.total?100*(st.total-st.free)/st.total:0,"Storage")}},
  pclock:{name:"Clock",phone:1,widget:1,fit:1,sizes:[[2,1],[1,1],[3,1],[4,1],[2,2],[3,2],[4,2]],draw:(m,on,t)=>TILES.clock.draw(m,on,t)},
  pnote:{name:"Note",phone:1,widget:1,sizes:[[2,2],[1,1],[2,1],[3,1],[3,2],[3,3],[4,2]],draw:(m,on,t)=>TILES.note.draw(m,on,t)},
 };
+// Wi-Fi signal and link speed. Apps before this release left them out while the VPN was on.
+function wifiKV(n){if(n.type!=="Wi-Fi"&&n.rssi==null)return "";
+ if(n.rssi==null)return `<dt>Signal</dt><dd class="muted">Not reported${n.vpn?" (update the phone's app: older ones lose it with the VPN on)":""}</dd>`;
+ const q=n.rssi>=-55?"Excellent":n.rssi>=-67?"Good":n.rssi>=-75?"Fair":"Weak";
+ return `<dt>Signal</dt><dd><span class="${n.rssi<-75?"warn":""}">${q}</span> · ${esc(n.rssi)} dBm${n.ghz?" · "+esc(n.ghz)+" GHz":""}</dd>${n.linkMbps||n.downKbps?`<dt>Speed</dt><dd>${n.linkMbps?esc(n.linkMbps)+" Mb/s":Math.round(n.downKbps/1000)+" Mb/s (estimated)"}</dd>`:""}`}
 // a phone is picked on Monitor (0.6.9): its own tiles, keyed "p:<device>"
 const PH={dev:null,st:null};
 const monKey=()=>S.phone?"p:"+S.phone:S.node;
@@ -178,10 +185,11 @@ VIEWS.monitor=V=>{MG.single=null;if(S.phone&&(S.site.devices||[]).some(d=>d.id==
 function gridCols(){const g=$("#mgrid");return Math.max(2,Math.floor(((g.clientWidth||900)+GAP)/(CELL+GAP)))}
 function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols();packTiles(MG.tiles,MG.cols);
  g.classList.toggle("editing",!!MG.edit);
- g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(t.title||T.name)}</h3>
+ g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(tileTitle(t,T))}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${esc(t.id)}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${esc(t.id)}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
   <button class="btn icon ghost sm" data-act="monTile" data-arg="${esc(t.id)}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit?`<span class="rz" data-rz="${esc(t.id)}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
  placeAll();fillTiles()}
+const tileTitle=(t,T)=>t.title||(T.title?T.title(t):T.name);
 // 0.9.2: tiles take any size. A size the tile was not drawn for shows the drawing of its
 // nearest designed shape, scaled up or down to fill it with its proportions kept.
 const MAXH=24;
@@ -197,7 +205,9 @@ function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.
 function placeAll(skip){const g=$("#mgrid");if(MG.single){g.style.height="";return}let rows=0;
  MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
  g.style.height=(rows*(CELL+GAP))+"px"}
-function fillTiles(){const m=MG.m,g=$("#mgrid");
+function fillTiles(){const m=MG.m,g=$("#mgrid");phoneWait();
+ // a phone with no report yet: every tile shows it is loading, the reason (or error) is said once above them
+ if(!m&&S.phone){MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el&&!el.querySelector(".tload"))el.innerHTML='<div class="tload" aria-label="Loading"><i></i><i></i><i></i></div>'});return}
  if(!m){const n=nodeById(S.node)||{};MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el)el.innerHTML=MG.err?`<p class="xs crit">${esc(MG.err)}</p>${S.phone?`<button class="btn sm" data-act="phoneNow" style="align-self:flex-start">${svg("refresh",14)}Update now</button>`:`<button class="btn sm" data-act="metricsCheck" data-arg="${esc(S.node)}" style="align-self:flex-start">Check metrics</button>`}`:'<p class="xs muted"><span class="spin"></span> Waiting for the first reading…</p>'});return}
  MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(!el)return;const on=k=>!(t.hide||{})[k];const bs=baseSize(TILES[t.type],t);
   // Keep fanRing SVG in-place across refreshes so its CSS spin animation never resets/jumps
@@ -207,9 +217,22 @@ function fillTiles(){const m=MG.m,g=$("#mgrid");
   if(bs)html=`<div class="tscale" data-bw="${bs[0]}" data-bh="${bs[1]}">${html}</div>`;
   // 0.7.6: unchanged tiles are left alone (a to-do being typed, a list scrolled), and a tile
   // that scrolls gets room between its scroll bar and its values
-  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html}
+  if(el._h!==html){if(t.type==="todo"&&el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;el.innerHTML=html;el._h=html;unitWrap(el)}
   if(t.type==="fanRing"&&!needDriver(m)){el._fwKey=bs?`${bs[0]}x${bs[1]}`:`${t.w}x${t.h}`;fanSync(el.querySelector(".fanspin"),fanMain(m))}else delete el._fwKey;
   tileScale(el,t);tileFit(el.querySelector(".tscale")||el)})}
+function phoneWait(){const b=$("#pwait");if(b===NOWHERE)return;const show=S.phone&&!MG.m;b.classList.toggle("hide",!show);if(!show)return;
+ b.innerHTML=`<span class="spin"></span><span class="grow small">${MG.err?`<span class="muted">${esc(MG.err)}</span>`:`Asking ${esc(((PH.dev||{}).name||"the phone").split(" (")[0])} for its readings… It answers within a minute while its app is open, or at once when it listens for alerts (Settings › Notifications in the app).`}</span>`}
+// A number and its unit stay together; when they don't fit on one line the unit goes under
+// the number and both lines are centred ("1250" over "rpm"), in every tile
+const UNIT_RE=/^([↓↑]\s*)?([-+]?\d[\d.,:]*)\s(%|°[CF]|rpm|RPM|[kKMGTP]?i?B(?:\/s)?|[kMGT]?b(?:it)?\/s|[kMG]?bps|Mb\/s|V|W|mV|mA|A|Hz|[kMG]Hz|dBm|ms|s|min|h|cores|threads|GB|TB)$/;
+function unitWrap(root){root.querySelectorAll(".num,.big,.fitv,dd,.fanv b,.mbar .num,.li span,.small,.xs").forEach(e=>{if(e.children.length||e.closest(".nu,svg"))return;const tx=e.textContent.trim(),r=UNIT_RE.exec(tx);if(!r)return;
+ e.innerHTML=`<span class="nu"><span>${esc((r[1]||"")+r[2])}</span><span class="u">${esc(r[3])}</span></span>`;
+ // in a "name … value" row the name gives way first (…), then the value goes onto two lines
+ const li=e.parentElement;if(li&&li.classList.contains("li")&&li.lastElementChild===e&&li.children.length===2)li.classList.add("nuli")});
+ // a big single value that needed two lines gets smaller until both lines fit the tile
+ root.querySelectorAll(".fitv").forEach(v=>{const nu=v.querySelector(".nu");v.style.fontSize="";if(!nu||nu.children.length<2)return;
+  if(nu.lastElementChild.offsetTop<=nu.firstElementChild.offsetTop+2)return;const box=v.closest(".fitbox")||v.parentElement;
+  let fs=parseFloat(getComputedStyle(v).fontSize);for(let i=0;i<12&&fs>10&&(v.scrollHeight>v.clientHeight+1||box.scrollHeight>box.clientHeight+1);i++){fs*=0.88;v.style.fontSize=fs+"px"}})}
 addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
@@ -318,12 +341,13 @@ async function phoneMonitor(V){const d=(S.site.devices||[]).find(x=>x.id===S.pho
   :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button>`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize.":"Phones report every 10 minutes while someone looks at them here, to spare their battery.",tools)+monChips()+
   `<div class="row" style="gap:10px"><span class="ico">${svg("phone",18)}</span><b style="font-size:16px">${esc(d.name.split(" (")[0])}</b><span class="small muted" id="ptimer" aria-live="polite">…</span><button class="btn sm" data-act="phoneNow">${svg("refresh",14)}Update now</button><span class="xs muted">${esc(d.owner)}${d.appVersion?" · app "+esc(d.appVersion):""}</span></div>`+
-  `<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
- MG.tiles=monLayout().filter(t=>TILES[t.type]&&TILES[t.type].phone);MG.m=d.metrics||null;MG.err=MG.m?"":"No report from this phone yet. Press Update now: the phone answers within a minute while its app is open, or at once when it listens for alerts (Settings › Notifications in the app).";
+  `<div class="banner hide" id="pwait" aria-live="polite"></div><div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
+ MG.tiles=monLayout().filter(t=>TILES[t.type]&&TILES[t.type].phone);MG.m=d.metrics||null;MG.err="";
  buildGrid();
  const g0=S.gen;const watch=async now=>{if(!liveFor(g0))return;try{const st=await api("/api/phone/watch","POST",{dev:d.id,now:!!now});if(!liveFor(g0)||S.phone!==d.id)return;PH.st=st;if(PH.st.metrics){MG.m=PH.st.metrics;MG.err=""}if(S.view==="monitor"&&S.phone===d.id){fillTiles();phoneTimer()}}catch(e){if(liveFor(g0)&&S.phone===d.id){MG.err=e.message;fillTiles()}}};
  ACT.phoneNow=()=>watch(true);
- every(60000,()=>watch(false));
+ // no readings yet: ask the phone at once instead of waiting for its next report
+ let first=!MG.m;every(60000,()=>{watch(first);first=false});
  S.timers.push(setInterval(phoneTimer,1000));
  S.timers.push(setInterval(async()=>{try{const st=await api("/api/phone/report?dev="+encodeURIComponent(d.id));if(!liveFor(g0)||S.phone!==d.id)return;const fresh=!PH.st||st.at!==PH.st.at;PH.st=st;if(st.metrics&&fresh){MG.m=st.metrics;MG.err="";fillTiles()}phoneTimer()}catch(e){}},PH.st&&!PH.st.waiting?20000:5000))}
 
@@ -373,7 +397,14 @@ document.addEventListener("keydown",e=>{const i=e.target.closest&&e.target.close
 // double-click a tile for more about it. Storage tiles open the treemap of what fills the disk.
 document.addEventListener("dblclick",e=>{const tile=e.target.closest&&e.target.closest(".mgrid .tile[data-tile]");if(!tile||MG.edit||e.target.closest("input,button,a,label,textarea"))return;
  const t=MG.tiles.find(x=>x.id===tile.dataset.tile);if(!t)return;e.preventDefault();tileDetail(t)});
-async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(!m||!T)return;const nm=(n?n.name:"")+" · "+(t.title||T.name);
+async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(!T)return;
+ // a phone's tile opens that phone's readings, larger (it used to open System info of the PC picked before)
+ if(S.phone){const pn=((PH.dev||{}).name||"Phone").split(" (")[0]+" · "+tileTitle(t,T);if(!m){toast("No report from this phone yet");return}
+  if(t.type==="pnote"||t.type==="pclock")return;
+  let body;try{body=T.draw(m,()=>true,Object.assign({},t,{w:Math.max(3,T.sizes[0][0]),h:Math.max(2,T.sizes[0][1])}))}catch(e){body=""}
+  if(t.type!=="pdevice")body+=`<hr>`+TILES.pdevice.draw(m);
+  await dialog({title:pn,wide:true,cancel:"Close",body:`<div class="col tdetail">${body||'<p class="small muted">Nothing more to show.</p>'}</div>`,init:d=>unitWrap(d)});return}
+ if(!m)return;const nm=(n?n.name:"")+" · "+tileTitle(t,T);
  const disks=(m.disks||[]).filter(d=>d.total);
  if(/^(disks|pstorage|pstoreGauge)$/.test(t.type)||(t.type==="bars"&&disks.length)){
   if(S.phone||!disks.length){toast("No disks to show");return}
@@ -398,12 +429,18 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
 // One device per widget (tile menu › Show): another Cluster Node, or one of the other devices
 // saved for Wake-on-LAN. Pressing it asks first, then sends the wake like Home does.
 function wakeTargets(){return (S.site.nodes||[]).filter(n=>n.id!==S.node&&can("power.wake",n.id)).map(n=>({id:n.id,name:n.name,node:n})).concat((S.site.wakeDevices||[]).map(d=>({id:d.id,name:d.name})))}
-function wakeTileHTML(t){const l=wakeTargets(),d=l.find(x=>x.id===t.pick)||(!t.pick&&l[0]);if(!d)return '<p class="xs muted">No device to wake. Cluster Nodes and the devices saved for Wake-on-LAN (Admin › Devices) can be picked from the tile menu.</p>';
- const n=d.node,on=n&&n.online,waking=n&&n.waking&&n.waking.state==="waking";
- const st=on?'<span class="good">Online</span>':waking?'<span class="warn">Waking…</span>':n&&n.noWake?"Wake-on-LAN off":n?esc(offLabel(n)):"Press to wake";
- return `<button class="btn ghost wolw" data-act="wakeAsk" data-arg="${esc(d.id)}" ${on?"disabled":""} title="${on?esc(d.name)+" is online":"Wake "+esc(d.name)}"><span class="fitv ${on?"good":"acc"}">${svg("bolt",16)} ${esc(d.name)}</span><span class="fitl muted">${st}</span></button>`}
-ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;
- if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;ACT.wake(a)};
+function wakeTileHTML(t){const l=wakeTargets(),d=t.pick&&l.find(x=>x.id===t.pick);
+ // widgets hide their title bar, so the title (the device's name, or "Action Tunnel - WoL") leads the text
+ if(!d)return `<div class="wolw"><div class="wolin"><button class="wolnew" data-act="monTile" data-arg="${esc(t.id)}" title="Choose the device this button wakes" aria-label="Choose a device to wake">${svg("plus",22)}</button><span class="wolt"><b>Action Tunnel - WoL</b><span class="woll muted">${l.length?"Press + to choose a device":"No device set up for Wake-on-LAN"}</span></span></div></div>`;
+ const n=d.node,st=wolState(d),lbl=st==="on"?"Awake":st==="waking"?"Waking…":n&&n.noWake?"Wake-on-LAN off":n?offLabel(n):"Off";
+ return `<div class="wolw"><div class="wolin"><button class="pwrb ${st}" data-act="wakeAsk" data-arg="${esc(d.id)}" ${st==="on"?'aria-disabled="true"':""} title="${st==="on"?esc(d.name)+" is awake":"Wake "+esc(d.name)}" aria-label="Wake ${esc(d.name)}">${svg("power",20)}</button><span class="wolt"><b title="${esc(d.name)}">${esc(d.name)}</b><span class="woll ${st==="on"?"good":st==="waking"?"warn":"crit"}">${esc(lbl)}</span></span></div></div>`}
+// awake (online), waking (the cluster says so, or pressed here in the last 3 minutes) or off
+MG.woke=MG.woke||{};
+function wolState(d){const n=d.node;if(n&&n.online){delete MG.woke[d.id];return "on"}
+ if((n&&n.waking&&n.waking.state==="waking")||Date.now()-(MG.woke[d.id]||0)<180000)return "waking";return "off"}
+ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;if(d.node&&d.node.online){toast(d.name+" is already awake");return}
+ if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;
+ MG.woke[a]=Date.now();if(S.view==="monitor"&&MG.m)fillTiles();try{await ACT.wake(a)}catch(e){delete MG.woke[a];toast(e.message);if(S.view==="monitor"&&MG.m)fillTiles()}};
 
 // ---------- Single-tile pop-out ("#/pop/tile/<node>/<tileId>") & tile right-click menu ----------
 document.addEventListener("contextmenu",e=>{if(S.view!=="monitor"&&S.view!=="tile")return;
