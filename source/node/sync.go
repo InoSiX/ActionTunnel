@@ -58,9 +58,11 @@ func (a *App) markReach(id string, ok bool) {
 	if ok {
 		delete(a.unreach, id)
 		a.online[id] = time.Now()
-	} else {
+	} else if !a.beatGuardsLocked(id) {
 		a.unreach[id] = time.Now()
 		delete(a.addrs, id)
+	} else {
+		delete(a.addrs, id) // heartbeat: the heartbeat partner; three missed beats decide (heartbeat.go)
 	}
 	a.mu.Unlock()
 }
@@ -401,7 +403,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	st := a.settings()
 	out := map[string]any{"site": a.node.SiteName, "siteId": a.node.SiteID, "self": a.node.NodeID, "nodes": nodes, "wakeDevices": wake, "devices": devs, "latest": latestVersion(),
-		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "gone": a.goneNamesLocked()}
+		"webSessions": sess, "storage": stores, "labels": labels, "unpaired": unpaired, "relay": a.relayHolder(), "svcRoles": a.rolesJSONLocked(), "secondary": a.secondaryLocked(), "primary": a.primaryLocked(), "permDefs": permDefs, "relayChange": a.relayChangeJSON(), "holdBack": a.holdBackJSON(), "secReady": a.secondaryReadyLocked(), "beat": a.beatJSONLocked(), "gone": a.goneNamesLocked()}
 	if c.U.can("devices.config", a.node.NodeID) {
 		safe := *st
 		safe.PushKey = ""

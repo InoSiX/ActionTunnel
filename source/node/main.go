@@ -244,6 +244,7 @@ type App struct {
 	candSince   time.Time
 	relayChg    relayChange // last relay holder change, shown to clients
 	hb          holdBack    // 0.8.7: why the chosen primary does not hold the relay (holdlog.go)
+	beat        beatState   // heartbeat: Primary/Secondary heartbeat (heartbeat.go)
 	rc          *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
 	lockApplied int         // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
 	cardGen     int         // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
@@ -576,6 +577,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.netChangeLoop()
 	go a.folderSyncLoop()
 	go a.holderWatch()
+	go a.heartbeatLoop() // heartbeat: Primary/Secondary heartbeat, 3 misses hand over
 	go a.updateLoop()
 	go a.checkUpdateResult()
 	siteDiskMatch = a.matchDisk
@@ -737,6 +739,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
+	m.HandleFunc("POST /api/peer/heartbeat", a.peer(a.hPeerHeartbeat))
+	m.HandleFunc("POST /api/peer/beatdown", a.peer(a.hPeerBeatDown))
 	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert))           // the front door certificate, for the Secondary
 	m.HandleFunc("GET /api/peer/clustercert", a.peer(a.hPeerClusterCert)) // 0.9.3: the cluster's certificate, for the other Cluster Master
 	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
