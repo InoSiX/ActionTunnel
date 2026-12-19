@@ -13,20 +13,22 @@ const SKIN_TOKENS={"color.bg":"bg","color.surface":"surface","color.raised":"rai
  "space.unit":"space","border.width":"border","shadow.card":"shadow","motion.fast":"motion-fast","motion.slow":"motion-slow"};
 const SKIN_VARIANTS={button:["filled","outline","flat","bevelled"],iconButton:["filled","outline","flat","bevelled"],card:["flat","raised","outlined","glass","bevelled"],tile:["flat","raised","outlined","glass","bevelled"],
  tabs:["underline","pills","segmented","sidebar"],field:["outline","filled","bevelled"],select:["outline","filled","bevelled"],toggle:["outline","filled","bevelled"],banner:["filled","outline"],chip:["filled","outline"],dialog:["flat","raised"],toast:["flat","raised"]};
-const SKIN_KINDS=["region","view","group","button","iconButton","field","select","toggle","tabs","tab","card","tile","ring","chart","table","list","listItem","banner","dialog","toast","chip","text"];
+const SKIN_KINDS=["region","view","group","navItem","button","iconButton","field","select","toggle","tabs","tab","card","tile","ring","chart","table","list","listItem","banner","dialog","toast","chip","text"];
 const SKIN_TB=[["brand",".mark"],["site","div.col"],["search","#gsbox"],["fullgui","#fullgui"],["deploy","#deploybtn"],["update","#updbtn"],["clip","#clipbtn"],["map","#mapbtn"],["activity","#actbtn"],["bell","#bell"],["avatar","#avatar"]];
 const SKIN_PANE_EXTRA=[["map","Map","Title bar button"],["xfer","File transfer","Files toolbar"],["usage","Disk usage","Files toolbar"],["clip","Universal clipboard","Title bar button"]];
 const SKIN_NO_PANE=["wol","vpn","deploy","admin","settings"];
+const SKIN_STATES=["disabled","selected","on","busy","warn","crit"];
 const SKIN_PROTECTED=["shell.titlebar.bell","shell.nav.me","skin.button","shell.critical","shell.dialog"];
 
 // ---------- the Interface Manifest (generated from the running app, so it lists only what exists) ----------
 function skinManifest(){
  const views=NAV.map(([id,label])=>({id,label,nav:true,pane:!SKIN_NO_PANE.includes(id)})).concat(SKIN_PANE_EXTRA.map(([id,label,where])=>({id,label,nav:false,openFrom:where,pane:true})));
  const el=[];const add=(id,kind,parent,o)=>el.push(Object.assign({id,kind,parent},o||{}));
+ [1,2,3,4].forEach(n=>add("shell.titlebar.island."+n,"card","shell.titlebar",{note:"drawn by the skin engine when layout.json uses islands"}));
  SKIN_TB.forEach(([k])=>add("shell.titlebar."+k,k==="search"?"field":k==="site"||k==="brand"?"group":"iconButton","shell.titlebar",{movable:"group",protected:k==="bell"||undefined}));
- NAV.forEach(([id,label])=>add("shell.nav."+id,"button","shell.nav",{action:"go",arg:id,label,icon:id,movable:"group"}));
+ NAV.forEach(([id,label])=>add("shell.nav."+id,"navItem","shell.nav",{action:"go",arg:id,label,icon:id,movable:"group"}));
  NAV_GROUPS.forEach(([g],i)=>add("shell.nav.group."+(i+1),"text","shell.nav",{label:g,movable:"group"}));
- add("shell.nav.more","button","shell.nav",{action:"go",arg:"more",label:"More",icon:"more",movable:"group"});
+ add("shell.nav.more","navItem","shell.nav",{action:"go",arg:"more",label:"More",icon:"more",movable:"group"});
  add("shell.nav.sites","group","shell.nav",{movable:"group"});
  add("shell.nav.me","group","shell.nav",{protected:true,movable:"group",note:"holds Sign out"});
  add("board.pane","group","shell.view",{note:"drawn by the skin engine for each board pane"});
@@ -35,8 +37,8 @@ function skinManifest(){
  return {skinApi:"1.1",app:(S.status&&S.status.version)||"",
   tokens:Object.fromEntries(Object.entries(SKIN_TOKENS).map(([t,v])=>[t,{cssVar:"--"+v,dark:skinTokenDefault(v,true),light:skinTokenDefault(v,false)}])),
   regions:["shell.titlebar","shell.nav","shell.view","shell.dialog","shell.toast","shell.critical"],
-  views,elements:el,kinds:SKIN_KINDS,variants:SKIN_VARIANTS,icons:Object.keys(IC).sort(),protected:SKIN_PROTECTED,
-  directives:{place:{at:["left","top","bottom","menu"],style:["bar","rail","dock"]},pin:{max:8},islands:{},board:{maxPanes:6,cols:12},density:["compact","normal","comfortable"],variant:{},order:{parents:["shell.nav"]},
+  views,elements:el,kinds:SKIN_KINDS,states:SKIN_STATES,variants:SKIN_VARIANTS,icons:Object.keys(IC).sort(),protected:SKIN_PROTECTED,
+  directives:{place:{at:["left","top","bottom","menu"],style:["bar","rail","dock"]},pin:{max:8},islands:{region:"shell.titlebar",children:SKIN_TB.map(([k])=>"shell.titlebar."+k),leftOver:"joins the last group"},board:{maxPanes:6,cols:12},density:["compact","normal","comfortable"],variant:{},order:{parents:["shell.nav"]},
    notYet:["move","group","collapse","grid"]},
   notes:["Views are not tagged element by element yet, so move, group, collapse and grid have no element ids to name and are refused. Style views through [data-kind] and [data-state]."]}}
 function skinTokenDefault(v,dark){const p=PAL.find(x=>x[0]===theme.pal)||PAL[0],t=vars(p,dark);if(t[v])return t[v];
@@ -91,6 +93,9 @@ function skinContrast(a,b){const x=skinLum(a),y=skinLum(b);if(x==null||y==null)r
 function skinHue(c){const m=/^#([0-9a-f]{6})$/i.exec(c||"");if(!m)return null;const [r,g,b]=[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)/255),mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;if(!d)return 0;
  let h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;return (h*60+360)%360}
 function skinVerCmp(a,b){const x=String(a).split("."),y=String(b).split(".");for(let i=0;i<3;i++){if(y[i]==="*"||x[i]==="*")return 0;const d=(+x[i]||0)-(+y[i]||0);if(d)return d}return 0}
+// A token value: a plain literal, and for colour tokens a hex, rgb()/rgba() or hsl()/hsla() colour.
+function skinLiteral(k,v,shapeOnly){if(typeof v!=="string"||v.length>200||/var\(|calc\(|url\(|expression|[;{}<>\\]|!important/i.test(v))return false;
+ return shapeOnly||!k.startsWith("color.")||/^(#[0-9a-f]{3}|#[0-9a-f]{6}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(v.trim())}
 // Checks a whole package; returns {errors:[...], skin:{compiled parts}}.
 async function skinCheck(files){
  const E=[],man=skinManifest(),dec=new TextDecoder(),txt=p=>dec.decode(files[p]),J=p=>{try{return JSON.parse(txt(p))}catch(e){E.push(p+": not valid JSON ("+e.message+")");return null}};
@@ -114,8 +119,8 @@ async function skinCheck(files){
  // tokens
  const tok={};for(const m of ["dark","light"]){const t=tj[m];if(t==null)continue;if(typeof t!=="object"){E.push("tokens.json: "+m+" must be an object");continue}tok[m]={};
   for(const [k,v] of Object.entries(t)){if(!SKIN_TOKENS[k]){E.push(`tokens.json: unknown token ${k}`);continue}
-   if(typeof v!=="string"||v.length>200||/var\(|calc\(|url\(|expression|[;{}<>\\]|!important/i.test(v)){E.push(`tokens.json: ${k} must be a literal value`);continue}
-   if(k.startsWith("color.")&&!/^(#[0-9a-f]{3}|#[0-9a-f]{6}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test(v.trim()))E.push(`tokens.json: ${k} must be a colour`);
+   if(!skinLiteral(k,v,true)){E.push(`tokens.json: ${k} must be a literal value`);continue}
+   if(!skinLiteral(k,v))E.push(`tokens.json: ${k} must be a colour`);
    tok[m][k]=v.trim()}}
  for(const k in tj)if(k!=="dark"&&k!=="light")E.push("tokens.json: unknown key "+k);
  for(const m of (sj.modes||[])){const t=tok[m]||{},pal=PAL.find(x=>x[0]===theme.pal)||PAL[0],def=vars(pal,m==="dark"),val=k=>t[k]||def[SKIN_TOKENS[k]]||skinTokenDefault(SKIN_TOKENS[k],m==="dark");
@@ -128,7 +133,8 @@ async function skinCheck(files){
  // components
  const comp={};for(const [k,v] of Object.entries(cj)){if(!SKIN_VARIANTS[k]){E.push("components.json: unknown kind "+k);continue}
   if(!v||!SKIN_VARIANTS[k].includes(v.variant)){E.push(`components.json: ${k} variant must be one of ${SKIN_VARIANTS[k].join(", ")}`);continue}
-  for(const tk in (v.tokens||{}))if(!SKIN_TOKENS[tk])E.push(`components.json: ${k} has unknown token ${tk}`);
+  for(const [tk,tv] of Object.entries(v.tokens||{})){if(!SKIN_TOKENS[tk])E.push(`components.json: ${k} has unknown token ${tk}`);
+   else if(!skinLiteral(tk,tv))E.push(`components.json: ${k} token ${tk} must be a literal value`+(tk.startsWith("color.")?" (a colour)":""))}
   for(const kk in v)if(kk!=="variant"&&kk!=="tokens")E.push(`components.json: ${k} has unknown key ${kk}`);
   comp[k]=v}
  // layout
@@ -145,8 +151,11 @@ async function skinCheck(files){
   else if(kind==="pin"){if(!v11)bad("needs skinApi 1.1");else if(d.pin!=="shell.nav"||!Array.isArray(d.ids)||d.ids.length>8)bad("pin takes shell.nav and up to 8 nav ids");
    else{const bad1=d.ids.filter(i=>!/^shell\.nav\./.test(i)||!ids.has(i)||/^shell\.nav\.(group\.\d+|sites|me|more)$/.test(i));if(bad1.length)bad("not nav tabs: "+bad1.join(", "));else L.pin=d.ids.map(i=>i.slice(10))}}
   else if(kind==="islands"){if(!v11)bad("needs skinApi 1.1");else if(d.islands!=="shell.titlebar"||!Array.isArray(d.groups))bad("islands takes shell.titlebar and a groups list");
-   else{const flat=d.groups.flat(),need=SKIN_TB.map(([k])=>"shell.titlebar."+k);const miss=need.filter(i=>!flat.includes(i)),extra=flat.filter(i=>!need.includes(i)),dup=flat.filter((x,i)=>flat.indexOf(x)!==i);
-    if(miss.length||extra.length||dup.length)bad("every title bar child must be in exactly one group"+(miss.length?"; missing "+miss.join(", "):"")+(extra.length?"; unknown "+extra.join(", "):"")+(dup.length?"; twice "+dup.join(", "):""));else L.islands=d.groups.map(g=>g.map(i=>i.slice(15)))}}
+   else if(!d.groups.length||d.groups.length>4||!d.groups.every(g=>Array.isArray(g)&&g.length))bad("groups must be 1 to 4 non-empty lists");
+   else{// children left out join the last group, so an app update that adds a title bar button does not break the skin
+    const flat=d.groups.flat(),need=SKIN_TB.map(([k])=>"shell.titlebar."+k);const miss=need.filter(i=>!flat.includes(i)),extra=flat.filter(i=>!need.includes(i)),dup=flat.filter((x,i)=>flat.indexOf(x)!==i);
+    if(extra.length||dup.length)bad("title bar children are "+need.join(", ")+(extra.length?"; unknown "+extra.join(", "):"")+(dup.length?"; twice "+dup.join(", "):""));
+    else{const g=d.groups.map(x=>x.slice());g[g.length-1].push(...miss);L.islands=g.map(x=>x.map(i=>i.slice(15)))}}}
   else if(kind==="board"){if(!v11){bad("needs skinApi 1.1");continue}if(L.board){bad("one board per skin");continue}
    if(!viewIds.has(d.board)){bad("unknown host view "+d.board);continue}
    const cols=d.cols||12;if(!(cols>=1&&cols<=12))bad("cols must be 1 to 12");
@@ -154,7 +163,8 @@ async function skinCheck(files){
    for(const p of panes){const vs=p.tabs||[p.view];if(p.tabs&&!(p.tabs.length>=2&&p.tabs.length<=4)){bad("a tabs pane holds 2 to 4 views");ok=false}
     for(const v of vs){if(!viewIds.has(v)){bad("unknown view "+v);ok=false}else if(v!==d.board&&!paneOK.has(v)){bad(v+" cannot be a pane");ok=false}seen.push(v)}
     for(const ax of ["col","row"]){const r=p[ax];if(!Array.isArray(r)||r.length!==2||!(r[0]>=1&&r[1]>r[0]&&r[1]<=(ax==="col"?cols+1:13))){bad(`pane ${ax} must be [start, end] grid lines`);ok=false}}
-    for(const kk in p)if(!["view","tabs","col","row"].includes(kk)){bad("unknown pane key "+kk);ok=false}}
+    for(const kk in p)if(!["view","tabs","col","row"].includes(kk)){bad("unknown pane key "+kk);ok=false}
+    if(p.tabs&&p.view){bad("a pane has view or tabs, not both");ok=false}}
    if(!seen.includes(d.board)){bad("the host view must be one of the panes");ok=false}
    if(new Set(seen).size!==seen.length){bad("a view can appear once on a board");ok=false}
    if(ok)L.board={host:d.board,cols,panes:panes.map(p=>({views:p.tabs||[p.view],col:p.col,row:p.row}))}}
@@ -209,10 +219,12 @@ function skinCSS(src,ids,imgs){
   ok.push(p+":"+v)}return ok.join(";")};
  const scope=sel=>{sel=sel.trim();let i=0,prefix="html[data-skin]",rest=sel;const m=/^\[data-mode=("?)(dark|light)\1\]/.exec(sel);
   if(m){prefix+=m[2]==="light"?".light":":not(.light)";rest=sel.slice(m[0].length);if(rest&&!/^\s/.test(rest))return {err:"[data-mode] must stand alone before a space"}}
+  prefix+=":not(#at-skin-a):not(#at-skin-b)"; // two id weights, so skin rules beat the app's own #nav, #view… rules (inline styles and !important still win)
   if(/\[data-mode/.test(rest))return {err:"[data-mode] may only start a selector"};
   selTok.lastIndex=0;let s=rest;i=0;const r=new RegExp(selTok.source,"y");while(i<s.length){r.lastIndex=i;const t=r.exec(s);if(!t||!t[0].length)return {err:`"${s.slice(i,i+20)}" is not allowed in a selector`};
    if(t[2]==="ui"){const id=t[4].replace(/['"]/g,"");if(!ids.has(id))return {err:`unknown id ${id}`}}i=r.lastIndex}
   if(!rest.trim())return {err:"empty selector"};
+  rest=rest.replace(/\[data-(ui|kind|state)(~?=)(["']?)([\w.-]+)\3\]/g,'[data-$1$2"$4"]'); // quoted, so ids with dots stay valid CSS
   return {sel:prefix+" "+rest.trim(),deco:/::(before|after)/.test(rest)}};
  // keyframes first
  src=src.replace(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g,(m,name,body)=>{const frames=[];body.replace(/([\w%,\s.]+)\{([^{}]*)\}/g,(mm,k,b)=>{frames.push(k.trim()+"{"+decl(b,false,"@keyframes "+name)+"}")});out.push(`@keyframes skin-${name}{${frames.join("")}}`);return ""});
@@ -235,6 +247,7 @@ SKIN_VAR_CSS.iconButton=SKIN_VAR_CSS.button;SKIN_VAR_CSS.tile=SKIN_VAR_CSS.card;
 function skinVariantCSS(kind,use,sel){const v=(SKIN_VAR_CSS[kind]||{})[use];if(!v)return"";let r=`${sel}{${v}}`;
  if(kind==="tabs"&&use==="pills")r+=`${sel}>[data-kind=tab]{border-radius:999px;border-bottom:0}${sel}>[data-kind=tab][data-state~=selected]{background:var(--raised)}`;
  if(kind==="tabs"&&use==="segmented")r+=`${sel}>[data-kind=tab]{border-radius:calc(var(--r-control,10px) - 2px);border-bottom:0}${sel}>[data-kind=tab][data-state~=selected]{background:var(--raised)}`;
+ if((kind==="button"||kind==="iconButton")&&(use==="outline"||use==="flat"))r+=`${sel}.pri{color:var(--accent)}`;
  if((kind==="button"||kind==="iconButton")&&use==="bevelled")r+=`${sel}:active{border-color:#404040 #FFF #FFF #404040;box-shadow:inset 1px 1px 0 #808080}`;
  return r}
 function skinBuildCSS(sk){
@@ -267,7 +280,7 @@ function skinTag(root){
   let g=0;$$("#nav > *").forEach(e=>{if(e.classList.contains("navgrp"))e.dataset.ui="shell.nav.group."+(++g);else if(e.dataset.act==="go")e.dataset.ui="shell.nav."+e.dataset.arg;else if(e.classList.contains("sites"))e.dataset.ui="shell.nav.sites";else if(e.classList.contains("me"))e.dataset.ui="shell.nav.me"})}
  const q=s=>root.querySelectorAll?root.querySelectorAll(s):[];
  const set=(s,k)=>q(s).forEach(e=>{if(!e.dataset.kind)e.dataset.kind=k});
- set(".btn.icon","iconButton");set(".btn","button");set(".card","card");set(".tile","tile");set(".tabs","tabs");set(".tabs > button,.tabs > a","tab");set(".pill,.chip","chip");set(".banner","banner");
+ set("#nav > button[data-act=go]","navItem");set(".btn.icon","iconButton");set(".btn","button");set(".card","card");set(".tile","tile");set(".tabs","tabs");set(".tabs > button,.tabs > a","tab");set(".pill,.chip","chip");set(".banner","banner");
  set("input[type=checkbox],input[type=radio]","toggle");set("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]),textarea","field");set("select","select");set("dialog","dialog");
  q("[data-kind]").forEach(e=>{const s=[];if(e.disabled||e.getAttribute("aria-disabled")==="true")s.push("disabled");if(e.getAttribute("aria-current")||e.getAttribute("aria-selected")==="true"||e.classList.contains("on")||e.classList.contains("active"))s.push("selected");
   if(e.classList.contains("on")||e.checked)s.push("on");if(e.classList.contains("busy"))s.push("busy");if(e.classList.contains("warn"))s.push("warn");if(e.classList.contains("crit")||e.classList.contains("danger"))s.push("crit");

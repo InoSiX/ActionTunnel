@@ -1,46 +1,50 @@
 # Action Tunnel skin kit: brief for an AI
 
-You are designing a skin for Action Tunnel, a remote PC control app.
-
-Your job: change how the existing interface LOOKS and how its existing elements are ARRANGED.
-You must not add, remove or change any function.
+You are designing a skin for Action Tunnel, a remote PC control app. A skin changes how the
+existing interface LOOKS and how a few of its existing parts are ARRANGED. It cannot add, remove
+or change any function.
 
 ## What is in this kit
 
-- `SPEC.md`: the skin API. The section "Skin author reference" is the exact format; follow it.
-- `skin-manifest.json`: every token, region, element id, view, component variant and icon name
-  this app version has. Treat it as the complete and only vocabulary. If something is not in it,
-  it does not exist. `directives.notYet` lists directives this version refuses.
-- `examples/`: two finished skins. `bevel-95` changes colours and components and puts the nav at
-  the top. `mesh-glass` uses skin API 1.1: a board of panes, title bar islands and a dock.
-- `atskin-check.py`: the same static checks the app runs on import.
-  Run `python3 atskin-check.py <your skin folder>` and fix every problem before handing it back.
+| File | Use |
+| --- | --- |
+| `SPEC.md` | The skin author guide. It is complete and exact: read all of it before you start. |
+| `skin-manifest.json` | Every id, token, kind, variant, view and icon name this app version has, made by the app itself. If something is not in it, it does not exist. Its `app` field is the app version. |
+| `examples/bevel-95/` | A finished colours-and-components skin (1990s bevels, nav at the top). |
+| `examples/mesh-glass/` | A finished structural skin (board of panes, title bar islands, dock). |
+| `atskin-check.py` | The same checks the app runs on import (Python 3, no extra packages). |
 
-## Output
+You do not need the app, its source code or screenshots.
 
-A folder that zips into a `.atskin` file (zip the folder's contents, not the folder):
-`skin.json`, `tokens.json`, and any of `components.json`, `layout.json`, `web/skin.css`, `assets/`.
-The person imports it with the round skin button at the bottom right of Action Tunnel, or in
+## How to work
+
+1. Read `SPEC.md` from start to end.
+2. Copy the example closest to the request into a new folder and change it.
+3. Run `python3 atskin-check.py <folder>` and fix every problem until it prints PASSED.
+4. Run `python3 atskin-check.py <folder> --pack <Name>.atskin` to make the file. Do not zip it by
+   hand: the files must sit at the top of the zip, not inside a folder.
+5. Hand back the `.atskin` file and say what you could not do.
+
+The person imports it with the round palette button at the bottom right of Action Tunnel, or in
 Settings › Theme and units › Skin.
 
-## Hard rules (the app refuses the skin if any is broken)
+## Hard rules (the app refuses or switches off a skin that breaks one)
 
-1. Reference only ids, tokens, variants and icon names from the manifest.
-2. No scripts, HTML, event handlers, external URLs, imports or fonts from outside the package.
-3. Never hide, delete, cover or shrink an element. Never touch protected elements' visibility,
-   size or position.
-4. Never write your own text for an element. Use its label or shortLabel.
-5. Never change which action an element triggers.
-6. Keep contrast at least 4.5:1 for text (3:1 for large text and icons), targets at least
+1. Use only ids, tokens, kinds, variants, views and icon names from `SPEC.md` and the manifest.
+   Never invent an id from a description.
+2. No scripts, HTML, event handlers, external URLs, imports or outside fonts.
+3. Never hide, delete, cover, fade or shrink an element. The bell, Sign out, the update button,
+   critical alert buttons and the skin button are watched while the skin runs.
+4. Never write your own text for an element.
+5. Never change what a control does.
+6. Keep contrast at least 4.5:1 for text (3:1 for muted text and status colours), targets at least
    24 by 24 px, and visible focus outlines.
-7. Skins apply to the web interface (browser, Windows, Linux and DSM apps). Android is not skinned yet.
+7. Android is not skinned; the skin covers the browser, Windows, Linux and DSM apps.
 
 If the request asks for something the rules forbid (a new button, a hidden warning, a feature,
-numbers the screen does not show), do not fake it with styling. Say which part you could not do
-and why, in `skin.json` `"notes"`.
-
-If the person's design needs something the manifest cannot express, say so plainly in your answer
-and in `notes`; do not invent ids or directives.
+numbers the screen does not show), do not fake it with styling. Leave it out and say which part
+and why in `skin.json` `"notes"` and in your answer. If the design needs something SPEC.md cannot
+express, say so plainly; do not invent ids or directives.
 
 ## Design request
 
