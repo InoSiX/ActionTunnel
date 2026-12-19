@@ -35,11 +35,13 @@ type PendingPower struct {
 type PowerOutcome struct {
 	ID     string `json:"id"`
 	Action string `json:"action"`
-	State  string `json:"state"` // done, cancelled, failed
+	State  string `json:"state"` // done, cancelled, failed, ignored
 	Msg    string `json:"msg,omitempty"`
 	By     string `json:"by,omitempty"`
 	Client string `json:"client,omitempty"`
 	T      int64  `json:"t"`
+	// 0.10.0: a sleep the device did not follow (state "ignored"): what kept it awake
+	Holders []SleepHolder `json:"holders,omitempty"`
 }
 
 type PowerState struct {
@@ -48,6 +50,7 @@ type PowerState struct {
 	last    *PowerOutcome
 	cancel  chan struct{}
 	holds   int
+	ignored *SleepIgnored // the last sleep request that was not followed (sleepblock.go)
 	// the person at the PC started writing a message (pause) or closed the window after it (go)
 	pause, goNow chan struct{}
 }
@@ -71,6 +74,7 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		When   string
 		Force  bool
 		Client string
+		Close  []string // 0.10.0: apps an admin closes first, so the sleep is not held off
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -108,6 +112,16 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.auditLog(c, "power.cancel", "", true)
 		okJSON(w)
 		return
+	}
+	if len(in.Close) > 0 && (in.Action == "sleep" || in.Action == "hibernate") {
+		closed, err := a.closeSleepHolders(c, in.Close)
+		if err != nil {
+			fail(w, 403, err.Error())
+			return
+		}
+		if len(closed) > 0 {
+			in.Force = true // asked to sleep now: no countdown on the PC
+		}
 	}
 	if len(in.Client) > 40 {
 		in.Client = in.Client[:40]
@@ -239,6 +253,7 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			a.announceDeparture(pp.Action, 1500*time.Millisecond)
 		case "sleep", "hibernate":
 			a.announceDeparture("sleep", 1500*time.Millisecond)
+			go a.watchSleep(out)
 		}
 		err = powerAction(pp.Action, warn, pp.Force)
 	}
@@ -503,7 +518,10 @@ func (a *App) hWake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "senders": senders})
+	a.mu.Lock()
+	avg, n := a.wakeAvgLocked(in.ID), a.wakeTimesLocked(in.ID)
+	a.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"ok": true, "senders": senders, "avg": avg, "times": n, "typical": wakeTypical(t.Name, avg, n)})
 }
 
 func (a *App) hPeerWake(w http.ResponseWriter, r *http.Request) {
