@@ -39,20 +39,25 @@ type DropShareFile struct {
 }
 
 type DropShare struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	CreatedBy  string          `json:"createdBy"`
-	TokenHash  string          `json:"tokenHash,omitempty"`
-	E2EKey     string          `json:"e2eKey,omitempty"`
-	CreatedAt  int64           `json:"createdAt"`
-	UpdatedAt  int64           `json:"updatedAt"`
-	ExpiresAt  int64           `json:"expiresAt"` // 0 = never expires
-	MaxUses    int             `json:"maxUses"`   // 0 = unlimited
-	Uses       int             `json:"uses"`
-	Sessions   []string        `json:"sessions,omitempty"`
-	TotalBytes int64           `json:"totalBytes"`
-	Tunnel     string          `json:"tunnel,omitempty"`
-	Files      []DropShareFile `json:"files"`
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	CreatedBy  string   `json:"createdBy"`
+	TokenHash  string   `json:"tokenHash,omitempty"`
+	E2EKey     string   `json:"e2eKey,omitempty"`
+	CreatedAt  int64    `json:"createdAt"`
+	UpdatedAt  int64    `json:"updatedAt"`
+	ExpiresAt  int64    `json:"expiresAt"` // 0 = never expires
+	MaxUses    int      `json:"maxUses"`   // 0 = unlimited
+	Uses       int      `json:"uses"`
+	Sessions   []string `json:"sessions,omitempty"`
+	TotalBytes int64    `json:"totalBytes"`
+	Tunnel     string   `json:"tunnel,omitempty"`
+	// KeepOpen: keep the tunnel for the whole life of the link. Off (the default after 0.9.9) closes
+	// the tunnel a few minutes after a guest has downloaded everything (DoneAt), as File Drop
+	// receive links already did; the link then stops working through the tunnel.
+	KeepOpen bool            `json:"keepOpen,omitempty"`
+	DoneAt   int64           `json:"doneAt,omitempty"`
+	Files    []DropShareFile `json:"files"`
 }
 
 func (a *App) dropSharesFile() string { return filepath.Join(a.dir, "drop-shares.json") }
@@ -276,6 +281,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		MaxUses        int      `json:"maxUses"` // 0 -> unlimited
 		UseTunnel      *bool    `json:"useTunnel"`
 		TunnelProvider string   `json:"tunnelProvider"`
+		KeepTunnel     bool     `json:"keepTunnel"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&in) != nil || len(in.Paths) == 0 {
 		fail(w, 400, "select at least one file or folder to share")
@@ -419,6 +425,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		ExpiresAt:  expiresAt,
 		MaxUses:    maxUses,
 		Tunnel:     provider,
+		KeepOpen:   in.KeepTunnel,
 		TotalBytes: totalBytes,
 		Files:      shareFiles,
 	}
@@ -447,6 +454,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"token":          tok,
 		"expiresAt":      sh.ExpiresAt,
 		"maxUses":        sh.MaxUses,
+		"keepOpen":       sh.KeepOpen,
 		"fileCount":      len(shareFiles),
 		"totalBytes":     totalBytes,
 		"warn":           dropLinkWarn(urlStr, tunnelErr),
@@ -565,6 +573,7 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 	totalBytes := sh.TotalBytes
 	hasE2E := sh.E2EKey != ""
 	tunnel := sh.Tunnel
+	streams := a.dropConfigLocked().DlStreams
 	dropMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -584,20 +593,21 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 
 	encrypted := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	writeJSON(w, 200, map[string]any{
-		"ok":         true,
-		"mode":       "share",
-		"shareId":    shareID,
-		"title":      title,
-		"encrypted":  encrypted,
+		"ok":              true,
+		"mode":            "share",
+		"shareId":         shareID,
+		"title":           title,
+		"encrypted":       encrypted,
 		"e2e":             hasE2E,
 		"expiresAt":       expiresAt,
 		"tunnelProvider":  tunnel,
 		"tunnelExpiresAt": dropTunnelExpiresAt(tunnel),
 		"maxUses":         maxUses,
-		"uses":       uses,
-		"sessionId":  sid,
-		"totalBytes": totalBytes,
-		"files":      filesOut,
+		"uses":            uses,
+		"sessionId":       sid,
+		"totalBytes":      totalBytes,
+		"files":           filesOut,
+		"streams":         streams,
 	})
 	return true
 }
@@ -642,15 +652,27 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		sid = strings.TrimSpace(ck.Value)
 	}
 	liveKey := "send:" + sh.ID + ":" + sid
+	maxBusy := a.dropConfigLocked().DlStreams + 2 // a little slack for retries still closing
 	dropLiveTouch(liveKey, "send", sh.ID, dropTunOf(sh.Tunnel))
 	dropLive.Lock()
-	if e := dropLive.m[liveKey]; e != nil && len(e.Sizes) == 0 {
-		e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
-		for _, f := range sh.Files {
-			e.Sizes[f.ID] = f.Size
+	busy := 0
+	if e := dropLive.m[liveKey]; e != nil {
+		if len(e.Sizes) == 0 {
+			e.Title, e.Files, e.Total = sh.Title, len(sh.Files), sh.TotalBytes
+			for _, f := range sh.Files {
+				e.Sizes[f.ID] = f.Size
+			}
 		}
+		busy = e.Busy
 	}
 	dropLive.Unlock()
+	if busy >= maxBusy {
+		// after 0.9.9: one guest may not open more parallel downloads than the master allows
+		dropMu.Unlock()
+		w.Header().Set("Retry-After", "1")
+		fail(w, 503, "too many parallel downloads")
+		return
+	}
 	dropLiveBusy(liveKey, 1)
 	defer dropLiveBusy(liveKey, -1)
 	var target *DropShareFile
@@ -749,6 +771,61 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
 	http.ServeContent(cw, r, name, fi.ModTime(), f)
 	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
+}
+
+// POST /api/drop/sharedone: the guest page saved every file of a Send link. Unless the link
+// keeps its tunnel (KeepOpen), the tunnel closes once the guest has been quiet for
+// dropTunnelGrace (see activeDropTunnelProviders).
+func (a *App) hDropShareDone(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts")
+		return
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	tok := strings.TrimSpace(in.Token)
+	if tok == "" {
+		tok = strings.TrimSpace(r.Header.Get("X-Drop-Token"))
+	}
+	if tok == "" {
+		if ck, err := r.Cookie("at_drop_tok"); err == nil {
+			tok = strings.TrimSpace(ck.Value)
+		}
+	}
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	idx := a.dropFindShareByTokenLocked(shares, tok)
+	if idx < 0 {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		fail(w, 404, "share link is invalid or expired")
+		return
+	}
+	sh := &shares[idx]
+	sid := ""
+	if ck, err := r.Cookie("at_drop_sid"); err == nil {
+		sid = strings.TrimSpace(ck.Value)
+	}
+	dropLiveTouch("send:"+sh.ID+":"+sid, "send", sh.ID, dropTunOf(sh.Tunnel))
+	first := sh.DoneAt == 0
+	if first {
+		sh.DoneAt = time.Now().Unix()
+		sh.UpdatedAt = sh.DoneAt
+		_ = a.dropSaveSharesLocked(shares)
+	}
+	id, keep, tun := sh.ID, sh.KeepOpen, dropTunOf(sh.Tunnel)
+	dropMu.Unlock()
+	if first {
+		if tun != "" && !keep {
+			logf("drop: share %s fully downloaded; its %s tunnel closes after %s without guest requests", id, tun, dropTunnelGrace)
+		} else {
+			logf("drop: share %s fully downloaded", id)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // POST /api/drop/mkdir {path, name}: New folder in the Send dialog's browser (0.9.8), inside

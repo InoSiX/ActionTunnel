@@ -364,6 +364,9 @@ func (a *App) activeDropTunnelProviders() map[string]bool {
 		if s.MaxUses > 0 && s.Uses >= s.MaxUses {
 			continue
 		}
+		if s.DoneAt > 0 && !s.KeepOpen {
+			continue // after 0.9.9: everything was downloaded; the grace below covers the last replies
+		}
 		if p := normalizeDropTunnelProvider(s.Tunnel); p != "" && p != dropTunnelNone && s.Tunnel != "" {
 			needed[p] = true
 		}

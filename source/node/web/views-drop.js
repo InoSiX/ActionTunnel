@@ -299,6 +299,7 @@ VIEWS.drop = function (V) {
     const now = Math.floor(Date.now() / 1000);
     if (s.expiresAt > 0 && now > s.expiresAt) return `<span class="pill crit">Expired</span>`;
     if (s.maxUses > 0 && s.uses >= s.maxUses) return `<span class="pill warn">Limit Reached</span>`;
+    if (s.doneAt > 0 && !s.keepOpen && s.tunnel && s.tunnel !== "none") return `<span class="pill">Downloaded</span>`;
     return `<span class="pill good">Active</span>`;
   }
 
@@ -321,7 +322,9 @@ VIEWS.drop = function (V) {
           ${shareStatusPill(s)}
         </div>
       </div>
-      ${expiryBannerHTML(s.expiresAt, s.tunnel)}
+      ${s.doneAt > 0 && !s.keepOpen && s.tunnel && s.tunnel !== "none"
+        ? `<p class="xs muted" style="margin:8px 0 0">Everything was downloaded ${esc(when(s.doneAt))}. The tunnel closes 5 minutes after the last download, so this link no longer opens.</p>`
+        : expiryBannerHTML(s.expiresAt, s.tunnel)}
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="btn sm ghost" data-share-files="${esc(s.id)}">${isExp ? "Hide files" : `Files (${(s.files || []).length})`}</button>
         ${canDel ? `<button class="btn sm ghost" data-share-del="${esc(s.id)}" title="Revoke & remove share" aria-label="Remove share">${svg("trash", 14)}</button>` : ""}
@@ -498,6 +501,10 @@ VIEWS.drop = function (V) {
             </select>
           </label>
         </div>
+        <label class="row small ${linkDefault(cfg) === "direct" ? "hide" : ""}" id="shKeepWrap" style="gap:8px;align-items:center">
+          <input type="checkbox" id="shKeepTun">
+          <span>Keep the tunnel open until the link expires <span class="muted">(otherwise it closes 5 minutes after everything has been downloaded, and the link stops working)</span></span>
+        </label>
         ${linkWarnHTML(linkDefault(cfg) === "direct")}
         <p class="crit small hide" id="shErr"></p>
       </div>
@@ -508,6 +515,8 @@ VIEWS.drop = function (V) {
 
     d.querySelectorAll("[data-x]").forEach(b => b.onclick = close);
     wireLinkType(d);
+    const ltSel = d.querySelector("#shLinkType");
+    ltSel.addEventListener("change", () => d.querySelector("#shKeepWrap").classList.toggle("hide", ltSel.value === "direct"));
     sysChkWire(d, () => renderList());
     d.querySelector("#shMk").onclick = async () => {
       if (!curPath) return;
@@ -614,6 +623,7 @@ VIEWS.drop = function (V) {
           title: d.querySelector("#shTitle").value.trim(),
           hours: +d.querySelector("#shHours").value,
           maxUses,
+          keepTunnel: d.querySelector("#shKeepTun").checked,
           ...linkBody(cfg, d.querySelector("#shLinkType").value)
         });
         close();
@@ -730,14 +740,16 @@ VIEWS.drop = function (V) {
           { key: "port", label: "Dedicated Port", type: "number", value: cfg.port || 47116, min: 1024, max: 65535 },
           { key: "proxyName", label: "Default Reverse Proxy Name", value: cfg.proxyName || "drop", placeholder: "drop" },
           { key: "defaultTunnel", label: "Default Zero-Account Tunnel", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS },
-          { key: "tunnelByDefault", label: "Offer & enable tunnel by default when generating links", type: "check", value: cfg.tunnelByDefault !== false }
+          { key: "tunnelByDefault", label: "Offer & enable tunnel by default when generating links", type: "check", value: cfg.tunnelByDefault !== false },
+          { key: "dlStreams", label: "Parallel downloads per file for Send links (1 to 16; more is faster on slow or far-away connections)", type: "number", value: cfg.dlStreams || 6, min: 1, max: 16 }
         ],
         onOk: async v => {
           await api("/api/drop/config", "POST", {
             port: +v.port,
             proxyName: v.proxyName,
             defaultTunnel: v.defaultTunnel,
-            tunnelByDefault: !!v.tunnelByDefault
+            tunnelByDefault: !!v.tunnelByDefault,
+            dlStreams: +v.dlStreams || 6
           });
           toast("File Drop settings saved");
           await load();

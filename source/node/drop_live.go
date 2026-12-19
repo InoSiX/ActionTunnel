@@ -24,6 +24,7 @@ import (
 
 const (
 	dropTunnelGrace  = 5 * time.Minute  // tunnel stays open this long after the last guest request
+	dropBusyStale    = 10 * time.Minute // a download with no bytes for this long no longer holds a tunnel
 	dropLiveShowFor  = 20 * time.Second // a send shows as running this long after its last bytes
 	dropLiveForgetAt = 30 * time.Minute
 )
@@ -138,7 +139,7 @@ func dropLiveProviders() map[string]bool {
 	out := map[string]bool{}
 	dropLive.Lock()
 	for _, e := range dropLive.m {
-		if e.Provider != "" && e.Provider != dropTunnelNone && (e.Busy > 0 || time.Since(e.Last) < dropTunnelGrace) {
+		if e.Provider != "" && e.Provider != dropTunnelNone && ((e.Busy > 0 && time.Since(e.Last) < dropBusyStale) || time.Since(e.Last) < dropTunnelGrace) {
 			out[e.Provider] = true
 		}
 	}
