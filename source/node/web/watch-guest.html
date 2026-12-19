@@ -80,6 +80,14 @@ function draw(){const el=$("#app");
   if(!W.mse&&window.MediaSource){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
    const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
   cant(v.error&&v.error.message)});
+ // Chrome, Edge and Safari open MP4/MKV with Dolby or DTS sound and play the picture alone,
+ // with no error: when nothing of the sound was decoded after a moment, convert (if it has a sound)
+ if("webkitAudioDecodedByteCount" in v){let t0=-1,src="",done=false;
+  v.addEventListener("loadstart",()=>{if(v.currentSrc!==src){src=v.currentSrc;done=false;t0=-1}});
+  v.addEventListener("playing",()=>{t0=v.currentTime});
+  v.addEventListener("timeupdate",()=>{if(done||t0<0||v.paused||W.mse||W.ended||!W.loc||!v.currentSrc||v.currentSrc.startsWith("blob:")||v.currentTime-t0<1.5)return;done=true;
+   if(v.webkitAudioDecodedByteCount===0&&v.webkitVideoDecodedByteCount>0){const loc=W.loc;
+    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},{sound:true,start:v.currentTime})}})}
  $("#bye").onclick=async()=>{try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.")};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)gone(x.message)})};
  $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";follow(true)}};
@@ -131,15 +139,15 @@ async function chatLoop(){const log=$("#log"),gen=W.gen;
 // the file as MP4 through Media Source (as wtMse in views-watch.js): ffmpeg copies what the browser
 // takes as it is and converts the rest; the file's own times are kept, so following the room works
 // unchanged. A seek outside what has arrived starts the stream again from there.
-function mse(vid,base,fail){let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="";
+function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="",want=-1;
  const sleep=t=>new Promise(ok=>setTimeout(ok,t));
  const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
  const wait=async()=>{while(sb&&sb.updating)await new Promise(ok=>sb.addEventListener("updateend",ok,{once:true}))};
  const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
  const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
- const onSeek=()=>{if(!stopped&&!has(vid.currentTime))run(vid.currentTime)};
+ const onSeek=()=>{if(!stopped&&!has(vid.currentTime)&&Math.abs(vid.currentTime-want)>1)run(vid.currentTime)};
  const err=async resp=>{let j={};try{j=await resp.json()}catch(_){}return new Error(j.needFfmpeg?"the device that has it cannot convert it (no ffmpeg there)":j.error||"request failed ("+resp.status+")")};
- async function run(t){const my=++gen;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
+ async function run(t){const my=++gen;want=t;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
   await wait();if(my!==gen)return;if(ms.readyState==="open"){try{sb.abort()}catch(_){}}
   if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(_){}await wait();if(my!==gen)return}
   let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}&t=${Math.max(0,t).toFixed(3)}`,{signal:sig,cache:"no-store"})}catch(e){if(my===gen&&!stopped)fail(e);return}
@@ -155,6 +163,7 @@ function mse(vid,base,fail){let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=
   }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
  (async()=>{let p;try{const r=await fetch(base+"&probe=1",{cache:"no-store"});if(!r.ok)throw await err(r);p=await r.json()}catch(e){fail(e);return}
   if(stopped)return;
+  if(opt.sound&&!p.audio){ctl.stop();return}
   const ok=c=>{try{return !!c&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(_){return false}};
   const cs=[];if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}if(p.audio){am=ok(p.audio.copy)?"c":"x";cs.push(am==="c"?p.audio.copy:p.ax)}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
@@ -162,7 +171,8 @@ function mse(vid,base,fail){let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=
   ms=new MediaSource();url=URL.createObjectURL(ms);vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
   try{sb=ms.addSourceBuffer(type);if(p.dur>0)ms.duration=p.dur}catch(e){fail(e);return}
-  vid.addEventListener("seeking",onSeek);run(vid.currentTime||0)})();
+  const t0=opt.start>0?opt.start:0;if(t0)try{vid.currentTime=t0}catch(_){}
+  vid.addEventListener("seeking",onSeek);run(t0||vid.currentTime||0)})();
  return ctl}
 
 // voice: the room's voice channel, through the voice guest page in a frame (push to talk, open microphone)
