@@ -1,4 +1,4 @@
-# Action Tunnel, next release (not released yet)
+# Action Tunnel 1.0.0
 
 ## Settings › Cluster › Connection
 - **Front door status updates by itself.** After turning the front door on, the card could stay on "Not listening (starting)" although it had already started: the Cluster Master only noticed the change on its 30-second round, and the page read the status once. The Cluster Master now acts on a front door change at once (also one saved on another device), the status says "Starting…" and refreshes every 3 seconds for up to a minute until the front door listens and the router port is open, without touching what is being typed below. Two starts at the same moment no longer report a false "address in use" error.
@@ -82,3 +82,18 @@
 - **What it finds.** On Windows: power requests from apps, services and drivers (powercfg /requests), connected Remote Desktop sessions, a PC that only has Modern Standby, Action Tunnel copies and its own screen viewers. On Linux/Pi: systemd sleep inhibitors.
 - **Told again on the next try.** For 12 hours after an ignored sleep (or until a sleep works), pressing Sleep or Hibernate first says it may be ignored again and lists what holds the device awake right now.
 - **Admins can close the apps.** An admin (who may also end processes on that device) gets a tick box per app on the list: "Close chrome.exe first, then sleep at once". The apps are ended, then the device sleeps with no countdown. System programs (svchost, explorer, the audio engine and the like), drivers, services and Action Tunnel itself are never offered.
+
+## Primary and Secondary Cluster Master
+- **Heartbeat.** The Primary and Secondary Cluster Masters check each other every 5 seconds. Three missed beats in a row hand over at once (no extra 20-second wait), and single failed calls no longer flip the role while beats still answer. Shown under Secondary readiness.
+
+## Videos with Dolby or DTS sound
+- **Sound plays.** MP4/MKV files with AC-3, E-AC-3, DTS or TrueHD sound used to play the picture alone in the Windows, Linux and web player. The player now notices a video with no sound and converts the sound to AAC on the fly. Same in Watch Together. On Android the Files player and Watch Together decode these sounds themselves.
+
+## Remote screen
+- **Smoother picture.** AV1 detection fixed, hardware H.264 used where available, and the quality adjusts to the connection.
+
+## Website backups
+- **Cleaner copies.** Pop-ups and scripts that get in the way are blocked, thumbnails no longer flicker, videos stay attached, saved videos can be skipped through, removed page parts stay removed, and the default depth is 0. The size of a copy is shown as a file tree.
+
+## Skins
+- **Skin kit.** Author guide updated (three rounds), the checker matches the app, and the guard that undoes a broken skin is more forgiving (parts one scroll away, new title bar parts, the update button is protected).
