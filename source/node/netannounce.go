@@ -17,16 +17,20 @@ package main
 // The descriptions Windows asks for are served over plain HTTP on the device's port
 // + 7 (47117), to the home network only. A device keeps the same id whichever device
 // is the Cluster Master, so a new Cluster Master takes over the same entries.
-// Settings > the Network names card (Tools > Devices on the network): on by default.
+// Settings > Tools > Local Network Discovery: on by default. Each device can be left
+// out or given another announced name there (AnnPref); a device without a web page
+// whose name is only a UUID (cast targets, smart plugs) is left out unless picked.
 
 import (
 	"crypto/sha1"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -73,6 +77,7 @@ type annStatus struct {
 	Devices   int    `json:"devices"`
 	Skipped   int    `json:"skipped"` // already show in Windows by themselves
 	Err       string `json:"err,omitempty"`
+	Rows      []annRow `json:"rows,omitempty"`
 }
 
 var announcer struct {
@@ -91,12 +96,17 @@ var announcer struct {
 	senders   map[string]*net.UDPConn // local IP -> socket for that subnet
 	recentIDs []string
 	noWSD     bool // the WS-Discovery port could not be opened: computers go out over SSDP
+	rows      []annRow // every device, for the Local Network Discovery config page
+	prefsSig  string
 }
 
 func annStatusNow(off bool) annStatus {
 	announcer.Lock()
 	defer announcer.Unlock()
 	st := annStatus{On: announcer.on, Off: off, Skipped: announcer.skipped, Err: strings.Join(announcer.errs, "; ")}
+	if announcer.on {
+		st.Rows = append([]annRow(nil), announcer.rows...)
+	}
 	for _, d := range announcer.devs {
 		if d.WSD {
 			st.Computers++
@@ -114,11 +124,12 @@ func (a *App) netAnnounceLoop() {
 		a.mu.Lock()
 		me := a.relayHolder() == a.node.NodeID
 		off := a.settings().NetAnnounceOff
+		prefs := a.settings().NetAnnounceDevs
 		port := a.node.Port + 7
 		a.mu.Unlock()
 		if me && !off {
 			if annStart(port) {
-				annUpdate()
+				annUpdate(prefs)
 			}
 		} else {
 			// Bye only when turned off: when another device takes over as Cluster
@@ -313,38 +324,119 @@ func annUUID(kind, key string) string {
 // wsdIPs / ssdpIPs: addresses that already answer WS-Discovery / SSDP themselves.
 // noWSD: this device cannot use the WS-Discovery port, so computers go out over SSDP too.
 func annPlan(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifInfo, noWSD bool) (map[string]*annDev, int) {
-	out := map[string]*annDev{}
-	skipped := 0
+	rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, nil, nil)
+	return annPlanOf(rows, noWSD), annSkipped(rows)
+}
+
+// AnnPref: a person's choice for one device on Local Network Discovery.
+type AnnPref struct {
+	Off  *bool  `json:"off,omitempty"`  // nil: the default (see annDefaultOn)
+	Name string `json:"name,omitempty"` // announced name; "": the name found
+}
+
+// annRow: one device Local Network Discovery can announce, for its config page.
+type annRow struct {
+	Key       string `json:"key"` // MAC, or IP without one: the AnnPref key
+	IP        string `json:"ip"`
+	MAC       string `json:"mac,omitempty"`
+	Name      string `json:"name"`      // the name found
+	Announced string `json:"announced"` // the name it is announced under
+	DefName   string `json:"defName"`   // the name it is announced under without a choice
+	Web       string `json:"web,omitempty"`
+	Computer  bool   `json:"computer,omitempty"` // a file-sharing computer (WS-Discovery)
+	UUIDName  bool   `json:"uuidName,omitempty"`
+	On        bool   `json:"on"`               // announced
+	Default   bool   `json:"default"`          // what On is without a choice
+	Chosen    bool   `json:"chosen,omitempty"` // a person chose On
+	Self      bool   `json:"self,omitempty"`   // shows in Windows by itself: never announced
+	netbios   string
+	workgroup string
+}
+
+var uuidRE = regexp.MustCompile(`(?i)[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}`)
+
+// annDefaultOn: devices are announced unless they have no web page and their name is
+// a UUID, which says nothing to a person (Chromecasts, smart speakers, plugs).
+func annDefaultOn(web string, uuidName bool) bool { return web != "" || !uuidName }
+
+func annKey(e netName) string {
+	if e.MAC != "" {
+		return strings.ToLower(e.MAC)
+	}
+	return e.IP
+}
+
+// annRows: every named device on the home subnets, with what it is announced as.
+// web is each address's web page ("" none; nil: not looked at, counted as none for
+// the default only when the name is a UUID).
+func annRows(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifInfo, noWSD bool, web map[string]string, prefs map[string]AnnPref) []annRow {
+	var out []annRow
 	for _, e := range names {
 		if e.Name == "" || self[e.IP] || annLocalFor(nets, e.IP) == "" {
 			continue
 		}
-		if wsdIPs[e.IP] {
-			skipped++
+		r := annRow{Key: annKey(e), IP: e.IP, MAC: e.MAC, Name: e.Name, Web: web[e.IP], UUIDName: uuidRE.MatchString(e.Name),
+			netbios: strings.TrimSpace(e.NetBIOS), workgroup: strings.TrimSpace(e.Workgroup)}
+		r.Computer = r.netbios != "" && !noWSD
+		switch {
+		case wsdIPs[e.IP]:
+			r.Self = true
+		case !r.Computer && ssdpIPs[e.IP]:
+			r.Self = true
+		}
+		r.Default = annDefaultOn(r.Web, r.UUIDName)
+		r.On = r.Default && !r.Self
+		r.Announced = r.Name
+		if r.Computer {
+			r.Announced = strings.ToUpper(r.netbios)
+		}
+		r.DefName = r.Announced
+		if p, ok := prefs[r.Key]; ok {
+			if p.Off != nil && !r.Self {
+				r.On, r.Chosen = !*p.Off, true
+			}
+			if n := strings.TrimSpace(p.Name); n != "" {
+				r.Announced = n
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func annSkipped(rows []annRow) int {
+	n := 0
+	for _, r := range rows {
+		if r.Self {
+			n++
+		}
+	}
+	return n
+}
+
+// annPlanOf: the devices to announce, from the rows that are on.
+func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
+	out := map[string]*annDev{}
+	for _, r := range rows {
+		if !r.On || r.Self {
 			continue
 		}
-		key := e.MAC
-		if key == "" {
-			key = e.IP
-		}
-		if nb := strings.TrimSpace(e.NetBIOS); nb != "" && !noWSD {
-			wg := strings.TrimSpace(e.Workgroup)
+		if r.Computer {
+			wg := r.workgroup
 			if wg == "" {
 				wg = "WORKGROUP"
 			}
-			d := &annDev{UUID: annUUID("wsd", key), IP: e.IP, Name: strings.ToUpper(nb), WSD: true,
-				Computer: strings.ToUpper(nb) + "/Workgroup:" + strings.ToUpper(wg)}
+			// the computer name stays the NetBIOS name so \\NAME still opens it in
+			// Explorer; a chosen name is its friendly name (description)
+			d := &annDev{UUID: annUUID("wsd", r.Key), IP: r.IP, Name: r.Announced, WSD: true,
+				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg)}
 			out[d.UUID] = d
 			continue
 		}
-		if ssdpIPs[e.IP] {
-			skipped++
-			continue
-		}
-		d := &annDev{UUID: annUUID("ssdp", key), IP: e.IP, Name: e.Name}
+		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web}
 		out[d.UUID] = d
 	}
-	return out, skipped
+	return out
 }
 
 // annWebPage: http(s)://ip/ when the device answers on port 80 or 443.
@@ -362,12 +454,67 @@ func annWebPage(ip string) string {
 	return ""
 }
 
-// annUpdate: after each browse (and every 10 minutes) work out the devices again and
-// announce the changes; SSDP entries are announced again before they expire.
-func annUpdate() {
+// annWebCache: each address's web page, looked at again after six hours (devices
+// rarely gain or lose one).
+var annWebCache = struct {
+	sync.Mutex
+	m map[string]annWebSeen
+}{m: map[string]annWebSeen{}}
+
+type annWebSeen struct {
+	url string
+	at  time.Time
+}
+
+func annWebPages(ips []string) map[string]string {
+	out := map[string]string{}
+	var todo []string
+	annWebCache.Lock()
+	for _, ip := range ips {
+		if c, ok := annWebCache.m[ip]; ok && time.Since(c.at) < 6*time.Hour {
+			out[ip] = c.url
+		} else {
+			todo = append(todo, ip)
+		}
+	}
+	annWebCache.Unlock()
+	sem := make(chan struct{}, 16)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, ip := range todo {
+		wg.Add(1)
+		go func(ip string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			u := annWebPage(ip)
+			<-sem
+			mu.Lock()
+			out[ip] = u
+			mu.Unlock()
+		}(ip)
+	}
+	wg.Wait()
+	annWebCache.Lock()
+	for _, ip := range todo {
+		annWebCache.m[ip] = annWebSeen{out[ip], time.Now()}
+	}
+	annWebCache.Unlock()
+	return out
+}
+
+func annPrefsSig(p map[string]AnnPref) string {
+	b, _ := json.Marshal(p) // map keys come out sorted
+	return string(b)
+}
+
+// annUpdate: after each browse, a change on the config page (and every 10 minutes)
+// work out the devices again and announce the changes; SSDP entries are announced
+// again before they expire.
+func annUpdate(prefs map[string]AnnPref) {
 	_, at := nameTable()
+	sig := annPrefsSig(prefs)
 	announcer.Lock()
-	due := !at.Equal(announcer.tableAt) || time.Since(announcer.probedAt) > 10*time.Minute
+	due := !at.Equal(announcer.tableAt) || time.Since(announcer.probedAt) > 10*time.Minute || sig != announcer.prefsSig
 	announcer.Unlock()
 	if due && !at.IsZero() {
 		var wsdIPs, ssdpIPs map[string]bool
@@ -391,23 +538,15 @@ func annUpdate() {
 		announcer.Lock()
 		noWSD := announcer.noWSD
 		announcer.Unlock()
-		plan, skipped := annPlan(names, self, wsdIPs, ssdpIPs, annNets(), noWSD)
-		// web pages for the SSDP devices, a few at a time
-		sem := make(chan struct{}, 16)
-		var pw sync.WaitGroup
-		for _, d := range plan {
-			if d.WSD {
-				continue
+		nets := annNets()
+		var ips []string
+		for _, e := range names {
+			if e.Name != "" && !self[e.IP] && annLocalFor(nets, e.IP) != "" {
+				ips = append(ips, e.IP)
 			}
-			pw.Add(1)
-			go func(d *annDev) {
-				defer pw.Done()
-				sem <- struct{}{}
-				d.URL = annWebPage(d.IP)
-				<-sem
-			}(d)
 		}
-		pw.Wait()
+		rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, annWebPages(ips), prefs)
+		plan, skipped := annPlanOf(rows, noWSD), annSkipped(rows)
 		announcer.Lock()
 		if !announcer.on {
 			announcer.Unlock()
@@ -425,8 +564,8 @@ func annUpdate() {
 				added = append(added, d)
 			}
 		}
-		announcer.devs, announcer.skipped = plan, skipped
-		announcer.tableAt, announcer.probedAt = at, time.Now()
+		announcer.devs, announcer.skipped, announcer.rows = plan, skipped, rows
+		announcer.tableAt, announcer.probedAt, announcer.prefsSig = at, time.Now(), sig
 		announcer.Unlock()
 		for _, d := range gone {
 			annBye(d)
