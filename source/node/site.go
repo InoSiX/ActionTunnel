@@ -286,6 +286,9 @@ type SiteSettings struct {
 	// they take the relay and the Cluster Master roles only when no other device is on.
 	LaptopMaster bool         `json:"laptopMaster,omitempty"`
 	MumbleOff    bool         `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
+	// VoiceTunnel (1.0): voice guest links (their voice and text chat) go through a zero-account
+	// tunnel instead of the router: "" off (the default), "cloudflare", "localhostrun".
+	VoiceTunnel string `json:"voiceTunnel,omitempty"`
 	// NetAnnounceOff (0.9.9): the Cluster Master stops showing the devices its master
 	// browser found in Windows' Network view (netannounce.go). Absent: on.
 	NetAnnounceOff bool `json:"netAnnounceOff,omitempty"`

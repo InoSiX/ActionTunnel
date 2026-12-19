@@ -48,6 +48,7 @@ func TestMumble095(t *testing.T) {
 		mu     sync.Mutex
 		msgs   []map[string]any
 		frames [][]byte
+		sound  [][]byte
 	}
 	dial := func(name, pass string) (*mumbleConn, *got) {
 		g := &got{}
@@ -64,6 +65,7 @@ func TestMumble095(t *testing.T) {
 		}
 		mc.voice = func(b []byte) {}
 		mc.videoOut = func(b []byte) { g.mu.Lock(); g.frames = append(g.frames, append([]byte(nil), b...)); g.mu.Unlock() }
+		mc.audioOut = func(b []byte) { g.mu.Lock(); g.sound = append(g.sound, append([]byte(nil), b...)); g.mu.Unlock() }
 		go mc.reader()
 		return mc, g
 	}
@@ -149,6 +151,32 @@ func TestMumble095(t *testing.T) {
 	gc.mu.Unlock()
 	if binary.BigEndian.Uint32(f) != bob.session.Load() || f[4] != 1 || string(f[5:]) != "\x09\x09\x09" {
 		t.Fatalf("frame %x", f)
+	}
+	// 1.0: the shared screen's sound reaches carol only once her page asked for it
+	bob.send(mShareAudio, []byte{0xFC, 1, 2})
+	time.Sleep(150 * time.Millisecond)
+	gc.mu.Lock()
+	n := len(gc.sound)
+	gc.mu.Unlock()
+	if n != 0 {
+		t.Fatal("sound sent to a page that did not ask for it")
+	}
+	carol.shareAudio.Store(true)
+	bob.send(mShareAudio, []byte{0xFC, 1, 2})
+	if !wait(func() bool { gc.mu.Lock(); defer gc.mu.Unlock(); return len(gc.sound) == 1 }) {
+		t.Fatal("sound not relayed")
+	}
+	gc.mu.Lock()
+	f = gc.sound[0]
+	gc.mu.Unlock()
+	if binary.BigEndian.Uint32(f) != bob.session.Load() || string(f[4:]) != "\xFC\x01\x02" {
+		t.Fatalf("sound %x", f)
+	}
+	gb.mu.Lock()
+	n = len(gb.sound)
+	gb.mu.Unlock()
+	if n != 0 {
+		t.Fatal("the sharer got its own sound back")
 	}
 	// carol (not the link's maker, no admin) cannot remove the guest; bob can
 	carol.send(mUserRemove, pbuf{}.uint(1, gs).str(3, "x"))
