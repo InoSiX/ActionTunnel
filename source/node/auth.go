@@ -1777,7 +1777,11 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 // findAddr tries every known address of a node: LAN, then public.
 func (a *App) findAddr(id string, n *NodeRec, cl *http.Client) string {
 	cands := []string{}
-	for _, x := range n.Nets {
+	// 0.9.10: the address on a network this device is on first, then one a static route leads to
+	a.mu.Lock()
+	routes := a.clusterRoutesLocked()
+	a.mu.Unlock()
+	for _, x := range bestNetsFirst(n.Nets, localNets(), routes) {
 		cands = append(cands, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 	}
 	a.mu.Lock()

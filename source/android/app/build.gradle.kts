@@ -88,6 +88,9 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.getstream:stream-webrtc-android-ui:1.3.10")
     // 0.8.2: the media player rooms natively (Media3 ExoPlayer, already in the app through ComposeMediaPlayer)
-    implementation("androidx.media3:media3-exoplayer:1.6.1")
-    implementation("androidx.media3:media3-ui:1.6.1")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
+    // Dolby (AC-3/E-AC-3), DTS and TrueHD sound, which most phones cannot decode (the picture
+    // played with no sound): Jellyfin's build of the Media3 FFmpeg audio decoder (LGPL), same Media3 version (1.8.0: ComposeMediaPlayer already pulled 1.7.1)
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
 }
