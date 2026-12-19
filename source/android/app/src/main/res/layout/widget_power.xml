@@ -1,0 +1,27 @@
+<!-- Shared by the Wake-on-LAN and VPN home screen widgets: a title bar, then a
+     power button (red off, yellow waking/connecting, green on) and its state -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="vertical" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="7dp" android:paddingBottom="7dp">
+    <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Action Tunnel - WoL"
+        android:textColor="#FFC9D3DC" android:textSize="12sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
+        <FrameLayout android:layout_width="46dp" android:layout_height="46dp">
+            <ViewFlipper android:id="@+id/w_halo" android:layout_width="match_parent" android:layout_height="match_parent" android:autoStart="true" android:flipInterval="650"
+                android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" android:visibility="gone">
+                <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo" android:contentDescription="@null" />
+                <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo_dim" android:contentDescription="@null" />
+            </ViewFlipper>
+            <ImageView android:id="@+id/w_btn" android:layout_width="38dp" android:layout_height="38dp" android:layout_gravity="center" android:src="@drawable/pwr_off"
+                android:clickable="true" android:focusable="true" android:contentDescription="Power" />
+            <ImageView android:id="@+id/w_add" android:layout_width="38dp" android:layout_height="38dp" android:layout_gravity="center" android:src="@drawable/wol_add"
+                android:clickable="true" android:focusable="true" android:contentDescription="Choose a device" android:visibility="gone" />
+        </FrameLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
+            <TextView android:id="@+id/w_state" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Off"
+                android:textColor="#FFFFFFFF" android:textSize="15sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+            <TextView android:id="@+id/w_sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=""
+                android:textColor="#FFA9B6C2" android:textSize="11sp" android:maxLines="2" android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

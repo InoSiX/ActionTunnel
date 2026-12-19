@@ -1,9 +1,0 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/widget_bg" android:gravity="center_vertical" android:orientation="horizontal" android:padding="10dp">
-    <ImageView android:id="@+id/w_icon" android:layout_width="32dp" android:layout_height="32dp" android:src="@drawable/ic_shield" android:contentDescription="VPN" />
-    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:orientation="vertical">
-        <TextView android:id="@+id/w_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VPN" android:textColor="#FFFFFFFF" android:textSize="15sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
-        <TextView android:id="@+id/w_state" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Off · tap to connect" android:textColor="#FFA9B6C2" android:textSize="12sp" android:maxLines="2" android:ellipsize="end" />
-    </LinearLayout>
-</LinearLayout>

@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	dropTunnelGrace         = 5 * time.Minute  // safety net if a guest closes the tab without the done handshake
+	dropTunnelGrace         = 5 * time.Minute         // safety net if a guest closes the tab without the done handshake
+	dropBusyStale           = 10 * time.Minute        // a download with no bytes for this long no longer holds a tunnel
 	dropHandshakeFlushDelay = 1500 * time.Millisecond // let the done-handshake HTTP 200 flush before tearing down the tunnel
-	dropLiveShowFor         = 20 * time.Second // a send shows as running this long after its last bytes
+	dropLiveShowFor         = 20 * time.Second        // a send shows as running this long after its last bytes
 	dropLiveForgetAt        = 30 * time.Minute
 )
 
@@ -188,7 +189,7 @@ func dropLiveProviders() map[string]bool {
 	out := map[string]bool{}
 	dropLive.Lock()
 	for _, e := range dropLive.m {
-		if e.Provider != "" && e.Provider != dropTunnelNone && (e.Busy > 0 || (!e.Closed && time.Since(e.Last) < dropTunnelGrace)) {
+		if e.Provider != "" && e.Provider != dropTunnelNone && ((e.Busy > 0 && time.Since(e.Last) < dropBusyStale) || (!e.Closed && time.Since(e.Last) < dropTunnelGrace)) {
 			out[e.Provider] = true
 		}
 	}
