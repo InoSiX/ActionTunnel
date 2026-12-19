@@ -344,6 +344,9 @@ object AppState {
     }
 
     /** Wake: the phone sends the magic packet itself when on the LAN, and asks the site to send it from every awake device too. */
+    /** The answer to the last wake-up sent from here: "avg" and "typical" say how long it usually takes (0.10.0). */
+    var lastWake = JSONObject()
+
     suspend fun wake(id: String): String {
         val senders = mutableListOf<String>()
         val entry = Store.site()?.nodes?.find { it.id == id }
@@ -352,8 +355,10 @@ object AppState {
         val targets = (entry?.macs ?: emptyList()).ifEmpty { listOf((entry?.mac ?: wd?.s("mac") ?: "") to (entry?.broadcast ?: wd?.s("broadcast") ?: "")) }
             .filter { it.first.isNotEmpty() }
         if (onWifi() && targets.map { sendMagic(it.first, it.second) }.any { it }) senders += "this phone"
+        lastWake = JSONObject()
         try {
             val r = api("POST", "/api/wake", jobj("id" to id))
+            lastWake = r
             senders += r.a("senders").strs()
         } catch (e: Exception) {
             if (senders.isEmpty()) throw e

@@ -69,6 +69,10 @@ fun setPowerHidden(node: String, act: String, hide: Boolean) {
 suspend fun sendPower(n: JSONObject, a: PowerAct, extra: JSONObject = JSONObject()) {
     if (a.confirm && !AppState.confirmBiometric("${a.label} ${n.s("name")}")) return
     val body = JSONObject(extra.toString()).put("action", a.id).put("client", Notes.clientId())
+    if (a.id == "sleep" || a.id == "hibernate") {
+        val close = SleepGuard.check(n, a.id) ?: return
+        if (close.isNotEmpty()) body.put("close", org.json.JSONArray(close)).put("force", true)
+    }
     AppState.api("POST", "/api/power", body, n.s("id"))
     AppState.toast("${a.label}: sent to ${n.s("name")}")
 }

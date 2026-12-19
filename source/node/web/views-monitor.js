@@ -432,14 +432,14 @@ function wakeTargets(){return (S.site.nodes||[]).filter(n=>n.id!==S.node&&can("p
 function wakeTileHTML(t){const l=wakeTargets(),d=t.pick&&l.find(x=>x.id===t.pick);
  // widgets hide their title bar, so the title (the device's name, or "Action Tunnel - WoL") leads the text
  if(!d)return `<div class="wolw"><div class="wolin"><button class="wolnew" data-act="monTile" data-arg="${esc(t.id)}" title="Choose the device this button wakes" aria-label="Choose a device to wake">${svg("plus",22)}</button><span class="wolt"><b>Action Tunnel - WoL</b><span class="woll muted">${l.length?"Press + to choose a device":"No device set up for Wake-on-LAN"}</span></span></div></div>`;
- const n=d.node,st=wolState(d),lbl=st==="on"?"Awake":st==="waking"?"Waking…":n&&n.noWake?"Wake-on-LAN off":n?offLabel(n):"Off";
- return `<div class="wolw"><div class="wolin"><button class="pwrb ${st}" data-act="wakeAsk" data-arg="${esc(d.id)}" ${st==="on"?'aria-disabled="true"':""} title="${st==="on"?esc(d.name)+" is awake":"Wake "+esc(d.name)}" aria-label="Wake ${esc(d.name)}">${svg("power",20)}</button><span class="wolt"><b title="${esc(d.name)}">${esc(d.name)}</b><span class="woll ${st==="on"?"good":st==="waking"?"warn":"crit"}">${esc(lbl)}</span></span></div></div>`}
+ const n=d.node,st=wolState(d),lbl=st==="on"?"Awake":st==="waking"?(n&&n.waking&&n.waking.state==="waking"?wakeCd(n.waking.at,n.waking.avg||n.wakeAvg||0):"Waking…"):n&&n.noWake?"Wake-on-LAN off":n?offLabel(n):"Off";
+ return `<div class="wolw"><div class="wolin"><button class="pwrb ${st}" data-act="wakeAsk" data-arg="${esc(d.id)}" ${st==="on"?'aria-disabled="true"':""} title="${st==="on"?esc(d.name)+" is awake":"Wake "+esc(d.name)}" aria-label="Wake ${esc(d.name)}">${svg("power",20)}</button><span class="wolt"><b title="${esc(d.name)}">${esc(d.name)}</b><span class="woll ${st==="on"?"good":st==="waking"?"warn":"crit"}"${n&&n.waking&&n.waking.state==="waking"&&st==="waking"?` data-wakecd="${n.waking.at}" data-wakeavg="${n.waking.avg||n.wakeAvg||0}"`:""}>${esc(lbl)}</span></span></div></div>`}
 // awake (online), waking (the cluster says so, or pressed here in the last 3 minutes) or off
 MG.woke=MG.woke||{};
 function wolState(d){const n=d.node;if(n&&n.online){delete MG.woke[d.id];return "on"}
  if((n&&n.waking&&n.waking.state==="waking")||Date.now()-(MG.woke[d.id]||0)<180000)return "waking";return "off"}
 ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;if(d.node&&d.node.online){toast(d.name+" is already awake");return}
- if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;
+ if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.${d.node&&d.node.wakeAvg?` It usually takes about ${d.node.wakeAvg} seconds to respond.`:""}`,"Wake"))return;
  MG.woke[a]=Date.now();if(S.view==="monitor"&&MG.m)fillTiles();try{await ACT.wake(a)}catch(e){delete MG.woke[a];toast(e.message);if(S.view==="monitor"&&MG.m)fillTiles()}};
 
 // ---------- Single-tile pop-out ("#/pop/tile/<node>/<tileId>") & tile right-click menu ----------

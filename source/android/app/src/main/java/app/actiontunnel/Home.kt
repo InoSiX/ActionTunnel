@@ -381,7 +381,7 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
         if (notAnswering(n)) IconButton({ why = true }, Modifier.size(28.dp)) { WarnIcon() } else Dot(online)
         // a wake-up the relay holder is following (0.6.2), whoever sent it
         when (n.optJSONObject("waking")?.s("state")) {
-            "waking" -> { Spacer(Modifier.width(6.dp)); Pill("Waking…", warnC()) }
+            "waking" -> { Spacer(Modifier.width(6.dp)); WakingPill(n) }
             "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
             else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else offLabel(n), if (notAnswering(n)) crit() else offColor(n)) }
         }
@@ -423,11 +423,14 @@ fun DeviceInfo(n: JSONObject) {
 
 fun wakeNow(id: String, name: String) = AppState.scope.launchSafe {
     val by = AppState.wake(id)
-    AppState.toast("Waking $name (sent by $by). This takes up to a minute…")
+    val avg = AppState.lastWake.i("avg")
+    AppState.toast("Waking $name (sent by $by). ${AppState.lastWake.s("typical").ifEmpty { "This takes up to a minute…" }}")
     // background time does not count, and coming back the app looks again before saying it failed
-    val up = AppState.waitFor(90_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }
-    if (up) AppState.toast("$name is online")
-    else if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within 90 seconds. Check that Wake-on-LAN is on for it.")
+    val lim = maxOf(90, avg * 2 + 30)
+    val t0 = System.currentTimeMillis()
+    val up = AppState.waitFor(lim * 1000L) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }
+    if (up) AppState.toast("$name is online after ${(System.currentTimeMillis() - t0) / 1000} s")
+    else if (AppState.nodeObj(id) != null) AppState.toast("$name didn't wake up within $lim seconds. Check that Wake-on-LAN is on for it.")
 }
 
 @Composable
