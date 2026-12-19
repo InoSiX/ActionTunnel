@@ -61,7 +61,8 @@ func (n *netName) best() string {
 var nameBrowser = struct {
 	sync.Mutex
 	m       map[string]*netName // by IP
-	at      time.Time
+	at      time.Time // the last browse that changed the table
+	fullAt  time.Time // the last browse of every address
 	running chan struct{}
 }{m: map[string]*netName{}}
 
@@ -345,8 +346,11 @@ func browseTargets() ([]string, map[string]bool) {
 	return ips, self
 }
 
-func browseNames() map[string]*netName {
-	ips, _ := browseTargets()
+// browseNames asks the given addresses (every home address when nil) for their names.
+func browseNames(ips []string) map[string]*netName {
+	if ips == nil {
+		ips, _ = browseTargets()
+	}
 	var nb map[string]nbInfo
 	var md, gw, lo map[string]string
 	var wg sync.WaitGroup
@@ -422,10 +426,33 @@ func browseNames() map[string]*netName {
 	return out
 }
 
-// refreshNames runs one browse (or waits for the one already running) and merges it
-// into the table. Names not heard again are kept for a week, so a sleeping PC keeps
+// refreshNames runs one full browse (or waits for the one already running) and merges
+// it into the table. Names not heard again are kept for a week, so a sleeping PC keeps
 // its name.
-func refreshNames() {
+func refreshNames() { refreshNamesOf(nil) }
+
+// newAddresses: addresses in the ARP table that the name table does not know yet, the
+// devices that joined the home network since the last browse.
+func newAddresses() []string {
+	all, self := browseTargets()
+	home := map[string]bool{}
+	for _, ip := range all {
+		home[ip] = true
+	}
+	nameBrowser.Lock()
+	defer nameBrowser.Unlock()
+	var out []string
+	for ip := range arpTable() {
+		if home[ip] && !self[ip] && nameBrowser.m[ip] == nil {
+			out = append(out, ip)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return ipLess(out[i], out[j]) })
+	return out
+}
+
+// refreshNamesOf: a browse of only these addresses (nil: all of them).
+func refreshNamesOf(only []string) {
 	nameBrowser.Lock()
 	if ch := nameBrowser.running; ch != nil {
 		nameBrowser.Unlock()
@@ -435,7 +462,7 @@ func refreshNames() {
 	ch := make(chan struct{})
 	nameBrowser.running = ch
 	nameBrowser.Unlock()
-	fresh := browseNames()
+	fresh := browseNames(only)
 	nameBrowser.Lock()
 	cut := time.Now().Add(-7 * 24 * time.Hour).Unix()
 	for ip, e := range nameBrowser.m {
@@ -449,7 +476,11 @@ func refreshNames() {
 		}
 		nameBrowser.m[ip] = e
 	}
-	nameBrowser.at = time.Now()
+	if only == nil {
+		nameBrowser.at, nameBrowser.fullAt = time.Now(), time.Now()
+	} else if len(fresh) > 0 {
+		nameBrowser.at = time.Now() // new names: the announcer looks again
+	}
 	nameBrowser.running = nil
 	nameBrowser.Unlock()
 	close(ch)
@@ -468,7 +499,17 @@ func nameTable() ([]netName, time.Time) {
 	return out, nameBrowser.at
 }
 
-// nameBrowseLoop: only the Cluster Master browses on its own, every five minutes.
+// Local Network Discovery timing (0.9.10). Asking all 254 addresses every five minutes
+// was more than needed: most devices on a home network never change their name. Now the
+// Cluster Master asks every address every 30 minutes, and every five minutes asks only
+// the addresses that newly appeared in its ARP table, so a new device still shows up
+// within five minutes.
+const (
+	nameFullEvery = 30 * time.Minute
+	nameNewEvery  = 5 * time.Minute
+)
+
+// nameBrowseLoop: only the Cluster Master browses on its own.
 func (a *App) nameBrowseLoop() {
 	time.Sleep(45 * time.Second)
 	for {
@@ -476,9 +517,16 @@ func (a *App) nameBrowseLoop() {
 		me := a.relayHolder() == a.node.NodeID
 		a.mu.Unlock()
 		if me {
-			refreshNames()
+			nameBrowser.Lock()
+			full := time.Since(nameBrowser.fullAt) >= nameFullEvery
+			nameBrowser.Unlock()
+			if full {
+				refreshNames()
+			} else if ips := newAddresses(); len(ips) > 0 {
+				refreshNamesOf(ips)
+			}
 		}
-		time.Sleep(5 * time.Minute)
+		time.Sleep(nameNewEvery)
 	}
 }
 
@@ -494,7 +542,10 @@ type namesView struct {
 
 func (a *App) localNamesView(refresh bool) namesView {
 	_, at := nameTable()
-	if refresh || at.IsZero() || time.Since(at) > 10*time.Minute {
+	nameBrowser.Lock()
+	fullAt := nameBrowser.fullAt
+	nameBrowser.Unlock()
+	if refresh || at.IsZero() || time.Since(fullAt) > nameFullEvery+5*time.Minute {
 		refreshNames()
 	}
 	l, at := nameTable()
