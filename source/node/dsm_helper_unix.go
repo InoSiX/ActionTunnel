@@ -92,6 +92,10 @@ func runDSMHelper(dataDir string) error {
 	} else {
 		os.Chmod(sock, 0o600)
 	}
+	// the VPN needs larger UDP buffers than DSM allows an unprivileged package (vpn_udpbuf.go)
+	if err := raiseUDPBufLimits(); err != nil {
+		fmt.Println("Action Tunnel DSM helper: cannot raise UDP buffer limits:", err)
+	}
 	fmt.Println("Action Tunnel DSM helper listening on", sock)
 	for {
 		conn, err := ln.Accept()
@@ -129,6 +133,12 @@ func execDSMHelperReq(req dsmHelperReq) dsmHelperResp {
 	switch req.Op {
 	case "ping":
 		return dsmHelperResp{OK: true, Version: version}
+	case "udp_buffers":
+		// fixed values, no input: lift the kernel's UDP buffer limits for the VPN
+		if err := raiseUDPBufLimits(); err != nil {
+			return dsmHelperResp{OK: false, Error: err.Error()}
+		}
+		return dsmHelperResp{OK: true}
 	case "grant_perm":
 		cleanPath, err := validateDSMVolumePath(req.Path)
 		if err != nil {

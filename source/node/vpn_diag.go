@@ -371,6 +371,12 @@ func (a *App) hVPNDiag(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 	}
+	if ub, a2 := a.vpnUDPBufDiag(); ub != nil {
+		out["udpBuffers"] = ub
+		if a2 != "" {
+			adv = append(adv, a2)
+		}
+	}
 	out["advice"] = adv
 	// can the holder itself reach the internet and resolve names?
 	test := map[string]string{}

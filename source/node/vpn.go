@@ -138,6 +138,8 @@ type vpnState struct {
 	err   string
 	since time.Time
 	upnp  bool
+	// the kernel capped the UDP socket buffers when the socket opened (vpn_udpbuf.go)
+	bufCapped bool
 }
 
 var vpnSrv vpnState
@@ -206,6 +208,7 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 		vpnBlock.Store(p.IP, [2]bool{p.NoTCP, p.NoUDP})
 	}
 	if s.dev == nil {
+		bufOK := a.vpnRaiseUDPBuffers()
 		t, err := newFwdTun(netip.MustParseAddr(vpnServer), vpnMTU, a)
 		if err != nil {
 			s.err = err.Error()
@@ -225,8 +228,18 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 			s.err = err.Error()
 			return
 		}
-		s.dev, s.tun, s.peers, s.err, s.since = d, t, "", "", time.Now()
+		s.dev, s.tun, s.peers, s.err, s.since, s.bufCapped = d, t, "", "", time.Now(), !bufOK
 		logf("VPN: listening on UDP %d (this device is the Cluster Master)", vpnPort)
+		if !bufOK {
+			r, _ := udpBufMax()
+			logf("VPN: UDP buffers limited to %d KB by net.core.rmem_max; transfers over the VPN will be slow until it is raised", r>>10)
+		}
+	} else if s.bufCapped && a.vpnRaiseUDPBuffers() {
+		// the root helper started after the VPN: reopen the socket so it gets big buffers
+		if err := s.dev.BindUpdate(); err == nil {
+			s.bufCapped = false
+			logf("VPN: UDP buffer limit raised, socket reopened")
+		}
 	}
 	if pc != s.peers {
 		if err := s.dev.IpcSet(pc); err != nil {
@@ -322,8 +335,7 @@ func newFwdTun(local netip.Addr, mtu int, a *App) (*fwdTun, error) {
 		HandleLocal: false,
 	})
 	t := &fwdTun{ep: channel.New(1024, uint32(mtu), ""), st: st, events: make(chan tun.Event, 4), in: make(chan *buffer.View, 64), done: make(chan struct{}), mtu: mtu, app: a}
-	sack := tcpip.TCPSACKEnabled(true)
-	st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	vpnTuneStack(st)
 	t.notify = t.ep.AddNotify(t)
 	if e := st.CreateNIC(1, t.ep); e != nil {
 		return nil, fmt.Errorf("VPN network: %v", e)
@@ -333,12 +345,30 @@ func newFwdTun(local netip.Addr, mtu int, a *App) (*fwdTun, error) {
 	st.SetSpoofing(1, true)
 	st.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFromSlice(local.AsSlice()).WithPrefix()}, stack.AddressProperties{})
 	st.AddRoute(tcpip.Route{Destination: header.IPv4EmptySubnet, NIC: 1})
-	tf := tcp.NewForwarder(st, 0, 2048, t.onTCP)
+	tf := tcp.NewForwarder(st, vpnTCPBuf, 2048, t.onTCP)
 	st.SetTransportProtocolHandler(tcp.ProtocolNumber, tf.HandlePacket)
 	uf := udp.NewForwarder(st, t.onUDP)
 	st.SetTransportProtocolHandler(udp.ProtocolNumber, uf.HandlePacket)
 	t.events <- tun.EventUp
 	return t, nil
+}
+
+// vpnTCPBuf is the largest TCP window the holder's user-space stack grows to per
+// connection. gVisor's fixed 1 MB caps one flow at about 10 MB/s on a 100 ms path
+// (phone away from home); with auto-tuning it can grow to 8 MB.
+const vpnTCPBuf = 8 << 20
+
+// vpnTuneStack lets the user-space TCP stack auto-tune its windows like a desktop
+// kernel, so a file transfer over the VPN can fill a fast, distant link.
+func vpnTuneStack(st *stack.Stack) {
+	sack := tcpip.TCPSACKEnabled(true)
+	st.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	rcv := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: vpnTCPBuf}
+	st.SetTransportProtocolOption(tcp.ProtocolNumber, &rcv)
+	snd := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: 1 << 20, Max: vpnTCPBuf}
+	st.SetTransportProtocolOption(tcp.ProtocolNumber, &snd)
+	mod := tcpip.TCPModerateReceiveBufferOption(true)
+	st.SetTransportProtocolOption(tcp.ProtocolNumber, &mod)
 }
 
 // vpnDestAllowed refuses loopback, unspecified and link-local destinations so a VPN
