@@ -4,23 +4,27 @@
 // 0.9.3: settings come in two scopes: the whole cluster (a "Cluster" chip beside the
 // devices, with its own tabs) and one device (the device chips). Personal tabs (alerts,
 // account, theme, backup) follow either.
-const SET_DEV=["general","connection","folders","power","updates"],SET_CL=["cluster","masters"];
+const SET_DEV=["general","connection","folders","power","updates"],SET_CL=["cluster","masters"],SET_ME=["notifications","account","theme","backup"];
 VIEWS.settings=async V=>{let t=S.sub||"general";const cfg=canAny("devices.config"),clOK=can("devices.config","*");
  if(SET_CL.includes(t)&&!clOK)t="general";
  if(SET_CL.includes(t))S.setScope="cluster";else if(SET_DEV.includes(t))S.setScope="device";
- const scope=S.setScope==="cluster"&&clOK?"cluster":"device",scoped=SET_DEV.includes(t)||SET_CL.includes(t);
+ // 1.0: your own pages (account, notifications, theme, backup) have a tab of their own in the top
+ // row, so the row of tabs (You · Cluster · devices) stays on every settings page
+ const scope=SET_ME.includes(t)?"me":S.setScope==="cluster"&&clOK?"cluster":"device";
  const own=[["notifications","Notifications",true],["account","My account",true],["theme","Theme and units",true],["backup","Backup and reset",S.me.master||canAny("users.manage")]];
- const tl=(scope==="cluster"?[["cluster","Connection",true],["masters","Cluster Masters",true]]:[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["updates","Updates",cfg]]).concat(own).filter(x=>x[2]).map(x=>[x[0],x[1]]);
- const sub=SET_CL.includes(t)?"The whole cluster: the same on every device":SET_DEV.includes(t)?"This device: "+esc(nodeName(S.node)):"";
+ const tl=(scope==="me"||!cfg?own:scope==="cluster"?[["cluster","Connection",true],["masters","Cluster Masters",true]]:[["general","General",cfg],["connection","Connection",cfg],["folders","Shared folders",cfg],["power","Power and wake",cfg],["updates","Updates",cfg]]).filter(x=>x[2]).map(x=>[x[0],x[1]]);
+ const sub=SET_CL.includes(t)?"The whole cluster: the same on every device":SET_DEV.includes(t)?"This device: "+esc(nodeName(S.node)):cfg?"Yours: "+esc(S.me.user):"";
  V.innerHTML=head("Settings",sub,`${(()=>{const h=(S.site.nodes||[]).find(n=>n.relay);return h&&scope==="device"&&can("devices.config",h.id)&&(h.id!==S.node||!SET_DEV.includes(t))?`<button class="btn sm" data-act="relayCfg" data-arg="${esc(h.id)}" title="Settings of the Cluster Master">${svg("hub",16)}Cluster Master: ${esc(h.name)}</button>`:""})()}<label class="row small" style="gap:8px">Show advanced settings <label class="sw"><input type="checkbox" data-act="toggleAdv" ${S.adv?"checked":""}><i></i></label></label>`)+
- (scoped&&cfg?setChips(scope,clOK):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
+ (cfg?setChips(scope,clOK):"")+tabs(tl,t)+`<div id="sv" class="col" style="gap:16px"><p class="empty">Loading…</p></div>`;
  const el=$("#sv");try{await ({general:setGeneral,connection:setConnection,folders:setFolders,power:setPower,notifications:setNotify,account:setAccount,theme:setTheme,updates:setUpdates,backup:setBackup,cluster:setClusterConn,masters:setClusterMasters}[t]||setGeneral)(el)}catch(e){el.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
 // the "Cluster" chip first, then the devices (picking one leaves the cluster's tabs)
 function setChips(scope,clOK){let h=nodeChips(x=>x.online&&can("devices.config",x.id)).replace(/data-act="pick"/g,'data-act="setDev"');
- if(scope==="cluster")h=h.replace(/aria-pressed="true"/g,'aria-pressed="false"');
+ if(scope!=="device")h=h.replace(/aria-pressed="true"/g,'aria-pressed="false"');
+ const me=`<button class="chip" data-act="setMe" aria-pressed="${scope==="me"}" title="Your account, notifications, theme and units${S.me.master||canAny("users.manage")?", backup and reset":""}">${svg("user",14)}<b>You</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`;
  const cl=clOK?`<button class="chip" data-act="setCluster" aria-pressed="${scope==="cluster"}" title="Settings of the whole cluster">${svg("hub",14)}<b>Cluster</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`:"";
- if(cl)h=h.replace('class="chips"','class="chips dtabs"'); // with the Cluster chip there are always two tabs
- return h.replace('aria-label="Device">','aria-label="Device">'+cl)}
+ h=h.replace('class="chips"','class="chips dtabs"'); // with the You chip there are always two tabs
+ return h.replace('aria-label="Device">','aria-label="Device">'+me+cl)}
+ACT.setMe=()=>{location.hash="#/settings/"+(SET_ME.includes(S.sub)?S.sub:"account")};
 ACT.setCluster=()=>{S.setScope="cluster";if(SET_CL.includes(S.sub))route();else location.hash="#/settings/cluster"};
 ACT.setDev=a=>{setNode(a);S.setScope="device";if(SET_DEV.includes(S.sub))route();else location.hash="#/settings/connection"};
 // a category of a settings page: a heading with what it is about
