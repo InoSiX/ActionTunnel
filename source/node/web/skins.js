@@ -18,14 +18,14 @@ const SKIN_TB=[["brand",".mark"],["site","div.col"],["search","#gsbox"],["fullgu
 const SKIN_PANE_EXTRA=[["map","Map","Title bar button"],["xfer","File transfer","Files toolbar"],["usage","Disk usage","Files toolbar"],["clip","Universal clipboard","Title bar button"]];
 const SKIN_NO_PANE=["wol","vpn","deploy","admin","settings"];
 const SKIN_STATES=["disabled","selected","on","busy","warn","crit"];
-const SKIN_PROTECTED=["shell.titlebar.bell","shell.nav.me","skin.button","shell.critical","shell.dialog"];
+const SKIN_PROTECTED=["shell.titlebar.bell","shell.titlebar.update","shell.nav.me","skin.button","shell.critical","shell.dialog"];
 
 // ---------- the Interface Manifest (generated from the running app, so it lists only what exists) ----------
 function skinManifest(){
  const views=NAV.map(([id,label])=>({id,label,nav:true,pane:!SKIN_NO_PANE.includes(id)})).concat(SKIN_PANE_EXTRA.map(([id,label,where])=>({id,label,nav:false,openFrom:where,pane:true})));
  const el=[];const add=(id,kind,parent,o)=>el.push(Object.assign({id,kind,parent},o||{}));
  [1,2,3,4].forEach(n=>add("shell.titlebar.island."+n,"card","shell.titlebar",{note:"drawn by the skin engine when layout.json uses islands"}));
- SKIN_TB.forEach(([k])=>add("shell.titlebar."+k,k==="search"?"field":k==="site"||k==="brand"?"group":"iconButton","shell.titlebar",{movable:"group",protected:k==="bell"||undefined}));
+ SKIN_TB.forEach(([k])=>add("shell.titlebar."+k,k==="search"?"field":k==="site"||k==="brand"?"group":"iconButton","shell.titlebar",{movable:"group",protected:k==="bell"||k==="update"||undefined}));
  NAV.forEach(([id,label])=>add("shell.nav."+id,"navItem","shell.nav",{action:"go",arg:id,label,icon:id,movable:"group"}));
  NAV_GROUPS.forEach(([g],i)=>add("shell.nav.group."+(i+1),"text","shell.nav",{label:g,movable:"group"}));
  add("shell.nav.more","navItem","shell.nav",{action:"go",arg:"more",label:"More",icon:"more",movable:"group"});
@@ -213,7 +213,7 @@ function skinCSS(src,ids,imgs){
   if(p==="content"&&!/^(""|'')$/.test(v)&&!/^url\("data:image/.test(v)){E.push(`skin.css ${where}: content may only be "" or a package image`);continue}
   if(p==="position"&&v!=="absolute"&&v!=="relative"){E.push(`skin.css ${where}: position must be absolute or relative`);continue}
   if(p==="opacity"&&!deco&&parseFloat(v)<0.6){E.push(`skin.css ${where}: opacity below 0.6`);continue}
-  if(p.startsWith("outline")&&/none|\b0(px)?\b/.test(v)&&!deco){E.push(`skin.css ${where}: outlines must stay visible`);continue}
+  if((p==="outline"||p==="outline-style"||p==="outline-width")&&(/\bnone\b|\bhidden\b/.test(v)||/^0(px)?(\s|$)/.test(v))&&!deco){E.push(`skin.css ${where}: outlines must stay visible`);continue}
   if(/^(display|visibility|pointer-events)$/.test(p)&&/none|hidden/.test(v)&&!deco){E.push(`skin.css ${where}: ${p}: ${v} is refused`);continue}
   if(/[{}]/.test(v)){E.push(`skin.css ${where}: bad value`);continue}
   ok.push(p+":"+v)}return ok.join(";")};
@@ -330,7 +330,11 @@ function skinGuard(){
  if(!skinOn()||POP)return;
  const fails=[],chk=(el,name)=>{if(!el||el===NOWHERE||el.closest(".hide"))return;const r=el.getBoundingClientRect();
   if(r.width<20||r.height<20){fails.push(name+" was shrunk or hidden");return}
-  if(r.right<0||r.bottom<0||r.left>innerWidth||r.top>innerHeight){fails.push(name+" was moved off the screen");return}
+  if(r.right<0||r.bottom<0||r.left>innerWidth||r.top>innerHeight){// one scroll away inside a scrolling panel (a long nav) is still reachable
+   let sc=el.parentElement;while(sc&&sc!==document.body){const cs=getComputedStyle(sc);if(/(auto|scroll)/.test(cs.overflowY+cs.overflowX)&&(sc.scrollHeight>sc.clientHeight||sc.scrollWidth>sc.clientWidth))break;sc=sc.parentElement}
+   const sr=sc&&sc!==document.body?sc.getBoundingClientRect():null;
+   if(sr&&sr.width>=20&&sr.height>=20&&sr.right>0&&sr.bottom>0&&sr.left<innerWidth&&sr.top<innerHeight)return;
+   fails.push(name+" was moved off the screen");return}
   let o=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement){const cs=getComputedStyle(e);o*=parseFloat(cs.opacity);if(cs.visibility==="hidden"||cs.display==="none"){fails.push(name+" was hidden");return}}
   if(o<0.6){fails.push(name+" was faded below 60%");return}
   const x=Math.min(Math.max(r.left+r.width/2,0),innerWidth-1),y=Math.min(Math.max(r.top+r.height/2,0),innerHeight-1),hit=document.elementFromPoint(x,y);

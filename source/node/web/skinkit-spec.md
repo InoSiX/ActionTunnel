@@ -28,7 +28,9 @@ Settings › Theme and units › Skin › Import skin. The import runs the same 
 4. Run `python3 atskin-check.py <your folder>`. Fix every problem it prints and run it again until
    it prints `PASSED`.
 5. Run `python3 atskin-check.py <your folder> --pack <Name>.atskin`. This zips the folder's
-   **contents** (no top folder inside the zip), which is the layout the app needs.
+   **contents** (no top folder inside the zip), which is the layout the app needs. The file name
+   does not matter to the app (it uses `name` from skin.json); use the name without spaces, like
+   `PaperNotebook.atskin`.
 6. Hand back the `.atskin` file, and say in your answer which parts of the request you could not do.
 
 ## 3. skin.json (required)
@@ -60,6 +62,8 @@ Settings › Theme and units › Skin › Import skin. The import runs the same 
 | `notes` | Optional list of strings, shown to the person under "Notes from the skin's author". |
 
 No other keys are allowed. All JSON files are plain JSON: no comments, no trailing commas.
+Rules about characters such as `\` apply to the decoded value, so JSON escapes like `\"` inside a
+string are fine.
 
 ## 4. tokens.json (required)
 
@@ -84,7 +88,7 @@ Colours and a few sizes, separately for dark and light. Give a block for every m
 | `color.good`, `color.warn`, `color.crit` | `--good`, `--warn`, `--crit` | Status colours (online, warning, error) |
 | `radius.card` | `--r` | Corner radius of cards and dialogs |
 | `radius.control` | `--r-control` | Corner radius of buttons, fields, selects and nav tabs |
-| `font.body` | `--font-body` | The font stack for all text |
+| `font.body` | `--font-body` | The font stack for all text. Fonts already installed on the computer (Georgia, Tahoma, Consolas) may be named; they are not "outside" fonts. Always end with a generic family such as `system-ui`, `serif` or `monospace`. |
 | `font.size` | `--font-size` | Base text size, 12px to 18px |
 | `border.width` | `--border` | Border width of cards and buttons, 0px to 3px |
 | `shadow.card` | `--shadow` | Card shadow, a CSS `box-shadow` value |
@@ -92,7 +96,7 @@ Colours and a few sizes, separately for dark and light. Give a block for every m
 | `font.mono`, `space.unit`, `motion.slow` | `--font-mono`, `--space`, `--motion-slow` | Accepted, but nothing in this app version uses them yet |
 
 **Values.** Every value is a plain string. Colours must be `#rgb`, `#rrggbb`, `rgb()`, `rgba()`,
-`hsl()` or `hsla()`. Lengths in `px`, times in `ms`. Never `var()`, `calc()`, `url()`, `;`, `{`,
+`hsl()` or `hsla()`. Lengths in `px` (fractions like `1.5px` are fine), times in `ms`. Never `var()`, `calc()`, `url()`, `;`, `{`,
 `}`, `<`, `>`, `\` or `!important`.
 
 **Contrast (checked on import).** Use `#rrggbb` hex for every colour token, because only hex can
@@ -108,6 +112,16 @@ be checked, and pairs that cannot be checked when you set both are refused. For 
 
 `color.good`, `color.warn` and `color.crit` must be at least 30° apart in hue (for example green,
 amber and red). Contrast is WCAG 2 relative luminance contrast.
+
+The import does not check every pair. Check these yourself, because the app uses them everywhere:
+`color.text` on `color.raised` (buttons, tiles, the selected nav tab) at least 4.5 : 1,
+`color.muted` on `color.bg` and on `color.raised` (unselected nav tabs, captions) at least
+4.5 : 1, and `color.accent` on `color.surface` (links) at least 4.5 : 1. Keep `color.accent`
+clearly different in hue from `color.warn`, or ordinary links will read as warnings.
+
+You do not have to set all 11 colours, but set all 11 in hex for every mode you list: a colour you
+leave out comes from the person's own palette, which you cannot see, so your skin may clash with
+it.
 
 ## 5. components.json (optional)
 
@@ -130,6 +144,8 @@ optional `"tokens"` object that overrides tokens for that kind only (same value 
 | `dialog`, `toast` | `flat`, `raised` | Pop-up dialogs; the small message at the bottom |
 
 Primary buttons keep their accent colour as text under `outline` and `flat`, so they stay readable.
+`tokens` inside `tabs` reach view tabs only, not the nav; style nav tabs with `[data-kind=navItem]`
+in skin.css. A skin.css rule on a kind wins over the variant and over the tokens.
 
 ## 6. layout.json (optional)
 
@@ -141,13 +157,32 @@ The only top-level key is `directives`, a list. Each directive is one object. Th
 
 | Directive | Example | Rules |
 | --- | --- | --- |
-| `place` | `{"place": "shell.nav", "at": "bottom", "style": "dock"}` | Moves the side menu. `place` must be `shell.nav`. `at`: `left`, `top`, `bottom` or `menu` (behind a menu button in the title bar). `style` (1.1): `bar` (default, full width), `rail` (narrow icons), `dock` (a floating rounded bar centred at that edge). |
+| `place` | `{"place": "shell.nav", "at": "bottom", "style": "dock"}` | Moves the side menu. `place` must be `shell.nav`. `at`: `left`, `top`, `bottom` or `menu` (behind a menu button in the title bar). `style` (1.1): `bar` (default), `rail` or `dock`. |
 | `pin` | `{"pin": "shell.nav", "ids": ["shell.nav.home", "shell.nav.files"]}` | 1.1, and only with `place … "style": "dock"`. Up to 8 nav tab ids stay in the dock; the others move behind the dock's More button. Tab ids only: not `shell.nav.more`, `.me`, `.sites` or `.group.N`. |
-| `order` | `{"order": "shell.nav", "ids": ["shell.nav.files", "shell.nav.home"]}` | Reorders nav tabs. Listed ones go first, the rest follow. Only `shell.nav`. |
+| `order` | `{"order": "shell.nav", "ids": ["shell.nav.files", "shell.nav.home"]}` | Reorders nav tabs. Listed ones go first, the rest follow. Only `shell.nav`, and only tab ids (`shell.nav.<view id>`); other nav ids are ignored. Tabs move across section labels. |
 | `islands` | see below | 1.1. Splits the title bar into floating groups. |
 | `board` | see below | 1.1. Shows several views as panes on one page. |
 | `density` | `{"density": "compact"}` or `{"density": "comfortable", "view": "tasks"}` | `compact`, `normal` or `comfortable`, for every view or one view id. |
 | `variant` | `{"variant": "tile", "use": "glass"}` | Same as components.json for a whole kind, or for one element id from the manifest. Wins over components.json. |
+
+**What the nav placements look like.**
+
+- `left` + `bar`: the default side menu, 232 px wide, icons with labels, section labels, the
+  cluster switcher and the account box (with Sign out) at the bottom. It scrolls when it is taller
+  than the window.
+- `left` + `rail`: a 76 px column; each tab is a small icon with its label underneath, section
+  labels hidden. Still scrolls when long. Use it only with `at: left`.
+- `top` or `bottom` + `bar`: the tabs wrap in rows across the full width, with the section labels,
+  cluster switcher and account box inline. With every tab showing this is two or three rows.
+- `dock`: a rounded floating bar centred 12 px from the bottom (or below the title bar with
+  `at: top`), one row, no section labels or cluster switcher; the account box stays. Without
+  `pin` every tab is in it, which is too wide for most windows, so always pin 4 to 8 tabs.
+- `menu`: the nav is hidden behind a menu button at the left of the title bar and opens as a
+  floating panel.
+
+**Density** changes padding only: `compact` makes buttons 30 px tall and tightens card and tile
+padding (10 px, 7 px); `comfortable` makes buttons 42 px tall and widens padding (20 px, 12 px).
+Text size does not change.
 
 **Refused in this version:** `move`, `group`, `collapse` and `grid` (the manifest lists them under
 `directives.notYet`). Only one `board` per skin.
@@ -190,6 +225,9 @@ pop-out window shows), with a small header: the view's name, an Open button and 
   Each view appears at most once on the board.
 - Pane views must have `"pane": true` in the manifest's `views`. `wol`, `vpn`, `deploy`, `admin`
   and `settings` cannot be panes.
+- The nav tab of the host view still opens the board. Rows share the page height equally; every
+  pane is at least 240 px tall and scrolls inside. Views made for a full page (Remote Desktop,
+  Map, Settings-like views) still work in a pane but are cramped below about 600 × 400 px.
 - The board shows only when the window is wider than 820 px; narrower windows show the host view
   alone. Below 1100 px panes stack.
 
@@ -213,7 +251,8 @@ A selector may contain **only** these parts, joined by spaces or `>`, `+`, `~`:
 - `[data-kind=KIND]`: every element of a kind (section 7.2).
 - `[data-state~=STATE]`: an element in a state: `selected`, `on`, `disabled`, `busy`, `warn`,
   `crit`. Always use `~=`, because an element can have several states.
-- `:hover`, `:focus-visible`, `:active`, `::before`, `::after`.
+- The pseudo-classes `:hover`, `:focus-visible`, `:active` and the pseudo-elements `::before`,
+  `::after`.
 - `[data-mode=dark]` or `[data-mode=light]` only at the very start, followed by a space and
   more selector, like `[data-mode=light] [data-kind=card]`.
 
@@ -265,7 +304,7 @@ Allowed on any rule:
 `outline-offset`, `outline-color`, `outline-style`, `outline-width`.
 
 Allowed **only** when every selector of the rule ends in `::before` or `::after` (decorations):
-`content` (only `""` or a package image `url(…)`), `display`, `position` (`absolute` or
+`content` (only `""` or `url("assets/bg/<file>")`), `display`, `position` (`absolute` or
 `relative`), `inset`, `top`, `right`, `bottom`, `left`, `width`, `height`, `z-index`.
 
 Everything else is refused, including `width`, `height`, `display` and `position` on real
@@ -278,7 +317,8 @@ with `color`.
 - `var(--accent)` and the other variables from section 4 may be read anywhere.
 - `!important` is removed (you do not need it; skin rules already win).
 - `url()` may only name an image in the package: `url("assets/bg/grain.webp")`.
-- Refused: `outline: none` or a 0 outline width (focus must stay visible), `display: none`,
+- The app already draws focus outlines; you may restyle them but not remove them.
+- Refused: `outline: none`, `outline-style: none` or an outline width of 0 (focus must stay visible), `display: none`,
   `visibility: hidden`, `pointer-events: none`, `opacity` below 0.6, `expression`,
   `javascript:`, `behavior`, `-moz-binding`.
 
@@ -303,23 +343,31 @@ Only `@keyframes name { from {…} to {…} }`, with the same property rules. Us
 
 | Path | Rules |
 | --- | --- |
-| `assets/icons/<name>.svg` | Replaces an app icon. `<name>` must be in the manifest's `icons`. SVG with a `viewBox`; only the tags `svg g path circle ellipse rect line polyline polygon defs linearGradient radialGradient stop title clipPath mask use`; no `style` attribute, no `on…` attributes, no `href` other than `#local`, no `data:`. Use `stroke="currentColor"` or `fill="currentColor"`. |
+| `assets/icons/<name>.svg` | Replaces an app icon. `<name>` must be in the manifest's `icons` (nav tab icons use the view id, like `home` and `files`). SVG with `viewBox="0 0 24 24"` (any viewBox works; 24 matches the app); presentation attributes such as `fill`, `stroke`, `stroke-width`, `stroke-linecap` are fine; only the tags `svg g path circle ellipse rect line polyline polygon defs linearGradient radialGradient stop title clipPath mask use`; no `style` attribute, no `on…` attributes, no `href` other than `#local`, no `data:`. Use `stroke="currentColor"` or `fill="currentColor"`. |
 | `assets/logo.svg` | Replaces the title bar logo; same SVG rules. |
 | `assets/fonts/<Family>.woff2` | A real WOFF2 font. The family name is the file name: `assets/fonts/Silkscreen.woff2` is used with `"font.body": "Silkscreen, system-ui"`. |
 | `assets/bg/<name>.webp`, `.png` or `.jpg` | A real image, for `background-image` in skin.css. |
 
-Each file at most 2 MB, the whole skin at most 8 MB. No other files or folders are allowed in the
-package (no README, no previews you made up, no `.DS_Store`).
+Each file at most 2 MB, the whole skin at most 8 MB. Besides the files in sections 3 to 8 the
+package may only hold `notes.md`, `android.json` and `preview/*.png|webp|jpg`, which this
+version ignores; leave them out. Anything else (a README, `.DS_Store`) refuses the import.
 
 ## 9. The rules the app enforces while the skin runs
 
-Passing the checks is not the end: while a skin is on, the app watches the notifications bell, Sign
-out, the update button, critical alert buttons and the skin button. If any is hidden, covered,
-moved off screen, faded below 60 % or made smaller than 20 px, the skin is switched off at once
-and the person is told why. Never make these parts transparent, cover them with a decoration or
-shrink them with `transform`.
+`atskin-check.py` runs every check the app runs on import. After that, while a skin is on, the
+app watches the protected parts: the notifications bell (`shell.titlebar.bell`), the update
+button when an update is waiting (`shell.titlebar.update`), Sign out (inside `shell.nav.me`), the
+buttons of critical alert pop-ups (`shell.critical`), dialogs (`shell.dialog`) and the round skin
+button (`skin.button`, which skin CSS cannot reach at all). The manifest lists them under
+`protected`. If one is hidden, covered, moved off screen (more than one scroll away), faded below
+60 % or made smaller than 20 × 20 px, the skin is switched off at once and the person is told why.
+Never make these parts transparent, cover them with a decoration or shrink them with
+`transform`. The 20 px limit is the switch-off line; design every control at least 24 × 24 px.
 
 Also:
+
+Other elements are not watched, and `opacity` down to 0.6 and `transform` are allowed, but the
+intent is the same for everything: nothing may become hard to see, hard to reach or hidden.
 
 1. Never write your own text. A skin has no way to show words; do not try to fake it with images.
 2. Never change what a control does or imitate a control that does not exist.
@@ -334,10 +382,10 @@ Also:
 | Inventing an id from a description, like `shell.titlebar.reach` for the "via" line | Use only ids from section 6 and the manifest. The "via" line is part of `shell.titlebar.site`. |
 | `minApp` newer than the app (like `1.0.0`) | Copy `app` from the manifest. |
 | Zipping the folder instead of its contents, so files sit in `MySkin/skin.json` | Use `atskin-check.py <folder> --pack <Name>.atskin`. |
-| Classes, element names or `:not()` in skin.css | Only `[data-ui]`, `[data-kind]`, `[data-state~=]` and the five pseudo-classes. |
+| Classes, element names or `:not()` in skin.css | Only `[data-ui]`, `[data-kind]`, `[data-state~=]`, the three pseudo-classes and two pseudo-elements. |
 | `width`, `height`, `display` or `position` on a real element | Use `min-width`, `max-width`, `padding`, `grid-*` and `flex-*`, or a `::before`/`::after` decoration. |
 | `@media` for phone sizes | Not available; design rules that work at every width. |
-| Colours as `hsl()` or names (`white`) in tokens.json | Use `#rrggbb` so contrast can be checked; names are refused. |
+| Colour names (`white`) in tokens.json, or `hsl()` on both sides of a checked pair | Names are refused; pairs that cannot be checked are refused. Use `#rrggbb`. |
 | Status colours too close (orange warn next to red crit) | Keep good, warn and crit at least 30° apart in hue. |
 | `move`, `group`, `collapse` or `grid` directives | Not in this version. |
 | Extra keys like `"license"` in skin.json, or comments in JSON | Only the keys listed; plain JSON. |
@@ -346,6 +394,7 @@ Also:
 
 - [ ] `python3 atskin-check.py <folder>` prints PASSED.
 - [ ] `--pack` made the `.atskin`, and `skin.json` sits at the top of the zip.
-- [ ] Every mode in `modes` has a full set of 11 hex colours in tokens.json.
+- [ ] Every mode in `modes` has all 11 colours in hex (recommended, section 4), and you checked
+      the extra pairs in section 4 by hand.
 - [ ] Nothing protected (section 9) is hidden, covered, faded or shrunk.
 - [ ] `notes` says what you could not do and why.

@@ -33,12 +33,14 @@ Settings › Theme and units › Skin.
 1. Use only ids, tokens, kinds, variants, views and icon names from `SPEC.md` and the manifest.
    Never invent an id from a description.
 2. No scripts, HTML, event handlers, external URLs, imports or outside fonts.
-3. Never hide, delete, cover, fade or shrink an element. The bell, Sign out, the update button,
-   critical alert buttons and the skin button are watched while the skin runs.
+3. Never hide, delete or cover an element, or make it hard to see or reach. The protected parts
+   (SPEC.md section 9) are watched while the skin runs, and the skin is switched off if one is
+   hidden, covered, faded or shrunk.
 4. Never write your own text for an element.
 5. Never change what a control does.
-6. Keep contrast at least 4.5:1 for text (3:1 for muted text and status colours), targets at least
-   24 by 24 px, and visible focus outlines.
+6. Keep contrast at least 4.5:1 for text (the import checks the main pairs; SPEC.md section 4
+   lists the others to check yourself), targets at least 24 by 24 px, and the focus outlines the
+   app draws.
 7. Android is not skinned; the skin covers the browser, Windows, Linux and DSM apps.
 
 If the request asks for something the rules forbid (a new button, a hidden warning, a feature,

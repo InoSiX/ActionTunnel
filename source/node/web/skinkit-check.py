@@ -418,7 +418,7 @@ def css_problems(src, ids, imgs):
                         continue
                 except Exception:
                     pass
-            if p.startswith("outline") and re.search(r"none|\b0(px)?\b", v) and not deco:
+            if p in ("outline", "outline-style", "outline-width") and (re.search(r"\bnone\b|\bhidden\b", v) or re.match(r"^0(px)?(\s|$)", v)) and not deco:
                 E.append(f"skin.css {where}: outlines must stay visible")
                 continue
             if p in ("display", "visibility", "pointer-events") and re.search(r"none|hidden", v) and not deco:
@@ -502,7 +502,7 @@ def main():
         for e in errs:
             print(" -", e)
         return 1
-    print("PASSED the static checks (gates 1 and 2) for app " + str(man.get("app") or "?") + ".")
+    print("PASSED every check the app runs on import, for app " + str(man.get("app") or "?") + ".")
     if out:
         if not os.path.isdir(args[0]):
             print("--pack needs a skin folder, not a file")
