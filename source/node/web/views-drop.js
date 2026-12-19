@@ -296,6 +296,7 @@ VIEWS.drop = function (V) {
   }
 
   function shareStatusPill(s) {
+    if (s.closed) return `<span class="pill good">Completed</span>`;
     const now = Math.floor(Date.now() / 1000);
     if (s.expiresAt > 0 && now > s.expiresAt) return `<span class="pill crit">Expired</span>`;
     if (s.maxUses > 0 && s.uses >= s.maxUses) return `<span class="pill warn">Limit Reached</span>`;
@@ -321,7 +322,7 @@ VIEWS.drop = function (V) {
           ${shareStatusPill(s)}
         </div>
       </div>
-      ${expiryBannerHTML(s.expiresAt, s.tunnel)}
+      ${!s.closed ? expiryBannerHTML(s.expiresAt, s.tunnel) : ""}
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="btn sm ghost" data-share-files="${esc(s.id)}">${isExp ? "Hide files" : `Files (${(s.files || []).length})`}</button>
         ${canDel ? `<button class="btn sm ghost" data-share-del="${esc(s.id)}" title="Revoke & remove share" aria-label="Remove share">${svg("trash", 14)}</button>` : ""}
