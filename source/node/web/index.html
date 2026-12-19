@@ -731,6 +731,11 @@ html.skin-inpane,html.skin-inpane body{background:transparent!important}
 }
 @media (min-width:821px) and (max-width:1099px){#view.skin-board{grid-template-columns:1fr}#view.skin-board .skin-pane{grid-column:auto!important;grid-row:auto!important;min-height:420px}}
 
+/* 1.0: back/forward in the title bar; a warning count on a device's (i) button */
+.navbf{gap:0;margin-left:-4px}.navbf .btn.icon{width:32px;min-height:32px;color:var(--text)}.navbf .btn:disabled{opacity:.3;cursor:default;background:transparent}
+@media (max-width:520px){.navbf .btn.icon{width:28px}}
+.devib{position:relative}.devib.warn{color:var(--warn)}.devib .ibdot{position:absolute;top:-3px;right:-3px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--warn);color:var(--surface);font-size:10px;font-weight:700;line-height:15px;text-align:center}
+.devib .ibdot.spin{min-width:0;width:11px;height:11px;padding:0;background:none;border-width:2px}
 </style>
 </head>
 <body>
@@ -740,6 +745,7 @@ html.skin-inpane,html.skin-inpane body{background:transparent!important}
  <header class="tb">
   <span class="mark img" aria-hidden="true"><img src="/assets/icon-64.png" width="32" height="32" alt="" style="border-radius:8px;display:block"></span>
   <div class="col" style="gap:0"><div class="row nowrap" style="gap:4px"><h1 id="sitename">Action Tunnel</h1><button class="btn icon ghost sm" id="aboutbtn" data-act="about" aria-label="About Action Tunnel" title="About Action Tunnel" style="width:28px;min-height:28px;color:var(--muted)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6" fill="currentColor"/></svg></button></div><span class="xs muted" id="reach"></span></div>
+  <span class="navbf row nowrap" id="navbf" role="group" aria-label="Page history"><button class="btn icon ghost" id="navback" data-act="navBack" aria-label="Back" title="Back" disabled></button><button class="btn icon ghost" id="navfwd" data-act="navFwd" aria-label="Forward" title="Forward" disabled></button></span>
   <span class="tbdrag" style="flex:1;align-self:stretch"></span>
   <a class="btn sm ghost hide" id="fullgui" target="_blank" rel="noopener" title="Open Action Tunnel in its own browser tab, outside DSM">Open full web interface</a>
   <button class="btn sm ghost hdeploy" data-act="go" data-arg="deploy" title="Deployment: install on another device" aria-label="Deployment" id="deploybtn"></button>

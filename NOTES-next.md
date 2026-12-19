@@ -11,6 +11,16 @@
 - "Split functions between them" and the "Adapters by function" card are now **Dual NIC (Split Functions)**.
 - **Saving moves the router's mappings at once.** Changing an adapter's function now renews the UPnP mappings for the adapter picked (dropping the old adapter's) and makes the front door map its port again, which points Action Tunnel's ASUS Virtual Server rule at the new address. Before, this waited for the next round (up to 20 minutes). With a Secondary Cluster Master, the ASUS rule can now move between the device's own two adapters (it was refused as "leads to … whose front door still answers"). Forwards set by hand on the router are still left alone.
 
+## Getting around
+- **Back and forward buttons** next to the cluster name in the title bar (web, Windows, Linux and DSM apps). They follow the pages you opened, like a browser's, grey out when there is nowhere to go, and their tooltip names the page they lead to. Alt+Left/Right and a mouse's back button do the same.
+- **Settings keeps its row of tabs on every page.** Notifications, My account, Theme and units and Backup and reset now sit under their own **You** tab, next to Cluster and the devices, so the top row no longer disappears when one of them is opened.
+
+## Home
+- **No more Programs pill** in each device's header. When programs Action Tunnel uses are missing, the device's (i) button turns into a warning sign with the number missing (a spinner while one installs), and the missing programs and the Install button are now at the top of its dialog.
+
+## System information
+- **Copy pastes as a table in Excel.** Copy now puts two versions on the clipboard: the same text as before for Notepad, and a table (section headings, then name and value in two columns) that Excel and Word paste into cells. Values are pasted as text, so sizes and dates are not changed by Excel.
+
 ## Tools › Local Network Discovery
 - **Renamed.** Tools › Devices on the network is now **Local Network Discovery** (title bar search too).
 - **Choose what is announced.** A new "Announced to the home network" card lists every device the Cluster Master can show in Windows' Network view, split into devices **with a web page** and **without one**, each list with Select all / Deselect all. Untick a device to keep it out of Windows' Network view. The on/off switch for announcing moved to this card.
@@ -28,7 +38,6 @@
 - **Send link tunnels close after the download.** A Send link with unlimited uses (the default) kept its Cloudflare tunnel open for the whole life of the link, 72 hours by default, unless the guest pressed "I'm Done". Now the link and its tunnel close as soon as the guest's page has saved every file. Tick "Keep the link and tunnel open until it expires" in the Send dialog for a link meant for several people.
 - A download that has sent nothing for 10 minutes no longer keeps a tunnel open.
 - **Faster Send links.** New File Drop setting "Parallel downloads per file for Send links" (1 to 16, default 6, was a fixed 4; phones still use at most 2). The guest page gets the number from the Cluster Master, which turns away more than that plus 2 at once from one guest.
-
 ## VPN
 - **The first try connects.** The phone's VPN often failed its first address and only connected on the second, 20 to 30 seconds later. It guessed home or away from how the app happened to reach the site: at home after mobile data, or with the app on the internet name, it tried the internet name first (which home routers often don't loop back for UDP); away with an old "LAN" guess it tried the home address first. Now, on Wi-Fi, the phone asks the Cluster Master's own port at each of its home addresses before connecting (at most 1.5 seconds): addresses that answer go first, the one on the phone's own network before one behind a router; if none answers, the internet name goes first. On mobile data the internet name goes first.
 - **Faster switch when an address doesn't answer.** The phone looks for the handshake every 2 seconds and moves to the next address after 10 seconds (was 15 seconds, checked every 10, so up to 30).

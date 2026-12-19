@@ -31,6 +31,13 @@ const WV=window.chrome&&window.chrome.webview;
 const WVCLIP={n:0,w:{}};if(WV)WV.addEventListener("message",e=>{const d=e.data;if(typeof d==="string"&&d.startsWith("clip:")){const i=d.indexOf(":",5),id=d.slice(5,i),f=WVCLIP.w[id];if(f){delete WVCLIP.w[id];f(d.slice(i+1))}}});
 function clipRead(){if(WV)return new Promise((ok,no)=>{const id=String(++WVCLIP.n);WVCLIP.w[id]=ok;WV.postMessage("win:clipread:"+id);setTimeout(()=>{if(WVCLIP.w[id]){delete WVCLIP.w[id];no(new Error("no answer"))}},4000)});return navigator.clipboard.readText()}
 function clipWrite(t){if(WV){WV.postMessage("win:clipwrite:"+t);return Promise.resolve()}return navigator.clipboard.writeText(t)}
+// 1.0: plain text and an HTML version together, so Notepad gets the text and Excel or Word
+// paste the HTML as a real table. Falls back to a copy event, then to the text alone.
+function clipRich(t,h){if(WV){WV.postMessage("win:cliprich:"+JSON.stringify({t,h}));return Promise.resolve()}
+ const viaEvent=()=>new Promise((ok,no)=>{const f=e=>{e.preventDefault();e.clipboardData.setData("text/plain",t);e.clipboardData.setData("text/html",h)};
+  document.addEventListener("copy",f,{once:true});let done=false;try{done=document.execCommand("copy")}catch(e){}document.removeEventListener("copy",f);done?ok():no(new Error("copy refused"))});
+ if(navigator.clipboard&&window.ClipboardItem)return navigator.clipboard.write([new ClipboardItem({"text/plain":new Blob([t],{type:"text/plain"}),"text/html":new Blob([h],{type:"text/html"})})]).catch(viaEvent).catch(()=>clipWrite(t));
+ return viaEvent().catch(()=>clipWrite(t))}
 // ---------- theme ----------
 let theme={mode:"system",pal:"Glacier",sync:true};
 try{const t=JSON.parse(localStorage.getItem("at_theme"));if(t&&t.pal)theme=Object.assign(theme,t)}catch(e){}
@@ -685,7 +692,7 @@ function mobileTabs(){let saved=[];try{saved=JSON.parse(localStorage.getItem("at
 function navVisible(k){switch(k){case"drop":return canAny("files.transfer")||canAny("devices.config");case"transfers":return canAny("files.transfer")||canAny("files.read")||canAny("devices.config");case"wol":return canAny("power.wake")||canAny("devices.config");case"backups":return S.site&&(S.site.nodes.some(n=>n.os==="windows"&&can("devices.config",n.id))||canAny("files.transfer")||canAny("files.read"));case"remote":return canAny("remote.desktop");case"cloud":return canAny("nas.use")||canAny("nas.edit");case"tasks":return canAny("procs.view")||canAny("services.view");case"tools":return canAny("net.diag")||canAny("scripts.run")||canAny("logs.event");case"connectors":return canAny("connectors.view");
  case"admin":return canAny("users.manage")||canAny("users.approve")||canAny("devices.pair")||canAny("devices.config")||canAny("sched.view")||canAny("logs.audit")||canAny("nas.edit");default:return true}}
 function shell(){
- $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");$("#clipbtn").innerHTML=svg("clipboard");renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
+ $("#sitename").textContent=S.me.site||"Action Tunnel";$("#avatar").innerHTML=avatarInner(S.me.user,S.me.avatar);$("#bell").innerHTML=svg("bell");$("#mapbtn").innerHTML=svg("hub");$("#clipbtn").innerHTML=svg("clipboard");{const nb=$("#navback"),nf=$("#navfwd");if(nb!==NOWHERE&&nf!==NOWHERE){nb.innerHTML=svg("back",18);nf.innerHTML=svg("fwd",18);if(POP)$("#navbf").classList.add("hide");navNote()}}renderUpd();$("#deploybtn").innerHTML=svg("deploy",16)+"<span>Deployment</span>";
  const mob=mobileTabs(),navMap=Object.fromEntries(NAV);
  const navBtn=k=>`<button class="${mob.includes(k)?"":"desk"}" data-act="go" data-arg="${k}">${svg(k)}<span>${navMap[k]}</span>${k==="admin"?'<span class="badge hide" id="adminBadge"></span>':k==="transfers"?'<span class="badge hide" id="navactn"></span>':""}</button>`;
  const navHTML=NAV_GROUPS.map(([grp,keys])=>{const vis=keys.filter(navVisible);return vis.length?`<span class="navgrp">${esc(grp)}</span>`+vis.map(navBtn).join(""):""}).join("");
@@ -715,6 +722,7 @@ function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"
 // asleep, off, not answering), its role (Cluster Master, Secondary and how ready it is) and
 // who is signed in to it (Windows and Linux sessions), and who is signed in to Action Tunnel.
 // The choice to keep it open is remembered; while open it refreshes every 15 seconds.
+IC.fwd='<path d="M9 6l6 6-6 6"/>';
 IC.user='<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>';
 IC.drop='<path d="M12 16V7M8 11l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>';
 let CLUS_OPEN=false;try{CLUS_OPEN=localStorage.getItem("at_clus")==="1"}catch(e){}
@@ -839,7 +847,24 @@ function route(){
  try{f(V)}catch(e){V.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`;console.error(e)}
  if(POP)popHoist(V);
  const mw=document.querySelector(".mainwrap");if(mw)mw.scrollTop=0}
-addEventListener("hashchange",()=>{if(/^#\/recover\/?$/.test(location.hash)){boot();return}if(S.me)route()});
+// 1.0: back and forward buttons in the title bar. The browser keeps the real history, so the
+// buttons, Alt+Left/Right and a mouse's back button all agree. Each history entry is stamped with
+// its place (history.state.atn) and the pages are listed per window (sessionStorage), only to
+// grey out a button with nowhere to go and to name the page in its tooltip.
+const NAVH={l:[],i:-1};try{const o=JSON.parse(sessionStorage.getItem("at_navh")||"null");if(o&&Array.isArray(o.l)){NAVH.l=o.l;NAVH.i=o.i}}catch(e){}
+function navNote(){const h=location.hash||"#/home";if(/^#\/recover/.test(h))return;const st=history.state;
+ if(st&&typeof st.atn==="number"&&st.atn>=0){NAVH.i=st.atn;if(NAVH.l.length<=st.atn)NAVH.l.length=st.atn+1;NAVH.l[st.atn]=h}
+ else{NAVH.i++;NAVH.l=NAVH.l.slice(0,NAVH.i);NAVH.l[NAVH.i]=h;try{history.replaceState(Object.assign({},st||{},{atn:NAVH.i}),"")}catch(e){}}
+ try{sessionStorage.setItem("at_navh",JSON.stringify(NAVH))}catch(e){}navBtns()}
+// a page's title for the buttons' tooltips: "Back to Files", "Forward to Settings › Theme"
+function navTitle(h){if(!h)return"";const p=h.replace(/^#\//,"").split("?")[0].split("/"),m=Object.fromEntries(NAV);let t=m[p[0]]||(p[0]==="map"?"Network map":p[0]==="more"?"More":cap(p[0]||"home"));
+ if(p[1])t+=" › "+cap(decodeURIComponent(p[1]).replace(/[-_]/g," "));return t}
+function navBtns(){const b=document.getElementById("navback"),f=document.getElementById("navfwd");if(!b||!f)return;
+ const cb=NAVH.i>0,cf=NAVH.i<NAVH.l.length-1;b.disabled=!cb;f.disabled=!cf;
+ b.title=cb?"Back to "+navTitle(NAVH.l[NAVH.i-1])+" (Alt+Left)":"Back";f.title=cf?"Forward to "+navTitle(NAVH.l[NAVH.i+1])+" (Alt+Right)":"Forward"}
+ACT.navBack=()=>{if(NAVH.i>0)history.back()};
+ACT.navFwd=()=>{if(NAVH.i<NAVH.l.length-1)history.forward()};
+addEventListener("hashchange",()=>{if(/^#\/recover\/?$/.test(location.hash)){boot();return}navNote();if(S.me)route()});
 function every(ms,f){f();S.timers.push(setInterval(f,ms))}
 // liveFor: true while the view that started a request is still the one on screen (0.7.1)
 function liveFor(g){return g===S.gen}
