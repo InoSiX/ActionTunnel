@@ -100,6 +100,9 @@ func (a *App) holdBackReasonLocked(p, h string) (key, text string) {
 	if time.Since(t) >= 65*time.Second {
 		return "quiet", pn + " was last heard from " + ago(t) + " ago"
 	}
+	if a.notAnswering(p) && a.beatDownRecentLocked(p) {
+		return "heartbeat", fmt.Sprintf("%s missed %d heartbeats in a row (one every %s); it counts as offline until a beat or a call to it answers again", pn, beatMisses, beatEvery)
+	}
 	if a.notAnswering(p) {
 		s := pn + " sends signs of life but the last call to it failed " + ago(a.unreach[p]) + " ago"
 		if w := a.hb.failWhy[p]; w != "" {

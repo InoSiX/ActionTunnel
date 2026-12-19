@@ -36,7 +36,10 @@ textarea{min-height:76px;resize:vertical}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.sm{padding:6px 11px;font-size:12.5px}
 .actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;flex-wrap:wrap}
-.banner{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:10px;font-size:13.5px;font-weight:500;margin-bottom:16px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:10px;font-size:13.5px;font-weight:500;margin-bottom:16px;flex-wrap:wrap}
+.banner .btxt{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:200px}
+.banner .bact{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.banner.info{background:rgba(91,140,255,.10);border:1px solid rgba(91,140,255,.32);color:#bfdbfe}
 .banner.warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d}
 .banner.good{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.35);color:#4ade80}
 .banner.crit{background:rgba(240,82,82,.12);border:1px solid rgba(240,82,82,.35);color:#fca5a5}
@@ -139,7 +142,11 @@ function xhrUploadChunk(hdrs,payload,onProgress){
     xhr.send(payload);
   });
 }
-const S={info:null,err:"",files:[],uploading:false,done:false,paused:false,jobId:"",totalBytes:0,sentBytes:0,rateBps:0,startedAt:0,abort:false};
+const S={
+  info:null,err:"",files:[],uploading:false,done:false,paused:false,jobId:"",totalBytes:0,sentBytes:0,rateBps:0,startedAt:0,abort:false,
+  uploadAck:null,
+  shareFiles:[],sharePrompt:null,shareHandshake:null,sharePollTimer:null,copiedMsg:"",opfsBroken:false
+};
 
 function fmtBytes(b){
   if(!b)return"0 B";
@@ -284,9 +291,13 @@ function renderProgressCard(){
 
   let banner="";
   if(S.done){
+    const ack=S.uploadAck;
+    const extra=ack&&ack.closed
+      ?(ack.tunnelClosing?" Server job closed and tunnel shutting down.":" Server job confirmed closed.")
+      :"";
     banner=`<div class="banner good">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12l5 5 9-10"/></svg>
-      <span>Transfer complete! All files have been received and verified. You may now close this window.</span>
+      <div class="btxt"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12l5 5 9-10"/></svg>
+      <span>Transfer complete! All files have been received and verified.${esc(extra)} You may now close this window.</span></div>
     </div>`;
   }else if(S.paused){
     banner=`<div class="banner warn">
@@ -550,10 +561,11 @@ async function startUpload(){
     }
 
     // 0.9.8: every byte is already saved once the last chunk is answered (the server marks the job
-    // complete then). Through a tunnel this last call could be lost; that is not a failed upload,
-    // so it is tried a few times and the transfer is reported complete either way.
+    // complete then). Confirm completion with the server so it immediately clears the tunnel grace
+    // hold and shuts down the tunnel instead of leaving it open.
+    S.uploadAck=null;
     for(let i=0;i<4;i++){
-      try{await postJSON("/api/drop/complete",{token:TOKEN,jobId:S.jobId});break}
+      try{S.uploadAck=await postJSON("/api/drop/complete",{token:TOKEN,jobId:S.jobId,ack:true,close:true});break}
       catch(e){if(/not all files/i.test(e.message||""))throw e;await new Promise(r=>setTimeout(r,1500*(i+1)))}
     }
     S.uploading=false;S.done=true;S.rateBps=0;
@@ -565,9 +577,94 @@ async function startUpload(){
   }
 }
 
+const INAPP_RAM_WARN=20*1024*1024;
+const INAPP_RAM_BLOCK=64*1024*1024;
+const RAM_WARN=64*1024*1024;
+const RAM_BLOCK=150*1024*1024;
+
+function getEnv(){
+  const ua=navigator.userAgent||"";
+  const hasSavePicker=typeof window.showSaveFilePicker==="function";
+  const hasOPFS=!S.opfsBroken&&Boolean(navigator.storage&&typeof navigator.storage.getDirectory==="function");
+  const isTelegram=/Telegram/i.test(ua)||!!(window.TelegramWebviewProxy||window.TelegramWebview);
+  const isAndroidWV=/\bwv\b|; wv\)/i.test(ua);
+  const isIOS=/iPhone|iPad|iPod/i.test(ua);
+  const isIOSInApp=isIOS&&!/Safari\//i.test(ua);
+  const isKnownApp=/FBAN|FBAV|Instagram|WhatsApp|Discord|Slack|Line\/|MicroMessenger|Twitter|Snapchat/i.test(ua);
+  const isInAppBrowser=isTelegram||isAndroidWV||isIOSInApp||isKnownApp;
+  const isMobile=/Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  const isTunnel=Boolean((S.info&&S.info.tunnelProvider&&S.info.tunnelProvider!=="none")||IS_LHR||/\.trycloudflare\.com$/i.test(location.hostname));
+  const fullShareLink=RAW_FRAG?`${location.origin}${location.pathname}#${RAW_FRAG}`:location.href;
+  const usesRemaining=S.info&&S.info.maxUses>0?Math.max(0,S.info.maxUses-(S.info.uses||0)):-1;
+  return{
+    hasSavePicker,hasOPFS,isTelegram,isInAppBrowser,isMobile,isTunnel,
+    hasE2E:Boolean(e2eCryptoKey),fullShareLink,usesRemaining,
+    browserLabel:isTelegram?"Telegram's built-in browser":"an in-app browser",
+    ramWarn:isInAppBrowser?INAPP_RAM_WARN:RAM_WARN,
+    ramBlock:isInAppBrowser?INAPP_RAM_BLOCK:RAM_BLOCK
+  };
+}
+
+async function copyFullLink(){
+  const env=getEnv();
+  try{
+    await navigator.clipboard.writeText(env.fullShareLink);
+    S.copiedMsg="Full link copied (key included)";
+  }catch(_){
+    const ta=document.createElement("textarea");
+    ta.value=env.fullShareLink;ta.style.position="fixed";ta.style.opacity="0";
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand("copy");S.copiedMsg="Full link copied (key included)"}
+    catch(__){S.copiedMsg="Copy failed — use the original link"}
+    ta.remove();
+  }
+  render();
+  setTimeout(()=>{if(S.copiedMsg){S.copiedMsg="";render()}},4000);
+}
+
+async function cleanupOldOPFS(){
+  try{
+    if(!navigator.storage||typeof navigator.storage.getDirectory!=="function")return;
+    const root=await navigator.storage.getDirectory();
+    for await(const [name] of root.entries()){
+      if(name.startsWith("at_drop_opfs_")){
+        try{await root.removeEntry(name)}catch(_){}
+      }
+    }
+  }catch(_){}
+}
+
+async function openOPFSWritable(f){
+  if(!navigator.storage||typeof navigator.storage.getDirectory!=="function")return null;
+  if(navigator.storage.estimate){
+    try{
+      const est=await navigator.storage.estimate();
+      const free=(est.quota||0)-(est.usage||0);
+      if(est.quota>0&&free<f.size+16*1024*1024){
+        return{error:"Not enough browser storage space for disk-backed download ("+fmtBytes(Math.max(0,free))+" free)."};
+      }
+    }catch(_){}
+  }
+  try{
+    const root=await navigator.storage.getDirectory();
+    const tmpName="at_drop_opfs_"+f.id+"_"+Date.now();
+    const handle=await root.getFileHandle(tmpName,{create:true});
+    if(typeof handle.createWritable!=="function"){
+      S.opfsBroken=true;
+      try{await root.removeEntry(tmpName)}catch(_){}
+      return null;
+    }
+    const writable=await handle.createWritable();
+    return{root,tmpName,handle,writable};
+  }catch(err){
+    return{error:err&&err.message?err.message:"OPFS unavailable"};
+  }
+}
+
 async function boot(){
   await initE2EKey();
   updateTLS(false);
+  cleanupOldOPFS();
   if(!TOKEN){render();return}
   const sidKey="at_drop_sid_"+TOKEN.slice(0,12);
   let sid="";
@@ -577,7 +674,10 @@ async function boot(){
     updateTLS(!!S.info.encrypted);
     if(S.info.sessionId){try{sessionStorage.setItem(sidKey,S.info.sessionId)}catch(_){}}
     if(S.info.mode==="share"){
-      S.shareFiles=(S.info.files||[]).map(f=>({id:f.id,name:f.name,size:f.size,received:0,rateBps:0,status:"ready",paused:false,parts:null,writable:null,err:""}));
+      S.shareFiles=(S.info.files||[]).map(f=>({
+        id:f.id,name:f.name,size:f.size,received:0,rateBps:0,
+        status:"ready",paused:false,parts:null,writable:null,opfs:null,direct:false,err:"",modeLabel:""
+      }));
     }
   }catch(err){
     S.err=err.message;
@@ -585,41 +685,239 @@ async function boot(){
   render();
 }
 
+function dismissSharePrompt(){S.sharePrompt=null;render();}
+
+function triggerDirectSave(i){
+  const f=S.shareFiles[i];
+  if(!f)return;
+  S.sharePrompt=null;
+  f.err="";f.paused=false;f.direct=true;f.modeLabel="Direct Save";
+  f.status="downloading";
+  const a=document.createElement("a");
+  a.href=`/api/drop/file?id=${encodeURIComponent(f.id)}`;
+  a.download=f.name.split("/").pop();
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>a.remove(),1000);
+  startShareStatusPoll();
+  render();
+}
+
+function requestDirectSave(i){
+  const f=S.shareFiles[i];
+  if(!f)return;
+  const env=getEnv();
+  if(env.isTunnel&&env.hasE2E){
+    S.sharePrompt={kind:"confirm-direct",idx:i};
+    render();
+    return;
+  }
+  triggerDirectSave(i);
+}
+
+function startShareStatusPoll(){
+  if(S.sharePollTimer)return;
+  S.sharePollTimer=setInterval(async()=>{
+    const tracked=S.shareFiles.filter(f=>f.direct&&f.status==="downloading");
+    if(!tracked.length){clearInterval(S.sharePollTimer);S.sharePollTimer=null;return;}
+    try{
+      const res=await postJSON("/api/drop/share/status",{token:TOKEN,sessionId:(S.info&&S.info.sessionId)||""});
+      if(res.closed){
+        clearInterval(S.sharePollTimer);S.sharePollTimer=null;
+        return;
+      }
+      const byId=new Map((res.files||[]).map(x=>[String(x.id),x]));
+      let anyFinished=false;
+      for(const f of S.shareFiles){
+        if(!f.direct||f.status!=="downloading")continue;
+        const sf=byId.get(String(f.id));
+        if(!sf)continue;
+        if(sf.received>f.received)f.received=sf.received;
+        f.rateBps=res.busy?(res.rateBps||0):0;
+        if(sf.completed){
+          f.status="completed";
+          f.received=f.size;
+          f.rateBps=0;
+          anyFinished=true;
+        }
+      }
+      S.done=S.shareFiles.every(x=>x.status==="completed");
+      if(anyFinished&&S.done)await maybeAutoCompleteShare();
+      render();
+    }catch(_){}
+  },750);
+}
+
+async function completeShareHandshake(closeShare){
+  if(!S.info||S.info.mode!=="share")return;
+  if(S.shareHandshake&&S.shareHandshake.closed)return;
+  S.shareHandshake={pending:true,closed:false,tunnelClosing:false,err:"",usesRemaining:-1};
+  render();
+  let lastErr="";
+  for(let i=0;i<3;i++){
+    try{
+      const res=await postJSON("/api/drop/complete",{
+        token:TOKEN,
+        shareId:S.info.shareId,
+        sessionId:S.info.sessionId||"",
+        ack:true,
+        close:!!closeShare
+      });
+      S.shareHandshake={
+        pending:false,
+        sent:true,
+        closed:!!res.closed,
+        tunnelClosing:!!res.tunnelClosing,
+        usesRemaining:typeof res.usesRemaining==="number"?res.usesRemaining:-1,
+        err:""
+      };
+      if(res.closed&&S.sharePollTimer){clearInterval(S.sharePollTimer);S.sharePollTimer=null;}
+      render();
+      return;
+    }catch(e){
+      lastErr=e.message||"Could not confirm completion";
+      await new Promise(r=>setTimeout(r,1200*(i+1)));
+    }
+  }
+  S.shareHandshake={pending:false,sent:false,closed:false,tunnelClosing:false,err:lastErr};
+  render();
+}
+
+async function maybeAutoCompleteShare(){
+  if(S.shareHandshake&&(S.shareHandshake.sent||S.shareHandshake.pending))return;
+  const exhausted=S.info&&S.info.maxUses>0&&S.info.uses>=S.info.maxUses;
+  await completeShareHandshake(exhausted);
+}
+
+function renderSharePrompt(env){
+  const p=S.sharePrompt;
+  if(!p)return"";
+  const f=S.shareFiles[p.idx];
+  if(!f)return"";
+  if(p.kind==="confirm-direct"){
+    return `<div class="banner warn">
+      <div class="btxt"><span><strong>Direct Save bypasses tunnel E2EE:</strong> This link goes through a third-party tunnel. Direct Save streams straight to disk over TLS (no RAM crash risk, progress still tracked here), but the tunnel provider can technically inspect the bytes.</span></div>
+      <div class="bact">
+        <button type="button" class="btn sm" onclick="triggerDirectSave(${p.idx})">Continue with Direct Save</button>
+        <button type="button" class="btn sm" onclick="dismissSharePrompt()">Cancel</button>
+      </div>
+    </div>`;
+  }
+  if(p.kind==="ram-risk"){
+    const useNote=env.usesRemaining===0
+      ?"This link has no remaining uses left, so opening it in another browser won't work."
+      :env.usesRemaining>0
+        ?`Opening in another browser uses 1 of your ${env.usesRemaining} remaining use(s).`
+        :"Copy the full link (includes encryption key) to open in a desktop browser.";
+    return `<div class="banner crit">
+      <div class="btxt"><span><strong>${esc(f.name)} (${fmtBytes(f.size)}) may crash this browser:</strong> This browser cannot stream encrypted downloads to disk and would buffer the whole file in RAM. ${esc(p.reason||"")} ${esc(useNote)}</span></div>
+      <div class="bact">
+        ${env.usesRemaining!==0?`<button type="button" class="btn pri sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button>`:""}
+        ${!env.isTunnel?`<button type="button" class="btn pri sm" onclick="triggerDirectSave(${p.idx})">Direct Save (TLS)</button>`:""}
+        <button type="button" class="btn sm" onclick="downloadShareFile(${p.idx},false,true)">Try E2EE in RAM Anyway</button>
+        ${env.isTunnel&&env.hasE2E?`<button type="button" class="btn sm" onclick="requestDirectSave(${p.idx})">Direct Save (No Tunnel E2EE)</button>`:""}
+        <button type="button" class="btn sm" onclick="dismissSharePrompt()">Cancel</button>
+      </div>
+    </div>`;
+  }
+  return"";
+}
+
 function renderShareView(el){
   const files=S.shareFiles||[];
+  const env=getEnv();
   const total=files.reduce((a,f)=>a+f.size,0);
   const recv=files.reduce((a,f)=>a+f.received,0);
+  const maxFile=files.reduce((m,f)=>Math.max(m,f.size||0),0);
   const pct=total>0?Math.min(100,Math.round((recv/total)*100)):0;
   const usesText=S.info.maxUses>0?`Use ${S.info.uses} of ${S.info.maxUses}`:"Unlimited uses";
   const expText=S.info.expiresAt>0?`Expires ${new Date(S.info.expiresAt*1000).toLocaleString()}`:"Never expires";
   const anyActive=files.some(f=>f.status==="downloading");
+  const anyCompleted=files.some(f=>f.status==="completed");
+  const allCompleted=files.length>0&&files.every(f=>f.status==="completed");
+  const hs=S.shareHandshake;
+  const isClosed=Boolean(hs&&hs.closed);
+
+  let envBanner="";
+  if(E2E_KEY_HEX&&!env.hasE2E){
+    envBanner=`<div class="banner crit"><div class="btxt"><span><strong>End-to-End Encryption unavailable:</strong> This browser could not load the encryption key (for example over plain HTTP). Open the link over HTTPS in a modern browser.</span></div></div>`;
+  }else if(env.isInAppBrowser&&!env.hasSavePicker&&!isClosed){
+    const useNote=env.usesRemaining===0
+      ?"Note: this link has no remaining uses left, so opening it in another browser won't work."
+      :env.usesRemaining>0
+        ?`Opening it in another browser will use 1 of your ${env.usesRemaining} remaining use(s).`
+        :"Copy the full link (keeps the encryption key intact) and open it in Chrome, Safari, or Firefox.";
+    envBanner=`<div class="banner warn">
+      <div class="btxt"><span><strong>Opened in ${esc(env.browserLabel)}:</strong> Large encrypted downloads can run out of memory and close the app here. ${esc(useNote)}</span></div>
+      ${env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn pri sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
+    </div>`;
+  }else if(!env.hasSavePicker&&maxFile>=env.ramWarn&&!isClosed){
+    if(env.hasOPFS){
+      envBanner=`<div class="banner info"><div class="btxt"><span><strong>Disk-backed E2EE download active:</strong> This browser doesn't support direct file picking, so encrypted chunks stream to private browser disk storage (OPFS) to avoid crashing memory, then save when finished.</span></div></div>`;
+    }else if(!env.isTunnel){
+      envBanner=`<div class="banner info"><div class="btxt"><span><strong>Direct link (TLS end-to-end):</strong> No third-party tunnel is used here. For large files, <strong>Direct Save (TLS)</strong> streams straight to disk while tracking progress on this page.</span></div></div>`;
+    }else{
+      envBanner=`<div class="banner warn">
+        <div class="btxt"><span><strong>Limited browser disk API:</strong> This browser buffers encrypted downloads in memory. For very large files, open this link in desktop Chrome/Edge to keep tunnel E2EE with direct-to-disk streaming.</span></div>
+        ${env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
+      </div>`;
+    }
+  }
+
+  let doneBanner="";
+  if(isClosed){
+    const tunNote=hs.tunnelClosing?" Tunnel is shutting down.":"";
+    doneBanner=`<div class="banner good"><div class="btxt"><span>Download complete and confirmed — server job closed.${esc(tunNote)} You may now close this window.</span></div></div>`;
+  }else if(allCompleted){
+    const msg=hs&&hs.pending?"Confirming completion with server…"
+      :hs&&hs.err?`Downloads finished, but could not confirm with server: ${hs.err}`
+      :hs&&hs.sent?"All files downloaded! Your session is confirmed done. Click below to close the link and deactivate the tunnel."
+      :"All files downloaded!";
+    doneBanner=`<div class="banner good">
+      <div class="btxt"><span>${esc(msg)}</span></div>
+      <div class="bact"><button type="button" class="btn pri sm" onclick="completeShareHandshake(true)" ${hs&&hs.pending?"disabled":""}>I'm Done — Close Job &amp; Tunnel</button></div>
+    </div>`;
+  }else if(anyCompleted&&!anyActive){
+    doneBanner=`<div class="banner info">
+      <div class="btxt"><span>Got what you need? Confirm you're done to close this link and deactivate the tunnel.</span></div>
+      <div class="bact"><button type="button" class="btn sm" onclick="completeShareHandshake(true)" ${hs&&hs.pending?"disabled":""}>I'm Done — Close Job &amp; Tunnel</button></div>
+    </div>`;
+  }
+
+  const directLabel=env.isTunnel&&env.hasE2E?"Direct Save (No Tunnel E2EE)":"Direct Save (TLS)";
 
   el.innerHTML=`
-    ${renderExpiryBox()}
+    ${!isClosed?renderExpiryBox():""}
     <div class="card">
       <div class="job-meta">
         <strong>${esc(S.info.title||"Shared Content")}</strong>
         <span class="stats">${files.length} file(s) · ${fmtBytes(total)} · ${esc(usesText)} · ${esc(expText)}</span>
       </div>
-      ${anyActive?`<div class="banner warn"><span>Keep this window open while downloading. Transfers support automatic disconnect-resume.</span></div>`:""}
+      ${envBanner}
+      ${renderSharePrompt(env)}
+      ${doneBanner}
+      ${anyActive&&files.some(f=>!f.direct&&f.status==="downloading")?`<div class="banner warn"><div class="btxt"><span>Keep this window open while downloading. Transfers support automatic disconnect-resume.</span></div></div>`:""}
+      ${anyActive&&files.some(f=>f.direct&&f.status==="downloading")?`<div class="banner info"><div class="btxt"><span>Direct Save started in your browser's download manager. Live progress is shown below.</span></div></div>`:""}
       <div class="actions" style="margin-top:8px">
         <span class="small muted">Overall: ${pct}% (${fmtBytes(recv)} / ${fmtBytes(total)})</span>
-        ${files.length>1?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>Download All (Resumable)</button>`:""}
+        ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>Download All (E2EE)</button>`:""}
       </div>
       <div class="bar-wrap" style="margin-top:10px"><div class="bar ${pct===100&&total>0?"done":""}" style="width:${pct}%"></div></div>
       <div class="files">
         ${files.map((f,i)=>{
           const fp=f.size>0?Math.min(100,Math.round((f.received/f.size)*100)):(f.status==="completed"?100:0);
           const pill=f.status==="completed"?`<span class="pill good">Complete</span>`
-            :f.status==="downloading"?`<span class="pill acc">Downloading</span>`
+            :f.status==="downloading"?`<span class="pill acc">${esc(f.modeLabel||"Downloading")}</span>`
             :f.status==="paused"?`<span class="pill warn">Paused</span>`
             :f.status==="error"?`<span class="pill crit">Error</span>`
             :`<span class="pill">Ready</span>`;
-          const btn=f.status==="downloading"
-            ?`<button type="button" class="btn sm" onclick="pauseShareFile(${i})">Pause</button>`
-            :f.status==="completed"
-              ?`<button type="button" class="btn sm" onclick="downloadShareFile(${i},true)">Download Again</button>`
-              :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false)">${f.received>0?"Resume":"Download"}</button>`;
+          const btn=isClosed?""
+            :f.status==="downloading"
+              ?(f.direct?"":`<button type="button" class="btn sm" onclick="pauseShareFile(${i})">Pause</button>`)
+              :f.status==="completed"
+                ?`<button type="button" class="btn sm" onclick="downloadShareFile(${i},true,false)">Download Again</button>`
+                :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false,false)">${f.received>0?"Resume":"Download"}</button>`;
+          const dBtn=isClosed?"":`<button type="button" class="btn sm" onclick="requestDirectSave(${i})">${esc(directLabel)}</button>`;
           return `<div class="frow">
             <div class="ftop">
               <div class="fname">${esc(f.name)}</div>
@@ -629,7 +927,7 @@ function renderShareView(el){
                 ${f.rateBps>0?`<span>${fmtRate(f.rateBps)}</span>`:""}
                 <span>${f.received>0&&f.received<f.size?`${fmtBytes(f.received)} / `:""}${fmtBytes(f.size)}</span>
                 ${btn}
-                <a class="btn sm" href="/api/drop/file?id=${encodeURIComponent(f.id)}" download="${esc(f.name.split("/").pop())}">Direct Save</a>
+                ${dBtn}
               </div>
             </div>
             <div class="bar-wrap"><div class="bar ${f.status==="completed"?"done":""}" style="width:${fp}%"></div></div>
@@ -642,7 +940,10 @@ function renderShareView(el){
   const allBtn=$("#dlAllBtn");
   if(allBtn)allBtn.onclick=async()=>{
     for(let i=0;i<files.length;i++){
-      if(files[i].status!=="completed")await downloadShareFile(i,false);
+      if(files[i].status!=="completed"){
+        await downloadShareFile(i,false,false);
+        if(S.sharePrompt||files[i].status!=="completed")break;
+      }
     }
   };
 }
@@ -656,26 +957,60 @@ function pauseShareFile(i){
   render();
 }
 
-async function downloadShareFile(i,restart){
+async function cleanupShareOPFS(f){
+  if(!f||!f.opfs)return;
+  const o=f.opfs;f.opfs=null;
+  try{if(o.root&&o.tmpName)await o.root.removeEntry(o.tmpName)}catch(_){}
+}
+
+async function downloadShareFile(i,restart,allowRamRisk){
   const f=S.shareFiles[i];
   if(!f||f.status==="downloading")return;
-  if(restart){f.received=0;f.parts=null;f.writable=null;}
-  f.paused=false;f.err="";f.status="downloading";
-  S.uploading=true;S.done=false;
+  if(S.shareHandshake&&S.shareHandshake.closed)return;
+  const env=getEnv();
+  S.sharePrompt=null;
+  if(restart){
+    f.received=0;f.parts=null;f.writable=null;f.direct=false;
+    await cleanupShareOPFS(f);
+  }
+  f.direct=false;f.paused=false;f.err="";
 
-  if(f.received===0&&!f.writable&&window.showSaveFilePicker){
+  let opfsErr="";
+  if(f.received===0&&!f.writable&&env.hasSavePicker){
     try{
       const handle=await window.showSaveFilePicker({suggestedName:f.name.split("/").pop()});
       f.writable=await handle.createWritable();
+      f.modeLabel="E2EE → Disk";
     }catch(e){
       if(e&&e.name==="AbortError"){f.status="ready";S.uploading=false;render();return}
     }
   }
-  if(!f.writable&&!f.parts)f.parts=[];
+  if(f.received===0&&!f.writable&&env.hasOPFS&&!env.isInAppBrowser){
+    const op=await openOPFSWritable(f);
+    if(op&&op.writable){
+      f.opfs=op;
+      f.writable=op.writable;
+      f.modeLabel="E2EE → OPFS";
+    }else if(op&&op.error){
+      opfsErr=op.error;
+    }
+  }
+  if(!f.writable&&!f.parts){
+    if(!allowRamRisk&&f.size>=env.ramBlock){
+      S.sharePrompt={kind:"ram-risk",idx:i,reason:opfsErr};
+      render();
+      return;
+    }
+    f.parts=[];
+    f.modeLabel="E2EE (RAM)";
+  }
+
+  f.status="downloading";
+  S.uploading=true;S.done=false;
   render();
 
-  const DL_CHUNK=IS_LHR?512*1024:8*1024*1024;
-  const DL_CONCURRENCY=IS_LHR?1:4;
+  const DL_CHUNK=IS_LHR?512*1024:(env.isMobile?2*1024*1024:8*1024*1024);
+  const DL_CONCURRENCY=IS_LHR?1:(env.isMobile?2:4);
   try{
     const ranges=[];
     for(let off=f.received;off<f.size;off+=DL_CHUNK){
@@ -741,7 +1076,6 @@ async function downloadShareFile(i,restart){
 
     const workers=Array.from({length:Math.min(DL_CONCURRENCY,Math.max(1,ranges.length))},async()=>{
       while(nextDispatch<ranges.length&&!f.paused&&!fatalErr){
-        // Bound memory if an earlier chunk is slow to flush
         while(ready.size>=DL_CONCURRENCY*2&&!f.paused&&!fatalErr){
           await new Promise(res=>setTimeout(res,50));
         }
@@ -754,7 +1088,22 @@ async function downloadShareFile(i,restart){
     await flushReady();
     if(fatalErr)throw fatalErr;
     if(f.paused){S.uploading=false;render();return}
-    if(f.writable){
+    if(f.opfs){
+      await f.writable.close();
+      f.writable=null;
+      const diskFile=await f.opfs.handle.getFile();
+      const url=URL.createObjectURL(diskFile);
+      const a=document.createElement("a");
+      a.href=url;
+      a.download=f.name.split("/").pop();
+      document.body.appendChild(a);
+      a.click();
+      const opRef=f.opfs;f.opfs=null;
+      setTimeout(async()=>{
+        URL.revokeObjectURL(url);a.remove();
+        try{if(opRef.root&&opRef.tmpName)await opRef.root.removeEntry(opRef.tmpName)}catch(_){}
+      },60000);
+    }else if(f.writable){
       await f.writable.close();
       f.writable=null;
     }else{
@@ -765,7 +1114,7 @@ async function downloadShareFile(i,restart){
       a.download=f.name.split("/").pop();
       document.body.appendChild(a);
       a.click();
-      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},5000);
     }
     f.status="completed";
     f.rateBps=0;
@@ -773,9 +1122,11 @@ async function downloadShareFile(i,restart){
     f.status="error";
     f.rateBps=0;
     f.err=err.message||"Download failed";
+    if(f.opfs){try{if(f.writable)await f.writable.close()}catch(_){}f.writable=null;await cleanupShareOPFS(f);f.received=0;}
   }finally{
-    S.uploading=S.shareFiles.some(x=>x.status==="downloading");
+    S.uploading=S.shareFiles.some(x=>!x.direct&&x.status==="downloading");
     S.done=S.shareFiles.every(x=>x.status==="completed");
+    if(S.done)await maybeAutoCompleteShare();
     render();
   }
 }
