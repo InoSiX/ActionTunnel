@@ -453,6 +453,7 @@ func (a *App) dropGuestHandler() http.Handler {
 	m.HandleFunc("POST /api/drop/init", a.hDropInit)
 	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
 	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
+	m.HandleFunc("POST /api/drop/share/status", a.hDropShareStatus)
 	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
 	m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		seg, rest := fdSplit(r.URL.Path)
@@ -1002,23 +1003,45 @@ func (a *App) hDropChunk(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Token string `json:"token"`
-		JobID string `json:"jobId"`
+		Token     string `json:"token"`
+		JobID     string `json:"jobId"`
+		ShareID   string `json:"shareId"`
+		SessionID string `json:"sessionId"`
+		Ack       bool   `json:"ack"`
+		Close     bool   `json:"close"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		fail(w, 400, "bad request")
 		return
 	}
+	tok := strings.TrimSpace(in.Token)
+	if tok == "" {
+		if ck, err := r.Cookie("at_drop_tok"); err == nil {
+			tok = strings.TrimSpace(ck.Value)
+		}
+	}
+	if tok == "" {
+		fail(w, 400, "missing token")
+		return
+	}
+	if in.ShareID != "" || in.JobID == "" {
+		if a.hDropShareComplete(w, r, tok, strings.TrimSpace(in.ShareID), strings.TrimSpace(in.SessionID), in.Close) {
+			return
+		}
+		if in.JobID == "" {
+			fail(w, 404, "invalid session")
+			return
+		}
+	}
 	dropMu.Lock()
 	jobs := a.dropJobsLocked()
-	idx := a.dropFindByTokenLocked(jobs, strings.TrimSpace(in.Token))
+	idx := a.dropFindByTokenLocked(jobs, tok)
 	if idx < 0 || jobs[idx].ID != in.JobID {
 		dropMu.Unlock()
 		fail(w, 404, "invalid upload session")
 		return
 	}
 	j := &jobs[idx]
-	dropLiveTouch("recv:"+j.ID, "recv", j.ID, dropTunOf(j.TunnelProvider))
 	allDone := len(j.Files) > 0
 	for _, f := range j.Files {
 		if f.Status != "completed" {
@@ -1031,14 +1054,29 @@ func (a *App) hDropComplete(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "not all files have completed")
 		return
 	}
+	prov := dropTunOf(j.TunnelProvider)
 	j.Status = "completed"
 	j.RateBps = 0
 	j.TokenHash = "" // retire token on completion
 	j.UpdatedAt = time.Now().Unix()
 	_ = a.dropSaveJobsLocked(jobs)
+	dropLiveClose("recv:" + j.ID)
+	jobID := j.ID
 	dropMu.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": true})
-	a.reconcileDropTunnels()
+
+	stillNeeded := false
+	if prov != "" {
+		stillNeeded = a.activeDropTunnelProviders()[prov]
+	}
+	tunnelClosing := prov != "" && !stillNeeded
+	logf("drop: upload job %s confirmed complete and closed (tunnelClosing=%v)", jobID, tunnelClosing)
+	writeJSON(w, 200, map[string]any{
+		"ok":            true,
+		"mode":          "upload",
+		"closed":        true,
+		"tunnelClosing": tunnelClosing,
+	})
+	a.reconcileDropTunnelsSoon(dropHandshakeFlushDelay)
 }
 
 // ---------- Authenticated Action Tunnel Admin Handlers ----------
@@ -1077,6 +1115,8 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"uses":       s.Uses,
 			"totalBytes": s.TotalBytes,
 			"tunnel":     s.Tunnel,
+			"closed":     s.Closed,
+			"closedAt":   s.ClosedAt,
 			"files":      sFiles,
 		})
 	}

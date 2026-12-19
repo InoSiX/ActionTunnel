@@ -1651,3 +1651,33 @@ func netProfileWarning() string {
 	}
 	return netProfile.msg
 }
+
+// osRoutes (0.9.10): the IPv4 routes through a gateway (routes.go keeps the static ones to
+// other home networks). Called in the background, at most every 5 minutes.
+func osRoutes() []RouteInfo {
+	var rows []struct {
+		DestinationPrefix, NextHop, InterfaceAlias string
+		RouteMetric                                int
+	}
+	var one struct {
+		DestinationPrefix, NextHop, InterfaceAlias string
+		RouteMetric                                int
+	}
+	script := `@(Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -ne '0.0.0.0' -and $_.DestinationPrefix -ne '0.0.0.0/0' } | Select-Object DestinationPrefix,NextHop,InterfaceAlias,RouteMetric) | ConvertTo-Json -Compress`
+	out, err := ps(script, 20*time.Second)
+	if err != nil && out == "" {
+		return nil
+	}
+	if strings.HasPrefix(out, "{") { // one route: PowerShell drops the array
+		if json.Unmarshal([]byte(out), &one) == nil {
+			rows = append(rows, one)
+		}
+	} else {
+		json.Unmarshal([]byte(out), &rows)
+	}
+	res := []RouteInfo{}
+	for _, r := range rows {
+		res = append(res, RouteInfo{Dest: r.DestinationPrefix, Via: r.NextHop, Iface: r.InterfaceAlias, Metric: r.RouteMetric})
+	}
+	return res
+}

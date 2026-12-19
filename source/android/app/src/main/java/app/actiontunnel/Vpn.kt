@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,13 +91,75 @@ object Vpn {
         return p to pub
     }
 
-    /** Addresses to try, best first: at home the holder's LAN address, away its internet name, then the rest. */
+    /** Addresses to try, best first: at home the holder's LAN address, away its internet name, then the rest.
+     *  A guess from what the app knows; [ordered] replaces it with a test before each connect. */
     private fun candidates(r: JSONObject): List<String> {
         val lan = r.a("lanEndpoints").strs()
         val pub = r.a("endpoints").strs().ifEmpty { listOf(r.s("endpoint")).filter { it.isNotEmpty() } }
-        val home = AppState.onWifi() && (AppState.path == "LAN" || AppState.conn?.addr?.let { isPrivate(it) } == true)
+        val home = AppState.atHome() && (AppState.path == "LAN" || AppState.conn?.addr?.let { isPrivate(it) } == true)
         return (if (home) lan + pub else pub + lan).distinct()
     }
+
+    /** The order worked out by [ordered] for the current network; what watch() walks through. */
+    private var order = listOf<String>()
+    fun orderNow(): List<String> = order
+    private fun next(): String? = order.ifEmpty { candidates(info) }.firstOrNull { it !in tried }
+    private fun best(): String? = order.ifEmpty { candidates(info) }.firstOrNull()
+
+    /**
+     * 0.9.10: test, don't guess. The first try used to fail and the second work: the order came
+     * from how the app happened to reach the site (path "LAN" or a private address). At home,
+     * after a switch from mobile data or with the app connected by the internet name, it tried
+     * the internet name first, which a home router often doesn't loop back for UDP; away, with
+     * a stale path, it tried the home address first. Each wrong guess cost 15 to 30 seconds.
+     *
+     * Now, on Wi-Fi or Ethernet, the Cluster Master's own port is asked at each of its home
+     * addresses (the app is outside the tunnel, so it sees the real network). Addresses that
+     * answer go first, the one on the phone's own network before one behind a router; if none
+     * answers the phone is away and the internet name goes first. On mobile data the internet
+     * name goes first. Takes at most 1.5 seconds.
+     */
+    private suspend fun ordered(r: JSONObject): List<String> {
+        val lan = r.a("lanEndpoints").strs()
+        val web = r.a("lanWeb").strs()
+        val pub = r.a("endpoints").strs().ifEmpty { listOf(r.s("endpoint")).filter { it.isNotEmpty() } }
+        if (!AppState.onWifi() || lan.isEmpty()) return (pub + lan).distinct()
+        val cl = AppState.conn?.client ?: return candidates(r)
+        if (web.size != lan.size) return candidates(r) // a Cluster Master before 0.9.10
+        val probe = cl.newBuilder().connectTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS).callTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        val site = r.s("siteId")
+        val answered = withContext(Dispatchers.IO) {
+            kotlinx.coroutines.coroutineScope {
+                web.mapIndexed { i, w ->
+                    async {
+                        try {
+                            probe.newCall(okhttp3.Request.Builder().url("https://$w/api/status").build()).execute().use { res ->
+                                val o = JSONObject(res.body?.string() ?: "{}")
+                                if (res.isSuccessful && (site.isEmpty() || o.s("siteId") == site)) i else null
+                            }
+                        } catch (_: Exception) { null }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        }
+        if (answered.isEmpty()) return (pub + lan).distinct()
+        val ok = answered.map { lan[it] }.sortedBy { if (sameNet(it)) 0 else 1 }
+        return (ok + pub + lan).distinct()
+    }
+
+    /** The address is on a network the phone is on itself (no router between). */
+    private fun sameNet(hostPort: String): Boolean = try {
+        val a = java.net.InetAddress.getByName(hostPort.substringBeforeLast(':').trim('[', ']'))
+        val cm = AppState.ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val lp = cm.getLinkProperties(cm.activeNetwork)
+        fun toInt(x: java.net.InetAddress) = x.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xff) }
+        lp?.linkAddresses?.any { la ->
+            val bits = la.prefixLength.coerceIn(8, 32)
+            val mask = if (bits == 32) -1 else ((-1) shl (32 - bits))
+            la.address is java.net.Inet4Address && a is java.net.Inet4Address && (toInt(la.address) and mask) == (toInt(a) and mask)
+        } == true
+    } catch (_: Exception) { false }
 
     /** Registers this phone's key with the account, takes the current holder's settings and starts the tunnel.
      *  Any failure takes the tunnel down again: before 0.6.2 a failed reconnect left Android's VPN up
@@ -114,7 +178,10 @@ object Vpn {
                 "tcp" to VpnPrefs.tcp, "udp" to VpnPrefs.udp))
             if (my != gen || !wanted) return@withLock
             info = r
-            val ep = candidates(r).firstOrNull()
+            detail = "Finding the best way to ${r.s("holderName").ifEmpty { "the Cluster Master" }}…"
+            order = ordered(r)
+            if (my != gen || !wanted) return@withLock
+            val ep = order.firstOrNull()
                 ?: throw ApiError(0, "${r.s("holderName")} has no internet name or address yet. Set it up in Settings › Connection on ${r.s("holderName")}.")
             up(ep)
             if (my != gen || !wanted) { down(); return@withLock }
@@ -194,7 +261,8 @@ object Vpn {
                         }
                     }
                 } catch (_: Exception) {}
-                kotlinx.coroutines.delay(10_000)
+                // 0.9.10: while waiting for the first handshake, look every 2 s
+                kotlinx.coroutines.delay(if (state == "on" && !fresh() && wanted && VpnPrefs.wanted) 2_000 else 10_000)
             }
         }
     }
@@ -212,13 +280,15 @@ object Vpn {
         lock.withLock {
             if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
             tried.clear()
-            val best = candidates(info).firstOrNull() ?: return@withLock
+            order = ordered(info)
+            val best = best() ?: return@withLock
             detail = "The network changed. Reconnecting to ${info.s("holderName").ifEmpty { "the Cluster Master" }} at $best…"
             try { up(best) } catch (e: Exception) { detail = e.message ?: "" }
         }
     }
 
     private var repairAt = 0L
+    private var relayCheckAt = 0L
 
     /**
      * 0.9.4: no handshake from the internet address. A handshake the router drops never reaches
@@ -260,9 +330,11 @@ object Vpn {
         val holderName = info.s("holderName").ifEmpty { "the Cluster Master" }
         if (AppState.settling()) upAt = maxOf(upAt, System.currentTimeMillis() - 10_000) // just came back: 5 more seconds
         val waited = System.currentTimeMillis() - upAt
-        if (!fresh() && waited > 15_000) {
+        // 0.9.10: 10 s, checked every 2 s (was 15 s checked every 10 s, so 20 to 30 s): WireGuard
+        // sends its first handshake at once and tries again after 5 s
+        if (!fresh() && waited > 10_000) {
             askToOpenPort()
-            val next = candidates(info).firstOrNull { it !in tried }
+            val next = next()
             val holder = info.s("holderName").ifEmpty { "the Cluster Master" }
             val port = info.i("port", 47112)
             if (next != null) lock.withLock {
@@ -274,14 +346,19 @@ object Vpn {
                     "(port forwarding, or UPnP on the router; behind two routers, on both). On a Synology, also allow it in Control Panel › Security › Firewall. " +
                     "Diagnostics below shows whether anything arrives at $holder."
                 // back to the best address (the internet name away from home) and start over in a minute
-                val first = candidates(info).firstOrNull()
-                if (first != null && System.currentTimeMillis() - upAt > 60_000) lock.withLock {
+                if (System.currentTimeMillis() - upAt > 60_000) lock.withLock {
                     if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
                     tried.clear()
+                    order = ordered(info) // the network may have changed in that minute
+                    val first = best() ?: return@withLock
                     try { up(first); detail = "Trying $holder at $first again…" } catch (e: Exception) { detail = e.message ?: "" }
                 }
             }
         } else if (fresh()) { warning = ""; detail = "Connected through $holderName ($endpoint)"; VpnQuick.refresh(AppState.ctx) }
+        // the relay check below asks the site: every 10 s, not on each quick look while connecting
+        val now = System.currentTimeMillis()
+        if (now - relayCheckAt < 9_000) return
+        relayCheckAt = now
         try {
             val v = AppState.api("GET", "/api/vpn")
             if (!wanted || !VpnPrefs.wanted || my != gen) return
@@ -305,6 +382,7 @@ suspend fun vpnDiagnostics(): String {
     sb.append("\n[phone]\nstate=").append(Vpn.state).append(" androidVpnUp=").append(Vpn.isUp()).append(" wanted=").append(VpnPrefs.wanted).append('\n')
     sb.append("detail=").append(Vpn.detail).append('\n')
     if (Vpn.warning.isNotEmpty()) sb.append("warning=").append(Vpn.warning).append('\n')
+    sb.append("order=").append(Vpn.orderNow()).append('\n')
     sb.append("endpoint=").append(Vpn.endpoint).append(" handshake=").append(if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "none")
         .append(" rx=").append(Vpn.rx).append(" tx=").append(Vpn.tx).append('\n')
     sb.append("allTraffic=").append(VpnPrefs.all).append(" tcp=").append(VpnPrefs.tcp).append(" udp=").append(VpnPrefs.udp).append('\n')

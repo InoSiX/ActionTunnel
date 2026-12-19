@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -920,7 +921,8 @@ func upnpAdd(port int, proto, desc string) error {
 
 var nicPick = struct {
 	sync.RWMutex
-	m map[string]string
+	m   map[string]string
+	set bool // set once at start; later changes move the router's mappings (nicRolesChanged)
 }{}
 
 // nicRoleNames: the functions an adapter can be picked for.
@@ -934,8 +936,27 @@ func setNicRoles(m map[string]string) {
 		}
 	}
 	nicPick.Lock()
-	nicPick.m = c
+	changed := nicPick.set && !maps.Equal(nicPick.m, c)
+	nicPick.m, nicPick.set = c, true
 	nicPick.Unlock()
+	if changed {
+		go nicRolesChanged()
+	}
+}
+
+// nicRolesChanged (0.9.9): a Cluster Master's functions moved to another adapter (Settings ›
+// Connection › Dual NIC (Split Functions)). The router follows at once instead of at the next
+// round: the UPnP mappings are made again for the adapter now picked (the old one's are
+// dropped), and the front door maps its port again, which also points Action Tunnel's ASUS
+// Virtual Server rule at the new address. A forward set by hand on the router stays as it is.
+func nicRolesChanged() {
+	logf("network adapters by function changed: updating the router's port mappings")
+	for _, k := range upnpKeptList() {
+		if err := upnpAdd(k.port, k.proto, k.desc); err != nil {
+			logf("UPnP: could not move %s %d (%s) to the adapter picked: %v", k.proto, k.port, k.desc, err)
+		}
+	}
+	fdWakeUp()
 }
 
 // nicFor: the address picked for a function, when it is still one of this device's ("" otherwise).
