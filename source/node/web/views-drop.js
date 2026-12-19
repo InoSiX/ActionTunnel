@@ -296,10 +296,10 @@ VIEWS.drop = function (V) {
   }
 
   function shareStatusPill(s) {
+    if (s.closed) return `<span class="pill good">Completed</span>`;
     const now = Math.floor(Date.now() / 1000);
     if (s.expiresAt > 0 && now > s.expiresAt) return `<span class="pill crit">Expired</span>`;
     if (s.maxUses > 0 && s.uses >= s.maxUses) return `<span class="pill warn">Limit Reached</span>`;
-    if (s.doneAt > 0 && !s.keepOpen && s.tunnel && s.tunnel !== "none") return `<span class="pill">Downloaded</span>`;
     return `<span class="pill good">Active</span>`;
   }
 
@@ -322,9 +322,7 @@ VIEWS.drop = function (V) {
           ${shareStatusPill(s)}
         </div>
       </div>
-      ${s.doneAt > 0 && !s.keepOpen && s.tunnel && s.tunnel !== "none"
-        ? `<p class="xs muted" style="margin:8px 0 0">Everything was downloaded ${esc(when(s.doneAt))}. The tunnel closes 5 minutes after the last download, so this link no longer opens.</p>`
-        : expiryBannerHTML(s.expiresAt, s.tunnel)}
+      ${!s.closed ? expiryBannerHTML(s.expiresAt, s.tunnel) : ""}
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="btn sm ghost" data-share-files="${esc(s.id)}">${isExp ? "Hide files" : `Files (${(s.files || []).length})`}</button>
         ${canDel ? `<button class="btn sm ghost" data-share-del="${esc(s.id)}" title="Revoke & remove share" aria-label="Remove share">${svg("trash", 14)}</button>` : ""}
@@ -503,7 +501,7 @@ VIEWS.drop = function (V) {
         </div>
         <label class="row small ${linkDefault(cfg) === "direct" ? "hide" : ""}" id="shKeepWrap" style="gap:8px;align-items:center">
           <input type="checkbox" id="shKeepTun">
-          <span>Keep the tunnel open until the link expires <span class="muted">(otherwise it closes 5 minutes after everything has been downloaded, and the link stops working)</span></span>
+          <span>Keep the link and tunnel open until it expires <span class="muted">(otherwise both close once a guest has downloaded everything)</span></span>
         </label>
         ${linkWarnHTML(linkDefault(cfg) === "direct")}
         <p class="crit small hide" id="shErr"></p>

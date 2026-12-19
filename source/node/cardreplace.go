@@ -304,6 +304,9 @@ func (a *App) cardEffectiveLocked(id string, q *CardReq) int64 {
 
 // noteRecStored runs after any record is stored. Caller holds a.mu.
 func (a *App) noteRecStored(r *Record) {
+	if r.Kind == "settings" && r.ID == "frontdoor" {
+		fdWakeUp() // the front door follows a change at once, also one made on another device
+	}
 	if r.Kind != "rcard" && r.Kind != "rcardx" {
 		return
 	}

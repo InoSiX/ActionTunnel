@@ -358,14 +358,14 @@ func (a *App) activeDropTunnelProviders() map[string]bool {
 	}
 	shares := a.dropSharesLocked()
 	for _, s := range shares {
+		if s.Closed {
+			continue
+		}
 		if s.ExpiresAt > 0 && now > s.ExpiresAt {
 			continue
 		}
 		if s.MaxUses > 0 && s.Uses >= s.MaxUses {
 			continue
-		}
-		if s.DoneAt > 0 && !s.KeepOpen {
-			continue // after 0.9.9: everything was downloaded; the grace below covers the last replies
 		}
 		if p := normalizeDropTunnelProvider(s.Tunnel); p != "" && p != dropTunnelNone && s.Tunnel != "" {
 			needed[p] = true
@@ -401,6 +401,19 @@ func (a *App) reconcileDropTunnels() {
 	if empty {
 		a.stopDropLoopback()
 	}
+}
+
+// reconcileDropTunnelsSoon runs reconcileDropTunnels after a short delay so an HTTP
+// completion-handshake response finishes flushing through the tunnel before it closes.
+func (a *App) reconcileDropTunnelsSoon(delay time.Duration) {
+	if delay <= 0 {
+		a.reconcileDropTunnels()
+		return
+	}
+	go func() {
+		time.Sleep(delay)
+		a.reconcileDropTunnels()
+	}()
 }
 
 func (a *App) runDropTunnel(ctx context.Context, st *dropTunnelState, provider string, localPort int) {
