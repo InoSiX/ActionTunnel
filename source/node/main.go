@@ -698,6 +698,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/init", a.dropMasterOnly(a.hDropInit))
 	m.HandleFunc("POST /api/drop/chunk", a.dropMasterOnly(a.hDropChunk))
 	m.HandleFunc("POST /api/drop/complete", a.dropMasterOnly(a.hDropComplete))
+	m.HandleFunc("POST /api/drop/share/status", a.dropMasterOnly(a.hDropShareStatus))
 	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
