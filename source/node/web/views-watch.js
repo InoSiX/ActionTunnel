@@ -88,7 +88,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <span class="wthostctl row nowrap hide" style="gap:2px"><button class="btn sm ghost icon" data-wt="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-wt="pp" aria-label="Play" title="Play or pause for everyone (Space, or click the picture)">${svg("play",16)}</button><button class="btn sm ghost icon wtfwd" data-wt="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button></span>
     <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position" disabled><span class="small muted wtdur">0:00</span>
     <select class="wtrate hide" aria-label="Speed" title="Speed, for everyone">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
-    <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
+    <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
     <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
     <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("link",16)}</button>
@@ -108,13 +108,13 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||box.clientWidth<760));compact();
  new ResizeObserver(compact).observe(box);
  const vid=box.querySelector("video"),cover=box.querySelector(".wtcover"),seek=box.querySelector(".wtseek"),vol=box.querySelector(".wtvol"),rate=box.querySelector(".wtrate");W.vid=vid;
- vid.volume=wtVol()/100;
- const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=false;box.querySelector("[data-wt=mute]").style.opacity=1;try{localStorage.setItem("at_wtvol",v)}catch(e){}};
+ vid.volume=1;vid.muted=false;vol.value=100;
+ const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
  vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
  // 0.8.7: what the player cannot open is converted as it plays (wtMse); the error shows when that fails too
- const wtErr=m=>{if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
+ const wtErr=m=>{W.lastErr=m;if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
  W.err=wtErr;
  vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h}))return;wtErr(vid.error&&vid.error.message)});
  wtSilent(vid,t=>{if(W.room&&W.room.loc)wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{sound:true,start:t})});
@@ -141,7 +141,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
   invite:()=>wtInvite(W),
-  set:()=>ACT.mbAudio(null,null,true),
+  set:()=>ACT.mbAudio(null,null,true,{noShare:true}),
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},
   go:()=>{cover.style.display="none";wtFollow(W,true)},
@@ -174,7 +174,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   try{fetch("/api/watch/ctl",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({id,op:"leave",device:S.me.node})})}catch(e){}
   if(W.room)try{fetch("/api/chat",{method:"POST",keepalive:true,credentials:"same-origin",headers:h,body:JSON.stringify({chan:W.room.chan,text:"/part",device:S.me.node})})}catch(e){}});
  wtVoiceDraw();wtRoomLoop(W);wtClock(W);W.t=setInterval(()=>wtVoiceHeal(W),2500);W.ts=setInterval(()=>wtFollow(W,false),500);W.tt=setInterval(()=>{wtPeople(W);wtVoicePeople()},300)}
-const wtVol=()=>{try{const v=localStorage.getItem("at_wtvol");return v==null?80:+v}catch(e){return 80}};
+const wtVol=()=>100;
 
 // 0.8.2: full screen for a player (g: its .wtg). The picture fills the screen; the controls, overlays
 // and the pointer hide after 3 quiet seconds of playback; moving the pointer, a click or a key brings
@@ -287,7 +287,7 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
  const base="/api/fs/play?loc="+encodeURIComponent(loc);let gen=0,ctrl=null,url="",stopped=false,want=-1;
  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
  const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
- let sb=null,ms=null,vm="",am="";
+ let sb=null,ms=null,vm="",am="",ac="";
  // WebKitGTK (the Linux/Pi app) clears "updating" before it fires the last job's updateend, so
  // an append can start in between and that late updateend then arrives while it runs: wait until
  // the buffer is really free, not just for the next updateend.
@@ -299,7 +299,7 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
   await wait();if(my!==gen)return;
   if(ms.readyState==="open"){try{sb.abort()}catch(e){}}
   if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(e){}await wait();if(my!==gen)return}
-  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}&t=${Math.max(0,t).toFixed(3)}`,{credentials:"same-origin",signal:sig})}catch(e){if(my===gen&&!stopped)fail(e);return}
+  let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}${ac?"&ac="+encodeURIComponent(ac):""}&t=${Math.max(0,t).toFixed(3)}`,{credentials:"same-origin",signal:sig})}catch(e){if(my===gen&&!stopped)fail(e);return}
   if(!resp.ok){let j={};try{j=await resp.json()}catch(e){}if(my===gen)fail(Object.assign(new Error(j.error||"Request failed ("+resp.status+")"),{data:j}));return}
   const rd=resp.body.getReader();
   try{
@@ -323,8 +323,12 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
   const ok=c=>{try{return !!c&&window.MediaSource&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(e){return false}};
   const cs=[];
   if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
-  if(p.audio){am=ok(p.audio.copy)?"c":"x";cs.push(am==="c"?p.audio.copy:p.ax)}
+  if(p.audio){
+   if(ok(p.audio.copy)){am="c";cs.push(p.audio.copy)}
+   else{am="x";const opts=Array.isArray(p.axOpts)&&p.axOpts.length?p.axOpts:[{id:"aac",codec:p.ax||"mp4a.40.2"}];
+    const pick=opts.find(x=>ok(x.codec))||opts[0];ac=pick.id||"";cs.push(pick.codec)}}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
+  ctl.info={vm,am,ac,type,probe:p};
   if(!window.MediaSource||!MediaSource.isTypeSupported(type)){fail(new Error("this player cannot play "+type));return}
   ms=new MediaSource();url=URL.createObjectURL(ms);if(opt.onSwitch)opt.onSwitch();vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
@@ -338,12 +342,13 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
 // on and has decoded no sound at all is played again through wtMse, which converts its sound to AAC
 // (only if the file has a sound; once per file).
 function wtSilent(vid,cb){let src="",t0=-1,done=false;
- if(!("webkitAudioDecodedByteCount" in vid))return;
+ if(!("webkitAudioDecodedByteCount" in vid)&&!("mozHasAudio" in vid))return;
  vid.addEventListener("loadstart",()=>{if(vid.currentSrc!==src){src=vid.currentSrc;done=false;t0=-1}});
  vid.addEventListener("playing",()=>{t0=vid.currentTime});
  vid.addEventListener("timeupdate",()=>{if(done||t0<0||vid.paused||!vid.currentSrc||vid.currentSrc.startsWith("blob:"))return;
   if(vid.currentTime-t0<1.5)return;done=true;
-  if(vid.webkitAudioDecodedByteCount===0&&vid.webkitVideoDecodedByteCount>0)cb(vid.currentTime)})}
+  const silent=("webkitAudioDecodedByteCount" in vid)?(vid.webkitAudioDecodedByteCount===0&&vid.webkitVideoDecodedByteCount>0):(!vid.mozHasAudio&&vid.videoWidth>0);
+  if(silent)cb(vid.currentTime)})}
 // wtUnplayable: the player gave up on a file; play it through wtMse, once. Answers false when
 // that was already tried (the caller shows the error then).
 function wtUnplayable(o,vid,loc,showErr,showInfo,opt){
@@ -389,8 +394,8 @@ function wtSolo(host,o){
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
    <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
  const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]");
- vid.volume=wtVol()/100;vid.src=o.src;
- const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=false;g.querySelector("[data-ws=mute]").style.opacity=1;try{localStorage.setItem("at_wtvol",v)}catch(e){}};
+ vid.volume=1;vid.muted=false;vol.value=100;vid.src=o.src;
+ const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
@@ -433,7 +438,7 @@ async function wtRoomLoop(W){let first=true;
    if(/removed you/.test(e.message)){wtEnded(W,e.message);wtLeave();return}
    if(/closed|404/.test(e.message)){wtEnded(W,e.message);return}await new Promise(ok=>setTimeout(ok,3000));continue}
   if(W.closed)return;if(!W.synced)W.off=r.now-Date.now();
-  if(first){first=false;W.room=r;W.ver=r.ver;wtChatLoop(W);wtVoiceDraw();if(W.voiceOn){MB.wantChan=r.voice;if(MB.me)mbSend({t:"mkchan",name:r.voice})}W.room=null}
+  if(first){first=false;W.room=r;W.ver=r.ver;wtChatLoop(W);wtVoiceDraw();if(W.voiceOn){MB.wantChan=r.voice;if(MB.me)mbSend({t:"mkchan",name:r.voice})}else if(!W.voiceLeft){wtVoiceJoin()}W.room=null}
   wtApply(W,r)}}
 // a new state of the room, from the long poll or as the answer to one of the host's own actions
 function wtApply(W,r){if(W.closed||!r||(W.room&&r.ver<W.ver))return;const was=W.room;W.room=r;W.ver=r.ver;
@@ -544,8 +549,8 @@ function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(
  const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+u.name).join("|");if(el.dataset.sig===sig)return;el.dataset.sig=sig;
  el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,[n,d]=String(u.name).split("@");
   return `<div class="wtpr${t?" talk":""}" title="${esc(u.name)}${t?" · talking":m?" · muted":""}"><span class="wtmic${m?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${d?` <span class="xs muted">${esc(d)}</span>`:""}${u.session===MB.me?' <span class="xs muted">(you)</span>':""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}</div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
-function wtVoiceLeave(){const W=WT.w;if(W)W.voiceOn=false;if(typeof mbIdleStop==="function")mbIdleStop();MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);if(typeof mbDock==="function")mbDock();wtVoiceDraw();if(W)wtPeople(W,true)}
-function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;MB.wantChan=W.room.voice;W.voiceOn=true;
+function wtVoiceLeave(){const W=WT.w;if(W){W.voiceOn=false;W.voiceLeft=true}if(typeof mbIdleStop==="function")mbIdleStop();MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);if(typeof mbDock==="function")mbDock();wtVoiceDraw();if(W)wtPeople(W,true)}
+function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;MB.wantChan=W.room.voice;W.voiceOn=true;W.voiceLeft=false;
  if(MB.me&&MB.ws){mbSend({t:"mkchan",name:W.room.voice});return}
  mbConnect({server:""});wtVoiceDraw()}
 // 0.8.0: voice keeps itself in the room's channel. When the host left, voice could end up
@@ -595,16 +600,17 @@ async function wtgList(W,box,err){const id=W.id;let r;try{r=await api(`/api/watc
  const links=r.links||[];
  box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge, Firefox or Safari to watch this room with you, without Action Tunnel or an account. They type a name and see the picture in step with everyone, the room's chat, and can talk in its voice channel. Only the host plays and pauses.</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
-  <label class="f">Lasts<select name="hours">${MBG_HOURS.map(x=>`<option value="${x[0]}"${x[0]===24?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label></div>
-  <p class="xs muted">A link also ends when the room closes.</p>
+  <label class="f">Lasts<select name="hours">${MBG_HOURS.map(x=>`<option value="${x[0]}"${x[0]===24?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label>
+  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
+  <p class="xs muted">A link also ends when the room closes. Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
   <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="wtgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="wtgerr">${esc(err||"")}</p>
-  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${links.map(g=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.guests.length?g.guests.length+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-wtgend="${esc(g.id)}" title="End the link: everyone in by it leaves">End</button></div>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${links.map(g=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.tunnel?"through the tunnel":"",g.guests.length?g.guests.length+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-wtgend="${esc(g.id)}" title="End the link: everyone in by it leaves">End</button></div>
    ${g.guests.map(x=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(x.name)} <span class="xs muted">(guest)</span></span><button class="btn sm ghost" type="button" data-wtgrm="${esc(x.sid)}" title="Remove ${esc(x.name)} from the room's picture, chat and voice">Remove</button></div>`).join("")}</div>`).join("")}</div>`:""}`;
  const v=k=>box.querySelector(`[name="${k}"]`).value,del=async q=>{try{await api(`/api/watch/guests?id=${encodeURIComponent(id)}&device=${encodeURIComponent(S.me.node)}&${q}`,"DELETE",undefined,wtHub());wtgList(W,box)}catch(e){wtgList(W,box,e.message)}};
  box.querySelectorAll("[data-wtgend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this guest link? Everyone who came in by it leaves the room.","End link",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.wtgend))});
  box.querySelectorAll("[data-wtgrm]").forEach(b=>b.onclick=()=>{b.disabled=true;del("guest="+encodeURIComponent(b.dataset.wtgrm))});
  box.querySelector("#wtgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#wtgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const m=await api("/api/watch/guests","POST",{id,device:S.me.node,hours:+v("hours"),label:v("label").trim()},wtHub());await wtgMade(W,box,m)}
+  try{const tp=v("tunnel"),m=await api("/api/watch/guests","POST",{id,device:S.me.node,hours:+v("hours"),label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},wtHub());await wtgMade(W,box,m)}
   catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
 async function wtgMade(W,box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/watch#"+m.token; // no internet address: this page's own (works at home)
  const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="wtgback">${svg("plus",14)}Another link</button></div>`;

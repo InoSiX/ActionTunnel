@@ -96,12 +96,16 @@ func watchWakeLocked(r *watchRoom) {
 	watchHub.wake = make(chan struct{})
 }
 
-// watchPruneLocked: members who stopped asking (45 s) leave; a room with nobody in it closes.
+// watchPruneLocked: members who stopped asking leave (45 s for signed-in devices, 15 min for guests so locking a phone/switching tasks keeps them in the room); a room with nobody in it closes.
 func watchPruneLocked() {
 	for id, r := range watchHub.rooms {
 		changed := false
 		for n, m := range r.members {
-			if time.Since(m.seen) > 45*time.Second {
+			limit := 45 * time.Second
+			if m.guest != "" {
+				limit = 15 * time.Minute
+			}
+			if time.Since(m.seen) > limit {
 				watchLeaveLocked(r, n)
 				changed = true
 			}

@@ -251,6 +251,7 @@ object NativeVoice {
             // 1.0: a shared screen's sound: [FF FF FF FE][session 4][Opus]; played like a voice of
             // its own (bit 40 set), at that person's volume
             if (b.size > 8 && b[0] == (-1).toByte() && b[1] == (-1).toByte() && b[2] == (-1).toByte() && b[3] == (-2).toByte()) {
+                markSound()
                 val sess = ByteBuffer.wrap(b, 4, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
                 if (!deaf && sess !in sessMuted && hiddenShares[sess] != true && sess !in shareSoundOff) Speaker.frame(sess or SHARE_SOUND, b, 8, b.size - 8)
                 return
@@ -568,13 +569,13 @@ internal object Speaker {
         if (!mixRun && !stopped) start()
     }
 
-    private fun opusHead(): ByteArray = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
-        put("OpusHead".toByteArray()); put(1); put(1); putShort(0); putInt(48000); putShort(0); put(0)
+    private fun opusHead(ch: Int): ByteArray = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put("OpusHead".toByteArray()); put(1); put(ch.toByte()); putShort(0); putInt(48000); putShort(0); put(0)
     }.array()
 
-    private fun openDec(): Voice? = try {
-        val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1)
-        f.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead()))
+    private fun openDec(ch: Int): Voice? = try {
+        val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, ch)
+        f.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead(ch)))
         f.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0, 0L))
         f.setByteBuffer("csd-2", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0, 80_000_000L))
         val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
@@ -591,7 +592,8 @@ internal object Speaker {
 
     private fun decode(s: Long, data: ByteArray) {
         if (stopped) return
-        val v = synchronized(lock) { voices[s] } ?: openDec()?.also { synchronized(lock) { voices[s] = it } } ?: return
+        val stereo = (s and SHARE_SOUND) != 0L
+        val v = synchronized(lock) { voices[s] } ?: openDec(if (stereo) 2 else 1)?.also { synchronized(lock) { voices[s] = it } } ?: return
         v.last = System.currentTimeMillis()
         try {
             val i = v.dec.dequeueInputBuffer(20_000)
@@ -645,13 +647,13 @@ internal object Speaker {
         var writeFails = 0
         try {
             fun open(): AudioTrack {
-                val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
                 val attrs = if (VoiceCfg.callStream)
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
                 else AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
                 val t = AudioTrack.Builder().setAudioAttributes(attrs)
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(maxOf(min, FRAME * 2 * 6)) // about 120 ms
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(min, FRAME * 2 * 2 * 6)) // about 120 ms stereo
                     .setTransferMode(AudioTrack.MODE_STREAM).build()
                 t.play(); stream = VoiceCfg.callStream
                 VLog.i("player started (${if (stream) "call" else "media"} audio)")
@@ -659,8 +661,9 @@ internal object Speaker {
             }
             if (!mixRun || stopped || mixGen != myGen) return
             tr = open()
-            val out = ShortArray(FRAME)
-            val acc = IntArray(FRAME)
+            val outLen = FRAME * 2
+            val out = ShortArray(outLen)
+            val acc = IntArray(outLen)
             while (mixRun && !stopped && mixGen == myGen) {
                 if (stream != VoiceCfg.callStream) {
                     try { tr?.stop(); tr?.release() } catch (_: Exception) {}
@@ -675,13 +678,23 @@ internal object Speaker {
                         val f = v.q.pollFirst()
                         if (f == null) { v.primed = false; continue }
                         val g = gain(s)
-                        val n = minOf(f.size, FRAME)
-                        for (k in 0 until n) acc[k] += (f[k] * g).toInt()
+                        val stereo = (s and SHARE_SOUND) != 0L
+                        if (stereo) {
+                            val n = minOf(f.size, outLen)
+                            for (k in 0 until n) acc[k] += (f[k] * g).toInt()
+                        } else {
+                            val n = minOf(f.size, FRAME)
+                            for (k in 0 until n) {
+                                val sample = (f[k] * g).toInt()
+                                acc[k * 2] += sample
+                                acc[k * 2 + 1] += sample
+                            }
+                        }
                     }
                 }
-                for (k in 0 until FRAME) out[k] = acc[k].coerceIn(-32768, 32767).toShort()
+                for (k in 0 until outLen) out[k] = acc[k].coerceIn(-32768, 32767).toShort()
                 val t = tr ?: break
-                val w = t.write(out, 0, FRAME, AudioTrack.WRITE_BLOCKING) // paces the loop: 20 ms a frame
+                val w = t.write(out, 0, outLen, AudioTrack.WRITE_BLOCKING) // paces the loop: 20 ms a frame
                 if (w < 0) {
                     VLog.w("player write failed: $w")
                     try { t.stop(); t.release() } catch (_: Exception) {}

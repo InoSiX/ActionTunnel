@@ -232,6 +232,10 @@ func mumbleDial(addr, user, pass, pin string) (*mumbleConn, error) {
 }
 
 func mumbleDialWith(addr, user, pass, pin string, allowLocal bool) (*mumbleConn, error) {
+	return mumbleDialWithDev(addr, user, pass, pin, "", allowLocal)
+}
+
+func mumbleDialWithDev(addr, user, pass, pin, devId string, allowLocal bool) (*mumbleConn, error) {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(addr, strconv.Itoa(mumblePort))
 	}
@@ -256,7 +260,11 @@ func mumbleDialWith(addr, user, pass, pin string, allowLocal bool) (*mumbleConn,
 	m := &mumbleConn{c: c, users: map[uint32]map[string]any{}, chans: map[uint32]map[string]any{}, closed: make(chan struct{}), fp: fp}
 	// version 1.4: voice in the long-standing format every server understands
 	m.send(mVersion, pbuf{}.uint(1, 1<<16|4<<8).str(2, "Action Tunnel "+version).str(3, "Action Tunnel").str(4, version))
-	m.send(mAuthenticate, pbuf{}.str(1, user).str(2, pass).boolean(5, true))
+	auth := pbuf{}.str(1, user).str(2, pass).boolean(5, true)
+	if devId = cleanDevID(devId); devId != "" {
+		auth = auth.str(6, devId)
+	}
+	m.send(mAuthenticate, auth)
 	return m, nil
 }
 
@@ -642,7 +650,7 @@ func (a *App) hMumble(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 // mumbleConnect: what the page sends first ({"t":"connect",...}).
-type mumbleConnect struct{ Server, User, Password, Pin, Device string }
+type mumbleConnect struct{ Server, User, Password, Pin, Device, DevID string }
 
 // mumbleWS (0.8.7: shared by signed-in people and guests) passes a Mumble connection over
 // a WebSocket; resolve says where to connect and as whom.
@@ -709,6 +717,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Password string  `json:"password"`
 				Pin      string  `json:"pin"`
 				Device   string  `json:"device"`
+				DevID    string  `json:"devId"`
 				Text     string  `json:"text"`
 				Channel  uint32  `json:"channel"`
 				On       bool    `json:"on"`
@@ -727,12 +736,12 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				if mc != nil {
 					mc.close()
 				}
-				server, user, pass, pin, local, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device})
+				server, user, pass, pin, local, err := resolve(mumbleConnect{in.Server, in.User, in.Password, in.Pin, in.Device, in.DevID})
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
 					continue
 				}
-				mc, err = mumbleDialWith(server, user, pass, pin, local)
+				mc, err = mumbleDialWithDev(server, user, pass, pin, in.DevID, local)
 				if err != nil {
 					sendJSON(map[string]any{"t": "error", "text": err.Error()})
 					mc = nil

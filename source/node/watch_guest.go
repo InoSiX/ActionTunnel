@@ -44,10 +44,12 @@ type watchLink struct {
 	ID, Hash, Label, By string
 	Exp, Created        int64
 	Uses                int
+	Tunnel              bool
+	TunnelProvider      string
 }
 
 type watchGuest struct {
-	sid, link, nick, name string
+	sid, link, nick, name, devId string
 }
 
 // watchGuestGone (set by the App): a guest left their room (removed, link ended, room closed or
@@ -137,6 +139,8 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		var in struct {
 			ID, Device, Label string
 			Hours             float64
+			Tunnel            bool
+			TunnelProvider    string
 		}
 		if !readJSON(w, r, &in) {
 			return
@@ -146,10 +150,23 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			in.Hours = 24
 		}
 		in.Hours = min(in.Hours, 24*7)
+		tunWarn, viaTun, tunProv := "", false, ""
+		if in.Tunnel {
+			tunProv = normalizeDropTunnelProvider(in.TunnelProvider)
+			if tunProv == dropTunnelNone || tunProv == "" {
+				tunProv = dropTunnelCloudflare
+			}
+			if u, err := a.ensureGuestTunnel("watch", tunProv); err == nil {
+				base, viaTun = u, true
+			} else {
+				tunWarn = "The zero-account tunnel did not start (" + err.Error() + "), so this link uses the cluster's internet name. "
+			}
+		}
 		tok := randHex(24)
 		sum := sha256.Sum256([]byte(tok))
 		l := &watchLink{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), By: c.Name,
-			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), Created: time.Now().Unix()}
+			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), Created: time.Now().Unix(),
+			Tunnel: viaTun, TunnelProvider: tunProv}
 		if r := []rune(l.Label); len(r) > 60 {
 			l.Label = string(r[:60])
 		}
@@ -181,8 +198,14 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if base != "" {
 			u = base + "/guest/watch#" + tok
 		}
-		writeJSON(w, 200, map[string]any{"id": l.ID, "url": u, "token": tok, "exp": l.Exp,
-			"warn": map[bool]string{true: "This cluster has no internet address yet (no DDNS name or public address), so the link only works at home.", false: ""}[base == ""]})
+		warn := tunWarn
+		if base == "" {
+			warn += "This cluster has no internet address yet (no DDNS name or public address), so the link only works at home."
+		} else if viaTun {
+			warn += "This link goes through a free zero-account tunnel, so no router port is needed. Its address changes when this device restarts: make a new link then."
+		}
+		writeJSON(w, 200, map[string]any{"id": l.ID, "url": u, "token": tok, "exp": l.Exp, "tunnel": viaTun,
+			"warn": strings.TrimSpace(warn)})
 		return
 	}
 	nick := a.chatNick(c, q.Get("device"))
@@ -239,7 +262,7 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				gs = append(gs, map[string]any{"sid": g.sid, "nick": g.nick, "name": g.name})
 			}
 		}
-		links = append(links, map[string]any{"id": l.ID, "label": l.Label, "exp": l.Exp, "by": l.By, "created": l.Created, "uses": l.Uses, "guests": gs})
+		links = append(links, map[string]any{"id": l.ID, "label": l.Label, "exp": l.Exp, "by": l.By, "created": l.Created, "uses": l.Uses, "tunnel": l.Tunnel, "guests": gs})
 	}
 	watchHub.Unlock()
 	sort.Slice(links, func(i, j int) bool { return links[i]["created"].(int64) > links[j]["created"].(int64) })
@@ -333,8 +356,32 @@ func (a *App) wgForward(w http.ResponseWriter, r *http.Request, target, path, ip
 	io.CopyBuffer(w, resp.Body, make([]byte, 256<<10))
 }
 
+var wgReplaced = struct {
+	sync.Mutex
+	m map[string]int64
+}{m: map[string]int64{}}
+
+func wgMarkReplaced(sid string) {
+	now := time.Now().Unix()
+	wgReplaced.Lock()
+	for k, t := range wgReplaced.m {
+		if now-t > 3600 {
+			delete(wgReplaced.m, k)
+		}
+	}
+	wgReplaced.m[sid] = now
+	wgReplaced.Unlock()
+}
+
+func wgWasReplaced(sid string) bool {
+	wgReplaced.Lock()
+	_, ok := wgReplaced.m[sid]
+	wgReplaced.Unlock()
+	return ok
+}
+
 // wgSession: the guest's room and session, from the id the page carries (watchHub held on success).
-func (a *App) wgSession(r *http.Request) (*watchRoom, *watchGuest, int, string) {
+func (a *App) wgSession(r *http.Request) (*watchRoom, *watchGuest, int, string, string) {
 	sid := r.Header.Get("X-AT-Guest")
 	if sid == "" {
 		sid = r.URL.Query().Get("sid")
@@ -346,14 +393,18 @@ func (a *App) wgSession(r *http.Request) (*watchRoom, *watchGuest, int, string) 
 			if g := rm.guests[sid]; g != nil {
 				if !watchLinkLive(rm.links[g.link]) {
 					watchRemoveGuestLocked(a, rm, sid, "the guest link ended")
-					break
+					watchHub.Unlock()
+					return nil, nil, 410, "This guest link has ended.", "ended"
 				}
-				return rm, g, 0, ""
+				return rm, g, 0, "", ""
 			}
 		}
 	}
 	watchHub.Unlock()
-	return nil, nil, 410, "You are no longer in the room: it closed, its guest link ended, or you were removed."
+	if sid != "" && wgWasReplaced(sid) {
+		return nil, nil, 410, "You opened this room in another tab or window on this device.", "replaced"
+	}
+	return nil, nil, 410, "You are no longer in the room: it closed, its guest link ended, or you were removed.", "gone"
 }
 
 func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
@@ -371,9 +422,16 @@ func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		fail(w, 404, "not found")
 		return
 	}
-	rm, g, code, msg := a.wgSession(r)
+	rm, g, code, msg, reason := a.wgSession(r)
 	if rm == nil {
-		fail(w, code, msg)
+		resp := map[string]any{"error": msg}
+		if reason == "ended" || reason == "replaced" {
+			resp["ended"] = true
+		}
+		if reason == "replaced" {
+			resp["replaced"] = true
+		}
+		writeJSON(w, code, resp)
 		return
 	}
 	if m := rm.members[g.nick]; m != nil {
@@ -413,12 +471,14 @@ func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 }
 
 // wgJoin: the link's token and a name give a session in the room.
+// If the same device (devId) already has an active session in this room, it is replaced cleanly.
 func (a *App) wgJoin(w http.ResponseWriter, r *http.Request, ip string) {
-	var in struct{ Token, Name string }
+	var in struct{ Token, Name, DevID string }
 	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
 		fail(w, 400, "bad request")
 		return
 	}
+	devId := cleanDevID(in.DevID)
 	pruneGuestFails()
 	guestFails.Lock()
 	recent := len(guestFails.m[ip])
@@ -452,8 +512,28 @@ func (a *App) wgJoin(w http.ResponseWriter, r *http.Request, ip string) {
 		return
 	}
 	hub.mu.Lock()
+	// Evict any existing guest session from the exact same device in this room (no duplicate appearance!)
+	if devId != "" {
+		var dup []string
+		for sid, og := range rm.guests {
+			if og.devId == devId {
+				dup = append(dup, sid)
+			}
+		}
+		for _, oldSid := range dup {
+			og := rm.guests[oldSid]
+			if og == nil {
+				continue
+			}
+			wgMarkReplaced(oldSid)
+			watchLeaveLocked(rm, og.nick)
+			if m := hub.members[rm.Chan]; m != nil {
+				delete(m, og.nick)
+			}
+		}
+	}
 	nick := watchGuestNick(rm, name, func(n string) bool { return hub.members[rm.Chan][n] != nil || rm.banned[n] })
-	g := &watchGuest{sid: randHex(16), link: l.ID, nick: nick, name: name}
+	g := &watchGuest{sid: randHex(16), link: l.ID, nick: nick, name: name, devId: devId}
 	if rm.guests == nil {
 		rm.guests = map[string]*watchGuest{}
 	}
@@ -629,7 +709,7 @@ func wgPlayArgs(from, to url.Values) {
 		return
 	}
 	to.Set("play", "1")
-	for _, k := range []string{"probe", "t", "v", "a"} {
+	for _, k := range []string{"probe", "t", "v", "a", "ac"} {
 		if v := from.Get(k); v != "" && len(v) < 32 {
 			to.Set(k, v)
 		}

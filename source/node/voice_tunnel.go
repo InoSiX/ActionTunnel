@@ -221,7 +221,7 @@ func (a *App) voiceTunnelNeeded() bool {
 	guestMu.Lock()
 	defer guestMu.Unlock()
 	for _, g := range a.guestsLocked() {
-		if g.Tunnel && g.Exp > now {
+		if g.Tunnel && (g.Unlimited || g.Exp > now) {
 			return true
 		}
 	}

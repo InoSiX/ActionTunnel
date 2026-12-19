@@ -23,7 +23,7 @@ function chatSave(){try{localStorage.setItem("at_chatch",JSON.stringify(CH.joine
 function chatView(el){const m=nodeById(roleId("chat"));CH.loop++;
  el.innerHTML=`<section class="card chatc"><div class="chatl"><div class="row between"><b class="small">Channels</b><button class="btn icon ghost sm" data-act="chatJoin" title="Join or create a channel" aria-label="Join a channel">${svg("plus",16)}</button></div><div id="chchans" class="col" style="gap:2px"></div>
   <p class="xs muted" style="margin-top:auto">IRC programs: <span class="mono">${esc(m?((m.nets||[])[0]||{}).ip||m.name:"")}</span>:6697 (TLS). Server password: <i>account:password</i>.</p></div>
-  <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><label class="swl" title="Show the lines that say someone joined or left"><span class="sw"><input type="checkbox" id="chjp" data-change="chatJP" role="switch" ${CH.showJP?"checked":""}><i></i></span><span class="xs">Joins/leaves</span></label>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
+  <div class="chatm"><div class="row between nowrap" style="padding:8px 12px;border-bottom:1px solid var(--line);gap:8px"><div class="ell"><b id="chname"></b> <span class="xs muted" id="chtopic"></span></div><span class="row nowrap" style="gap:4px"><span class="xs muted ell" id="chme"></span><button class="btn sm ghost" data-act="chatInvite" title="Invite guests to chat (link or unlimited guest login)">${svg("user",14)}<span>Invite</span></button><label class="swl" title="Show the lines that say someone joined or left"><span class="sw"><input type="checkbox" id="chjp" data-change="chatJP" role="switch" ${CH.showJP?"checked":""}><i></i></span><span class="xs">Joins/leaves</span></label>${POP?"":`<button class="btn sm ghost icon" data-act="popOut" data-arg="chat/x" title="Pop out: the chat in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div>
    <div id="chlog" class="chlog" role="log" aria-live="polite"><p class="empty">Connecting to the chat on ${esc(m?m.name:"the Cluster Master")}…</p></div>
    <form id="chform" class="row nowrap" style="padding:8px;border-top:1px solid var(--line);gap:6px" autocomplete="off"><button type="button" class="btn icon ghost" data-act="chatFile" title="Send a file to the channel (IRC programs receive it by DCC)" aria-label="Send a file">${svg("clip",18)}</button><input id="chin" placeholder="Message · /me waves · /join #name · /topic …" maxlength="2000" aria-label="Message"><button class="btn pri">Send</button></form></div>
   <div class="chatu"><b class="small">Here</b><div id="chusers" class="col" style="gap:4px;margin-top:6px"></div></div></section>`;
@@ -69,6 +69,37 @@ ACT.chatDel=async a=>{const m=CH.msgs.find(x=>x.seq===+a);if(!m)return;
 ACT.chatGo=a=>{CH.cur=a;CH.unread[a]=0;if(!CH.joined.includes(a)){CH.joined.push(a);CH.seq=Math.max(0,CH.seq);chatPump()}chatSave();chatDraw(true);$("#chin").focus()};
 ACT.chatJoin=async()=>{const r=await dialog({title:"Join a channel",fields:[{key:"name",label:"Channel (a new name creates it)",value:"#",required:true}],ok:"Join"});if(!r)return;let n=r.name.trim();if(!n.startsWith("#"))n="#"+n;
  try{await api("/api/chat","POST",{chan:CH.cur,text:"/join "+n,device:S.me.node},roleId("chat"));if(!CH.joined.includes(n))CH.joined.push(n);CH.cur=n;chatSave();chatPump()}catch(e){toast(e.message)}};
+// ---------- Chat guest links & unlimited accounts ----------
+ACT.chatInvite=()=>dialog({title:"Invite guests to chat",cancel:"Close",wide:true,body:'<div id="chgv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
+ init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);chgList(d.querySelector("#chgv"))}});
+async function chgList(box,err){let r;try{r=await api("/api/chat/guests")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const admin=!!r.isAdmin,links=r.links||[],accs=r.accounts||[];
+ const hrs=admin?MBG_HOURS.concat([["unlimited","Unlimited (creates Chat login)"]]):MBG_HOURS;
+ const sel=(k,o,v)=>`<select name="${k}">${o.map(x=>`<option value="${esc(x[0])}"${x[0]===v?" selected":""}>${esc(x[1])}</option>`).join("")}</select>`;
+ box.innerHTML=`<p class="small muted">A link friends open in a web browser to join ${esc(CH.cur||"#general")} without an Action Tunnel account.${admin?" Unlimited links let the first visitor create a Chat-only username & password to return anytime without a link.":""}</p>
+  <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
+  <label class="f">Lasts${sel("hours",hrs,24)}</label>
+  <label class="f">Channel<input type="text" name="chan" maxlength="40" value="${esc(CH.cur||"#general")}"></label>
+  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
+  <p class="xs muted">Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="chgmk">${svg("link",16)}Make a chat invite link</button></div><p class="small crit${err?"":" hide"}" id="chgerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Chat guest link")} ${g.unlimited?`<span class="pill acc xs">${g.claimed?"Unlimited · Claimed":"Unlimited · Unclaimed"}</span>`:""}</span><span class="xs muted">${[g.chan||"#general",g.unlimited?"never expires":"until "+when(g.exp),g.tunnel?"through the tunnel":"",g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-chgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}
+  ${admin&&accs.length?`<h4 class="lbl" style="margin-top:14px">Chat guest accounts (safe list)</h4><div class="col" style="gap:6px">${accs.map(a=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell"><b>${esc(a.username)}</b>${a.label?" · "+esc(a.label):""}</span><span class="xs muted">${[a.chan||"#general",a.lastSeen?"last seen "+ago(a.lastSeen):"never signed in","by "+a.by].map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-chgacc="${esc(a.id)}">Remove</button></div>`).join("")}</div>`:""}`;
+ const v=k=>box.querySelector(`[name="${k}"]`).value;
+ box.querySelectorAll("[data-chgend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/chat/guests?id="+encodeURIComponent(b.dataset.chgend),"DELETE");chgList(box)}catch(e){chgList(box,e.message)}});
+ box.querySelectorAll("[data-chgacc]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("Remove this chat guest account? They will lose access immediately.","Remove account",true))return;b.disabled=true;try{await api("/api/chat/guests?account="+encodeURIComponent(b.dataset.chgacc),"DELETE");chgList(box)}catch(e){chgList(box,e.message)}});
+ box.querySelector("#chgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#chgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
+  try{const h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/chat/guests","POST",{hours:unlim?0:+h,unlimited:unlim,chan:v("chan").trim()||"#general",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});await chgMade(box,m)}
+  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a chat invite link"}}}
+async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/chat#"+m.token;
+ const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="chgback">${svg("plus",14)}Another link</button></div>`;
+ if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
+ else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
+  box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the chat invite link"></button>`:""}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited chat link ready":"Chat invite link ready"}</h4>${copyField("Link",m.url,m.url)}
+   <p class="small">${m.unlimited?"The first person to open it will create a Chat-only username & password and be added to the safe list (no link needed after).":"Friends open it (or scan the code) in a browser, type a name and chat. It works until "+esc(when(m.exp))+"."} Copy it now: it is shown only this once.</p>
+   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}</div></div>`+back}
+ box.querySelector("#chgback").onclick=()=>chgList(box)}
 
 // ---------- Website backup ----------
 // 0.7.1: the list refreshes in place while a download runs (no more blinking "Loading…"),
@@ -413,27 +444,33 @@ const MBG_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 d
 ACT.mbInvite=()=>dialog({title:"Invite guests",cancel:"Close",wide:true,body:'<div id="mbgv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
  init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);mbgList(d.querySelector("#mbgv"))}});
 async function mbgList(box,err){let r;try{r=await api("/api/voice/guests")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+ const admin=!!r.isAdmin,accs=r.accounts||[];
  const rooms=[[0,"Lobby"]].concat((r.rooms||[]).map(x=>[x.id,x.name])),links=r.links||[];
  // 0.9.5: they start in the channel you are in now (a channel of your own is made again if it empties meanwhile)
  const mc=MB.me&&!MB.cfg.server?((MB.users[MB.me]||{}).channel||0):0;if(mc&&MB.chans[mc]&&!rooms.some(x=>x[0]===mc))rooms.push([mc,MB.chans[mc].name+" (your channel)"]);
+ const hrs=admin?MBG_HOURS.concat([["unlimited","Unlimited (creates Voice login)"]]):MBG_HOURS;
  const sel=(k,o,v)=>`<select name="${k}">${o.map(x=>`<option value="${esc(x[0])}"${x[0]===v?" selected":""}>${esc(x[1])}</option>`).join("")}</select>`;
- box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge or Safari to join voice, without Action Tunnel or an account. They type a name and talk.</p>
+ box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge or Safari to join voice, without an Action Tunnel account.${admin?" Unlimited links let the first visitor create a Voice-only username & password to return anytime without a link.":""}</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
-  <label class="f">Lasts${sel("hours",MBG_HOURS,24)}</label><label class="f">They start in${sel("room",rooms,mc&&rooms.some(x=>x[0]===mc)?mc:0)}</label></div>
-  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="mbgmk">${svg("link",16)}Make a guest link</button></div>${r.tunnel?`<p class="xs muted" style="margin-top:6px">New links go through a free zero-account tunnel, so no router port is needed (Settings › Cluster › Local Network).</p>`:""}<p class="small crit${err?"":" hide"}" id="mbgerr">${esc(err||"")}</p>
-  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.tunnel?"through the tunnel":"",g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}`;
+  <label class="f">Lasts${sel("hours",hrs,24)}</label><label class="f">They start in${sel("room",rooms,mc&&rooms.some(x=>x[0]===mc)?mc:0)}</label>
+  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
+  <p class="xs muted">Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
+  <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="mbgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="mbgerr">${esc(err||"")}</p>
+  ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")} ${g.unlimited?`<span class="pill acc xs">${g.claimed?"Unlimited · Claimed":"Unlimited · Unclaimed"}</span>`:""}</span><span class="xs muted">${[g.unlimited?"never expires":"until "+when(g.exp),g.tunnel?"through the tunnel":"",g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}
+  ${admin&&accs.length?`<h4 class="lbl" style="margin-top:14px">Voice guest accounts (safe list)</h4><div class="col" style="gap:6px">${accs.map(a=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell"><b>${esc(a.username)}</b>${a.label?" · "+esc(a.label):""}</span><span class="xs muted">${[a.roomName||"Lobby",a.lastSeen?"last seen "+ago(a.lastSeen):"never signed in","by "+a.by].map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgacc="${esc(a.id)}">Remove</button></div>`).join("")}</div>`:""}`;
  const v=k=>box.querySelector(`[name="${k}"]`).value;
  box.querySelectorAll("[data-mbgend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/voice/guests?id="+encodeURIComponent(b.dataset.mbgend),"DELETE");mbgList(box)}catch(e){mbgList(box,e.message)}});
+ box.querySelectorAll("[data-mbgacc]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("Remove this voice guest account? They will be disconnected immediately.","Remove account",true))return;b.disabled=true;try{await api("/api/voice/guests?account="+encodeURIComponent(b.dataset.mbgacc),"DELETE");mbgList(box)}catch(e){mbgList(box,e.message)}});
  box.querySelector("#mbgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#mbgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const rm=+v("room"),m=await api("/api/voice/guests","POST",{hours:+v("hours"),room:rm,roomName:rm&&MB.chans[rm]?MB.chans[rm].name||"":"",label:v("label").trim()});await mbgMade(box,m)}
+  try{const rm=+v("room"),h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/voice/guests","POST",{hours:unlim?0:+h,unlimited:unlim,room:rm,roomName:rm&&MB.chans[rm]?MB.chans[rm].name||"":"",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});await mbgMade(box,m)}
   catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
-async function mbgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest#"+m.token; // no internet address: this page's own (works at home)
+async function mbgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+(m.tunnel?"/voice":"/guest")+"#"+m.token; // no internet address: this page's own (works at home)
  const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="mbgback">${svg("plus",14)}Another link</button></div>`;
  if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
  else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
-   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${copyField("Link",m.url,m.url)}
-   <p class="small">Friends open it (or scan the code) in Chrome, Edge or Safari, type a name and talk. It works until ${esc(when(m.exp))}. Copy it now: it is shown only this once.</p>
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited voice link ready":"Guest link ready"}</h4>${copyField("Link",m.url,m.url)}
+   <p class="small">${m.unlimited?"The first person to open it will create a Voice-only username & password and be added to the safe list (no link needed after).":"Friends open it (or scan the code) in Chrome, Edge or Safari, type a name and talk. It works until "+esc(when(m.exp))+"."} Copy it now: it is shown only this once.</p>
    ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
    ${navigator.share?`<div><button class="btn sm" type="button" id="mbgshare">Share…</button></div>`:""}</div></div>`+back;
   const sh=box.querySelector("#mbgshare");if(sh)sh.onclick=()=>navigator.share({title:"Voice chat",text:"Join me in voice chat: "+m.url}).catch(()=>{})}
@@ -540,10 +577,12 @@ const mbVk=c=>{let m;if(c==="Space")return 32;if((m=/^Key([A-Z])$/.exec(c)))retu
  return {MouseMiddle:4,Mouse4:5,Mouse5:6,ControlLeft:162,ControlRight:163,AltLeft:164,AltRight:165,ShiftLeft:160,ShiftRight:161,CapsLock:20,Pause:19,ScrollLock:145,Backquote:192,Insert:45,Home:36,End:35,PageUp:33,PageDown:34,Numpad0:96,NumpadAdd:107,NumpadSubtract:109,NumpadMultiply:106,NumpadDivide:111}[c]||0};
 function mbGlobalPtt(on){if(!WV)return;try{WV.postMessage("win:ptt:"+(on?mbVk(MBDEV.ptt):0))}catch(e){}}
 if(WV)WV.addEventListener("message",e=>{if(e.data==="ptt:1"&&MB.me&&(!MB.tx||MB.open)&&!document.hasFocus())mbTalk(true);else if(e.data==="ptt:0"&&(MB.tx||MB.held)&&(!MB.open||MB.held))mbTalk(false)});
-function mbSink(){if(MB.ctx&&MB.ctx.setSinkId&&MBDEV.out!==undefined)MB.ctx.setSinkId(MBDEV.out||"").catch(()=>{})}
+function mbSink(){if(MB.ctx&&MB.ctx.setSinkId&&MBDEV.out!==undefined)MB.ctx.setSinkId(MBDEV.out||"").catch(()=>{});if(typeof VK!=="undefined"&&VK.setSink)VK.setSink(MBDEV.out||"")}
 const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4 (back)",Mouse5:"Mouse button 5 (forward)",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||c.replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
 // withVideo (0.8.2b): from the media player, which adds its video setting at the end
-ACT.mbAudio=async(a,b,withVideo)=>{
+// opts.noShare: omit screen-share settings (for Watch Together where sharing isn't available)
+ACT.mbAudio=async(a,b,withVideo,opts)=>{
+ const noShare=!!(opts&&opts.noShare);
  // labels are only given once the page may use a microphone
  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){}
  let devs=[];try{devs=await navigator.mediaDevices.enumerateDevices()}catch(e){}
@@ -558,10 +597,12 @@ ACT.mbAudio=async(a,b,withVideo)=>{
   <div class="row" style="gap:8px"><button class="btn sm" type="button" id="mdtin">${svg("audio",14)}Test the microphone</button><div class="bar grow mdmeter" style="height:10px;position:relative;overflow:visible"><i id="mdlvl" style="width:0%;transition:width .08s"></i><b id="mdmark" title="Voice activation level" ${MB.open?"":"hidden"}></b></div></div>
   <label class="fld" id="mdvadf" ${MB.open?"":"hidden"}><span>Voice activation level (open microphone): <b id="mdvadv">${+MBDEV.vad||-50} dB</b></span><input type="range" id="mdvad" min="-70" max="-10" step="1" value="${+MBDEV.vad||-50}"><span class="xs muted">With the open microphone on, voice is sent only while it is louder than this. Test the microphone: speak normally and set the mark just under where the bar reaches, above the background noise.</span></label>
   <p class="xs muted" id="mdtinh">Speak: the bar moves when the microphone hears you. You also hear yourself through the speakers below.</p>
-  ${VK.cfgHTML()}
+  <label class="fld"><span>Voice output volume: <b id="mdovv">${Math.round((VK.outVol==null?1:VK.outVol)*100)}%</b></span><input type="range" id="mdov" min="0" max="200" step="5" value="${Math.round((VK.outVol==null?1:VK.outVol)*100)}"></label>
+  ${VK.cfgHTML({noShare})}
   <label class="fld"><span>Speakers or headset</span><select id="mdout" ${"setSinkId" in AudioContext.prototype?"":"disabled title=\"This browser always uses the system's choice\""}>${opt(outs,MBDEV.out,defOut)}</select></label>
   <div><button class="btn sm" type="button" id="mdtout">${svg("audio",14)}Play a test sound</button></div>
   ${withVideo&&WV?wtHwHtml():""}
+  ${VK.diagHTML()}
  </div>`,init:d=>{
   wtHwWire(d);
   const lvl=d.querySelector("#mdlvl"),bin=d.querySelector("#mdtin");
@@ -582,7 +623,55 @@ ACT.mbAudio=async(a,b,withVideo)=>{
   // only what applies to the chosen way of being heard: the key for push to talk, the level for the open microphone
   const mode=d.querySelector("#mdmode");mode.onchange=()=>{const open=mode.value==="open";d.querySelector("#mdpttf").hidden=open;d.querySelector("#mdvadf").hidden=!open;d.querySelector("#mdmark").hidden=!open};
   const vad=d.querySelector("#mdvad"),mark=d.querySelector("#mdmark"),vv=d.querySelector("#mdvadv");const sv=()=>{mark.style.left=((+vad.value+70)/60*100)+"%";vv.textContent=vad.value+" dB"};vad.oninput=sv;sv();
- },onOk:(v,d)=>{d._mode=d.querySelector("#mdmode").value;MBDEV.mode=d._mode;MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;d._ns=VK.cfg.ns;VK.cfgRead(d);d._nsChanged=d._ns!==VK.cfg.ns;return true}});
+  const ov=d.querySelector("#mdov"),ovv=d.querySelector("#mdovv");if(ov)ov.oninput=()=>{ovv.textContent=ov.value+"%";VK.setOutVol(+ov.value/100)};
+  VK.diagWire(d,()=>{
+   const w=(typeof WT!=="undefined"&&WT.w)?WT.w:null;
+   const vid=w&&w.vid,mse=w&&w.mse&&w.mse.info;
+   const curCh=(MB.me&&MB.chans[(MB.users[MB.me]||{}).channel||0])||{};
+   return {
+    activity:withVideo?"Watch Together":"Voice",
+    audioCtx:MB.ctx,
+    voice:{
+     connected:!!(MB.ws&&MB.ws.readyState===1&&MB.me),
+     channel:curCh.name||"",
+     usersInRoom:Object.keys(MB.users||{}).length,
+     mode:MB.open?"open":"ptt",
+     pttKey:MBDEV.ptt,
+     vadDb:MBDEV.vad,
+     muted:!!MB.muted,
+     deafened:!!MB.deaf,
+     server:MB.cfg.server||"cluster-builtin",
+    },
+    watch:w?{
+     roomId:w.id,
+     host:w.room&&w.room.host,
+     members:w.room&&w.room.members?w.room.members.length:0,
+     file:w.room&&w.room.name,
+     playing:w.room&&w.room.playing,
+     rate:w.room&&w.room.rate,
+     clockOffsetMs:Math.round(w.off||0),
+     rttMs:Math.round(w.rtt||0),
+     playbackMode:mse?"MSE/transcode":"direct",
+     mseType:mse?mse.type:"",
+     videoMode:mse?mse.vm:"",
+     audioMode:mse?mse.am:"",
+     selectedAudioCodec:mse?mse.ac:"",
+     probe:mse?mse.probe:"",
+     videoReadyState:vid?vid.readyState:"",
+     videoNetworkState:vid?vid.networkState:"",
+     videoSize:vid?`${vid.videoWidth}x${vid.videoHeight}`:"",
+     videoVolume:vid?Math.round(vid.volume*100)+"%":"",
+     videoMuted:vid?vid.muted:"",
+     videoError:vid&&vid.error?vid.error.message||("code "+vid.error.code):"",
+     webkitAudioDecodedBytes:vid&&"webkitAudioDecodedByteCount" in vid?vid.webkitAudioDecodedByteCount:undefined,
+     webkitVideoDecodedBytes:vid&&"webkitVideoDecodedByteCount" in vid?vid.webkitVideoDecodedByteCount:undefined,
+     mozHasAudio:vid&&"mozHasAudio" in vid?vid.mozHasAudio:undefined,
+     lastError:w.lastErr||"",
+     hwDecode:typeof wtHw==="function"?wtHw():undefined,
+    }:undefined,
+   };
+  });
+ },onOk:(v,d)=>{d._mode=d.querySelector("#mdmode").value;MBDEV.mode=d._mode;MBDEV.in=d.querySelector("#mdin").value;MBDEV.out=d.querySelector("#mdout").value;MBDEV.ptt=ptt;MBDEV.vad=+d.querySelector("#mdvad").value;const ov=d.querySelector("#mdov");if(ov)VK.setOutVol(+ov.value/100);d._ns=VK.cfg.ns;VK.cfgRead(d);d._nsChanged=d._ns!==VK.cfg.ns;return true}});
  stopTest();
  if(!r)return;mbDevSave();mbSink();
  // 0.8.0: push to talk or open microphone is chosen here as well (one settings dialog)

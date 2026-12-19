@@ -315,7 +315,7 @@ async function boot1(again){
   try{S.prefs=Object.assign({units:"bits",units_temp:"C",hidden:{}},S.me.layout||{})}catch(e){}
   if(!S.node||!S.site.nodes.some(n=>n.id===S.node))S.node=S.me.node;
   $("#auth").classList.add("hide");$("#app").classList.remove("hide");shell();route();
-  stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000)];pollNotes();pollActivity();return}
+  stopBg();S.bg=[setInterval(refreshSite,15000),setInterval(pollNotes,30000),setInterval(pollActivity,8000),setInterval(pollTunnels,15000)];pollNotes();pollActivity();pollTunnels();return}
  // signed out: the background polls stop, so their 401 answers no longer redraw the sign-in
  // screen every few seconds (which cleared what was being typed, 0.6.2)
  stopBg();
@@ -698,6 +698,7 @@ function shell(){
  const navHTML=NAV_GROUPS.map(([grp,keys])=>{const vis=keys.filter(navVisible);return vis.length?`<span class="navgrp">${esc(grp)}</span>`+vis.map(navBtn).join(""):""}).join("");
  $("#nav").innerHTML=navHTML+
   `<button class="mob" data-act="go" data-arg="more">${svg("more")}<span>More</span></button>
+  ${guestLinksNavHTML()}
   ${sitesNav()}
   <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
@@ -713,8 +714,55 @@ function shell(){
 function siteList(){let l=[];try{l=JSON.parse(localStorage.getItem("at_sites")||"[]")}catch(e){}
  const here=location.origin;if(S.me&&!l.some(x=>x.url===here)){l.unshift({url:here,name:S.me.site||"This cluster"});try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}
  const me=l.find(x=>x.url===here);if(me&&S.me&&S.me.site&&me.name!==S.me.site){me.name=S.me.site;try{localStorage.setItem("at_sites",JSON.stringify(l))}catch(e){}}return l}
+// ---------- Zero Account Tunnels toolbar indicator & Unlimited Guest Links nav button ----------
+const isAndroidClient=()=>/ActionTunnelApp|Android/i.test(navigator.userAgent||"");
+const isAdminUser=()=>!!(S.me&&(S.me.master||S.me.role==="admin"||can("users.manage","*")));
+function guestLinksNavHTML(){
+ if(!isAdminUser()||isAndroidClient()||window.AT_BASE)return"";
+ return `<button class="desk" id="navguestlinks" data-act="guestLinksOpen" style="margin-top:auto;margin-bottom:4px" title="Unlimited duration guest links & safe-listed accounts (Chat & Voice)">${svg("link",16)}<span>Guest links</span><span class="badge hide" id="glBadge"></span></button>`;
+}
+async function pollTunnels(){
+ try{const r=await api("/api/tunnels/status");S.tunnels=r.tunnels||[];renderTunnelBar()}catch(_){}
+ if(isAdminUser()&&!isAndroidClient()){
+  try{const g=await api("/api/guest/unlimited");const b=$("#glBadge");if(b!==NOWHERE&&b){const n=(g.links||[]).length+(g.accounts||[]).length;b.textContent=n;b.classList.toggle("hide",!n)}}catch(_){}
+ }
+}
+function renderTunnelBar(){
+ const b=$("#tunbtn");if(b===NOWHERE||!b)return;
+ const ts=S.tunnels||[];
+ if(!ts.length){b.classList.add("hide");return}
+ b.classList.remove("hide");
+ const svcs=[...new Set(ts.map(t=>t.serviceName||t.service))].join(", ");
+ b.innerHTML=`<span class="dot on"></span><span>${ts.length} tunnel${ts.length===1?"":"s"}</span>`;
+ b.title="Active Zero Account Tunnels: "+svcs+" (click to view or stop)";
+}
+ACT.tunnelsOpen=async()=>{
+ await pollTunnels();
+ const ts=S.tunnels||[];
+ await dialog({title:"Active Zero Account Tunnels",cancel:"Close",wide:true,
+  body:`<div id="tunlist">${ts.length?`<div class="col" style="gap:8px">${ts.map(t=>`<div class="row nowrap" style="gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raised)"><span class="dot on"></span><div class="col grow" style="min-width:0;gap:2px"><div class="row" style="gap:6px"><b class="small">${esc(t.serviceName||t.service)}</b><span class="pill acc xs">${esc(t.providerName||t.provider)}</span>${t.nodeName?`<span class="xs muted">${esc(t.nodeName)}</span>`:""}</div><span class="mono xs ell">${esc(t.url)}</span></div><button type="button" class="btn sm ghost" data-tuncopy="${esc(t.url)}">Copy</button><button type="button" class="btn sm danger" data-tunstop="${esc(t.service)}" data-tunprov="${esc(t.provider)}" data-tunnode="${esc(t.node||"")}">Stop</button></div>`).join("")}</div>`:'<p class="small muted">No zero-account tunnels are currently active.</p>'}</div>`,
+  init:d=>{
+   d.querySelectorAll("[data-tuncopy]").forEach(b=>b.onclick=async e=>{e.preventDefault();try{await navigator.clipboard.writeText(b.dataset.tuncopy);toast("Copied tunnel URL")}catch(_){toast("Copy failed")}});
+   d.querySelectorAll("[data-tunstop]").forEach(b=>b.onclick=async e=>{e.preventDefault();b.disabled=true;try{await api("/api/tunnels/stop","POST",{service:b.dataset.tunstop,provider:b.dataset.tunprov,node:b.dataset.tunnode});toast("Tunnel stopped");await pollTunnels();d.close()}catch(x){toast(x.message);b.disabled=false}});
+  }});
+};
+ACT.guestLinksOpen=async()=>{
+ if(!isAdminUser())return;
+ const draw=async box=>{
+  let r;try{r=await api("/api/guest/unlimited")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
+  const links=r.links||[],accs=r.accounts||[];
+  box.innerHTML=`<p class="small muted">All unlimited duration guest links and safe-listed accounts for Chat and Voice. These logins only grant access to their respective activity, not Action Tunnel.</p>
+   <h4 class="lbl" style="margin-top:10px">Unlimited duration links (${links.length})</h4>
+   ${links.length?`<div class="col" style="gap:6px">${links.map(l=>`<div class="row nowrap" style="gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raised)"><span class="pill acc xs">${esc(l.service==="chat"?"Chat":"Voice")}</span><div class="col grow" style="min-width:0"><span class="small ell">${esc(l.label||"Unlimited link")}${l.target?` <span class="xs muted">(${esc(l.target)})</span>`:""}</span><span class="xs muted">${[l.claimed?"Claimed by "+(l.claimedUser||"account"):"Unclaimed (first visitor creates login)",l.tunnel?"Zero-account tunnel":"","by "+l.by].filter(Boolean).map(esc).join(" · ")}</span></div><button type="button" class="btn sm danger" data-gldel="${esc(l.id)}" data-glsvc="${esc(l.service)}">Revoke</button></div>`).join("")}</div>`:'<p class="small muted">No unlimited duration links exist yet.</p>'}
+   <h4 class="lbl" style="margin-top:14px">Safe-listed guest accounts (${accs.length})</h4>
+   ${accs.length?`<div class="col" style="gap:6px">${accs.map(a=>`<div class="row nowrap" style="gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raised)"><span class="pill good xs">${esc(a.service==="chat"?"Chat":"Voice")}</span><div class="col grow" style="min-width:0"><span class="small ell"><b>${esc(a.username)}</b>${a.label?" · "+esc(a.label):""}</span><span class="xs muted">${[a.chan||a.roomName||"",a.lastSeen?"last seen "+ago(a.lastSeen):"never signed in","by "+a.by].filter(Boolean).map(esc).join(" · ")}</span></div><button type="button" class="btn sm danger" data-glacc="${esc(a.id)}" data-glsvc="${esc(a.service)}">Remove</button></div>`).join("")}</div>`:'<p class="small muted">No safe-listed guest accounts yet.</p>'}`;
+  box.querySelectorAll("[data-gldel]").forEach(b=>b.onclick=async e=>{e.preventDefault();if(!await confirmDo("Revoke this unlimited guest link?","Revoke",true))return;b.disabled=true;try{await api(`/api/guest/unlimited?service=${encodeURIComponent(b.dataset.glsvc)}&id=${encodeURIComponent(b.dataset.gldel)}`,"DELETE");draw(box);pollTunnels()}catch(x){toast(x.message);b.disabled=false}});
+  box.querySelectorAll("[data-glacc]").forEach(b=>b.onclick=async e=>{e.preventDefault();if(!await confirmDo("Remove this guest account? They will lose access immediately.","Remove",true))return;b.disabled=true;try{await api(`/api/guest/unlimited?service=${encodeURIComponent(b.dataset.glsvc)}&account=${encodeURIComponent(b.dataset.glacc)}`,"DELETE");draw(box);pollTunnels()}catch(x){toast(x.message);b.disabled=false}});
+ };
+ await dialog({title:"Unlimited guest links & accounts",cancel:"Close",wide:true,body:'<div id="gllist"><p class="small muted"><span class="spin"></span> Loading…</p></div>',init:d=>draw(d.querySelector("#gllist"))});
+};
 function sitesNav(){if(window.AT_BASE)return`<div class="sites" style="border:0"></div>`;const l=siteList(),here=location.origin;
- return `<div class="sites" aria-label="Clusters"><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?clusHereHTML(x)
+ return `<div class="sites" aria-label="Clusters"${isAdminUser()&&!isAndroidClient()?' style="margin-top:0"':''}><span class="lbl" style="padding:0 12px">CLUSTERS</span>${l.map((x,i)=>x.url===here?clusHereHTML(x)
   :`<div class="site"><button class="sitego" data-act="siteGo" data-arg="${i}" title="Open ${esc(x.name)} (${esc(x.url)})"><span class="dot"></span><span class="ell grow">${esc(x.name)}</span></button><button class="btn icon ghost sm sitex" data-act="siteDel" data-arg="${i}" title="Forget ${esc(x.name)}" aria-label="Forget ${esc(x.name)}">${svg("x",12)}</button></div>`).join("")}
   <button class="addsite" data-act="siteAdd">${svg("plus",16)}<span>Add cluster</span></button></div>`}
 // ---------- cluster status in the side menu (0.9.2) ----------

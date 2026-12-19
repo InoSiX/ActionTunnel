@@ -88,6 +88,7 @@ type mumbleSess struct {
 	mute, deaf bool                 // set by a moderator (0.8.7)
 	mod        bool                 // the master or an account that manages users (0.8.7)
 	guest      string               // the guest link they came in by (0.8.7), else ""
+	devId      string               // browser/device fingerprint for single-connection dedup
 	c2         uint32               // a guest link's room: where they start
 	c2name     string               // 0.9.5: and its name (a temporary channel made again when it went)
 	guestBy    string               // 0.9.5: who made that link (may remove the guests it let in)
@@ -296,6 +297,14 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	if a.locked() {
 		return "", "", errors.New(lockMsg)
 	}
+	if strings.HasPrefix(pass, "atga:") {
+		// Unlimited voice guest account (safe list, scoped strictly to Voice)
+		acc, ok := a.voiceAccountTicketOK(pass)
+		if !ok {
+			return "", "", errors.New("your voice session expired: sign in again")
+		}
+		return "gacc:" + acc.ID, acc.Username + " (guest)", nil
+	}
 	if strings.HasPrefix(pass, "atg:") {
 		// 0.8.7: a guest who came by a guest link (checked again here: links can be ended)
 		id, ok := a.guestTicketOK(pass)
@@ -427,7 +436,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	}
 	// the client's Version, then Authenticate (bounded size, frame count and total time)
 	c.SetReadDeadline(time.Now().Add(mumblePreAuthTimeout))
-	var name, pass string
+	var name, pass, devId string
 	for frames := 0; name == "" && pass == ""; frames++ {
 		if frames >= mumblePreAuthMaxFrames {
 			return
@@ -443,6 +452,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 					name = string(f.b)
 				case 2:
 					pass = string(f.b)
+				case 6:
+					devId = cleanDevID(string(f.b))
 				}
 			}
 			if name == "" && pass == "" {
@@ -462,8 +473,13 @@ func (ms *mumbleServer) serve(c net.Conn) {
 	if dev := mumlaDev(pass); dev != "" {
 		roomVoice = ms.a.watchVoiceFor(user, dev)
 	}
-	s := &mumbleSess{name: disp, user: user, c: c, out: make(chan []byte, 512), vout: make(chan []byte, 24), closed: make(chan struct{})}
-	if sid, ok := strings.CutPrefix(user, "wguest:"); ok {
+	s := &mumbleSess{name: disp, user: user, devId: devId, c: c, out: make(chan []byte, 512), vout: make(chan []byte, 24), closed: make(chan struct{})}
+	if aid, ok := strings.CutPrefix(user, "gacc:"); ok {
+		s.guest = "ga:" + aid
+		if acc := ms.a.voiceAccountByID(aid); acc != nil {
+			s.c2, s.c2name, s.guestBy = acc.Room, acc.RoomName, acc.By
+		}
+	} else if sid, ok := strings.CutPrefix(user, "wguest:"); ok {
 		// 0.9.5: a Watch Together guest starts (and stays) in their room's voice channel
 		s.guest = "w:" + sid
 		if _, ch, err := ms.a.watchVoiceTicketOK(pass); err == nil {
@@ -482,9 +498,12 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		ms.a.mu.Unlock()
 	}
 	ms.mu.Lock()
-	// the same user and name again (an app reconnecting): the old connection gives way
+	// the same user and name (or same device on the same guest link/account): the old connection gives way
 	for _, o := range ms.sess {
-		if strings.EqualFold(o.user, user) && strings.EqualFold(o.name, disp) {
+		sameUser := strings.EqualFold(o.user, user)
+		sameName := strings.EqualFold(o.name, disp)
+		sameDev := devId != "" && o.devId == devId && o.guest != "" && o.guest == s.guest
+		if (sameUser && sameName) || sameDev {
 			o.close()
 		}
 	}
