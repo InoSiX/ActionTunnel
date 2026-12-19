@@ -321,7 +321,10 @@ class RoomSession(val id: String) {
 
     // 0.8.6: ready to play after 1 s of picture instead of ExoPlayer's 2.5 s, so a seek on slow
     // Wi-Fi is back sooner; the buffer still fills to 50 s while it plays
-    val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).setLoadControl(
+    // the phone's own decoders first; Dolby, DTS and TrueHD sound most phones lack goes to FFmpeg
+    val player: ExoPlayer = ExoPlayer.Builder(AppState.ctx).setRenderersFactory(
+        androidx.media3.exoplayer.DefaultRenderersFactory(AppState.ctx).setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+    ).setLoadControl(
         androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 50_000, 1_000, 2_000).build()
     ).build().apply {
         addListener(object : Player.Listener {

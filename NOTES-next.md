@@ -17,3 +17,15 @@
 - **Sensible defaults.** Devices without a web page whose name is only a UUID (cast targets, smart plugs and the like) start unticked; everything else starts ticked. Devices that already show in Windows by themselves are listed but can't be ticked.
 - **Announced name column.** Type another name for any device; it starts as the Name found. Computers keep their network name so \\NAME still opens in Explorer, and the typed name becomes their description.
 - **Less scanning.** The Cluster Master now asks every address for its name every 30 minutes instead of every 5. In between it asks only addresses that just joined the network (new in its ARP table) every 5 minutes, so a new device still appears quickly. Web pages are checked once every six hours per device.
+
+## VPN
+- **The first try connects.** The phone's VPN often failed its first address and only connected on the second, 20 to 30 seconds later. It guessed home or away from how the app happened to reach the site: at home after mobile data, or with the app on the internet name, it tried the internet name first (which home routers often don't loop back for UDP); away with an old "LAN" guess it tried the home address first. Now, on Wi-Fi, the phone asks the Cluster Master's own port at each of its home addresses before connecting (at most 1.5 seconds): addresses that answer go first, the one on the phone's own network before one behind a router; if none answers, the internet name goes first. On mobile data the internet name goes first.
+- **Faster switch when an address doesn't answer.** The phone looks for the handshake every 2 seconds and moves to the next address after 10 seconds (was 15 seconds, checked every 10, so up to 30).
+- **The VPN adapter first.** On a Cluster Master with Dual NIC, the adapter picked for the VPN is tried first at home.
+- VPN › Diagnostics shows the order the phone tries.
+
+## Static routes (other home networks)
+- **Detected.** Each device reads its own routing table (Windows and Linux/NAS) and keeps the routes that lead through a gateway to another private network (a second router, a lab or camera network). The device that hosts the ASUS router addon also reads the router's own static routes (LAN › Route), every 10 minutes.
+- **Best route between devices.** A device now tries another one's home addresses in the best order: one on a network it is on itself first, then one a static route leads to, then the rest (before, in the other device's own order, 3 seconds each).
+- **The VPN passes them.** Networks reached by the Cluster Master's own static routes or the router's are added to the VPN's home networks, so a phone away from home reaches them too.
+- **Settings › Cluster › Connection › Other home networks (static routes)** lists what was found, by device, with "router" and "VPN" marks.

@@ -636,9 +636,15 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 	if n.PublicIP != "" && dn == "" { // away from home the name is used, not the address (0.6.2)
 		eps = append(eps, net.JoinHostPort(n.PublicIP, strconv.Itoa(op)))
 	}
-	lan := []string{}
+	lan, web := []string{}, []string{}
 	nets := []string{vpnNet}
-	for _, x := range n.Nets {
+	// 0.9.10: the adapter picked for the VPN (Settings › Connection on a Cluster Master with
+	// two) first: its home address is the one the router's VPN forward leads to
+	hn := append([]ifInfo(nil), n.Nets...)
+	if n.VPNIP != "" {
+		sort.SliceStable(hn, func(i, j int) bool { return hn[i].IP == n.VPNIP && hn[j].IP != n.VPNIP })
+	}
+	for _, x := range hn {
 		ip := net.ParseIP(x.IP)
 		// the holder's own networks (normally 192.168.x or 10.x): every IPv4 network
 		// it is on, except loopback and link-local
@@ -646,12 +652,20 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 			continue
 		}
 		lan = append(lan, net.JoinHostPort(x.IP, strconv.Itoa(vpnPort)))
+		web = append(web, net.JoinHostPort(x.IP, strconv.Itoa(n.Port)))
 		bits := x.Mask
 		if bits < 8 || bits > 30 {
 			bits = 24
 		}
 		m := net.CIDRMask(bits, 32)
 		if sn := (&net.IPNet{IP: ip.To4().Mask(m), Mask: m}).String(); !contains(nets, sn) { // two ports on one network: once (0.8.2)
+			nets = append(nets, sn)
+		}
+	}
+	// 0.9.10: home networks behind a static route (a second router, a lab network) pass too
+	routed := a.vpnRoutedNetsLocked()
+	for _, sn := range routed {
+		if !contains(nets, sn) {
 			nets = append(nets, sn)
 		}
 	}
@@ -672,7 +686,7 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 		fmt.Fprintf(&b, "[Peer]\n# %s, the Cluster Master\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = %s\nPersistentKeepalive = 25\n", n.Name, n.VPNPub, strings.Join(allowed, ", "), ep)
 		conf = b.String()
 	}
-	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan,
+	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan, "lanWeb": web, "routedNets": routed, "siteId": a.node.SiteID,
 		"allowed": allowed, "lanNets": nets, "dns": vpnServer, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort}, nil
 }
 
