@@ -161,7 +161,7 @@ async function skinCheck(files){
    const cols=d.cols||12;if(!(cols>=1&&cols<=12))bad("cols must be 1 to 12");
    const panes=Array.isArray(d.panes)?d.panes:[];if(!panes.length||panes.length>6){bad("1 to 6 panes");continue}const seen=[];let ok=true;
    for(const p of panes){const vs=p.tabs||[p.view];if(p.tabs&&!(p.tabs.length>=2&&p.tabs.length<=4)){bad("a tabs pane holds 2 to 4 views");ok=false}
-    for(const v of vs){if(!viewIds.has(v)){bad("unknown view "+v);ok=false}else if(v!==d.board&&!paneOK.has(v)){bad(v+" cannot be a pane");ok=false}seen.push(v)}
+    for(const v of vs){if(!viewIds.has(v)){bad("unknown view "+v);ok=false}else if(!paneOK.has(v)){bad(v+" cannot be a pane"+(v===d.board?" or host a board":""));ok=false}seen.push(v)}
     for(const ax of ["col","row"]){const r=p[ax];if(!Array.isArray(r)||r.length!==2||!(r[0]>=1&&r[1]>r[0]&&r[1]<=(ax==="col"?cols+1:13))){bad(`pane ${ax} must be [start, end] grid lines`);ok=false}}
     for(const kk in p)if(!["view","tabs","col","row"].includes(kk)){bad("unknown pane key "+kk);ok=false}
     if(p.tabs&&p.view){bad("a pane has view or tabs, not both");ok=false}}
@@ -207,11 +207,11 @@ function skinCSS(src,ids,imgs){
  const selTok=/\s*(\[data-(ui|kind|state|mode)(~?=)("[\w.-]+"|'[\w.-]+'|[\w.-]+)\]|::?(hover|focus-visible|active|before|after)|[>+~]|\s+)/y;
  const decl=(body,deco,where)=>{const ok=[];for(let d of body.split(";")){d=d.trim();if(!d)continue;const i=d.indexOf(":");if(i<1){E.push(`skin.css ${where}: cannot read "${d.slice(0,40)}"`);continue}
   const p=d.slice(0,i).trim().toLowerCase();let v=d.slice(i+1).trim().replace(/!important/gi,"").trim();
-  if(!(famRe.test(p)||(deco&&decoRe.test(p)))){E.push(`skin.css ${where}: property ${p} is not allowed${decoRe.test(p)?" outside ::before/::after":""}`);continue}
+  if(!(famRe.test(p)||(deco&&decoRe.test(p))||p==="position")){E.push(`skin.css ${where}: property ${p} is not allowed${decoRe.test(p)?" outside ::before/::after":""}`);continue}
   if(/expression|javascript:|behavior|-moz-binding|@import/i.test(v)){E.push(`skin.css ${where}: ${p} value refused`);continue}
   if(/url\(/i.test(v)){let bad=false;v=v.replace(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi,(m,u)=>{if(imgs[u])return `url("${imgs[u]}")`;bad=true;return m});if(bad){E.push(`skin.css ${where}: url() must name an image in assets/bg/`);continue}}
   if(p==="content"&&!/^(""|'')$/.test(v)&&!/^url\("data:image/.test(v)){E.push(`skin.css ${where}: content may only be "" or a package image`);continue}
-  if(p==="position"&&v!=="absolute"&&v!=="relative"){E.push(`skin.css ${where}: position must be absolute or relative`);continue}
+  if(p==="position"&&(deco?v!=="absolute"&&v!=="relative":v!=="relative")){E.push(`skin.css ${where}: position must be ${deco?"absolute or relative":"relative (absolute only on ::before/::after)"}`);continue}
   if(p==="opacity"&&!deco&&parseFloat(v)<0.6){E.push(`skin.css ${where}: opacity below 0.6`);continue}
   if((p==="outline"||p==="outline-style"||p==="outline-width")&&(/\bnone\b|\bhidden\b/.test(v)||/^0(px)?(\s|$)/.test(v))&&!deco){E.push(`skin.css ${where}: outlines must stay visible`);continue}
   if(/^(display|visibility|pointer-events)$/.test(p)&&/none|hidden/.test(v)&&!deco){E.push(`skin.css ${where}: ${p}: ${v} is refused`);continue}
@@ -340,7 +340,7 @@ function skinGuard(){
   const x=Math.min(Math.max(r.left+r.width/2,0),innerWidth-1),y=Math.min(Math.max(r.top+r.height/2,0),innerHeight-1),hit=document.elementFromPoint(x,y);
   if(hit&&!el.contains(hit)&&!hit.contains(el)&&!hit.closest("#dlg,#critpop,#toast,#gsres"))fails.push(name+" was covered")};
  if($("#dlg").open||$("#critpop").id&&!$("#critpop").classList.contains("hide")&&$("#critpop").childElementCount){}
- else if(innerWidth>820){chk($("#bell"),"The notifications bell");chk(document.querySelector("#nav .me [data-act=logout]"),"Sign out");const u=$("#updbtn");if(u!==NOWHERE&&!u.classList.contains("hide"))chk(u,"The update button")}
+ else if(innerWidth>820){chk($("#bell"),"The notifications bell");const h=document.documentElement;if(h.dataset.navAt==="menu"&&!h.classList.contains("skin-navopen"))chk($("#skinmenu"),"The menu button (it holds Sign out)");else chk(document.querySelector("#nav .me [data-act=logout]"),"Sign out");const u=$("#updbtn");if(u!==NOWHERE&&!u.classList.contains("hide"))chk(u,"The update button")}
  chk($("#skinfab"),"The skin button");
  const cp=document.getElementById("critpop");if(cp&&cp.childElementCount)cp.querySelectorAll(".critc button").forEach(b=>chk(b,"A critical alert's button"));
  if(fails.length){skinMarkFailed(fails[0]);skinOff("Skin turned off: "+fails[0]+".",true)}}

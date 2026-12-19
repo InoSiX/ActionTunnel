@@ -20,7 +20,8 @@ You do not need the app, its source code or screenshots.
 
 1. Read `SPEC.md` from start to end.
 2. Copy the example closest to the request into a new folder and change it.
-3. Run `python3 atskin-check.py <folder>` and fix every problem until it prints PASSED.
+3. Run `python3 atskin-check.py <folder>` and fix every problem until it prints PASSED. Fix its
+   `advice:` lines too (contrast pairs the import does not refuse).
 4. Run `python3 atskin-check.py <folder> --pack <Name>.atskin` to make the file. Do not zip it by
    hand: the files must sit at the top of the zip, not inside a folder.
 5. Hand back the `.atskin` file and say what you could not do.

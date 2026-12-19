@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""atskin-check: the static gates (1 and 2) of the Action Tunnel skin API, for skin authors.
+"""atskin-check: every check Action Tunnel runs when it imports a skin, for skin authors.
 
 Usage:  python3 atskin-check.py <skin folder or .atskin file> [skin-manifest.json]
         python3 atskin-check.py <skin folder> --pack MySkin.atskin   (check, then zip it the right way)
@@ -291,8 +291,8 @@ def check(files, man):
                 for v in vs:
                     if v not in views:
                         bad(f"unknown view {v}"); ok = False
-                    elif v != host and not views[v].get("pane"):
-                        bad(f"{v} cannot be a pane"); ok = False
+                    elif not views[v].get("pane"):
+                        bad(f"{v} cannot be a pane" + (" or host a board" if v == host else "")); ok = False
                     seen.append(v)
                 for ax in ("col", "row"):
                     r = p.get(ax)
@@ -394,7 +394,7 @@ def css_problems(src, ids, imgs):
                 continue
             p = d[:i].strip().lower()
             v = re.sub(r"!important", "", d[i + 1:], flags=re.I).strip()
-            if not (PROP_RE.match(p) or (deco and DECO_RE.match(p))):
+            if not (PROP_RE.match(p) or (deco and DECO_RE.match(p)) or p == "position"):
                 E.append(f"skin.css {where}: property {p} is not allowed" + (" outside ::before/::after" if DECO_RE.match(p) else ""))
                 continue
             if re.search(r"expression|javascript:|behavior|-moz-binding|@import", v, re.I):
@@ -408,8 +408,8 @@ def css_problems(src, ids, imgs):
             if p == "content" and v not in ('""', "''") and not re.match(r"^url\(", v):
                 E.append(f'skin.css {where}: content may only be "" or a package image')
                 continue
-            if p == "position" and v not in ("absolute", "relative"):
-                E.append(f"skin.css {where}: position must be absolute or relative")
+            if p == "position" and (v not in ("absolute", "relative") if deco else v != "relative"):
+                E.append(f"skin.css {where}: position must be " + ("absolute or relative" if deco else "relative (absolute only on ::before/::after)"))
                 continue
             if p == "opacity" and not deco:
                 try:
@@ -481,6 +481,26 @@ def pack(folder, out):
                     z.write(full, rel)
 
 
+def advice(files, man):
+    """Contrast of pairs the import does not refuse but the app uses everywhere (advice only)."""
+    out = []
+    try:
+        sj = json.loads(files["skin.json"].decode("utf-8"))
+        tj = json.loads(files["tokens.json"].decode("utf-8"))
+    except Exception:
+        return out
+    for m in sj.get("modes") or []:
+        t = tj.get(m) if isinstance(tj.get(m), dict) else {}
+        val = lambda k: t.get(k) or man["tokens"].get(k, {}).get(m)
+        for a, b in (("color.text", "color.raised"), ("color.muted", "color.bg"), ("color.muted", "color.raised"), ("color.accent", "color.surface"), ("color.accent", "color.bg")):
+            r = contrast(val(a), val(b))
+            if r is None:
+                out.append(f"{m}: {a} on {b} not measured (use hex colours)")
+            elif r < 4.5:
+                out.append(f"{m}: {a} on {b} is {r:.1f}:1; aim for 4.5:1")
+    return out
+
+
 def main():
     args = sys.argv[1:]
     out = None
@@ -491,18 +511,24 @@ def main():
             return 2
         out = args[i + 1]
         del args[i:i + 2]
-    if not args:
+    if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return 2
     here = os.path.dirname(os.path.abspath(__file__))
     man = json.load(open(args[1] if len(args) > 1 else os.path.join(here, "skin-manifest.json"), encoding="utf-8"))
-    errs = check(load(args[0]), man)
+    files = load(args[0])
+    errs = check(files, man)
     if errs:
         print(f"FAILED: {len(errs)} problem(s)")
         for e in errs:
             print(" -", e)
         return 1
     print("PASSED every check the app runs on import, for app " + str(man.get("app") or "?") + ".")
+    adv = advice(files, man)
+    for line in adv:
+        print(" advice:", line)
+    if not adv:
+        print(" advice: none (the extra contrast pairs all reach 4.5:1)")
     if out:
         if not os.path.isdir(args[0]):
             print("--pack needs a skin folder, not a file")

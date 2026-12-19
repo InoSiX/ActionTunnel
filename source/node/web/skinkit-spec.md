@@ -27,7 +27,8 @@ Settings › Theme and units › Skin › Import skin. The import runs the same 
    (section 7) and `assets/` (section 8).
 4. Run `python3 atskin-check.py <your folder>`. Fix every problem it prints and run it again until
    it prints `PASSED`.
-5. Run `python3 atskin-check.py <your folder> --pack <Name>.atskin`. This zips the folder's
+5. Run `python3 atskin-check.py <your folder> --pack <Name>.atskin` (the output path is relative
+   to the current directory; an absolute path is fine). This zips the folder's
    **contents** (no top folder inside the zip), which is the layout the app needs. The file name
    does not matter to the app (it uses `name` from skin.json); use the name without spaces, like
    `PaperNotebook.atskin`.
@@ -52,13 +53,14 @@ Settings › Theme and units › Skin › Import skin. The import runs the same 
 
 | Key | Rule |
 | --- | --- |
-| `skinApi` | `"1.1"`. (`"1.0"` also imports, but cannot use `pin`, `islands`, `board` or `place` styles.) Always use 1.1. |
+| `skinApi` | Required. `"1.1"`. (`"1.0"` also imports, but cannot use `pin`, `islands`, `board` or `place` styles.) Always use 1.1. |
 | `name` | 1 to 40 characters. Importing a skin with the same name replaces the old one. |
-| `author`, `description` | Strings. `description` at most 120 characters. |
+| `author`, `description` | Required strings. `description` at most 120 characters. |
 | `version` | Three numbers, like `1.0.0`. |
 | `minApp`, `maxApp` | `minApp` is three numbers, `maxApp` may end in `*`. The app's version must lie between them, so copy `app` from `skin-manifest.json` into `minApp` (for example `0.9.9`) and use `0.9.*` for `maxApp`. A `minApp` above the app's version is refused. |
 | `platforms` | Any of `web`, `windows`, `linux`, `dsm`, `android`. Use `["web", "windows", "linux", "dsm"]`. |
 | `modes` | `["dark"]`, `["light"]` or `["dark", "light"]`. In a mode you leave out, the app shows its default look. |
+| `name`, `version`, `minApp`, `maxApp`, `platforms`, `modes` | All required (above). |
 | `notes` | Optional list of strings, shown to the person under "Notes from the skin's author". |
 
 No other keys are allowed. All JSON files are plain JSON: no comments, no trailing commas.
@@ -113,10 +115,14 @@ be checked, and pairs that cannot be checked when you set both are refused. For 
 `color.good`, `color.warn` and `color.crit` must be at least 30° apart in hue (for example green,
 amber and red). Contrast is WCAG 2 relative luminance contrast.
 
-The import does not check every pair. Check these yourself, because the app uses them everywhere:
+The import does not check every pair. `atskin-check.py` prints the following as `advice:` lines
+(they do not refuse the skin). Fix them anyway, because the app uses them everywhere:
 `color.text` on `color.raised` (buttons, tiles, the selected nav tab) at least 4.5 : 1,
 `color.muted` on `color.bg` and on `color.raised` (unselected nav tabs, captions) at least
-4.5 : 1, and `color.accent` on `color.surface` (links) at least 4.5 : 1. Keep `color.accent`
+4.5 : 1, and `color.accent` on `color.surface` and on `color.bg` (links) at least 4.5 : 1.
+Colours you write in skin.css (hover colours, glows, borders) are not checked at all: keep hover
+text at 4.5 : 1 and borders that carry meaning at 3 : 1. There is no hover token; repeat the hex
+value in each rule, with a `[data-mode=…]` rule per mode if it differs. Keep `color.accent`
 clearly different in hue from `color.warn`, or ordinary links will read as warnings.
 
 You do not have to set all 11 colours, but set all 11 in hex for every mode you list: a colour you
@@ -158,7 +164,7 @@ The only top-level key is `directives`, a list. Each directive is one object. Th
 | Directive | Example | Rules |
 | --- | --- | --- |
 | `place` | `{"place": "shell.nav", "at": "bottom", "style": "dock"}` | Moves the side menu. `place` must be `shell.nav`. `at`: `left`, `top`, `bottom` or `menu` (behind a menu button in the title bar). `style` (1.1): `bar` (default), `rail` or `dock`. |
-| `pin` | `{"pin": "shell.nav", "ids": ["shell.nav.home", "shell.nav.files"]}` | 1.1, and only with `place … "style": "dock"`. Up to 8 nav tab ids stay in the dock; the others move behind the dock's More button. Tab ids only: not `shell.nav.more`, `.me`, `.sites` or `.group.N`. |
+| `pin` | `{"pin": "shell.nav", "ids": ["shell.nav.home", "shell.nav.files"]}` | 1.1, and only with `place … "style": "dock"`. Up to 8 nav tab ids stay in the dock; the others move behind the dock's More button. Pinned tabs keep the nav order; add an `order` directive to change it. Tab ids only: not `shell.nav.more`, `.me`, `.sites` or `.group.N`. |
 | `order` | `{"order": "shell.nav", "ids": ["shell.nav.files", "shell.nav.home"]}` | Reorders nav tabs. Listed ones go first, the rest follow. Only `shell.nav`, and only tab ids (`shell.nav.<view id>`); other nav ids are ignored. Tabs move across section labels. |
 | `islands` | see below | 1.1. Splits the title bar into floating groups. |
 | `board` | see below | 1.1. Shows several views as panes on one page. |
@@ -177,8 +183,14 @@ The only top-level key is `directives`, a list. Each directive is one object. Th
 - `dock`: a rounded floating bar centred 12 px from the bottom (or below the title bar with
   `at: top`), one row, no section labels or cluster switcher; the account box stays. Without
   `pin` every tab is in it, which is too wide for most windows, so always pin 4 to 8 tabs.
-- `menu`: the nav is hidden behind a menu button at the left of the title bar and opens as a
-  floating panel.
+- `menu`: the nav is hidden behind a menu button (three dots) at the left of the title bar and
+  opens as a floating panel, which is still `shell.nav`. `style` is ignored. Sign out counts as
+  reachable through the menu button, which is watched instead while the panel is closed.
+
+**The default title bar** is one transparent strip, 60 px tall, over the page background, with the
+children in the order listed under Islands and no border. Give `shell.titlebar` a background and
+a border to make it a solid strip. With islands, the strip stays transparent and each group is a
+card.
 
 **Density** changes padding only: `compact` makes buttons 30 px tall and tightens card and tile
 padding (10 px, 7 px); `comfortable` makes buttons 42 px tall and widens padding (20 px, 12 px).
@@ -228,6 +240,8 @@ pop-out window shows), with a small header: the view's name, an Open button and 
 - The nav tab of the host view still opens the board. Rows share the page height equally; every
   pane is at least 240 px tall and scrolls inside. Views made for a full page (Remote Desktop,
   Map, Settings-like views) still work in a pane but are cramped below about 600 × 400 px.
+- The host view must itself be a pane view, so `wol`, `vpn`, `deploy`, `admin` and `settings`
+  cannot host a board either.
 - The board shows only when the window is wider than 820 px; narrower windows show the host view
   alone. Below 1100 px panes stack.
 
@@ -241,7 +255,10 @@ clipboard). The nav tab of each nav view is `shell.nav.<view id>`.
 Extra styling in a small, safe subset of CSS. The app rewrites every selector to start with its
 own prefix, so the default look comes back the moment the skin is switched off. Skin rules are
 stronger than the app's own rules (they beat the app's `#id` selectors), but lose to inline
-styles.
+styles. Between your own rules normal CSS specificity applies: `[data-ui=…]` and
+`[data-kind=…]` weigh the same, so a rule with more parts wins, and the later rule wins a tie.
+Everything a region draws can be restyled, the dock's background, border and radius included
+(`[data-ui="shell.nav"]`).
 
 ### 7.1 Selectors
 
@@ -266,10 +283,11 @@ any operator other than `=` and `~=`. Values may contain only letters, digits, `
 | --- | --- |
 | `navItem` | Every tab in the side menu / dock (selected tab has `data-state~=selected`) |
 | `button` | Text buttons |
-| `iconButton` | Icon-only buttons |
+| `iconButton` | Icon-only buttons, including the title bar buttons (bell, map, clipboard, …) and `shell.nav.more` in a dock |
 | `card` | Cards (white panels), title bar islands and board panes |
 | `tile` | Small boxes inside cards: Home tiles, Monitor widgets |
-| `tabs` | A row of tabs; `tab` is each tab in it (selected one has `data-state~=selected`) |
+| `tabs` | A row of tabs inside a view or a board pane |
+| `tab` | Each tab in such a row (the selected one has `data-state~=selected`) |
 | `chip` | Small rounded labels and status pills |
 | `banner` | Message strips |
 | `field`, `select`, `toggle` | Text boxes, drop-downs, check boxes and radio buttons |
@@ -277,7 +295,18 @@ any operator other than `=` and `~=`. Values may contain only letters, digits, `
 | `toast` | The short message at the bottom |
 
 Other kinds in the manifest (`ring`, `chart`, `table`, `list`, …) are not tagged yet: rules on
-them match nothing. Elements inside views have no ids; style them through these kinds.
+them match nothing. Elements inside views have no ids; style them through these kinds. Untagged
+parts keep the app's own look and follow only the colour tokens: round check boxes and avatars,
+gauges and charts, and the Files explorer (which keeps its own colours in this version), so a
+request like "square corners everywhere" can only be met for the kinds above. `shell.nav` itself
+has no kind; style it by its id.
+
+**Glass and see-through colours.** With `glass` or rgba backgrounds the real contrast depends on
+what shows through. Keep such backgrounds at least 80 % opaque behind text. Keep animations slow
+and subtle: skins cannot read the reduced-motion setting.
+
+**Modes.** In a mode your skin leaves out, none of the skin applies, skin.css included. In a mode
+it lists, every rule applies unless you start it with `[data-mode=…]`.
 
 ### 7.3 Ids you can target
 
@@ -303,18 +332,26 @@ Allowed on any rule:
 `animation-*`, `filter`, `backdrop-filter`, `opacity` (0.6 or more), `outline`,
 `outline-offset`, `outline-color`, `outline-style`, `outline-width`.
 
-Allowed **only** when every selector of the rule ends in `::before` or `::after` (decorations):
-`content` (only `""` or `url("assets/bg/<file>")`), `display`, `position` (`absolute` or
-`relative`), `inset`, `top`, `right`, `bottom`, `left`, `width`, `height`, `z-index`.
+`position: relative` is allowed on any rule, so a decoration can be placed against its element.
+Cards, tiles, nav tabs, board panes and title bar islands are already positioned.
 
-Everything else is refused, including `width`, `height`, `display` and `position` on real
-elements, `cursor`, `overflow`, `visibility`, `pointer-events`, `fill`, `stroke`, `white-space`,
+Allowed **only** when every selector of the rule contains `::before` or `::after` (decorations):
+`content` (only `""` or `url("assets/bg/<file>")`), `display`, `position: absolute`, `inset`, `top`, `right`, `bottom`, `left`, `width`, `height`, `z-index`.
+
+A decoration on an element sits over that element itself, which is allowed; it must not cover
+a protected part.
+
+Everything else is refused, including `width`, `height`, `display` and `position: absolute` on
+real elements, `cursor`, `overflow`, `visibility`, `pointer-events`, `fill`, `stroke`, `white-space`,
 `z-index` and custom properties (`--x: …`). Icons are drawn with `currentColor`, so colour them
 with `color`.
 
 ### 7.5 Values
 
 - `var(--accent)` and the other variables from section 4 may be read anywhere.
+- Any CSS function is fine inside an allowed property: `linear-gradient`,
+  `repeating-linear-gradient`, `radial-gradient`, `rgba()`, `color-mix()`, `blur()` and so on.
+- `[data-state=selected]` also passes, but use `~=`: an element with two states would not match.
 - `!important` is removed (you do not need it; skin rules already win).
 - `url()` may only name an image in the package: `url("assets/bg/grain.webp")`.
 - The app already draws focus outlines; you may restyle them but not remove them.
@@ -336,6 +373,10 @@ Only `@keyframes name { from {…} to {…} }`, with the same property rules. Us
 [data-kind=card]:hover { border-color: var(--accent); }
 [data-kind=button]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [data-mode=light] [data-kind=tile] { box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+[data-mode=dark] [data-kind=button]:hover { color: #7FE7FF; }
+[data-mode=light] [data-kind=button]:hover { color: #00607A; }
+@keyframes shimmer { from { background-position: 0% 0 } to { background-position: 200% 0 } }
+[data-kind=navItem][data-state~=selected] { background-image: linear-gradient(90deg, transparent, rgba(255,255,255,0.12), transparent); background-size: 200% 100%; animation: shimmer 3s linear infinite; }
 [data-ui="board.pane"]::before { content: ""; position: absolute; inset: 0; border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
 ```
 
@@ -348,9 +389,9 @@ Only `@keyframes name { from {…} to {…} }`, with the same property rules. Us
 | `assets/fonts/<Family>.woff2` | A real WOFF2 font. The family name is the file name: `assets/fonts/Silkscreen.woff2` is used with `"font.body": "Silkscreen, system-ui"`. |
 | `assets/bg/<name>.webp`, `.png` or `.jpg` | A real image, for `background-image` in skin.css. |
 
-Each file at most 2 MB, the whole skin at most 8 MB. Besides the files in sections 3 to 8 the
-package may only hold `notes.md`, `android.json` and `preview/*.png|webp|jpg`, which this
-version ignores; leave them out. Anything else (a README, `.DS_Store`) refuses the import.
+Each file at most 2 MB, the whole skin at most 8 MB. The app also tolerates
+`notes.md`, `android.json` and `preview/*.png|webp|jpg` but ignores them, so do not add them.
+Anything else (a README, `.DS_Store`) refuses the import. `--pack` writes only the allowed files.
 
 ## 9. The rules the app enforces while the skin runs
 
@@ -368,6 +409,7 @@ Also:
 
 Other elements are not watched, and `opacity` down to 0.6 and `transform` are allowed, but the
 intent is the same for everything: nothing may become hard to see, hard to reach or hidden.
+The rules that follow apply to every skin:
 
 1. Never write your own text. A skin has no way to show words; do not try to fake it with images.
 2. Never change what a control does or imitate a control that does not exist.
