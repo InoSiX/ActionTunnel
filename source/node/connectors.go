@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,6 +61,7 @@ type ConnView struct {
 	Events      []string         `json:"events,omitempty"`
 	Raw         map[string]any   `json:"raw,omitempty"` // the numbers behind the tiles, for screens made for this connector
 	Stale       string           `json:"stale,omitempty"` // 0.7.6: the last good view, shown while this refresh failed
+	Cert        string           `json:"cert,omitempty"`  // 1.0: "pinned" when the service's certificate is trusted by fingerprint
 }
 
 type Connector interface {
@@ -115,7 +115,7 @@ func (rt *connRuntime) viewCall(fresh bool) *connViewCall {
 		}
 		v, err := rt.c.View()
 		rt.mu.Lock()
-		if err == nil && v != nil && v.Status != "connecting" {
+		if err == nil && v != nil && v.Status != "connecting" && v.Status != "otp" {
 			rt.last = v
 			rt.everOK = true
 			rt.lastOK = time.Now()
@@ -199,9 +199,8 @@ func newQbit(s map[string]string) *qbit {
 // when the user chose to; traffic stays encrypted but the server is not verified.
 func connTransport(s map[string]string) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	if s["insecure"] == "1" {
-		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	}
+	// 1.0: a certificate pinned with "Trust this certificate" is checked by fingerprint
+	t.TLSClientConfig = trustTLS(s["url"], s["insecure"] == "1")
 	return t
 }
 
@@ -885,7 +884,7 @@ func (a *App) hConnectors(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		safe := map[string]string{}
 		for k, v := range cr.Settings {
-			if k != "pass" && k != "password" && k != "token" && k != "apikey" {
+			if k != "pass" && k != "password" && k != "token" && k != "apikey" && k != "otp" {
 				safe[k] = v
 			}
 		}
@@ -1047,6 +1046,19 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	a.mu.Unlock()
+	pinned := false
+	if rt != nil {
+		pinned = trustGet(rt.rec.Settings["url"]).Pin != ""
+	}
+	// 1.0: says whether the certificate is pinned, on a copy (the kept view stays as it was)
+	writeView := func(v *ConnView) {
+		if v != nil && pinned {
+			c := *v
+			c.Cert = "pinned"
+			v = &c
+		}
+		writeJSON(w, 200, v)
+	}
 	if rt == nil {
 		if isMine {
 			// saved a moment ago: the addon loop picks it up within a second
@@ -1079,7 +1091,7 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if last != nil && ok {
 				st := *last
 				st.Stale = call.err.Error()
-				writeJSON(w, 200, &st)
+				writeView(&st)
 				return
 			}
 			if warming() {
@@ -1089,13 +1101,13 @@ func (a *App) hConnector(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			writeJSON(w, 200, &ConnView{Status: "error", Error: call.err.Error()})
 			return
 		}
-		writeJSON(w, 200, call.v)
+		writeView(call.v)
 	case <-time.After(6 * time.Second):
 		rt.mu.Lock()
 		last, perr := rt.last, rt.err
 		rt.mu.Unlock()
 		if last != nil {
-			writeJSON(w, 200, last)
+			writeView(last)
 			return
 		}
 		if warming() || perr == "" {
@@ -1129,7 +1141,31 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "your account does not have permission for this (connectors.config)")
 		return
 	}
-	err := rt.c.Action(in.Action, in.Items, in.Args)
+	// 1.0: signing in with a 2-step code, trusting a certificate and drive sleep settings
+	// are part of setting the addon up
+	if addonSetupAction[in.Action] && !c.U.can("connectors.config", a.node.NodeID) {
+		fail(w, 403, "your account does not have permission for this (connectors.config)")
+		return
+	}
+	var err error
+	switch in.Action {
+	case "certTrust": // pin the certificate the user was shown (only if it is still the one served)
+		var ci map[string]any
+		if ci, err = addonCertInfo(rt.rec.Settings["url"]); err == nil {
+			if fp, _ := ci["sha256"].(string); fp == "" || !strings.EqualFold(fp, strings.TrimSpace(in.Args["sha256"])) {
+				err = errors.New("the server now shows a different certificate: check it again before trusting it")
+			} else {
+				err = trustEdit(rt.rec.Settings["url"], func(r *addonTrustRec) { r.Pin = fp })
+			}
+		}
+		if err == nil {
+			kickConnectors()
+		}
+	case "certForget":
+		err = trustEdit(rt.rec.Settings["url"], func(r *addonTrustRec) { r.Pin = "" })
+	default:
+		err = rt.c.Action(in.Action, in.Items, in.Args)
+	}
 	a.auditLog(c, "connector."+in.Action, rt.rec.Name+" "+path.Base(strings.Join(in.Items, ",")), err == nil)
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -1137,6 +1173,8 @@ func (a *App) hConnectorAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	okJSON(w)
 }
+
+var addonSetupAction = map[string]bool{"certTrust": true, "certForget": true, "dsmCode": true, "dsmForget": true, "hibernate": true}
 
 // ---------- one item in detail (0.6.6) ----------
 
@@ -1184,6 +1222,16 @@ func (a *App) hConnectorDetail(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Unlock()
 	if rt == nil || rt.c == nil {
 		fail(w, 404, "this addon is not running on this device (it may still be starting)")
+		return
+	}
+	// 1.0: the certificate the service shows, for "Trust this certificate"
+	if q.Get("item") == "cert" {
+		ci, err := addonCertInfo(rt.rec.Settings["url"])
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"tab": "", "data": ci})
 		return
 	}
 	d, ok := rt.c.(Detailer)
