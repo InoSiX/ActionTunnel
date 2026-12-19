@@ -955,6 +955,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/startup/action", node("services.control", a.hStartupAction))
 	m.HandleFunc("POST /api/power", node("", a.hPower))
 	m.HandleFunc("GET /api/power", node("", a.hPowerState))
+	m.HandleFunc("GET /api/power/sleepcheck", node("", a.hSleepCheck))
 	m.HandleFunc("GET /api/wol/readiness", node("metrics.view", a.hWolReadiness))
 	m.HandleFunc("POST /api/wol/fix", node("devices.config", a.hWolFix))
 	m.HandleFunc("GET /api/tools/wol", node("metrics.view", a.hWolDiag))

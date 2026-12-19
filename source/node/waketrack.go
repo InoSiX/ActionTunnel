@@ -12,6 +12,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -22,6 +24,100 @@ type wakeTrack struct {
 	At    int64  `json:"at"`    // when the packet was sent
 	State string `json:"state"` // waking, awake, failed
 	Done  int64  `json:"done,omitempty"`
+	// 0.10.0: how long this device usually takes to come online (seconds, 0 = not known yet)
+	Avg int `json:"avg,omitempty"`
+}
+
+// ---------- how long a device takes to wake (0.10.0) ----------
+//
+// The relay holder times each wake-up it follows, from the packet to the device being
+// online, and keeps the last wakeStatKeep times in a replicated "wakestat" record, so that
+// every app can say "usually takes 25 seconds" and count down while it wakes.
+
+type wakeStatRec struct {
+	Secs []int `json:"secs"` // newest last
+}
+
+const wakeStatKeep = 10
+
+// wakeAvgLocked: the average wake time of a device in seconds, 0 when never timed. Caller holds a.mu.
+func (a *App) wakeAvgLocked(id string) int {
+	st := decode[wakeStatRec](a.recGet("wakestat", id))
+	if st == nil || len(st.Secs) == 0 {
+		return 0
+	}
+	sum := 0
+	for _, x := range st.Secs {
+		sum += x
+	}
+	return (sum + len(st.Secs)/2) / len(st.Secs)
+}
+
+// wakeTimesLocked: the number of timed wake-ups. Caller holds a.mu.
+func (a *App) wakeTimesLocked(id string) int {
+	if st := decode[wakeStatRec](a.recGet("wakestat", id)); st != nil {
+		return len(st.Secs)
+	}
+	return 0
+}
+
+// recordWake adds one timed wake-up.
+func (a *App) recordWake(id string, secs int) {
+	if secs < 1 || secs > int(wakeWait.Seconds()) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := decode[wakeStatRec](a.recGet("wakestat", id))
+	if st == nil {
+		st = &wakeStatRec{}
+	}
+	st.Secs = append(st.Secs, secs)
+	if len(st.Secs) > wakeStatKeep {
+		st.Secs = st.Secs[len(st.Secs)-wakeStatKeep:]
+	}
+	if err := a.recPut("wakestat", id, st, false, "", nil); err != nil {
+		logf("wake time of %s not saved: %v", id, err)
+	}
+}
+
+// validWakeStat: written by a device of the cluster, small, with sane times.
+func (a *App) validWakeStat(r, prev *Record) error {
+	if a.recGet("node", r.Origin) == nil && r.Origin != a.node.NodeID {
+		return errors.New("unknown device")
+	}
+	if r.Del {
+		return nil
+	}
+	st := decode[wakeStatRec](r)
+	if st == nil || len(r.Data) > 512 || len(st.Secs) > wakeStatKeep {
+		return errors.New("bad wake time record")
+	}
+	for _, x := range st.Secs {
+		if x < 1 || x > int(wakeWait.Seconds()) {
+			return errors.New("bad wake time")
+		}
+	}
+	return nil
+}
+
+// wakeTypical: the sentence apps show when a wake-up is sent.
+func wakeTypical(name string, avg, n int) string {
+	if avg <= 0 {
+		return name + " has not been timed yet; this wake-up will be."
+	}
+	w := "wake-ups"
+	if n == 1 {
+		w = "wake-up"
+	}
+	return fmt.Sprintf("%s typically takes about %s to respond (last %d %s).", name, secsText(avg), n, w)
+}
+
+func secsText(s int) string {
+	if s < 90 {
+		return fmt.Sprintf("%d seconds", s)
+	}
+	return fmt.Sprintf("%d min %d s", s/60, s%60)
 }
 
 var wakes = struct {
@@ -86,7 +182,9 @@ func (a *App) followWake(id, by string, at int64) {
 	wakes.Unlock()
 	a.mu.Lock()
 	was := a.isOnline(id)
+	t.Avg = a.wakeAvgLocked(id)
 	a.mu.Unlock()
+	sawOff := !was // only a device seen offline gives a wake time
 	go func() {
 		for {
 			time.Sleep(3 * time.Second)
@@ -99,14 +197,23 @@ func (a *App) followWake(id, by string, at int64) {
 			if on && !was || (on && time.Since(time.Unix(start, 0)) > 20*time.Second) {
 				wakes.Lock()
 				t.State, t.Done = "awake", time.Now().Unix()
+				avg := t.Avg
 				wakes.Unlock()
+				took := int(time.Since(time.Unix(start, 0)).Round(time.Second).Seconds())
 				if holder {
-					a.raiseFor(a.wakeUsers(id), "wake", name, name+" is awake", name+" woke up ("+wakeWho(by)+", after "+time.Since(time.Unix(start, 0)).Round(time.Second).String()+").", "info")
+					usual := ""
+					if sawOff && avg > 0 {
+						usual = ", usually " + secsText(avg)
+					}
+					if sawOff {
+						a.recordWake(id, took)
+					}
+					a.raiseFor(a.wakeUsers(id), "wake", name, name+" is awake", name+" woke up ("+wakeWho(by)+", after "+secsText(took)+usual+").", "info")
 				}
 				return
 			}
 			if !on {
-				was = false
+				was, sawOff = false, true
 			}
 			if time.Since(time.Unix(start, 0)) > wakeWait {
 				wakes.Lock()

@@ -400,10 +400,10 @@ async function tileDetail(t){const m=MG.m,T=TILES[t.type],n=nodeById(S.node);if(
 function wakeTargets(){return (S.site.nodes||[]).filter(n=>n.id!==S.node&&can("power.wake",n.id)).map(n=>({id:n.id,name:n.name,node:n})).concat((S.site.wakeDevices||[]).map(d=>({id:d.id,name:d.name})))}
 function wakeTileHTML(t){const l=wakeTargets(),d=l.find(x=>x.id===t.pick)||(!t.pick&&l[0]);if(!d)return '<p class="xs muted">No device to wake. Cluster Nodes and the devices saved for Wake-on-LAN (Admin › Devices) can be picked from the tile menu.</p>';
  const n=d.node,on=n&&n.online,waking=n&&n.waking&&n.waking.state==="waking";
- const st=on?'<span class="good">Online</span>':waking?'<span class="warn">Waking…</span>':n&&n.noWake?"Wake-on-LAN off":n?esc(offLabel(n)):"Press to wake";
+ const st=on?'<span class="good">Online</span>':waking?wakePill(n,"warn"):n&&n.noWake?"Wake-on-LAN off":n?esc(offLabel(n)):"Press to wake";
  return `<button class="btn ghost wolw" data-act="wakeAsk" data-arg="${esc(d.id)}" ${on?"disabled":""} title="${on?esc(d.name)+" is online":"Wake "+esc(d.name)}"><span class="fitv ${on?"good":"acc"}">${svg("bolt",16)} ${esc(d.name)}</span><span class="fitl muted">${st}</span></button>`}
 ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;
- if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.`,"Wake"))return;ACT.wake(a)};
+ if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.${d.node&&d.node.wakeAvg?` It usually takes about ${d.node.wakeAvg} seconds to respond.`:""}`,"Wake"))return;ACT.wake(a)};
 
 // ---------- Single-tile pop-out ("#/pop/tile/<node>/<tileId>") & tile right-click menu ----------
 document.addEventListener("contextmenu",e=>{if(S.view!=="monitor"&&S.view!=="tile")return;
