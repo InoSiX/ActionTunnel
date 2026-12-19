@@ -99,13 +99,15 @@ async function xfMount(V,pop){XF.pop=pop;
   <div class="xtop">
    <button class="xb" data-xf="back" title="Back (Alt+Left)" aria-label="Back">${svg("back",16)}</button><button class="xb" data-xf="fwd" title="Forward (Alt+Right)" aria-label="Forward">${svg("fwd",16)}</button><button class="xb" data-xf="up" title="Up (Backspace)" aria-label="Up">${svg("upw",16)}</button><button class="xb" data-xf="home" title="Home: all devices" aria-label="Home">${svg("home",16)}</button>
    <label class="xsearch">${svg("search",14)}<input type="search" id="xq" placeholder="Filter this folder, e.g. .mkv or *2024*" aria-label="Filter the active pane"></label>
-   <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button>${xfCanPublish()?`<button class="xb" data-xf="publish" title="Publish a folder: share a folder on the selected device in Action Tunnel" aria-label="Publish a folder">${svg("pubfolder",16)}</button>`:""}<button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
-   <span class="xsep"></span><span class="xsys">${sysChkHTML()}</span><span class="xsep"></span>${pop?"":`<button class="xb" data-xf="classic" title="Back to the classic view (two lists)" aria-label="Classic view">${svg("list",16)}</button><button class="xb" data-xf="popout" title="Open in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}<button class="xb" data-xf="tree" aria-pressed="${XF.tree}" title="Folder tree: browse every device's folders in the side bar" aria-label="Folder tree">${svg("ftree",16)}</button><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>
+   <button class="xb" data-xf="mkdir" title="New folder in the active pane" aria-label="New folder">${svg("folderplus",16)}</button><button class="xb" data-xf="upload" title="Upload files from this computer to the active pane" aria-label="Upload">${svg("up",16)}</button><button class="xb" data-xf="refresh" title="Refresh (F5)" aria-label="Refresh">${svg("refresh",16)}</button>
+   <span class="xsep"></span><span class="xsys">${sysChkHTML()}</span><span class="xsep"></span>${pop?"":`<button class="xb" data-xf="classic" title="Back to the classic view (two lists)" aria-label="Classic view">${svg("list",16)}</button><button class="xb" data-xf="popout" title="Open in a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}<button class="xb" data-xf="tree" aria-pressed="${XF.tree}" title="Folder tree: browse every device's folders in the side bar" aria-label="Folder tree">${svg("ftree",16)}</button><button class="xb" data-xf="swap" title="Swap source and destination" aria-label="Swap panes">${svg("swap",16)}</button><button class="xb" data-xf="info" aria-pressed="${XF.info}" title="Info pane" aria-label="Info pane">${svg("panel",16)}</button>${xfCanPublish()&&!pop?`<span class="xsep"></span><button class="xb xpubb" data-xf="publish" title="Publish a folder: share a folder on the selected device in Action Tunnel">${svg("pubfolder",16)}<span>Publish</span></button>`:""}
   </div>
   <div class="xmid"><nav class="xside" id="xside" aria-label="Places"></nav>
    <div class="xpanes"><section class="xpane" id="xp0" data-i="0"></section><section class="xpane" id="xp1" data-i="1"></section></div>
    <aside class="xinfo" id="xinfo" aria-label="Info"></aside></div>
   <div class="xstat" id="xstat"></div></div>`;
+ // after 0.9.9: Publish lives in the title bar: the bar above (Files tab) or the window's own
+ if(pop&&xfCanPublish()){const slot=$("#pbtools");if(slot!==NOWHERE)slot.innerHTML=`<button class="pbpub" data-act="xfPublish" data-arg="" title="Publish a folder: share a folder on the selected device in Action Tunnel">${svg("pubfolder",16)}<span>Publish</span></button>`}
  xfSide();xfStatus();[0,1].forEach(i=>xfLoad(i));xfWire(V);sysChkWire(V,()=>{if(XF.tc)XF.tc.clear();[0,1].forEach(i=>xfLoad(i));xfSide()});xfProbe();S.timers.push(setInterval(()=>{if(!document.hidden)xfProbe()},60000));
  S.timers.push(setInterval(()=>{if(document.hidden||XD.src)return;[0,1].forEach(xfWatch)},4000));
  every(3000,async()=>{if(!$("#xstat").isConnected)return;try{const r=await api("/api/jobs");XF.jobs=r.jobs.filter(j=>!j.finished);xfStatus()}catch(e){}})};
@@ -150,16 +152,33 @@ function xfIcon(P,e,sz){
  const vt=!P.cached&&sz>=48&&xfVidThumb(P,e.name);
  if(!P.cached&&(xfThumbable(e.name)||vt)&&sz>=48)return `<span class="xthumb${vt?" vid":""}" style="height:${sz}px"><img decoding="async" alt="" data-thumb="/api/fs/thumb?loc=${encodeURIComponent(joinLoc(P.loc,e.name))}">${vt?`<i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i>`:""}</span>`;
  return xfPage(sz,e)}
+// after 0.9.9: thumbnails come by fetch (not <img src>) so a slow or stuck one cannot hold the
+// queue for ever (45 s, then the next goes), the answers are kept for the page (a pane that
+// redraws, for example when a NAS writes its own thumbnails into @eaDir, shows them at once
+// instead of asking again), and a refusal says why on the tile.
+XF.tcache=new Map();
+function xfThumbDone(u,v){XF.tcache.delete(u);XF.tcache.set(u,v);
+ while(XF.tcache.size>600){const k=XF.tcache.keys().next().value,o=XF.tcache.get(k);if(o&&o.url)URL.revokeObjectURL(o.url);XF.tcache.delete(k)}}
+function xfThumbShow(u){const v=XF.tcache.get(u);if(!v)return;
+ $$("img[data-thumb]").forEach(im=>{if(im.dataset.thumb!==u)return;delete im.dataset.thumb;
+  if(v.url){im.src=v.url;return}
+  const c=im.closest(".xic"),t=im.closest("[data-n]");if(t&&v.err&&!/No preview/.test(t.title))t.title+=" · No preview: "+v.err;if(c)c.innerHTML=c.dataset.f||""})}
 function xfThumbPump(){XF.tin=XF.tin||0;XF.tq=XF.tq||[];
- while(XF.tin<3&&XF.tq.length){const im=XF.tq.shift();if(!im.isConnected||!im.dataset.thumb)continue;
-  const u=im.dataset.thumb;delete im.dataset.thumb;XF.tin++;
-  const done=()=>{XF.tin=Math.max(0,XF.tin-1);xfThumbPump()};
-  im.onload=done;im.onerror=()=>{const c=im.closest(".xic");if(c)c.innerHTML=c.dataset.f;done()};im.src=u}}
+ while(XF.tin<4&&XF.tq.length){const im=XF.tq.shift();if(!im.isConnected||!im.dataset.thumb)continue;
+  const u=im.dataset.thumb;if(XF.tcache.has(u)&&!XF.tcache.get(u).busy){xfThumbShow(u);continue}if(XF.tcache.has(u))continue;
+  XF.tin++;XF.tcache.set(u,{busy:1});const ac=new AbortController(),to=setTimeout(()=>ac.abort(),45000);
+  fetch(u,{credentials:"same-origin",signal:ac.signal}).then(async r=>{
+    if(r.ok&&/^image\//.test(r.headers.get("content-type")||""))return {url:URL.createObjectURL(await r.blob())};
+    let m="";try{m=(await r.json()).error||""}catch(e){}return {err:m||("error "+r.status),at:Date.now()}})
+   .catch(e=>({err:ac.signal.aborted?"it took too long":"the device did not answer",at:Date.now()}))
+   .then(v=>{clearTimeout(to);xfThumbDone(u,v);xfThumbShow(u);XF.tin=Math.max(0,XF.tin-1);xfThumbPump()})}}
 function xfThumbQueue(el){const body=el.querySelector(".xbody");if(!body)return;const imgs=[...body.querySelectorAll("img[data-thumb]")];if(!imgs.length)return;
  XF.tq=(XF.tq||[]).filter(x=>x.isConnected);
+ // known ones (loaded, or refused less than 5 minutes ago) show at once
+ const now=Date.now(),wait=[];imgs.forEach(im=>{const v=XF.tcache.get(im.dataset.thumb);if(v&&v.at&&now-v.at>300000)XF.tcache.delete(im.dataset.thumb);if(v&&!v.busy&&XF.tcache.has(im.dataset.thumb))xfThumbShow(im.dataset.thumb);else wait.push(im)});
  const enq=im=>{if(im.dataset.thumb&&!XF.tq.includes(im))XF.tq.push(im);xfThumbPump()};
- if(typeof IntersectionObserver==="function"){const io=new IntersectionObserver(ents=>{for(const en of ents)if(en.isIntersecting){io.unobserve(en.target);enq(en.target)}},{root:body,rootMargin:"200px"});imgs.forEach(im=>io.observe(im))}
- else imgs.forEach(enq)}
+ if(typeof IntersectionObserver==="function"){const io=new IntersectionObserver(ents=>{for(const en of ents)if(en.isIntersecting){io.unobserve(en.target);enq(en.target)}},{root:body,rootMargin:"200px"});wait.forEach(im=>io.observe(im))}
+ else wait.forEach(enq)}
 function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;const list=XF.view==="list",z=list?20:XF.zoom,vis=xfVisible(P);
  const fav=XF.favs.includes(P.loc);
  const bad=xfBad(P.loc);el.classList.toggle("act",XF.act===i);el.classList.toggle("bad",!!bad);el.dataset.dloc=xfLocRoot(P.loc)&&!P.cached?P.loc:"";
@@ -185,7 +204,6 @@ function xfSide(){const el=$("#xside");if(!el.isConnected)return;const cur=XF.pa
   (XF.favs.length?`<div class="xsh">Favorites</div>`+XF.favs.map(l=>it(l,`<span class="xsic" style="color:#f5c542">${svg("star",15)}</span>`,xfLabel(l),xfBad(l)?`<small class="xred" title="${esc(xfBadLabel(xfBad(l)))}">${svg("warn",14)}</small>`:"",xfBad(l)?"fav unav":"fav")).join(""):"")+
   `<div class="xsh">Devices${XF.tree?" · folder tree":""}</div>`+(XF.tree?xfTreeHTML(cur):XF.roots.nodes.slice().sort((a,b)=>(b.id===self)-(a.id===self)).map(n=>{const nd=nodeById(n.id)||n,open=n.id===self||XF.panes.some(P=>P.loc===("n/"+n.id)||P.loc.startsWith("n/"+n.id+"/"));
    return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,(n.id===self?'<small>this PC</small>':"")+(n.online?"":'<i class="dot off"></i>'))+(open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,xfBad(`n/${n.id}/${f}`)?`<small class="xred" title="${esc(xfBadLabel(xfBad(`n/${n.id}/${f}`)))}">${svg("warn",14)}</small>`:"",xfBad(`n/${n.id}/${f}`)?"sub unav":"sub")).join(""):"")}).join(""))+
-  (xfCanPublish()&&!XF.tree?`<button class="xsi xpub" data-xf="publish" title="Publish a folder on the selected device"><span class="xsic">${svg("pubfolder",16)}</span><span class="ell">Publish a folder…</span></button>`:"")+
   (XF.roots.storage.length?`<div class="xsh">Storage</div>`+XF.roots.storage.map(s=>it("s/"+s.id,`<span class="xsic">${svg(s.type==="cloud"?"cloud":"nas",16)}</span>`,s.name,s.free?`<small>${bytes(s.free)} free</small>`:"")).join(""):"")}
 
 // ---- the Info pane: a preview and the details of what is selected ----
@@ -413,6 +431,8 @@ body.popwin.xferpop main{padding:0;gap:0;flex:1 1 auto;min-height:0}body.xferpop
 .xw{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:calc(100vh - 40px);background:var(--xbg);color:var(--xtext);font-size:13px;user-select:none}
 .xw.inline{height:calc(100vh - 96px);min-height:420px;border-radius:12px;overflow:hidden;border:1px solid var(--xline)}
 .xtop{display:flex;align-items:center;gap:4px;padding:6px 10px 8px}
+.xb.xpubb{width:auto;padding:0 12px;gap:6px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--accent)}.xb.xpubb:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--accent)}
 .xb{width:34px;height:32px;border:0;border-radius:6px;background:none;color:var(--xtext);display:inline-grid;place-items:center;flex:none;cursor:pointer}
 .xb:hover:not(:disabled){background:var(--xhov)}.xb:disabled{opacity:.35;cursor:default}.xb[aria-pressed=true]{background:var(--xhov);color:var(--accent)}.xb.sm{width:28px;height:26px}
 .xsep{width:1px;height:18px;background:var(--xline);margin:0 6px;flex:none}

@@ -398,6 +398,7 @@ func (r *asusConn) Poll() ([]connEvent, error) {
 		return nil, err
 	}
 	go r.backupTick()
+	go r.routesTick() // 0.9.10: the router's static routes (routes.go)
 	var cl map[string]json.RawMessage
 	json.Unmarshal(m["get_clientlist"], &cl)
 	now := map[string]bool{}

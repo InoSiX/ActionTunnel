@@ -499,6 +499,10 @@ VIEWS.drop = function (V) {
             </select>
           </label>
         </div>
+        <label class="row small ${linkDefault(cfg) === "direct" ? "hide" : ""}" id="shKeepWrap" style="gap:8px;align-items:center">
+          <input type="checkbox" id="shKeepTun">
+          <span>Keep the link and tunnel open until it expires <span class="muted">(otherwise both close once a guest has downloaded everything)</span></span>
+        </label>
         ${linkWarnHTML(linkDefault(cfg) === "direct")}
         <p class="crit small hide" id="shErr"></p>
       </div>
@@ -509,6 +513,8 @@ VIEWS.drop = function (V) {
 
     d.querySelectorAll("[data-x]").forEach(b => b.onclick = close);
     wireLinkType(d);
+    const ltSel = d.querySelector("#shLinkType");
+    ltSel.addEventListener("change", () => d.querySelector("#shKeepWrap").classList.toggle("hide", ltSel.value === "direct"));
     sysChkWire(d, () => renderList());
     d.querySelector("#shMk").onclick = async () => {
       if (!curPath) return;
@@ -615,6 +621,7 @@ VIEWS.drop = function (V) {
           title: d.querySelector("#shTitle").value.trim(),
           hours: +d.querySelector("#shHours").value,
           maxUses,
+          keepTunnel: d.querySelector("#shKeepTun").checked,
           ...linkBody(cfg, d.querySelector("#shLinkType").value)
         });
         close();
@@ -731,14 +738,16 @@ VIEWS.drop = function (V) {
           { key: "port", label: "Dedicated Port", type: "number", value: cfg.port || 47116, min: 1024, max: 65535 },
           { key: "proxyName", label: "Default Reverse Proxy Name", value: cfg.proxyName || "drop", placeholder: "drop" },
           { key: "defaultTunnel", label: "Default Zero-Account Tunnel", type: "select", value: cfg.defaultTunnel || "cloudflare", options: TUNNEL_OPTS },
-          { key: "tunnelByDefault", label: "Offer & enable tunnel by default when generating links", type: "check", value: cfg.tunnelByDefault !== false }
+          { key: "tunnelByDefault", label: "Offer & enable tunnel by default when generating links", type: "check", value: cfg.tunnelByDefault !== false },
+          { key: "dlStreams", label: "Parallel downloads per file for Send links (1 to 16; more is faster on slow or far-away connections)", type: "number", value: cfg.dlStreams || 6, min: 1, max: 16 }
         ],
         onOk: async v => {
           await api("/api/drop/config", "POST", {
             port: +v.port,
             proxyName: v.proxyName,
             defaultTunnel: v.defaultTunnel,
-            tunnelByDefault: !!v.tunnelByDefault
+            tunnelByDefault: !!v.tunnelByDefault,
+            dlStreams: +v.dlStreams || 6
           });
           toast("File Drop settings saved");
           await load();

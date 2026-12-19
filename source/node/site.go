@@ -133,6 +133,9 @@ type NodeRec struct {
 	// from the internet last arrived at (egress.go)
 	OutIP string `json:"outIp,omitempty"`
 	InIP  string `json:"inIp,omitempty"`
+	// 0.9.10: static routes to other home networks (routes.go), and the adapter picked for the VPN
+	Routes []RouteInfo `json:"routes,omitempty"`
+	VPNIP  string      `json:"vpnIp,omitempty"`
 }
 
 // siteNameForLocked: the dynamic DNS name to reach a device from outside. A device
