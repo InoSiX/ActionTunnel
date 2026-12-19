@@ -1092,3 +1092,10 @@ func publishFingerprint(fp string) {
 		os.Rename(tmp, filepath.Join(dir, "cert-fingerprint"))
 	}
 }
+
+// osRoutes (0.9.10): the IPv4 routes through a gateway, from /proc/net/route (routes.go keeps
+// the static ones to other home networks).
+func osRoutes() []RouteInfo {
+	b, _ := os.ReadFile("/proc/net/route")
+	return parseProcRoutes(string(b))
+}
