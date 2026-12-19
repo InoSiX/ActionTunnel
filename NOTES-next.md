@@ -23,6 +23,15 @@
 - **The VPN passes them.** Networks reached by the Cluster Master's own static routes or the router's are added to the VPN's home networks, so a phone away from home reaches them too.
 - **Settings › Cluster › Connection › Other home networks (static routes)** lists what was found, by device, with "router" and "VPN" marks.
 
+## Files
+- **Publish is in the title bar.** In the Files tab it is a labelled Publish button at the right end of the explorer's top bar; in the file transfer window it sits in the window's own title bar. The "Publish a folder…" link under the devices in the side bar is gone (right-click on a device's page still offers it).
+- **Thumbnails.** The Copies window of Duplicate files never loaded its thumbnails; it does now (pictures, and videos where the device has ffmpeg). In the file transfer window a slow or stuck thumbnail (for example from a busy NAS) no longer holds up the rest: each gets 45 seconds, then the next goes. Loaded thumbnails are kept while the window is open, so a pane that redraws shows them at once, and a file with no preview says why when the mouse rests on it. A NAS writing its own thumbnails into @eaDir no longer makes the open folder redraw every few seconds.
+
+## Duplicate files
+- **Copies window: one title bar.** In the Windows app the window had a second title bar above its own when not maximised; it is now frameless like the file transfer window.
+- **No browsing in the Copies window.** Each column stays at its copy's folder. Clicking a folder copies its path (the real path on the device for admins, else Shared folder/sub); the copy button in each column's header and right-click do the same.
+- **Open the files.** Double-click a file to open it in Action Tunnel when it has a viewer (pictures, videos, music, PDF, text), or else on its PC. Right-click offers Open/Play in Action Tunnel, Open on this PC (or on the PC that holds it), Open in an app on this PC for video and music, Download and Copy file path.
+- **Ignore files smaller than** starts at 10 MB.
 ## Monitor and widgets
 - **Number over its unit.** When a reading and its unit don't fit on one line (a fan over 999 rpm in a narrow tile), the unit now goes under the number and both lines are centred, in every Monitor tile, instead of the unit breaking off on its own. In a "name … value" row the name shortens (…) first. A big single value that needs two lines gets smaller until it fits. The Android Home tiles do the same.
 - **Phones on Monitor.** While a phone has not reported yet, its tiles show a loading animation and one line above them says the phone is being asked (it is asked at once), instead of a red error in every tile. Phone tiles reflow their lines at any size instead of being shrunk. Double-clicking a phone tile opens that phone's readings (it opened System info of a PC). Wi-Fi signal (with Excellent/Good/Fair/Weak) and link speed show again: the phone's app lost them while the VPN was on, because it only looked at the VPN network.
