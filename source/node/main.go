@@ -244,6 +244,7 @@ type App struct {
 	candSince   time.Time
 	relayChg    relayChange // last relay holder change, shown to clients
 	hb          holdBack    // 0.8.7: why the chosen primary does not hold the relay (holdlog.go)
+	beat        beatState   // heartbeat: Primary/Secondary heartbeat (heartbeat.go)
 	rc          *recovState // 0.8.4: the recovery chain, read from the database (recovery.go)
 	lockApplied int         // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
 	cardGen     int         // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
@@ -576,6 +577,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.netChangeLoop()
 	go a.folderSyncLoop()
 	go a.holderWatch()
+	go a.heartbeatLoop() // heartbeat: Primary/Secondary heartbeat, 3 misses hand over
 	go a.updateLoop()
 	go a.checkUpdateResult()
 	siteDiskMatch = a.matchDisk
@@ -698,6 +700,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/init", a.dropMasterOnly(a.hDropInit))
 	m.HandleFunc("POST /api/drop/chunk", a.dropMasterOnly(a.hDropChunk))
 	m.HandleFunc("POST /api/drop/complete", a.dropMasterOnly(a.hDropComplete))
+	m.HandleFunc("POST /api/drop/share/status", a.dropMasterOnly(a.hDropShareStatus))
 	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
@@ -736,6 +739,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
+	m.HandleFunc("POST /api/peer/heartbeat", a.peer(a.hPeerHeartbeat))
+	m.HandleFunc("POST /api/peer/beatdown", a.peer(a.hPeerBeatDown))
 	m.HandleFunc("GET /api/peer/fdcert", a.peer(a.hPeerFDCert))           // the front door certificate, for the Secondary
 	m.HandleFunc("GET /api/peer/clustercert", a.peer(a.hPeerClusterCert)) // 0.9.3: the cluster's certificate, for the other Cluster Master
 	m.HandleFunc("POST /api/peer/clip", a.peer(a.hPeerClip))
@@ -829,6 +834,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/vpn/diag", site("", a.hVPNDiag))
 	m.HandleFunc("GET /api/vpn/portcheck", node("", a.hVPNPortCheck))
 	m.HandleFunc("POST /api/vpn/repair", site("", a.hVPNRepair))
+	m.HandleFunc("GET /api/net/routes", site("", a.hNetRoutes)) // 0.9.10: static routes on the home network (routes.go)
 	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
 	m.HandleFunc("GET /api/diag/site", site("net.diag", a.hDiagSite))
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))

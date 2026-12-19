@@ -317,7 +317,12 @@ func (a *App) asusForward(connID string, ext, port int) error {
 	a.mu.Unlock()
 	var may func(string) bool
 	if sec != "" {
-		may = a.frontDoorStealable // with the hand-off: only from a device whose front door is gone
+		may = func(to string) bool { // with the hand-off: only from a device whose front door is gone
+			if h, _, err := net.SplitHostPort(to); err == nil && ownAddr(h) {
+				return true // 0.9.9: this device's other adapter (Dual NIC functions moved)
+			}
+			return a.frontDoorStealable(to)
+		}
 	}
 	list, changed, err := fdVtsPlan(v.list, ext, v.ip, port, v.fields, may)
 	if err != nil {

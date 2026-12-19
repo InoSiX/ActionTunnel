@@ -74,6 +74,10 @@ func (a *App) holderWatch() {
 		// (relayHolder already waits a minute before handing the relay back to a device
 		// that recovered.)
 		stable := time.Since(a.candSince) >= 20*time.Second
+		// heartbeat: three missed heartbeats in a row were the confirmation (heartbeat.go)
+		if prev != "" && h != prev && a.beatDownRecentLocked(prev) {
+			stable = true
+		}
 		switch {
 		case prev == "" && !stable:
 			a.mu.Unlock() // the first reading also waits until presence has settled
@@ -112,6 +116,8 @@ func (a *App) holderWatch() {
 				} else {
 					why = fromName + " counts as a laptop, and " + toName + " is not one"
 				}
+			case a.beatDownRecentLocked(prev) && !a.isOnline(prev):
+				why = fmt.Sprintf("%s missed %d heartbeats in a row", fromName, beatMisses)
 			case a.isSeen(prev) && a.notAnswering(prev):
 				why = fromName + " stopped answering"
 			case !a.isOnline(prev):

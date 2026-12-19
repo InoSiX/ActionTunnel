@@ -51,15 +51,15 @@ import (
 // FrontDoorCfg is the site's front door, saved as the signed "settings" record "frontdoor"
 // (the master only). Older devices read it as empty site settings and ignore it.
 type FrontDoorCfg struct {
-	On      bool     `json:"fdOn"`
-	Port    int      `json:"fdPort,omitempty"` // the outside port; 443 when 0
-	Name    string   `json:"fdName,omitempty"` // the address's name; the certificate's or the cluster's internet name when empty
-	Cert    string   `json:"fdCert,omitempty"` // "cluster" (default; "asus" before 0.9.3), "paste", "self"
-	Conn    string   `json:"fdConn,omitempty"` // the ASUS router addon for its port forward ("" = the first one); before 0.9.3 also the certificate's
-	CertPEM string   `json:"fdCertPem,omitempty"`
-	KeyPEM  string   `json:"fdKeyPem,omitempty"`
-	Paths   []FDPath `json:"fdPaths,omitempty"`
-	NoHandoff bool `json:"fdNoHandoff,omitempty"` // the Secondary does not take over when the Primary is down
+	On        bool     `json:"fdOn"`
+	Port      int      `json:"fdPort,omitempty"` // the outside port; 443 when 0
+	Name      string   `json:"fdName,omitempty"` // the address's name; the certificate's or the cluster's internet name when empty
+	Cert      string   `json:"fdCert,omitempty"` // "cluster" (default; "asus" before 0.9.3), "paste", "self"
+	Conn      string   `json:"fdConn,omitempty"` // the ASUS router addon for its port forward ("" = the first one); before 0.9.3 also the certificate's
+	CertPEM   string   `json:"fdCertPem,omitempty"`
+	KeyPEM    string   `json:"fdKeyPem,omitempty"`
+	Paths     []FDPath `json:"fdPaths,omitempty"`
+	NoHandoff bool     `json:"fdNoHandoff,omitempty"` // the Secondary does not take over when the Primary is down
 }
 
 // FDPath: a web page on the home network under a name of the front door.
@@ -181,6 +181,16 @@ var fd = struct {
 	srv       *http.Server
 }{}
 
+// fdWake ends the front door loop's wait early (a changed setting, here or from a peer).
+var fdWake = make(chan struct{}, 1)
+
+func fdWakeUp() {
+	select {
+	case fdWake <- struct{}{}:
+	default:
+	}
+}
+
 func (a *App) frontDoorPort() int { return a.node.Port + 5 }
 
 // frontDoorLoop starts and stops the front door as the setting changes, keeps its
@@ -232,11 +242,28 @@ func (a *App) frontDoorLoop() {
 			}
 		}
 		wasOn, holderWas = on, holder
-		time.Sleep(30 * time.Second)
+		select {
+		case <-fdWake:
+			time.Sleep(300 * time.Millisecond) // let the saving request finish
+			lastMap = time.Time{}              // a changed setting may move the port: map it again now
+		case <-time.After(30 * time.Second):
+		}
 	}
 }
 
+// fdStartMu: the loop and a saved change (frontDoorKick) may both start the front door at
+// once; the second must not fail on the port the first just took and report it as an error.
+var fdStartMu sync.Mutex
+
 func (a *App) frontDoorStart(port int) {
+	fdStartMu.Lock()
+	defer fdStartMu.Unlock()
+	fd.Lock()
+	running := fd.srv != nil
+	fd.Unlock()
+	if running {
+		return
+	}
 	a.mu.Lock()
 	own := a.cert
 	root := a.rootH
