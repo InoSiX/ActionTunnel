@@ -248,6 +248,13 @@ object NativeVoice {
                 ScreenViewer.frame(sess, key, b, 9, b.size - 9)
                 return
             }
+            // 1.0: a shared screen's sound: [FF FF FF FE][session 4][Opus]; played like a voice of
+            // its own (bit 40 set), at that person's volume
+            if (b.size > 8 && b[0] == (-1).toByte() && b[1] == (-1).toByte() && b[2] == (-1).toByte() && b[3] == (-2).toByte()) {
+                val sess = ByteBuffer.wrap(b, 4, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffffffffL
+                if (!deaf && sess !in sessMuted && hiddenShares[sess] != true && sess !in shareSoundOff) Speaker.frame(sess or SHARE_SOUND, b, 8, b.size - 8)
+                return
+            }
             if (b.size < 6) return
             markSound()
             if (deaf) return
@@ -364,7 +371,7 @@ object NativeVoice {
         val want = active.isNotEmpty()
         if (want != videoWanted) {
             videoWanted = want
-            send(jobj("t" to "video", "on" to want))
+            send(jobj("t" to "video", "on" to want, "audio" to true))
         }
         watchedCodecs.keys.filter { it !in active }.forEach { watchedCodecs.remove(it) }
         active.forEach { (s, codec) ->
@@ -374,6 +381,10 @@ object NativeVoice {
             }
         }
     }
+
+    /** 1.0: people whose screen sound is turned off here. */
+    val shareSoundOff: MutableSet<Long> = ConcurrentHashMap.newKeySet<Long>()
+    fun setShareSound(session: Long, on: Boolean) { if (on) shareSoundOff.remove(session) else shareSoundOff.add(session); tick++ }
 
     fun isShareHidden(session: Long) = hiddenShares[session] == true
     fun setShareHidden(session: Long, hide: Boolean) {
@@ -531,6 +542,9 @@ object VoiceNotify {
  * back after a few seconds, and the next words started with a gap and a route change (heard
  * as voice dropping out).
  */
+/** 1.0: Speaker's key for a person's screen sound (their session with bit 40 set). */
+const val SHARE_SOUND = 1L shl 40
+
 internal object Speaker {
     private const val FRAME = 960 // 20 ms at 48 kHz
     private class Voice(val dec: MediaCodec) {
@@ -570,7 +584,7 @@ internal object Speaker {
 
     /** This person's volume here × the overall volume, quieter while we talk if chosen. */
     private fun gain(s: Long): Float {
-        var g = (NativeVoice.sessGain[s] ?: 1f) * VoiceCfg.outVol
+        var g = (NativeVoice.sessGain[s and 0xffffffffL] ?: 1f) * VoiceCfg.outVol
         if (VoiceCfg.duck && NativeVoice.speaking) g *= 0.3f
         return g
     }

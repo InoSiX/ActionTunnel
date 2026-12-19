@@ -69,6 +69,7 @@ object VoiceCfg {
     var notifyText by mutableStateOf(Store.bool("voiceNotify", true))
     var readAloud by mutableStateOf(Store.bool("voiceTts", false))
     var joinSounds by mutableStateOf(Store.bool("voiceJoinSounds", true))
+    var shareSound by mutableStateOf(Store.bool("voiceShareSound", true)) // 1.0: send the shared screen's sound
 
     fun changeMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update(); NativeVoice.sendPtt() }
     fun set(key: String, v: Boolean) {
@@ -85,6 +86,7 @@ object VoiceCfg {
             "voiceNotify" -> notifyText = v
             "voiceTts" -> readAloud = v
             "voiceJoinSounds" -> joinSounds = v
+            "voiceShareSound" -> shareSound = v
         }
     }
     fun changeVad(v: Float) { vad = v; Store.putStr("voiceVad", v.toInt().toString()) }
@@ -187,6 +189,7 @@ fun VoiceSettingsScreen() {
             Text("Voice volume: ${(c.outVol * 100).toInt()}%", fontSize = 14.sp)
             Slider(c.outVol, { c.changeOutVol((it * 20).toInt() / 20f) }, valueRange = 0.25f..3f)
             SwitchRow("Others quieter while I talk", null, c.duck) { c.set("voiceDuck", it) }
+            SwitchRow("Send the sound of my shared screen", "Other apps' sound only: the voice chat is always left out, so nobody hears an echo.", c.shareSound) { c.set("voiceShareSound", it) }
         }
         Card {
             SectionTitle("Notifications")

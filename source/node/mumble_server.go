@@ -51,6 +51,9 @@ const (
 	mVideo     = 200 // a screen-share frame: [flags][data] in, [session 4][flags][data] out (flags 1: keyframe)
 	mVideoWant = 201 // [1 byte]: this session shows screen shares (1) or not (0)
 	mVideoKey  = 202 // [session 4]: ask that sharer for a keyframe; to the sharer: empty
+	// 1.0: the sound of a shared screen (20 ms Opus, stereo): [data] in, [session 4][data] out.
+	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
+	mShareAudio = 203
 )
 
 // UserState fields of our own: push to talk (bool), latency in ms, the codec of the screen
@@ -550,6 +553,8 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			s.queue(mPing, pbuf{}.uint(1, ts))
 		case mVideo:
 			ms.videoIn(s, b)
+		case mShareAudio:
+			ms.shareAudioIn(s, b)
 		case mVideoWant:
 			ms.mu.Lock()
 			s.video = len(b) > 0 && b[0] == 1
@@ -659,6 +664,30 @@ func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
 	for id, o := range ms.sess {
 		if id != s.id && o.ch == s.ch && o.video {
 			ms.vqueueLocked(o, s, key, out)
+		}
+	}
+}
+
+// shareAudioIn (1.0): the sound of a shared screen, to those in the same channel who show
+// screen shares. Dropped, never queued, when a viewer's line is full (like a frame).
+func (ms *mumbleServer) shareAudioIn(s *mumbleSess, b []byte) {
+	if len(b) < 1 || len(b) > 4000 {
+		return
+	}
+	out := make([]byte, 4+len(b))
+	binary.BigEndian.PutUint32(out, s.id)
+	copy(out[4:], b)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if s.share == "" {
+		return
+	}
+	for id, o := range ms.sess {
+		if id != s.id && o.ch == s.ch && o.video {
+			select {
+			case o.vout <- mframe(mShareAudio, out):
+			default:
+			}
 		}
 	}
 }

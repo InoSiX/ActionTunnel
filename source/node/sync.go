@@ -465,7 +465,7 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			v, _ = json.Marshal(cleanToken(t)) // only the token, whatever else was pasted
 		}
 		switch k {
-		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken", "vpnOff", "mumbleOff":
+		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken", "vpnOff", "mumbleOff", "voiceTunnel":
 			if !c.U.Master && !c.U.can("users.manage", "*") {
 				continue // security settings: master or user managers only
 			}

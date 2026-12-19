@@ -569,6 +569,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.connectorLoop()
 	go a.ircLoop()
 	go a.mumbleLoop()
+	go a.voiceTunnelLoop() // 1.0: guest links through a zero-account tunnel (off by default)
 	go a.indexLoop()
 	go a.diskIndexLoop()
 	go a.netLoop()
@@ -680,20 +681,10 @@ func (a *App) routes() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(b)
 	})
-	m.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		b, err := webFS.ReadFile("web/" + name)
-		if err != nil || strings.Contains(name, "..") {
-			http.NotFound(w, r)
-			return
-		}
-		ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".json": "application/json", ".py": "text/plain; charset=utf-8"}[filepath.Ext(name)]
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(b)
-	})
+	m.HandleFunc("GET /assets/{name}", hAsset)
 	// open
 	m.HandleFunc("GET /guest", a.hGuestPage)            // 0.8.7: a voice guest link
+	m.HandleFunc("GET /voice", a.hGuestPage)            // 1.0: a voice guest link by its /voice address (signed-in people go on to the Voice screen)
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice) // 0.8.7: its voice (the link's token inside)
 	m.HandleFunc("GET /drop", a.dropMasterOnly(a.hDropPage))              // guest file drop page (Cluster Master only)
 	m.HandleFunc("POST /api/drop/verify", a.dropMasterOnly(a.hDropVerify))
@@ -1105,6 +1096,20 @@ func (a *App) settings0() *SiteSettings {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.settings()
+}
+
+// hAsset: GET /assets/{name}, the web interface's files.
+func hAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	b, err := webFS.ReadFile("web/" + name)
+	if err != nil || strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	ct := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".json": "application/json", ".py": "text/plain; charset=utf-8"}[filepath.Ext(name)]
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write(b)
 }
 
 func clientIP(r *http.Request) string {
