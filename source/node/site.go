@@ -295,6 +295,9 @@ type SiteSettings struct {
 	// NetAnnounceOff (0.9.9): the Cluster Master stops showing the devices its master
 	// browser found in Windows' Network view (netannounce.go). Absent: on.
 	NetAnnounceOff bool `json:"netAnnounceOff,omitempty"`
+	// NetAnnounceDevs (Local Network Discovery): per device, by MAC (or IP when the MAC
+	// is unknown), whether it is announced and under which name. Absent: the default.
+	NetAnnounceDevs map[string]AnnPref `json:"netAnnounceDevs,omitempty"`
 	Deploy       []DeployLink `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`

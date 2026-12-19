@@ -21,6 +21,13 @@
 ## System information
 - **Copy pastes as a table in Excel.** Copy now puts two versions on the clipboard: the same text as before for Notepad, and a table (section headings, then name and value in two columns) that Excel and Word paste into cells. Values are pasted as text, so sizes and dates are not changed by Excel.
 
+## Tools › Local Network Discovery
+- **Renamed.** Tools › Devices on the network is now **Local Network Discovery** (title bar search too).
+- **Choose what is announced.** A new "Announced to the home network" card lists every device the Cluster Master can show in Windows' Network view, split into devices **with a web page** and **without one**, each list with Select all / Deselect all. Untick a device to keep it out of Windows' Network view. The on/off switch for announcing moved to this card.
+- **Sensible defaults.** Devices without a web page whose name is only a UUID (cast targets, smart plugs and the like) start unticked; everything else starts ticked. Devices that already show in Windows by themselves are listed but can't be ticked.
+- **Announced name column.** Type another name for any device; it starts as the Name found. Computers keep their network name so \\NAME still opens in Explorer, and the typed name becomes their description.
+- **Less scanning.** The Cluster Master now asks every address for its name every 30 minutes instead of every 5. In between it asks only addresses that just joined the network (new in its ARP table) every 5 minutes, so a new device still appears quickly. Web pages are checked once every six hours per device.
+
 ## Voice
 - **Screen share with sound.** Sharing a screen in voice now sends its sound too (Chrome/Edge, the Windows app, and the Android app). The voice chat itself is always left out, so nobody hears themselves again: the browser leaves the voice page's own sound out of a whole-screen share (restrictOwnAudio), a shared tab never has it, and Android captures other apps' sound only. If a browser cannot leave the voice out, the share goes on without sound and says why. Viewers get a 🔊 button on each shared screen (and a menu item on Android) to turn that screen's sound off or on; it follows the person's volume. "Send the sound of my shared screen" can be turned off in voice settings.
 - **See what you share.** While sharing, a small preview of your shared screen floats in a corner of the app. Drag it by its title bar, make it small (–), double-click to make it larger, or close it (sharing goes on; right-click your own name › Show the preview of my screen brings it back). It shows whether sound is going out, and a click on 🔊 pauses the sound. It can be turned off in voice settings. On Android the bar above the channel shows the sound state with a Mute sound button.
