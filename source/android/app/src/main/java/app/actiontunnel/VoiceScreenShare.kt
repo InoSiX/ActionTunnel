@@ -10,6 +10,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -154,10 +160,86 @@ object VoiceScreenShare {
             main.post { active = true; err = "" }
             NativeVoice.send(jobj("t" to "share", "name" to CODEC_NAME))
             thread = Thread({ drainLoop(codec, surf) }, "voice-share-enc").apply { isDaemon = true; start() }
+            startSound(ctx, mp)
             watchRotation(ctx)
             VLog.i("voice screen share started (${w}x${h})")
             return true
         }
+    }
+
+    // ---- 1.0: the sound of what is shared ----
+    // Other apps' media and game sound (Android's playback capture), never this app's own: the
+    // voice chat is played by this app, so nobody hears themselves again. 20 ms Opus, stereo,
+    // as [0x11][Opus]. Apps that forbid capture (and calls) are silent, as Android decides.
+    @Volatile private var soundRun = false
+    /** Why the shared screen has no sound ("" while it has). */
+    var soundNote by mutableStateOf("")
+    /** Pauses (or resumes) sending the screen's sound while sharing goes on. */
+    @Volatile private var soundPaused = false
+    var soundPausedUi by mutableStateOf(false)
+    fun pauseSound(p: Boolean) { soundPaused = p; soundPausedUi = p }
+
+    @SuppressLint("MissingPermission")
+    private fun startSound(ctx: Context, mp: MediaProjection) {
+        main.post { pauseSound(false) }
+        if (!VoiceCfg.shareSound) { main.post { soundNote = "Screen sound is off in voice settings." }; return }
+        if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            main.post { soundNote = "No screen sound: allow the microphone for Action Tunnel." }; return
+        }
+        soundRun = true
+        Thread({
+            var rec: AudioRecord? = null; var enc: MediaCodec? = null
+            try {
+                val cfg = AudioPlaybackCaptureConfiguration.Builder(mp)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .excludeUid(android.os.Process.myUid())
+                    .build()
+                val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
+                val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+                val r = AudioRecord.Builder().setAudioFormat(fmt).setBufferSizeInBytes(maxOf(min, 3840 * 8))
+                    .setAudioPlaybackCaptureConfig(cfg).build()
+                rec = r
+                val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 2)
+                f.setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+                f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 3840)
+                val e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+                e.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); e.start(); enc = e
+                r.startRecording()
+                main.post { soundNote = "" }
+                VLog.i("voice screen share: sound on")
+                val pcm = ByteArray(3840) // 20 ms, stereo, 16 bit
+                var pts = 0L
+                val info = MediaCodec.BufferInfo()
+                while (soundRun && running) {
+                    var got = 0
+                    while (got < pcm.size) { val n = r.read(pcm, got, pcm.size - got); if (n <= 0) break; got += n }
+                    if (got < pcm.size) break
+                    val i = e.dequeueInputBuffer(10_000)
+                    if (i >= 0) { e.getInputBuffer(i)!!.apply { clear(); put(pcm) }; e.queueInputBuffer(i, 0, pcm.size, pts, 0); pts += 20_000 }
+                    while (true) {
+                        val o = e.dequeueOutputBuffer(info, 0)
+                        if (o < 0) break
+                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size in 1..4000 && !soundPaused) {
+                            val pk = ByteArray(info.size + 1); pk[0] = 0x11
+                            e.getOutputBuffer(o)!!.apply { position(info.offset); get(pk, 1, info.size) }
+                            NativeVoice.sendVoice(pk)
+                        }
+                        e.releaseOutputBuffer(o, false)
+                    }
+                }
+            } catch (e: Exception) {
+                VLog.w("voice screen share sound: $e")
+                main.post { soundNote = "No screen sound: ${e.message ?: e.javaClass.simpleName}" }
+            } finally {
+                try { rec?.stop() } catch (_: Exception) {}
+                try { rec?.release() } catch (_: Exception) {}
+                try { enc?.stop() } catch (_: Exception) {}
+                try { enc?.release() } catch (_: Exception) {}
+            }
+        }, "voice-share-sound").apply { isDaemon = true; start() }
     }
 
     fun requestKeyFrame() {
@@ -180,6 +262,7 @@ object VoiceScreenShare {
             unwatchRotation()
             try { virtualDisplay?.release() } catch (_: Exception) {}
             virtualDisplay = null
+            soundRun = false
             try { projection?.stop() } catch (_: Exception) {}
             projection = null
             try { encoder?.signalEndOfInputStream() } catch (_: Exception) {}

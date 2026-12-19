@@ -149,8 +149,9 @@ func TestFrontDoorPaths(t *testing.T) {
 		f.ServeHTTP(w, r)
 		return w
 	}
-	if w := req("GET", "/voice", ""); w.Code != 302 || w.Header().Get("Location") != "/#/voice" {
-		t.Fatalf("/voice: %d %s", w.Code, w.Header().Get("Location"))
+	// 1.0: /voice is the guest page (guest links point there); without a link it goes on to /#/voice
+	if w := req("GET", "/voice", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "/api/guest/voice") || !strings.Contains(w.Body.String(), `location.replace("/#/voice")`) {
+		t.Fatalf("/voice: %d", w.Code)
 	}
 	if w := req("GET", "/watch_together", ""); w.Header().Get("Location") != "/#/watch" {
 		t.Fatalf("/watch_together: %s", w.Header().Get("Location"))

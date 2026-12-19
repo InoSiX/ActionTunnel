@@ -618,6 +618,12 @@ func (a *App) frontDoor(h http.Handler) http.Handler {
 				return
 			}
 		}
+		if seg == "voice" && nav && rest == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			// 1.0: /voice is also where guest links point (https://name/voice#…): the page takes a
+			// guest in, and sends anyone without a link on to the Voice screen
+			a.hGuestPage(w, r)
+			return
+		}
 		if v, ok := fdViews[seg]; ok && nav && (rest == "" || rest == "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			http.Redirect(w, r, "/#/"+v, http.StatusFound)
 			return

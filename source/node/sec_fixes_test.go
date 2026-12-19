@@ -525,6 +525,6 @@ func TestCheckImageSizeBomb(t *testing.T) {
 
 // allowLoopbackDial lets a test talk to its own 127.0.0.1 server through the guarded dialers.
 func allowLoopbackDial(t *testing.T) {
-	dialLoopbackForTests = true
-	t.Cleanup(func() { dialLoopbackForTests = false })
+	dialLoopbackForTests.Store(true)
+	t.Cleanup(func() { dialLoopbackForTests.Store(false) })
 }

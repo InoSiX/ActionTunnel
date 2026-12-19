@@ -695,6 +695,7 @@ fun MainScaffold() {
     WebPageHost()
     MediaPlayerHost()
     FileViewHost()
+    SleepGuardHost()
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {

@@ -210,6 +210,10 @@ type mumbleConn struct {
 	srvRTT   atomic.Int64
 	video    atomic.Bool // the page shows screen shares
 	videoOut func(b []byte)
+	// 1.0: the page plays the sound of shared screens (it said so: older pages and the
+	// phone app before 1.0 do not, and never get it)
+	shareAudio atomic.Bool
+	audioOut   func(b []byte)
 }
 
 func (m *mumbleConn) send(t uint16, payload []byte) error {
@@ -343,6 +347,10 @@ func (m *mumbleConn) reader() error {
 		case mVideo: // 0.9.5: a shared screen's frame: [FF FF FF FF][session 4][flags][data]
 			if m.video.Load() && len(b) > 5 && m.videoOut != nil {
 				m.videoOut(b)
+			}
+		case mShareAudio: // 1.0: a shared screen's sound: [FF FF FF FE][session 4][Opus]
+			if m.video.Load() && m.shareAudio.Load() && len(b) > 4 && m.audioOut != nil {
+				m.audioOut(b)
 			}
 		case mVideoKey:
 			m.out(map[string]any{"t": "vkey"})
@@ -687,6 +695,12 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 				continue
 			}
+			if len(raw) > 1 && raw[0] == 0x11 { // 1.0: the shared screen's sound: [0x11][Opus]
+				if mc != nil && len(raw) <= 4001 {
+					mc.send(mShareAudio, raw[1:])
+				}
+				continue
+			}
 			txt := string(raw)
 			var in struct {
 				T        string  `json:"t"`
@@ -699,6 +713,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Channel  uint32  `json:"channel"`
 				On       bool    `json:"on"`
 				Name     string  `json:"name"`    // mkchan (0.7.9)
+				Audio    bool    `json:"audio"`   // 1.0: "video" with the shared screens' sound too
 				Session  uint32  `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
 				Parent   uint32  `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
 				TS       float64 `json:"ts"`      // 0.9.5: ping
@@ -726,7 +741,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				mc.out, mc.voice = sendJSON, sendBin
 				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
 				// page skips frames (until the sharer's next keyframe) and voice never waits
-				vq := make(chan []byte, 8)
+				vq := make(chan []byte, 16)
 				wait := map[uint32]bool{}
 				m := mc
 				mc.videoOut = func(b []byte) {
@@ -742,6 +757,13 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 							m.send(mVideoKey, binary.BigEndian.AppendUint32(nil, sess))
 						}
 						wait[sess] = true
+					}
+				}
+				// 1.0: a shared screen's sound goes the same way; a full line drops it (no keyframes)
+				mc.audioOut = func(b []byte) {
+					select {
+					case vq <- append([]byte{0xFF, 0xFF, 0xFF, 0xFE}, b...):
+					default:
 					}
 				}
 				go func() {
@@ -829,6 +851,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 			case "video": // 0.9.5: shows screen shares (or stops)
 				if mc != nil {
 					mc.video.Store(in.On)
+					mc.shareAudio.Store(in.On && in.Audio)
 					mc.send(mVideoWant, []byte{map[bool]byte{true: 1, false: 0}[in.On]})
 				}
 			case "vkey": // 0.9.5: a keyframe from that sharer, please

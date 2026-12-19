@@ -954,12 +954,30 @@ async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","
  const r=await dialog({title:"Power · "+n.name,fields:[{key:"action",label:"Action",type:"select",options:acts.map(a=>[a[0],a[1]])},{key:"delay",label:"Delay (minutes)",type:"number",value:0,min:0},
   {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
   body:`<p class="small muted">Hold the button for 1 second to send.</p>`});
- if(!r)return;
- await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force});toast("Sent to "+n.name)}
+ if(!r)return;let close;
+ if(r.action==="sleep"||r.action==="hibernate"){const g=await sleepGuard(nodeId,r.action);if(g===null)return;if(g&&g.close.length){close=g.close;r.force=true}}
+ await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force,close});toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-ACT.sleep=async a=>{const n=nodeById(a);if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 1 second.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
-ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". Waiting for it to come online…",6000);
- const t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online");route()}else if(Date.now()-t0>90000){clearInterval(id);toast("No response after 90 seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
+// 0.10.0: when the last sleep was ignored, say why before trying again, and let an admin
+// close the apps that hold the PC awake. false: nothing to say, null: cancelled, else {close}.
+async function sleepGuard(nid,action){let r;try{r=await withBusy(()=>api("/api/power/sleepcheck",undefined,undefined,nid))}catch(e){return false}
+ if(!r||!r.ignored)return false;const n=nodeById(nid),name=n?n.name:"the device",ig=r.ignored,hs=r.holders||[];
+ const kind={app:"App",service:"Service",driver:"Driver",remote:"Remote session",viewer:"Screen viewer",copies:"Copies",system:"Windows"};
+ const closable=r.admin?hs.filter(h=>h.closable):[];
+ const v=await dialog({title:(PW_ACT[action]||"Sleep")+" may be ignored · "+name,
+  body:`<p class="small">${esc(name)} did not go to sleep the last time (${esc(ago(ig.t))}, asked by ${esc(ig.by||"someone")}), so this may not work either.</p>${hs.length?`<p class="small"><b>Keeping it awake now:</b></p><ul class="small" style="margin:4px 0 8px 18px">${hs.map(h=>`<li><span class="muted">${esc(kind[h.kind]||h.kind)}:</span> ${esc(h.name)}${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<p class="small muted">${esc(r.why||"")}</p>`}${hs.length&&!closable.length&&hs.some(h=>h.kind==="app")?`<p class="xs muted">${r.admin?"These apps cannot be closed from here.":"An admin can close the apps on this list before sleeping."}</p>`:""}<p class="xs muted">Hold the button for 1 second.</p>`,
+  fields:closable.map((h,i)=>({key:"c"+i,label:"Close "+h.name+" first, then sleep at once",type:"check"})),ok:"Hold to "+(action==="hibernate"?"hibernate":"sleep"),hold:true});
+ if(!v)return null;return {close:closable.filter((h,i)=>v["c"+i]).map(h=>h.name)}}
+ACT.sleep=async a=>{const n=nodeById(a);const g=await sleepGuard(a,"sleep");if(g===null)return;
+ if(g){await sendPower(a,{action:"sleep",close:g.close,force:g.close.length>0});toast(g.close.length?"Closed "+g.close.join(", ")+"; "+n.name+" is going to sleep":n.name+" is going to sleep");return}
+ if(await dialog({title:"Sleep",body:`<p>Put <b>${esc(n.name)}</b> to sleep? Hold the button for 1 second.</p>`,ok:"Hold to sleep",hold:true})){await sendPower(a,{action:"sleep"});toast(n.name+" is going to sleep")}};
+ACT.wake=async a=>{const r=await api("/api/wake","POST",{id:a});toast("Wake sent by "+(r.senders||[]).join(", ")+". "+(r.typical||"Waiting for it to come online…"),8000);
+ const lim=Math.max(90,(r.avg||0)*2+30),t0=Date.now(),id=setInterval(async()=>{await refreshSite();const n=nodeById(a);if(n&&n.online){clearInterval(id);toast(n.name+" is online after "+Math.round((Date.now()-t0)/1000)+" s");route()}else if(Date.now()-t0>lim*1000){clearInterval(id);toast("No response after "+lim+" seconds. Check the Wake-on-LAN readiness of that device.",7000)}},5000)};
+// 0.10.0: the Waking pill counts down the device's usual wake time
+function wakeCd(at,avg){if(!avg)return"Waking…";const left=Math.round(avg-(Date.now()/1000-at));return left>0?"Waking… "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0"):"Waking… any moment"}
+function wakePill(n,cls){const w=n&&n.waking;if(!w||w.state!=="waking")return"";const avg=w.avg||n.wakeAvg||0;
+ return `<span class="${cls||"pill warn xs"}" data-wakecd="${w.at}" data-wakeavg="${avg}" title="Wake-up ${esc(w.by||"")}, ${ago(w.at)}${avg?". Usually takes about "+avg+" s":""}">${wakeCd(w.at,avg)}</span>`}
+setInterval(()=>document.querySelectorAll("[data-wakecd]").forEach(el=>{el.textContent=wakeCd(+el.dataset.wakecd,+el.dataset.wakeavg)}),1000);
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};
 // ---------- power status (0.7.0) ----------
 // Every power action sent from here is followed in a small panel in the corner: the delay,
@@ -973,9 +991,10 @@ function pwWatch(nid,pending){PWW[nid]=Object.assign(PWW[nid]||{},{t0:Date.now()
  if(!S.pwT)S.pwT=setInterval(pwPoll,2000);pwPoll()}
 const PW_ACT={sleep:"Sleep",hibernate:"Hibernate",restart:"Restart",shutdown:"Shut down",lock:"Lock",signout:"Sign out",displayoff:"Display off"};
 async function pwPoll(){const ids=Object.keys(PWW);if(!ids.length){clearInterval(S.pwT);S.pwT=0;pwDraw();return}
- await Promise.all(ids.map(async nid=>{const w=PWW[nid];if(w.done&&Date.now()-w.done>15000){delete PWW[nid];return}if(w.done)return;
+ await Promise.all(ids.map(async nid=>{const w=PWW[nid];if(w.done&&Date.now()-w.done>(w.out&&w.out.state==="ignored"?60000:15000)){delete PWW[nid];return}if(w.done)return;
   try{const r=await api("/api/power",undefined,undefined,nid);w.miss=0;w.st=r;w.skew=Date.now()/1000-r.now;
-   const l=r.last;if(!r.pending&&l&&(w.id?l.id===w.id:l.t>=w.t0/1000-(w.skew||0)-5)){w.done=Date.now();w.out=l;if(l.state==="cancelled"&&l.msg&&!/^cancelled by /.test(l.msg))pwPopup(nid,l)}
+   const l=r.last;if(!r.pending&&l&&(w.id?l.id===w.id:l.t>=w.t0/1000-(w.skew||0)-5)&&l.state==="done"&&(l.action==="sleep"||l.action==="hibernate")&&Date.now()-w.t0<120000){w.st={pending:{stage:"sleeping",action:l.action}};w.action=l.action}
+   else if(!r.pending&&l&&(w.id?l.id===w.id:l.t>=w.t0/1000-(w.skew||0)-5)){w.done=Date.now();w.out=l;if(l.state==="cancelled"&&l.msg&&!/^cancelled by /.test(l.msg))pwPopup(nid,l)}
    else if(!r.pending&&!l&&Date.now()-w.t0>8000){w.done=Date.now();w.out={state:"gone"}}}
   catch(e){w.miss++;// the device went to sleep or is restarting: that is the action working
    if(w.miss>=2&&w.st&&(w.st.pending||{}).stage){w.done=Date.now();w.out={state:"done",action:w.action}}else if(w.miss>=4){w.done=Date.now();w.out={state:"failed",msg:e.message}}}}));
@@ -985,9 +1004,9 @@ function pwDraw(){let el=document.getElementById("pwstat");const ids=Object.keys
  const mmss=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
  el.innerHTML=ids.map(nid=>{const w=PWW[nid],n=nodeById(nid),name=n?n.name:nid,p=(w.st||{}).pending,act=PW_ACT[(p||w.out||{}).action||w.action]||"Power action",now=Date.now()/1000-(w.skew||0);let line="",cls="",cancel=false;
   if(w.out){const o=w.out;cls=o.state==="done"?"good":o.state==="failed"?"crit":"warn";
-   line=esc(o.state==="done"?(o.action==="lock"?"Locked":o.action==="displayoff"?"Display turned off":o.action==="signout"?"Signed out":"Sent: "+name+(o.action==="restart"?" is restarting":o.action==="shutdown"?" is shutting down":" is going to sleep")):o.state==="failed"?"Failed: "+(o.msg||""):o.state==="gone"?"No action pending":"Cancelled"+(o.msg?(/^cancelled by /.test(o.msg)?" ("+o.msg.slice(10)+")":": “"+o.msg+"”"):" at the PC"))}
-  else if(p){cancel=true;const left=p.until?p.until-now:0;
-   line=p.stage==="countdown"?`Countdown on ${esc(name)}: ${mmss(left)} left`:p.stage==="message"?`Someone at ${esc(name)} is writing an answer…`:p.stage==="transfers"?"Waiting for the copies to finish":p.at&&p.at>now?`In ${mmss(p.at-now)} (at ${new Date(p.at*1000).toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))})`:"Starting…";
+   line=esc(o.state==="done"?(o.action==="lock"?"Locked":o.action==="displayoff"?"Display turned off":o.action==="signout"?"Signed out":"Sent: "+name+(o.action==="restart"?" is restarting":o.action==="shutdown"?" is shutting down":" is going to sleep")):o.state==="failed"?"Failed: "+(o.msg||""):o.state==="ignored"?"Did not go to sleep. "+(o.msg||""):o.state==="gone"?"No action pending":"Cancelled"+(o.msg?(/^cancelled by /.test(o.msg)?" ("+o.msg.slice(10)+")":": “"+o.msg+"”"):" at the PC"))}
+  else if(p){cancel=p.stage!=="sleeping";const left=p.until?p.until-now:0;
+   line=p.stage==="countdown"?`Countdown on ${esc(name)}: ${mmss(left)} left`:p.stage==="message"?`Someone at ${esc(name)} is writing an answer…`:p.stage==="transfers"?"Waiting for the copies to finish":p.stage==="sleeping"?`Waiting for ${esc(name)} to go to sleep…`:p.at&&p.at>now?`In ${mmss(p.at-now)} (at ${new Date(p.at*1000).toLocaleTimeString([],Object.assign({hour:"2-digit",minute:"2-digit"},hc()))})`:"Starting…";
    if(p.stage==="countdown"&&p.until){const tot=Math.max(1,p.until-((w.cdStart)||(w.cdStart=now)));line+=`<span class="pwbar"><i style="width:${Math.min(100,100*left/tot)}%"></i></span>`}}
   else line='<span class="spin"></span> Sending…';
   return `<div class="pwrow"><span class="${cls||"acc"}">${svg("power",18)}</span><div class="grow"><b class="small">${esc(act)} · ${esc(name)}</b><div class="xs ${cls?cls:"muted"}">${line}</div></div>${cancel&&can("power.sleep",nid)?`<button class="btn sm" data-act="cancelpower" data-arg="${esc(nid)}">Cancel</button>`:""}<button class="btn icon ghost sm" data-pwx="${esc(nid)}" aria-label="Hide">${svg("x",14)}</button></div>`}).join("");

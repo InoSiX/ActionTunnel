@@ -50,6 +50,10 @@ type DropConfig struct {
 	ProxyName       string `json:"proxyName"`
 	DefaultTunnel   string `json:"defaultTunnel"`
 	TunnelByDefault bool   `json:"tunnelByDefault"`
+	// DlStreams: parallel range requests a guest's Send link page uses per file (after 0.9.9;
+	// 0 = dropDefaultDlStreams). The server also refuses more than this (+2 spare) at once
+	// from one guest session.
+	DlStreams int `json:"dlStreams,omitempty"`
 	// SaveDirChosen: the save folder was picked by a person (0.9.8: File Drop asks for one the
 	// first time it is used, instead of quietly using the data folder)
 	SaveDirChosen bool `json:"-"`
@@ -107,6 +111,7 @@ func (a *App) dropConfigLocked() DropConfig {
 		ProxyName:       defaultDropProxyName,
 		DefaultTunnel:   dropTunnelCloudflare,
 		TunnelByDefault: true,
+		DlStreams:       dropDefaultDlStreams,
 	}
 	if b, err := os.ReadFile(a.dropCfgFile()); err == nil {
 		var saved struct {
@@ -115,8 +120,10 @@ func (a *App) dropConfigLocked() DropConfig {
 			ProxyName       string `json:"proxyName"`
 			DefaultTunnel   string `json:"defaultTunnel"`
 			TunnelByDefault *bool  `json:"tunnelByDefault"`
+			DlStreams       int    `json:"dlStreams"`
 		}
 		if json.Unmarshal(b, &saved) == nil {
+			cfg.DlStreams = clampDropStreams(saved.DlStreams)
 			if strings.TrimSpace(saved.SaveDir) != "" {
 				cfg.SaveDir = strings.TrimSpace(saved.SaveDir)
 				cfg.SaveDirChosen = true
@@ -136,6 +143,21 @@ func (a *App) dropConfigLocked() DropConfig {
 		}
 	}
 	return cfg
+}
+
+const (
+	dropDefaultDlStreams = 6
+	dropMaxDlStreams     = 16
+)
+
+func clampDropStreams(n int) int {
+	if n <= 0 {
+		return dropDefaultDlStreams
+	}
+	if n > dropMaxDlStreams {
+		return dropMaxDlStreams
+	}
+	return n
 }
 
 func (a *App) dropConfig() DropConfig {
@@ -1116,6 +1138,7 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"totalBytes": s.TotalBytes,
 			"tunnel":     s.Tunnel,
 			"closed":     s.Closed,
+			"keepOpen":   s.KeepOpen,
 			"closedAt":   s.ClosedAt,
 			"files":      sFiles,
 		})
@@ -1158,6 +1181,7 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"proxyName":       cfg.ProxyName,
 			"defaultTunnel":   cfg.DefaultTunnel,
 			"tunnelByDefault": cfg.TunnelByDefault,
+			"dlStreams":       cfg.DlStreams,
 			"baseUrl":         a.dropBaseURL(cfg),
 			"masterNodeId":    masterID,
 			"canEdit":         c.U.Master || c.U.can("devices.config", "*"),
@@ -1183,6 +1207,7 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		ProxyName       string `json:"proxyName"`
 		DefaultTunnel   string `json:"defaultTunnel"`
 		TunnelByDefault *bool  `json:"tunnelByDefault"`
+		DlStreams       int    `json:"dlStreams"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		fail(w, 400, "bad request")
@@ -1228,6 +1253,9 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if in.TunnelByDefault != nil {
 		cfg.TunnelByDefault = *in.TunnelByDefault
+	}
+	if in.DlStreams > 0 {
+		cfg.DlStreams = clampDropStreams(in.DlStreams)
 	}
 	if err := a.dropSaveConfigLocked(cfg); err != nil {
 		dropMu.Unlock()

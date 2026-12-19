@@ -71,8 +71,22 @@ object PhoneStats {
                 }).put("vpn", nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)).put("metered", !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
                     .put("downKbps", nc.linkDownstreamBandwidthKbps).put("upKbps", nc.linkUpstreamBandwidthKbps)
                     .put("validated", nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-                if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) (c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo?.let { w ->
-                    net.put("rssi", w.rssi).put("linkMbps", w.linkSpeed).put("ghz", if (w.frequency > 4900) "5" else if (w.frequency > 0) "2.4" else "")
+                // With the VPN on, the active network is the VPN and does not say Wi-Fi: look for the
+                // Wi-Fi network under it, so Monitor still shows the signal and link speed
+                @Suppress("DEPRECATION")
+                val wifiCaps = if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) nc
+                    else cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+                if (wifiCaps != null) {
+                    if (!nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) net.put("type", "Wi-Fi")
+                    @Suppress("DEPRECATION")
+                    val w = (wifiCaps.transportInfo as? android.net.wifi.WifiInfo)?.takeIf { it.rssi > -127 }
+                        ?: (c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo
+                    if (w != null && w.rssi > -127) {
+                        net.put("rssi", w.rssi).put("ghz", if (w.frequency > 5900) "6" else if (w.frequency > 4900) "5" else if (w.frequency > 0) "2.4" else "")
+                        if (w.linkSpeed > 0) net.put("linkMbps", w.linkSpeed)
+                        if (w.rxLinkSpeedMbps > 0) net.put("rxMbps", w.rxLinkSpeedMbps)
+                    }
+                    if (wifiCaps.signalStrength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && !net.has("rssi")) net.put("rssi", wifiCaps.signalStrength)
                 }
             } ?: net.put("type", "None")
         }

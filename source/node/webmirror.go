@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"sync"
 	"syscall"
 	"time"
@@ -529,14 +530,14 @@ func (m *mirror) rewriteM3U8(body string, base *url.URL, self string, depth int,
 // dialAddrAllowed refuses loopback, unspecified, link-local (incl. 169.254.169.254)
 // and multicast addresses; RFC1918 LAN and public addresses stay allowed.
 // dialLoopbackForTests lets tests reach their own 127.0.0.1 servers; never set otherwise.
-var dialLoopbackForTests bool
+var dialLoopbackForTests atomic.Bool // atomic: a test's clean-up may run while its last fetch still dials
 
 func dialAddrAllowed(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return false
 	}
 	addr = addr.Unmap()
-	if dialLoopbackForTests && addr.IsLoopback() {
+	if dialLoopbackForTests.Load() && addr.IsLoopback() {
 		return true
 	}
 	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
