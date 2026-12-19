@@ -167,11 +167,9 @@ func audioCopyCodec(s *mediaStream) string {
 		return "opus"
 	case "flac":
 		return "flac"
-	case "ac3":
-		return "ac-3"
-	case "eac3":
-		return "ec-3"
 	}
+	// AC-3, E-AC-3, DTS, TrueHD...: converted to AAC. Edge can say yes to "ac-3" and "ec-3" and
+	// then play no sound in the app's browser, and Chrome, Firefox and WebKitGTK cannot play them.
 	return ""
 }
 
