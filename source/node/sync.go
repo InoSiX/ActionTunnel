@@ -227,6 +227,7 @@ func (a *App) publishSelfLocked() {
 	netState.Unlock()
 	n.OutIP = outboundIP()
 	n.InIP, _, _ = inboundAddr()
+	n.Routes, n.VPNIP = localRoutes(), nicFor("vpn")
 	if prev != nil {
 		n.Wake, n.WakeWhy = prev.Wake, prev.WakeWhy
 	}
