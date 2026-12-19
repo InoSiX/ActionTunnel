@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860690834,
+  "expires": 1860783150,
   "files": {
     "linux-amd64": {
-      "sha256": "1cddfdb5a71d58e32528532df1c592e0856132671d28908d1f006088da3161c9",
-      "size": "30167200",
+      "sha256": "90e055ce9a4e38cfde91bf7397e6b378a53c0191d07fd61fdfbd58e9f0295bfc",
+      "size": "30523552",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "c7d206d1a5ee3d9e3397c07fbe66d392de839f210cd19227c8c33166a1e84716",
-      "size": "28246176",
+      "sha256": "0ec381ad7dc258ca27def8ce2298a0539663a7fffbd963a41c1e1f104d5001e4",
+      "size": "28573856",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "e9fa5aca3d358529e680b56f57e5ac7b9782ac2842211d497a115452bb72bf13",
-      "size": "31516719",
-      "url": "android/ActionTunnel-0.9.9.apk"
+      "sha256": "c4b1fcc5cd92bb5fbb95bf4296bed6f878e265bbbfb1cbe40d7ad0d662ae936c",
+      "size": "34424827",
+      "url": "android/ActionTunnel-1.0.0.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "e55a6eb27b3443a826e60f0f8c80a4302058a8160ef259c52ba90694295b5d13",
-      "size": "10308860",
-      "url": "linux-x64/actiontunnel_0.9.9_amd64.deb"
+      "sha256": "655c2d07d85735f976960525358ef3dd987c64f27ca0d850794deeeaf81cfdcb",
+      "size": "10422852",
+      "url": "linux-x64/actiontunnel_1.0.0_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "a6cbcda98ea666b22980a1d7855ac1c18349230ff992d302ed8848ec06a16f76",
-      "size": "9342170",
-      "url": "raspberry-pi-arm64/actiontunnel_0.9.9_arm64.deb"
+      "sha256": "de95ae16becd88494ebd96bdb4da39e119365d3cd1c5e34077ad931172dabbde",
+      "size": "9440670",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.0_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "0f09b374944a0f607fd34026e3eb2ae053e7650cad4840910040b0fbe98f9f09",
-      "size": "12298240",
-      "url": "synology/ActionTunnel-0.9.9-x86_64.spk"
+      "sha256": "44a369d52cd1ec487c812784cd0a290718ad81abdb0df2d91802706dcaadc34d",
+      "size": "12441600",
+      "url": "synology/ActionTunnel-1.0.0-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "f8fa56a7ffdfc58eb3a056173802c601ca2b506f65310b5aead1ee2807adfbe6",
-      "size": "11439589",
-      "url": "windows/ActionTunnel-0.9.9-Setup.exe"
+      "sha256": "12a77aa6aa3aab65ead5b5a91f7f86e11539501d57e243c8a878dab114020d75",
+      "size": "11556956",
+      "url": "windows/ActionTunnel-1.0.0-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "f8fa56a7ffdfc58eb3a056173802c601ca2b506f65310b5aead1ee2807adfbe6",
-      "size": "11439589",
-      "url": "windows/ActionTunnel-0.9.9-Setup.exe"
+      "sha256": "12a77aa6aa3aab65ead5b5a91f7f86e11539501d57e243c8a878dab114020d75",
+      "size": "11556956",
+      "url": "windows/ActionTunnel-1.0.0-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "31fe66cd31b8dabfcb975dcf3b3e0aae4ce852eee93e157dc8dc23c7b6d1cbe2",
-      "size": "31023616",
+      "sha256": "ca101251efcc6f9ce99ac8957f8aeee96fefb2c643a444ca20fd945059a47197",
+      "size": "31390208",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "a9a4ae3b5e4a5a69abc98ec7f9edeeb68d9b8dbafc0101adcb7e06082cadd34d",
-      "size": "559104",
+      "sha256": "da75ee9ec6553126969334757a97a050ac7d1c47ecc9457aeaf2e25ad2f66518",
+      "size": "565248",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "5945c4280f7f5f1d0136b0907cf02385cb8ed8ca6e5948e48ff13b18f7f792a0",
+      "sha256": "5245b98933d6654d4816b0ae63b9e3333693e609030bd15841b5fa6ff4df937f",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Publish a folder from Files, website backups in a real browser with in-app human check, voice screen share fixes, Go 1.27 security updates and flood protection, remote screen codec fix, clipboard defaults, network names in Windows, skins. See NOTES-0.9.9.md.",
-  "sig": "dTahjKAA9bkqZSa0tLQ92BTC5dCGJpf1dkW57hroZrPzJMvAebYOc6y9NLgCEwpe2QKqd980JV7zTSsyjTAHBQ==",
-  "version": "0.9.9"
+  "notes": "Back/forward buttons, Local Network Discovery, voice share sound, File Drop tunnels, VPN static routes, faster Primary/Secondary failover, Dolby/DTS video sound, Synology addon 2-step, Monitor/WoL/VPN widgets, wake times and ignored sleep. Full list in NOTES-1.0.0.md.",
+  "sig": "nLOBLlodxCrvFKkDQvjJNaXhhnMdWx5O/7Fmv9jQPYAyKY+juwxUbpndLD45rGghkxz0MM+dEWYK6HrvsHb8AQ==",
+  "version": "1.0.0"
 }
