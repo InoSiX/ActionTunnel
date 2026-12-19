@@ -646,6 +646,23 @@ namespace ActionTunnel.Desktop
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
         System.Windows.Forms.Timer pttTimer;
         int pttVk; bool pttDown;
+        // CF_HTML: a header with byte offsets into the UTF-8 text, then the fragment between markers.
+        // Written as raw bytes so .NET Framework does not re-encode it.
+        static void ClipRich(string text, string html)
+        {
+            var d = new DataObject();
+            if (text.Length > 0) d.SetData(DataFormats.UnicodeText, text);
+            if (html.Length > 0)
+            {
+                const string hdr = "Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
+                string pre = "<html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->", post = "<!--EndFragment--></body></html>";
+                int hl = Encoding.UTF8.GetByteCount(string.Format(hdr, 0, 0, 0, 0));
+                int sf = hl + Encoding.UTF8.GetByteCount(pre), ef = sf + Encoding.UTF8.GetByteCount(html), eh = ef + Encoding.UTF8.GetByteCount(post);
+                var all = string.Format(hdr, hl, eh, sf, ef) + pre + html + post;
+                d.SetData(DataFormats.Html, new MemoryStream(Encoding.UTF8.GetBytes(all)));
+            }
+            Clipboard.SetDataObject(d, true);
+        }
         void WatchPtt(int vk)
         {
             pttVk = vk;
@@ -1404,6 +1421,8 @@ namespace ActionTunnel.Desktop
             if (msg.StartsWith("win:hwdecode:")) { var on = msg.EndsWith("1"); WinStore.Set("app", "hwdecode", on ? "1" : "0"); TrayContext.Current?.SyncHwDec(on); return true; }
             if (msg == "win:reopen") { ReopenSelf(); return true; }
             if (msg.StartsWith("win:clipwrite:")) { try { var t = msg.Substring(14); if (t.Length > 0) Clipboard.SetText(t); } catch { } return true; }
+            // 1.0: text for Notepad and an HTML table for Excel/Word on the clipboard together
+            if (msg.StartsWith("win:cliprich:")) { try { var d = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(msg.Substring(13)); ClipRich(d.ContainsKey("t") ? d["t"] : "", d.ContainsKey("h") ? d["h"] : ""); } catch { } return true; }
             // 0.8.2: HEVC Video Extensions (installed? open the Store page)
             if (msg.StartsWith("win:hevc:")) { Reply("hevc:" + msg.Substring(9) + ":" + (Hevc.Installed() ? "1" : "0")); return true; }
             if (msg.StartsWith("win:hevcstore")) { Hevc.OpenStore(msg.EndsWith(":paid")); return true; }
