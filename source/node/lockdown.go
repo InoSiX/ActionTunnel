@@ -221,7 +221,7 @@ func (a *App) unlessLocked(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // lockPeerPaths: the only calls between devices while the cluster is locked down.
-var lockPeerPaths = map[string]bool{"/api/peer/sync": true, "/api/peer/sync2": true, "/api/peer/bye": true}
+var lockPeerPaths = map[string]bool{"/api/peer/sync": true, "/api/peer/sync2": true, "/api/peer/bye": true, "/api/peer/heartbeat": true}
 
 // lockStatusLocked: what the sign-in screen shows about a Lockdown. Caller holds a.mu.
 func (a *App) lockStatusLocked() map[string]any {

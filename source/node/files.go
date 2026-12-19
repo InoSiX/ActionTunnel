@@ -222,6 +222,9 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// only this every few seconds and reloads when it changes
 	hs := sha256.New()
 	for _, e := range ents {
+		if e.Dir && housekeepingDir(e.Name) {
+			continue // after 0.9.9: a NAS writing its own thumbnails (@eaDir) is no change to show
+		}
 		fmt.Fprintf(hs, "%s|%d|%d|%v\n", e.Name, e.Size, e.Mod, e.Dir)
 	}
 	stamp := hex.EncodeToString(hs.Sum(nil))[:16]
@@ -240,6 +243,18 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	out := map[string]any{"entries": ents, "path": "/" + l.Path, "stamp": stamp}
+	// after 0.9.9: the folder's real path on this device, for "Copy folder path" (Duplicate
+	// files). Only for accounts that may configure the device, as they see the paths anyway.
+	if ls, ok := st.(*localStore); ok && l.Kind == "n" {
+		a.mu.Lock()
+		conf := c.U.can("devices.config", a.node.NodeID)
+		a.mu.Unlock()
+		if conf {
+			if p, err := ls.abs(l.Path); err == nil {
+				out["abs"] = p
+			}
+		}
+	}
 	if l.Kind == "n" {
 		if a.ffmpegPath() != "" {
 			depKnownSet("ffmpeg", true)

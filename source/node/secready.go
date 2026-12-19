@@ -89,6 +89,9 @@ func (a *App) secondaryReadyLocked() map[string]any {
 	default:
 		add("ok", "Online and answering")
 	}
+	if l, t := a.beatCheckLocked(); l != "" { // heartbeat: this device beats with the partner
+		add(l, t)
+	}
 
 	// 2. version
 	if n != nil {

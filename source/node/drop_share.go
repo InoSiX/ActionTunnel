@@ -52,6 +52,8 @@ type DropShare struct {
 	Sessions   []string        `json:"sessions,omitempty"`
 	TotalBytes int64           `json:"totalBytes"`
 	Tunnel     string          `json:"tunnel,omitempty"`
+	Closed     bool            `json:"closed,omitempty"`
+	ClosedAt   int64           `json:"closedAt,omitempty"`
 	Files      []DropShareFile `json:"files"`
 }
 
@@ -500,6 +502,11 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 	}
 	sh := &shares[idx]
 	now := time.Now().Unix()
+	if sh.Closed {
+		dropMu.Unlock()
+		fail(w, 410, "This share link has been completed and closed.")
+		return true
+	}
 	if sh.ExpiresAt > 0 && now > sh.ExpiresAt {
 		dropMu.Unlock()
 		fail(w, 410, "This share link has expired.")
@@ -632,6 +639,11 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh := shares[idx]
+	if sh.Closed {
+		dropMu.Unlock()
+		fail(w, 410, "This share link has been completed and closed.")
+		return
+	}
 	if sh.ExpiresAt > 0 && time.Now().Unix() > sh.ExpiresAt {
 		dropMu.Unlock()
 		fail(w, 410, "share link has expired")
@@ -749,6 +761,155 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
 	http.ServeContent(cw, r, name, fi.ModTime(), f)
 	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
+}
+
+// POST /api/drop/share/status returns live download progress for the caller's share
+// session (used so Direct Save can also report progress and completion on the webpage).
+// Does not refresh dropLive.Last, so polling never keeps an idle tunnel alive.
+func (a *App) hDropShareStatus(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if dropFailLimited(ip) {
+		fail(w, 429, "too many invalid attempts")
+		return
+	}
+	var in struct {
+		Token     string `json:"token"`
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	tok := strings.TrimSpace(in.Token)
+	if tok == "" {
+		tok = strings.TrimSpace(r.Header.Get("X-Drop-Token"))
+	}
+	if tok == "" {
+		if ck, err := r.Cookie("at_drop_tok"); err == nil {
+			tok = strings.TrimSpace(ck.Value)
+		}
+	}
+	if tok == "" {
+		fail(w, 400, "missing token")
+		return
+	}
+	sid := strings.TrimSpace(in.SessionID)
+	if sid == "" {
+		if ck, err := r.Cookie("at_drop_sid"); err == nil {
+			sid = strings.TrimSpace(ck.Value)
+		}
+	}
+
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	idx := a.dropFindShareByTokenLocked(shares, tok)
+	if idx < 0 {
+		dropMu.Unlock()
+		dropRecordFail(ip)
+		fail(w, 404, "share link is invalid or closed")
+		return
+	}
+	sh := shares[idx]
+	dropMu.Unlock()
+
+	liveKey := "send:" + sh.ID + ":" + sid
+	got, speed, busy, _ := dropLiveSendSnapshot(liveKey)
+	filesOut := make([]map[string]any, 0, len(sh.Files))
+	for _, f := range sh.Files {
+		rec := int64(0)
+		if got != nil {
+			rec = got[f.ID]
+		}
+		if rec > f.Size {
+			rec = f.Size
+		}
+		filesOut = append(filesOut, map[string]any{
+			"id":        f.ID,
+			"received":  rec,
+			"size":      f.Size,
+			"completed": rec >= f.Size && busy == 0 && (f.Size > 0 || got != nil),
+		})
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":      true,
+		"shareId": sh.ID,
+		"closed":  sh.Closed,
+		"rateBps": int64(speed),
+		"busy":    busy > 0,
+		"files":   filesOut,
+	})
+}
+
+// hDropShareComplete handles POST /api/drop/complete when the token belongs to a DropShare.
+// It clears this session's tunnel grace hold immediately, and retires the share when either
+// the recipient explicitly confirms closing the job (close=true) or all allowed uses are spent.
+func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, shareID, sessionID string, closeShare bool) bool {
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	idx := a.dropFindShareByTokenLocked(shares, tok)
+	if idx < 0 {
+		dropMu.Unlock()
+		return false
+	}
+	sh := &shares[idx]
+	if shareID != "" && sh.ID != shareID {
+		dropMu.Unlock()
+		fail(w, 404, "invalid share session")
+		return true
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		if ck, err := r.Cookie("at_drop_sid"); err == nil {
+			sid = strings.TrimSpace(ck.Value)
+		}
+	}
+	prov := dropTunOf(sh.Tunnel)
+	dropLiveClose("send:" + sh.ID + ":" + sid)
+
+	exhausted := sh.MaxUses > 0 && sh.Uses >= sh.MaxUses
+	closedNow := false
+	if closeShare || exhausted {
+		sh.Closed = true
+		sh.ClosedAt = time.Now().Unix()
+		sh.UpdatedAt = sh.ClosedAt
+		sh.TokenHash = "" // retire token so the closed share link cannot be reused
+		closedNow = true
+		dropLiveCloseRef("send", sh.ID)
+		_ = a.dropSaveSharesLocked(shares)
+	}
+	maxUses := sh.MaxUses
+	uses := sh.Uses
+	id := sh.ID
+	dropMu.Unlock()
+
+	usesRemaining := -1
+	if maxUses > 0 {
+		usesRemaining = maxUses - uses
+		if usesRemaining < 0 || closedNow {
+			usesRemaining = 0
+		}
+	} else if closedNow {
+		usesRemaining = 0
+	}
+
+	stillNeeded := false
+	if prov != "" {
+		stillNeeded = a.activeDropTunnelProviders()[prov]
+	}
+	tunnelClosing := prov != "" && !stillNeeded
+	if closedNow {
+		logf("drop: share %s confirmed complete and closed (tunnelClosing=%v)", id, tunnelClosing)
+	} else {
+		logf("drop: share %s session confirmed complete (usesRemaining=%d, tunnelClosing=%v)", id, usesRemaining, tunnelClosing)
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":            true,
+		"mode":          "share",
+		"closed":        closedNow,
+		"usesRemaining": usesRemaining,
+		"tunnelClosing": tunnelClosing,
+	})
+	if tunnelClosing || closedNow {
+		a.reconcileDropTunnelsSoon(dropHandshakeFlushDelay)
+	}
+	return true
 }
 
 // POST /api/drop/mkdir {path, name}: New folder in the Send dialog's browser (0.9.8), inside

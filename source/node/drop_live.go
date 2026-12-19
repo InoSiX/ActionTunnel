@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	dropTunnelGrace  = 5 * time.Minute  // tunnel stays open this long after the last guest request
-	dropLiveShowFor  = 20 * time.Second // a send shows as running this long after its last bytes
-	dropLiveForgetAt = 30 * time.Minute
+	dropTunnelGrace         = 5 * time.Minute  // safety net if a guest closes the tab without the done handshake
+	dropHandshakeFlushDelay = 1500 * time.Millisecond // let the done-handshake HTTP 200 flush before tearing down the tunnel
+	dropLiveShowFor         = 20 * time.Second // a send shows as running this long after its last bytes
+	dropLiveForgetAt        = 30 * time.Minute
 )
 
 type dropLiveEnt struct {
@@ -40,6 +41,7 @@ type dropLiveEnt struct {
 	Sizes    map[string]int64
 	Got      map[string]int64
 	Busy     int
+	Closed   bool
 	Last     time.Time
 	Speed    float64
 	spAt     time.Time
@@ -133,12 +135,60 @@ func dropLiveBusy(key string, d int) {
 	dropLive.Unlock()
 }
 
+// dropLiveClose ends the post-transfer tunnel grace hold for a live session immediately
+// after the guest webpage confirms completion ("I'm done, can close job").
+func dropLiveClose(key string) {
+	dropLive.Lock()
+	if e := dropLive.m[key]; e != nil {
+		e.Closed = true
+		if e.Busy == 0 {
+			delete(dropLive.m, key)
+		}
+	}
+	dropLive.Unlock()
+}
+
+// dropLiveCloseRef ends the post-transfer tunnel grace hold for every idle live session
+// belonging to the given job or share.
+func dropLiveCloseRef(kind, refID string) {
+	dropLive.Lock()
+	for k, e := range dropLive.m {
+		if e.Kind == kind && e.RefID == refID {
+			e.Closed = true
+			if e.Busy == 0 {
+				delete(dropLive.m, k)
+			}
+		}
+	}
+	dropLive.Unlock()
+}
+
+// dropLiveSendSnapshot returns the recorded bytes/rate/busy state for a share download
+// session without refreshing Last (so polling does not hold the tunnel open).
+func dropLiveSendSnapshot(key string) (got map[string]int64, speed float64, busy int, ok bool) {
+	dropLive.Lock()
+	defer dropLive.Unlock()
+	e := dropLive.m[key]
+	if e == nil {
+		return nil, 0, 0, false
+	}
+	got = make(map[string]int64, len(e.Got))
+	for id, v := range e.Got {
+		got[id] = v
+	}
+	sp := e.Speed
+	if time.Since(e.Last) > 5*time.Second {
+		sp = 0
+	}
+	return got, sp, e.Busy, true
+}
+
 // dropLiveProviders: tunnels that had guest traffic in the last few minutes (or a download running).
 func dropLiveProviders() map[string]bool {
 	out := map[string]bool{}
 	dropLive.Lock()
 	for _, e := range dropLive.m {
-		if e.Provider != "" && e.Provider != dropTunnelNone && (e.Busy > 0 || time.Since(e.Last) < dropTunnelGrace) {
+		if e.Provider != "" && e.Provider != dropTunnelNone && (e.Busy > 0 || (!e.Closed && time.Since(e.Last) < dropTunnelGrace)) {
 			out[e.Provider] = true
 		}
 	}
