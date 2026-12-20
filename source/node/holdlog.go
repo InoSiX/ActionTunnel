@@ -181,7 +181,7 @@ var holdBackFix = map[string]string{
 // simply "it is off", once per reason. Caller holds a.mu.
 func (a *App) alertHoldBackLocked(p, h string) {
 	switch a.hb.kind {
-	case "removed", "never", "quiet", "departed:shutdown", "departed:sleep", "departed:restart", "departed:stopped":
+	case "removed", "never", "quiet", "confirming", "departed:shutdown", "departed:sleep", "departed:restart", "departed:stopped":
 		return
 	}
 	if strings.HasPrefix(a.hb.kind, "departed") || h != a.node.NodeID || time.Since(a.hb.since) < 3*time.Minute {

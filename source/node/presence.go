@@ -218,6 +218,10 @@ func (a *App) onResume(gap time.Duration) {
 		a.resumedAt = time.Now()
 		a.addrs = map[string]string{}
 		a.unreach = map[string]time.Time{}
+		// Drop hold-back timing/resets from before sleep so waking does not
+		// immediately alert on a stale hold-back while the primary settles.
+		a.hb.pair, a.hb.since, a.hb.alerted = "", time.Time{}, ""
+		a.hb.failWhy, a.hb.resets, a.hb.resetAt = nil, nil, nil
 		for id := range a.online {
 			// keep when it was seen, but no longer count it as online until it answers again
 			a.online[id] = a.online[id].Add(-2 * time.Minute)
