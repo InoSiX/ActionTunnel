@@ -481,7 +481,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkmenu button:hover,.vkmenu button:focus{background:var(--raised);outline:none}.vkmenu button.crit{color:var(--crit,#ef4444)}
 .vkmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px;width:auto}.vkmenu .vksub{font-size:11px;color:var(--muted);padding:4px 10px}
 .vkvol{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:13px}.vkvol input{flex:1;min-width:0}.vkvol b{width:40px;text-align:right;font-variant-numeric:tabular-nums}
-.vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap;align-content:stretch;height:52vh;min-height:160px;max-height:85vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
+.vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:0 1 auto;flex-wrap:wrap;align-content:stretch;height:clamp(160px,44%,42vh);min-height:150px;max-height:70vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
 .vkv{position:relative;flex:1 1 220px;min-width:160px;min-height:0;background:#000;border-radius:10px;overflow:hidden}
 .vkv.vkmax{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;z-index:9999;border-radius:0;min-width:0;margin:0;padding:0}.vkv.vkmax canvas{width:100%;height:100%;object-fit:contain}
 .vkv canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen,.vkv:-webkit-full-screen{border-radius:0;width:100%;height:100%}
@@ -490,7 +490,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkpop{height:calc(100vh - 48px);display:flex}.vkpop .vkv{flex:1;border-radius:0}
 .vkvbar{position:absolute;left:0;right:0;top:0;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;background:linear-gradient(rgba(0,0,0,.6),transparent);color:#fff;font-size:12px;opacity:.9}
 .vkv.vkmax .vkvbar{padding-top:max(4px,env(safe-area-inset-top));padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}
-.vkvbar .vkvn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkvbar button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:6px;cursor:pointer;padding:2px 7px;font-size:13px}.vkvbar .vksvol{width:68px;flex:none;accent-color:var(--accent,#5b8cff);cursor:pointer}
+.vkvbar .vkvn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vkvbar button{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:6px;cursor:pointer;min-width:26px;height:24px;padding:0 5px;font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:none}.vkvbar button:hover{background:rgba(255,255,255,.28)}.vkvbar .vksvol{width:68px;flex:none;accent-color:var(--accent,#5b8cff);cursor:pointer}
 .vkvwait{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;color:#bbb;font-size:13px;text-align:center;padding:16px}.vkv.live .vkvwait{display:none}
 .vkdrop{outline:2px dashed var(--accent,#5b8cff);outline-offset:-2px;background:color-mix(in srgb,var(--accent,#5b8cff) 12%,transparent)}
 [draggable="true"].mbu{cursor:grab}
