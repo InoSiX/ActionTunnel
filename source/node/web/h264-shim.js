@@ -14,6 +14,7 @@
   const r=await fetch(asset("h264.wasm"),{cache:"force-cache"});if(!r.ok)throw new Error("video decoder could not load ("+r.status+")");
   const imp={env:{emscripten_notify_memory_growth(){}},wasi_snapshot_preview1:{fd_close:()=>0,fd_write:()=>0,fd_seek:()=>0,clock_time_get:()=>0}};
   const {instance}=await WebAssembly.instantiate(await r.arrayBuffer(),imp);X=instance.exports;if(X._initialize)X._initialize();return X})());
+ const bad=[],lax=()=>{const t=performance.now();while(bad.length&&t-bad[0]>30000)bad.shift();return bad.length>6};
  const isAvc=c=>/^avc[13]\./i.test(String((c&&c.codec)||""));
  class PChunk{constructor(i){this.type=i.type||"key";this.timestamp=i.timestamp||0;this.duration=i.duration||0;const d=i.data;
    this._b=d instanceof Uint8Array?Uint8Array.from(d):new Uint8Array(d.buffer?d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength):d);this.byteLength=this._b.length}
@@ -29,7 +30,12 @@
    if(!this._d){if(this._q.length<30)this._q.push(b);return}this._run(b)}
   _run(b){if(b.length>this._cap){if(this._in)X.ath_free(this._in);this._cap=b.length+65536;this._in=X.ath_malloc(this._cap)}
    new Uint8Array(X.memory.buffer).set(b,this._in);const r=X.ath_decode(this._d,this._in,b.length);
-   if(r<0){if(++this._bad>30)this._fail("the picture could not be decoded");return}this._bad=0;if(r!==1)return;
+   // 1.0.2: broken or made-up pictures are not shown; the decoder is reset and the voice kit asks for
+   // a keyframe (the last good picture stays up meanwhile instead of grey blocks)
+   // (more than 6 of those in 30 s: this stream breaks it all the time, so pictures show as before)
+   const lost=r===2||(r<0&&(-r)&(2|4|8|32|64));
+   if(lost&&!lax()){bad.push(performance.now());window.AT_H264_BAD=(window.AT_H264_BAD||0)+1;this._fail("a picture was lost (waiting for the next keyframe)");return}
+   if(r<0){if(++this._bad>30)this._fail("the picture could not be decoded");return}this._bad=0;if(r!==1&&r!==2)return;
    const w=X.ath_w(this._d),h=X.ath_h(this._d),cv=this._cv;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;this._ctx=null}
    const ctx=this._ctx||(this._ctx=cv.getContext("2d"));const px=new Uint8ClampedArray(X.memory.buffer,X.ath_rgba(this._d),w*h*4);
    ctx.putImageData(new ImageData(new Uint8ClampedArray(px),w,h),0,0);
