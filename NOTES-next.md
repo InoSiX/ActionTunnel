@@ -58,3 +58,13 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - The ffmpeg download is unpacked by the app itself (DSM has no xz, so unpacking failed there).
 - Files says why a video has no thumbnail: ffmpeg being fetched, the fetch failing (with a Try again button), a format the device can't read, or Action Tunnel not being allowed to read the file (with where to give it Read in DSM).
 - Video thumbnail failures are written to the log.
+
+## Remote screen speed (AV1, VP9, VP8)
+- **ffmpeg now captures the screen itself.** Until now the Windows app copied every picture at full size to memory, scaled it and piped it raw to ffmpeg (about 440 MB/s at 2560x1440, 30 frames a second), where the colours were converted on the processor before encoding. Now ffmpeg captures with Desktop Duplication (ddagrab), so:
+  - With a graphics card encoder (NVIDIA NVENC, Intel Quick Sync, AMD AMF) the picture stays on the card from capture to encoder, scaled and converted there.
+  - On a PC without a graphics card of its own (software VP9, AV1, VP8), ffmpeg reads the picture once and scales it with all its threads, with nothing piped in between.
+  - A frame is only made when the screen or the pointer changed.
+  - Several ways are tried in order (scaling on the card needs a recent ffmpeg); the first that works is kept. When none does, or for "all screens at once", the lock and sign-in screens, or a rotated screen, the app captures pictures itself as before.
+- **Quick recovery after a lost packet.** The viewer's request for a fresh key frame now gets one in a moment (a second ffmpeg starts and takes over at its first frame). It used to wait for the next 2-second key frame, so a loss smeared the picture for up to 2 seconds. Regular key frames now come every 10 seconds.
+- VP9 on the processor uses cyclic-refresh adaptive quantization (as real-time video calls do).
+- The status line's tip says "Capture and encoding: ffmpeg on the PC" with the path used and the size sent.
