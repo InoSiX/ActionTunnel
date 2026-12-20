@@ -139,7 +139,6 @@ func TestSleepBlockersAndRecord(t *testing.T) {
 	}
 
 	a := newTestApp(t)
-	a.power = &PowerState{} // main() sets it up; the test app does not
 	out := a.recordSleepBlocked("sleep", "alice", "c1", bs, false)
 	if out.State != "ignored" || !strings.Contains(out.Msg, "Plex Media Server.exe") {
 		t.Fatalf("outcome: %+v", out)

@@ -38,3 +38,14 @@ func TestBestNetsFirst(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestAsusStaticRoutesWhy(t *testing.T) {
+	l := "<192.168.50.0>255.255.255.0>192.168.24.2>1>LAN<8.8.8.0>255.255.255.0>192.168.24.4>1>LAN<192.168.77.0>255.255.255.0>100.64.0.1>1>WAN<junk"
+	rs, n, skip := asusStaticRoutesWhy(l, nil)
+	if len(rs) != 1 || n != 4 || len(skip) != 3 {
+		t.Fatalf("got %+v %d %+v", rs, n, skip)
+	}
+	if _, n, _ := asusStaticRoutesWhy("", nil); n != 0 {
+		t.Fatalf("empty list has %d entries", n)
+	}
+}
