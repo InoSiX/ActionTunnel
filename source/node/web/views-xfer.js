@@ -216,6 +216,8 @@ function xfThumbApply(i,name,url,err){
   if(url){im.src=url;return}
   const c=im.closest(".xic"),t=im.closest("[data-n]");
   if(t&&err&&!/No preview/.test(t.title))t.title+=" · No preview: "+err;
+  // after 1.0.1: "look again" (ffmpeg being fetched, NAS access being given): try once more by itself
+  const S=XF.tstreams&&XF.tstreams[i];if(err&&/look again/.test(err)&&S){const R=S.retried||(S.retried=new Map()),n=R.get(name)||0;if(n<10){R.set(name,n+1);(S.again||(S.again=new Set())).add(name);if(!S.againT)S.againT=setTimeout(()=>{S.againT=0;if(XF.tstreams[i]!==S)return;S.again.forEach(k=>S.errs.delete(k));S.again.clear();xfPane(i)},30000)}}
   const P=XF.panes[i];if(err&&P&&xfVidThumb(P,name)&&!P.vidErr){P.vidErr=err;const b=pane.querySelector(".xdz");if(b&&!pane.querySelector(".xvnote"))b.insertAdjacentHTML("beforebegin",`<div class="xnote xvnote">Some video thumbnails could not be made: ${esc(err)}</div>`)}
   if(c)c.innerHTML=c.dataset.f||""})}
 function xfThumbQueue(el){

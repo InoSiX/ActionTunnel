@@ -57,6 +57,7 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - A Synology now gets a full ffmpeg by itself the first time Files shows a folder with videos. DSM's own ffmpeg can't read H.264 or HEVC and can't make pictures, so it never made a thumbnail. Linux devices without ffmpeg get one by themselves too, like Windows already did.
 - The ffmpeg download is unpacked by the app itself (DSM has no xz, so unpacking failed there).
 - Files says why a video has no thumbnail: ffmpeg being fetched, the fetch failing (with a Try again button), a format the device can't read, or Action Tunnel not being allowed to read the file (with where to give it Read in DSM).
+- When a thumbnail can't read a file because DSM leaves Action Tunnel out of that shared folder, Action Tunnel gives itself access to the whole share the same way Files' "Give access" does (the DSM permission helper, or the linked Synology NAS addon), and the thumbnails come a moment later. Without either one, the tile says where to set it up.
 - Video thumbnail failures are written to the log.
 
 ## Remote screen speed (AV1, VP9, VP8)

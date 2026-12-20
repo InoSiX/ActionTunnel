@@ -302,6 +302,18 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		}
 	}
 	b, err := makeThumb(ff, st, l, size)
+	if errors.Is(err, errThumbNoRead) {
+		// after 1.0.1: on a Synology, give the app's own user access to the share the way
+		// Files does (root helper or the Synology NAS addon), then the next look works
+		if ls, ok := st.(*localStore); ok {
+			if p, perr := ls.abs(l.Path); perr == nil {
+				if msg := a.dsmAutoGrant(p); msg != "" {
+					return nil, errors.New(msg)
+				}
+			}
+		}
+		return nil, errors.New(noReadMsg())
+	}
 	if err != nil {
 		if video && ff != "" {
 			// after 1.0.1: a Synology's own ffmpeg (DSM 7.2 /usr/bin/ffmpeg) cannot read HEVC
@@ -689,6 +701,9 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 		}
 		rd, err := st.Open(l.Path, 0)
 		if err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return nil, errThumbNoRead
+			}
 			return nil, err
 		}
 		defer rd.Close()
@@ -742,7 +757,7 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 		// often leave out; ffmpeg then only said "cannot be previewed"
 		if f, err := os.Open(p); err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				return nil, errors.New(noReadMsg())
+				return nil, errThumbNoRead
 			}
 			return nil, errors.New("this video cannot be opened: " + err.Error())
 		} else {
@@ -895,10 +910,13 @@ func ffmpegWhy(stderr string) string {
 	return "this video cannot be previewed"
 }
 
+// errThumbNoRead: the app's own account may not open the file.
+var errThumbNoRead = errors.New("no permission to read the file")
+
 // noReadMsg: the app's own account may not read the file (a Synology share's permissions).
 func noReadMsg() string {
 	if isDSM() {
-		return "Action Tunnel may not read this file. In DSM, Control Panel > Shared Folder > this folder > Edit > Permissions, pick System internal user and give ActionTunnel Read only"
+		return "Action Tunnel may not read this file. Set up the DSM permission helper or link the Synology NAS addon (Settings > Shared folders) and it gives itself access, or in DSM: Control Panel > Shared Folder > this folder > Edit > Permissions > System internal user > ActionTunnel"
 	}
 	return "Action Tunnel may not read this file (no permission)"
 }
