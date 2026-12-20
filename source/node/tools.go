@@ -244,6 +244,7 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Kind   string `json:"kind"`
 		Label  string `json:"label"`
 		Vendor string `json:"vendor"`
+		Type   string `json:"type"` // devkind.go: what it is (smart plug, TV…); Kind is its role here
 		// 0.9.3: what each way of asking called it
 		NetBIOS   string `json:"netbios,omitempty"`
 		Workgroup string `json:"workgroup,omitempty"`
@@ -258,7 +259,7 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		wg.Add(1)
 		go func(ip, mac string) {
 			defer wg.Done()
-			d := dev{IP: ip, MAC: mac, Label: labels[mac], Vendor: macVendor(mac)}
+			d := dev{IP: ip, MAC: mac, Label: labels[mac], Vendor: devVendor(mac)}
 			if k, ok := known[ip]; ok && (k.MAC == "" || k.MAC == mac) {
 				d.Name, d.NetBIOS, d.Workgroup, d.MDNS, d.DHCP, d.DNS = k.Name, k.NetBIOS, k.Workgroup, k.MDNS, k.DHCP, k.DNS
 			}
@@ -272,6 +273,11 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				}
 				cancel()
 			}
+			nm := d.Label
+			if nm == "" {
+				nm = d.Name
+			}
+			d.Type = devKind(nm, d.Vendor, d.NetBIOS != "")
 			switch {
 			case ip == gw:
 				d.Kind = "Gateway"

@@ -7,6 +7,11 @@
   - The VPN diagnostics show the limit and the kernel's drop count for UDP 47112, with advice when the limit is too low.
 - The VPN's own TCP stack now auto-tunes its windows up to 8 MB, so one transfer is no longer capped at about 10 MB/s on a 100 ms path (phone away from home).
 
+## Local Network Discovery
+- **Device kinds.** Every device now gets a kind (smart plug, light dimmer, light switch, fan controller, lights or LED controller, smart home hub, thermostat, camera or doorbell, TV, smart speaker, AV receiver, phone, NAS, printer, 3D printer, router, garage door, sprinkler, EV charger, appliance, computer…) instead of only Device or Computer. It is guessed from the device's name and its maker; the maker comes from the IEEE MAC address registry (about 40,000 makers, built into the app) or the ASUS router's client list.
+- Windows' Network view gets each device's kind as its PnP-X category (and maker and model), so File Explorer can group them by Category instead of "Unspecified".
+- The kind and maker also show on "Devices on this network".
+- "Announced to the home network": both lists (with and without a web page) now have the same columns at the same widths, and Select all / Deselect all sit on the left above the checkboxes.
 ## Updates
 - **Wake › Install no longer stalls on a PC that just woke.** Right after waking, a PC often has no internet for a few seconds, so its update check failed; the app read that as "already up to date" and stopped, leaving the PC awake and not updated.
   - The app now asks again every 10 seconds for up to 3 minutes until the update server answers, and retries the install up to 3 times.
