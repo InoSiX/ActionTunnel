@@ -17,6 +17,9 @@ import (
 func newDropTestApp(t *testing.T) (*App, *Ctx) {
 	t.Helper()
 	dir := t.TempDir()
+	// alerts and index refreshes run in the background and write into dir:
+	// let them finish before TempDir is removed (cleanups run last-in first-out)
+	t.Cleanup(dropBgWait)
 	a := &App{
 		dir: dir,
 		node: NodeConf{

@@ -308,7 +308,7 @@ func (a *App) dropEnsurePublished(dir string, c *Ctx) (loc string, published boo
 	}
 	logf("drop: published the save folder %s as %q", dir, name)
 	if a.ix != nil {
-		go a.refreshOwnIndex()
+		dropBg(a.refreshOwnIndex)
 	}
 	return "n/" + self + "/" + name, true
 }
