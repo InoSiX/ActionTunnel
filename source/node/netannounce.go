@@ -67,6 +67,9 @@ type annDev struct {
 	WSD      bool   // a computer over WS-Discovery; false: a UPnP device over SSDP
 	Computer string // pub:Computer value, NAME/Workgroup:WG
 	URL      string // the device's own web page, for SSDP presentationURL
+	Kind     string // devkind.go: what it is, for people
+	Category string // PnP-X device category, for Windows' grouping
+	Vendor   string // the maker, "" not known
 }
 
 // annStatus: what the Cluster Master announces, for the Network names card.
@@ -349,6 +352,8 @@ type annRow struct {
 	Default   bool   `json:"default"`          // what On is without a choice
 	Chosen    bool   `json:"chosen,omitempty"` // a person chose On
 	Self      bool   `json:"self,omitempty"`   // shows in Windows by itself: never announced
+	Kind      string `json:"kind"`             // devkind.go: smart plug, light dimmer, TV…
+	Vendor    string `json:"vendor,omitempty"` // the maker, from the MAC or the router
 	netbios   string
 	workgroup string
 }
@@ -378,6 +383,8 @@ func annRows(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifIn
 		r := annRow{Key: annKey(e), IP: e.IP, MAC: e.MAC, Name: e.Name, Web: web[e.IP], UUIDName: uuidRE.MatchString(e.Name),
 			netbios: strings.TrimSpace(e.NetBIOS), workgroup: strings.TrimSpace(e.Workgroup)}
 		r.Computer = r.netbios != "" && !noWSD
+		r.Vendor = devVendor(e.MAC)
+		r.Kind = devKind(r.Name, r.Vendor, r.netbios != "")
 		switch {
 		case wsdIPs[e.IP]:
 			r.Self = true
@@ -429,11 +436,13 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 			// the computer name stays the NetBIOS name so \\NAME still opens it in
 			// Explorer; a chosen name is its friendly name (description)
 			d := &annDev{UUID: annUUID("wsd", r.Key), IP: r.IP, Name: r.Announced, WSD: true,
-				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg)}
+				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg),
+				Kind:     r.Kind, Category: kindCategory(r.Kind), Vendor: r.Vendor}
 			out[d.UUID] = d
 			continue
 		}
-		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web}
+		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web,
+			Kind: r.Kind, Category: kindCategory(r.Kind), Vendor: r.Vendor}
 		out[d.UUID] = d
 	}
 	return out
@@ -752,7 +761,7 @@ func wsdResolveMatch(d *annDev, xaddr, relatesTo string, seq annSeq) string {
 func wsdGetResponse(d *annDev, relatesTo string) string {
 	body := `<wsx:Metadata>` +
 		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisDevice"><wsdp:ThisDevice><wsdp:FriendlyName>` + xesc(d.Name) + `</wsdp:FriendlyName><wsdp:FirmwareVersion>` + version + `</wsdp:FirmwareVersion><wsdp:SerialNumber>` + d.UUID + `</wsdp:SerialNumber></wsdp:ThisDevice></wsx:MetadataSection>` +
-		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisModel"><wsdp:ThisModel><wsdp:Manufacturer>Action Tunnel</wsdp:Manufacturer><wsdp:ModelName>Seen on the network</wsdp:ModelName><pnpx:DeviceCategory>Computers</pnpx:DeviceCategory></wsdp:ThisModel></wsx:MetadataSection>` +
+		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisModel"><wsdp:ThisModel><wsdp:Manufacturer>` + xesc(annMaker(d)) + `</wsdp:Manufacturer><wsdp:ModelName>` + xesc(annModel(d)) + `</wsdp:ModelName><pnpx:DeviceCategory>` + xesc(wsdCategory(d)) + `</pnpx:DeviceCategory></wsdp:ThisModel></wsx:MetadataSection>` +
 		`<wsx:MetadataSection Dialect="` + nsWSDP + `/Relationship"><wsdp:Relationship Type="` + nsWSDP + `/host"><wsdp:Host>` + wsdEPR(d) +
 		`<wsdp:Types>pub:Computer</wsdp:Types><wsdp:ServiceId>urn:uuid:` + d.UUID + `</wsdp:ServiceId><pub:Computer>` + xesc(d.Computer) + `</pub:Computer></wsdp:Host></wsdp:Relationship></wsx:MetadataSection>` +
 		`</wsx:Metadata>`
@@ -978,13 +987,42 @@ func ssdpHandle(b []byte, from *net.UDPAddr) {
 	}
 }
 
+// annMaker / annModel: the maker and model Windows shows in a device's properties.
+func annMaker(d *annDev) string {
+	if d.Vendor != "" {
+		return d.Vendor
+	}
+	return "Action Tunnel"
+}
+
+func annModel(d *annDev) string {
+	if d.Kind != "" && d.Kind != KindDevice {
+		return d.Kind
+	}
+	return "Seen on the network"
+}
+
+// wsdCategory: computers keep "Computers", as Windows' own publication sends; a NAS or
+// printer that answers NetBIOS gets its own category.
+func wsdCategory(d *annDev) string {
+	if d.Category == "" || d.Kind == KindComputer {
+		return "Computers"
+	}
+	return d.Category
+}
+
 func ssdpDescription(d *annDev) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	b.WriteString(`<root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major><minor>0</minor></specVersion><device>`)
-	fmt.Fprintf(&b, `<deviceType>%s</deviceType><friendlyName>%s</friendlyName><manufacturer>Action Tunnel</manufacturer>`, annBasicDev, xesc(d.Name))
-	fmt.Fprintf(&b, `<modelDescription>%s</modelDescription><modelName>Seen on the network</modelName><modelNumber>%s</modelNumber><UDN>uuid:%s</UDN>`,
-		xesc("Found by Action Tunnel's master browser at "+d.IP), xesc(d.IP), d.UUID)
+	fmt.Fprintf(&b, `<deviceType>%s</deviceType><friendlyName>%s</friendlyName><manufacturer>%s</manufacturer>`, annBasicDev, xesc(d.Name), xesc(annMaker(d)))
+	fmt.Fprintf(&b, `<modelDescription>%s</modelDescription><modelName>%s</modelName><modelNumber>%s</modelNumber><UDN>uuid:%s</UDN>`,
+		xesc("Found by Action Tunnel's master browser at "+d.IP), xesc(annModel(d)), xesc(d.IP), d.UUID)
+	// PnP-X extension: the category File Explorer › Network groups the device under
+	if d.Category != "" {
+		fmt.Fprintf(&b, `<pnpx:X_deviceCategory xmlns:pnpx="http://schemas.microsoft.com/windows/pnpx/2005/11">%s</pnpx:X_deviceCategory>`, xesc(d.Category))
+		fmt.Fprintf(&b, `<df:X_deviceCategory xmlns:df="http://schemas.microsoft.com/windows/2008/09/devicefoundation">%s</df:X_deviceCategory>`, xesc(d.Category))
+	}
 	if d.URL != "" {
 		fmt.Fprintf(&b, `<presentationURL>%s</presentationURL>`, xesc(d.URL))
 	}
