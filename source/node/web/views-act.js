@@ -409,15 +409,16 @@ function mbDraw(){mbDock();const el=$("#mbc");if(el===NOWHERE)return;
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold ${esc(keyName(MBDEV.ptt))})">${svg("audio",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
    <label class="swl" title="Sends whenever you speak louder than the voice activation level (Audio settings)"><span class="sw"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""} role="switch"><i></i></span><span class="small">Open microphone</span></label>
-   <button class="btn sm ghost" data-act="mbKey" title="The key or mouse button to hold while talking">${svg("keyboard",14)}<span id="mbkey">${esc(keyName(MBDEV.ptt))}</span></button>${VK.canShare()?`<button class="btn sm ghost" data-act="mbShare" id="mbshare" title="Share your screen (or a window) with those in your channel">${svg("pc",14)}<span>${VK.share?"Stop sharing":"Share"}</span></button>`:""}<span class="grow"></span><span id="mblat" class="xs muted" title="Latency: this page to the voice server and back"></span>
+   <button class="btn sm ghost" data-act="mbKey" title="The key or mouse button to hold while talking">${svg("keyboard",14)}<span id="mbkey">${esc(keyName(MBDEV.ptt))}</span></button>${VK.canShare()&&!mbInWatch()?`<button class="btn sm ghost" data-act="mbShare" id="mbshare" title="Share your screen (or a window) with those in your channel">${svg("pc",14)}<span>${VK.share?"Stop sharing":"Share"}</span></button>`:""}<span class="grow"></span><span id="mblat" class="xs muted" title="Latency: this page to the voice server and back"></span>
    <button class="btn sm ghost icon" data-act="mbAudio" title="Microphone, speakers and push-to-talk key" aria-label="Audio settings">${svg("settings",16)}</button><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="mbPop" title="Pop out: voice moves to a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</div></div>`;
  const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;mbExtras(cur);mbTreeWire();
  $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
  pttBind($("#mbptt"),()=>mbTalk(true),()=>mbTalk(false))}
 // ---- 0.9.5: own light, shared screens, latency, right-click menu, drag to move ----
+const mbInWatch=()=>{if(MB.wantChan)return true;const me=MB.me&&MB.users[MB.me],ch=me&&MB.chans[me.channel||0];return !!(ch&&String(ch.name||"").startsWith("Watch: "))};
 const mbTalking=u=>u.session===MB.me?(MB.open?!!MB.vadOn||MB.held:MB.tx)&&!MB.muted:MB.talk[u.session]>Date.now();
-function mbExtras(cur){VK.sync(document.getElementById("mbshares"),MB.users,MB.me,cur,mbSend);const l=$("#mblat");if(l!==NOWHERE){const ms=VK.myLat();l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}
- const sb=$("#mbshare");if(sb!==NOWHERE){const t=VK.share?"Stop sharing":"Share";if(sb.lastChild.textContent!==t){sb.lastChild.textContent=t;sb.classList.toggle("pri",!!VK.share);sb.classList.toggle("ghost",!VK.share)}}}
+function mbExtras(cur){const inW=mbInWatch();if(inW&&VK.share)VK.shareStop();const shEl=document.getElementById("mbshares");if(inW){if(shEl)shEl.innerHTML=""}else VK.sync(shEl,MB.users,MB.me,cur,mbSend);const l=$("#mblat");if(l!==NOWHERE){const ms=VK.myLat();l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}
+ const sb=$("#mbshare");if(sb!==NOWHERE){sb.hidden=inW;const t=VK.share?"Stop sharing":"Share";if(sb.lastChild.textContent!==t){sb.lastChild.textContent=t;sb.classList.toggle("pri",!!VK.share);sb.classList.toggle("ghost",!VK.share)}}}
 function mbTreeWire(){const t=$("#mbtree");if(t===NOWHERE||t.dataset.w)return;t.dataset.w=1;
  t.addEventListener("contextmenu",e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();mbMenu(+r.dataset.sess,e.clientX,e.clientY)});
  // a moderator drags a person onto a channel to move them there
@@ -428,15 +429,15 @@ function mbTreeWire(){const t=$("#mbtree");if(t===NOWHERE||t.dataset.w)return;t.
  t.addEventListener("drop",e=>{const c=e.target.closest(".mbch");t.querySelectorAll(".vkdrop").forEach(x=>x.classList.remove("vkdrop"));const s=+e.dataTransfer.getData("text/x-at-voice");if(!c||!s)return;e.preventDefault();
   const u=MB.users[s],ch=+c.dataset.arg;if(u&&(u.channel||0)!==ch)mbSend({t:"move",session:s,channel:ch})})}
 function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>mbDraw(),me=MB.users[MB.me]||{},cur=me.channel||0;
- if(s===MB.me){const ms=VK.myLat();VK.menu(x,y,u.name+" (you)",[{sub:(ms?`Latency ${ms} ms · `:"")+(MB.open?"Open microphone":"Push to talk: "+keyName(MBDEV.ptt))},...(VK.share?[{label:"Show the preview of my screen",fn:()=>VK.previewShow()}]:[]),{label:"Voice settings…",fn:()=>ACT.mbAudio()}]);return}
- const it=VK.personItems(u,redraw);it.push(null,{label:"Send a private message…",fn:async()=>{const r=await dialog({title:"Private message to "+u.name,fields:[{key:"t",label:"Message",required:true}],ok:"Send"});if(r&&r.t.trim()){mbSend({t:"text",text:esc(r.t.trim()),session:s});MB.log.push({from:"To "+u.name,text:r.t.trim()});mbDraw()}}});
+ if(s===MB.me){const ms=VK.myLat();VK.menu(x,y,u.name+" (you)",[{sub:(ms?`Latency ${ms} ms · `:"")+(MB.open?"Open microphone":"Push to talk: "+keyName(MBDEV.ptt))},...(VK.share&&!mbInWatch()?[{label:"Show the preview of my screen",fn:()=>VK.previewShow()}]:[]),{label:"Voice settings…",fn:()=>ACT.mbAudio()}]);return}
+ const it=VK.personItems(u,redraw).filter(z=>!mbInWatch()||!z||!z.label||!/screen/i.test(z.label));it.push(null,{label:"Send a private message…",fn:async()=>{const r=await dialog({title:"Private message to "+u.name,fields:[{key:"t",label:"Message",required:true}],ok:"Send"});if(r&&r.t.trim()){mbSend({t:"text",text:esc(r.t.trim()),session:s});MB.log.push({from:"To "+u.name,text:r.t.trim()});mbDraw()}}});
  const mine=!!(u.guestBy&&S.me&&String(u.guestBy).toLowerCase()===String(S.me.user||"").toLowerCase());
  if(MB.mod){it.push(null);Object.values(MB.chans).filter(c=>c.id!==(u.channel||0)).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name)).slice(0,15).forEach(c=>it.push({label:"Move to "+(c.name||"Root"),fn:()=>mbSend({t:"move",session:s,channel:c.id})}));
   if((u.channel||0)!==cur)it.push({label:"Move to my channel",fn:()=>mbSend({t:"move",session:s,channel:cur})});
   it.push({label:u.mute?"Let them talk again":"Mute for everyone",fn:()=>mbSend({t:"smute",session:s,on:!u.mute})},{label:u.deaf?"Undeafen for everyone":"Deafen for everyone",fn:()=>mbSend({t:"sdeaf",session:s,on:!u.deaf})})}
  if(MB.mod||mine)it.push(null,{label:u.guestBy?"Remove this guest from voice…":"Remove from voice…",cls:"crit",fn:async()=>{const r=await dialog({title:"Remove "+u.name+" from voice?",body:u.guestBy?`<p class="small muted">They came in by ${mine?"your":esc(u.guestBy)+"'s"} guest link. They can join again by it while it lasts: end the link under Invite to keep them out.</p>`:"",fields:[{key:"why",label:"Reason (everyone sees it; optional)"}],ok:"Remove",okDanger:true});if(r)mbSend({t:"kick",session:s,text:r.why||""})}});
  VK.menu(x,y,u.name,it)}
-ACT.mbShare=async()=>{if(VK.share){VK.shareStop();mbDraw();return}try{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel");mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
+ACT.mbShare=async()=>{if(mbInWatch()){toast("Screen sharing is not available in Watch Together");return}if(VK.share){VK.shareStop();mbDraw();return}try{await VK.shareStart(MB.ws,mbSend,()=>mbDraw());toast("Sharing your screen with your channel");mbDraw()}catch(e){if(e&&e.name!=="NotAllowedError")toast(e.message,6000)}};
 // ---- 0.9.2: Invite guests (voice guest links), as on Android since 0.8.7 ----
 // A link (and its QR code) friends open in a web browser to join the cluster's voice, without
 // Action Tunnel or an account. Lists the links in force (who is in by each, End) and makes new ones.
@@ -555,7 +556,7 @@ ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press
  const kd=ev=>{ev.preventDefault();ev.stopPropagation();done(ev.code==="Escape"?"":ev.code)},md=ev=>{const c=mbMouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();done(c)};
  setTimeout(()=>{addEventListener("keydown",kd,true);addEventListener("mousedown",md,true)},50)};
 const mbMouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
-ACT.mbJoin=a=>mbSend({t:"join",channel:+a});
+ACT.mbJoin=a=>{const ch=MB.chans[+a];if(ch&&String(ch.name||"").startsWith("Watch: ")&&VK.share)VK.shareStop();mbSend({t:"join",channel:+a})};
 ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
 ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
 ACT.mbBye=()=>{mbIdleStop();MB.noRetry=true;MB.resume=null;mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();mbDraw()};
@@ -582,7 +583,7 @@ const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4 (bac
 // withVideo (0.8.2b): from the media player, which adds its video setting at the end
 // opts.noShare: omit screen-share settings (for Watch Together where sharing isn't available)
 ACT.mbAudio=async(a,b,withVideo,opts)=>{
- const noShare=!!(opts&&opts.noShare);
+ const noShare=!!(opts&&opts.noShare)||mbInWatch();
  // labels are only given once the page may use a microphone
  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){}
  let devs=[];try{devs=await navigator.mediaDevices.enumerateDevices()}catch(e){}

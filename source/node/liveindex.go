@@ -201,6 +201,9 @@ func (s *treeScanner) entry(parentAbs, parentRel, name string, fi fs.FileInfo) *
 		rel = parentRel + "/" + name
 	}
 	abs := filepath.Join(parentAbs, name)
+	if !fi.IsDir() && (isThumbFile(name) || isMarksFile(name)) {
+		return nil
+	}
 	s.n++
 	if fi.IsDir() {
 		if s.f.NoSub || excludedPath(s.f.Exclude, rel) || virtualFS(abs) {

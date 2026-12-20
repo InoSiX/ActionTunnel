@@ -576,6 +576,11 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			ms.shareAudioIn(s, b)
 		case mVideoWant:
 			ms.mu.Lock()
+			if ms.isWatchSessLocked(s) {
+				s.video = false
+				ms.mu.Unlock()
+				continue
+			}
 			s.video = len(b) > 0 && b[0] == 1
 			if s.video { // what is shared in their channel starts with a keyframe
 				for _, o := range ms.sess {
@@ -589,8 +594,10 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		case mVideoKey:
 			if len(b) >= 4 {
 				ms.mu.Lock()
-				if o := ms.sess[binary.BigEndian.Uint32(b)]; o != nil && o.share != "" && o.ch == s.ch {
-					ms.askKeyLocked(s, o)
+				if !ms.isWatchSessLocked(s) {
+					if o := ms.sess[binary.BigEndian.Uint32(b)]; o != nil && o.share != "" && o.ch == s.ch {
+						ms.askKeyLocked(s, o)
+					}
 				}
 				ms.mu.Unlock()
 			}
@@ -665,6 +672,20 @@ func (ms *mumbleServer) setLatency(s *mumbleSess, v float32) {
 	ms.broadcastLocked(mUserState, ms.userState(s), 0)
 }
 
+// isWatchSessLocked reports whether the session is a Watch Together guest or inside a Watch Together channel.
+func (ms *mumbleServer) isWatchSessLocked(s *mumbleSess) bool {
+	if s == nil {
+		return false
+	}
+	if strings.HasPrefix(s.guest, "w:") {
+		return true
+	}
+	if ch := ms.chans[s.ch]; ch != nil && strings.HasPrefix(ch.name, "Watch: ") {
+		return true
+	}
+	return false
+}
+
 // videoIn (0.9.5): a frame of a shared screen, passed to those in the same channel who show
 // screen shares.
 func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
@@ -677,7 +698,7 @@ func (ms *mumbleServer) videoIn(s *mumbleSess, b []byte) {
 	copy(out[4:], b)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if s.share == "" {
+	if s.share == "" || ms.isWatchSessLocked(s) {
 		return
 	}
 	for id, o := range ms.sess {
@@ -698,7 +719,7 @@ func (ms *mumbleServer) shareAudioIn(s *mumbleSess, b []byte) {
 	copy(out[4:], b)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if s.share == "" {
+	if s.share == "" || ms.isWatchSessLocked(s) {
 		return
 	}
 	for id, o := range ms.sess {
@@ -730,8 +751,12 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 		for _, f := range pbRead(b) {
 			switch f.n {
 			case 5:
-				if _, ok := ms.chans[uint32(f.v)]; ok {
+				if ch := ms.chans[uint32(f.v)]; ch != nil {
 					o.ch = uint32(f.v)
+					if strings.HasPrefix(ch.name, "Watch: ") {
+						o.share = ""
+						o.video = false
+					}
 				}
 			case 6:
 				o.mute = f.v != 0
@@ -757,8 +782,12 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 				s.queue(mPermDenied, pbuf{}.str(4, "Guests stay in their room's voice channel.").uint(5, 1))
 				continue
 			}
-			if _, ok := ms.chans[uint32(f.v)]; ok {
+			if ch := ms.chans[uint32(f.v)]; ch != nil {
 				s.ch = uint32(f.v)
+				if strings.HasPrefix(ch.name, "Watch: ") {
+					s.share = ""
+					s.video = false
+				}
 			}
 		case 6, 7: // a moderator may also lift (or set) their own server mute
 			if s.mod {
@@ -772,7 +801,12 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 			s.ptt = f.v != 0
 		case usShare:
 			if len(f.b) <= 40 {
-				s.share = string(f.b)
+				if len(f.b) > 0 && ms.isWatchSessLocked(s) {
+					s.share = ""
+					s.video = false
+				} else {
+					s.share = string(f.b)
+				}
 			}
 		case 9:
 			s.selfMute = f.v != 0

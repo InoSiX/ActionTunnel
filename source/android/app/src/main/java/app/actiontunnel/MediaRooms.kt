@@ -537,6 +537,17 @@ class RoomSession(val id: String) {
 
     private fun end(why: String) { ended = why; try { player.pause() } catch (_: Exception) {} }
 
+    fun endRoom(onDone: () -> Unit) {
+        if (!amHost) { RtcNotice.say("${Rooms.who(room?.s("host") ?: "")} hosts the room"); return }
+        val dev = AppState.me.s("device")
+        AppState.scope.launch {
+            try {
+                AppState.api("POST", "/api/watch/ctl", jobj("id" to id, "op" to "end", "pos" to 0.0, "device" to dev), hub)
+                onDone()
+            } catch (e: Exception) { RtcNotice.say(e.message ?: "It did not work") }
+        }
+    }
+
     fun close() {
         if (closed) return
         closed = true
@@ -694,7 +705,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 confirmButton = { TextButton({ rename = false; s.ctl("rename", "title" to t.trim()) }) { Text("Save") } },
                 dismissButton = { TextButton({ rename = false }) { Text("Cancel") } })
         }
-        if (endAsk) ConfirmDialog("End the room for everyone?", "Everyone in it leaves its picture and chat.", "End room", danger = true, onDismiss = { endAsk = false }) { endAsk = false; s.ctl("end") }
+        if (endAsk) ConfirmDialog("End the room for everyone?", "Everyone in it leaves its picture and chat.", "End room", danger = true, onDismiss = { endAsk = false }) { endAsk = false; s.endRoom(onClose) }
         memberAsk?.let { (op, m) ->
             val n = Rooms.who(m.s("nick"))
             if (op == "host") ConfirmDialog("Make $n the host?", "They will play, pause and choose what plays for everyone; you will follow like the others.", "Make host", onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("host", "nick" to m.s("nick")) }

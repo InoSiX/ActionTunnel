@@ -38,29 +38,170 @@ async function toolsWatch(el){el.innerHTML=`<section class="card"><div class="ro
   b.innerHTML=r.rooms.length?r.rooms.map(x=>`<div class="li" style="padding:8px 0;border-top:1px solid var(--line)"><span class="row nowrap" style="gap:8px;min-width:0">${svg(wtAudio(x.name)?"audio":"play",18)}<span class="col" style="min-width:0"><b class="ell">${esc(x.title||x.name||"Nothing chosen yet")}</b><span class="xs muted">${x.title&&x.name?esc(x.name)+" · ":""}${esc(x.host)} hosts · ${x.members.length} in the room · ${!x.loc?"waiting for the host to choose":x.playing?"playing":"paused"} · ${esc(x.chan)}</span></span></span><button class="btn sm pri" data-act="watchJoin" data-arg="${esc(x.id)}">Join</button></div>`).join(""):'<p class="small muted">No room is open. Create one to start.</p>'};
  every(5000,draw)}
 
-// choosing a file from the published folders (subfolders can be opened). allowNone: the room may
-// open with nothing chosen yet.
+// choosing a file from the published folders using the Files tab explorer look (1 folder pane).
+// allowNone: the room may open with nothing chosen yet.
 // askName (0.8.2): Create room also asks for the room's name, and gives back {loc, title}
-async function wtPick(title,ok,allowNone,askName){let roots=[];try{roots=(await usageRoots()).filter(x=>x[2]&&x[0][0]==="n")}catch(e){}
- if(!roots.length&&!askName){toast("No published folder is online");return allowNone?"":null}
- let title2="";
- let pick="";
- const r=await dialog({title,ok,body:`${askName?`<label class="f">Room name<input id="wtname" maxlength="60" placeholder="Optional: the file's name is shown if you leave it empty" autocomplete="off"></label>`:""}${roots.length?"":`<p class="warn small">No published folder is online. You can open the room now and choose what plays later.</p>`}<p class="small">Choose the video or music to play from a published folder. Everyone in the room needs access to that folder.${allowNone?" You can also open the room now and choose once everyone is there.":""}</p>
-  <label class="f">Published folder<select id="wtroot">${roots.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join("")}</select></label>
-  <div class="crumbs small" id="wtcr" style="margin:8px 0 4px"></div><div id="wtls" class="wtls" role="listbox" aria-label="Files"></div><p class="xs muted" id="wtpk">Nothing chosen yet.</p>`,
-  init:d=>{let base=d.querySelector("#wtroot").value,sub=[];
-   const list=async()=>{const ls=d.querySelector("#wtls"),cr=d.querySelector("#wtcr");ls.innerHTML='<p class="small"><span class="spin"></span></p>';
-    cr.innerHTML=`<button type="button" data-wtc="0">${esc(roots.find(x=>x[0]===base)[1])}</button>`+sub.map((x,i)=>`/<button type="button" data-wtc="${i+1}">${esc(x)}</button>`).join("");
-    let e;try{e=((await api("/api/fs/list?loc="+encodeURIComponent(base+(sub.length?"/"+sub.join("/"):"")))).entries||[]).filter(sysOK)}catch(x){ls.innerHTML=`<p class="warn small">${esc(x.message)}</p>`;return}
-    const ds=e.filter(x=>x.dir).sort((x,y)=>x.name.localeCompare(y.name)),fs=e.filter(x=>!x.dir&&wtMedia(x.name)).sort((x,y)=>x.name.localeCompare(y.name));
-    ls.innerHTML=ds.map(x=>`<button type="button" class="wtit" data-wtd="${esc(x.name)}">${svg("folder",16)}<span class="ell grow">${esc(x.name)}</span></button>`).join("")+fs.map(x=>{const loc=base+"/"+sub.concat(x.name).join("/");return `<button type="button" class="wtit${loc===pick?" on":""}" data-wtf="${esc(loc)}" role="option" aria-selected="${loc===pick}">${svg(wtAudio(x.name)?"audio":"play",16)}<span class="ell grow">${esc(x.name)}</span><span class="xs muted">${bytes(x.size||0)}</span></button>`}).join("")||'<p class="small muted" style="padding:8px">No video or music here.</p>'};
-   d.querySelector("#wtroot").onchange=e=>{base=e.target.value;sub=[];list()};
-   d.querySelector("#wtcr").onclick=e=>{const b=e.target.closest("[data-wtc]");if(!b)return;e.preventDefault();sub=sub.slice(0,+b.dataset.wtc);list()};
-   d.querySelector("#wtls").onclick=e=>{const b=e.target.closest("[data-wtd],[data-wtf]");if(!b)return;e.preventDefault();
-    if(b.dataset.wtd){sub.push(b.dataset.wtd);list();return}
-    pick=b.dataset.wtf;d.querySelectorAll(".wtit.on").forEach(x=>{x.classList.remove("on");x.setAttribute("aria-selected","false")});b.classList.add("on");b.setAttribute("aria-selected","true");d.querySelector("#wtpk").textContent="Plays: "+pick.split("/").pop()};
-   d.querySelector("#wtls").ondblclick=e=>{const b=e.target.closest("[data-wtf]");if(b)d.querySelector("#dok").click()};
-   if(roots.length)list()},onOk:(v,d)=>{if(!pick&&!allowNone){toast("Choose a video or music file");return false}const n=d.querySelector("#wtname");if(n)title2=n.value.trim();return true}});
+async function wtPick(title,ok,allowNone,askName){
+ let fr={self:(S.me||{}).node,nodes:[],storage:[]};
+ try{fr=await api("/api/fs/roots")}catch(e){}
+ const onlineNodes=(fr.nodes||[]).filter(n=>n.online&&n.folders&&n.folders.length);
+ if(!onlineNodes.length&&!askName){toast("No published folder is online");return allowNone?"":null}
+ const self=fr.self||(S.me||{}).node;
+ const startNode=onlineNodes.find(n=>n.id===self)||onlineNodes[0];
+ let loc=startNode?`n/${startNode.id}/${pickFolder(startNode)}`:"";
+ let ents=[],hist=[],fwd=[],filter="",vthumbs=false,cached=false,loading=false,err="",gen=0,tstream=null;
+ let view=(typeof XF!=="undefined"&&XF.view==="list")?"list":"grid";
+ let zoom=(typeof XF!=="undefined"&&XF.zoom)?XF.zoom:96;
+ let pick="",title2="";
+ const stopThumbs=()=>{if(tstream){tstream.stop();tstream=null}};
+ const isRoot=l=>{const p=(l||"").split("/");return p[0]==="n"&&p.length>=3};
+ const labelOf=l=>{if(!l)return"Home";const p=l.split("/");if(p[0]==="n"&&p.length===2){const n=(fr.nodes||[]).find(x=>x.id===p[1]);return n?n.name:nodeName(p[1])}return p[p.length-1]||l};
+ const devOf=id=>nodeById(id)||(fr.nodes||[]).find(x=>x.id===id)||{id,name:id};
+ const canThumb=(nm)=>!cached&&zoom>=48&&view!=="list"&&vthumbs&&/\.(mp4|mkv|avi|mov|wmv|m4v|webm|ts|mpg|mpeg|flv|3gp)$/i.test(nm);
+ const vis=()=>ents.filter(e=>e.dir||fileMatch(filter,e.name));
+ const r=await dialog({title,ok,wide:true,body:`${askName?`<label class="f" style="margin-bottom:8px">Room name<input id="wtname" maxlength="60" placeholder="Optional: the file's name is shown if you leave it empty" autocomplete="off"></label>`:""}${onlineNodes.length?"":`<p class="warn small" style="margin:0 0 8px">No published folder is online. You can open the room now and choose what plays later.</p>`}<p class="small muted" style="margin:0 0 8px">Choose the video or music to play from a published folder. Everyone in the room needs access to that folder.${allowNone?" You can also open the room now and choose once everyone is there.":""}</p>
+  <div class="xw wtpick-xw" id="wtpxw" style="--z:${zoom}px">
+   <div class="xtop">
+    <button type="button" class="xb" data-wtp="back" title="Back" aria-label="Back">${svg("back",16)}</button>
+    <button type="button" class="xb" data-wtp="fwd" title="Forward" aria-label="Forward">${svg("fwd",16)}</button>
+    <button type="button" class="xb" data-wtp="up" title="Up" aria-label="Up">${svg("upw",16)}</button>
+    <button type="button" class="xb" data-wtp="home" title="Home: all devices" aria-label="Home">${svg("home",16)}</button>
+    <label class="xsearch">${svg("search",14)}<input type="search" id="wtpq" placeholder="Filter this folder…" aria-label="Filter folder"></label>
+    <button type="button" class="xb" data-wtp="refresh" title="Refresh" aria-label="Refresh">${svg("refresh",16)}</button>
+   </div>
+   <div class="xmid">
+    <nav class="xside" id="wtpside" aria-label="Places"></nav>
+    <div class="xpanes"><section class="xpane act" id="wtppane">
+     <div class="xph"><div class="xcrumbs" id="wtpcr"></div></div>
+     <div class="xbody${view==="list"?" list":""}" id="wtpbody" tabindex="0"></div>
+    </section></div>
+   </div>
+   <div class="xstat" id="wtpstat"></div>
+  </div>`,
+  init:d=>{
+   d.classList.add("wtpick-dlg");
+   const xw=d.querySelector("#wtpxw"),side=d.querySelector("#wtpside"),cr=d.querySelector("#wtpcr"),body=d.querySelector("#wtpbody"),stat=d.querySelector("#wtpstat"),q=d.querySelector("#wtpq");
+   d.addEventListener("close",stopThumbs);
+   const drawSide=()=>{
+    const it=(l,ic,lbl,extra)=>`<button type="button" class="xsi${loc===l?" on":""}" data-wtgo="${esc(l)}" title="${esc(lbl)}">${ic}<span class="ell">${esc(lbl)}</span>${extra||""}</button>`;
+    const sorted=(fr.nodes||[]).slice().filter(n=>n.online&&n.folders&&n.folders.length).sort((a,b)=>(b.id===self)-(a.id===self));
+    side.innerHTML=it("",`<span class="xsic" style="color:#f0a93b">${svg("home",16)}</span>`,"Home")+
+     `<div class="xsh">Devices</div>`+sorted.map(n=>{
+      const nd=devOf(n.id),open=n.id===self||loc==="n/"+n.id||loc.startsWith("n/"+n.id+"/");
+      return it("n/"+n.id,`<span class="xsic">${svg(devIcon(nd),16)}</span>`,n.name,n.id===self?'<small>this PC</small>':"")+
+       (open?n.folders.map(f=>it(`n/${n.id}/${f}`,`<span class="xsic">${xfFolder(16,isSysRoot(n,f)?"#8a93a0":"#4a9eef")}</span>`,f,"")).join(""):"");
+     }).join("");
+   };
+   const drawCrumbs=()=>{
+    const p=loc?loc.split("/"):[],c=[["","Home"]];
+    if(p[0]==="n"){c.push(["n/"+p[1],devOf(p[1]).name||nodeName(p[1])]);let a="n/"+p[1];p.slice(2).forEach(x=>{a+="/"+x;c.push([a,x])})}
+    cr.innerHTML=c.map(([l,t],k)=>`${k?`<span class="xcs">${svg("fwd",12)}</span>`:""}<button type="button" class="xcrumb" data-wtgo="${esc(l)}">${k?"":svg("home",14)}${esc(t)}</button>`).join("");
+   };
+   const drawStat=()=>{
+    const zi=xfZi(zoom),pk=pick?`Plays: <b>${esc(pick.split("/").pop())}</b>`:"Nothing chosen yet";
+    stat.innerHTML=`<span>${vis().length} item${vis().length===1?"":"s"}</span><span class="xsep"></span><span class="ell" style="max-width:45%" id="wtpk">${pk}</span><span class="grow"></span>
+     <button type="button" class="xb sm" data-wtp="list" aria-pressed="${view==="list"}" title="Details" aria-label="Details view">${svg("list",14)}</button>
+     <button type="button" class="xb sm" data-wtp="grid" aria-pressed="${view==="grid"}" title="Icons" aria-label="Icons view">${svg("grid",14)}</button>
+     <span class="xsep"></span><span class="xzl">${view==="list"?"Details":XZ[zi][1]}</span>
+     <button type="button" class="xb sm" data-wtp="zout" aria-label="Smaller icons" ${view==="list"?"disabled":""}>−</button>
+     <input type="range" id="wtpzoom" min="0" max="${XZ.length-1}" step="1" value="${zi}" aria-label="Icon size" ${view==="list"?"disabled":""}>
+     <button type="button" class="xb sm" data-wtp="zin" aria-label="Larger icons" ${view==="list"?"disabled":""}>+</button>`;
+   };
+   const iconHTML=(e,sz)=>{
+    if(e.dev)return `<span class="xdev">${svg(devIcon(e.dev),Math.round(sz*.62))}</span>`;
+    if(e.dir)return xfFolder(sz,e.share?(e.sys?"#8a93a0":"#4a9eef"):undefined);
+    if(canThumb(e.name)){
+     const cur=tstream&&tstream.loc===loc?tstream.map.get(e.name):"";
+     return `<span class="xthumb vid" style="height:${sz}px"><img decoding="async" loading="lazy" alt="" data-wtthumb="${esc(e.name)}"${cur?` src="${cur}"`:""}><i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i></span>`;
+    }
+    return xfPage(sz,e);
+   };
+   const applyThumb=(nm,u,eMsg)=>{
+    body.querySelectorAll("img[data-wtthumb]").forEach(im=>{
+     if(im.dataset.wtthumb!==nm)return;
+     if(u){im.src=u;return}
+     const c=im.closest(".xic");if(c&&c.dataset.f)c.innerHTML=c.dataset.f;
+    });
+   };
+   const syncThumbs=()=>{
+    if(cached||view==="list"||zoom<48||!isRoot(loc)||!vthumbs){stopThumbs();return}
+    const imgs=[...body.querySelectorAll("img[data-wtthumb]")];
+    if(!imgs.length){stopThumbs();return}
+    if(tstream&&tstream.loc===loc){
+     imgs.forEach(im=>{const nm=im.dataset.wtthumb;if(tstream.map.has(nm))im.src=tstream.map.get(nm);else if(tstream.errs.has(nm))applyThumb(nm,"",tstream.errs.get(nm))});
+     return;
+    }
+    stopThumbs();
+    const myLoc=loc,only=imgs.map(im=>im.dataset.wtthumb);
+    tstream=streamFolderThumbs(myLoc,{video:true,only,onThumb:(nm,u)=>{if(loc===myLoc)applyThumb(nm,u,"")},onError:(nm,m)=>{if(loc===myLoc)applyThumb(nm,"",m)}});
+   };
+   const drawBody=()=>{
+    const list=view==="list",z=list?20:zoom,items=vis();
+    xw.style.setProperty("--z",zoom+"px");
+    body.classList.toggle("list",list);
+    drawSide();drawCrumbs();drawStat();
+    if(loading){body.innerHTML='<p class="empty">Loading…</p>';return}
+    if(err){body.innerHTML=`<p class="empty">${esc(err)}</p>`;return}
+    if(!items.length){body.innerHTML=`<p class="empty">${ents.length?"Nothing matches the filter":"No video or music here."}</p>`;return}
+    body.innerHTML=(list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+
+     items.map(e=>{
+      const full=e.vloc||joinLoc(loc,e.name),sel=!e.dir&&full===pick,sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size||0),fb=e.dir||e.dev?"":esc(xfPage(z,e));
+      return list
+       ?`<div class="xrow xt${sel?" sel":""}" data-wtit="${esc(e.name)}" data-wtv="${esc(e.vloc||"")}" ${e.dir?'data-wtd="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${iconHTML(e,z)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
+       :`<div class="xtile xt${sel?" sel":""}" data-wtit="${esc(e.name)}" data-wtv="${esc(e.vloc||"")}" ${e.dir?'data-wtd="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${iconHTML(e,z)}</span><span class="xnm">${esc(e.name)}</span></div>`;
+     }).join("");
+    syncThumbs();
+   };
+   const load=async()=>{
+    const my=++gen,myLoc=loc;err="";cached=false;vthumbs=false;
+    const p=myLoc?myLoc.split("/"):[];
+    if(!myLoc){loading=false;ents=(fr.nodes||[]).filter(n=>n.online&&n.folders&&n.folders.length).map(n=>({name:n.name,dir:true,vloc:"n/"+n.id,dev:devOf(n.id)}));drawBody();return}
+    if(p[0]==="n"&&p.length===2){const n=(fr.nodes||[]).find(x=>x.id===p[1]);loading=false;ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));drawBody();return}
+    loading=true;ents=[];drawBody();
+    try{
+     const res=await api("/api/fs/list?loc="+encodeURIComponent(myLoc));
+     if(my!==gen||loc!==myLoc)return;
+     loading=false;cached=!!res.cached;vthumbs=!!res.vthumbs;
+     const all=(res.entries||[]).filter(sysOK);
+     const ds=all.filter(x=>x.dir).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));
+     const fs=all.filter(x=>!x.dir&&wtMedia(x.name)).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));
+     ents=ds.concat(fs);
+    }catch(x){if(my!==gen)return;loading=false;err=x.message||"Could not load folder";ents=[]}
+    drawBody();
+   };
+   const goLoc=(next,noHist)=>{
+    if(next===loc){stopThumbs();load();return}
+    if(!noHist){hist.push(loc);if(hist.length>50)hist.shift();fwd=[]}
+    stopThumbs();loc=next;filter="";q.value="";load();
+   };
+   const goUp=()=>{const p=loc.split("/");if(!loc)return;if(p[0]==="n"&&p.length===3){goLoc("n/"+p[1]);return}if(p[0]==="n"&&p.length===2){goLoc("");return}goLoc(p.slice(0,-1).join("/"))};
+   xw.addEventListener("click",e=>{
+    const b=e.target.closest("[data-wtp]");if(b&&!b.disabled){e.preventDefault();const k=b.dataset.wtp;
+     if(k==="back"){if(hist.length){fwd.push(loc);goLoc(hist.pop(),true)}}
+     else if(k==="fwd"){if(fwd.length){hist.push(loc);goLoc(fwd.pop(),true)}}
+     else if(k==="up")goUp();else if(k==="home")goLoc("");else if(k==="refresh"){stopThumbs();load()}
+     else if(k==="list"||k==="grid"){view=k;if(k==="list")stopThumbs();drawBody()}
+     else if(k==="zin"){zoom=XZ[Math.min(XZ.length-1,xfZi(zoom)+1)][0];drawBody()}
+     else if(k==="zout"){zoom=XZ[Math.max(0,xfZi(zoom)-1)][0];drawBody()}
+     return}
+    const g=e.target.closest("[data-wtgo]");if(g){e.preventDefault();goLoc(g.dataset.wtgo);return}
+    const it=e.target.closest("[data-wtit]");if(!it)return;e.preventDefault();
+    if(it.dataset.wtd)return;
+    pick=joinLoc(loc,it.dataset.wtit);
+    body.querySelectorAll(".xt.sel").forEach(x=>x.classList.remove("sel"));
+    it.classList.add("sel");
+    const pk=stat.querySelector("#wtpk");if(pk)pk.innerHTML="Plays: <b>"+esc(pick.split("/").pop())+"</b>";
+   });
+   xw.addEventListener("dblclick",e=>{
+    const it=e.target.closest("[data-wtit]");if(!it)return;e.preventDefault();
+    if(it.dataset.wtd){goLoc(it.dataset.wtv||joinLoc(loc,it.dataset.wtit));return}
+    pick=joinLoc(loc,it.dataset.wtit);d.querySelector("#dok").click();
+   });
+   q.addEventListener("input",()=>{filter=q.value;drawBody()});
+   xw.addEventListener("input",e=>{if(e.target&&e.target.id==="wtpzoom"){zoom=XZ[+e.target.value][0];drawBody()}});
+   if(onlineNodes.length)load();else drawBody();
+  },onOk:(v,d)=>{if(!pick&&!allowNone){toast("Choose a video or music file");return false}const n=d.querySelector("#wtname");if(n)title2=n.value.trim();stopThumbs();return true}});
+ stopThumbs();
  if(!r)return null;return askName?{loc:pick,title:title2}:pick}
 
 ACT.watchCreate=async()=>{const p=await wtPick("Create a room","Create room",true,true);if(p===null)return;wtCreate(p.loc,p.title)};
@@ -81,6 +222,12 @@ function wtLeave(){const W=WT.w;if(!W)return;WT.w=null;W.closed=true;clearInterv
  if(W.room)api("/api/chat","POST",{chan:W.room.chan,text:"/part",device:S.me.node},wtHub()).catch(()=>{});
  if(MB.wantChan){MB.wantChan="";if(MB.me)ACT.mbBye()}}
 
+function wtExit(){const W=WT.w;if(W){wtMseStop(W);try{W.vid.pause();W.vid.removeAttribute("src");W.vid.load()}catch(e){}}
+ wtLeave();
+ try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}catch(e){}
+ if(POP){if(WV)WV.postMessage("win:close");else{try{window.close()}catch(e){}}return}
+ go("activities/media")}
+
 function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[],closed:false,loc:null};
  box.innerHTML=`<div class="wtg" id="wtroom">
   <div class="wtv"><div class="wtstage"><video playsinline preload="auto"></video><div class="wtcover"><p class="small"><span class="spin"></span> Joining the room…</p></div></div>
@@ -91,7 +238,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("audio",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
     <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
-    <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("link",16)}</button>
+    <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("userplus",16)}</button>
     <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
     <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
@@ -145,7 +292,9 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},
   go:()=>{cover.style.display="none";wtFollow(W,true)},
-  end:()=>confirmDo("End the room for everyone?","End room",true).then(ok=>{if(ok)api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub()).catch(e=>toast(e.message))}),
+  end:async()=>{if(!await confirmDo("End the room for everyone?","End room",true))return;
+   try{await api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub())}catch(e){toast(e.message);return}
+   wtExit()},
   side:b=>{const o=g.classList.toggle("open");b.textContent=o?"›":"‹";b.setAttribute("aria-expanded",o)},
   voice:()=>wtVoiceJoin(),voicebye:()=>wtVoiceLeave(),
   // 0.8.2b: an overlay (people; chat and voice in full screen) tucks away to a small tab at the edge, and back
@@ -550,7 +699,7 @@ function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(
  el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,[n,d]=String(u.name).split("@");
   return `<div class="wtpr${t?" talk":""}" title="${esc(u.name)}${t?" · talking":m?" · muted":""}"><span class="wtmic${m?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${d?` <span class="xs muted">${esc(d)}</span>`:""}${u.session===MB.me?' <span class="xs muted">(you)</span>':""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}</div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
 function wtVoiceLeave(){const W=WT.w;if(W){W.voiceOn=false;W.voiceLeft=true}if(typeof mbIdleStop==="function")mbIdleStop();MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);if(typeof mbDock==="function")mbDock();wtVoiceDraw();if(W)wtPeople(W,true)}
-function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;MB.wantChan=W.room.voice;W.voiceOn=true;W.voiceLeft=false;
+function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;if(typeof VK!=="undefined"&&VK.share)VK.shareStop();MB.wantChan=W.room.voice;W.voiceOn=true;W.voiceLeft=false;
  if(MB.me&&MB.ws){mbSend({t:"mkchan",name:W.room.voice});return}
  mbConnect({server:""});wtVoiceDraw()}
 // 0.8.0: voice keeps itself in the room's channel. When the host left, voice could end up

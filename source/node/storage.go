@@ -241,8 +241,8 @@ func (s *localStore) List(p string) ([]Entry, error) {
 		if len(s.exclude) > 0 && excludedPath(s.exclude, path.Join(cleanRel(p), e.Name())) {
 			continue
 		}
-		if !fi.IsDir() && isMarksFile(e.Name()) {
-			continue // 0.8.0: a video's bookmarks (watch together) stay out of sight
+		if !fi.IsDir() && (isMarksFile(e.Name()) || isThumbFile(e.Name())) {
+			continue // 0.8.0: a video's bookmarks (watch together) and hidden thumbnails stay out of sight
 		}
 		if fi.IsDir() && (e.Name() == "@eaDir" || e.Name() == "#recycle" || e.Name() == "#snapshot") {
 			continue // Synology housekeeping folders
@@ -324,7 +324,17 @@ func (s *localStore) Remove(p string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(f)
+	isFile := false
+	if fi, err := os.Stat(f); err == nil && !fi.IsDir() {
+		isFile = true
+	}
+	if err := os.RemoveAll(f); err != nil {
+		return err
+	}
+	if isFile {
+		os.Remove(thumbSidecarPath(f))
+	}
+	return nil
 }
 
 func (s *localStore) Rename(from, to string) error {
@@ -336,7 +346,20 @@ func (s *localStore) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(a, b)
+	if err := os.Rename(a, b); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(b); err == nil && !fi.IsDir() {
+		oldSidecar, newSidecar := thumbSidecarPath(a), thumbSidecarPath(b)
+		if oldSidecar != newSidecar {
+			if _, err := os.Stat(oldSidecar); err == nil {
+				if os.Rename(oldSidecar, newSidecar) == nil {
+					hideFile(newSidecar)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (s *localStore) Close() {}

@@ -134,7 +134,7 @@ async function xfWatchFfmpeg(i,loc,gen){const P=XF.panes[i],node=loc.split("/")[
   if(!s.state)return}}catch(e){}finally{P.ffWatching=false}}
 async function xfWatch(i){const P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached||!P.stamp||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
-function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}P.loc=loc;P.filter="";if(XF.tree&&i===XF.act)xfTreeOpenPath(loc);if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
+function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfThumbRevoke(i);xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}xfThumbRevoke(i);P.loc=loc;P.filter="";if(XF.tree&&i===XF.act)xfTreeOpenPath(loc);if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
 function xfUp(i){const P=XF.panes[i],p=P.loc.split("/");if(!P.loc)return;if(p[0]==="n"&&p.length===3){xfGo(i,"n/"+p[1]);return}if(p[0]==="s"&&p.length===2||p[0]==="n"&&p.length===2){xfGo(i,"");return}xfGo(i,p.slice(0,-1).join("/"))}
 function xfFocusShow(i,name){const t=[...document.querySelectorAll(`#xp${i} [data-n]`)].find(e=>e.dataset.n===name);if(t){t.scrollIntoView({block:"center"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}if(i===0)xfInfo()}
 const xfEntLoc=(P,e)=>e.vloc||joinLoc(P.loc,e.name);
@@ -145,40 +145,125 @@ function xfCrumbs(i){const P=XF.panes[i],p=P.loc?P.loc.split("/"):[],c=[["","Hom
  if(p[0]==="n"){c.push(["n/"+p[1],nodeName(p[1])]);let a="n/"+p[1];p.slice(2).forEach(x=>{a+="/"+x;c.push([a,x])})}
  else if(p[0]==="s"){const s=XF.roots.storage.find(x=>x.id===p[1]);let a="s/"+p[1];c.push([a,s?s.name:p[1]]);p.slice(2).forEach(x=>{a+="/"+x;c.push([a,x])})}
  return c.map(([l,t],k)=>`${k?`<span class="xcs">${svg("fwd",12)}</span>`:""}<button class="xcrumb" data-xgo="${esc(l)}" data-i="${i}" ${xfLocRoot(l)?`data-dloc="${esc(l)}"`:""}>${k?"":svg("home",14)}${esc(t)}</button>`).join("")}
-function xfIcon(P,e,sz){
+function xfIcon(P,e,sz,i){
  if(e.dev)return `<span class="xdev${e.off?" off":""}">${svg(devIcon(e.dev),Math.round(sz*.62))}</span>`;
  if(e.store)return `<span class="xdev">${svg(e.store.type==="cloud"?"cloud":"nas",Math.round(sz*.62))}</span>`;
  if(e.dir)return xfFolder(sz,e.share?(e.sys?"#8a93a0":"#4a9eef"):undefined);
  const vt=!P.cached&&sz>=48&&xfVidThumb(P,e.name);
- if(!P.cached&&(xfThumbable(e.name)||vt)&&sz>=48)return `<span class="xthumb${vt?" vid":""}" style="height:${sz}px"><img decoding="async" alt="" data-thumb="/api/fs/thumb?loc=${encodeURIComponent(joinLoc(P.loc,e.name))}">${vt?`<i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i>`:""}</span>`;
+ if(!P.cached&&(xfThumbable(e.name)||vt)&&sz>=48){
+  const cur=XF.tstreams&&XF.tstreams[i]&&XF.tstreams[i].loc===P.loc?XF.tstreams[i].map.get(e.name):"";
+  return `<span class="xthumb${vt?" vid":""}" style="height:${sz}px"><img decoding="async" loading="lazy" alt="" data-thumb-name="${esc(e.name)}"${cur?` src="${cur}"`:""}>${vt?`<i class="xplay">${svg("play",Math.max(12,Math.round(sz*.18)))}</i>`:""}</span>`}
  return xfPage(sz,e)}
-// after 0.9.9: thumbnails come by fetch (not <img src>) so a slow or stuck one cannot hold the
-// queue for ever (45 s, then the next goes), the answers are kept for the page (a pane that
-// redraws, for example when a NAS writes its own thumbnails into @eaDir, shows them at once
-// instead of asking again), and a refusal says why on the tile.
-XF.tcache=new Map();
-function xfThumbDone(u,v){XF.tcache.delete(u);XF.tcache.set(u,v);
- while(XF.tcache.size>600){const k=XF.tcache.keys().next().value,o=XF.tcache.get(k);if(o&&o.url)URL.revokeObjectURL(o.url);XF.tcache.delete(k)}}
-function xfThumbShow(u){const v=XF.tcache.get(u);if(!v)return;
- $$("img[data-thumb]").forEach(im=>{if(im.dataset.thumb!==u)return;delete im.dataset.thumb;
-  if(v.url){im.src=v.url;return}
-  const c=im.closest(".xic"),t=im.closest("[data-n]");if(t&&v.err&&!/No preview/.test(t.title))t.title+=" · No preview: "+v.err;if(c)c.innerHTML=c.dataset.f||""})}
-function xfThumbPump(){XF.tin=XF.tin||0;XF.tq=XF.tq||[];
- while(XF.tin<4&&XF.tq.length){const im=XF.tq.shift();if(!im.isConnected||!im.dataset.thumb)continue;
-  const u=im.dataset.thumb;if(XF.tcache.has(u)&&!XF.tcache.get(u).busy){xfThumbShow(u);continue}if(XF.tcache.has(u))continue;
-  XF.tin++;XF.tcache.set(u,{busy:1});const ac=new AbortController(),to=setTimeout(()=>ac.abort(),45000);
-  fetch(u,{credentials:"same-origin",signal:ac.signal}).then(async r=>{
-    if(r.ok&&/^image\//.test(r.headers.get("content-type")||""))return {url:URL.createObjectURL(await r.blob())};
-    let m="";try{m=(await r.json()).error||""}catch(e){}return {err:m||("error "+r.status),at:Date.now()}})
-   .catch(e=>({err:ac.signal.aborted?"it took too long":"the device did not answer",at:Date.now()}))
-   .then(v=>{clearTimeout(to);xfThumbDone(u,v);xfThumbShow(u);XF.tin=Math.max(0,XF.tin-1);xfThumbPump()})}}
-function xfThumbQueue(el){const body=el.querySelector(".xbody");if(!body)return;const imgs=[...body.querySelectorAll("img[data-thumb]")];if(!imgs.length)return;
- XF.tq=(XF.tq||[]).filter(x=>x.isConnected);
- // known ones (loaded, or refused less than 5 minutes ago) show at once
- const now=Date.now(),wait=[];imgs.forEach(im=>{const v=XF.tcache.get(im.dataset.thumb);if(v&&v.at&&now-v.at>300000)XF.tcache.delete(im.dataset.thumb);if(v&&!v.busy&&XF.tcache.has(im.dataset.thumb))xfThumbShow(im.dataset.thumb);else wait.push(im)});
- const enq=im=>{if(im.dataset.thumb&&!XF.tq.includes(im))XF.tq.push(im);xfThumbPump()};
- if(typeof IntersectionObserver==="function"){const io=new IntersectionObserver(ents=>{for(const en of ents)if(en.isIntersecting){io.unobserve(en.target);enq(en.target)}},{root:body,rootMargin:"200px"});wait.forEach(im=>io.observe(im))}
- else wait.forEach(enq)}
+// Stream thumbnails for a folder via SSE (/api/fs/thumbs). Caller owns the returned handle
+// ({loc, map, errs, stop}); stop() aborts the fetch and revokes every blob URL from RAM immediately.
+function streamFolderThumbs(loc,opts){
+ opts=opts||{};
+ const ac=new AbortController(),map=new Map(),errs=new Map();
+ const handle={loc,map,errs,done:false,stop};
+ let stopped=false;
+ function stop(){if(stopped)return;stopped=true;handle.done=true;try{ac.abort()}catch(e){}
+  map.forEach(u=>{try{URL.revokeObjectURL(u)}catch(e){}});map.clear();errs.clear()}
+ const b64Blob=b64=>{const bin=atob(b64),len=bin.length,u8=new Uint8Array(len);for(let k=0;k<len;k++)u8[k]=bin.charCodeAt(k);return new Blob([u8],{type:"image/jpeg"})};
+ const url="/api/fs/thumbs?loc="+encodeURIComponent(loc)+(opts.video?"&video=1":"")+(opts.only&&opts.only.length?"&only="+encodeURIComponent(opts.only.join(",")):"");
+ (async()=>{
+  try{
+   const r=await fetch(url,{credentials:"same-origin",signal:ac.signal});
+   if(!r.ok||!r.body||stopped)return;
+   const rd=r.body.getReader(),dec=new TextDecoder();
+   let buf="";
+   for(;;){
+    const {done,value}=await rd.read();
+    if(stopped||done)break;
+    buf+=dec.decode(value,{stream:true});
+    let idx;
+    while((idx=buf.indexOf("\n\n"))>=0){
+     const block=buf.slice(0,idx);buf=buf.slice(idx+2);
+     if(!block||block.startsWith("event: done"))continue;
+     let data="";
+     for(const ln of block.split("\n")){const t=ln.replace(/\r$/,"");if(t.startsWith("data: "))data+=t.slice(6)}
+     if(!data)continue;
+     let ev;try{ev=JSON.parse(data)}catch(e){continue}
+     if(!ev||!ev.name)continue;
+     if(ev.ok&&ev.data){
+      if(stopped)break;
+      const prev=map.get(ev.name);if(prev){try{URL.revokeObjectURL(prev)}catch(e){}}
+      const u=URL.createObjectURL(b64Blob(ev.data));
+      map.set(ev.name,u);
+      while(map.size>500){const oldK=map.keys().next().value,oldU=map.get(oldK);if(oldU){try{URL.revokeObjectURL(oldU)}catch(e){}}map.delete(oldK)}
+      if(opts.onThumb)opts.onThumb(ev.name,u);
+     }else if(!ev.ok){
+      errs.set(ev.name,ev.err||"no preview");
+      if(opts.onError)opts.onError(ev.name,errs.get(ev.name));
+     }
+    }
+   }
+  }catch(e){}
+  finally{handle.done=true;if(opts.onDone)opts.onDone()}
+ })();
+ return handle}
+// Per-pane active-folder thumbnail streams. Leaving a folder, switching views, or closing the
+// window aborts the stream and revokes every blob URL immediately so thumbnails do not stay in RAM.
+XF.tstreams=[null,null];
+function xfThumbRevoke(i){const s=XF.tstreams&&XF.tstreams[i];if(s){s.stop();XF.tstreams[i]=null}}
+function xfThumbClearAll(){xfThumbRevoke(0);xfThumbRevoke(1)}
+if(!XF.unloadWired){XF.unloadWired=1;addEventListener("pagehide",xfThumbClearAll);addEventListener("beforeunload",xfThumbClearAll)}
+function xfThumbApply(i,name,url,err){
+ const pane=document.getElementById("xp"+i);if(!pane)return;
+ pane.querySelectorAll("img[data-thumb-name]").forEach(im=>{
+  if(im.dataset.thumbName!==name)return;
+  if(url){im.src=url;return}
+  const c=im.closest(".xic"),t=im.closest("[data-n]");
+  if(t&&err&&!/No preview/.test(t.title))t.title+=" · No preview: "+err;
+  if(c)c.innerHTML=c.dataset.f||""})}
+function xfThumbQueue(el){
+ const pane=el.closest?el.closest(".xpane"):el;if(!pane||pane.dataset.i==null)return;
+ const i=+pane.dataset.i,P=XF.panes[i];
+ if(!P||P.cached||XF.view==="list"||XF.zoom<48||!xfLocRoot(P.loc)){xfThumbRevoke(i);return}
+ const imgs=[...pane.querySelectorAll("img[data-thumb-name]")];
+ if(!imgs.length){xfThumbRevoke(i);return}
+ const cur=XF.tstreams[i];
+ const names=new Set(imgs.map(im=>im.dataset.thumbName));
+ if(cur&&cur.loc===P.loc){
+  // Reuse already-streamed thumbnails for this folder and drop any deleted ones.
+  for(const k of [...cur.map.keys()]){if(!names.has(k)){try{URL.revokeObjectURL(cur.map.get(k))}catch(e){}cur.map.delete(k)}}
+  const missing=[];
+  imgs.forEach(im=>{
+   const nm=im.dataset.thumbName;
+   if(cur.map.has(nm)){im.src=cur.map.get(nm)}
+   else if(cur.errs.has(nm)){xfThumbApply(i,nm,"",cur.errs.get(nm))}
+   else missing.push(nm);
+  });
+  // If the prior stream already finished and new files appeared (e.g. upload/refresh), stream only those.
+  if(cur.done&&!cur.pending&&missing.length){
+   cur.pending=true;
+   const loc=P.loc;
+   const extra=streamFolderThumbs(loc,{
+    video:!!P.vthumbs,
+    only:missing,
+    onThumb:(nm,u)=>{
+     if(XF.tstreams[i]!==cur||XF.panes[i].loc!==loc){extra.stop();return}
+     const prev=cur.map.get(nm);if(prev){try{URL.revokeObjectURL(prev)}catch(e){}}
+     cur.map.set(nm,u);extra.map.delete(nm);
+     xfThumbApply(i,nm,u,"");
+    },
+    onError:(nm,err)=>{
+     if(XF.tstreams[i]!==cur||XF.panes[i].loc!==loc){extra.stop();return}
+     cur.errs.set(nm,err);
+     xfThumbApply(i,nm,"",err);
+    },
+    onDone:()=>{cur.pending=false}
+   });
+   const origStop=cur.stop;
+   cur.stop=()=>{extra.stop();origStop()};
+  }
+  return}
+ xfThumbRevoke(i);
+ const loc=P.loc;
+ XF.tstreams[i]=streamFolderThumbs(loc,{
+  video:!!P.vthumbs,
+  onThumb:(nm,u)=>{if(XF.panes[i].loc===loc)xfThumbApply(i,nm,u,"")},
+  onError:(nm,err)=>{if(XF.panes[i].loc===loc)xfThumbApply(i,nm,"",err)}
+ })}
 function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;const list=XF.view==="list",z=list?20:XF.zoom,vis=xfVisible(P);
  const fav=XF.favs.includes(P.loc);
  const bad=xfBad(P.loc);el.classList.toggle("act",XF.act===i);el.classList.toggle("bad",!!bad);el.dataset.dloc=xfLocRoot(P.loc)&&!P.cached?P.loc:"";
@@ -191,8 +276,8 @@ function xfPane(i){const P=XF.panes[i],el=$("#xp"+i);if(!el.isConnected)return;c
   (list?`<div class="xrow xhead"><span></span><span>Name</span><span>Type</span><span class="r">Size</span><span class="r">Modified</span></div>`:"")+vis.map(e=>{const sel=P.sel.has(e.name),dl=e.dir&&(e.vloc?xfLocRoot(e.vloc):!P.cached)?xfEntLoc(P,e):"",
    sz=e.dir?(e.tree?bytes(e.tree):""):bytes(e.size),fb=e.dir||e.dev||e.store?"":esc(xfPage(z,e));
    const ub=e.vloc&&xfBad(e.vloc)?" unav":"";
-   return list?`<div class="xrow xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
-    :`<div class="xtile xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z)}</span><span class="xnm">${esc(e.name)}</span>${e.vloc&&xfBad(e.vloc)?'<span class="xsub xred">'+svg("warn",12)+' '+esc(xfBadLabel(xfBad(e.vloc)))+'</span>':e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
+   return list?`<div class="xrow xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}"><span class="xic" data-f="${fb}">${xfIcon(P,e,z,i)}</span><span class="ell">${esc(e.name)}</span><span class="muted ell">${e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":esc(fext(e.name).toUpperCase()||"File")}</span><span class="r muted">${sz}</span><span class="r muted">${e.mod?day(e.mod):""}</span></div>`
+    :`<div class="xtile xt${sel?" sel":""}${ub}" data-n="${esc(e.name)}" data-i="${i}" ${dl?`data-dloc="${esc(dl)}"`:""} draggable="${!e.vloc&&!P.cached}" ${e.dir?'data-dir="1"':""} title="${esc(e.name)}${sz?" · "+sz:""}"><span class="xic" style="height:${z}px" data-f="${fb}">${xfIcon(P,e,z,i)}</span><span class="xnm">${esc(e.name)}</span>${e.vloc&&xfBad(e.vloc)?'<span class="xsub xred">'+svg("warn",12)+' '+esc(xfBadLabel(xfBad(e.vloc)))+'</span>':e.off?'<span class="xsub">Asleep</span>':e.none?'<span class="xsub">No shared folders</span>':""}</div>`}).join("")}</div>`;
  xfThumbQueue(el);
  if(XF.act===i){xfInfo();xfStatus()}}
 function xfDrawAll(){[0,1].forEach(xfPane);xfSide()}
@@ -211,7 +296,8 @@ async function xfInfo(){const el=$("#xinfo");if(!el.isConnected||!XF.info)return
  const kv=r=>`<dl class="xkv">${r.filter(x=>x&&x[1]!=="").map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
  let h=`<div class="xih">${svg("info",14)}<b>Info</b></div>`;
  if(sel.length===1){const e=sel[0],loc=xfEntLoc(P,e),k=fkind(e.name);
-  const pv=!e.dir&&!P.cached&&(k==="video"||xfThumbable(e.name))?`<img src="/api/fs/thumb?loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:!e.dir&&!P.cached&&k==="image"&&/\.(webp|bmp|svg|avif)$/i.test(e.name)&&e.size<=8<<20?`<img src="/api/fs/read?preview=1&loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:xfIcon(P,e,96);
+  const cachedThumb=XF.tstreams&&XF.tstreams[XF.act]&&XF.tstreams[XF.act].loc===P.loc?XF.tstreams[XF.act].map.get(e.name):"";
+  const pv=!e.dir&&!P.cached&&(k==="video"||xfThumbable(e.name))?`<img src="${cachedThumb||"/api/fs/thumb?loc="+encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:!e.dir&&!P.cached&&k==="image"&&/\.(webp|bmp|svg|avif)$/i.test(e.name)&&e.size<=8<<20?`<img src="/api/fs/read?preview=1&loc=${encodeURIComponent(loc)}" alt="" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.f))" data-f="${esc(xfPage(96,e))}">`:xfIcon(P,e,96,XF.act);
   h+=`<div class="xprev">${pv}</div><div class="xiname">${esc(e.name)}</div>`+kv([["Type",e.dev?"Device":e.store?"Storage":e.share?"Shared folder":e.dir?"Folder":(fext(e.name).toUpperCase()||"File")+" file"],["Size",e.dir?(e.tree?bytes(e.tree):`<span id="xisz" class="muted">${e.vloc&&!xfLocRoot(e.vloc)?"":"…"}</span>`):bytes(e.size)+` <span class="muted">(${(e.size||0).toLocaleString()} bytes)</span>`],["Modified",e.mod?esc(when(e.mod)):""],["Location",esc(e.vloc?"":locLabel(P.loc))]]);
   if(e.dev)h+=kv([["Status",e.off?"Asleep":"Online"],["Shared folders",String((XF.roots.nodes.find(n=>"n/"+n.id===e.vloc)||{folders:[]}).folders.length)]]);
   if(e.store&&e.store.free)h+=kv([["Free",bytes(e.store.free)]]);
@@ -284,9 +370,9 @@ function xfWire(V){const W=$("#xw");
  W.addEventListener("click",e=>{const b=e.target.closest("[data-xf]");if(b&&!b.disabled){const k=b.dataset.xf,i=b.dataset.i!=null?+b.dataset.i:XF.act,P=XF.panes[i];
    if(k==="back"){if(P.hist.length){P.fwd.push(P.loc);xfGo(i,P.hist.pop(),true)}}
    else if(k==="fwd"){if(P.fwd.length){P.hist.push(P.loc);xfGo(i,P.fwd.pop(),true)}}
-   else if(k==="up")xfUp(i);else if(k==="home")xfGo(i,"");else if(k==="refresh")xfLoad(i);
+   else if(k==="up")xfUp(i);else if(k==="home")xfGo(i,"");else if(k==="refresh"){xfThumbRevoke(i);xfLoad(i)}
    else if(k==="mkdir")ACT.xfMkdir();else if(k==="publish")ACT.xfPublish(b.dataset.node||"");else if(k==="upload")ACT.xfUploadPick();
-   else if(k==="swap"){XF.panes.reverse();xfSave();xfDrawAll()}
+   else if(k==="swap"){XF.panes.reverse();XF.tstreams.reverse();xfSave();xfDrawAll()}
    else if(k==="info"){XF.info=!XF.info;xfSave();W.classList.toggle("noinfo",!XF.info);b.setAttribute("aria-pressed",XF.info);xfInfo()}
    else if(k==="fav"){const l=P.loc,at=XF.favs.indexOf(l);at>=0?XF.favs.splice(at,1):XF.favs.push(l);xfSave();xfPane(i);xfSide()}
    else if(k==="send"){const o=XF.panes[1-i];if(P.sel.size)xfTransfer(P.loc,[...P.sel],o.loc)}
@@ -296,7 +382,7 @@ function xfWire(V){const W=$("#xw");
    else if(k==="retry"){xfLoad(i);xfProbe()}
    else if(k==="grantPerm"){const loc=b.dataset.loc||xfRootOf(P.loc),info=XF.bad.get(loc)||{},p=loc.split("/"),nid=p[0]==="n"?p[1]:"",fname=p[0]==="n"?p[2]:"";if(!nid)return;b.disabled=true;b.textContent="Granting…";api("/api/dsm/folder/grant","POST",{folder:fname,path:info.path||"",inherit:true},nid).then(r=>{toast("Permission granted via "+(r.via==="helper"?"Synology root helper":"Synology DSM"));xfMark(loc,false);xfLoad(i);xfProbe()}).catch(err=>{b.disabled=false;b.innerHTML=`${svg("check",14)}Grant permission`;toast(err.message,7000)})}
    else if(k==="copyCmd"){const cmd=b.dataset.cmd||"";if(cmd&&navigator.clipboard){navigator.clipboard.writeText(cmd).then(()=>toast("Command copied")).catch(()=>toast("Select and copy the command",4000))}}
-   else if(k==="classic")ACT.filesView("classic");else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
+   else if(k==="classic"){xfThumbClearAll();ACT.filesView("classic")}else if(k==="popout")ACT.popOut("xfer");else if(k==="upcancel"){if(XF.up)XF.up.stop=true}else if(k==="jobs")ACT.popOut("transfers");
    else if(k==="deps"){const n=P.loc.split("/")[1];if(n)ACT.depsOpen(n)}
    else if(k==="instffmpeg"){const n=P.loc.split("/")[1];if(n){api("/api/deps/install","POST",{id:"ffmpeg"},n).then(()=>{P.ffmpegState="installing";xfPane(i);xfWatchFfmpeg(i,P.loc,P.gen)}).catch(err=>toast(err.message,6000))}}return}
   const tg=e.target.closest("[data-xtog]");if(tg){e.stopPropagation();xfTreeToggle(tg.dataset.xtog);return}

@@ -1,17 +1,22 @@
 package main
 
-// ---------- thumbnails (0.7.0) ----------
+// ---------- thumbnails (0.7.0, sidecar + streaming) ----------
 //
-// GET /api/fs/thumb?loc=…: a small JPEG of a picture or a video, for the preview shown
-// when the mouse rests on a file in Files. The device that holds the file makes it:
-// pictures (JPEG, PNG, GIF) with Go's own decoders, videos with ffmpeg where the device
-// has it. Recent ones are kept in memory.
+// GET /api/fs/thumb?loc=…: a small JPEG of a picture or a video, for a single preview.
+// GET /api/fs/thumbs?loc=…: streams thumbnails (SSE) for a folder as they are read or made.
+//
+// Generated thumbnails are saved next to the original files as hidden sidecar files
+// (".<name>.at-thumb.jpg", marked hidden on Windows and via user.DOSATTRIB on Linux/SMB),
+// never in a private cache on another device. Nothing is kept in RAM once the response is sent.
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -25,22 +30,20 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-var thumbCache = struct {
+// thumbState coordinates concurrent thumbnail generation and remembers recent failures briefly.
+// Generated thumbnail bytes are NOT retained in RAM after a request finishes.
+var thumbState = struct {
 	sync.Mutex
-	m        map[string][]byte
-	order    []string
-	bad      map[string]string // items that could not be previewed lately
+	bad      map[string]string
 	badAt    map[string]time.Time
 	inflight map[string]chan struct{}
 }{
-	m:        map[string][]byte{},
 	bad:      map[string]string{},
 	badAt:    map[string]time.Time{},
 	inflight: map[string]chan struct{}{},
@@ -51,17 +54,36 @@ var (
 	imageThumbSem = make(chan struct{}, max(2, min(6, runtime.NumCPU())))
 )
 
-func thumbCachePut(key string, b []byte) {
-	thumbCache.Lock()
-	defer thumbCache.Unlock()
-	if _, ok := thumbCache.m[key]; !ok {
-		thumbCache.order = append(thumbCache.order, key)
+const (
+	thumbMax           = 320
+	thumbSidecarSuffix = ".at-thumb.jpg"
+	thumbMarkerPrefix  = "ATTHUMB:"
+	thumbBadMax        = 200
+)
+
+func isThumbFile(name string) bool {
+	return strings.HasPrefix(name, ".") && strings.HasSuffix(name, thumbSidecarSuffix)
+}
+
+func thumbSidecarName(name string) string {
+	cand := "." + name + thumbSidecarSuffix
+	if len(cand) <= 255 {
+		return cand
 	}
-	thumbCache.m[key] = b
-	for len(thumbCache.order) > 300 {
-		delete(thumbCache.m, thumbCache.order[0])
-		thumbCache.order = thumbCache.order[1:]
+	sum := sha256.Sum256([]byte(name))
+	return ".at-" + hex.EncodeToString(sum[:12]) + thumbSidecarSuffix
+}
+
+func thumbSidecarPath(srcAbs string) string {
+	return filepath.Join(filepath.Dir(srcAbs), thumbSidecarName(filepath.Base(srcAbs)))
+}
+
+func isImageThumb(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".jpg", ".jpeg", ".png", ".gif":
+		return true
 	}
+	return false
 }
 
 func isVideoThumb(p string) bool {
@@ -72,33 +94,226 @@ func isVideoThumb(p string) bool {
 	return false
 }
 
-// saveThumbDisk keeps a thumbnail on disk; past 10000 the oldest go.
-func saveThumbDisk(file string, b []byte) {
-	dir := filepath.Dir(file)
-	if os.MkdirAll(dir, 0o700) != nil || os.WriteFile(file, b, 0o600) != nil {
-		return
-	}
-	ents, err := os.ReadDir(dir)
-	if err != nil || len(ents) <= 10000 {
-		return
-	}
-	type f struct {
-		n string
-		t time.Time
-	}
-	fs := make([]f, 0, len(ents))
-	for _, e := range ents {
-		if i, err := e.Info(); err == nil {
-			fs = append(fs, f{e.Name(), i.ModTime()})
-		}
-	}
-	sort.Slice(fs, func(i, j int) bool { return fs[i].t.Before(fs[j].t) })
-	for _, x := range fs[:len(fs)-8000] {
-		os.Remove(filepath.Join(dir, x.n))
-	}
+func thumbKey(l Loc, size, mod int64) string {
+	return l.String() + "|" + strconv.FormatInt(size, 10) + "|" + strconv.FormatInt(mod, 10)
 }
 
-const thumbMax = 320
+func thumbTag(size, mod int64) []byte {
+	return []byte(thumbMarkerPrefix + strconv.FormatInt(size, 10) + ":" + strconv.FormatInt(mod, 10))
+}
+
+// hasThumbTag checks for our JPEG COM segment right after SOI matching the source file's size and mtime.
+func hasThumbTag(head, tag []byte) bool {
+	if len(head) < 6 || head[0] != 0xFF || head[1] != 0xD8 || head[2] != 0xFF || head[3] != 0xFE {
+		return false
+	}
+	segLen := int(binary.BigEndian.Uint16(head[4:6]))
+	if segLen < 2 || 4+segLen > len(head) {
+		return false
+	}
+	return bytes.Equal(head[6:4+segLen], tag)
+}
+
+// stampThumbJPEG embeds a JPEG COM segment right after SOI recording the source file's size and mtime.
+func stampThumbJPEG(b []byte, size, mod int64) []byte {
+	if len(b) < 2 || b[0] != 0xFF || b[1] != 0xD8 {
+		return b
+	}
+	tag := thumbTag(size, mod)
+	if len(tag)+2 > 0xFFFF || hasThumbTag(b, tag) {
+		return b
+	}
+	out := make([]byte, 0, len(b)+4+len(tag))
+	out = append(out, 0xFF, 0xD8, 0xFF, 0xFE)
+	var lb [2]byte
+	binary.BigEndian.PutUint16(lb[:], uint16(len(tag)+2))
+	out = append(out, lb[:]...)
+	out = append(out, tag...)
+	out = append(out, b[2:]...)
+	return out
+}
+
+// openFreshSidecarThumb opens the hidden sidecar thumbnail if it exists and matches the source size and mtime.
+func openFreshSidecarThumb(sidecar string, size, mod int64) (*os.File, bool) {
+	if sidecar == "" {
+		return nil, false
+	}
+	f, err := os.Open(sidecar)
+	if err != nil {
+		return nil, false
+	}
+	tag := thumbTag(size, mod)
+	var head [128]byte
+	n, err := io.ReadFull(f, head[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		f.Close()
+		return nil, false
+	}
+	if !hasThumbTag(head[:n], tag) {
+		f.Close()
+		return nil, false
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		f.Close()
+		return nil, false
+	}
+	hideFile(sidecar)
+	return f, true
+}
+
+func readSidecarThumb(sidecar string, size, mod int64) ([]byte, bool) {
+	f, ok := openFreshSidecarThumb(sidecar, size, mod)
+	if !ok {
+		return nil, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4<<20))
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	return b, true
+}
+
+// saveSidecarThumb writes a hidden thumbnail sidecar next to the source file atomically.
+func saveSidecarThumb(sidecar string, b []byte, size, mod int64) {
+	if sidecar == "" || len(b) == 0 {
+		return
+	}
+	b = stampThumbJPEG(b, size, mod)
+	dir := filepath.Dir(sidecar)
+	var rnd [6]byte
+	rand.Read(rnd[:])
+	tmp := filepath.Join(dir, ".at-thumb-tmp-"+hex.EncodeToString(rnd[:]))
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return
+	}
+	hideFile(tmp)
+	if err := os.Rename(tmp, sidecar); err != nil {
+		os.Remove(tmp)
+		return
+	}
+	hideFile(sidecar)
+}
+
+func thumbBadGet(key string) string {
+	thumbState.Lock()
+	defer thumbState.Unlock()
+	bad, at := thumbState.bad[key], thumbState.badAt[key]
+	if bad == "" {
+		return ""
+	}
+	if time.Since(at) >= 10*time.Minute {
+		delete(thumbState.bad, key)
+		delete(thumbState.badAt, key)
+		return ""
+	}
+	return bad
+}
+
+func thumbBadPut(key, msg string) {
+	thumbState.Lock()
+	defer thumbState.Unlock()
+	if len(thumbState.bad) >= thumbBadMax {
+		for k, at := range thumbState.badAt {
+			if time.Since(at) >= 10*time.Minute {
+				delete(thumbState.bad, k)
+				delete(thumbState.badAt, k)
+			}
+		}
+		for len(thumbState.bad) >= thumbBadMax {
+			var oldestK string
+			var oldestT time.Time
+			for k, at := range thumbState.badAt {
+				if oldestK == "" || at.Before(oldestT) {
+					oldestK, oldestT = k, at
+				}
+			}
+			delete(thumbState.bad, oldestK)
+			delete(thumbState.badAt, oldestK)
+		}
+	}
+	thumbState.bad[key] = msg
+	thumbState.badAt[key] = time.Now()
+}
+
+// buildOrReadThumb returns a thumbnail JPEG for l (preferring the hidden sidecar next to the file)
+// without retaining the bytes in RAM.
+func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64, sidecar string) ([]byte, error) {
+	key := thumbKey(l, size, mod)
+	video := isVideoThumb(l.Path)
+
+	for {
+		if sidecar != "" {
+			if b, ok := readSidecarThumb(sidecar, size, mod); ok {
+				return b, nil
+			}
+		}
+		if bad := thumbBadGet(key); bad != "" {
+			return nil, errors.New(bad)
+		}
+		thumbState.Lock()
+		wait := thumbState.inflight[key]
+		if wait == nil {
+			wait = make(chan struct{})
+			thumbState.inflight[key] = wait
+			thumbState.Unlock()
+			break
+		}
+		thumbState.Unlock()
+		select {
+		case <-wait:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		// If the other goroutine finished and wrote a sidecar, loop back and read it.
+		if sidecar == "" {
+			break
+		}
+	}
+
+	defer func() {
+		thumbState.Lock()
+		if ch := thumbState.inflight[key]; ch != nil {
+			delete(thumbState.inflight, key)
+			close(ch)
+		}
+		thumbState.Unlock()
+	}()
+
+	if sidecar != "" {
+		if b, ok := readSidecarThumb(sidecar, size, mod); ok {
+			return b, nil
+		}
+	}
+	ff := a.ffmpegPath()
+	if video && ff != "" {
+		select { // cap concurrent ffmpeg runs on a device
+		case videoThumbSem <- struct{}{}:
+			defer func() { <-videoThumbSem }()
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	} else if !video {
+		select { // cap concurrent image decodes on a device
+		case imageThumbSem <- struct{}{}:
+			defer func() { <-imageThumbSem }()
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
+	b, err := makeThumb(ff, st, l, size)
+	if err != nil {
+		if video && ff != "" {
+			thumbBadPut(key, err.Error())
+		}
+		return nil, err
+	}
+	b = stampThumbJPEG(b, size, mod)
+	if sidecar != "" {
+		saveSidecarThumb(sidecar, b, size, mod)
+	}
+	return b, nil
+}
 
 func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	l, ok := a.locFromReq(w, r)
@@ -123,109 +338,171 @@ func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "not a file")
 		return
 	}
-	key := l.String() + "|" + time.Unix(e.Mod, 0).String()
-	video := isVideoThumb(l.Path)
-	disk := ""
-	if a.dir != "" {
-		// Keep generated thumbnails (images and videos) on disk in the node's private
-		// directory so future visitors never re-decode or re-run ffmpeg, without adding
-		// extra files to user folders.
-		sum := sha256.Sum256([]byte(key + "|" + strconv.FormatInt(e.Size, 10)))
-		disk = filepath.Join(a.dir, "thumbs", hex.EncodeToString(sum[:12])+".jpg")
-	}
-
-	var b []byte
-	for {
-		thumbCache.Lock()
-		b = thumbCache.m[key]
-		bad, badAt := thumbCache.bad[key], thumbCache.badAt[key]
-		wait := thumbCache.inflight[key]
-		if b == nil && (bad == "" || time.Since(badAt) >= 10*time.Minute) && wait == nil {
-			wait = make(chan struct{})
-			thumbCache.inflight[key] = wait
-			thumbCache.Unlock()
-			break
-		}
-		thumbCache.Unlock()
-
-		if b != nil {
-			break
-		}
-		if bad != "" && time.Since(badAt) < 10*time.Minute {
-			fail(w, 415, bad)
-			return
-		}
-		select {
-		case <-wait:
-		case <-r.Context().Done():
-			return
+	sidecar := ""
+	if ls, ok := st.(*localStore); ok {
+		if p, err := ls.abs(l.Path); err == nil {
+			sidecar = thumbSidecarPath(p)
 		}
 	}
+	// Fast path: stream directly from the hidden sidecar file next to the original.
+	if f, ok := openFreshSidecarThumb(sidecar, e.Size, e.Mod); ok {
+		defer f.Close()
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "no-store")
+		io.Copy(w, f)
+		return
+	}
+	b, err := a.buildOrReadThumb(r, st, l, e.Size, e.Mod, sidecar)
+	if err != nil {
+		if errors.Is(err, r.Context().Err()) {
+			return
+		}
+		fail(w, 415, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
 
-	if b == nil {
-		finished := false
-		defer func() {
-			if !finished {
-				thumbCache.Lock()
-				if ch := thumbCache.inflight[key]; ch != nil {
-					delete(thumbCache.inflight, key)
-					close(ch)
-				}
-				thumbCache.Unlock()
-			}
-		}()
+// GET /api/fs/thumbs?loc=<folder>[&video=1][&only=a,b]: streams each file's thumbnail as SSE
+// events (cached sidecars first, then generated one by one), dropping each from RAM immediately
+// after flushing it to the client.
+func (a *App) hFsThumbs(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	l, ok := a.locFromReq(w, r)
+	if !ok {
+		return
+	}
+	if err := a.fsAuth(c, l, false); err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	if a.fsRoute(w, r, c, l) {
+		return
+	}
+	st, err := a.openStore(l, nil)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	defer st.Close()
+	ents, err := st.List(l.Path)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	sortEntries(ents)
 
-		if disk != "" {
-			if raw, err := os.ReadFile(disk); err == nil && len(raw) > 0 {
-				b = raw
-				thumbCachePut(key, b)
+	wantVideo := r.URL.Query().Get("video") == "1" && a.ffmpegPath() != ""
+	var only map[string]bool
+	if rawOnly := r.URL.Query().Get("only"); rawOnly != "" {
+		only = map[string]bool{}
+		for _, nm := range strings.Split(rawOnly, ",") {
+			if nm = strings.TrimSpace(nm); nm != "" {
+				only[nm] = true
 			}
 		}
-		if b == nil {
-			ff := a.ffmpegPath()
-			if video && ff != "" {
-				select { // cap concurrent ffmpeg runs on a device
-				case videoThumbSem <- struct{}{}:
-					defer func() { <-videoThumbSem }()
-				case <-r.Context().Done():
-					return
-				}
-			} else if !video {
-				select { // cap concurrent image decodes on a device
-				case imageThumbSem <- struct{}{}:
-					defer func() { <-imageThumbSem }()
-				case <-r.Context().Done():
-					return
-				}
+	}
+	ls, isLocal := st.(*localStore)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	fl, _ := w.(http.Flusher)
+
+	type thumbEvent struct {
+		Name string `json:"name"`
+		OK   bool   `json:"ok"`
+		Data string `json:"data,omitempty"`
+		Err  string `json:"err,omitempty"`
+	}
+	emit := func(ev thumbEvent) bool {
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return true
+		}
+		if _, err := w.Write([]byte("data: ")); err != nil {
+			return false
+		}
+		if _, err := w.Write(raw); err != nil {
+			return false
+		}
+		if _, err := w.Write([]byte("\n\n")); err != nil {
+			return false
+		}
+		if fl != nil {
+			fl.Flush()
+		}
+		return true
+	}
+
+	type pendingItem struct {
+		e       Entry
+		floc    Loc
+		sidecar string
+	}
+	var pending []pendingItem
+
+	// Pass 1: stream every existing fresh hidden sidecar immediately.
+	for _, e := range ents {
+		if r.Context().Err() != nil {
+			return
+		}
+		if e.Dir {
+			continue
+		}
+		if only != nil && !only[e.Name] {
+			continue
+		}
+		if !isImageThumb(e.Name) && !(wantVideo && isVideoThumb(e.Name)) {
+			continue
+		}
+		floc := l
+		if floc.Path == "" {
+			floc.Path = e.Name
+		} else {
+			floc.Path = floc.Path + "/" + e.Name
+		}
+		sidecar := ""
+		if isLocal {
+			if p, err := ls.abs(floc.Path); err == nil {
+				sidecar = thumbSidecarPath(p)
 			}
-			b, err = makeThumb(ff, st, l, e.Size)
-			if err != nil {
-				if video && ff != "" {
-					thumbCache.Lock()
-					thumbCache.bad[key], thumbCache.badAt[key] = err.Error(), time.Now()
-					thumbCache.Unlock()
+		}
+		if sidecar != "" {
+			if b, ok := readSidecarThumb(sidecar, e.Size, e.Mod); ok {
+				if !emit(thumbEvent{Name: e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b)}) {
+					return
 				}
-				fail(w, 415, err.Error())
+				continue
+			}
+		}
+		pending = append(pending, pendingItem{e: e, floc: floc, sidecar: sidecar})
+	}
+
+	// Pass 2: generate missing or stale thumbnails one at a time, save hidden sidecar, stream & drop.
+	for _, it := range pending {
+		if r.Context().Err() != nil {
+			return
+		}
+		b, err := a.buildOrReadThumb(r, st, it.floc, it.e.Size, it.e.Mod, it.sidecar)
+		if err != nil {
+			if errors.Is(err, r.Context().Err()) {
 				return
 			}
-			if disk != "" {
-				saveThumbDisk(disk, b)
+			if !emit(thumbEvent{Name: it.e.Name, OK: false, Err: err.Error()}) {
+				return
 			}
-			thumbCachePut(key, b)
+			continue
 		}
-
-		thumbCache.Lock()
-		if ch := thumbCache.inflight[key]; ch != nil {
-			delete(thumbCache.inflight, key)
-			close(ch)
+		if !emit(thumbEvent{Name: it.e.Name, OK: true, Data: base64.StdEncoding.EncodeToString(b)}) {
+			return
 		}
-		thumbCache.Unlock()
-		finished = true
 	}
 
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Write(b)
+	if _, err := w.Write([]byte("event: done\ndata: {}\n\n")); err == nil && fl != nil {
+		fl.Flush()
+	}
 }
 
 const thumbMaxPixels int64 = 100_000_000
