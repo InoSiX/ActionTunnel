@@ -58,6 +58,11 @@ namespace ActionTunnel.Desktop
         // 1.0.2: ffmpeg capturing the screen itself (picture stays on the graphics card); null when not in use
         volatile FfCapture ffc;
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
+        // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
+        volatile ZeroCopyH264 zc;
+        string zcWhy = ""; bool zcOff, zcWorked; DateTime zcRetry = DateTime.MinValue;
+        double zcNextMs;
+        bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: "eco" (<=30 fps, change-driven)
         readonly RemotePads pads = new RemotePads();
         bool padTold;
         string padNote;
@@ -87,6 +92,7 @@ namespace ActionTunnel.Desktop
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
+            if (o.TryGetValue("h264Mode", out var hm)) zcSmooth = string.Equals(hm?.ToString(), "smooth", StringComparison.OrdinalIgnoreCase);
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
@@ -136,6 +142,7 @@ namespace ActionTunnel.Desktop
                 { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
                 { var f0 = ffc; ffc = null; if (f0 != null) try { await Task.Run(() => f0.Dispose()); } catch { } }
                 desk.Post(() => pads.Dispose());
+                desk.Post(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } });
                 desk.Post(() => dx.Dispose());
                 tray?.RtcChanged();
                 tray?.Toast("Action Tunnel", why == null ? "Screen sharing has ended." : "Screen sharing has ended: " + why);
@@ -197,7 +204,7 @@ namespace ActionTunnel.Desktop
             int maxq = Math.Max(1, Math.Min(3, Environment.ProcessorCount / 2));
             var perfAt = DateTime.UtcNow;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            long next = 0;
+            double next = 0;
             try
             {
                 while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open)
@@ -213,7 +220,8 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
-                    if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = clock.ElapsedMilliseconds; continue; }
+                    if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
+                    if (await ZcStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs; continue; }
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
@@ -227,7 +235,7 @@ namespace ActionTunnel.Desktop
                     {
                         // 0.8.0: where the time goes, for the viewer's status line
                         double secs = (DateTime.UtcNow - perfAt).TotalSeconds; perfAt = DateTime.UtcNow;
-                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", ffWhy != "" && h264 && vcodec != "h264" ? "ffmpeg capture: " + ffWhy : dx.Error } } } });
+                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", ffWhy != "" && h264 && vcodec != "h264" ? "ffmpeg capture: " + ffWhy : (zcWhy != "" && h264 && vcodec == "h264" ? "gpu h264: " + zcWhy : dx.Error) } } } });
                         sentFrames = 0;
                     }
                     if (bmp != null && h264)
@@ -282,10 +290,10 @@ namespace ActionTunnel.Desktop
                             using (b3) { var r = Encode(b3, codec, q); encMs = encMs * 0.9 + sw.Elapsed.TotalMilliseconds * 0.1; return r; }
                         }));
                     }
-                    next += 1000 / Math.Max(1, fps);
-                    var wait = next - clock.ElapsedMilliseconds;
-                    if (wait > 0) try { await Task.Delay((int)wait, stop.Token); } catch { }
-                    else if (wait < -500) next = clock.ElapsedMilliseconds; // fell behind: do not try to catch up
+                    next += 1000.0 / Math.Max(1, fps);
+                    var wait = next - clock.Elapsed.TotalMilliseconds;
+                    if (wait >= 1) try { await Task.Delay((int)wait, stop.Token); } catch { }
+                    else if (wait < -500) next = clock.Elapsed.TotalMilliseconds; // fell behind: do not try to catch up
                 }
             }
             finally
@@ -350,6 +358,113 @@ namespace ActionTunnel.Desktop
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", "ffmpeg" }, { "path", f.Via }, { "size", f.W + "x" + f.H }, { "cap", 0 }, { "enc", 0 }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", vcodec }, { "why", "" } } } });
+                sentFrames = 0;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// One turn of the capture loop with native zero-copy D3D11 (DXGI -> ID3D11VideoProcessor
+        /// -> Hardware H.264 MFT). False when unavailable or not active now: falls back to
+        /// DxgiCapture/GDI + software H264Encoder.
+        /// </summary>
+        async Task<bool> ZcStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
+        {
+            if (!h264 || vcodec != "h264" || zcOff) return false;
+            var b = bounds;
+            var z = zc;
+            double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
+            int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
+            int effFps = zcSmooth ? fps : Math.Min(fps, 30);
+            if (z != null && (reinit || z.Monitor != monitor || z.Bounds != b || z.W != w || z.H != h || z.DrawCursor != drawCursor || z.Quality != quality || z.Fps != effFps || z.Failed))
+            {
+                if (z.Failed) { zcWhy = z.Error == "" ? "hardware encoder stopped" : z.Error; zcRetry = DateTime.UtcNow.AddSeconds(2); }
+                zc = null; reinit = false; var z0 = z; z = null;
+                await desk.Run(() => { try { z0.Dispose(); } catch { } return 0; });
+                force = true;
+            }
+            if (z == null)
+            {
+                if (monitor < 0 || DateTime.UtcNow < zcRetry) return false;
+                while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
+                // Release any software capture/encoder first so we don't hold duplicate DXGI handles
+                { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
+                await desk.Run(() => { dx.Dispose(); return 0; });
+                double bpp = 0.02 + quality / 100.0 * 0.08;
+                int rate = (int)Math.Max(300_000, Math.Min(12_000_000, w * h * (double)effFps * bpp));
+                int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
+                string why = "";
+                var nz = await desk.Run(() => ZeroCopyH264.Open(b, mon, w, h, fp, rate, dm, out why, qual));
+                if (nz == null)
+                {
+                    zcWhy = why;
+                    if (!zcWorked) zcOff = true; else zcRetry = DateTime.UtcNow.AddSeconds(3);
+                    return false;
+                }
+                zcWorked = true; zcWhy = ""; reinit = false;
+                zc = z = nz;
+                capVia = "d3d11-mft";
+                videoTold = true;
+                await Note(new Dictionary<string, object> { { "video", "h264" }, { "encoder", nz.EncoderName } });
+            }
+
+            bool needForce = force;
+            bool repeatStatic = zcSmooth;
+            double budget = 1000.0 / Math.Max(1, effFps);
+            // Smooth: briefly wait for a fresh frame (2 ms) then repeat last NV12 GPU slot on schedule.
+            // Eco: block in AcquireNextFrame up to one frame interval so we wake on DWM present and save data.
+            int acqWait = (z.IsBusy || needForce) ? 0 : (repeatStatic ? 2 : (int)Math.Max(1, Math.Min(budget, 16)));
+            double capStart = clock.Elapsed.TotalMilliseconds;
+            int got = await desk.Run(() => z.Capture(needForce, acqWait, repeatStatic));
+            double capElapsed = clock.Elapsed.TotalMilliseconds - capStart;
+            if (got < 0)
+            {
+                zcWhy = z.Error == "" ? "capture reset" : z.Error;
+                zcRetry = DateTime.UtcNow.AddSeconds(1);
+                zc = null; var z0 = z; z = null;
+                await desk.Run(() => { try { z0.Dispose(); } catch { } return 0; });
+                force = true;
+                return false;
+            }
+            if (got > 0) force = false;
+
+            double now = clock.Elapsed.TotalMilliseconds;
+            if (zcNextMs < now - 500) zcNextMs = now;
+            if (got > 0) zcNextMs += budget;
+            // Drain ready encoded frames immediately; when work is in flight, block on outSig (up to one
+            // frame interval) so we wake the instant QSV finishes instead of spinning with waitMs==0.
+            int waitMs = z.IsBusy ? (int)Math.Max(1, Math.Min(budget, Math.Max(4.0, zcNextMs - now - 1.0))) : 0;
+            var outs = await z.TakeAsync(waitMs);
+            foreach (var fr in outs)
+            {
+                var m = new byte[fr.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr, 0, m, 1, fr.Length);
+                await SendFrame(m);
+                sentFrames++;
+            }
+            if (got > 0)
+            {
+                double rem = zcNextMs - clock.Elapsed.TotalMilliseconds;
+                if (rem >= 2.0) try { await Task.Delay((int)(rem - 1.0), stop.Token); } catch { }
+                else if (rem < -500) zcNextMs = clock.Elapsed.TotalMilliseconds;
+            }
+            else if (!z.IsBusy && capElapsed < 2.0)
+            {
+                // Avoid a tight spin on instant lastPresent==0 cursor/metadata returns or acqWait==0
+                try { await Task.Delay(1, stop.Token); } catch { }
+            }
+            else if (!z.IsBusy)
+            {
+                zcNextMs = clock.Elapsed.TotalMilliseconds;
+            }
+
+            if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
+            {
+                double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
+                await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
+                    { "via", "d3d11-mft" }, { "path", repeatStatic ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco" }, { "size", z.W + "x" + z.H },
+                    { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
+                    { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", "h264" }, { "why", "" }
+                } } });
                 sentFrames = 0;
             }
             return true;
@@ -500,10 +615,10 @@ namespace ActionTunnel.Desktop
                     break;
                 case "w": Mouse(0x0800, (int)(-D(m, "dy"))); if (D(m, "dx") != 0) Mouse(0x01000, (int)D(m, "dx")); break;
                 case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
-                case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; break;
+                case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
-                case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); force = true; break;
+                case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); force = true; break;
                 case "r":
                     {
                         var i = new INPUT { type = 0 };

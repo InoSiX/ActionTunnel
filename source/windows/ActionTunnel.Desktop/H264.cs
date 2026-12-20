@@ -127,7 +127,10 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>Key frames always carry SPS and PPS, so a viewer can start from any of them.</summary>
-        byte[] WithHeaders(byte[] f)
+        byte[] WithHeaders(byte[] f) => WithHeaders(f, seqHeader, ref inband);
+
+        /// <summary>Shared Annex-B helper for both software and zero-copy hardware H.264 encoders.</summary>
+        internal static byte[] WithHeaders(byte[] f, byte[] seqHeader, ref byte[] inband)
         {
             var n = Nals(f);
             bool idr = n.Exists(x => x.type == 5), sps = n.Exists(x => x.type == 7);
@@ -137,8 +140,8 @@ namespace ActionTunnel.Desktop
                 return f;
             }
             if (!idr) return f;
-            var h = inband.Length > 0 ? inband : seqHeader;
-            if (h.Length == 0) return f;
+            var h = inband != null && inband.Length > 0 ? inband : seqHeader;
+            if (h == null || h.Length == 0) return f;
             var o = new byte[h.Length + f.Length]; Buffer.BlockCopy(h, 0, o, 0, h.Length); Buffer.BlockCopy(f, 0, o, h.Length, f.Length); return o;
         }
 
