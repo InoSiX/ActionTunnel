@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	version       = "1.0.0"
+	version       = "1.0.1"
 	defaultPort   = 47110
 	discoveryPort = 47111
 )
