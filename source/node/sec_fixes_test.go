@@ -46,6 +46,7 @@ func newTestApp(t *testing.T) *App {
 		node:  NodeConf{NodeID: "n1", Name: "node1", SiteID: "s1", Port: 8443},
 		db:    SiteDB{Recs: map[string]*Record{}},
 		addrs: map[string]string{},
+		power: &PowerState{},
 	}
 }
 
