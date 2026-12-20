@@ -29,7 +29,7 @@ const (
 )
 
 type dsmHelperReq struct {
-	Op      string `json:"op"`                // "ping", "grant_perm", "create_share"
+	Op      string `json:"op"`                // "ping", "grant_perm", "create_share", "udp_buffers"
 	Path    string `json:"path,omitempty"`    // target folder path (/volumeX/...)
 	Inherit bool   `json:"inherit,omitempty"` // also enforce ACL inheritance on subfolders
 	Name    string `json:"name,omitempty"`    // share name for create_share
