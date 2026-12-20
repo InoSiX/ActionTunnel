@@ -151,10 +151,10 @@ func (a *App) dropNotifyOwner(owner, title, body string) {
 	}
 	a.mu.Unlock()
 	if len(ids) == 0 {
-		go a.raise("filedrop_direct", "", title, body, "info")
+		dropBg(func() { a.raise("filedrop_direct", "", title, body, "info") })
 		return
 	}
-	go a.raiseFor(ids, "filedrop_direct", "", title, body, "info")
+	dropBg(func() { a.raiseFor(ids, "filedrop_direct", "", title, body, "info") })
 }
 
 // POST /api/drop/share/direct/answer {id, session, approve}: the sender answers a request.

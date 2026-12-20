@@ -111,7 +111,8 @@ func (a *App) dropSaveDirAlert(dir string, err error) {
 	if a.vault == nil { // test apps have no alert store
 		return
 	}
-	go a.raise("filedrop_savedir", "", "File Drop upload refused", "A guest tried to upload through a File Drop link, but it failed. "+dropSaveDirHint(dir, err), "warning")
+	msg := "A guest tried to upload through a File Drop link, but it failed. " + dropSaveDirHint(dir, err)
+	dropBg(func() { a.raise("filedrop_savedir", "", "File Drop upload refused", msg, "warning") })
 }
 
 // dropGuestSaveDirMsg is what a guest sees when the receiving device can't save files. It
