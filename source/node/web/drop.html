@@ -883,6 +883,8 @@ function renderShareView(el){
   const db=$("#directBadge");
   if(db){
     db.classList.toggle("hide",!dOnly.length);
+    // the green end-to-end badge can't be true while a file needs Direct Save
+    const tb=$("#tlsBadge");if(tb)tb.classList.toggle("hide",dOnly.length>0);
     $("#directText").textContent=!dOnly.length?""
       :(dOnly.length===files.length?(files.length===1?"This file":"These files"):(dOnly.length===1?"1 file":dOnly.length+" files"))
         +": Direct Save only · HTTPS, not end-to-end";
