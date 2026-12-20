@@ -1011,18 +1011,22 @@ async function powerMenu(nodeId){const n=nodeById(nodeId);const acts=[["sleep","
   {key:"when",label:"When",type:"select",options:[["","Now (or after the delay)"],["transfers","When all copies have finished"]]},{key:"force",label:"Skip the countdown shown to whoever is using the PC",type:"check"}],ok:"Hold to send",hold:true,
   body:`<p class="small muted">Hold the button for 1 second to send.</p>`});
  if(!r)return;let close;
- if(r.action==="sleep"||r.action==="hibernate"){const g=await sleepGuard(nodeId,r.action);if(g===null)return;if(g&&g.close.length){close=g.close;r.force=true}}
+ if(r.action==="sleep"||r.action==="hibernate"){const g=await sleepGuard(nodeId,r.action,r.when);if(g===null)return;if(g&&g.close.length){close=g.close;r.force=true}}
  await sendPower(nodeId,{action:r.action,delay:(+r.delay||0)*60,when:r.when,force:r.force,close});toast("Sent to "+n.name)}
 ACT.power=a=>powerMenu(a);
-// 0.10.0: when the last sleep was ignored, say why before trying again, and let an admin
-// close the apps that hold the PC awake. false: nothing to say, null: cancelled, else {close}.
-async function sleepGuard(nid,action){let r;try{r=await withBusy(()=>api("/api/power/sleepcheck",undefined,undefined,nid))}catch(e){return false}
- if(!r||!r.ignored)return false;const n=nodeById(nid),name=n?n.name:"the device",ig=r.ignored,hs=r.holders||[];
+// 0.10.0: check live sleep blockers (and any recent ignored sleep) before sleeping,
+// and let an admin close the apps that hold the PC awake. false: nothing to say, null: cancelled, else {close}.
+async function sleepGuard(nid,action,when){let r;try{r=await withBusy(()=>api("/api/power/sleepcheck?live=1",undefined,undefined,nid))}catch(e){return false}
+ if(!r)return false;const n=nodeById(nid),name=n?n.name:"the device",ig=r.ignored,hs=r.holders||[];
+ const blockers=hs.filter(h=>!(h.kind==="system"&&h.name==="Modern Standby")&&!(when==="transfers"&&h.kind==="copies"));
+ if(!ig&&!blockers.length)return false;
  const kind={app:"App",service:"Service",driver:"Driver",remote:"Remote session",viewer:"Screen viewer",copies:"Copies",system:"Windows"};
- const closable=r.admin?hs.filter(h=>h.closable):[];
- const v=await dialog({title:(PW_ACT[action]||"Sleep")+" may be ignored · "+name,
-  body:`<p class="small">${esc(name)} did not go to sleep the last time (${esc(ago(ig.t))}, asked by ${esc(ig.by||"someone")}), so this may not work either.</p>${hs.length?`<p class="small"><b>Keeping it awake now:</b></p><ul class="small" style="margin:4px 0 8px 18px">${hs.map(h=>`<li><span class="muted">${esc(kind[h.kind]||h.kind)}:</span> ${esc(h.name)}${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<p class="small muted">${esc(r.why||"")}</p>`}${hs.length&&!closable.length&&hs.some(h=>h.kind==="app")?`<p class="xs muted">${r.admin?"These apps cannot be closed from here.":"An admin can close the apps on this list before sleeping."}</p>`:""}<p class="xs muted">Hold the button for 1 second.</p>`,
-  fields:closable.map((h,i)=>({key:"c"+i,label:"Close "+h.name+" first, then sleep at once",type:"check"})),ok:"Hold to "+(action==="hibernate"?"hibernate":"sleep"),hold:true});
+ const closable=r.admin?blockers.filter(h=>h.closable):[];
+ const canSleep=!blockers.length||closable.length>0;
+ const v=await dialog({title:(PW_ACT[action]||"Sleep")+(blockers.length?" blocked · ":" may be ignored · ")+name,
+  body:`${blockers.length?`<p class="small">${esc(name)} is being kept awake right now:</p>`:""}${ig?`<p class="small${blockers.length?" muted":""}">${esc(name)} did not go to sleep the last time (${esc(ago(ig.t))}, asked by ${esc(ig.by||"someone")})${blockers.length?".":", so this may not work either."}</p>`:""}${hs.length?`${blockers.length?"":`<p class="small"><b>Keeping it awake now:</b></p>`}<ul class="small" style="margin:4px 0 8px 18px">${hs.map(h=>`<li><span class="muted">${esc(kind[h.kind]||h.kind)}:</span> ${esc(h.name)}${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<p class="small muted">${esc(r.why||"")}</p>`}${blockers.length&&!closable.length&&blockers.some(h=>h.kind==="app")?`<p class="xs muted">${r.admin?"These apps cannot be closed from here.":"An admin can close the apps on this list before sleeping."}</p>`:""}${canSleep?`<p class="xs muted">Hold the button for 1 second.</p>`:""}`,
+  fields:closable.map((h,i)=>({key:"c"+i,label:"Close "+h.name+" first, then sleep at once",type:"check"})),
+  cancel:canSleep?"Cancel":"OK",ok:canSleep?"Hold to "+(action==="hibernate"?"hibernate":"sleep"):"",hold:canSleep});
  if(!v)return null;return {close:closable.filter((h,i)=>v["c"+i]).map(h=>h.name)}}
 ACT.sleep=async a=>{const n=nodeById(a);const g=await sleepGuard(a,"sleep");if(g===null)return;
  if(g){await sendPower(a,{action:"sleep",close:g.close,force:g.close.length>0});toast(g.close.length?"Closed "+g.close.join(", ")+"; "+n.name+" is going to sleep":n.name+" is going to sleep");return}

@@ -54,7 +54,7 @@ VK.cfgRead=d=>{const n=d.querySelector("#vkns"),e=d.querySelector("#vkecho"),ss=
 // voice server (it tells us) ----
 VK.pingStart=send=>{clearInterval(VK.pingT);const go=()=>send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});VK.pingT=setInterval(go,5000);setTimeout(go,300)};
 VK.pingStop=()=>{clearInterval(VK.pingT);VK.rtt=VK.srv=0};
-VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vkey"){if(VK.share)VK.share.key=true;return true}return false};
+VK.onMsg=m=>{if(m.t==="pong"&&m.ts){const d=performance.now()-m.ts;if(d>=0&&d<60000)VK.rtt=VK.rtt?VK.rtt*0.6+d*0.4:d;return true}if(m.t==="lat"){VK.srv=+m.server||0;return true}if(m.t==="vkey"){if(VK.share){VK.share.key=true;if(VK.share.native&&VK.canNativeShare())try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}return true}return false};
 VK.myLat=()=>VK.rtt||VK.srv?Math.round(VK.rtt+VK.srv):0;
 VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
@@ -81,6 +81,27 @@ VK.personItems=(u,redraw)=>{const it=[{vol:u.name},{label:VK.lmute(u.name)?"Unmu
 // up: [0x10][flags][data] (flags 1: keyframe); down: [FF FF FF FF][session 4][flags][data]
 VK.isMobile=()=>/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 VK.canShare=()=>!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia&&typeof VideoEncoder!=="undefined");
+VK.canNativeShare=()=>!!(window.chrome&&window.chrome.webview&&typeof window.chrome.webview.postMessage==="function");
+VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeShare())throw new Error("Native GPU sharing is only available in the Windows Action Tunnel app.");
+ return new Promise((resolve,reject)=>{let settled=false;
+  const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,lastKeyReq:0,key:true};
+  const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
+  const onMsg=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(!m.startsWith("vshare:"))return;
+   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;resolve(S2)}return}
+   if(m.startsWith("vshare:err:")){const msg=m.slice(11)||"native share failed";VK.noteErr("share-native",msg);if(!settled){settled=true;VK.shareStop();reject(new Error(msg))}else{VK.shareStop()}return}
+   if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
+   if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
+    const key=m[9]==="1"?1:0,b64=m.slice(11);if(!b64)return;
+    if(S2.ws.bufferedAmount>1.5e6){askKey();return}
+    if(S2.key&&!key)return;
+    let raw;try{raw=atob(b64)}catch(_){return}
+    if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
+    if(key)S2.key=false;
+    const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=key;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
+    S2.ws.send(d);S2.lastSent=performance.now()}};
+  S2.onNativeMsg=onMsg;VK.share=S2;
+  window.chrome.webview.addEventListener("message",onMsg);
+  try{window.chrome.webview.postMessage("vshare:start:30:1920:4000000")}catch(e){VK.shareStop();reject(e)}})};
 VK.canView=()=>typeof VideoDecoder!=="undefined";
 // Worker-backed ticker avoids main-thread setInterval throttling when switching tabs on mobile browsers
 VK.mkTicker=(ms,fn)=>{try{const code=`let t=0;onmessage=e=>{if(e.data==="stop"){clearInterval(t);close()}else{clearInterval(t);t=setInterval(()=>postMessage(0),e.data)}};`;
@@ -167,7 +188,7 @@ VK.shareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canShare())throw 
    let vf;try{vf=new VideoFrame(v,{timestamp:ts})}catch(e){VK.noteErr("share-vf",(e&&e.message)||e);return}
    frame(vf)})}
  return S2};
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
 
 // ---- the sound of a shared screen (1.0) ----
 // Up: [0x11][Opus 20 ms, stereo]; down: [FF FF FF FE][session 4][Opus]. The voice chat's own sound
