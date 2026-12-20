@@ -665,6 +665,40 @@ function directOnly(f,env){
   return S.opfsFree!=null&&S.opfsFree<f.size+16*1024*1024;
 }
 
+// Ask the sender for a Direct link (no tunnel service) and wait for their answer.
+async function directReq(request){
+  if(!S.info||!S.info.sessionId)return;
+  if(request){S.directReq=Object.assign({},S.directReq||{},{busy:true,err:""});render();}
+  try{
+    const r=await postJSON("/api/drop/share/direct",{token:TOKEN,sessionId:S.info.sessionId,request:!!request});
+    S.directReq={status:r.status||"",url:r.url||""};
+  }catch(e){
+    S.directReq=Object.assign({},S.directReq||{},{busy:false,err:e.message||"Request failed"});
+  }
+  if(S.directReq&&S.directReq.status==="pending"){
+    if(!S.directReqTimer)S.directReqTimer=setInterval(()=>directReq(false),5000);
+  }else if(S.directReqTimer){clearInterval(S.directReqTimer);S.directReqTimer=null}
+  render();
+}
+
+function renderDirectReq(){
+  const q=S.directReq||{};
+  if(q.status==="approved"&&q.url){
+    return `<div class="banner good">
+      <div class="bbody">
+        <div class="bhead">The sender sent you a Direct link</div>
+        <p>It goes straight to their device with no tunnel service in between, so Direct Save is protected by HTTPS the whole way. It works once.</p>
+      </div>
+      <div class="bact"><button type="button" class="btn pri sm" id="openDirectBtn">Open Direct Link</button></div>
+    </div>`;
+  }
+  if(q.status==="pending")return `<p class="small"><strong>Direct link requested.</strong> The sender has been notified. Keep this page open: the link appears here as soon as they approve.</p>`;
+  if(q.status==="declined")return `<p class="small"><strong>The sender declined the Direct link request.</strong> You can still use Direct Save here, or open the full link on a computer.</p>`;
+  return `<p><strong>Rather not go through ${esc(IS_LHR?"localhost.run":"Cloudflare")}?</strong> Ask the sender for a Direct link. It goes straight to their device, and you get it here as soon as they approve.</p>
+    ${q.err?`<p class="small" style="color:#fca5a5">${esc(q.err)}</p>`:""}
+    <div class="bact" style="margin-top:6px"><button type="button" class="btn pri sm" onclick="directReq(true)" ${q.busy?"disabled":""}>${q.busy?"Requesting…":"Request a Direct Link"}</button></div>`;
+}
+
 function directOnlyWhy(env){
   const why=["It's too big to hold in this browser's memory.","This browser can't save encrypted downloads straight to disk."];
   if(env.hasOPFS&&!env.isInAppBrowser)why.push("The private storage it lets this page use has only "+fmtBytes(S.opfsFree||0)+" free.");
@@ -717,6 +751,7 @@ async function boot(){
       }));
       await opfsCleaned;
       S.opfsFree=await opfsFreeBytes();
+      directReq(false);
     }
   }catch(err){
     S.err=err.message;
@@ -921,6 +956,7 @@ function renderShareView(el){
         <p>Direct Save hands the file to your browser's own download manager, which saves it straight to your device.</p>
         <div class="bsub">What this means for encryption</div>
         <ul>${enc}</ul>
+        ${env.isTunnel?`<div class="bsub">Get a Direct link instead</div>${renderDirectReq()}`:""}
         ${big.length<files.filter(f=>f.status!=="completed").length?`<p>Your other files still download end-to-end encrypted with the normal Download button.</p>`:""}
       </div>
       ${env.isTunnel&&env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
@@ -1013,6 +1049,8 @@ function renderShareView(el){
       </div>
     </div>`;
 
+  const odb=$("#openDirectBtn");
+  if(odb)odb.onclick=()=>{const u=S.directReq&&S.directReq.url;if(u&&/^https?:\/\//i.test(u)){try{sessionStorage.removeItem("at_drop_tok")}catch(_){}location.href=u}};
   const allBtn=$("#dlAllBtn");
   if(allBtn)allBtn.onclick=async()=>{
     for(let i=0;i<files.length;i++){

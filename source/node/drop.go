@@ -476,6 +476,7 @@ func (a *App) dropGuestHandler() http.Handler {
 	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
 	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
 	m.HandleFunc("POST /api/drop/share/status", a.hDropShareStatus)
+	m.HandleFunc("POST /api/drop/share/direct", a.hDropShareDirectReq)
 	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
 	m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		seg, rest := fdSplit(r.URL.Path)
@@ -1156,6 +1157,8 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"keepOpen":   s.KeepOpen,
 			"closedAt":   s.ClosedAt,
 			"files":      sFiles,
+			"directReqs": dropDirectReqsFor(s, c),
+			"fromShare":  s.FromShare,
 		})
 	}
 	incomplete := []map[string]any{}

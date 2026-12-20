@@ -303,6 +303,16 @@ VIEWS.drop = function (V) {
     return `<span class="pill good">Active</span>`;
   }
 
+  // Guests whose browser can only use Direct Save can ask for a Direct link (no tunnel service).
+  function directReqsHTML(s) {
+    const reqs = (s.directReqs || []).filter(q => q.status === "pending" || q.status === "approved");
+    if (!reqs.length) return "";
+    return reqs.map(q => q.status === "pending"
+      ? `<div class="banner warn small" style="margin-top:10px;flex-wrap:wrap">${svg("warn", 16)}<span class="grow"><b>Direct link requested</b> ${esc(when(q.at))}. A guest's browser can only save these files with Direct Save, which isn't end-to-end encrypted through ${esc(tunnelName(s.tunnel))}. Approve to send them a Direct link (your DDNS address, no tunnel service, one use). They get it on their page right away.</span>
+          ${q.canAnswer ? `<span class="row" style="gap:6px"><button class="btn sm pri" data-dreq-ok="${esc(s.id)}" data-dreq-s="${esc(q.session)}">Approve</button><button class="btn sm" data-dreq-no="${esc(s.id)}" data-dreq-s="${esc(q.session)}">Decline</button></span>` : ""}</div>`
+      : q.url ? `<div class="banner info small" style="margin-top:10px;flex-wrap:wrap">${svg("check", 16)}<span class="grow"><b>Direct link sent</b> to the guest's page. You can copy it too.</span><button class="btn sm" data-dreq-copy="${esc(q.url)}">Copy Direct Link</button></div>` : "").join("");
+  }
+
   function shareCardHTML(s) {
     const canDel = S.me && (S.me.master || s.createdBy === S.me.user || can("devices.config", "*"));
     const expText = s.expiresAt > 0 ? "Expires " + when(s.expiresAt) : "Never expires";
@@ -323,6 +333,8 @@ VIEWS.drop = function (V) {
         </div>
       </div>
       ${!s.closed ? expiryBannerHTML(s.expiresAt, s.tunnel) : ""}
+      ${s.fromShare ? `<div class="xs muted" style="margin-top:6px">Direct link made for a guest who asked for one (no tunnel service, one use).</div>` : ""}
+      ${directReqsHTML(s)}
       <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
         <button class="btn sm ghost" data-share-files="${esc(s.id)}">${isExp ? "Hide files" : `Files (${(s.files || []).length})`}</button>
         ${canDel ? `<button class="btn sm ghost" data-share-del="${esc(s.id)}" title="Revoke & remove share" aria-label="Remove share">${svg("trash", 14)}</button>` : ""}
@@ -783,6 +795,21 @@ VIEWS.drop = function (V) {
       const id = b.dataset.shareFiles;
       if (expandedShares.has(id)) expandedShares.delete(id); else expandedShares.add(id);
       render();
+    });
+
+    const answerReq = async (b, approve) => {
+      b.disabled = true;
+      try {
+        const r = await api("/api/drop/share/direct/answer", "POST", { id: b.dataset.dreqOk || b.dataset.dreqNo, session: b.dataset.dreqS, approve });
+        toast(approve ? "Direct link sent to the guest" : "Request declined");
+        if (approve && r.url) { try { await clipWrite(r.url); toast("Direct link sent to the guest and copied"); } catch (_) {} }
+        await load();
+      } catch (e) { b.disabled = false; toast(e.message); }
+    };
+    V.querySelectorAll("[data-dreq-ok]").forEach(b => b.onclick = () => answerReq(b, true));
+    V.querySelectorAll("[data-dreq-no]").forEach(b => b.onclick = () => answerReq(b, false));
+    V.querySelectorAll("[data-dreq-copy]").forEach(b => b.onclick = async () => {
+      try { await clipWrite(b.dataset.dreqCopy); toast("Direct link copied"); } catch (e) { toast(e.message); }
     });
 
     V.querySelectorAll("[data-share-del]").forEach(b => b.onclick = async () => {
