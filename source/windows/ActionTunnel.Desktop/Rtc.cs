@@ -58,6 +58,17 @@ namespace ActionTunnel.Desktop
         readonly RemotePads pads = new RemotePads();
         bool padTold;
         string padNote;
+        // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
+        bool sound;
+        LoopbackAudio audio;
+        // one message at a time on the WebSocket: the sound is sent from its own thread
+        readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
+        async Task SendRaw(byte[] b, CancellationToken ct)
+        {
+            await sendLock.WaitAsync(ct);
+            try { await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, ct); }
+            finally { sendLock.Release(); }
+        }
 
         public RtcStreamer(string sid, int port, string opts, string viewer)
         {
@@ -69,6 +80,7 @@ namespace ActionTunnel.Desktop
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
             if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
+            if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -104,6 +116,7 @@ namespace ActionTunnel.Desktop
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
                 recv = Task.Run(ReceiveLoop);
+                if (sound) StartSound();
                 await CaptureLoop();
             }
             catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
@@ -115,6 +128,7 @@ namespace ActionTunnel.Desktop
                 Stop();
                 if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
                 try { ws.Dispose(); } catch { }
+                { var a0 = audio; audio = null; if (a0 != null) try { await Task.Run(() => a0.Dispose()); } catch { } }
                 Active.TryRemove(sid, out _);
                 { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
                 desk.Post(() => pads.Dispose());
@@ -130,6 +144,25 @@ namespace ActionTunnel.Desktop
             }
         }
 
+        /// <summary>1.0.2: the PC's sound to the viewer: [A][one 20 ms Opus packet] per message.</summary>
+        void StartSound()
+        {
+            int skipped = 0; bool told = false;
+            audio = new LoopbackAudio(pkt =>
+            {
+                if (stop.IsCancellationRequested || ws.State != WebSocketState.Open) return;
+                var m = new byte[pkt.Length + 1]; m[0] = (byte)'A'; Buffer.BlockCopy(pkt, 0, m, 1, pkt.Length);
+                // a picture being sent holds the socket: wait at most 200 ms, then skip the piece
+                if (!sendLock.Wait(200)) { skipped++; return; }
+                try { ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token).Wait(); }
+                catch { }
+                finally { sendLock.Release(); }
+                if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
+            });
+            audio.Start();
+            _ = Note(new Dictionary<string, object> { { "sound", "on" } });
+        }
+
         Rectangle PickScreen()
         {
             var all = Screen.AllScreens;
@@ -140,7 +173,7 @@ namespace ActionTunnel.Desktop
         async Task Note(object o)
         {
             var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(o));
-            await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
+            await SendRaw(b, stop.Token);
         }
 
         /// <summary>
@@ -183,7 +216,7 @@ namespace ActionTunnel.Desktop
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
                         var prev = await encq.Dequeue();
-                        if (prev != null) { await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); sentFrames++; }
+                        if (prev != null) { await SendRaw(prev, stop.Token); sentFrames++; }
                     }
                     if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
                     {
@@ -230,7 +263,7 @@ namespace ActionTunnel.Desktop
                         else foreach (var f in outs)
                         {
                             var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
-                            await ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token);
+                            await SendRaw(m, stop.Token);
                         }
                         bmp = null;
                     }
@@ -252,7 +285,7 @@ namespace ActionTunnel.Desktop
             }
             finally
             {
-                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
+                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendRaw(last, CancellationToken.None); } catch { }
             }
         }
 

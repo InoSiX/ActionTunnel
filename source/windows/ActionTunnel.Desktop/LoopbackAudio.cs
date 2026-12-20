@@ -1,0 +1,293 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Concentus;
+using Concentus.Enums;
+
+namespace ActionTunnel.Desktop
+{
+    /// <summary>
+    /// 1.0.2: the PC's sound for the remote screen. What the PC plays on its default speakers
+    /// (WASAPI loopback, so nothing is added to the PC and its own sound keeps playing) is
+    /// turned into 48 kHz stereo, cut into 20 ms pieces and encoded as Opus (Concentus, in
+    /// managed code, so no ffmpeg is needed). Each piece goes to <see cref="onFrame"/>, which
+    /// sends it to the service for the WebRTC audio track. While nothing plays, Windows hands
+    /// over no sound at all; silent pieces then keep the track's clock running.
+    /// </summary>
+    internal sealed class LoopbackAudio : IDisposable
+    {
+        const int Rate = 48000, Frame = 960; // 20 ms a channel
+        readonly Action<byte[]> onFrame;
+        readonly Thread th;
+        volatile bool stopping;
+        public string Error { get; private set; } = "";
+        public int Bitrate = 128000;
+
+        public LoopbackAudio(Action<byte[]> onFrame)
+        {
+            this.onFrame = onFrame;
+            th = new Thread(Run) { IsBackground = true, Name = "rtc-sound" };
+            th.SetApartmentState(ApartmentState.MTA);
+        }
+
+        public void Start() => th.Start();
+        public void Dispose() { stopping = true; try { th.Join(1500); } catch { } }
+
+        void Run()
+        {
+            IOpusEncoder enc;
+            try
+            {
+                enc = OpusCodecFactory.CreateEncoder(Rate, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
+                enc.Bitrate = Bitrate; enc.Complexity = 5; enc.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC;
+                enc.UseInbandFEC = true; enc.PacketLossPercent = 5;
+            }
+            catch (Exception e) { Error = "Opus: " + e.Message; return; }
+            var ring = new float[Rate * 2]; int have = 0; // interleaved stereo, at most 1 s
+            var pcm = new float[Frame * 2]; var outb = new byte[4000];
+            var clock = Stopwatch.StartNew(); long made = 0; double lastData = -1;
+            void Emit(bool silent)
+            {
+                if (silent) Array.Clear(pcm, 0, pcm.Length);
+                else { Array.Copy(ring, 0, pcm, 0, pcm.Length); Array.Copy(ring, pcm.Length, ring, 0, have - pcm.Length); have -= pcm.Length; }
+                int n;
+                try { n = enc.Encode(pcm, Frame, outb, outb.Length); } catch { return; }
+                if (n <= 0) return;
+                var m = new byte[n]; Buffer.BlockCopy(outb, 0, m, 0, n);
+                try { onFrame(m); } catch { }
+                made++;
+            }
+            while (!stopping)
+            {
+                Capture cap = null;
+                try
+                {
+                    cap = new Capture();
+                    Error = "";
+                    while (!stopping)
+                    {
+                        cap.Read((buf, frames) =>
+                        {
+                            // keep at most 300 ms waiting: drop the oldest when the sender fell behind
+                            const int most = Rate * 2 * 3 / 10;
+                            int need = Math.Min(frames * 2, most);
+                            if (have + need > most) { int drop = Math.Min(have, have + need - most); drop -= drop % 2; Array.Copy(ring, drop, ring, 0, have - drop); have -= drop; }
+                            Array.Copy(buf, 0, ring, have, need); have += need;
+                        });
+                        double now = clock.Elapsed.TotalMilliseconds;
+                        if (have >= Frame * 2) lastData = now;
+                        while (have >= Frame * 2 && !stopping) Emit(false);
+                        // nothing playing: silence at the track's own pace (20 ms a piece)
+                        long due = (long)(now / 20);
+                        if (have == 0 && (lastData < 0 || now - lastData > 100))
+                        {
+                            if (due - made > 50) made = due - 1; // after a long stop, do not burst
+                            while (made < due && !stopping) Emit(true);
+                        }
+                        else if (made > due + 25) made = due; // the PC's sound clock runs a little fast: let it
+                        if (cap.DefaultChanged()) break; // other speakers or headphones were chosen: follow them
+                        Thread.Sleep(10);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Error = e.Message;
+                    // the device went away (unplugged, changed) or there is none: try again soon,
+                    // keeping the silence going meanwhile
+                    for (int i = 0; i < 50 && !stopping; i++)
+                    {
+                        long due = (long)(clock.Elapsed.TotalMilliseconds / 20);
+                        if (due - made > 50) made = due - 1;
+                        while (made < due) Emit(true);
+                        Thread.Sleep(20);
+                    }
+                }
+                finally { cap?.Dispose(); have = 0; }
+            }
+        }
+
+        /// <summary>One opening of the default speakers in loopback, giving 48 kHz stereo floats.</summary>
+        sealed class Capture : IDisposable
+        {
+            readonly IMMDeviceEnumerator en;
+            readonly IMMDevice dev;
+            readonly IAudioClient ac;
+            readonly IAudioCaptureClient cc;
+            readonly string id;
+            readonly int ch, rate;
+            readonly bool isFloat; readonly int bits;
+            double pos; // resampling position (in input frames)
+            float lastL, lastR;
+            float[] outBuf = new float[Rate * 2];
+            readonly Stopwatch since = Stopwatch.StartNew();
+
+            public Capture()
+            {
+                en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+                Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out dev));
+                dev.GetId(out id);
+                var iid = typeof(IAudioClient).GUID;
+                Check(dev.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var o));
+                ac = (IAudioClient)o;
+                Check(ac.GetMixFormat(out var fmt));
+                try
+                {
+                    ushort tag = (ushort)Marshal.ReadInt16(fmt, 0);
+                    ch = Marshal.ReadInt16(fmt, 2);
+                    rate = Marshal.ReadInt32(fmt, 4);
+                    bits = Marshal.ReadInt16(fmt, 14);
+                    isFloat = tag == 3;
+                    if (tag == 0xFFFE)
+                    {
+                        var sub = new byte[16]; Marshal.Copy(fmt + 24, sub, 0, 16);
+                        isFloat = new Guid(sub) == new Guid("00000003-0000-0010-8000-00aa00389b71");
+                    }
+                    if (ch < 1 || rate < 8000 || (!isFloat && bits != 16 && bits != 24 && bits != 32)) throw new Exception("the speakers' sound format is not supported");
+                    Check(ac.Initialize(0 /* shared */, 0x00020000 /* LOOPBACK */, 2_000_000 /* 200 ms */, 0, fmt, IntPtr.Zero));
+                }
+                finally { Marshal.FreeCoTaskMem(fmt); }
+                var ciid = typeof(IAudioCaptureClient).GUID;
+                Check(ac.GetService(ref ciid, out var c2));
+                cc = (IAudioCaptureClient)c2;
+                Check(ac.Start());
+            }
+
+            public bool DefaultChanged()
+            {
+                if (since.ElapsedMilliseconds < 2000) return false;
+                since.Restart();
+                try
+                {
+                    if (en.GetDefaultAudioEndpoint(0, 1, out var d) != 0 || d == null) return false;
+                    d.GetId(out var nid); Marshal.ReleaseComObject(d);
+                    return nid != id;
+                }
+                catch { return false; }
+            }
+
+            public void Read(Action<float[], int> sink)
+            {
+                while (true)
+                {
+                    Check(cc.GetNextPacketSize(out var next));
+                    if (next == 0) return;
+                    Check(cc.GetBuffer(out var data, out var frames, out var flags, out _, out _));
+                    try
+                    {
+                        bool silent = (flags & 2) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
+                        int n = Resample(data, (int)frames, silent);
+                        if (n > 0) sink(outBuf, n);
+                    }
+                    finally { cc.ReleaseBuffer(frames); }
+                }
+            }
+
+            unsafe float Sample(IntPtr data, int frame, int c)
+            {
+                int i = frame * ch + c;
+                if (isFloat) return ((float*)data)[i];
+                switch (bits)
+                {
+                    case 16: return ((short*)data)[i] / 32768f;
+                    case 24: { byte* p = (byte*)data + i * 3; int v = (p[0] << 8 | p[1] << 16 | p[2] << 24) >> 8; return v / 8388608f; }
+                    default: return ((int*)data)[i] / 2147483648f;
+                }
+            }
+
+            void Frame2(IntPtr data, int f, bool silent, out float l, out float r)
+            {
+                if (silent) { l = r = 0; return; }
+                if (ch == 1) { l = r = Sample(data, f, 0); return; }
+                l = Sample(data, f, 0); r = Sample(data, f, 1);
+                if (ch >= 6) // 5.1/7.1 (FL FR C LFE BL BR [SL SR]) down to two
+                {
+                    float c = Sample(data, f, 2) * 0.707f, bl = Sample(data, f, 4) * 0.5f, br = Sample(data, f, 5) * 0.5f;
+                    l = (l + c + bl) * 0.6f; r = (r + c + br) * 0.6f;
+                }
+            }
+
+            /// <summary>The packet as 48 kHz stereo into outBuf; returns the frames there.</summary>
+            int Resample(IntPtr data, int frames, bool silent)
+            {
+                int need = (int)((long)frames * Rate / rate) + 4;
+                if (outBuf.Length < need * 2) outBuf = new float[need * 2];
+                int o = 0;
+                if (rate == Rate)
+                {
+                    for (int f = 0; f < frames; f++) { Frame2(data, f, silent, out var l, out var r); outBuf[o++] = l; outBuf[o++] = r; }
+                    return frames;
+                }
+                // linear: between the last sample of the packet before and this one's
+                double step = (double)rate / Rate;
+                while (pos < frames)
+                {
+                    int i = (int)Math.Floor(pos); double t = pos - i;
+                    float l0, r0, l1, r1;
+                    if (i < 0) { l0 = lastL; r0 = lastR; Frame2(data, 0, silent, out l1, out r1); t = pos + 1; }
+                    else { Frame2(data, i, silent, out l0, out r0); if (i + 1 < frames) Frame2(data, i + 1, silent, out l1, out r1); else { l1 = l0; r1 = r0; } }
+                    outBuf[o++] = (float)(l0 + (l1 - l0) * t); outBuf[o++] = (float)(r0 + (r1 - r0) * t);
+                    pos += step;
+                    if (o + 2 > outBuf.Length) break;
+                }
+                if (frames > 0) Frame2(data, frames - 1, silent, out lastL, out lastR);
+                pos -= frames;
+                return o / 2;
+            }
+
+            static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+
+            public void Dispose()
+            {
+                try { ac?.Stop(); } catch { }
+                foreach (var x in new object[] { cc, ac, dev, en }) if (x != null) try { Marshal.ReleaseComObject(x); } catch { }
+            }
+        }
+
+        // ---------- Core Audio (WASAPI) ----------
+
+        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+        class MMDeviceEnumeratorCo { }
+
+        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMMDeviceEnumerator
+        {
+            [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+            [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+        }
+
+        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMMDevice
+        {
+            [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+            [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+            [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+            [PreserveSig] int GetState(out int state);
+        }
+
+        [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioClient
+        {
+            [PreserveSig] int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
+            [PreserveSig] int GetBufferSize(out uint frames);
+            [PreserveSig] int GetStreamLatency(out long latency);
+            [PreserveSig] int GetCurrentPadding(out uint padding);
+            [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+            [PreserveSig] int GetMixFormat(out IntPtr format);
+            [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+            [PreserveSig] int Start();
+            [PreserveSig] int Stop();
+            [PreserveSig] int Reset();
+            [PreserveSig] int SetEventHandle(IntPtr handle);
+            [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+        }
+
+        [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioCaptureClient
+        {
+            [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devicePosition, out ulong qpcPosition);
+            [PreserveSig] int ReleaseBuffer(uint frames);
+            [PreserveSig] int GetNextPacketSize(out uint frames);
+        }
+    }
+}

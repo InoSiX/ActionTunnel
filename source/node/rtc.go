@@ -63,6 +63,8 @@ type rtcSession struct {
 	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
 	video *webrtc.TrackLocalStaticSample
 	lastV time.Time
+	// 1.0.2: the PC's sound (Opus, 20 ms a packet) when the viewer asked for it
+	audio *webrtc.TrackLocalStaticSample
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -231,6 +233,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
 		Codec   string `json:"codec"`  // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 		Cursor  *bool  `json:"cursor"` // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
+		Audio   bool   `json:"audio"`  // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -334,6 +337,12 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 		}
 	}
+	// 1.0.2: the PC's sound on an audio track (the helper captures what the speakers play)
+	if in.Audio && rtcOfferHasAudio(in.SDP) {
+		if tr, err := rtcAddAudio(pc); err == nil {
+			s.audio = tr
+		}
+	}
 	ans, err := pc.CreateAnswer(nil)
 	if err != nil {
 		pc.Close()
@@ -354,6 +363,9 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	// the tray app in the signed-in session captures and controls the screen
 	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
 		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor, "cursor": in.Cursor == nil || *in.Cursor}
+	if s.audio != nil {
+		ov["audio"] = true
+	}
 	if s.video != nil {
 		ov["codec"] = vcodec
 		if e := encs[vcodec]; e != "" {
@@ -435,6 +447,34 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}()
 	writeJSON(w, 200, map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id})
+}
+
+// rtcAddAudio adds the PC's sound track (Opus, stereo) to the answer.
+func rtcAddAudio(pc *webrtc.PeerConnection) (*webrtc.TrackLocalStaticSample, error) {
+	tr, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+		SDPFmtpLine: "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1"}, "audio", "screen")
+	if err != nil {
+		return nil, err
+	}
+	snd, err := pc.AddTrack(tr)
+	if err != nil {
+		return nil, err
+	}
+	go func() { // read (and drop) the viewer's reports, so the sender keeps going
+		buf := make([]byte, 1500)
+		for {
+			if _, _, err := snd.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	return tr, nil
+}
+
+// rtcOfferHasAudio: the viewer's offer can receive sound (an audio line that takes Opus).
+func rtcOfferHasAudio(sdp string) bool {
+	low := strings.ToLower(sdp)
+	return strings.Contains(low, "m=audio ") && strings.Contains(low, "opus/48000")
 }
 
 // iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two
@@ -524,6 +564,13 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				s.lastV = now
 				if s.video.WriteSample(media.Sample{Data: msg[1:], Duration: d}) == nil {
 					s.frames.Add(1)
+					s.bytes.Add(int64(len(msg)))
+				}
+				continue
+			}
+			// 1.0.2: the PC's sound, one 20 ms Opus packet after an "A"
+			if len(msg) > 1 && msg[0] == 'A' {
+				if s.audio != nil && s.audio.WriteSample(media.Sample{Data: msg[1:], Duration: 20 * time.Millisecond}) == nil {
 					s.bytes.Add(int64(len(msg)))
 				}
 				continue
