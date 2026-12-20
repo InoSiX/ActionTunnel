@@ -1287,7 +1287,7 @@ func (a *App) netLoop() {
 func (a *App) netOnce(reset bool) {
 	a.mu.Lock()
 	mode, upnp, port, inSite := a.node.Mode, a.node.UPnP, a.node.Port, a.inSite()
-	holder := a.relayHolder() == a.node.NodeID
+	holder := a.routerDutyLocked() // updstagger.go: a Secondary on short duty leaves the router alone
 	masterPorts := a.clusterOutsidePortsLocked()
 	lookup := a.node.PublicIPURL
 	if reset {

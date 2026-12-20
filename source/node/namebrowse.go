@@ -514,7 +514,7 @@ func (a *App) nameBrowseLoop() {
 	time.Sleep(45 * time.Second)
 	for {
 		a.mu.Lock()
-		me := a.relayHolder() == a.node.NodeID
+		me := a.routerDutyLocked() // updstagger.go: not during a short stand-in
 		a.mu.Unlock()
 		if me {
 			nameBrowser.Lock()

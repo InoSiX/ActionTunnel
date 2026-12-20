@@ -121,6 +121,7 @@ type NodeRec struct {
 	PubPort   int             `json:"pubPort,omitempty"`   // outside port on the router, when not Port (0.6.2)
 	UPnP      string          `json:"upnp,omitempty"`      // "", "ok" or the router's error, for diagnostics (0.6.2)
 	Updating  string          `json:"updating,omitempty"`  // the version being installed right now (0.6.2)
+	UpdWait   string          `json:"updWait,omitempty"`   // an update waiting for the other Cluster Master (updstagger.go)
 	DoubleNAT bool            `json:"doubleNat,omitempty"` // behind two routers: UPnP opens only the inner one (0.6.3)
 	Laptop    bool            `json:"laptop,omitempty"`    // often away from home (0.6.3)
 	Portable  bool            `json:"portable,omitempty"`  // 0.8.6: it is a laptop or tablet (0.8.7: the device type below is laptop)
@@ -289,8 +290,8 @@ type SiteSettings struct {
 	VPNOff       bool                `json:"vpnOff,omitempty"`
 	// LaptopMaster (0.8.6): laptops may be the Cluster Master like any other device. Off,
 	// they take the relay and the Cluster Master roles only when no other device is on.
-	LaptopMaster bool         `json:"laptopMaster,omitempty"`
-	MumbleOff    bool         `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
+	LaptopMaster bool `json:"laptopMaster,omitempty"`
+	MumbleOff    bool `json:"mumbleOff,omitempty"` // the Cluster Master's voice server (0.7.2)
 	// VoiceTunnel (1.0): voice guest links (their voice and text chat) go through a zero-account
 	// tunnel instead of the router: "" off (the default), "cloudflare", "localhostrun".
 	VoiceTunnel string `json:"voiceTunnel,omitempty"`
@@ -300,7 +301,7 @@ type SiteSettings struct {
 	// NetAnnounceDevs (Local Network Discovery): per device, by MAC (or IP when the MAC
 	// is unknown), whether it is announced and under which name. Absent: the default.
 	NetAnnounceDevs map[string]AnnPref `json:"netAnnounceDevs,omitempty"`
-	Deploy       []DeployLink `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
+	Deploy          []DeployLink       `json:"deploy,omitempty"` // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`
 	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", a service in ddns_providers.go, url

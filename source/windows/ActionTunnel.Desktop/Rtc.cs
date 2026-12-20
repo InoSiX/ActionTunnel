@@ -62,7 +62,8 @@ namespace ActionTunnel.Desktop
         volatile ZeroCopyH264 zc;
         string zcWhy = ""; bool zcOff, zcWorked; DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
-        bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: "eco" (<=30 fps, change-driven)
+        bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: change-driven
+        bool zcEco;    // "eco": change-driven and at most 30 fps; neither set (Auto or an older viewer): change-driven at the asked fps
         readonly RemotePads pads = new RemotePads();
         bool padTold;
         string padNote;
@@ -92,7 +93,7 @@ namespace ActionTunnel.Desktop
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
-            if (o.TryGetValue("h264Mode", out var hm)) zcSmooth = string.Equals(hm?.ToString(), "smooth", StringComparison.OrdinalIgnoreCase);
+            if (o.TryGetValue("h264Mode", out var hm)) { zcSmooth = string.Equals(hm?.ToString(), "smooth", StringComparison.OrdinalIgnoreCase); zcEco = string.Equals(hm?.ToString(), "eco", StringComparison.OrdinalIgnoreCase); }
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
@@ -375,7 +376,7 @@ namespace ActionTunnel.Desktop
             var z = zc;
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
             int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
-            int effFps = zcSmooth ? fps : Math.Min(fps, 30);
+            int effFps = zcEco ? Math.Min(fps, 30) : fps;
             if (z != null && (reinit || z.Monitor != monitor || z.Bounds != b || z.W != w || z.H != h || z.DrawCursor != drawCursor || z.Quality != quality || z.Fps != effFps || z.Failed))
             {
                 if (z.Failed) { zcWhy = z.Error == "" ? "hardware encoder stopped" : z.Error; zcRetry = DateTime.UtcNow.AddSeconds(2); }
@@ -461,7 +462,7 @@ namespace ActionTunnel.Desktop
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
-                    { "via", "d3d11-mft" }, { "path", repeatStatic ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco" }, { "size", z.W + "x" + z.H },
+                    { "via", "d3d11-mft" }, { "path", repeatStatic ? "zero-copy D3D11 · Smooth" : zcEco ? "zero-copy D3D11 · Eco" : "zero-copy D3D11" }, { "size", z.W + "x" + z.H },
                     { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
                     { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", "h264" }, { "why", "" }
                 } } });

@@ -122,6 +122,7 @@ func (a *App) frontDoorHandoffRound() {
 	on := a.inSite() && c.On
 	self := a.node.NodeID
 	pn := decode[NodeRec](a.recGet("node", p))
+	held, heldWhy := a.routerHoldLocked() // updstagger.go: a short update or blink needs no port move
 	a.mu.Unlock()
 	if !on || s == "" || self != s || pn == nil {
 		fdHand.mu.Lock()
@@ -152,7 +153,11 @@ func (a *App) frontDoorHandoffRound() {
 	} else {
 		fdHand.misses++
 		fdHand.upSince = time.Time{}
-		if !fdHand.active && fdHand.misses >= fdMissesTake {
+		if !fdHand.active && fdHand.misses >= fdMissesTake && held {
+			if fdHand.misses == fdMissesTake {
+				logf("front door: the Primary does not answer on the home network; leaving the port with it for now (%s)", heldWhy)
+			}
+		} else if !fdHand.active && fdHand.misses >= fdMissesTake {
 			fdHand.active, fdHand.since = true, now
 			fdHand.mu.Unlock()
 			logf("front door: the Primary does not answer on the home network; taking the port over")

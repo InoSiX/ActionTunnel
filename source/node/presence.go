@@ -116,6 +116,12 @@ func (a *App) holderWatch() {
 				} else {
 					why = fromName + " counts as a laptop, and " + toName + " is not one"
 				}
+			case a.stag.peerID == prev && !a.stag.peerAt.IsZero() && time.Since(a.stag.peerAt) < stagClaimFor && !a.isOnline(prev):
+				v := a.stag.peerVer
+				if v == "" {
+					v = "an update"
+				}
+				why = fromName + " is installing " + v + " (" + toName + " leaves the router as it is unless the update takes long)"
 			case a.beatDownRecentLocked(prev) && !a.isOnline(prev):
 				why = fmt.Sprintf("%s missed %d heartbeats in a row", fromName, beatMisses)
 			case a.isSeen(prev) && a.notAnswering(prev):
