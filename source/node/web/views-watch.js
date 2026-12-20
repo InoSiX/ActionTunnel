@@ -341,8 +341,8 @@ function wtFsWire(g,vid,closed,changed){let t=0;
   t=setTimeout(()=>{if(closed()||!g.isConnected||!g.classList.contains("wtfs")||vid.paused)return;
    const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
- const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);return}const on=document.fullscreenElement===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
- document.addEventListener("fullscreenchange",fs);fsExitBtn(g);
+ const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);document.removeEventListener("webkitfullscreenchange",fs);return}const on=(document.fullscreenElement||document.webkitFullscreenElement)===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
+ document.addEventListener("fullscreenchange",fs);document.addEventListener("webkitfullscreenchange",fs);fsExitBtn(g);
  ["pointermove","pointerdown","wheel"].forEach(x=>g.addEventListener(x,idle,{passive:true}));
  vid.addEventListener("play",idle);vid.addEventListener("pause",idle);
  return idle}
@@ -688,8 +688,9 @@ function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.
  if(!force&&sig===W.pplSig)return;
  if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
  el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
-  return `<div class="wtpr${talk?" talk":""}" title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?talk?" · talking":muted?" · muted":" · in voice":" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
-  +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`)}
+  return `<div class="wtpr${talk?" talk":""}"${x?` data-vsess="${x.session}"`:""} title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?(me?" · right-click for voice settings":" · in voice · right-click for volume & voice options"):" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("audio",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
+  +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`);
+ if(!el.dataset.vw){el.dataset.vw="1";el.addEventListener("contextmenu",e=>{const row=e.target.closest(".wtpr[data-vsess]");if(!row||typeof mbMenu!=="function")return;e.preventDefault();mbMenu(+row.dataset.vsess,e.clientX,e.clientY)})}}
 
 // the room's chat: only its own channel
 async function wtChatLoop(W){const ch=W.room.chan,log=W.box.querySelector(".wtlog");
@@ -701,26 +702,63 @@ async function wtChatLoop(W){const ch=W.room.chan,log=W.box.querySelector(".wtlo
 // voice: the cluster's Mumble server, in a channel named after the room, with the push-to-talk
 // or open-microphone choice made for voice (Settings in the bar changes it)
 // 0.8.7: a Voice box like the chat: Connect while out of voice; once connected, who is in the
-// room's voice channel (each lights up while talking), the talk button, Mute and Leave voice
+// room's voice channel (each lights up while talking, with per-person volume / mute-for-me drawer
+// and full right-click menu from Voice), talk button, Open mic, master voice volume, Mute, Deafen,
+// Settings and Leave voice
+const WTV={open:0,drag:false};
 function wtVoiceDraw(){const el=$("#wtvoice");if(el===NOWHERE)return;const W=WT.w;
  const on=!!(MB.me&&MB.ws&&W&&W.voiceOn),me=MB.users[MB.me]||{},ch=MB.chans[me.channel||0]||{};
- const sig=on?`on|${MB.open}|${MB.muted}|${ch.name||""}`:`off|${!!(W&&W.voiceOn&&MB.ws)}`;
+ const ovPct=Math.round((VK.outVol==null?1:VK.outVol)*100);
+ const sig=on?`on|${MB.open}|${MB.muted}|${MB.deaf}|${ch.name||""}`:`off|${!!(W&&W.voiceOn&&MB.ws)}`;
  if(el.dataset.sig!==sig){el.dataset.sig=sig;
-  if(!on){el.innerHTML=`<div class="wtph"><b>Voice</b></div><div class="col" style="gap:6px;padding:4px 6px">${W&&W.voiceOn&&MB.ws?'<span class="xs muted"><span class="spin"></span> Connecting…</span>':`<button class="btn sm" data-wt="voice">${svg("audio",14)}Connect to voice</button><span class="xs muted">Talk with the people in this room.</span>`}</div>`;return}
-  el.innerHTML=`<div class="wtph"><b>Voice</b><span class="xs muted grow ell">${esc(ch.name||"Root")}</span><button class="btn sm ghost" data-wt="voicebye">Leave voice</button></div>
-  <div class="wtvppl col" style="gap:1px;max-height:180px;overflow:auto"></div>
+  if(!on){WTV.open=0;el.innerHTML=`<div class="wtph"><b>Voice</b></div><div class="col" style="gap:6px;padding:4px 6px">${W&&W.voiceOn&&MB.ws?'<span class="xs muted"><span class="spin"></span> Connecting…</span>':`<button class="btn sm" data-wt="voice">${svg("audio",14)}Connect to voice</button><span class="xs muted">Talk with the people in this room.</span>`}</div>`;return}
+  const ms=VK.myLat();
+  el.innerHTML=`<div class="wtph"><b>Voice</b><span class="xs muted grow ell">${esc(ch.name||"Root")}</span><span id="wtvlat">${VK.latHTML(ms)}</span><button class="btn sm ghost" data-wt="voicebye">Leave voice</button></div>
+  <div class="wtvppl col" style="gap:2px;max-height:220px;overflow:auto"></div>
   <div class="row nowrap" style="gap:6px;padding:6px 6px 2px"><button class="btn sm pri mbptt" id="wtptt" title="${MB.open?"Open microphone: you are heard whenever you speak":"Hold to talk (or hold "+esc(keyName(MBDEV.ptt))+")"}">${svg("audio",14)}${MB.open?"Open mic":"Hold to talk"}</button>
-  <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><span class="grow"></span>
-  <button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>`;
-  pttBind(el.querySelector("#wtptt"),()=>{if(!MB.open)mbTalk(true)},()=>{if(!MB.open)mbTalk(false)});mbPtt()}
- if(on)wtVoicePeople()}
-// who is in the room's voice channel, each with a microphone that lights up while they talk
-function wtVoicePeople(){const el=document.querySelector("#wtvoice .wtvppl");if(!el||!MB.me)return;const now=Date.now(),me=MB.users[MB.me]||{};
+  <button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button>
+  <button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>
+  <button class="btn sm ghost icon" data-wt="set" title="Voice settings" aria-label="Voice settings">${svg("settings",16)}</button></div>
+  <div class="row nowrap wtvctl2"><label class="wtvchk xs" title="Sends whenever you speak louder than the voice activation level (Settings)"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""}><span>Open mic</span></label>
+  <label class="wtvolbar xs grow" title="Voice chat output volume (for everyone)"><span class="muted">Voice</span><input type="range" id="wtovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice output volume"><b id="wtovolv">${ovPct}%</b></label></div>`;
+  pttBind(el.querySelector("#wtptt"),()=>{if(!MB.open)mbTalk(true)},()=>{if(!MB.open)mbTalk(false)});
+  const ov=el.querySelector("#wtovol"),ovb=el.querySelector("#wtovolv");
+  if(ov)ov.oninput=()=>{const v=+ov.value;VK.setOutVol(v/100);if(ovb)ovb.textContent=v+"%"};
+  const ppl=el.querySelector(".wtvppl");
+  if(ppl){
+   ppl.addEventListener("contextmenu",e=>{const r=e.target.closest(".wtpr[data-sess]");if(!r)return;e.preventDefault();mbMenu(+r.dataset.sess,e.clientX,e.clientY)});
+   ppl.addEventListener("click",e=>{
+    const tb=e.target.closest("[data-wtvol]");if(tb){e.preventDefault();e.stopPropagation();const s=+tb.dataset.wtvol;WTV.open=WTV.open===s?0:s;wtVoicePeople(true);return}
+    const mb=e.target.closest("[data-wtlmute]");if(mb){e.preventDefault();e.stopPropagation();const u=MB.users[+mb.dataset.wtlmute];if(!u)return;VK.setPref(u.name,{m:!VK.lmute(u.name)});mbDraw();wtVoicePeople(true);return}
+    const rb=e.target.closest("[data-wtvreset]");if(rb){e.preventDefault();e.stopPropagation();const u=MB.users[+rb.dataset.wtvreset];if(!u)return;VK.setPref(u.name,{v:1});mbDraw();wtVoicePeople(true);return}
+    const kb=e.target.closest("[data-wtmore]");if(kb){e.preventDefault();e.stopPropagation();const rc=kb.getBoundingClientRect();mbMenu(+kb.dataset.wtmore,rc.left,rc.bottom+4)}
+   });
+   ppl.addEventListener("input",e=>{
+    const rg=e.target.closest("input[data-wtvrange]");if(!rg)return;const s=+rg.dataset.wtvrange,u=MB.users[s];if(!u)return;
+    const pct=+rg.value;VK.setPref(u.name,{v:pct/100});const b=rg.parentElement&&rg.parentElement.querySelector("b");if(b)b.textContent=pct+"%";
+    const row=ppl.querySelector(`.wtpr[data-sess="${s}"] .wtvpct`);if(row)row.textContent=pct!==100?pct+"%":"";
+   });
+   ppl.addEventListener("pointerdown",e=>{if(e.target.closest("input[data-wtvrange]"))WTV.drag=true});
+   ["pointerup","pointercancel"].forEach(ev=>ppl.addEventListener(ev,()=>{if(WTV.drag){WTV.drag=false;setTimeout(()=>wtVoicePeople(true),0)}}));
+  }
+  mbPtt()}
+ else{const ov=el.querySelector("#wtovol"),ovb=el.querySelector("#wtovolv");if(ov&&document.activeElement!==ov){ov.value=ovPct;if(ovb)ovb.textContent=ovPct+"%"}}
+ if(on){const lt=el.querySelector("#wtvlat");if(lt){const lh=VK.latHTML(VK.myLat());if(lt.innerHTML!==lh)lt.innerHTML=lh}wtVoicePeople()}}
+// who is in the room's voice channel, each with a microphone that lights up while they talk and per-person volume controls
+function wtVoicePeople(force){const el=document.querySelector("#wtvoice .wtvppl");if(!el||!MB.me)return;
+ if(!force&&(WTV.drag||(document.activeElement&&el.contains(document.activeElement)&&document.activeElement.type==="range")))return;
+ const now=Date.now(),me=MB.users[MB.me]||{};
  const us=Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)).sort((a,b)=>String(a.name).localeCompare(b.name));
+ if(WTV.open&&!us.some(u=>u.session===WTV.open))WTV.open=0;
  const talk=u=>u.session===MB.me?(MB.open?!!MB.vadOn||MB.held:MB.tx):MB.talk[u.session]>now;
- const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+u.name).join("|");if(el.dataset.sig===sig)return;el.dataset.sig=sig;
- el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,[n,d]=String(u.name).split("@");
-  return `<div class="wtpr${t?" talk":""}" title="${esc(u.name)}${t?" · talking":m?" · muted":""}"><span class="wtmic${m?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${d?` <span class="xs muted">${esc(d)}</span>`:""}${u.session===MB.me?' <span class="xs muted">(you)</span>':""}</span>${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}</div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
+ const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+(u.ptt?"p":"")+Math.round(+u.latency||0)+":"+(u.session===MB.me?100:Math.round(VK.vol(u.name)*100))+(VK.lmute(u.name)?"L":"")+u.name).join("|")+"|o:"+WTV.open;
+ if(!force&&el.dataset.sig===sig)return;el.dataset.sig=sig;
+ el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,d=u.selfDeaf||u.deaf,isMe=u.session===MB.me,[n,dv]=String(u.name).split("@");
+  const lm=!isMe&&VK.lmute(u.name),pct=isMe?100:Math.round(VK.vol(u.name)*100),open=!isMe&&WTV.open===u.session;
+  const marks=VK.marks(isMe?Object.assign({},u,{latency:VK.myLat()||u.latency}):u);
+  const row=`<div class="wtpr${t?" talk":""}${open?" open":""}" data-sess="${u.session}" title="${esc(u.name)}${t?" · talking":d?" · deafened":m?" · muted":""}${isMe?" · right-click for settings":" · tap speaker for volume, right-click for more"}"><span class="wtmic${m||lm?" off":""}">${svg("audio",12)}</span><span class="ell grow">${esc(n)}${dv?` <span class="xs muted">${esc(dv)}</span>`:""}${isMe?' <span class="xs muted">(you)</span>':""}</span>${marks}<span class="xs muted wtvpct">${!isMe&&!lm&&pct!==100?pct+"%":""}</span>${lm?'<span class="xs muted">silenced</span>':""}${d?'<span class="xs muted">deafened</span>':m?'<span class="xs muted">muted</span>':""}${isMe?"":`<button type="button" class="wtvbtn${open||lm||pct!==100?" on":""}" data-wtvol="${u.session}" title="Volume & mute for me" aria-label="Volume for ${esc(n)}" aria-expanded="${open}">${lm?"🔇":"🔊"}</button>`}</div>`;
+  if(!open)return row;
+  return row+`<div class="wtvvol" data-sess="${u.session}"><div class="row nowrap" style="gap:6px"><input type="range" data-wtvrange="${u.session}" min="0" max="200" step="5" value="${pct}" aria-label="Volume of ${esc(n)}"><b>${pct}%</b></div><div class="row nowrap" style="gap:4px"><button type="button" class="btn sm ${lm?"pri":"ghost"}" data-wtlmute="${u.session}">${lm?"Unmute for me":"Mute for me"}</button><button type="button" class="btn sm ghost" data-wtvreset="${u.session}">100%</button><span class="grow"></span><button type="button" class="btn sm ghost" data-wtmore="${u.session}" title="More options (private message, moderator controls)">⋯</button></div></div>`}).join("")||'<p class="xs muted" style="padding:4px 6px">Nobody else is here yet.</p>'}
 function wtVoiceLeave(){const W=WT.w;if(W){W.voiceOn=false;W.voiceLeft=true}if(typeof mbIdleStop==="function")mbIdleStop();MB.wantChan="";mbSend({t:"bye"});try{MB.ws&&MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();if(typeof mbGlobalPtt==="function")mbGlobalPtt(false);if(typeof mbDock==="function")mbDock();wtVoiceDraw();if(W)wtPeople(W,true)}
 function wtVoiceJoin(){const W=WT.w;if(!W||!W.room)return;if(typeof VK!=="undefined"&&VK.share)VK.shareStop();MB.wantChan=W.room.voice;W.voiceOn=true;W.voiceLeft=false;
  if(MB.me&&MB.ws){mbSend({t:"mkchan",name:W.room.voice});return}

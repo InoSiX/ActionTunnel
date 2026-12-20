@@ -357,8 +357,8 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 // 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
 VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
- V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvwait">Waiting for the picture…</div></div></div>`;
- const el=$("#vkpv");el.ondblclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else el.requestFullscreen&&el.requestFullscreen()};VK.popView(el,name)};
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="height:calc(100vh - 48px);margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
  const h=mbHandTake();if(h&&!MB.me)mbConnect(h.v,h);mbDraw();mbFit();
@@ -428,7 +428,7 @@ function mbTreeWire(){const t=$("#mbtree");if(t===NOWHERE||t.dataset.w)return;t.
  t.addEventListener("dragend",()=>t.querySelectorAll(".vkdrop").forEach(x=>x.classList.remove("vkdrop")));
  t.addEventListener("drop",e=>{const c=e.target.closest(".mbch");t.querySelectorAll(".vkdrop").forEach(x=>x.classList.remove("vkdrop"));const s=+e.dataTransfer.getData("text/x-at-voice");if(!c||!s)return;e.preventDefault();
   const u=MB.users[s],ch=+c.dataset.arg;if(u&&(u.channel||0)!==ch)mbSend({t:"move",session:s,channel:ch})})}
-function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>mbDraw(),me=MB.users[MB.me]||{},cur=me.channel||0;
+function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw();if(typeof wtVoicePeople==="function")wtVoicePeople()},me=MB.users[MB.me]||{},cur=me.channel||0;
  if(s===MB.me){const ms=VK.myLat();VK.menu(x,y,u.name+" (you)",[{sub:(ms?`Latency ${ms} ms · `:"")+(MB.open?"Open microphone":"Push to talk: "+keyName(MBDEV.ptt))},...(VK.share&&!mbInWatch()?[{label:"Show the preview of my screen",fn:()=>VK.previewShow()}]:[]),{label:"Voice settings…",fn:()=>ACT.mbAudio()}]);return}
  const it=VK.personItems(u,redraw).filter(z=>!mbInWatch()||!z||!z.label||!/screen/i.test(z.label));it.push(null,{label:"Send a private message…",fn:async()=>{const r=await dialog({title:"Private message to "+u.name,fields:[{key:"t",label:"Message",required:true}],ok:"Send"});if(r&&r.t.trim()){mbSend({t:"text",text:esc(r.t.trim()),session:s});MB.log.push({from:"To "+u.name,text:r.t.trim()});mbDraw()}}});
  const mine=!!(u.guestBy&&S.me&&String(u.guestBy).toLowerCase()===String(S.me.user||"").toLowerCase());
@@ -549,7 +549,7 @@ const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
 function mbSelfLight(){const r=document.querySelector(`#mbtree .mbu[data-sess="${MB.me}"]`);if(r)r.classList.toggle("talk",mbTalking(MB.users[MB.me]||{session:MB.me}))}
 function mbPtt(){mbSelfLight();mbDock();const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("audio",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
  const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("audio",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
-ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();mbSend({t:"ptt",on:!MB.open});MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false;mbPtt()}};
+ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();mbSend({t:"ptt",on:!MB.open});MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false}mbPtt();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
 // 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls
 ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press a key or mouse button…";
  const done=c=>{removeEventListener("keydown",kd,true);removeEventListener("mousedown",md,true);if(c){MBDEV.ptt=c;mbDevSave();if(MB.me)mbGlobalPtt(true);toast("Push to talk: "+keyName(c))}sp.textContent=keyName(MBDEV.ptt)};
@@ -557,8 +557,8 @@ ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press
  setTimeout(()=>{addEventListener("keydown",kd,true);addEventListener("mousedown",md,true)},50)};
 const mbMouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
 ACT.mbJoin=a=>{const ch=MB.chans[+a];if(ch&&String(ch.name||"").startsWith("Watch: ")&&VK.share)VK.shareStop();mbSend({t:"join",channel:+a})};
-ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw()};
-ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw()};
+ACT.mbMute=()=>{MB.muted=!MB.muted;mbSend({t:"mute",on:MB.muted});if(MB.muted){MB.stopAfter=2;MB.tx=false}mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
+ACT.mbDeaf=()=>{MB.deaf=!MB.deaf;MB.muted=MB.deaf||MB.muted;mbSend({t:"deaf",on:MB.deaf});mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
 ACT.mbBye=()=>{mbIdleStop();MB.noRetry=true;MB.resume=null;mbSend({t:"bye"});try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();mbDraw()};
 ACT.mbCluster=()=>{MB.cfg=Object.assign(MB.cfg,{server:""});try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}mbConnect({server:""})};
 // hold the space bar to talk, when no text box has the focus

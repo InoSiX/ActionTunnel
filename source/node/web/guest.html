@@ -46,6 +46,9 @@ body.roomv .rvctl{border-top:1px solid var(--line);padding:8px;display:flex;flex
 body.roomv .rvrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 body.roomv .vvol{flex:1;min-width:120px}body.roomv .vvol input[type=range]{flex:1;width:auto}
 body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
+.rvbtn{border:0;background:none;color:var(--muted);border-radius:6px;padding:2px 5px;font-size:12px;line-height:1;cursor:pointer;flex:none}.rvbtn:hover,.rvbtn.on{background:var(--raised);color:var(--text)}
+.rvvol{display:flex;flex-direction:column;gap:4px;padding:6px 8px;margin:0 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}.rvvol input[type=range]{flex:1;min-width:0;accent-color:var(--accent);cursor:pointer}.rvvol b{min-width:38px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}.rvvol .btn.sm{padding:2px 8px;font-size:11px}
+.rvpct{flex:none;font-variant-numeric:tabular-nums}.rvpct:empty{display:none}
 </style>
 <script src="/assets/opus-shim.js"></script>
 <script src="/assets/h264-shim.js"></script>
@@ -73,7 +76,7 @@ const TOKEN=HASH[0]||sessionStorage.getItem("at_guest_tok")||"";if(!ROOMV&&TOKEN
 let LINK_META=null,AUTH_MODE="",LOGIN_CRED=null;
 const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||"",
  // 0.9.5: the way back after a dropped connection (phone locked, tab in the background, Wi-Fi to mobile data)
- joined:false,tries:0,retryT:0,stay:null,outVol:1,ticketOverride:""};
+ joined:false,tries:0,retryT:0,stay:null,outVol:1,ticketOverride:"",volOpen:0,volDrag:false};
 VK.outVol=1;
 // Unlock audio contexts on first user gesture (important on mobile browsers)
 ["pointerdown","touchstart","click","keydown"].forEach(ev=>addEventListener(ev,()=>{try{if(G.ctx&&G.ctx.state==="suspended")G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock()},{passive:true}));
@@ -148,10 +151,23 @@ function draw(){const el=$("#app");
  // Dedicated compact Watch Together voice UI (no duplicate channel tree, chat, header or screen share!)
  if(ROOMV){
   const roomUsers=Object.values(G.users).filter(u=>(u.channel||0)===cur).sort((a,b)=>a.name.localeCompare(b.name));
-  const listHTML=roomUsers.map(u=>`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" title="${esc(u.name)}${u.session===G.me?"":" · right-click or hold for volume"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${VK.marks(u.session===G.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${u.session!==G.me&&VK.lmute(u.name)?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")||'<p class="xs muted" style="padding:4px 8px;margin:0">Nobody else is in voice yet.</p>';
-  if($("#rvlist")){$("#rvlist").innerHTML=listHTML;$("#ban").innerHTML=ban;ctl();extras(cur);return}
+  if(G.volOpen&&!roomUsers.some(u=>u.session===G.volOpen))G.volOpen=0;
+  const listHTML=roomUsers.map(u=>{const isMe=u.session===G.me,lm=!isMe&&VK.lmute(u.name),pct=isMe?100:Math.round(VK.vol(u.name)*100),open=!isMe&&G.volOpen===u.session;
+   const row=`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" title="${esc(u.name)}${isMe?"":" · tap speaker for volume, right-click for more"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${isMe?" (you)":""}</span>${VK.marks(isMe?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}<span class="xs muted rvpct">${!isMe&&!lm&&pct!==100?pct+"%":""}</span>${lm?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}${isMe?"":`<button type="button" class="rvbtn${open||lm||pct!==100?" on":""}" data-rvvol="${u.session}" title="Volume & mute for me" aria-label="Volume for ${esc(u.name)}" aria-expanded="${open}">${lm?"🔇":"🔊"}</button>`}</div>`;
+   if(!open)return row;
+   return row+`<div class="rvvol" data-sess="${u.session}"><div class="row" style="gap:6px"><input type="range" data-rvrange="${u.session}" min="0" max="200" step="5" value="${pct}" aria-label="Volume of ${esc(u.name)}"><b>${pct}%</b></div><div class="row" style="gap:4px"><button type="button" class="btn sm${lm?" on":""}" data-rvlmute="${u.session}">${lm?"Unmute for me":"Mute for me"}</button><button type="button" class="btn sm" data-rvreset="${u.session}">100%</button></div></div>`}).join("")||'<p class="xs muted" style="padding:4px 8px;margin:0">Nobody else is in voice yet.</p>';
+  if($("#rvlist")){if(!G.volDrag&&!(document.activeElement&&$("#rvlist").contains(document.activeElement)&&document.activeElement.type==="range"))$("#rvlist").innerHTML=listHTML;$("#ban").innerHTML=ban;ctl();extras(cur);return}
   el.innerHTML=`<div class="rvcard"><div id="ban">${ban}</div><div class="rvlist" id="rvlist">${listHTML}</div><div class="rvctl" id="ctl"></div><p class="crit xs" id="err" style="margin:0;padding:0 8px 4px"></p></div>`;
-  $("#rvlist").oncontextmenu=e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();const u=G.users[+r.dataset.sess];if(!u)return;
+  const rvl=$("#rvlist");
+  rvl.onclick=e=>{
+   const tb=e.target.closest("[data-rvvol]");if(tb){e.preventDefault();const s=+tb.dataset.rvvol;G.volOpen=G.volOpen===s?0:s;draw();return}
+   const mb=e.target.closest("[data-rvlmute]");if(mb){e.preventDefault();const u=G.users[+mb.dataset.rvlmute];if(!u)return;VK.setPref(u.name,{m:!VK.lmute(u.name)});draw();return}
+   const rb=e.target.closest("[data-rvreset]");if(rb){e.preventDefault();const u=G.users[+rb.dataset.rvreset];if(!u)return;VK.setPref(u.name,{v:1});draw()}
+  };
+  rvl.oninput=e=>{const rg=e.target.closest("input[data-rvrange]");if(!rg)return;const s=+rg.dataset.rvrange,u=G.users[s];if(!u)return;const pct=+rg.value;VK.setPref(u.name,{v:pct/100});const b=rg.parentElement&&rg.parentElement.querySelector("b");if(b)b.textContent=pct+"%";const p=rvl.querySelector(`.mbu[data-sess="${s}"] .rvpct`);if(p)p.textContent=pct!==100?pct+"%":""};
+  rvl.addEventListener("pointerdown",e=>{if(e.target.closest("input[data-rvrange]"))G.volDrag=true});
+  ["pointerup","pointercancel"].forEach(ev=>rvl.addEventListener(ev,()=>{if(G.volDrag){G.volDrag=false;setTimeout(draw,0)}}));
+  rvl.oncontextmenu=e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();const u=G.users[+r.dataset.sess];if(!u)return;
    if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
    VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw).filter(it=>!it||!it.label||!/screen/i.test(it.label)))};
   ctl();extras(cur);return}

@@ -1214,5 +1214,5 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
 function fsExitBtn(el){if(!el||el.querySelector(":scope>.fsexit"))return;const b=document.createElement("button");b.type="button";b.className="fsexit";b.title="Exit Fullscreen";b.setAttribute("aria-label","Exit Fullscreen");
  b.innerHTML=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3l-5.5 5.5M15.5 4.5v4h4"/><path d="M3 21l5.5-5.5M4.5 15.5h4v4"/></svg>`;
  ["pointerdown","pointerup","mousedown","mouseup","dblclick"].forEach(x=>b.addEventListener(x,e=>e.stopPropagation()));
- b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
+ b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();const fe=document.fullscreenElement||document.webkitFullscreenElement,ex=document.exitFullscreen||document.webkitExitFullscreen;if(fe&&ex){const p=ex.call(document);if(p&&p.catch)p.catch(()=>{})}});
  el.appendChild(b);return b}
