@@ -1,5 +1,12 @@
 # Action Tunnel (next)
 
+## ASUS router features marked
+- Features that only work with an ASUS router now carry an **ASUS router** badge: solid when an ASUS router addon is set up, dashed when none is. Where none is set up, the ASUS-only choice is greyed out and a short note points to Addons and says what is used instead.
+  - Marked: the cluster's HTTPS certificate copied from the router (and the VPN's), the front door's port forward when UPnP is refused, the Dual NIC note, static routes read from the router, and DHCP names from the router (Tools › Network names).
+  - Add addon › ASUS router lists everything the addon turns on.
+  - Front door examples show a DuckDNS name instead of an asuscomm.com one when no ASUS router is set up.
+- **Fix:** without an ASUS router addon, the cluster's HTTPS certificate now defaults to a free one from Let's Encrypt instead of "copy from the router", which could never work. A saved choice is kept. Nothing is asked of the certificate authority until the cluster has an internet name.
+
 ## VPN
 - **Faster transfers over the VPN on a Synology Cluster Master.** DSM runs Action Tunnel as an unprivileged user, so the kernel kept the VPN's UDP buffers at its stock limit (often about 208 KB) instead of the 7 MB WireGuard asks for. Bursts of packets from a File Drop or file transfer were dropped, and TCP inside the tunnel slowed to a few MB/s or stalled. In a test rig with the same limit and a 50 ms round trip, a download went from 7.5 MB/s to 51 MB/s once the limit was lifted.
   - The DSM root helper (the Task Scheduler boot-up command shown in Settings › Shared folders) now raises `net.core.rmem_max` and `wmem_max` to 7 MB when it starts, and on request from the VPN. It only raises them, never lowers them.

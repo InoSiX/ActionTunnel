@@ -231,6 +231,12 @@ func (a *App) ccACME(slot string, cfg ClusterCertCfg, now bool) error {
 		ca = "custom:" + cfg.ACMEURL
 	}
 	a.ccLoadSavedAs(slot, ca, "acme")
+	if len(names) == 0 { // 0.9.10: the default without an ASUS router; nothing to ask for until there is a name
+		cc.Lock()
+		ccSlot(slot).err = "no name to ask for yet: set the cluster's internet name (Settings › Cluster › Connection) or type the names here"
+		cc.Unlock()
+		return nil
+	}
 	cc.Lock()
 	s := ccSlot(slot)
 	due := acmeDue(s, names, ca)
