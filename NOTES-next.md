@@ -12,6 +12,12 @@
 - Windows' Network view gets each device's kind as its PnP-X category (and maker and model), so File Explorer can group them by Category instead of "Unspecified".
 - The kind and maker also show on "Devices on this network".
 - "Announced to the home network": both lists (with and without a web page) now have the same columns at the same widths, and Select all / Deselect all sit on the left above the checkboxes.
+## File Drop
+- **Guest uploads no longer fail with "Unable to prepare transfer destination."** The save folder check only made the folder, which passes for an existing folder Action Tunnel can't write in (common on a Synology NAS, where DSM runs the package as the ActionTunnel user with no write permission on a shared folder until it's granted).
+  - File Drop now proves it can write in the folder, both when you choose it and before each upload. On a Synology NAS it first tries to give itself Read/Write on that folder through the root helper or the linked NAS addon.
+  - If it still can't write, the guest sees that the receiving device can't save files right now, and you get an alert saying which folder and how to fix it. The File Drop page shows the same warning.
+- **Phones that can only use Direct Save are told so up front.** When a browser has no save-file picker, can't hold the file in memory, and its private storage is too small (iPhone Safari gives a page about 1 GB), the download page says Direct Save is the only option, explains that it's still HTTPS but not end-to-end encrypted through the tunnel service, and makes Direct Save the main button for those files.
+- **Request a Direct link.** On a Cloudflare or localhost.run Send link, a guest whose browser can only use Direct Save can tap **Request a Direct Link**. The person who made the link gets an alert, and the File Drop page shows the request with Approve and Decline. Approving makes a one-use Direct copy of the link (your DDNS address, no tunnel service, same expiry), copies it for you, and the guest's page shows **Open Direct Link** within a few seconds.
 - **Remote screen from a Windows PC is faster and sharper again.**
   - The 1.0.0 change to remote screen video (hardware H.264 through ffmpeg, the new frame pipe and automatic bitrate drops) is undone: it left ghosting behind moving things and was slower. Video goes back to how it was before.
   - Kept from that change: the AV1, VP9 and VP8 encoder settings and the better encoder check, which tells you why a codec is greyed out when ffmpeg is installed but its encoder fails.
