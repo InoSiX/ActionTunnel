@@ -18,6 +18,7 @@ main{max-width:780px;margin:0 auto;padding:28px 18px 56px}
 .hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
 .hdr h1{font-size:21px;font-weight:700;margin:0;letter-spacing:-.01em}
 .tls-badge{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:600;background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.32)}
+.tls-badge.hide{display:none}
 .tls-badge.warn{background:rgba(245,158,11,.12);color:#fbbf24;border-color:rgba(245,158,11,.35)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px}
 label.lbl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px}
@@ -42,6 +43,12 @@ textarea{min-height:76px;resize:vertical}
 .banner.info{background:rgba(91,140,255,.10);border:1px solid rgba(91,140,255,.32);color:#bfdbfe}
 .banner.warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d}
 .banner.good{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.35);color:#4ade80}
+.banner .bbody{flex:1;min-width:200px;line-height:1.45}
+.banner .bbody .bhead{font-weight:700;font-size:14.5px;margin-bottom:6px}
+.banner .bbody .bsub{font-weight:700;margin:12px 0 4px}
+.banner .bbody p{margin:6px 0}
+.banner .bbody ul{margin:4px 0 0;padding-left:18px}
+.banner .bbody li{margin:3px 0}
 .banner.crit{background:rgba(240,82,82,.12);border:1px solid rgba(240,82,82,.35);color:#fca5a5}
 .job-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:13.5px;flex-wrap:wrap}
 .job-meta strong{font-size:14.5px}
@@ -80,6 +87,10 @@ textarea{min-height:76px;resize:vertical}
     <span id="tlsBadge" class="tls-badge">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
       <span id="tlsText">Encrypted (TLS)</span>
+    </span>
+    <span id="directBadge" class="tls-badge warn hide">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+      <span id="directText"></span>
     </span>
   </div>
   <div id="content"></div>
@@ -634,6 +645,66 @@ async function cleanupOldOPFS(){
   }catch(_){}
 }
 
+// free private browser storage (OPFS) in bytes, or null when the browser won't say
+async function opfsFreeBytes(){
+  try{
+    if(!navigator.storage||!navigator.storage.estimate)return null;
+    const est=await navigator.storage.estimate();
+    if(!(est.quota>0))return null;
+    return Math.max(0,(est.quota||0)-(est.usage||0));
+  }catch(_){return null}
+}
+
+// True when this browser has no safe way to download f with end-to-end encryption: no
+// save-file picker, too big to hold in memory, and private storage (OPFS) missing or too
+// small. Then Direct Save (the browser's own download manager) is the only option that works.
+function directOnly(f,env){
+  if(!f||!env.hasE2E||env.hasSavePicker||f.size<env.ramBlock)return false;
+  if(f.received>0&&(f.writable||f.parts))return false;
+  if(!env.hasOPFS||env.isInAppBrowser)return true;
+  return S.opfsFree!=null&&S.opfsFree<f.size+16*1024*1024;
+}
+
+// Ask the sender for a Direct link (no tunnel service) and wait for their answer.
+async function directReq(request){
+  if(!S.info||!S.info.sessionId)return;
+  if(request){S.directReq=Object.assign({},S.directReq||{},{busy:true,err:""});render();}
+  try{
+    const r=await postJSON("/api/drop/share/direct",{token:TOKEN,sessionId:S.info.sessionId,request:!!request});
+    S.directReq={status:r.status||"",url:r.url||""};
+  }catch(e){
+    S.directReq=Object.assign({},S.directReq||{},{busy:false,err:e.message||"Request failed"});
+  }
+  if(S.directReq&&S.directReq.status==="pending"){
+    if(!S.directReqTimer)S.directReqTimer=setInterval(()=>directReq(false),5000);
+  }else if(S.directReqTimer){clearInterval(S.directReqTimer);S.directReqTimer=null}
+  render();
+}
+
+function renderDirectReq(){
+  const q=S.directReq||{};
+  if(q.status==="approved"&&q.url){
+    return `<div class="banner good">
+      <div class="bbody">
+        <div class="bhead">The sender sent you a Direct link</div>
+        <p>It goes straight to their device with no tunnel service in between, so Direct Save is protected by HTTPS the whole way. It works once.</p>
+      </div>
+      <div class="bact"><button type="button" class="btn pri sm" id="openDirectBtn">Open Direct Link</button></div>
+    </div>`;
+  }
+  if(q.status==="pending")return `<p class="small"><strong>Direct link requested.</strong> The sender has been notified. Keep this page open: the link appears here as soon as they approve.</p>`;
+  if(q.status==="declined")return `<p class="small"><strong>The sender declined the Direct link request.</strong> You can still use Direct Save here, or open the full link on a computer.</p>`;
+  return `<p><strong>Rather not go through ${esc(IS_LHR?"localhost.run":"Cloudflare")}?</strong> Ask the sender for a Direct link. It goes straight to their device, and you get it here as soon as they approve.</p>
+    ${q.err?`<p class="small" style="color:#fca5a5">${esc(q.err)}</p>`:""}
+    <div class="bact" style="margin-top:6px"><button type="button" class="btn pri sm" onclick="directReq(true)" ${q.busy?"disabled":""}>${q.busy?"Requesting…":"Request a Direct Link"}</button></div>`;
+}
+
+function directOnlyWhy(env){
+  const why=["It's too big to hold in this browser's memory.","This browser can't save encrypted downloads straight to disk."];
+  if(env.hasOPFS&&!env.isInAppBrowser)why.push("The private storage it lets this page use has only "+fmtBytes(S.opfsFree||0)+" free.");
+  return why;
+}
+
 async function openOPFSWritable(f){
   if(!navigator.storage||typeof navigator.storage.getDirectory!=="function")return null;
   if(navigator.storage.estimate){
@@ -664,7 +735,7 @@ async function openOPFSWritable(f){
 async function boot(){
   await initE2EKey();
   updateTLS(false);
-  cleanupOldOPFS();
+  const opfsCleaned=cleanupOldOPFS();
   if(!TOKEN){render();return}
   const sidKey="at_drop_sid_"+TOKEN.slice(0,12);
   let sid="";
@@ -678,6 +749,9 @@ async function boot(){
         id:f.id,name:f.name,size:f.size,received:0,rateBps:0,
         status:"ready",paused:false,parts:null,writable:null,opfs:null,direct:false,err:"",modeLabel:""
       }));
+      await opfsCleaned;
+      S.opfsFree=await opfsFreeBytes();
+      directReq(false);
     }
   }catch(err){
     S.err=err.message;
@@ -838,6 +912,19 @@ function renderShareView(el){
   const hs=S.shareHandshake;
   const isClosed=Boolean(hs&&hs.closed);
 
+  // second badge under the green one: the page's own downloads stay end-to-end encrypted,
+  // but files this browser can only get by Direct Save don't
+  const dOnly=isClosed?[]:files.filter(f=>f.status!=="completed"&&directOnly(f,env));
+  const db=$("#directBadge");
+  if(db){
+    db.classList.toggle("hide",!dOnly.length);
+    // the green end-to-end badge can't be true while a file needs Direct Save
+    const tb=$("#tlsBadge");if(tb)tb.classList.toggle("hide",dOnly.length>0);
+    $("#directText").textContent=!dOnly.length?""
+      :(dOnly.length===files.length?(files.length===1?"This file":"These files"):(dOnly.length===1?"1 file":dOnly.length+" files"))
+        +": Direct Save only · HTTPS, not end-to-end";
+  }
+
   let envBanner="";
   if(E2E_KEY_HEX&&!env.hasE2E){
     envBanner=`<div class="banner crit"><div class="btxt"><span><strong>End-to-End Encryption unavailable:</strong> This browser could not load the encryption key (for example over plain HTTP). Open the link over HTTPS in a modern browser.</span></div></div>`;
@@ -850,6 +937,29 @@ function renderShareView(el){
     envBanner=`<div class="banner warn">
       <div class="btxt"><span><strong>Opened in ${esc(env.browserLabel)}:</strong> Large encrypted downloads can run out of memory and close the app here. ${esc(useNote)}</span></div>
       ${env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn pri sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
+    </div>`;
+  }else if(!isClosed&&files.some(f=>f.status!=="completed"&&directOnly(f,env))){
+    const big=files.filter(f=>f.status!=="completed"&&directOnly(f,env));
+    const what=big.length===1?`${big[0].name.split("/").pop()} (${fmtBytes(big[0].size)})`:`${big.length} of these files`;
+    const tun=esc(IS_LHR?"localhost.run":"Cloudflare");
+    const enc=env.isTunnel
+      ?`<li><strong>Still protected by HTTPS.</strong> Nobody on your Wi-Fi, mobile network or internet provider can read it.</li>
+        <li><strong>Not end-to-end encrypted.</strong> The secret key in your link isn't used, and the tunnel service (${tun}) unwraps HTTPS on its servers on the way, so it could technically see the file.</li>
+        <li><strong>Need end-to-end?</strong> Copy the full link and open it on a computer in Chrome or Edge.</li>`
+      :`<li><strong>Still protected by HTTPS the whole way.</strong> This link goes straight to the sender's device with no tunnel service in between.</li>
+        <li>The extra end-to-end layer from the link's key isn't used.</li>`;
+    envBanner=`<div class="banner warn">
+      <div class="bbody">
+        <div class="bhead">${big.length===1?"This file can only use Direct Save":"These files can only use Direct Save"}</div>
+        <p>${esc(what)} can't be downloaded with end-to-end encryption in this browser:</p>
+        <ul>${directOnlyWhy(env).map(t=>`<li>${esc(t)}</li>`).join("")}</ul>
+        <p>Direct Save hands the file to your browser's own download manager, which saves it straight to your device.</p>
+        <div class="bsub">What this means for encryption</div>
+        <ul>${enc}</ul>
+        ${env.isTunnel?`<div class="bsub">Get a Direct link instead</div>${renderDirectReq()}`:""}
+        ${big.length<files.filter(f=>f.status!=="completed").length?`<p>Your other files still download end-to-end encrypted with the normal Download button.</p>`:""}
+      </div>
+      ${env.isTunnel&&env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
     </div>`;
   }else if(!env.hasSavePicker&&maxFile>=env.ramWarn&&!isClosed){
     if(env.hasOPFS){
@@ -900,7 +1010,7 @@ function renderShareView(el){
       ${anyActive&&files.some(f=>f.direct&&f.status==="downloading")?`<div class="banner info"><div class="btxt"><span>Direct Save started in your browser's download manager. Live progress is shown below.</span></div></div>`:""}
       <div class="actions" style="margin-top:8px">
         <span class="small muted">Overall: ${pct}% (${fmtBytes(recv)} / ${fmtBytes(total)})</span>
-        ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>Download All (E2EE)</button>`:""}
+        ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>${files.some(f=>directOnly(f,env))?"Download All":"Download All (E2EE)"}</button>`:""}
       </div>
       <div class="bar-wrap" style="margin-top:10px"><div class="bar ${pct===100&&total>0?"done":""}" style="width:${pct}%"></div></div>
       <div class="files">
@@ -916,8 +1026,10 @@ function renderShareView(el){
               ?(f.direct?"":`<button type="button" class="btn sm" onclick="pauseShareFile(${i})">Pause</button>`)
               :f.status==="completed"
                 ?`<button type="button" class="btn sm" onclick="downloadShareFile(${i},true,false)">Download Again</button>`
-                :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false,false)">${f.received>0?"Resume":"Download"}</button>`;
-          const dBtn=isClosed?"":`<button type="button" class="btn sm" onclick="requestDirectSave(${i})">${esc(directLabel)}</button>`;
+                :directOnly(f,env)
+                  ?`<button type="button" class="btn pri sm" onclick="triggerDirectSave(${i})">Direct Save</button>`
+                  :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false,false)">${f.received>0?"Resume":"Download"}</button>`;
+          const dBtn=isClosed||(f.status!=="completed"&&f.status!=="downloading"&&directOnly(f,env))?"":`<button type="button" class="btn sm" onclick="requestDirectSave(${i})">${esc(directLabel)}</button>`;
           return `<div class="frow">
             <div class="ftop">
               <div class="fname">${esc(f.name)}</div>
@@ -937,10 +1049,13 @@ function renderShareView(el){
       </div>
     </div>`;
 
+  const odb=$("#openDirectBtn");
+  if(odb)odb.onclick=()=>{const u=S.directReq&&S.directReq.url;if(u&&/^https?:\/\//i.test(u)){try{sessionStorage.removeItem("at_drop_tok")}catch(_){}location.href=u}};
   const allBtn=$("#dlAllBtn");
   if(allBtn)allBtn.onclick=async()=>{
     for(let i=0;i<files.length;i++){
       if(files[i].status!=="completed"){
+        if(directOnly(files[i],getEnv())){triggerDirectSave(i);continue}
         await downloadShareFile(i,false,false);
         if(S.sharePrompt||files[i].status!=="completed")break;
       }

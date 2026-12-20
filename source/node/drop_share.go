@@ -59,6 +59,11 @@ type DropShare struct {
 	// because a Cloudflare quick tunnel cannot come back under the same address.
 	KeepOpen bool            `json:"keepOpen,omitempty"`
 	Files    []DropShareFile `json:"files"`
+	// DirectReqs: guests on a tunnel link whose browser can only use Direct Save asking the
+	// sender for a Direct link instead (drop_directreq.go).
+	DirectReqs []DropDirectReq `json:"directReqs,omitempty"`
+	// FromShare: this share is the Direct-link copy made when a request on that share was approved.
+	FromShare string `json:"fromShare,omitempty"`
 }
 
 func (a *App) dropSharesFile() string { return filepath.Join(a.dir, "drop-shares.json") }
