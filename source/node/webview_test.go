@@ -310,6 +310,41 @@ func TestSavedVideosForPageAndRewrite(t *testing.T) {
 	if len(got) != 1 || got[0] != "../../../cdn.example/fs/clip%201.mp4" {
 		t.Fatalf("savedVideosForPage = %v, want [../../../cdn.example/fs/clip%%201.mp4]", got)
 	}
+	// Multi-page backup with >3 videos: match subpage by local path even when pageURL is empty or root.
+	multi := `<!doctype html><ol>` +
+		`<li><video controls src="cdn.example/1.mp4"></video><small><a href="https://ex.com/watch/1/">1</a></small></li>` +
+		`<li><video controls src="cdn.example/2.mp4"></video><small><a href="https://ex.com/watch/2/">2</a></small></li>` +
+		`<li><video controls src="cdn.example/3.mp4"></video><small><a href="https://ex.com/watch/3/">3</a></small></li>` +
+		`<li><video controls src="cdn.example/4.mp4"></video><small><a href="https://ex.com/watch/4/">4</a></small></li>` +
+		`</ol>`
+	gotMulti := savedVideosForPage([]byte(multi), "ex.com/watch/3/index.html", "https://ex.com/")
+	if len(gotMulti) != 1 || gotMulti[0] != "../../../cdn.example/3.mp4" {
+		t.Fatalf("savedVideosForPage multi = %v, want [../../../cdn.example/3.mp4]", gotMulti)
+	}
+	// Also match when pageURL has query string (hashed filename like watch_xxxxxxxx.html).
+	withQ := `<!doctype html><ol>` +
+		`<li><video controls src="cdn.example/q.mp4"></video><small><a href="https://ex.com/watch.php?v=99">q</a></small></li>` +
+		`<li><video controls src="cdn.example/a.mp4"></video><small><a href="https://ex.com/a/">a</a></small></li>` +
+		`<li><video controls src="cdn.example/b.mp4"></video><small><a href="https://ex.com/b/">b</a></small></li>` +
+		`<li><video controls src="cdn.example/c.mp4"></video><small><a href="https://ex.com/c/">c</a></small></li>` +
+		`</ol>`
+	cands := localPathCandidates("https://ex.com/watch.php?v=99")
+	if len(cands) == 0 {
+		t.Fatal("localPathCandidates returned empty")
+	}
+	gotQ := savedVideosForPage([]byte(withQ), cands[0], "")
+	if len(gotQ) != 1 || gotQ[0] != "../cdn.example/q.mp4" {
+		t.Fatalf("savedVideosForPage query (%s) = %v, want [../cdn.example/q.mp4]", cands[0], gotQ)
+	}
+	// Verify viewerPickerScript includes generic HTML5 video player toggle and arrow key handlers.
+	for _, want := range []string{`d.at==="videoPlayer"`, `ArrowRight`, `ArrowLeft`, `ArrowUp`, `ArrowDown`, `isLocalURL`} {
+		if !strings.Contains(viewerPickerScript, want) {
+			t.Fatalf("viewerPickerScript missing %q", want)
+		}
+	}
+	if strings.Contains(strings.ToLower(viewerPickerScript), "</script") {
+		t.Fatal("viewerPickerScript must not contain </script")
+	}
 	// Verify rewriteHTML resolves redirected videos via m.moved and binds empty <video> tags from m.captured.
 	base := mustParseURL(t, "https://ex.com/watch/42/")
 	m := &mirror{

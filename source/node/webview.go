@@ -151,6 +151,8 @@ func buildHiddenCSS(hidden []string) string {
 
 const viewerPickerScript = `(function(){
 var on=false,box=null,cur=null;
+var html5On=false,genItems=[],genStandalone=null,genStyleEl=null,osdEl=null,osdTimer=0,lastVidCount=-1;
+var vids=Array.isArray(window.__AT_VIDEOS)?window.__AT_VIDEOS:[];
 function cssPath(el){
  if(!el||el.nodeType!==1)return "";
  if(el.id){var idSel="#"+CSS.escape(el.id);try{if(document.querySelectorAll(idSel).length===1)return idSel}catch(e){}}
@@ -186,6 +188,243 @@ function ensureStyle(){
  if(!s){s=document.createElement("style");s.id="at-hidden-style";(document.head||document.documentElement).appendChild(s)}
  return s
 }
+function ensureGenStyle(){
+ if(genStyleEl)return genStyleEl;
+ genStyleEl=document.createElement("style");genStyleEl.id="at-generic-video-style";
+ genStyleEl.textContent=".at-gen-player{position:relative;width:100%;max-width:100%;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;font:13px/1.3 system-ui,sans-serif;color:#fff;outline:none}.at-gen-player video{width:100%!important;height:auto!important;max-height:80vh!important;display:block!important;background:#000!important;position:static!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important}.at-gen-standalone{margin:12px auto;max-width:1100px;width:calc(100% - 24px);z-index:2147483640;box-shadow:0 8px 30px rgba(0,0,0,.45)}.at-gen-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111;border-top:1px solid rgba(255,255,255,.12);font-size:12px}.at-gen-bar select{background:#222;color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:4px;padding:3px 6px;max-width:100%;font-size:12px}.at-gen-osd{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:8px;font:600 15px/1.2 system-ui,sans-serif;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.4);transition:opacity .18s}.at-gen-hidden{display:none!important}";
+ (document.head||document.documentElement).appendChild(genStyleEl);
+ return genStyleEl
+}
+function isLocalURL(s){
+ s=(s||"").trim();if(!s)return false;
+ if(/^blob:|^data:/i.test(s))return false;
+ if(!/^https?:/i.test(s))return !/^\/\//.test(s);
+ try{var u=new URL(s,location.href);return u.origin===location.origin&&/^\/webcopy\//.test(u.pathname)}catch(e){return false}
+}
+function hasLocalSource(v){
+ var attr=(v.getAttribute("src")||"").trim();
+ if(isLocalURL(attr))return true;
+ var srcs=v.querySelectorAll("source");
+ for(var i=0;i<srcs.length;i++){if(isLocalURL(srcs[i].getAttribute("src")||""))return true}
+ if(isLocalURL(v.currentSrc))return true;
+ return false
+}
+function bestVideoURL(v,idx){
+ var attr=(v.getAttribute("src")||"").trim();
+ if(isLocalURL(attr))return attr;
+ var srcs=v.querySelectorAll("source");
+ for(var i=0;i<srcs.length;i++){var ss=(srcs[i].getAttribute("src")||"").trim();if(isLocalURL(ss))return ss}
+ if(isLocalURL(v.currentSrc))return v.currentSrc;
+ if(vids.length)return vids[Math.min(Math.max(0,idx),vids.length-1)];
+ return attr||v.currentSrc||""
+}
+function isGenericVideo(v){return !!(v&&v.dataset&&v.dataset.atGeneric==="1")}
+function pageVideos(){
+ var out=[],els=document.querySelectorAll("video");
+ for(var i=0;i<els.length;i++){if(!isGenericVideo(els[i]))out.push(els[i])}
+ return out
+}
+function reportVideoState(){
+ var cnt=Math.max(pageVideos().length,vids.length);
+ if(cnt!==lastVidCount){lastVidCount=cnt;try{parent.postMessage({at:"videoState",count:cnt,html5:html5On},"*")}catch(e){}}
+}
+function needsFallback(v,allowBlob){
+ if(!v||isGenericVideo(v))return false;
+ if(v.readyState>=1&&!v.error)return false;
+ if(v.error||v.networkState===3)return true;
+ var attr=(v.getAttribute("src")||"").trim();
+ var hasSrcTag=v.querySelectorAll("source").length>0;
+ if(!attr&&!hasSrcTag)return true;
+ if(hasLocalSource(v))return false;
+ if(/^blob:/i.test(attr)||/^blob:/i.test(v.currentSrc||""))return !!allowBlob;
+ return true
+}
+function attachOne(v,idx,allowBlob){
+ if(!v||isGenericVideo(v)||!vids.length)return;
+ if(!v.dataset.atErrHook){
+  v.dataset.atErrHook="1";
+  v.addEventListener("error",function(){
+   if(v.dataset.atBound||isGenericVideo(v))return;
+   var next=vids[Math.min(idx,vids.length-1)];if(!next)return;
+   v.dataset.atBound="1";
+   while(v.firstChild)v.removeChild(v.firstChild);
+   v.src=next;v.preload="metadata";
+   try{v.load()}catch(e){}
+  },true);
+ }
+ if(v.dataset.atBound)return;
+ if(needsFallback(v,allowBlob)){
+  var url=vids[Math.min(idx,vids.length-1)];if(!url)return;
+  v.dataset.atBound="1";
+  while(v.firstChild)v.removeChild(v.firstChild);
+  v.src=url;v.preload="metadata";
+  if(!v.controls)v.controls=true;
+  try{v.load()}catch(e){}
+ }
+}
+function attachAll(allowBlob){
+ var els=pageVideos();
+ for(var i=0;i<els.length;i++)attachOne(els[i],i,allowBlob);
+ reportVideoState()
+}
+function fmtTime(sec){
+ sec=Math.max(0,Math.floor(sec||0));
+ var h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60;
+ return (h>0?h+":"+(m<10?"0":""):"")+m+":"+(s<10?"0":"")+s
+}
+function showOSD(msg){
+ ensureGenStyle();
+ if(!osdEl){osdEl=document.createElement("div");osdEl.className="at-gen-osd";document.body.appendChild(osdEl)}
+ osdEl.textContent=msg;osdEl.style.opacity="1";
+ clearTimeout(osdTimer);
+ osdTimer=setTimeout(function(){if(osdEl)osdEl.style.opacity="0"},900)
+}
+function activeGenericVideo(){
+ if(!genItems.length)return null;
+ for(var i=0;i<genItems.length;i++){if(genItems[i].vid&&!genItems[i].vid.paused)return genItems[i].vid}
+ var ae=document.activeElement;
+ for(var j=0;j<genItems.length;j++){if(genItems[j].wrap&&(genItems[j].wrap===ae||genItems[j].wrap.contains(ae)))return genItems[j].vid}
+ return genItems[0].vid
+}
+function handleVideoKey(key){
+ if(!html5On)return false;
+ var v=activeGenericVideo();if(!v)return false;
+ if(key==="ArrowRight"){
+  var nxt=(isFinite(v.duration)&&v.duration>0)?Math.min(v.duration,v.currentTime+10):v.currentTime+10;
+  v.currentTime=nxt;showOSD("+10s · "+fmtTime(v.currentTime));return true
+ }
+ if(key==="ArrowLeft"){
+  v.currentTime=Math.max(0,v.currentTime-10);showOSD("-10s · "+fmtTime(v.currentTime));return true
+ }
+ if(key==="ArrowUp"){
+  if(v.muted)v.muted=false;
+  v.volume=Math.min(1,Math.round((v.volume+0.05)*100)/100);
+  showOSD("Volume "+Math.round(v.volume*100)+"%");return true
+ }
+ if(key==="ArrowDown"){
+  v.volume=Math.max(0,Math.round((v.volume-0.05)*100)/100);
+  if(v.volume===0)v.muted=true;
+  showOSD("Volume "+Math.round(v.volume*100)+"%");return true
+ }
+ if(key===" "||key==="k"||key==="K"){
+  if(v.paused){v.play().catch(function(){})}else{v.pause()}
+  return true
+ }
+ return false
+}
+function findPlayerWrapper(v){
+ var sel=".video-js,.plyr,.jwplayer,.jw-wrapper,.fluid_video_wrapper,.flowplayer,.mejs__container,.fp-player,.artplayer-app,.dplayer,.xgplayer,.shaka-video-container,[data-plyr-provider]";
+ var known=v.closest&&v.closest(sel);
+ if(known&&known!==document.body&&known!==document.documentElement)return known;
+ var vr=v.getBoundingClientRect();
+ var curEl=v.parentElement;
+ var best=v;
+ var steps=0;
+ while(curEl&&curEl!==document.body&&curEl!==document.documentElement&&steps<4){
+  steps++;
+  var tag=curEl.tagName.toLowerCase();
+  if(tag==="main"||tag==="article"||tag==="header"||tag==="footer"||tag==="section")break;
+  var cls=(curEl.className&&typeof curEl.className==="string"?curEl.className:"")+" "+(curEl.id||"");
+  if(/(?:^|[\s_-])(?:video|player|vplayer|vid|media)(?:$|[\s_-]|-?(?:wrap|wrapper|box|container|holder|inner|outer|stage|frame|embed))/i.test(cls)){
+   var r=curEl.getBoundingClientRect();
+   if(vr.height>0&&r.height>Math.max(vr.height*2.4,600))break;
+   best=curEl;
+  }
+  curEl=curEl.parentElement
+ }
+ return best
+}
+function makeGenericWrap(src,poster,idx,origV){
+ ensureGenStyle();
+ var wrap=document.createElement("div");wrap.className="at-gen-player";wrap.tabIndex=0;wrap.dataset.atGenericWrap="1";
+ var gv=document.createElement("video");
+ gv.controls=true;gv.playsInline=true;gv.preload="metadata";gv.dataset.atGeneric="1";
+ if(poster)gv.poster=poster;
+ if(src)gv.src=src;
+ if(origV){
+  if(typeof origV.volume==="number")gv.volume=origV.volume;
+  gv.muted=!!origV.muted;
+  var ct=origV.currentTime||0;
+  var wasPlaying=!origV.paused&&!origV.ended;
+  if(ct>0||wasPlaying){
+   gv.addEventListener("loadedmetadata",function(){
+    if(ct>0&&(!isFinite(gv.duration)||ct<gv.duration))try{gv.currentTime=ct}catch(e){}
+    if(wasPlaying)gv.play().catch(function(){});
+   },{once:true});
+  }
+ }
+ wrap.appendChild(gv);
+ if(vids.length>1){
+  var bar=document.createElement("div");bar.className="at-gen-bar";
+  var lbl=document.createElement("span");lbl.textContent="Saved video:";
+  var sel=document.createElement("select");sel.setAttribute("aria-label","Choose saved video");
+  for(var i=0;i<vids.length;i++){
+   var opt=document.createElement("option");opt.value=vids[i];
+   var nm=vids[i].split("/").pop()||("Video "+(i+1));
+   try{nm=decodeURIComponent(nm)}catch(e){}
+   opt.textContent=(i+1)+". "+nm;
+   if(vids[i]===src||i===idx&&!src)opt.selected=true;
+   sel.appendChild(opt);
+  }
+  sel.addEventListener("change",function(){
+   gv.src=sel.value;gv.load();gv.play().catch(function(){});
+  });
+  var hint=document.createElement("span");hint.style.cssText="margin-left:auto;opacity:.7;font-size:11px";hint.textContent="←/→ ±10s · ↑/↓ vol";
+  bar.appendChild(lbl);bar.appendChild(sel);bar.appendChild(hint);
+  wrap.appendChild(bar);
+ }
+ return {wrap:wrap,vid:gv}
+}
+function enableHTML5(){
+ html5On=true;
+ if(genItems.length)return;
+ ensureGenStyle();
+ var els=pageVideos();
+ if(els.length){
+  for(var i=0;i<els.length;i++){
+   var v=els[i];
+   var target=findPlayerWrapper(v);
+   if(!target||!target.parentNode||target.classList.contains("at-gen-hidden"))continue;
+   var src=bestVideoURL(v,i);
+   if(!src)continue;
+   var wasPlaying=!v.paused;
+   try{v.pause()}catch(e){}
+   var g=makeGenericWrap(src,v.getAttribute("poster")||"",i,v);
+   target.parentNode.insertBefore(g.wrap,target);
+   target.classList.add("at-gen-hidden");
+   genItems.push({orig:target,origV:v,wrap:g.wrap,vid:g.vid,wasPlaying:wasPlaying});
+  }
+ }else if(vids.length&&document.body){
+  var g2=makeGenericWrap(vids[0],"",0,null);
+  g2.wrap.classList.add("at-gen-standalone");
+  genStandalone=g2.wrap;
+  document.body.insertBefore(g2.wrap,document.body.firstChild);
+  genItems.push({orig:null,origV:null,wrap:g2.wrap,vid:g2.vid,wasPlaying:false});
+ }
+ try{parent.postMessage({at:"videoState",count:Math.max(pageVideos().length,vids.length),html5:true},"*")}catch(e){}
+}
+function disableHTML5(){
+ html5On=false;
+ for(var i=0;i<genItems.length;i++){
+  var it=genItems[i];
+  var ct=it.vid?it.vid.currentTime:0;
+  var vol=it.vid?it.vid.volume:1;
+  var mut=it.vid?it.vid.muted:false;
+  var playing=it.vid&&!it.vid.paused&&!it.vid.ended;
+  try{if(it.vid)it.vid.pause()}catch(e){}
+  if(it.wrap&&it.wrap.parentNode)it.wrap.parentNode.removeChild(it.wrap);
+  if(it.orig){
+   it.orig.classList.remove("at-gen-hidden");
+   if(it.origV){
+    it.origV.volume=vol;it.origV.muted=mut;
+    if(ct>0)try{it.origV.currentTime=ct}catch(e){}
+    if(playing)it.origV.play().catch(function(){});
+   }
+  }
+ }
+ genItems=[];genStandalone=null;
+ try{parent.postMessage({at:"videoState",count:Math.max(pageVideos().length,vids.length),html5:false},"*")}catch(e){}
+}
 function setPick(v){
  on=!!v;
  if(!on){cur=null;if(box)box.style.display="none";document.documentElement.style.cursor=""}
@@ -210,7 +449,14 @@ function click(e){
  if(box)box.style.display="none";
  try{parent.postMessage({at:"picked",selector:sel,label:label,path:location.pathname},"*")}catch(err){}
 }
-function key(e){if(on&&e.key==="Escape"){setPick(false);try{parent.postMessage({at:"pickEnd"},"*")}catch(err){}}}
+function key(e){
+ if(on&&e.key==="Escape"){setPick(false);try{parent.postMessage({at:"pickEnd"},"*")}catch(err){}return}
+ if(html5On&&!on){
+  var tg=e.target;
+  if(tg&&(tg.tagName==="INPUT"||tg.tagName==="TEXTAREA"||tg.tagName==="SELECT"||tg.isContentEditable))return;
+  if(handleVideoKey(e.key)){e.preventDefault();e.stopPropagation()}
+ }
+}
 document.addEventListener("mousemove",move,true);
 document.addEventListener("click",click,true);
 document.addEventListener("keydown",key,true);
@@ -223,36 +469,37 @@ window.addEventListener("message",function(e){
  else if(d.at==="getScripts"){
   try{parent.postMessage({at:"scripts",list:window.__AT_SCRIPTS||[],path:location.pathname},"*")}catch(err){}
  }
+ else if(d.at==="videoPlayer"){
+  if(d.mode==="html5"){enableHTML5()}else{disableHTML5()}
+ }
+ else if(d.at==="videoKey"){
+  handleVideoKey(d.key)
+ }
 });
-try{parent.postMessage({at:"ready",path:location.pathname,scripts:window.__AT_SCRIPTS||[]},"*")}catch(err){}
+try{parent.postMessage({at:"ready",path:location.pathname,scripts:window.__AT_SCRIPTS||[],videos:Math.max(pageVideos().length,vids.length)},"*")}catch(err){}
 // Reattach captured local videos when a saved page's JS player fails to load or leaves <video> detached.
-(function(){
- var vids=window.__AT_VIDEOS;if(!Array.isArray(vids)||!vids.length)return;
- function needsFallback(v){
-  var s=(v.getAttribute("src")||v.currentSrc||"").trim();
-  if(!s||/^blob:/i.test(s)||/^https?:/i.test(s))return true;
-  if(v.error||v.networkState===3)return true;
-  return false;
- }
- function attach(){
-  var els=[].slice.call(document.querySelectorAll("video"));
-  if(!els.length)return;
-  var idx=0;
-  els.forEach(function(v){
-   if(v.dataset.atBound||idx>=vids.length)return;
-   v.addEventListener("error",function(){
-    if(v.dataset.atBound||idx>=vids.length)return;
-    v.dataset.atBound="1";v.src=vids[idx++];v.controls=true;v.preload="metadata";
-   },{once:true});
-   if(needsFallback(v)){
-    v.dataset.atBound="1";
-    while(v.firstChild)v.removeChild(v.firstChild);
-    v.src=vids[idx++];v.controls=true;v.preload="metadata";
+setTimeout(function(){attachAll(false)},400);
+setTimeout(function(){attachAll(true)},1800);
+if(window.MutationObserver&&document.documentElement){
+ var mt=0;
+ new MutationObserver(function(){
+  if(mt)return;
+  mt=setTimeout(function(){
+   mt=0;
+   if(html5On){
+    var pv=pageVideos();
+    var needNew=false;
+    for(var i=0;i<pv.length;i++){
+     var found=false;for(var j=0;j<genItems.length;j++){if(genItems[j].origV===pv[i]){found=true;break}}
+     if(!found){needNew=true;break}
+    }
+    if(needNew&&pv.length){disableHTML5();enableHTML5()}
+   }else{
+    attachAll(false);
    }
-  });
- }
- setTimeout(attach,400);setTimeout(attach,1800);
-})();
+  },300);
+ }).observe(document.documentElement,{childList:true,subtree:true});
+}
 })();`
 
 // scriptInfo describes one <script> element discovered on a saved HTML page.
@@ -399,9 +646,61 @@ document.addEventListener("click",function(e){
 },true);
 })();`
 
+// localPathCandidates returns possible saved file paths (matching mirror.localPath) for a URL
+// so Videos.html entries can be matched to the served page path on multi-page backups.
+func localPathCandidates(rawURL string) []string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	host := u.Hostname()
+	if u.Port() != "" {
+		host += "_" + u.Port()
+	}
+	host = unsafeName.ReplaceAllString(host, "_")
+	build := func(addIndex bool) string {
+		p := u.EscapedPath()
+		if dp, err := url.PathUnescape(p); err == nil {
+			p = dp
+		}
+		if p == "" || strings.HasSuffix(p, "/") {
+			p += "index.html"
+		}
+		ext := path.Ext(p)
+		if addIndex && ext == "" {
+			p += "/index.html"
+			ext = ".html"
+		}
+		if u.RawQuery != "" {
+			h := sha1.Sum([]byte(u.RawQuery))
+			q := hex.EncodeToString(h[:])[:8]
+			p = strings.TrimSuffix(p, ext) + "_" + q + ext
+		}
+		parts := []string{host}
+		for _, s := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+			if s == "" || s == "." || s == ".." {
+				continue
+			}
+			s = unsafeName.ReplaceAllString(s, "_")
+			if len(s) > 120 {
+				h := sha1.Sum([]byte(s))
+				s = s[:100] + "_" + hex.EncodeToString(h[:])[:8] + path.Ext(s)
+			}
+			parts = append(parts, s)
+		}
+		return strings.Join(parts, "/")
+	}
+	a := build(true)
+	b := build(false)
+	if a == b {
+		return []string{a}
+	}
+	return []string{a, b}
+}
+
 // savedVideosForPage reads Videos.html from a saved copy and returns relative paths from
 // pageRel to any captured playable video files (preferring entries whose source page matches
-// pageURL when multiple pages have videos).
+// pageRel or pageURL when multiple pages have videos).
 func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 	doc, err := html.Parse(bytes.NewReader(videosHTML))
 	if err != nil {
@@ -456,13 +755,25 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 		u.Fragment = ""
 		return strings.TrimRight(u.String(), "/")
 	}
+	wantRel := strings.ToLower(strings.TrimPrefix(path.Clean(pageRel), "./"))
 	wantPage := normURL(pageURL)
 	var matched []entry
-	if wantPage != "" {
-		for _, e := range all {
-			if normURL(e.page) == wantPage {
-				matched = append(matched, e)
+	for _, e := range all {
+		if wantRel != "" {
+			hit := false
+			for _, cand := range localPathCandidates(e.page) {
+				if strings.ToLower(cand) == wantRel {
+					hit = true
+					break
+				}
 			}
+			if hit {
+				matched = append(matched, e)
+				continue
+			}
+		}
+		if wantPage != "" && normURL(e.page) == wantPage {
+			matched = append(matched, e)
 		}
 	}
 	pick := matched

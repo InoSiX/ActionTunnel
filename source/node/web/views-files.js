@@ -54,11 +54,13 @@ const joinLoc=(a,b)=>a.replace(/\/+$/,"")+"/"+b;
 const filesClassic=()=>{try{return localStorage.getItem("at_files_view")==="classic"}catch(e){return false}};
 ACT.filesView=a=>{try{localStorage.setItem("at_files_view",a)}catch(e){}route()};
 VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
- V.innerHTML=head("Files","Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button>${xfCanPublish()?`<button class="btn" data-act="filesPublish" title="Publish a folder on a device">${svg("pubfolder",16)}Publish a folder</button>`:""}<button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`)+
- `<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div><div id="fqueue"></div>`;
- sysChkWire(V,()=>[0,1].forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
+ const single=!!F.single;F.single=false;
+ V.innerHTML=head("Files",single?"Browse saved files or download to this computer":"Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button>${xfCanPublish()?`<button class="btn" data-act="filesPublish" title="Publish a folder on a device">${svg("pubfolder",16)}Publish a folder</button>`:""}${single?"":`<button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`}`)+
+ (single?`<section class="card pane" id="pane0"></section>`:`<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div>`)+`<div id="fqueue"></div>`;
+ const ps=single?[0]:[0,1];
+ sysChkWire(V,()=>ps.forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
  try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
- for(const i of [0,1]){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
+ for(const i of ps){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
   // 0.7.1: a folder that is a whole system disk ("/" on a NAS) is never chosen by itself
   const all=[],roots=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>(isSysRoot(n,f)?roots:all).push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
   F.panes[i].loc=first?`n/${first.id}/${pickFolder(first)}`:(all.find(x=>x!==F.panes[0].loc)||all[0]||roots[0]||"")}
@@ -66,7 +68,7 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  drawQueue();
  // 0.7.6: each pane watches the folder it shows (that folder only, not below it) and reloads
  // when something there changes; the selection is kept
- S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;[0,1].forEach(watchPane)},4000))};
+ S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;ps.forEach(watchPane)},4000))};
 async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
   await loadPane(i,true);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
@@ -166,7 +168,7 @@ ACT.paneCd=(a,b)=>{F.panes[+b.dataset.pane].loc=a;loadPane(+b.dataset.pane)};
 ACT.paneUp=a=>{const P=F.panes[+a],p=P.loc.split("/"),min=p[0]==="n"?3:2;if(p.length>min){P.loc=p.slice(0,-1).join("/");loadPane(+a)}};
 ACT.paneRefresh=a=>loadPane(+a);
 ACT.paneSel=(v,t)=>{const P=F.panes[+t.dataset.pane];t.checked?P.sel.add(t.dataset.name):P.sel.delete(t.dataset.name);t.closest("tr").classList.toggle("sel",t.checked);
- const o=F.panes[1-(+t.dataset.pane)];if(t.checked&&o.sel.size){o.sel.clear();drawPane(1-(+t.dataset.pane))}paneActions(+t.dataset.pane)};
+ const o=F.panes[1-(+t.dataset.pane)];if(t.checked&&o.sel.size){o.sel.clear();if($("#pane"+(1-(+t.dataset.pane)))!==NOWHERE)drawPane(1-(+t.dataset.pane))}paneActions(+t.dataset.pane)};
 // 0.7.7: the box in the header shows the state (all, some, none): before, it was drawn unticked
 // after "all", so a second click ticked everything again instead of unticking it
 const paneVisible=P=>(P.ents||[]).filter(e=>(P.filter||"").trim()?!e.dir&&fileMatch(P.filter,e.name):true);

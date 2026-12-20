@@ -1765,7 +1765,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		var pageURL string
 		if t.ID != "" {
 			a.mu.Lock()
-			if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil {
+			if wc := decode[WebCopy](a.recGet("webcopy", t.ID)); wc != nil && (wc.Start == "" || wc.Start == crel) {
 				pageURL = wc.URL
 			}
 			a.mu.Unlock()

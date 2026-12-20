@@ -86,3 +86,9 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - **Quick recovery after a lost packet.** The viewer's request for a fresh key frame now gets one in a moment (a second ffmpeg starts and takes over at its first frame). It used to wait for the next 2-second key frame, so a loss smeared the picture for up to 2 seconds. Regular key frames now come every 10 seconds.
 - VP9 on the processor uses cyclic-refresh adaptive quantization (as real-time video calls do).
 - The status line's tip says "Capture and encoding: ffmpeg on the PC" with the path used and the size sent.
+
+## Website backup
+- **Hide elements icon:** the button that hides elements on a saved copy now uses an eye icon with a no symbol over it instead of a trash can.
+- **Same controls inline and popped out:** the saved-copy viewer inside Backups › Websites now includes all the controls from the pop-out title bar (saved files tree, generic HTML5 video player toggle, scripts & popups, hidden elements, and hide picker), with popup blocking and fullscreen support.
+- **Videos play in their player, with a generic HTML5 player option:** multi-page backups now match each page's downloaded video(s) from `Videos.html` by saved path instead of only matching the root URL; the viewer keeps working local and MSE players intact while reattaching broken or detached `<video>` sources in place. A new toolbar button swaps the page's video player for a generic HTML5 player (and back), with Left/Right arrow keys seeking ±10 seconds and Up/Down adjusting volume.
+- **Show in Files shortcut:** now opens Files directly to the backup's folder in a single-pane layout (with a toolbar button to toggle between one and two panes).

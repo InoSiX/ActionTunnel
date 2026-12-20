@@ -142,7 +142,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
  // follow running ones
  if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
-ACT.webOpen=a=>{F.panes[0].loc=a;go("files")};
+ACT.webOpen=a=>{const loc=String(a||"").split("/").filter(Boolean).join("/");F.panes[0].loc=loc;F.single=true;if(typeof XF!=="undefined")XF.pending={loc,single:true};go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
 ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:null;if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
@@ -275,16 +275,19 @@ ACT.wcOpen=a=>{ACT.wcClose();ACT.popOut("site/"+a)};
 ACT.wcVideos=async a=>{await ACT.wcView(a);const f=document.querySelector("#wcview iframe");if(!f)return;try{const t=await wcTicket(a);f.src=t.url.split("/").slice(0,3).join("/")+"/Videos.html"}catch(e){toast(e.message)}};
 // 0.7.3: the copy inside this page (in a frame), with the same buttons as the pop-out
 ACT.wcView=async a=>{const host=document.getElementById("wcview");if(!host){ACT.wcOpen(a);return}const c=(S.webcopies||[]).find(x=>x.id===a);
+ webCopyCleanup();
  host.innerHTML=`<section class="card wcv"><div class="row between nowrap"><div class="row nowrap" style="gap:8px;min-width:0">${svg("globe",18)}<b class="ell">${esc(c?c.copy.title:"Saved copy")}</b></div><span class="spin"></span></div></section>`;
- let t;try{t=await wcTicket(a)}catch(e){host.innerHTML=`<section class="card wcv"><p class="crit small">${esc(e.message)}</p><button class="btn sm" data-act="wcClose">Close</button></section>`;return}
+ let t;try{t=await api("/api/webcopies/open","POST",{id:a});WC.tickets[a]={url:t.url,title:t.title,at:Date.now()}}catch(e){host.innerHTML=`<section class="card wcv"><p class="crit small">${esc(e.message)}</p><button class="btn sm" data-act="wcClose">Close</button></section>`;return}
  host.dataset.id=a;
- host.innerHTML=`<section class="card wcv"><div class="row between nowrap wcvbar"><div class="row nowrap" style="gap:8px;min-width:0">${svg("globe",18)}<div style="min-width:0"><b class="ell" style="display:block">${esc(t.title||(c&&c.copy.title)||"Saved copy")}</b>${c?`<span class="xs muted ell" style="display:block">Saved ${day(c.copy.saved)} from ${esc(c.copy.url)}</span>`:""}</div></div>
-   <div class="row nowrap" style="gap:4px"><button class="btn sm icon ghost" data-act="wcNav" data-arg="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm icon ghost" data-act="wcNav" data-arg="home" title="First page" aria-label="First page">${svg("home",16)}</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(a)}" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button><button class="btn sm icon ghost" data-act="wcClose" title="Close" aria-label="Close">${svg("x",16)}</button></div></div>
-  <div class="wcvframe"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title||"Saved copy")}" sandbox="allow-scripts allow-forms allow-downloads"></iframe></div>
-  <p class="xs muted"><b class="crit">✕</b> marks a link to a page that is not in this copy: it was beyond the links to follow, on another site, or could not be downloaded.</p></section>`;
+ host.innerHTML=`<section class="card wcv"><div class="row between nowrap wcvbar" style="gap:8px"><div class="row nowrap" style="gap:8px;min-width:0">${svg("globe",18)}<div style="min-width:0"><b class="ell" style="display:block">${esc(t.title||(c&&c.copy.title)||"Saved copy")}</b>${c?`<span class="xs muted ell" style="display:block">Saved ${day(c.copy.saved)} from ${esc(c.copy.url)}</span>`:""}</div></div>
+   <div class="row nowrap" style="gap:4px;flex:none"><span class="row nowrap" data-wctools style="gap:2px"></span><button class="btn sm icon ghost" data-act="wcNav" data-arg="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm icon ghost" data-act="wcNav" data-arg="home" title="First page" aria-label="First page">${svg("home",16)}</button><button class="btn sm icon ghost" data-act="wcOpen" data-arg="${esc(a)}" title="Pop out" aria-label="Pop out">${svg("popout",16)}</button><button class="btn sm icon ghost" data-act="wcClose" title="Close" aria-label="Close">${svg("x",16)}</button></div></div>
+  <div class="wcvframe"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title||"Saved copy")}" sandbox="${webCopySandbox(!!t.allowPopups)}" allowfullscreen></iframe></div>
+  <p class="xs muted" data-svstat><b class="crit">✕</b> marks a link to a page that is not in this copy: it was beyond the links to follow, on another site, or could not be downloaded.</p></section>`;
+ const f=host.querySelector("iframe"),stat=host.querySelector("[data-svstat]");
+ webCopyMountViewer({id:a,t,frame:f,stat,toolsSlot:()=>host.querySelector("[data-wctools]"),btnCls:"btn sm icon ghost"});
  host.scrollIntoView({block:"start",behavior:"smooth"})};
 ACT.wcNav=a=>{const host=document.getElementById("wcview"),f=host&&host.querySelector("iframe");if(!f)return;if(a==="home"){const t=WC.tickets[host.dataset.id];if(t)f.src=safeUrl(t.url)}else{try{f.contentWindow.history.back()}catch(_){}}};
-ACT.wcClose=()=>{const host=document.getElementById("wcview");if(host){host.innerHTML="";delete host.dataset.id}};
+ACT.wcClose=()=>{webCopyCleanup();const host=document.getElementById("wcview");if(host){host.innerHTML="";delete host.dataset.id}};
 ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c)return;
  // 0.7.4: deleting a saved copy deletes its folder on disk too (unless unticked)
  const r=await dialog({title:"Delete "+c.copy.title,ok:"Delete",okDanger:true,body:`<p class="small">Delete the saved copy of <b>${esc(c.copy.title)}</b> from ${day(c.copy.saved)}?</p>`,

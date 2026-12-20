@@ -178,11 +178,16 @@ VIEWS.media=V=>{const id=POP?POP.arg:S.sub,d=mediaData(id);if(!d||!d.names.lengt
 // ---------- a saved website in a pop-out (0.7.1): "#/pop/site/<copy id>" ----------
 // A plain window (minimise, maximise, close and the theme) with the saved copy in it. The copy
 // runs sandboxed: its scripts work, but cannot reach Action Tunnel or the signed-in account.
-VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Opening the saved copy…</p>';document.body.classList.add("mediapop");
- let t;try{t=await api("/api/webcopies/open","POST",{id})}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
- if(POP){POP.title=t.title;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}}
- if(!document.getElementById("atjscss")){const st=document.createElement("style");st.id="atjscss";
-  st.textContent=`.at-jspop{position:fixed;top:44px;right:12px;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.45);z-index:200;overflow:hidden}
+function webCopyCleanup(){
+ const ot=document.getElementById("at-ftree");if(ot)ot.remove();
+ const op=document.getElementById("at-jspop");if(op)op.remove();
+ if(window._atSiteMsg){removeEventListener("message",window._atSiteMsg);window._atSiteMsg=null}
+ if(window._atSiteKey){removeEventListener("keydown",window._atSiteKey);window._atSiteKey=null}
+}
+function webCopyEnsureCSS(){
+ if(document.getElementById("atjscss"))return;
+ const st=document.createElement("style");st.id="atjscss";
+ st.textContent=`.at-jspop{position:fixed;top:44px;right:12px;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.45);z-index:200;overflow:hidden}
   .at-jspop-h{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--raised);cursor:move;user-select:none}
   .at-jspop-b{overflow:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
   .at-jsrow{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
@@ -199,36 +204,45 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
   .at-ft-det>summary{list-style:none;cursor:pointer}
   .at-ft-det>summary::-webkit-details-marker{display:none}
   .at-ft-kids{padding-left:14px;border-left:1px solid var(--line);margin-left:8px}`;
-  document.head.appendChild(st)}
+ document.head.appendChild(st);
+}
+const webCopySandbox=allowPopups=>allowPopups?"allow-scripts allow-forms allow-popups allow-modals allow-downloads":"allow-scripts allow-forms allow-downloads";
+function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
+ webCopyEnsureCSS();webCopyCleanup();
  const canEdit=canAny("files.transfer");
  const hidden=Object.assign({},t.hidden||{});
  let blockedScripts=new Set(t.blockedScripts||[]);
  let allowPopups=!!t.allowPopups;
  let pageScripts=[],popupBlocked=0,jsOpen=false,jsDirty=false;
  let treeOpen=false,treeData=null,treeLoading=false,treeErr="",treePos=null;
- let curPage="",picking=false;
+ let curPage="",picking=false,videoCount=0;
+ const h5Key="at_wc_html5_"+id;
+ let html5Mode=false;try{html5Mode=localStorage.getItem(h5Key)==="1"}catch(e){}
  const relFromPath=p=>{if(!p)return"";const m=/^\/webcopy\/[^/]+\/(.*)$/.exec(p);return m?decodeURIComponent(m[1]):""};
  curPage=relFromPath(t.url);
- const sbAttr=()=>allowPopups?"allow-scripts allow-forms allow-popups allow-modals allow-downloads":"allow-scripts allow-forms allow-downloads";
- V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title)}" sandbox="${sbAttr()}"></iframe></div>
-  <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted" data-svstat>Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
- const f=V.querySelector("iframe"),stat=V.querySelector("[data-svstat]");
+ const sbAttr=()=>webCopySandbox(allowPopups);
  const post=msg=>{try{f.contentWindow&&f.contentWindow.postMessage(msg,"*")}catch(_){}};
  const countPage=()=>((hidden[curPage]||[]).length);
  const isScriptBlocked=s=>blockedScripts.has(s.id)||(s.host&&blockedScripts.has("host:"+s.host));
  const flaggedCount=()=>pageScripts.filter(s=>(s.flags||[]).length>0).length;
- const drawTools=()=>{const slot=$("#pbtools");if(slot===NOWHERE)return;const n=countPage(),fl=flaggedCount(),bl=blockedScripts.size;
+ const cls=btnCls?` class="${btnCls}"`:"";
+ const drawTools=()=>{const slot=typeof toolsSlot==="function"?toolsSlot():toolsSlot;if(!slot||slot===NOWHERE)return;const n=countPage(),fl=flaggedCount(),bl=blockedScripts.size;
   const scTitle=`Scripts & popups${fl?" ("+fl+" flagged)":""}${bl?" · "+bl+" blocked":""}${popupBlocked?" · "+popupBlocked+" popup(s) blocked":""}`;
-  slot.innerHTML=`<button data-svt="tree" aria-pressed="${treeOpen}" title="Saved files & disk space tree" aria-label="Saved files tree"${treeOpen?' style="color:var(--accent)"':""}>${svg("folder",16)}</button>`+
-   (canEdit?`<button data-svt="scripts" aria-pressed="${jsOpen}" title="${esc(scTitle)}" aria-label="Scripts and popups"${jsOpen?' style="color:var(--accent)"':(popupBlocked||fl?' style="color:var(--warn,#f59e0b)"':"")}>${svg("admin",16)}</button>`+
-   (n?`<button data-svt="hidden" title="Manage ${n} removed element${n===1?"":"s"} on this page" aria-label="Manage removed elements">${svg("eye",16)}</button>`:"")+
-   `<button data-svt="pick" aria-pressed="${picking}" title="${picking?"Click an element on the page to remove it (Esc to stop)":"Remove elements from this saved copy"}" aria-label="Remove elements"${picking?' style="color:var(--crit)"':""}>${svg("trash",16)}</button>`:"");
+  const vTitle=html5Mode?"Switch back to the page's video player":"Replace video player with generic HTML5 player (←/→ ±10s, ↑/↓ volume)";
+  slot.innerHTML=`<button${cls} data-svt="tree" aria-pressed="${treeOpen}" title="Saved files & disk space tree" aria-label="Saved files tree"${treeOpen?' style="color:var(--accent)"':""}>${svg("folder",16)}</button>`+
+   `<button${cls} data-svt="html5" aria-pressed="${html5Mode}" title="${esc(vTitle)}" aria-label="${esc(vTitle)}"${html5Mode?' style="color:var(--accent)"':""}>${svg("video",16)}</button>`+
+   (canEdit?`<button${cls} data-svt="scripts" aria-pressed="${jsOpen}" title="${esc(scTitle)}" aria-label="Scripts and popups"${jsOpen?' style="color:var(--accent)"':(popupBlocked||fl?' style="color:var(--warn,#f59e0b)"':"")}>${svg("admin",16)}</button>`+
+   (n?`<button${cls} data-svt="hidden" title="Manage ${n} hidden element${n===1?"":"s"} on this page" aria-label="Manage hidden elements">${svg("eye",16)}</button>`:"")+
+   `<button${cls} data-svt="pick" aria-pressed="${picking}" title="${picking?"Click an element on the page to hide it (Esc to stop)":"Hide elements on this saved copy"}" aria-label="Hide elements"${picking?' style="color:var(--crit)"':""}>${svg("eyeoff",16)}</button>`:"");
   slot.onclick=e=>{const b=e.target.closest("[data-svt]");if(!b)return;
    if(b.dataset.svt==="pick")setPick(!picking);
    else if(b.dataset.svt==="hidden")manageHidden();
+   else if(b.dataset.svt==="html5"){html5Mode=!html5Mode;try{localStorage.setItem(h5Key,html5Mode?"1":"0")}catch(_){}
+    post({at:"videoPlayer",mode:html5Mode?"html5":"page"});drawTools();
+    if(stat)stat.textContent=html5Mode?"Generic HTML5 video player enabled (←/→ ±10s, ↑/↓ volume, Space play/pause).":"Using the page's own video player.";
+    toast(html5Mode?"Generic HTML5 video player on (←/→ ±10s, ↑/↓ volume)":"Switched back to page's video player",2600)}
    else if(b.dataset.svt==="scripts"){jsOpen=!jsOpen;drawTools();drawJSPanel()}
    else if(b.dataset.svt==="tree"){treeOpen=!treeOpen;drawTools();drawTreePanel();if(treeOpen&&!treeData&&!treeLoading)loadTree()}}};
- const oldTree=document.getElementById("at-ftree");if(oldTree)oldTree.remove();
  const loadTree=async()=>{treeLoading=true;treeErr="";drawTreePanel();
   try{treeData=await api("/api/webcopies/tree?id="+encodeURIComponent(id))}catch(e){treeErr=e.message}
   treeLoading=false;drawTreePanel()};
@@ -258,12 +272,11 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
   p.querySelector("[data-ftx]").onclick=()=>{treeOpen=false;drawTools();drawTreePanel()};
   p.querySelector("[data-ftrel]").onclick=()=>{if(!treeLoading)loadTree()}};
  const setPick=v=>{picking=!!v;post({at:"pick",on:picking});drawTools();
-  stat.textContent=picking?"Remove mode: click any element on the page to hide it permanently (Esc to stop).":"Saved copy · works without the internet."};
+  if(stat)stat.textContent=picking?"Hide mode: click any element on the page to hide it permanently (Esc to stop).":"Saved copy · works without the internet."};
  const reloadUrl=()=>{const m=/^(\/webcopy\/[^/]+\/)/.exec(t.url);return m&&curPage?m[1]+curPage.split("/").map(encodeURIComponent).join("/"):safeUrl(t.url)};
  const reloadFrame=()=>{jsDirty=false;popupBlocked=0;f.setAttribute("sandbox",sbAttr());f.src=reloadUrl();drawJSPanel();drawTools()};
  const saveScripts=async(body)=>{const r=await api("/api/webcopies/scripts","POST",Object.assign({id},body));
   blockedScripts=new Set(r.blockedScripts||[]);allowPopups=!!r.allowPopups;jsDirty=true;drawTools();drawJSPanel()};
- const oldPanel=document.getElementById("at-jspop");if(oldPanel)oldPanel.remove();
  let panelPos=null;
  const drawJSPanel=()=>{let p=document.getElementById("at-jspop");
   if(!jsOpen){if(p)p.remove();return}
@@ -292,7 +305,6 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
   p.querySelector("[data-jspopup]").onchange=e=>saveScripts({action:"popups",allowPopups:!e.target.checked}).catch(err=>toast(err.message));
   p.querySelectorAll("[data-jsi]").forEach(inp=>inp.onchange=e=>{const s=pageScripts[+e.target.dataset.jsi];if(!s)return;
    const wantBlock=!e.target.checked;
-   // If unblocking a script that was blocked via host:<host>, remove the host rule so it actually runs.
    if(!wantBlock&&s.host&&blockedScripts.has("host:"+s.host)){
     const next=[...blockedScripts].filter(x=>x!=="host:"+s.host&&x!==s.id);
     saveScripts({action:"set",blockedScripts:next}).catch(err=>toast(err.message));return}
@@ -305,7 +317,7 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
    saveScripts({action:"set",blockedScripts:[...next]}).catch(err=>toast(err.message))})};
  const manageHidden=async()=>{const list=(hidden[curPage]||[]).slice();
   if(!list.length){toast("No hidden elements on this page");return}
-  await dialog({title:"Removed elements on this page",cancel:"Close",
+  await dialog({title:"Hidden elements on this page",cancel:"Close",
    extra:`<button class="btn danger" type="button" id="hcclear">Restore all</button>`,
    body:`<p class="small muted">These elements are hidden whenever you open this page.</p><div class="col" style="gap:6px;margin-top:8px">${list.map((s,i)=>`<div class="row between nowrap" style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:6px"><code class="xs ell grow" title="${esc(s)}">${esc(s)}</code><button class="btn sm ghost" type="button" data-unhide="${i}">Restore</button></div>`).join("")}</div>`,
    init:d=>{d.querySelectorAll("[data-unhide]").forEach(b=>b.onclick=async()=>{const sel=list[+b.dataset.unhide];
@@ -316,18 +328,31 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
     const clr=d.querySelector("#hcclear");if(clr)clr.onclick=async()=>{
      await api("/api/webcopies/hide","POST",{id,page:curPage,action:"clear"});
      delete hidden[curPage];post({at:"setHidden",list:[]});drawTools();toast("Restored all elements on this page");d.close()}}})};
- if(window._atSiteMsg)removeEventListener("message",window._atSiteMsg);
  window._atSiteMsg=async e=>{if(!f.isConnected||e.source!==f.contentWindow)return;const d=e.data;if(!d||typeof d!=="object")return;
-  if(d.at==="ready"){const np=relFromPath(d.path);if(np)curPage=np;if(Array.isArray(d.scripts))pageScripts=d.scripts;popupBlocked=0;if(picking)post({at:"pick",on:true});drawTools();if(jsOpen)drawJSPanel()}
+  if(d.at==="ready"){const np=relFromPath(d.path);if(np)curPage=np;if(Array.isArray(d.scripts))pageScripts=d.scripts;if(typeof d.videos==="number")videoCount=d.videos;popupBlocked=0;if(picking)post({at:"pick",on:true});if(html5Mode)post({at:"videoPlayer",mode:"html5"});drawTools();if(jsOpen)drawJSPanel()}
   else if(d.at==="scripts"){if(Array.isArray(d.list))pageScripts=d.list;if(jsOpen)drawJSPanel();drawTools()}
-  else if(d.at==="popupBlocked"){popupBlocked++;drawTools();if(jsOpen)drawJSPanel();stat.textContent=`Blocked ${popupBlocked} popup attempt${popupBlocked===1?"":"s"} on this page.`}
+  else if(d.at==="videoState"){if(typeof d.count==="number")videoCount=d.count;drawTools()}
+  else if(d.at==="popupBlocked"){popupBlocked++;drawTools();if(jsOpen)drawJSPanel();if(stat)stat.textContent=`Blocked ${popupBlocked} popup attempt${popupBlocked===1?"":"s"} on this page.`}
   else if(d.at==="pickEnd"){setPick(false)}
   else if(d.at==="picked"&&d.selector&&canEdit){const pg=relFromPath(d.path)||curPage;
    try{const r=await api("/api/webcopies/hide","POST",{id,page:pg,selector:d.selector,action:"add"});
-    hidden[r.page||pg]=r.list||[];drawTools();toast("Removed "+(d.label||"element")+" (saved for future visits)")}
+    hidden[r.page||pg]=r.list||[];drawTools();toast("Hidden "+(d.label||"element")+" (saved for future visits)")}
    catch(err){toast(err.message,5000)}}};
+ window._atSiteKey=e=>{if(!f.isConnected){webCopyCleanup();return}
+  if(!html5Mode||picking||e.target&&e.target.closest("input,textarea,select,[contenteditable]")||$("#dlg").open)return;
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"||e.key==="ArrowUp"||e.key==="ArrowDown"||e.key===" "){
+   e.preventDefault();post({at:"videoKey",key:e.key})}};
  addEventListener("message",window._atSiteMsg);
+ addEventListener("keydown",window._atSiteKey);
  drawTools();
+}
+VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Opening the saved copy…</p>';document.body.classList.add("mediapop");
+ let t;try{t=await api("/api/webcopies/open","POST",{id})}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ if(POP){POP.title=t.title;const pb=$("#popbar");if(pb!==NOWHERE){pb.dataset.t="";popShell()}}
+ V.innerHTML=`<div class="mpop"><div class="mpbody" style="background:#fff"><iframe src="${esc(safeUrl(t.url))}" title="${esc(t.title)}" sandbox="${webCopySandbox(!!t.allowPopups)}" allowfullscreen></iframe></div>
+  <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted" data-svstat>Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
+ const f=V.querySelector("iframe"),stat=V.querySelector("[data-svstat]");
+ webCopyMountViewer({id,t,frame:f,stat,toolsSlot:()=>$("#pbtools"),btnCls:""});
  V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};
 
 // ---------- 0.9.3: the Monitor's controls in the title bar ----------
