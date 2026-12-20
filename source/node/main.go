@@ -823,6 +823,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/mkdir", site("files.transfer", a.hDropMkdir))
 	m.HandleFunc("POST /api/drop/share", site("files.transfer", a.hDropShareCreate))
 	m.HandleFunc("DELETE /api/drop/share", site("files.transfer", a.hDropShareDelete))
+	m.HandleFunc("POST /api/drop/share/direct/answer", site("files.transfer", a.hDropShareDirectAnswer))
 	m.HandleFunc("POST /api/drop/tunnel/start", site("files.transfer", a.hDropTunnelStart))
 	m.HandleFunc("POST /api/drop/tunnel/stop", site("files.transfer", a.hDropTunnelStop))
 	m.HandleFunc("POST /api/drop/tunnel/install", site("devices.config", a.hDropTunnelInstall))

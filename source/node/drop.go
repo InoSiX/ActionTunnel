@@ -476,6 +476,7 @@ func (a *App) dropGuestHandler() http.Handler {
 	m.HandleFunc("POST /api/drop/chunk", a.hDropChunk)
 	m.HandleFunc("POST /api/drop/complete", a.hDropComplete)
 	m.HandleFunc("POST /api/drop/share/status", a.hDropShareStatus)
+	m.HandleFunc("POST /api/drop/share/direct", a.hDropShareDirectReq)
 	m.HandleFunc("GET /api/drop/file", a.hDropFileDownload)
 	m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		seg, rest := fdSplit(r.URL.Path)
@@ -692,6 +693,20 @@ func (a *App) hDropInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check the save folder before anything else (outside dropMu: granting DSM access can
+	// take a few seconds). Only for a valid link, so strangers can't make it try.
+	dropMu.Lock()
+	saveDir := a.dropConfigLocked().SaveDir
+	known := a.dropFindByTokenLocked(a.dropJobsLocked(), strings.TrimSpace(in.Token)) >= 0
+	dropMu.Unlock()
+	if known {
+		if _, err := a.dropPrepareSaveDir(saveDir); err != nil {
+			a.dropSaveDirAlert(saveDir, err)
+			fail(w, 500, dropGuestSaveDirMsg)
+			return
+		}
+	}
+
 	dropMu.Lock()
 	cfg := a.dropConfigLocked()
 	jobs := a.dropJobsLocked()
@@ -738,9 +753,10 @@ func (a *App) hDropInit(w http.ResponseWriter, r *http.Request) {
 		j.SaveSubdir = dropSafeSubdir(j.ID, j.Title)
 	}
 	jobDir := filepath.Join(cfg.SaveDir, j.SaveSubdir)
-	if err := os.MkdirAll(jobDir, 0o755); err != nil {
+	if err := dropDirWritable(jobDir); err != nil {
 		dropMu.Unlock()
-		fail(w, 500, "Unable to prepare transfer destination.")
+		a.dropSaveDirAlert(jobDir, err)
+		fail(w, 500, dropGuestSaveDirMsg)
 		return
 	}
 
@@ -1141,6 +1157,8 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			"keepOpen":   s.KeepOpen,
 			"closedAt":   s.ClosedAt,
 			"files":      sFiles,
+			"directReqs": dropDirectReqsFor(s, c),
+			"fromShare":  s.FromShare,
 		})
 	}
 	incomplete := []map[string]any{}
@@ -1173,10 +1191,18 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	masterID := a.relayHolder()
 	a.mu.Unlock()
 
+	saveDirErr := ""
+	if cfg.SaveDirChosen {
+		if err := dropDirWritable(cfg.SaveDir); err != nil {
+			saveDirErr = dropSaveDirHint(cfg.SaveDir, err)
+		}
+	}
+
 	writeJSON(w, 200, map[string]any{
 		"config": map[string]any{
 			"saveDir":         cfg.SaveDir,
 			"saveDirChosen":   cfg.SaveDirChosen,
+			"saveDirError":    saveDirErr,
 			"port":            cfg.Port,
 			"proxyName":       cfg.ProxyName,
 			"defaultTunnel":   cfg.DefaultTunnel,
@@ -1213,15 +1239,20 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "bad request")
 		return
 	}
-	dropMu.Lock()
-	cfg := a.dropConfigLocked()
+	newDir := ""
 	if strings.TrimSpace(in.SaveDir) != "" {
-		dir := filepath.Clean(strings.TrimSpace(in.SaveDir))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			dropMu.Unlock()
-			fail(w, 400, "cannot access save folder: "+err.Error())
+		// prove the folder is writable (an existing read-only folder used to pass here and
+		// then refuse every guest upload); on a Synology NAS this also tries to grant access
+		newDir = filepath.Clean(strings.TrimSpace(in.SaveDir))
+		if _, err := a.dropPrepareSaveDir(newDir); err != nil {
+			fail(w, 400, dropSaveDirHint(newDir, err))
 			return
 		}
+	}
+	dropMu.Lock()
+	cfg := a.dropConfigLocked()
+	if newDir != "" {
+		dir := newDir
 		cfg.SaveDir = dir
 		cfg.SaveDirChosen = true
 	}

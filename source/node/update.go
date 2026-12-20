@@ -330,17 +330,24 @@ func newerVersion(a, b string) bool {
 }
 
 func (a *App) hUpdateApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	m, err := a.applyUpdate()
+	// sleepAfter (0.10.0): go back to sleep by itself once the new version runs. Before,
+	// the app that asked had to stay open for the whole install to send the sleep.
+	var in struct {
+		SleepAfter bool `json:"sleepAfter"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	json.NewDecoder(r.Body).Decode(&in) // an empty body is fine
+	m, err := a.applyUpdate(in.SleepAfter)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
 	a.auditLog(c, "update.apply", m.Version, true)
 	if m.setupFile() != "" { // the installer stops and restarts the service itself
-		writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installing " + m.Version + ". " + a.node.Name + " is back in about a minute; you stay signed in."})
+		writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "sleepAfter": in.SleepAfter, "message": "Installing " + m.Version + ". " + a.node.Name + " is back in about a minute; you stay signed in."})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "message": "Installed " + m.Version + ". The service restarts in a few seconds." + dsmNote()})
+	writeJSON(w, 200, map[string]any{"ok": true, "version": m.Version, "sleepAfter": in.SleepAfter, "message": "Installed " + m.Version + ". The service restarts in a few seconds." + dsmNote()})
 	go func() {
 		time.Sleep(2 * time.Second)
 		a.restartKeep()
@@ -369,7 +376,7 @@ func updatingNow() (string, int64) {
 	return updating.ver, updating.since.Unix()
 }
 
-func (a *App) applyUpdate() (m *manifest, err error) {
+func (a *App) applyUpdate(sleepAfter bool) (m *manifest, err error) {
 	updating.Lock()
 	if updating.ver != "" && time.Since(updating.since) < 15*time.Minute {
 		v := updating.ver
@@ -384,7 +391,7 @@ func (a *App) applyUpdate() (m *manifest, err error) {
 			updating.ver = ""
 		} else if m != nil {
 			updating.ver = m.Version // stays set until the service restarts
-			a.markUpdating(m.Version)
+			a.markUpdating(m.Version, sleepAfter)
 		}
 		updating.Unlock()
 		a.mu.Lock()
@@ -494,7 +501,7 @@ func (a *App) updateLoop() {
 		if in {
 			if m, _, err := a.fetchManifest(); err == nil && newerVersion(m.Version, version) {
 				if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
-					if _, err := a.applyUpdate(); err == nil && m.setupFile() != "" {
+					if _, err := a.applyUpdate(false); err == nil && m.setupFile() != "" {
 						logf("installing %s; the installer restarts the service", m.Version)
 					} else if err == nil {
 						logf("updated to %s; restarting", m.Version)
