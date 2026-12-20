@@ -31,6 +31,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Keyboard
@@ -45,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -125,6 +128,7 @@ import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -143,6 +147,12 @@ import kotlin.math.roundToInt
  * and an "input" channel (JSON events), plus a receive-only video transceiver for H.264.
  */
 
+/** 1.0.2: stereo=1 on the Opus line of an offer. */
+fun rtcStereo(sdp: String): String {
+    val pt = Regex("a=rtpmap:(\\d+) opus/48000/2", RegexOption.IGNORE_CASE).find(sdp)?.groupValues?.get(1) ?: return sdp
+    return Regex("a=fmtp:$pt ([^\\r\\n]*)").replace(sdp) { m -> if ("stereo=1" in m.groupValues[1]) m.value else "${m.value};stereo=1;sprop-stereo=1" }
+}
+
 object RtcLib {
     val egl: EglBase by lazy { EglBase.create() }
     private var f: PeerConnectionFactory? = null
@@ -150,7 +160,13 @@ object RtcLib {
     @Synchronized
     fun factory(ctx: Context): PeerConnectionFactory = f ?: run {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
+        // 1.0.2: the PC's sound plays as media (music volume, speaker or headphones), in stereo
+        val adm = JavaAudioDeviceModule.builder(ctx.applicationContext).setUseStereoOutput(true)
+            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .createAudioDeviceModule()
         PeerConnectionFactory.builder()
+            .setAudioDeviceModule(adm)
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .createPeerConnectionFactory().also { f = it }
@@ -170,6 +186,10 @@ object RtcPrefs {
     /** "" or "v": H.264 video when the PC can; "av1", "vp9", "vp8" (0.9.3, when the PC has ffmpeg); "p": JPEG pictures. */
     var codec: String get() = p.getString("codec", "") ?: ""; set(v) { p.edit().putString("codec", v).apply() }
     var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
+    /** 1.0.2: the PC's sound: sent at all (reconnects), muted here, volume 0-100. */
+    var sound: Boolean get() = p.getBoolean("sound", true); set(v) { p.edit().putBoolean("sound", v).apply() }
+    var mute: Boolean get() = p.getBoolean("mute", false); set(v) { p.edit().putBoolean("mute", v).apply() }
+    var vol: Int get() = p.getInt("vol", 80); set(v) { p.edit().putInt("vol", v).apply() }
 
     fun preset(o: JSONObject): JSONObject {
         val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
@@ -194,6 +214,15 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     val mods = mutableStateListOf<String>()
     /** 0.9.3: the video codecs the PC sends, best first. */
     var pcCodecs by mutableStateOf(listOf("h264"))
+    /** 1.0.2: the PC's sound */
+    val soundOn = RtcPrefs.sound
+    var muted by mutableStateOf(RtcPrefs.mute)
+    var vol by mutableIntStateOf(RtcPrefs.vol)
+    var soundWhy by mutableStateOf("")
+    @Volatile private var audio: org.webrtc.AudioTrack? = null
+    fun applySound() { try { audio?.setVolume(if (muted) 0.0 else vol / 100.0) } catch (_: Exception) {} }
+    fun toggleMute() { muted = !muted; if (!muted && vol == 0) vol = 50; RtcPrefs.mute = muted; RtcPrefs.vol = vol; applySound() }
+    fun setVolume(v: Int) { vol = v; muted = false; RtcPrefs.vol = v; RtcPrefs.mute = false; applySound() }
 
     private var pc: PeerConnection? = null
     private var inp: DataChannel? = null
@@ -247,7 +276,10 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             override fun onRemoveStream(s: MediaStream?) {}
             override fun onDataChannel(d: DataChannel?) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) { (r?.track() as? VideoTrack)?.let { t -> ui { track = t } } }
+            override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) {
+                (r?.track() as? VideoTrack)?.let { t -> ui { track = t } }
+                (r?.track() as? org.webrtc.AudioTrack)?.let { t -> audio = t; t.setEnabled(true); applySound() }
+            }
             override fun onConnectionChange(s: PeerConnection.PeerConnectionState?) { ui { changed(s) } }
         }) ?: throw Exception("WebRTC could not start on this phone.")
         pc = p
@@ -266,11 +298,18 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (askedVideo) try {
             p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
         } catch (_: Exception) {}
+        // 1.0.2: the PC's sound (Opus) on its own track
+        if (soundOn) try {
+            p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+        } catch (_: Exception) {}
         main.postDelayed(giveUp, 25_000)
-        val offer = sdp { o -> p.createOffer(o, MediaConstraints()) }
+        val offer = sdp { o -> p.createOffer(o, MediaConstraints()) }.let { o ->
+            // 1.0.2: the PC's sound in stereo (WebRTC decodes Opus to mono unless the offer asks for two channels)
+            if (!soundOn) o else SessionDescription(o.type, rtcStereo(o.description))
+        }
         set { o -> p.setLocalDescription(o, offer) }
         withTimeoutOrNull(4000) { gathered.await() }
-        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct, "codec" to want))
+        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct, "codec" to want, "audio" to soundOn))
         val a = withTimeoutOrNull(20_000) { AppState.api("POST", "/api/rtc/offer", body, node) }
             ?: throw Exception("$name did not answer the screen request within 20 seconds.")
         id = a.s("id")
@@ -352,11 +391,14 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             return
         }
         if (j.has("error")) { fail(j.s("error")); return }
+        if (j.has("sound")) { soundWhy = if (j.s("sound") == "off") j.s("why").ifEmpty { "the PC could not capture its sound" } else ""; if (soundWhy.isNotEmpty()) RtcNotice.say("No sound from $name: $soundWhy"); return }
         if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
             pcSent = p.optDouble("sent", -1.0)
-            perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
+            val cn = when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }
+            perf = (if (p.s("via") == "ffmpeg") "Capture and encoding: ffmpeg on the PC ($cn), ${p.s("path")}, ${p.s("size")}"
+                else "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding ($cn): ${p.s("enc")} ms") + " · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
         j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
@@ -412,7 +454,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         scope.cancel()
         decoder.shutdown()
         if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
-        val p = pc; pc = null; inp = null; track = null
+        val p = pc; pc = null; inp = null; track = null; audio = null
         if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
     }
 
@@ -564,6 +606,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     Text((if (monitor > 0) "Screen ${monitor + 1} · " else if (monitor < 0) "All screens · " else "") + name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (s.soundOn) IconButton({ s.toggleMute() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute the PC's sound" else "Mute the PC's sound", tint = if (s.soundWhy.isNotEmpty()) Color(0xFFAAB0B8) else Color.White) }
                 IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
                 Box {
                     IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
@@ -777,7 +820,8 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
     var fps by remember { mutableIntStateOf(RtcPrefs.fps) }
     var codec by remember { mutableStateOf(RtcPrefs.codec) }
     var direct by remember { mutableStateOf(RtcPrefs.direct) }
-    val again = codec != RtcPrefs.codec || direct != RtcPrefs.direct
+    var sound by remember { mutableStateOf(RtcPrefs.sound) }
+    val again = codec != RtcPrefs.codec || direct != RtcPrefs.direct || sound != s.soundOn
     AlertDialog(dismiss, title = { Text("Connection settings") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Quality", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -801,6 +845,17 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
                 FilterChip(codec == "" || codec == "v" || (codec != "p" && codec !in s.pcCodecs), { codec = "" }, { Text("Video (H.264)") })
                 FilterChip(codec == "p", { codec = "p" }, { Text("Pictures (JPEG)") })
             }
+            // 1.0.2: the PC's sound (what its speakers play; they keep playing)
+            Text("Sound", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(sound, { sound = true }, { Text("Play the PC's sound") })
+                FilterChip(!sound, { sound = false }, { Text("Off") })
+            }
+            if (sound && s.soundOn) {
+                Text(if (s.muted) "Muted" else "Volume ${s.vol}%", fontSize = 12.sp, color = muted())
+                Slider(s.vol.toFloat(), { s.setVolume(it.toInt()) }, valueRange = 0f..100f)
+            }
+            if (s.soundWhy.isNotEmpty()) Text("No sound from the PC: ${s.soundWhy}", fontSize = 11.sp, color = muted())
             Text("Path", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(!direct, { direct = false }, { Text("Auto") })
@@ -816,7 +871,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
             if (s.perf.isNotEmpty()) Text(s.perf, fontSize = 11.sp, color = muted())
         }
     }, confirmButton = {
-        TextButton({ RtcPrefs.codec = codec; RtcPrefs.direct = direct; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
+        TextButton({ RtcPrefs.codec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
     })
 }
 

@@ -33,7 +33,7 @@ var rtcEncoders = map[string][]struct {
 	},
 	"vp9": {
 		{"vp9_qsv", []string{"-preset", "veryfast", "-async_depth", "1"}},
-		{"libvpx-vp9", []string{"-deadline", "realtime", "-cpu-used", "8", "-lag-in-frames", "0", "-row-mt", "1", "-error-resilient", "1", "-tile-columns", "2", "-static-thresh", "100", "-tune-content", "screen"}},
+		{"libvpx-vp9", []string{"-deadline", "realtime", "-cpu-used", "8", "-lag-in-frames", "0", "-row-mt", "1", "-aq-mode", "3", "-error-resilient", "1", "-tile-columns", "2", "-static-thresh", "100", "-tune-content", "screen"}},
 	},
 	"vp8": {
 		{"libvpx", []string{"-deadline", "realtime", "-cpu-used", "16", "-lag-in-frames", "0", "-error-resilient", "1", "-static-thresh", "100"}},

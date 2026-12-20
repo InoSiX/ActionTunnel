@@ -1,5 +1,12 @@
 # Action Tunnel (next)
 
+## Remote screen sound
+- **The PC's sound now comes with its remote screen.** What the PC plays on its speakers goes to the viewer as stereo Opus on its own WebRTC track, with any picture choice (AV1, VP9, VP8, H.264 or JPEG pictures). The PC's own speakers keep playing. Until now the remote screen carried no sound at all; only Voice screen share did.
+  - The screen window's title bar has a speaker button (mute and unmute) and a volume slider, kept for next time. The gear menu has "Play the PC's sound here" to turn it off (it reconnects).
+  - The Android app has the same: a speaker button in the top bar, and Sound on/off and a volume slider in Connection settings. The sound plays as media, so the phone's volume keys work too.
+  - When the browser waits for a click before playing sound, the speaker button says so and starts it when clicked.
+  - The PC follows a change of default speakers or headphones within about 2 seconds. Sound is captured in the Windows tray app and in the agent that also shows the sign-in screen, so no ffmpeg is needed.
+
 ## ASUS router features marked
 - Features that only work with an ASUS router now carry an **ASUS router** badge: solid when an ASUS router addon is set up, dashed when none is. Where none is set up, the ASUS-only choice is greyed out and a short note points to Addons and says what is used instead.
   - Marked: the cluster's HTTPS certificate copied from the router (and the VPN's), the front door's port forward when UPnP is refused, the Dual NIC note, static routes read from the router, and DHCP names from the router (Tools › Network names).
@@ -57,3 +64,12 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - Sharing the whole screen from the Windows app (or Edge) with "Share audio" ticked sent no sound: the app only trusted the browser's "voice chat kept out" setting when the browser reported it back, and WebView2 can leave it out. Now the setting we asked for counts unless the browser says it is off.
 - Diagnostics show more for screen sound: on the sharer, the surface, the sound track's settings and how many sound packets went out; on viewers, how many arrived and the sound player's state.
 - Shared screens on phones without WebCodecs video (Firefox for Android) could turn grey with a strip of picture at the top for a few seconds: the decoder showed pictures it made up after a lost frame. Now those are not shown; the last good picture stays up and a keyframe is asked for at once. Diagnostics count these. The Voice connection also has more room for screen pictures now that screen sound shares it.
+## Remote screen speed (AV1, VP9, VP8)
+- **ffmpeg now captures the screen itself.** Until now the Windows app copied every picture at full size to memory, scaled it and piped it raw to ffmpeg (about 440 MB/s at 2560x1440, 30 frames a second), where the colours were converted on the processor before encoding. Now ffmpeg captures with Desktop Duplication (ddagrab), so:
+  - With a graphics card encoder (NVIDIA NVENC, Intel Quick Sync, AMD AMF) the picture stays on the card from capture to encoder, scaled and converted there.
+  - On a PC without a graphics card of its own (software VP9, AV1, VP8), ffmpeg reads the picture once and scales it with all its threads, with nothing piped in between.
+  - A frame is only made when the screen or the pointer changed.
+  - Several ways are tried in order (scaling on the card needs a recent ffmpeg); the first that works is kept. When none does, or for "all screens at once", the lock and sign-in screens, or a rotated screen, the app captures pictures itself as before.
+- **Quick recovery after a lost packet.** The viewer's request for a fresh key frame now gets one in a moment (a second ffmpeg starts and takes over at its first frame). It used to wait for the next 2-second key frame, so a loss smeared the picture for up to 2 seconds. Regular key frames now come every 10 seconds.
+- VP9 on the processor uses cyclic-refresh adaptive quantization (as real-time video calls do).
+- The status line's tip says "Capture and encoding: ffmpeg on the PC" with the path used and the size sent.

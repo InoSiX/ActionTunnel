@@ -55,9 +55,23 @@ namespace ActionTunnel.Desktop
         List<string> ffArgs = new List<string>();
         volatile bool reinit = true;
         IVideoEncoder enc264;
+        // 1.0.2: ffmpeg capturing the screen itself (picture stays on the graphics card); null when not in use
+        volatile FfCapture ffc;
+        string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         readonly RemotePads pads = new RemotePads();
         bool padTold;
         string padNote;
+        // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
+        bool sound;
+        LoopbackAudio audio;
+        // one message at a time on the WebSocket: the sound is sent from its own thread
+        readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
+        async Task SendRaw(byte[] b, CancellationToken ct)
+        {
+            await sendLock.WaitAsync(ct);
+            try { await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, ct); }
+            finally { sendLock.Release(); }
+        }
 
         public RtcStreamer(string sid, int port, string opts, string viewer)
         {
@@ -69,6 +83,7 @@ namespace ActionTunnel.Desktop
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
             if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
+            if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -104,6 +119,7 @@ namespace ActionTunnel.Desktop
             {
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
                 recv = Task.Run(ReceiveLoop);
+                if (sound) StartSound();
                 await CaptureLoop();
             }
             catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
@@ -115,8 +131,10 @@ namespace ActionTunnel.Desktop
                 Stop();
                 if (recv != null) try { await Task.WhenAny(recv, Task.Delay(1000)); } catch { }
                 try { ws.Dispose(); } catch { }
+                { var a0 = audio; audio = null; if (a0 != null) try { await Task.Run(() => a0.Dispose()); } catch { } }
                 Active.TryRemove(sid, out _);
                 { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
+                { var f0 = ffc; ffc = null; if (f0 != null) try { await Task.Run(() => f0.Dispose()); } catch { } }
                 desk.Post(() => pads.Dispose());
                 desk.Post(() => dx.Dispose());
                 tray?.RtcChanged();
@@ -130,6 +148,25 @@ namespace ActionTunnel.Desktop
             }
         }
 
+        /// <summary>1.0.2: the PC's sound to the viewer: [A][one 20 ms Opus packet] per message.</summary>
+        void StartSound()
+        {
+            int skipped = 0; bool told = false;
+            audio = new LoopbackAudio(pkt =>
+            {
+                if (stop.IsCancellationRequested || ws.State != WebSocketState.Open) return;
+                var m = new byte[pkt.Length + 1]; m[0] = (byte)'A'; Buffer.BlockCopy(pkt, 0, m, 1, pkt.Length);
+                // a picture being sent holds the socket: wait at most 200 ms, then skip the piece
+                if (!sendLock.Wait(200)) { skipped++; return; }
+                try { ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token).Wait(); }
+                catch { }
+                finally { sendLock.Release(); }
+                if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
+            });
+            audio.Start();
+            _ = Note(new Dictionary<string, object> { { "sound", "on" } });
+        }
+
         Rectangle PickScreen()
         {
             var all = Screen.AllScreens;
@@ -140,7 +177,7 @@ namespace ActionTunnel.Desktop
         async Task Note(object o)
         {
             var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(o));
-            await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
+            await SendRaw(b, stop.Token);
         }
 
         /// <summary>
@@ -176,6 +213,7 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                    if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = clock.ElapsedMilliseconds; continue; }
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
@@ -183,13 +221,13 @@ namespace ActionTunnel.Desktop
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
                         var prev = await encq.Dequeue();
-                        if (prev != null) { await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); sentFrames++; }
+                        if (prev != null) { await SendRaw(prev, stop.Token); sentFrames++; }
                     }
                     if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
                     {
                         // 0.8.0: where the time goes, for the viewer's status line
                         double secs = (DateTime.UtcNow - perfAt).TotalSeconds; perfAt = DateTime.UtcNow;
-                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", dx.Error } } } });
+                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", ffWhy != "" && h264 && vcodec != "h264" ? "ffmpeg capture: " + ffWhy : dx.Error } } } });
                         sentFrames = 0;
                     }
                     if (bmp != null && h264)
@@ -213,7 +251,7 @@ namespace ActionTunnel.Desktop
                                 // 0.9.3: AV1/VP9/VP8 through ffmpeg (about half the bits of H.264 for the same picture)
                                 if (vcodec == "h264") enc264 = await Task.Run(() => (IVideoEncoder)new H264Encoder(bw, bh, bf, rate));
                                 else { int r2 = vcodec == "vp8" ? rate : rate * 2 / 3; enc264 = await Task.Run(() => (IVideoEncoder)new FfVideoEncoder(ffmpeg, ffEncoder, ffArgs, bw, bh, bf, r2)); }
-                                if (first) await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", vcodec == "h264" ? "Windows" : ffEncoder } });
+                                if (first && !videoTold) { videoTold = true; await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", vcodec == "h264" ? "Windows" : ffEncoder } }); }
                             }
                             var b2 = bmp; var te = clock.Elapsed.TotalMilliseconds;
                             outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
@@ -230,7 +268,7 @@ namespace ActionTunnel.Desktop
                         else foreach (var f in outs)
                         {
                             var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
-                            await ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token);
+                            await SendRaw(m, stop.Token);
                         }
                         bmp = null;
                     }
@@ -252,9 +290,72 @@ namespace ActionTunnel.Desktop
             }
             finally
             {
-                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
+                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendRaw(last, CancellationToken.None); } catch { }
             }
         }
+
+        /// <summary>
+        /// 1.0.2: one turn of the capture loop with ffmpeg capturing the screen (AV1/VP9/VP8).
+        /// False when it is not in use now: the loop captures the picture itself, as before
+        /// (all screens at once, the secure desktop, a rotated screen, an ffmpeg that cannot).
+        /// </summary>
+        async Task<bool> FfStep(DateTime perfAt, Queue<Task<byte[]>> encq)
+        {
+            if (!h264 || vcodec == "h264" || ffOff) return false;
+            var b = bounds;
+            var f = ffc;
+            // the desktop thread stays on the input desktop; ffmpeg runs on the normal one
+            bool onDefault = desk.Name == "" || string.Equals(desk.Name, "Default", StringComparison.OrdinalIgnoreCase);
+            if (f != null && (reinit || f.Monitor != monitor || f.Bounds != b || !onDefault || f.Ended))
+            {
+                if (f.Ended) { ffWhy = f.Error == "" ? "ffmpeg stopped" : f.Error; ffRetry = DateTime.UtcNow.AddSeconds(2); }
+                ffc = null; reinit = false; var f0 = f; f = null;
+                await Task.Run(() => f0.Dispose());
+                force = true;
+            }
+            if (f == null)
+            {
+                if (monitor < 0 || !onDefault || DateTime.UtcNow < ffRetry) return false;
+                double k = Math.Min(1.0, (double)width / b.Width);
+                int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
+                double bpp = 0.04 + quality / 100.0 * 0.20;
+                int rate = (int)Math.Max(300_000, Math.Min(40_000_000, w * h * (double)fps * bpp));
+                if (vcodec != "vp8") rate = rate * 2 / 3;
+                // JPEG pictures still waiting go first; the duplication here and the piped encoder let go
+                while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
+                string why = ""; int fp = fps; bool dm = drawCursor; int mon = monitor;
+                var nf = await Task.Run(() => FfCapture.Start(ffmpeg, ffEncoder, ffArgs, b, mon, w, h, fp, rate, dm, out why));
+                if (nf == null)
+                {
+                    ffWhy = why;
+                    // never worked here: capture pictures here for this session; else try again soon
+                    if (!ffWorked) ffOff = true; else ffRetry = DateTime.UtcNow.AddSeconds(3);
+                    return false;
+                }
+                ffWorked = true; ffWhy = ""; reinit = false;
+                { var e0 = enc264; enc264 = null; if (e0 != null) _ = Task.Run(() => { try { e0.Dispose(); } catch { } }); }
+                desk.Post(() => dx.Dispose());
+                ffc = f = nf;
+                capVia = "ffmpeg";
+                if (!videoTold) { videoTold = true; await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", ffEncoder } }); }
+            }
+            var outs = await f.TakeAsync(100);
+            foreach (var fr in outs)
+            {
+                var m = new byte[fr.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr, 0, m, 1, fr.Length);
+                await SendFrame(m);
+                sentFrames++;
+            }
+            if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
+            {
+                double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
+                await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", "ffmpeg" }, { "path", f.Via }, { "size", f.W + "x" + f.H }, { "cap", 0 }, { "enc", 0 }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", vcodec }, { "why", "" } } } });
+                sentFrames = 0;
+            }
+            return true;
+        }
+
+        Task SendFrame(byte[] b) => ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
 
         static byte[] Encode(Bitmap img, ImageCodecInfo codec, int quality)
         {
@@ -399,10 +500,10 @@ namespace ActionTunnel.Desktop
                     break;
                 case "w": Mouse(0x0800, (int)(-D(m, "dy"))); if (D(m, "dx") != 0) Mouse(0x01000, (int)D(m, "dx")); break;
                 case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
-                case "mon": monitor = (int)D(m, "i"); force = true; break;
+                case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
-                case "kf": enc264?.KeyFrame(); force = true; break;
+                case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); force = true; break;
                 case "r":
                     {
                         var i = new INPUT { type = 0 };
@@ -514,7 +615,7 @@ namespace ActionTunnel.Desktop
         readonly BlockingCollection<Action> q = new BlockingCollection<Action>();
         readonly Thread t;
         IntPtr cur = IntPtr.Zero;
-        string curName = "";
+        volatile string curName = "";
 
         [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr GetThreadDesktop(uint threadId);
@@ -557,6 +658,9 @@ namespace ActionTunnel.Desktop
             if (cur != IntPtr.Zero) CloseDesktop(cur);
             cur = h; curName = name;
         }
+
+        /// <summary>The name of the desktop the thread is on ("Default", or "Winlogon" for the lock and sign-in screens).</summary>
+        public string Name => curName;
 
         public bool Post(Action a) { try { q.Add(a); return true; } catch { return false; } }
 
