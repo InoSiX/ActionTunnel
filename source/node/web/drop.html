@@ -42,6 +42,12 @@ textarea{min-height:76px;resize:vertical}
 .banner.info{background:rgba(91,140,255,.10);border:1px solid rgba(91,140,255,.32);color:#bfdbfe}
 .banner.warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d}
 .banner.good{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.35);color:#4ade80}
+.banner .bbody{flex:1;min-width:200px;line-height:1.45}
+.banner .bbody .bhead{font-weight:700;font-size:14.5px;margin-bottom:6px}
+.banner .bbody .bsub{font-weight:700;margin:12px 0 4px}
+.banner .bbody p{margin:6px 0}
+.banner .bbody ul{margin:4px 0 0;padding-left:18px}
+.banner .bbody li{margin:3px 0}
 .banner.crit{background:rgba(240,82,82,.12);border:1px solid rgba(240,82,82,.35);color:#fca5a5}
 .job-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:13.5px;flex-wrap:wrap}
 .job-meta strong{font-size:14.5px}
@@ -654,9 +660,10 @@ function directOnly(f,env){
   return S.opfsFree!=null&&S.opfsFree<f.size+16*1024*1024;
 }
 
-function directOnlyWhy(env,big){
-  if(!env.hasOPFS||env.isInAppBrowser)return "This browser can't save an encrypted download straight to disk, and "+big+" is too big to hold in its memory.";
-  return "This browser can't save an encrypted download straight to disk, "+big+" is too big to hold in its memory, and the private storage it lets this page use has only "+fmtBytes(S.opfsFree||0)+" free.";
+function directOnlyWhy(env){
+  const why=["It's too big to hold in this browser's memory.","This browser can't save encrypted downloads straight to disk."];
+  if(env.hasOPFS&&!env.isInAppBrowser)why.push("The private storage it lets this page use has only "+fmtBytes(S.opfsFree||0)+" free.");
+  return why;
 }
 
 async function openOPFSWritable(f){
@@ -881,11 +888,22 @@ function renderShareView(el){
   }else if(!isClosed&&files.some(f=>f.status!=="completed"&&directOnly(f,env))){
     const big=files.filter(f=>f.status!=="completed"&&directOnly(f,env));
     const what=big.length===1?`${big[0].name.split("/").pop()} (${fmtBytes(big[0].size)})`:`${big.length} of these files`;
+    const tun=esc(IS_LHR?"localhost.run":"Cloudflare");
     const enc=env.isTunnel
-      ?`<strong>What this means for encryption:</strong> the download is still protected by HTTPS, so nobody on your Wi-Fi, mobile network or internet provider can read it. But it is <strong>not end-to-end encrypted</strong>: the secret key in your link isn't used, and the tunnel service this link goes through (${esc(IS_LHR?"localhost.run":"Cloudflare")}) unwraps HTTPS on its servers on the way, so it could technically see the file. If that matters, copy the full link and open it on a computer in Chrome or Edge, which keeps end-to-end encryption.`
-      :`<strong>What this means for encryption:</strong> this link goes straight to the sender's device with no tunnel service in between, so HTTPS still protects the file the whole way. The extra end-to-end layer from the link's key isn't used.`;
+      ?`<li><strong>Still protected by HTTPS.</strong> Nobody on your Wi-Fi, mobile network or internet provider can read it.</li>
+        <li><strong>Not end-to-end encrypted.</strong> The secret key in your link isn't used, and the tunnel service (${tun}) unwraps HTTPS on its servers on the way, so it could technically see the file.</li>
+        <li><strong>Need end-to-end?</strong> Copy the full link and open it on a computer in Chrome or Edge.</li>`
+      :`<li><strong>Still protected by HTTPS the whole way.</strong> This link goes straight to the sender's device with no tunnel service in between.</li>
+        <li>The extra end-to-end layer from the link's key isn't used.</li>`;
     envBanner=`<div class="banner warn">
-      <div class="btxt"><span><strong>Direct Save is the only option in this browser.</strong> ${esc(directOnlyWhy(env,what))} Direct Save hands the download to your browser's own download manager, which saves it straight to your device. ${enc}</span></div>
+      <div class="bbody">
+        <div class="bhead">Direct Save is the only option in this browser</div>
+        <p>${esc(what)} can't be downloaded with end-to-end encryption here:</p>
+        <ul>${directOnlyWhy(env).map(t=>`<li>${esc(t)}</li>`).join("")}</ul>
+        <p>Direct Save hands the file to your browser's own download manager, which saves it straight to your device.</p>
+        <div class="bsub">What this means for encryption</div>
+        <ul>${enc}</ul>
+      </div>
       ${env.isTunnel&&env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
     </div>`;
   }else if(!env.hasSavePicker&&maxFile>=env.ramWarn&&!isClosed){
