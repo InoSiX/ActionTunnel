@@ -848,6 +848,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/vpn/portcheck", node("", a.hVPNPortCheck))
 	m.HandleFunc("POST /api/vpn/repair", site("", a.hVPNRepair))
 	m.HandleFunc("GET /api/net/routes", site("", a.hNetRoutes)) // 0.9.10: static routes on the home network (routes.go)
+	m.HandleFunc("POST /api/net/routes/refresh", site("", a.hNetRoutesRefresh))
 	m.HandleFunc("GET /api/diag/node", site("", a.hDiagNode))
 	m.HandleFunc("GET /api/diag/site", site("net.diag", a.hDiagSite))
 	m.HandleFunc("GET /api/diag/bundle", site("users.manage", a.hDiagBundle))

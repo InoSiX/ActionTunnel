@@ -160,7 +160,42 @@ func asusStaticRoutes(list string, own []ifInfo) []RouteInfo {
 }
 
 // routesTick reads the router's static routes, at most every 10 minutes (from Poll).
-var asusRoutesAt time.Time
+var (
+	asusRoutesAt     time.Time
+	asusRoutesEnable string
+	asusRoutesErr    string
+)
+
+func (r *asusConn) routesReadNow() ([]RouteInfo, string, error) {
+	r.mu.Lock()
+	asusRoutesAt = time.Now()
+	r.mu.Unlock()
+	m, err := r.appGet("nvram_get(sr_enable_x)", "nvram_get(sr_rulelist)")
+	if err != nil {
+		r.mu.Lock()
+		asusRoutesErr = err.Error()
+		r.mu.Unlock()
+		logf("static routes: failed to read ASUS router NVRAM: %v", err)
+		return nil, "", err
+	}
+	en := rawStr(m, "sr_enable_x")
+	raw := asusVtsDecode(rawStr(m, "sr_rulelist"))
+	if en != "1" {
+		r.mu.Lock()
+		asusRoutesEnable, asusRoutesErr = en, ""
+		r.mu.Unlock()
+		noteRouterRoutes(nil)
+		logf("static routes: ASUS router static routes are disabled (sr_enable_x=%q)", en)
+		return nil, en, nil
+	}
+	parsed := asusStaticRoutes(raw, nil)
+	r.mu.Lock()
+	asusRoutesEnable, asusRoutesErr = en, ""
+	r.mu.Unlock()
+	noteRouterRoutes(parsed)
+	logf("static routes: read %d route(s) from ASUS router (sr_enable_x=1)", len(parsed))
+	return parsed, en, nil
+}
 
 func (r *asusConn) routesTick() {
 	r.mu.Lock()
@@ -168,17 +203,8 @@ func (r *asusConn) routesTick() {
 		r.mu.Unlock()
 		return
 	}
-	asusRoutesAt = time.Now()
 	r.mu.Unlock()
-	m, err := r.appGet("nvram_get(sr_enable_x)", "nvram_get(sr_rulelist)")
-	if err != nil {
-		return
-	}
-	if rawStr(m, "sr_enable_x") != "1" {
-		noteRouterRoutes(nil)
-		return
-	}
-	noteRouterRoutes(asusStaticRoutes(asusVtsDecode(rawStr(m, "sr_rulelist")), nil))
+	r.routesReadNow()
 }
 
 // clusterRoutesLocked: every static route the cluster's devices know (a route two devices
@@ -229,6 +255,10 @@ func bestNetsFirst(nets []ifInfo, own []ifInfo, routes []RouteInfo) []ifInfo {
 func (a *App) hNetRoutes(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	writeJSON(w, 200, a.netRoutesJSONLocked(nil))
+}
+
+func (a *App) netRoutesJSONLocked(routerStatus map[string]any) map[string]any {
 	devs := []map[string]any{}
 	for _, rr := range a.recList("node") {
 		n := decode[NodeRec](rr)
@@ -238,7 +268,47 @@ func (a *App) hNetRoutes(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		devs = append(devs, map[string]any{"id": rr.ID, "name": n.Name, "routes": n.Routes})
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i]["name"].(string) < devs[j]["name"].(string) })
-	writeJSON(w, 200, map[string]any{"devices": devs, "vpnNets": a.vpnRoutedNetsLocked()})
+	out := map[string]any{"devices": devs, "vpnNets": a.vpnRoutedNetsLocked()}
+	if routerStatus != nil {
+		out["routerStatus"] = routerStatus
+	} else if !asusRoutesAt.IsZero() {
+		st := map[string]any{"checkedAt": asusRoutesAt.Unix(), "enable": asusRoutesEnable}
+		if asusRoutesErr != "" {
+			st["error"] = asusRoutesErr
+		}
+		out["routerStatus"] = st
+	}
+	return out
+}
+
+// POST /api/net/routes/refresh: re-read this device's OS routes and the ASUS router's
+// static routes immediately (bypassing the 5/10 minute caches).
+func (a *App) hNetRoutesRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	own := []RouteInfo{}
+	nets := localNets()
+	for _, rt := range osRoutes() {
+		if x, ok := staticRoute(rt.Dest, rt.Via, rt.Iface, rt.Metric, "", nets); ok {
+			own = append(own, x)
+		}
+	}
+	routeCache.Lock()
+	routeCache.own, routeCache.ownAt, routeCache.busy = own, time.Now(), false
+	routeCache.Unlock()
+
+	var rs map[string]any
+	if ar, err := a.asusRouter(""); err == nil && ar != nil {
+		parsed, en, rerr := ar.routesReadNow()
+		rs = map[string]any{"checkedAt": time.Now().Unix(), "enable": en, "count": len(parsed)}
+		if rerr != nil {
+			rs["error"] = rerr.Error()
+		}
+	}
+
+	a.mu.Lock()
+	a.publishSelfLocked()
+	out := a.netRoutesJSONLocked(rs)
+	a.mu.Unlock()
+	writeJSON(w, 200, out)
 }
 
 // vpnRoutedNetsLocked: the extra home networks the VPN passes: those the Cluster Master's own
