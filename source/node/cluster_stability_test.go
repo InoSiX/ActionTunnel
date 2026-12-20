@@ -89,3 +89,38 @@ func TestHPeerByeDeduplicatesRapidRepeats(t *testing.T) {
 		t.Fatalf("expected sleep departure recorded, got %+v (ok=%v)", d, ok)
 	}
 }
+
+func TestOnResumeResetsHoldBackAndSkipsConfirmingAlert(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.hb = holdBack{
+		pair:    "n2|n1",
+		since:   time.Now().Add(-6 * time.Hour),
+		kind:    "settling",
+		text:    "SiX-NAS is back (online for 4s)",
+		alerted: "n2|n1|failing",
+		failWhy: map[string]string{"n2": "POST /api/peer/sync: timeout"},
+		resets:  map[string]int{"n2": 1},
+		resetAt: map[string]time.Time{"n2": time.Now().Add(-6 * time.Hour)},
+	}
+	a.mu.Unlock()
+
+	a.onResume(6 * time.Hour)
+
+	a.mu.Lock()
+	if a.hb.pair != "" || !a.hb.since.IsZero() || a.hb.alerted != "" || a.hb.failWhy != nil || a.hb.resets != nil || a.hb.resetAt != nil {
+		a.mu.Unlock()
+		t.Fatalf("expected onResume to clear stale holdBack state, got %+v", a.hb)
+	}
+	// Confirming state should never raise a "Cluster Master not handed back" alert.
+	a.hb.pair = "n2|" + a.node.NodeID
+	a.hb.since = time.Now().Add(-10 * time.Minute)
+	a.hb.kind = "confirming"
+	a.hb.text = "SiX-NAS is ready"
+	a.alertHoldBackLocked("n2", a.node.NodeID)
+	alerted := a.hb.alerted
+	a.mu.Unlock()
+	if alerted != "" {
+		t.Fatalf("expected confirming state not to alert, got alerted=%q", alerted)
+	}
+}

@@ -112,6 +112,38 @@ func (a *App) sleepHolders() []SleepHolder {
 	return markClosable(a, hs)
 }
 
+// sleepBlockers returns the holders that are actively telling the device not to sleep
+// (excluding informational system capabilities like Modern Standby).
+func sleepBlockers(hs []SleepHolder) []SleepHolder {
+	var out []SleepHolder
+	for _, h := range hs {
+		if h.Kind == "system" && h.Name == "Modern Standby" {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+func (a *App) recordSleepBlocked(action, by, client string, hs []SleepHolder, notify bool) *PowerOutcome {
+	why := sleepWhy(hs)
+	now := time.Now().Unix()
+	ig := &SleepIgnored{T: now, Action: action, By: by, Holders: hs, Why: why}
+	out := &PowerOutcome{ID: randHex(4), Action: action, State: "ignored", Msg: why, By: by, Client: client, T: now, Holders: hs}
+	a.power.mu.Lock()
+	a.power.ignored = ig
+	a.power.last = out
+	a.power.mu.Unlock()
+	a.mu.Lock()
+	name := a.node.Name
+	a.mu.Unlock()
+	logf("%s request by %s was blocked: %s", action, by, why)
+	if notify {
+		a.raise("sleep_ignored", "", name+" did not go to sleep", fmt.Sprintf("%s asked %s to %s, but it is being kept awake. %s", by, name, action, why), "warning")
+	}
+	return out
+}
+
 // markClosable fills in the running processes of each app and whether it may be closed.
 func markClosable(a *App, hs []SleepHolder) []SleepHolder {
 	var list []Proc
