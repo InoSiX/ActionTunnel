@@ -32,16 +32,19 @@ import (
 )
 
 type voiceGuest struct {
-	ID       string `json:"id"`
-	Hash     string `json:"hash"`
-	Label    string `json:"label"`
-	Room     uint32 `json:"room"`
-	RoomName string `json:"roomName,omitempty"` // 0.9.5: made again if that channel went
-	Exp      int64  `json:"exp"`
-	By       string `json:"by"`
-	Created  int64  `json:"created"`
-	Uses     int    `json:"uses"`
-	Tunnel   bool   `json:"tunnel,omitempty"` // 1.0: made through the zero-account tunnel
+	ID        string `json:"id"`
+	Hash      string `json:"hash"`
+	Label     string `json:"label"`
+	Room      uint32 `json:"room"`
+	RoomName  string `json:"roomName,omitempty"` // 0.9.5: made again if that channel went
+	Exp       int64  `json:"exp"`
+	Unlimited bool   `json:"unlimited,omitempty"`
+	Claimed   bool   `json:"claimed,omitempty"`
+	ClaimedBy string `json:"claimedBy,omitempty"`
+	By        string `json:"by"`
+	Created   int64  `json:"created"`
+	Uses      int    `json:"uses"`
+	Tunnel    bool   `json:"tunnel,omitempty"` // 1.0: made through the zero-account tunnel
 }
 
 var guestMu sync.Mutex
@@ -57,7 +60,7 @@ func (a *App) guestsLocked() []voiceGuest {
 	now := time.Now().Unix()
 	out := l[:0]
 	for _, g := range l {
-		if g.Exp > now {
+		if g.Unlimited || g.Exp > now {
 			out = append(out, g)
 		}
 	}
@@ -176,25 +179,47 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	switch r.Method {
 	case http.MethodPost:
 		var in struct {
-			Hours    float64 `json:"hours"`
-			Room     uint32  `json:"room"`
-			Label    string  `json:"label"`
-			RoomName string  `json:"roomName"`
+			Hours          float64 `json:"hours"`
+			Unlimited      bool    `json:"unlimited"`
+			Room           uint32  `json:"room"`
+			Label          string  `json:"label"`
+			RoomName       string  `json:"roomName"`
+			Tunnel         *bool   `json:"tunnel"`
+			TunnelProvider string  `json:"tunnelProvider"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 			fail(w, 400, "bad request")
 			return
 		}
-		if in.Hours <= 0 {
-			in.Hours = 24
+		admin := isAdminCtx(c)
+		if in.Unlimited && !admin {
+			fail(w, 403, "only admins can create unlimited duration guest links")
+			return
 		}
-		if in.Hours > 24*7 {
-			in.Hours = 24 * 7
+		exp := int64(0)
+		if !in.Unlimited {
+			if in.Hours <= 0 {
+				in.Hours = 24
+			}
+			if in.Hours > 24*7 {
+				in.Hours = 24 * 7
+			}
+			exp = time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix()
 		}
-		// 1.0: through the zero-account tunnel, when it is on
-		tunWarn, viaTun := "", false
-		if p := a.voiceTunnelProvider(); p != "" {
-			if u, err := a.ensureVoiceTunnel(p); err == nil {
+		// 1.0: zero-account tunnel — per-link toggle (off by default), or cluster setting if omitted
+		tunWarn, viaTun, tunProv := "", false, ""
+		if in.Tunnel != nil {
+			if *in.Tunnel {
+				tunProv = normalizeDropTunnelProvider(in.TunnelProvider)
+				if tunProv == dropTunnelNone || tunProv == "" {
+					tunProv = dropTunnelCloudflare
+				}
+			}
+		} else if p := a.voiceTunnelProvider(); p != "" {
+			tunProv = p
+		}
+		if tunProv != "" {
+			if u, err := a.ensureVoiceTunnel(tunProv); err == nil {
 				base, page, viaTun = u, "/voice", true
 			} else {
 				tunWarn = "The zero-account tunnel did not start (" + err.Error() + "), so this link uses the cluster's internet name. "
@@ -203,7 +228,7 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		tok := randHex(24)
 		sum := sha256.Sum256([]byte(tok))
 		g := voiceGuest{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), Room: in.Room,
-			Exp: time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix(), By: c.Name, Created: time.Now().Unix(),
+			Exp: exp, Unlimited: in.Unlimited, By: c.Name, Created: time.Now().Unix(),
 			Tunnel: viaTun}
 		if len(g.Label) > 60 {
 			g.Label = g.Label[:60]
@@ -224,7 +249,11 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 500, err.Error())
 			return
 		}
-		logf("voice: %s made a guest link (%s) until %s", c.Name, g.ID, time.Unix(g.Exp, 0).Format(time.RFC3339))
+		expStr := "unlimited"
+		if !g.Unlimited {
+			expStr = time.Unix(g.Exp, 0).Format(time.RFC3339)
+		}
+		logf("voice: %s made a guest link (%s, unlimited=%v) until %s", c.Name, g.ID, g.Unlimited, expStr)
 		url := ""
 		if base != "" {
 			url = base + page + "#" + tok
@@ -235,15 +264,51 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		} else if g.Tunnel {
 			warn += "This link goes through a free zero-account tunnel, so no router port is needed. Its address is new whenever the voice server's device restarts: make a new link then."
 		}
-		writeJSON(w, 200, map[string]any{"id": g.ID, "url": url, "token": tok, "exp": g.Exp, "tunnel": g.Tunnel, "warn": strings.TrimSpace(warn)})
+		writeJSON(w, 200, map[string]any{"id": g.ID, "url": url, "token": tok, "exp": g.Exp, "unlimited": g.Unlimited, "tunnel": g.Tunnel, "warn": strings.TrimSpace(warn)})
 	case http.MethodDelete:
+		admin := isAdminCtx(c)
+		if aid := r.URL.Query().Get("account"); aid != "" {
+			if !admin {
+				fail(w, 403, "only admins can remove voice guest accounts")
+				return
+			}
+			voiceAccMu.Lock()
+			accs := a.voiceAccountsLocked()
+			out := accs[:0]
+			found := false
+			for _, acc := range accs {
+				if acc.ID == aid {
+					found = true
+					continue
+				}
+				out = append(out, acc)
+			}
+			saveJSONList(a.voiceAccFile(), out)
+			voiceAccMu.Unlock()
+			if !found {
+				fail(w, 404, "no such voice guest account")
+				return
+			}
+			a.mumbleMu.Lock()
+			ms := a.mumbleS
+			a.mumbleMu.Unlock()
+			if ms != nil {
+				ms.endGuests("ga:" + aid)
+			}
+			a.auditLog(c, "voice.guest", "removed account "+aid, true)
+			okJSON(w)
+			return
+		}
 		id := r.URL.Query().Get("id")
 		guestMu.Lock()
 		l := a.guestsLocked()
 		out := l[:0]
 		found := false
 		for _, g := range l {
-			if g.ID == id && (g.By == c.Name || c.U.Master || c.U.can("users.manage", "*")) {
+			if g.ID == id && (g.By == c.Name || admin) {
+				if g.Unlimited && !admin {
+					continue
+				}
 				found = true
 				continue
 			}
@@ -263,6 +328,7 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	default:
+		admin := isAdminCtx(c)
 		guestMu.Lock()
 		l := a.guestsLocked()
 		guestMu.Unlock()
@@ -275,16 +341,30 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		sort.Slice(l, func(i, j int) bool { return l[i].Created > l[j].Created })
 		list := []map[string]any{}
 		for _, g := range l {
-			if g.By != c.Name && !c.U.Master && !c.U.can("users.manage", "*") {
+			if g.Unlimited && !admin {
 				continue
 			}
-			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel})
+			if g.By != c.Name && !admin {
+				continue
+			}
+			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "unlimited": g.Unlimited, "claimed": g.Claimed, "claimedBy": g.ClaimedBy, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel})
 		}
 		rooms := []map[string]any{}
 		for i, n := range mumbleRooms {
 			rooms = append(rooms, map[string]any{"id": i + 1, "name": n})
 		}
-		writeJSON(w, 200, map[string]any{"links": list, "rooms": rooms, "base": base, "page": page, "tunnel": a.voiceTunnelProvider(), "tunnelUrl": voiceTunnelURL()})
+		resp := map[string]any{"links": list, "rooms": rooms, "base": base, "page": page, "tunnel": a.voiceTunnelProvider(), "tunnelUrl": voiceTunnelURL(), "isAdmin": admin}
+		if admin {
+			voiceAccMu.Lock()
+			accs := a.voiceAccountsLocked()
+			voiceAccMu.Unlock()
+			outAcc := []map[string]any{}
+			for _, acc := range accs {
+				outAcc = append(outAcc, acc.publicView())
+			}
+			resp["accounts"] = outAcc
+		}
+		writeJSON(w, 200, resp)
 	}
 }
 
@@ -363,13 +443,28 @@ func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
 			}
 			return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), guestName(in.User), in.Password, a.mumblePins(a.node.Name), true, nil
 		}
+		if strings.HasPrefix(in.Password, "atga:") {
+			// Unlimited voice guest account ticket (scoped to Voice only)
+			acc, ok := a.voiceAccountTicketOK(in.Password)
+			if !ok {
+				return "", "", "", "", false, errors.New("your voice session expired: sign in again")
+			}
+			a.mu.Lock()
+			self := a.roleHolder("voice") == a.node.NodeID
+			off := a.settings().MumbleOff
+			a.mu.Unlock()
+			if off || !self {
+				return "", "", "", "", false, errors.New("voice chat is not available here right now")
+			}
+			return net.JoinHostPort("127.0.0.1", strconv.Itoa(mumblePort)), acc.Username + " (guest)", in.Password, a.mumblePins(a.node.Name), true, nil
+		}
 		sum := sha256.Sum256([]byte(in.Password))
 		h := hex.EncodeToString(sum[:])
 		var g *voiceGuest
 		guestMu.Lock()
 		l := a.guestsLocked()
 		for i := range l {
-			if hmac.Equal([]byte(l[i].Hash), []byte(h)) {
+			if hmac.Equal([]byte(l[i].Hash), []byte(h)) && !l[i].Unlimited {
 				l[i].Uses++
 				g = &l[i]
 			}

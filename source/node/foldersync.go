@@ -611,7 +611,7 @@ func fsyncWalk(st Store, base, rel string, out map[string]Entry, depth int) erro
 		return err
 	}
 	for _, e := range l {
-		if e.Name == fsyncTrash || strings.HasSuffix(e.Name, ".at-sync.part") || e.Name == "desktop.ini" || e.Name == ".DS_Store" || e.Name == "Thumbs.db" {
+		if e.Name == fsyncTrash || strings.HasSuffix(e.Name, ".at-sync.part") || isThumbFile(e.Name) || isMarksFile(e.Name) || e.Name == "desktop.ini" || e.Name == ".DS_Store" || e.Name == "Thumbs.db" {
 			continue
 		}
 		r := strings.TrimPrefix(path.Join(rel, e.Name), "/")

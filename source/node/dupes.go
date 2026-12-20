@@ -266,7 +266,7 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 					return true
 				}
 				name := path.Base(rest)
-				if dupeSkipNames[strings.ToLower(name)] || strings.Contains("/"+rest, "/@eaDir/") || strings.Contains("/"+rest, "/#recycle/") {
+				if dupeSkipNames[strings.ToLower(name)] || isThumbFile(name) || isMarksFile(name) || strings.Contains("/"+rest, "/@eaDir/") || strings.Contains("/"+rest, "/#recycle/") {
 					return true
 				}
 				files = append(files, dupeFile{Node: s.id, Device: s.name, Folder: folder, Path: "/" + rest, Name: name, Size: e.S, Mod: e.M, Online: s.online})

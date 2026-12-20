@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Chat · Action Tunnel</title>
+<link rel="icon" href="/assets/icon-64.png">
+<style>
+:root{--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:920px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 2px}.muted{color:var(--muted)}.small{font-size:13px}.xs{font-size:12px}.crit{color:var(--crit)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:9px;padding:8px 14px;font:inherit;cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}.btn.sm{padding:6px 10px;font-size:13px}
+input[type=text],input[type=password]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:9px 11px;width:100%}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:13px}.fld>span{color:var(--muted)}
+.chatgrid{display:grid;grid-template-columns:minmax(0,1fr) 200px;height:min(76vh,680px);overflow:hidden}
+.chatm{display:flex;flex-direction:column;min-height:0}
+.log{flex:1;overflow:auto;padding:12px}.log p{margin:4px 0;word-wrap:break-word}
+.bar{border-top:1px solid var(--line);padding:8px}
+.ppl{border-left:1px solid var(--line);padding:10px;overflow:auto}
+.ppl div{font-size:13px;padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:640px){.chatgrid{grid-template-columns:1fr;height:calc(100vh - 96px)}.ppl{display:none}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+function getDevId(){try{let d=localStorage.getItem("at_device_id")||"";if(!/^[a-f0-9]{16,64}$/i.test(d)){const b=new Uint8Array(16);crypto.getRandomValues(b);d=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("at_device_id",d)}return d}catch(_){return""}}
+const DEV_ID=getDevId();
+const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_cg_tok")||"";
+if(TOKEN)try{sessionStorage.setItem("at_cg_tok",TOKEN)}catch(_){}
+history.replaceState(null,"",location.pathname);
+
+const C={sid:sessionStorage.getItem("at_cg_sid")||"",name:localStorage.getItem("at_guest_name")||"",chan:"",me:"",seq:0,msgs:[],members:[],err:"",ended:"",mode:"checking",meta:null,gen:0,userLeft:false};
+
+async function call(op,method,body,q){
+ const h={"Content-Type":"application/json"};if(C.sid)h["X-AT-Guest"]=C.sid;
+ const r=await fetch("/api/guest/chat/"+op+(q?"?"+q:""),{method:method||"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
+ let j={};try{j=await r.json()}catch(_){}
+ if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.status=r.status;e.data=j;throw e}
+ return j;
+}
+
+function draw(){
+ const el=$("#app");
+ if(C.ended){
+  el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Chat</h1><p>${esc(C.ended)}</p><button class="btn" id="again">Back</button></div>`;
+  $("#again").onclick=()=>{C.ended="";C.sid="";C.msgs=[];C.seq=0;try{sessionStorage.removeItem("at_cg_sid")}catch(_){}boot()};
+  return;
+ }
+ if(!C.sid){
+  if(C.mode==="checking"){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><p class="small muted">Loading…</p></div>`;return}
+  if(C.mode==="claim"){
+   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Create your chat account</h1>
+    <p class="muted small">This unlimited invite link lets you create a login for <b>Chat only</b> (not a full Action Tunnel account). After creating it, you can sign in anytime without a link.</p>
+    <form id="cf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+     <label class="fld"><span>Username</span><input type="text" id="cu" maxlength="32" autocomplete="username" required autofocus></label>
+     <label class="fld"><span>Password (8+ characters)</span><input type="password" id="cp" minlength="8" autocomplete="new-password" required></label>
+     <label class="fld"><span>Confirm password</span><input type="password" id="cp2" minlength="8" autocomplete="new-password" required></label>
+     <button class="btn pri">Create account & join chat</button></form>
+    <p class="crit small">${esc(C.err)}</p></div>`;
+   $("#cf").onsubmit=async e=>{e.preventDefault();const u=$("#cu").value.trim(),p=$("#cp").value,p2=$("#cp2").value;
+    if(p!==p2){C.err="Passwords do not match.";draw();return}
+    C.err="";
+    try{const j=await call("claim","POST",{token:TOKEN,username:u,password:p,devId:DEV_ID});try{sessionStorage.removeItem("at_cg_tok")}catch(_){}enter(j)}
+    catch(x){C.err=x.message;draw()}};
+   return;
+  }
+  if(C.mode==="login"){
+   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Chat</h1>
+    <p class="muted small">Sign in with your chat guest account (created from an unlimited invite link). This login is only for Chat.</p>
+    <form id="lf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+     <label class="fld"><span>Username</span><input type="text" id="lu" maxlength="32" autocomplete="username" required autofocus></label>
+     <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
+     <button class="btn pri">Sign in to chat</button></form>
+    <p class="crit small">${esc(C.err)}</p>
+    <p class="xs muted" style="margin-top:8px">Have a full Action Tunnel account? <a href="/#/activities/chat">Open Action Tunnel</a>.</p></div>`;
+   $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;C.err="";
+    try{const j=await call("login","POST",{username:u,password:p,devId:DEV_ID});enter(j)}
+    catch(x){C.err=x.message;draw()}};
+   return;
+  }
+  el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join chat</h1>
+   <p class="muted small">You were invited to join an Action Tunnel chat channel. Type your name to join.</p>
+   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(C.name)}" required autofocus><button class="btn pri">Join</button></form>
+   <p class="crit small">${esc(C.err)}</p></div>`;
+  $("#jf").onsubmit=async e=>{e.preventDefault();const n=$("#nm").value.trim();if(!n)return;C.name=n;try{localStorage.setItem("at_guest_name",n)}catch(_){}C.err="";
+   try{const j=await call("join","POST",{token:TOKEN,name:n,devId:DEV_ID});enter(j)}
+   catch(x){C.err=x.message;draw()}};
+  return;
+ }
+ if($("#log")){renderMsgs();return}
+ el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(C.chan||"Chat")}</h1><div class="xs muted">You are ${esc(C.me||C.name)}</div></div><button class="btn sm" id="bye">Leave</button></div>
+  <div class="card chatgrid"><div class="chatm"><div class="log" id="log" role="log" aria-live="polite"></div>
+  <form id="sf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message · /me waves"><button class="btn pri sm">Send</button></form></div>
+  <div class="ppl"><div class="xs muted" style="font-weight:700;margin-bottom:6px">IN CHANNEL</div><div id="ppl"></div></div></div>`;
+ $("#bye").onclick=async()=>{C.userLeft=true;try{await call("leave","POST",{})}catch(_){}C.gen++;C.ended="You left the chat.";draw()};
+ $("#sf").onsubmit=async e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";try{await call("send","POST",{text:t})}catch(x){if(x.status===410){C.ended=x.message;draw()}}};
+ renderMsgs();
+}
+
+function renderMsgs(){
+ const log=$("#log");if(!log)return;
+ const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+ log.innerHTML=C.msgs.filter(m=>m.kind!=="delete").map(m=>{
+  const who=esc((m.nick||"").split("@")[0]);
+  return m.kind==="msg"?`<p class="small"><b>${who}</b>: ${esc(m.text)}</p>`:m.kind==="action"?`<p class="small"><i>* ${who} ${esc(m.text)}</i></p>`:`<p class="xs muted">${who} ${esc(m.text)}</p>`;
+ }).join("")||'<p class="small muted">No messages yet. Say hello.</p>';
+ if(end)log.scrollTop=log.scrollHeight;
+ const p=$("#ppl");if(p)p.innerHTML=C.members.map(n=>`<div>${esc(n)}</div>`).join("");
+}
+
+function enter(j){
+ C.sid=j.sid;C.nick=j.nick;C.me=j.nick;C.name=j.name;C.chan=j.chan;C.seq=0;C.msgs=[];C.ended="";C.userLeft=false;
+ try{sessionStorage.setItem("at_cg_sid",j.sid)}catch(_){}
+ draw();poll();
+}
+
+async function poll(){
+ const gen=++C.gen;
+ while(!C.ended&&gen===C.gen&&C.sid){
+  try{
+   const r=await call("messages","GET",null,`since=${C.seq}&wait=${C.seq?1:0}`);
+   C.seq=r.seq;C.chan=r.chan||C.chan;C.me=r.me||C.me;C.members=r.members||[];
+   if(r.msgs&&r.msgs.length){C.msgs=C.msgs.concat(r.msgs).slice(-300)}
+   renderMsgs();
+  }catch(e){
+   if(e.status===410){C.ended=e.message;C.sid="";try{sessionStorage.removeItem("at_cg_sid")}catch(_){}draw();return}
+   await new Promise(ok=>setTimeout(ok,3000));
+  }
+ }
+}
+
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&C.sid&&!C.ended)call("messages","GET",null,`since=${C.seq}&wait=0`).then(r=>{if(r.msgs&&r.msgs.length){C.seq=r.seq;C.msgs=C.msgs.concat(r.msgs).slice(-300);renderMsgs()}}).catch(()=>{})});
+
+async function boot(){
+ if(C.sid){try{const r=await call("messages","GET",null,"since=0&wait=0");C.seq=r.seq;C.chan=r.chan;C.me=r.me;C.members=r.members||[];C.msgs=r.msgs||[];draw();poll();return}catch(_){C.sid="";try{sessionStorage.removeItem("at_cg_sid")}catch(_){}}}
+ C.mode="checking";draw();
+ try{
+  const m=await call("meta","GET",null,TOKEN?"token="+encodeURIComponent(TOKEN):"");
+  C.meta=m;
+  if(!TOKEN)C.mode="login";
+  else if(m.unlimited&&!m.claimed)C.mode="claim";
+  else if(m.unlimited&&m.claimed)C.mode="login";
+  else C.mode="join";
+ }catch(_){C.mode=TOKEN?"join":"login"}
+ draw();
+}
+boot();
+</script>
+</body>
+</html>

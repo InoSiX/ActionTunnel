@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -127,12 +130,16 @@ func TestEncodeThumbFastPaths(t *testing.T) {
 	}
 }
 
-func TestFsThumbDiskCacheForImages(t *testing.T) {
+func TestFsThumbSidecarAndStreaming(t *testing.T) {
 	a := newTestApp(t)
 	mediaDir := t.TempDir()
 	a.node.Folders = []Folder{{Name: "photos", Path: mediaDir}}
 	imgPath := filepath.Join(mediaDir, "photo.jpg")
 	if err := os.WriteFile(imgPath, makeTestJPEG(t, 640, 480), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imgPath2 := filepath.Join(mediaDir, "second.jpg")
+	if err := os.WriteFile(imgPath2, makeTestJPEG(t, 500, 300), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,26 +151,102 @@ func TestFsThumbDiskCacheForImages(t *testing.T) {
 		t.Fatalf("first hFsThumb status = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify thumbnail was persisted on disk under <a.dir>/thumbs/ (and NOT in mediaDir).
-	thumbs, err := os.ReadDir(filepath.Join(a.dir, "thumbs"))
-	if err != nil || len(thumbs) != 1 {
-		t.Fatalf("expected 1 cached thumb in a.dir/thumbs, got %d (err=%v)", len(thumbs), err)
+	// Verify thumbnail was persisted as a hidden sidecar next to the original (and NOT in a.dir/thumbs).
+	if _, err := os.Stat(filepath.Join(a.dir, "thumbs")); !os.IsNotExist(err) {
+		t.Fatalf("expected no central a.dir/thumbs cache, stat err=%v", err)
 	}
-	mediaEnts, err := os.ReadDir(mediaDir)
-	if err != nil || len(mediaEnts) != 1 {
-		t.Fatalf("expected mediaDir to remain untouched (1 file), got %d", len(mediaEnts))
+	sidecar := thumbSidecarPath(imgPath)
+	rawSidecar, err := os.ReadFile(sidecar)
+	if err != nil || len(rawSidecar) == 0 {
+		t.Fatalf("expected sidecar thumb at %s, err=%v", sidecar, err)
+	}
+	if !bytes.Equal(rawSidecar, rec.Body.Bytes()) {
+		t.Fatalf("sidecar bytes mismatch response bytes (%d vs %d)", len(rawSidecar), rec.Body.Len())
+	}
+	if !isThumbFile(filepath.Base(sidecar)) {
+		t.Fatalf("isThumbFile(%q) should be true", filepath.Base(sidecar))
 	}
 
-	// Clear in-memory cache and overwrite source with invalid bytes (same size? no, just clear
-	// memory cache so the next request must hit the disk cache).
-	thumbCache.Lock()
-	thumbCache.m = map[string][]byte{}
-	thumbCache.order = nil
-	thumbCache.Unlock()
+	// Verify sidecar is hidden from localStore.List.
+	st := &localStore{base: mediaDir}
+	ents, err := st.List("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if isThumbFile(e.Name) {
+			t.Fatalf("sidecar %q leaked into localStore.List", e.Name)
+		}
+	}
 
+	// Verify second request streams the fresh sidecar directly.
 	rec2 := httptest.NewRecorder()
 	a.hFsThumb(rec2, httptest.NewRequest("GET", "/api/fs/thumb?loc=n/n1/photos/photo.jpg", nil), ctx)
 	if rec2.Code != 200 || !bytes.Equal(rec2.Body.Bytes(), rec.Body.Bytes()) {
-		t.Fatalf("second hFsThumb (disk cache hit) status=%d len=%d want=%d", rec2.Code, rec2.Body.Len(), rec.Body.Len())
+		t.Fatalf("second hFsThumb (sidecar hit) status=%d len=%d want=%d", rec2.Code, rec2.Body.Len(), rec.Body.Len())
+	}
+
+	// Verify streaming folder endpoint emits both thumbnails (photo.jpg from sidecar, second.jpg generated).
+	srec := httptest.NewRecorder()
+	a.hFsThumbs(srec, httptest.NewRequest("GET", "/api/fs/thumbs?loc=n/n1/photos", nil), ctx)
+	if srec.Code != 200 {
+		t.Fatalf("hFsThumbs status = %d: %s", srec.Code, srec.Body.String())
+	}
+	if ct := srec.Header().Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("hFsThumbs Content-Type = %q, want text/event-stream", ct)
+	}
+	got := map[string][]byte{}
+	var order []string
+	for _, line := range strings.Split(srec.Body.String(), "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+		var ev struct {
+			Name string `json:"name"`
+			OK   bool   `json:"ok"`
+			Data string `json:"data"`
+			Err  string `json:"err"`
+		}
+		if err := json.Unmarshal([]byte(payload), &ev); err != nil || ev.Name == "" {
+			continue
+		}
+		if !ev.OK {
+			t.Fatalf("hFsThumbs failed for %s: %s", ev.Name, ev.Err)
+		}
+		dec, err := base64.StdEncoding.DecodeString(ev.Data)
+		if err != nil {
+			t.Fatalf("invalid base64 for %s: %v", ev.Name, err)
+		}
+		got[ev.Name] = dec
+		order = append(order, ev.Name)
+	}
+	if len(got) != 2 || got["photo.jpg"] == nil || got["second.jpg"] == nil {
+		t.Fatalf("expected 2 streamed thumbs, got %v", order)
+	}
+	// Cached sidecar (photo.jpg) should stream before newly generated (second.jpg).
+	if order[0] != "photo.jpg" {
+		t.Fatalf("expected cached sidecar photo.jpg to stream first, got order %v", order)
+	}
+	if _, err := os.Stat(thumbSidecarPath(imgPath2)); err != nil {
+		t.Fatalf("expected generated sidecar for second.jpg, err=%v", err)
+	}
+
+	// Verify Rename moves sidecar and Remove deletes sidecar.
+	if err := st.Rename("photo.jpg", "renamed.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sidecar); !os.IsNotExist(err) {
+		t.Fatalf("old sidecar should be moved after Rename")
+	}
+	renamedSidecar := thumbSidecarPath(filepath.Join(mediaDir, "renamed.jpg"))
+	if _, err := os.Stat(renamedSidecar); err != nil {
+		t.Fatalf("expected renamed sidecar at %s, err=%v", renamedSidecar, err)
+	}
+	if err := st.Remove("renamed.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(renamedSidecar); !os.IsNotExist(err) {
+		t.Fatalf("sidecar should be removed when source file is removed")
 	}
 }

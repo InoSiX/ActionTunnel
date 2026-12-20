@@ -37,6 +37,15 @@ select{font:inherit;color:var(--text);background:var(--raised);border:1px solid 
 .banner{background:color-mix(in srgb,#f59e0b 18%,var(--card));border:1px solid #f59e0b;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}
 #tf{flex-wrap:nowrap}#tf input{flex:1;width:auto;min-width:0}
 .mbu .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input[type=password]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:9px 11px;width:100%}
+.vvol{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.vvol input[type=range]{width:84px;accent-color:var(--accent);cursor:pointer}
+body.roomv main{max-width:none;padding:0;height:100vh;display:flex;flex-direction:column}
+body.roomv .rvcard{display:flex;flex-direction:column;height:100%;background:transparent;border:0;border-radius:0}
+body.roomv .rvlist{flex:1;overflow:auto;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+body.roomv .rvctl{border-top:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:6px}
+body.roomv .rvrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+body.roomv .vvol{flex:1;min-width:120px}body.roomv .vvol input[type=range]{flex:1;width:auto}
+body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
 </style>
 <script src="/assets/voice-kit.js"></script>
 </head>
@@ -52,14 +61,20 @@ function pttBind(b,dn,up){if(!b||b.dataset.ptt)return;b.dataset.ptt=1;const st=b
  b.addEventListener("pointerdown",e=>{if(e.button>0||id!==null)return;e.preventDefault();id=e.pointerId;try{b.setPointerCapture(id)}catch(_){}dn()});
  const end=e=>{if(id===null||e.pointerId!==id)return;id=null;up()};["pointerup","pointercancel","lostpointercapture"].forEach(x=>b.addEventListener(x,end))}
 // 0.9.5: "#atw:…&n=<name>": the voice of a Watch Together guest page (watch-guest.html), which holds this page in a frame and joins at once
-const HASH=location.hash.slice(1).split("&"),HP=new URLSearchParams(HASH.slice(1).join("&")),ROOMV=HASH[0].startsWith("atw:");
-// 1.0: guest links can point at /voice (the front door, the zero-account tunnel): without a
-// link there, this is someone opening Action Tunnel's Voice screen
-if(!HASH[0]&&location.pathname==="/voice"&&!sessionStorage.getItem("at_guest_tok"))location.replace("/#/voice");
-const TOKEN=HASH[0]||sessionStorage.getItem("at_guest_tok")||"";if(!ROOMV)try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
+const HASH=location.hash.slice(1).split("&"),HP=new URLSearchParams(HASH.slice(1).join("&")),ROOMV=HASH[0].startsWith("atw:"),IN_FRAME=ROOMV&&window.parent!==window;
+if(ROOMV)document.body.classList.add("roomv");
+// persistent per-device id so opening the same link on the same device replaces the old connection
+function getDevId(){try{let d=localStorage.getItem("at_device_id")||"";if(!/^[a-f0-9]{16,64}$/i.test(d)){const b=new Uint8Array(16);crypto.getRandomValues(b);d=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("at_device_id",d)}return d}catch(_){return""}}
+const DEV_ID=getDevId();
+const TOKEN=HASH[0]||sessionStorage.getItem("at_guest_tok")||"";if(!ROOMV&&TOKEN)try{sessionStorage.setItem("at_guest_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname); // the token stays out of the address bar and history (kept for a reload of this tab)
+// Check if this is an unlimited claim link or returning guest login (no token)
+let LINK_META=null,AUTH_MODE="",LOGIN_CRED=null;
 const G={ws:null,me:0,users:{},chans:{},log:[],talk:{},dec:{},next:{},ts:0,ctx:null,enc:null,mic:null,stream:null,muted:false,deaf:false,open:false,held:false,tx:false,vadOn:false,hang:0,last:false,err:"",name:localStorage.getItem("at_guest_name")||"",
  // 0.9.5: the way back after a dropped connection (phone locked, tab in the background, Wi-Fi to mobile data)
- joined:false,tries:0,retryT:0,stay:null};
+ joined:false,tries:0,retryT:0,stay:null,outVol:1,ticketOverride:""};
+VK.outVol=1;
+// Unlock audio contexts on first user gesture (important on mobile browsers)
+["pointerdown","touchstart","click","keydown"].forEach(ev=>addEventListener(ev,()=>{try{if(G.ctx&&G.ctx.state==="suspended")G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock()},{passive:true}));
 // 0.9.5: this browser's settings: push-to-talk key, voice activation level, microphone, open microphone
 const GC=Object.assign({ptt:"Space",vad:-50,mic:"",open:false},(()=>{try{return JSON.parse(localStorage.getItem("at_guest_cfg")||"{}")}catch(e){return {}}})());G.open=!!GC.open;
 const gcSave=()=>{try{localStorage.setItem("at_guest_cfg",JSON.stringify(GC))}catch(e){}};
@@ -70,29 +85,88 @@ function send(o){if(G.ws&&G.ws.readyState===1)G.ws.send(JSON.stringify(o))}
 function plain(h){const d=new DOMParser().parseFromString(h,"text/html");return d.body.textContent||""}
 const talking=u=>u.session===G.me?(G.open?G.vadOn||G.held:G.tx)&&!G.muted:G.talk[u.session]>Date.now();
 function draw(){const el=$("#app");
- if(!TOKEN){el.innerHTML=`<h1>Voice chat</h1><p class="muted">This link is incomplete. Ask for a new one.</p>`;return}
- if(!G.me&&!G.joined){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
+ if(!TOKEN&&!G.ticketOverride){
+  if(AUTH_MODE==="checking"){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><p class="small muted">Loading…</p></div>`;return}
+  el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Voice chat</h1>
+   <p class="muted small">Sign in with your voice guest account (created from an unlimited invite link). This login is only for voice chat.</p>
+   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
+   <form id="lf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+    <label class="fld"><span>Username</span><input type="text" id="lu" maxlength="32" autocomplete="username" required autofocus></label>
+    <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
+    <button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Signing in…":"Sign in to voice"}</button></form>
+   <p class="crit small" id="err">${esc(G.err)}</p>
+   <p class="xs muted" style="margin-top:8px">Have an invite link? Open it directly. Have a full Action Tunnel account? <a href="/#/voice">Open Action Tunnel</a>.</p></div>`;
+  $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;G.err="";
+   try{const r=await fetch("/api/guest/voice/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:u,password:p})});const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+    G.name=j.username||u;G.ticketOverride=j.ticket;G.stay=null;LOGIN_CRED={username:u,password:p};connect()}
+   catch(x){G.err=x.message;draw()}};return}
+ if(!G.me&&!G.joined){
+  if(LINK_META&&LINK_META.unlimited&&!LINK_META.claimed&&!G.ticketOverride){
+   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Create your voice account</h1>
+    <p class="muted small">This unlimited invite link lets you create a login for <b>Voice chat only</b> (not a full Action Tunnel account). After creating it, you can return anytime without a link.</p>
+    ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
+    <form id="cf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+     <label class="fld"><span>Username</span><input type="text" id="cu" maxlength="32" autocomplete="username" placeholder="Pick a username" required autofocus></label>
+     <label class="fld"><span>Password (8+ characters)</span><input type="password" id="cp" minlength="8" autocomplete="new-password" required></label>
+     <label class="fld"><span>Confirm password</span><input type="password" id="cp2" minlength="8" autocomplete="new-password" required></label>
+     <button class="btn pri">Create account & join voice</button></form>
+    <p class="crit small" id="err">${esc(G.err)}</p></div>`;
+   $("#cf").onsubmit=async e=>{e.preventDefault();const u=$("#cu").value.trim(),p=$("#cp").value,p2=$("#cp2").value;
+    if(p!==p2){G.err="Passwords do not match.";draw();return}
+    if(p.length<8){G.err="Password must be at least 8 characters.";draw();return}
+    G.err="";
+    try{const r=await fetch("/api/guest/voice/claim",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN,username:u,password:p})});const j=await r.json().catch(()=>({}));
+     if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+     try{sessionStorage.removeItem("at_guest_tok")}catch(_){}
+     G.name=j.username||u;G.ticketOverride=j.ticket;LINK_META=null;G.stay=null;LOGIN_CRED={username:u,password:p};connect()}
+    catch(x){G.err=x.message;draw()}};return}
+  if(LINK_META&&LINK_META.unlimited&&LINK_META.claimed&&!G.ticketOverride){
+   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Voice chat</h1>
+    <p class="muted small">This invite link has already been used to create an account. If that account is yours, sign in below (Voice chat only).</p>
+    <form id="lf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+     <label class="fld"><span>Username</span><input type="text" id="lu" maxlength="32" autocomplete="username" required autofocus></label>
+     <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
+     <button class="btn pri">Sign in to voice</button></form>
+    <p class="crit small" id="err">${esc(G.err)}</p></div>`;
+   $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;G.err="";
+    try{const r=await fetch("/api/guest/voice/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:u,password:p})});const j=await r.json().catch(()=>({}));
+     if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+     G.name=j.username||u;G.ticketOverride=j.ticket;LINK_META=null;G.stay=null;LOGIN_CRED={username:u,password:p};connect()}
+    catch(x){G.err=x.message;draw()}};return}
+  if(ROOMV){el.innerHTML=`<div class="rvcard"><div class="rvlist"><p class="small muted">${esc(G.err||"Connecting to room voice…")}</p></div></div>`;return}
+  el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
   <p class="muted small">You were invited to talk in an Action Tunnel voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" required autofocus><button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Joining…":"Join"}</button></form>
   <p class="crit small" id="err">${esc(G.err)}</p></div>`;
   $("#jf").onsubmit=e=>{e.preventDefault();G.name=$("#nm").value.trim();if(!G.name)return;try{localStorage.setItem("at_guest_name",G.name)}catch(_){}G.stay=null;connect()};return}
  const me=G.users[G.me]||{},cur=me.channel||0;
+ const ban=!G.me?`<div class="banner">${esc(G.err||"Reconnecting…")}</div>`:"";
+ // Dedicated compact Watch Together voice UI (no duplicate channel tree, chat, header or screen share!)
+ if(ROOMV){
+  const roomUsers=Object.values(G.users).filter(u=>(u.channel||0)===cur).sort((a,b)=>a.name.localeCompare(b.name));
+  const listHTML=roomUsers.map(u=>`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" title="${esc(u.name)}${u.session===G.me?"":" · right-click or hold for volume"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${VK.marks(u.session===G.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${u.session!==G.me&&VK.lmute(u.name)?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")||'<p class="xs muted" style="padding:4px 8px;margin:0">Nobody else is in voice yet.</p>';
+  if($("#rvlist")){$("#rvlist").innerHTML=listHTML;$("#ban").innerHTML=ban;ctl();extras(cur);return}
+  el.innerHTML=`<div class="rvcard"><div id="ban">${ban}</div><div class="rvlist" id="rvlist">${listHTML}</div><div class="rvctl" id="ctl"></div><p class="crit xs" id="err" style="margin:0;padding:0 8px 4px"></p></div>`;
+  $("#rvlist").oncontextmenu=e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();const u=G.users[+r.dataset.sess];if(!u)return;
+   if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
+   VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw).filter(it=>!it||!it.label||!/screen/i.test(it.label)))};
+  ctl();extras(cur);return}
  const kids=p=>Object.values(G.chans).filter(c=>c.id!==0&&(+c.parent)===p).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name));
  const tree=(c,d)=>`<button class="mbch${c.id===cur?" on":""}" data-join="${c.id}" style="padding-left:${8+d*14}px" title="Join ${esc(c.name)}">🔊 <span class="grow">${esc(c.name||"Root")}</span></button>
   ${Object.values(G.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" style="padding-left:${26+d*14}px" title="${esc(u.name)}${u.session===G.me?"":" · right-click or hold for volume"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${VK.marks(u.session===G.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${u.session!==G.me&&VK.lmute(u.name)?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
   ${kids(c.id).map(k=>tree(k,d+1)).join("")}`;
  const root=G.chans[0]||{id:0,name:"Voice"};
  const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${esc(l.text)}</p>`).join("");
- const ban=!G.me?`<div class="banner">${esc(G.err||"Reconnecting…")}</div>`:"";
  if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
- el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">${ROOMV?"You are a guest in this room's voice. Right-click (or hold) a name for their volume.":"You are a guest. Tap a room to move there; right-click (or hold) a name for their volume."}</div></div><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><div id="ban">${ban}</div>
+ el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</div></div><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><div id="ban">${ban}</div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
  <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
   <div class="row bar" id="ctl"></div></div></div><p class="crit small" id="err"></p>`;
  $("#log").scrollTop=1e9;
- $("#bye").onclick=()=>{G.joined=false;G.stay=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
+ $("#bye").onclick=()=>{G.joined=false;G.stay=null;G.ticketOverride="";LOGIN_CRED=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
  $("#set").onclick=settings;
  $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";send({t:"text",text:esc(t),channel:cur});G.log.push({from:me.name,text:t});draw()};
  $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};
@@ -100,45 +174,86 @@ function draw(){const el=$("#app");
   if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
   VK.menu(e.clientX,e.clientY,u.name,VK.personItems(u,draw))};
  ctl();extras(cur)}
-function extras(cur){VK.sync($("#shares"),G.users,G.me,cur,send);const l=$("#lat");if(l){const ms=VK.myLat();l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
+function extras(cur){if(!ROOMV)VK.sync($("#shares"),G.users,G.me,cur,send);const ms=VK.myLat();if(ROOMV&&IN_FRAME){try{parent.postMessage({t:"at-wt-voice-lat",ms},location.origin)}catch(_){}}const l=$("#lat");if(l){l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}}
 function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.tx;
- const lbl="🎙 "+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic · quiet"):tk?"Talking…":"Hold to talk");
+ const lbl="🎙 "+(G.muted?"Muted":G.open?(tk?"Speaking…":"Open mic"):tk?"Talking…":"Hold to talk");
  // 0.8.9: the talk button is kept, not drawn again, while the settings are the same: drawing it
  // again under the finger let go of it on phones
- const sig=`${G.open}|${G.muted}|${G.deaf}|${!!VK.share}|${GC.ptt}`,old=$("#ptt");
- if(old&&c.dataset.sig===sig){old.classList.toggle("on",!!tk);if(old.textContent!==lbl)old.textContent=lbl;return}c.dataset.sig=sig;
- c.innerHTML=`<button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
-  <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.canShare()?`<button class="btn sm${VK.share?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share?"Stop sharing":"Share screen"}</button>`:""}<span class="grow"></span>
-  <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
+ const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
+ const sig=`${ROOMV}|${G.open}|${G.muted}|${G.deaf}|${!!VK.share}|${GC.ptt}`,old=$("#ptt");
+ if(old&&c.dataset.sig===sig){old.classList.toggle("on",!!tk);if(old.textContent!==lbl)old.textContent=lbl;const ov=$("#ovol"),ovb=$("#ovolv");if(ov&&document.activeElement!==ov){ov.value=ovPct;if(ovb)ovb.textContent=ovPct+"%"}return}c.dataset.sig=sig;
+ if(ROOMV){
+  c.innerHTML=`<div class="rvrow"><button class="btn pri sm ptt${tk?" on":""}" style="flex:1" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
+   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button></div>
+   <div class="rvrow"><label class="row xs"><input type="checkbox" id="om" ${G.open?"checked":""}> Open mic</label>
+   <label class="vvol"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label></div>`;
+ } else {
+  c.innerHTML=`<button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
+   <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.canShare()?`<button class="btn sm${VK.share?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share?"Stop sharing":"Share screen"}</button>`:""}<span class="grow"></span>
+   <label class="vvol" title="Output volume"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label>
+   <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
+ }
  pttBind($("#ptt"),()=>talk(true),()=>talk(false));
  $("#om").onchange=e=>setOpen(e.target.checked);
+ const ov=$("#ovol"),ovb=$("#ovolv");if(ov)ov.oninput=()=>{const v=+ov.value;G.outVol=v/100;VK.setOutVol(G.outVol);if(ovb)ovb.textContent=v+"%"};
  const sh=$("#shr");if(sh)sh.onclick=async()=>{if(VK.share){VK.shareStop();ctl();return}try{await VK.shareStart(G.ws,send,()=>ctl());ctl()}catch(x){if(x&&x.name!=="NotAllowedError"){G.log.push({sys:1,text:x.message});draw()}}};
  $("#mu").onclick=()=>{G.muted=!G.muted;send({t:"mute",on:G.muted});if(G.muted){G.stopAfter=2;G.tx=false}ctl();draw()};
  $("#de").onclick=()=>{G.deaf=!G.deaf;G.muted=G.deaf||G.muted;send({t:"deaf",on:G.deaf});ctl();draw()}}
 function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held=false;G.vadOn=false;G.hang=0;if(on)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}}
-// 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard
-async function settings(){let devs=[];try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications")}catch(e){}
+// 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard.
+// In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
+async function settings(){let devs=[];try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications").map(d=>({deviceId:d.deviceId,label:d.label}))}catch(e){}
+ if(IN_FRAME){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
- d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Settings"><h1 style="margin:0">Settings</h1>
+ const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
+ d.innerHTML=`<div role="dialog" aria-modal="true" aria-label="Settings"><h1 style="margin:0">${ROOMV?"Voice settings":"Settings"}</h1>
   <label class="fld"><span>How you are heard</span><select id="smode"><option value="ptt"${G.open?"":" selected"}>Push to talk: while you hold the key or the button</option><option value="open"${G.open?" selected":""}>Open microphone: whenever you speak</option></select></label>
   <div class="fld"><span>Push-to-talk key</span><div class="row"><button class="btn sm" type="button" id="skey">${esc(keyName(key))}</button><span class="xs muted">Press it, then the key (or mouse button 4/5, middle) to hold while talking. Space works when no text box has the focus; F1–F12 also while typing.</span></div></div>
   <label class="fld"><span>Voice activation level (open microphone): <b id="svadv">${GC.vad} dB</b></span><input type="range" id="svad" min="-70" max="-10" value="${GC.vad}"></label>
+  <label class="fld"><span>Voice volume: <b id="sovol">${ovPct}%</b></span><input type="range" id="sovo" min="0" max="200" step="5" value="${ovPct}"></label>
   <label class="fld"><span>Microphone</span><select id="smic"><option value="">The system's choice</option>${devs.map((x,i)=>`<option value="${esc(x.deviceId)}"${x.deviceId===GC.mic?" selected":""}>${esc(x.label||"Microphone "+(i+1))}</option>`).join("")}</select></label>
-  ${VK.cfgHTML()}
+  ${VK.cfgHTML({noShare:ROOMV})}
+  ${VK.diagHTML()}
   <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="sno">Cancel</button><button class="btn pri" type="button" id="sok">Save</button></div></div>`;
  document.body.appendChild(d);const kb=d.querySelector("#skey");
  d.querySelector("#svad").oninput=e=>d.querySelector("#svadv").textContent=e.target.value+" dB";
+ d.querySelector("#sovo").oninput=e=>d.querySelector("#sovol").textContent=e.target.value+"%";
+ VK.diagWire(d,()=>guestDiagExtra());
  kb.onclick=()=>{kb.textContent="Press a key or mouse button…";const fin=()=>{kb.textContent=keyName(key);removeEventListener("keydown",h,true);removeEventListener("mousedown",m,true)};
   const h=ev=>{ev.preventDefault();ev.stopPropagation();if(ev.code!=="Escape")key=ev.code;fin()},m=ev=>{const c=mouseCode(ev.button);if(!c)return;ev.preventDefault();ev.stopPropagation();key=c;fin()};
   setTimeout(()=>{addEventListener("keydown",h,true);addEventListener("mousedown",m,true)},50)};
  d.querySelector("#sno").onclick=()=>d.remove();
- d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;gcSave();
+ d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;gcSave();
   const open=d.querySelector("#smode").value==="open";d.remove();if(open!==G.open)setOpen(open);
   if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}}
+function guestDiagExtra(){
+ const curCh=(G.me&&G.chans[(G.users[G.me]||{}).channel||0])||{};
+ return {
+  activity:ROOMV?"Watch Together Guest (Voice)":"Voice Guest",
+  audioCtx:G.ctx,
+  voice:{
+   connected:!!(G.ws&&G.ws.readyState===1&&G.me),
+   joined:!!G.joined,
+   channel:curCh.name||"",
+   usersInVoice:Object.keys(G.users||{}).length,
+   mode:G.open?"open":"ptt",
+   pttKey:GC.ptt,
+   vadDb:GC.vad,
+   muted:!!G.muted,
+   deafened:!!G.deaf,
+   webCodecsSupported:can,
+   lastError:G.err||"",
+  },
+ };
+}
+if(IN_FRAME)addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.data||{};
+ if(m.t==="at-wt-open-settings")settings();
+ else if(m.t==="at-wt-get-diag"){parent.postMessage({t:"at-wt-diag",diag:guestDiagExtra().voice},location.origin)}
+ else if(m.t==="at-wt-voice-cfg"){const restart=m.mic!==GC.mic||m.ns!==VK.cfg.ns;GC.ptt=m.ptt||GC.ptt;GC.vad=+m.vad||-50;GC.mic=m.mic||"";VK.cfg.ns=m.ns||"normal";VK.cfg.echo=!!m.echo;VK.cfgSave();gcSave();G.outVol=Math.max(0,Math.min(2,isNaN(+m.outVol)?1:+m.outVol));VK.setOutVol(G.outVol);if(!!m.open!==G.open)setOpen(!!m.open);if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}});
 function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;if(!G.stay)G.log=[];
  try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume()}catch(_){}
  const ws=G.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/voice");ws.binaryType="arraybuffer";
- ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:TOKEN,user:G.name}));
+ ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:G.ticketOverride||TOKEN,user:G.name,devId:DEV_ID}));
  ws.onmessage=e=>{if(ws!==G.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")extras((G.users[G.me]||{}).channel||0);return}
   switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;VK.pingStart(send);const st=G.stay;G.stay=null;
@@ -160,7 +275,7 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
 function dropped(){const me=G.users[G.me]||{};if(G.me)G.stay={channel:me.channel||0};G.me=0;micOff();VK.reset();if(!G.joined)return;
  if(!G.stay)G.stay={channel:0};G.err="The connection dropped. Reconnecting…";const w=G.ws;G.ws=null;try{w&&w.close()}catch(_){}
  clearTimeout(G.retryT);G.tries++;G.retryT=setTimeout(()=>{if(G.joined&&!G.ws)connect()},document.hidden?Math.min(30000,2000*G.tries):Math.min(15000,800*G.tries))}
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;try{G.ctx&&G.ctx.resume()}catch(_){}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;try{G.ctx&&G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock();
  if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
 addEventListener("online",()=>{if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
 function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b.byteOffset).getUint32(0);
@@ -189,6 +304,13 @@ addEventListener("mousedown",e=>{if(!G.me||!GC.ptt.startsWith("Mouse")||mouseCod
 addEventListener("mouseup",e=>{if(!G.me||!GC.ptt.startsWith("Mouse")||mouseCode(e.button)!==GC.ptt)return;e.preventDefault();if(G.tx||G.held)talk(false)});
 draw();
 if(ROOMV&&HP.get("n")){G.name=HP.get("n");connect()}
+else if(!ROOMV&&TOKEN){
+ AUTH_MODE="checking";draw();
+ fetch("/api/guest/voice/meta?token="+encodeURIComponent(TOKEN),{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";LINK_META=m;draw()}).catch(()=>{AUTH_MODE="";draw()});
+}else if(!ROOMV&&!TOKEN){
+ AUTH_MODE="checking";draw();
+ fetch("/api/guest/voice/meta",{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";if(location.pathname==="/voice"&&!m.hasAccounts){location.replace("/#/voice");return}draw()}).catch(()=>{AUTH_MODE="";if(location.pathname==="/voice")location.replace("/#/voice");else draw()});
+}
 </script>
 </body>
 </html>

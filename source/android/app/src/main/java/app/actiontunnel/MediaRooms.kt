@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -528,11 +529,24 @@ class RoomSession(val id: String) {
         }
     }
 
+    var vol by mutableStateOf(1f)
     fun playPause() { val r = room ?: return; if (r.s("loc").isEmpty()) return; ctl(if (r.b("playing")) "pause" else "play") }
     fun skip(sec: Double) = ctl("seek", "pos" to (player.currentPosition / 1000.0 + sec).coerceIn(0.0, if (durMs > 0) durMs / 1000.0 else 1e9))
-    fun toggleMute() { muted = !muted; player.volume = if (muted) 0f else 1f }
+    fun toggleMute() { muted = !muted; player.volume = if (muted) 0f else vol }
+    fun setVolume(v: Float) { vol = v.coerceIn(0f, 1f); muted = vol <= 0f; player.volume = if (muted) 0f else vol }
 
     private fun end(why: String) { ended = why; try { player.pause() } catch (_: Exception) {} }
+
+    fun endRoom(onDone: () -> Unit) {
+        if (!amHost) { RtcNotice.say("${Rooms.who(room?.s("host") ?: "")} hosts the room"); return }
+        val dev = AppState.me.s("device")
+        AppState.scope.launch {
+            try {
+                AppState.api("POST", "/api/watch/ctl", jobj("id" to id, "op" to "end", "pos" to 0.0, "device" to dev), hub)
+                onDone()
+            } catch (e: Exception) { RtcNotice.say(e.message ?: "It did not work") }
+        }
+    }
 
     fun close() {
         if (closed) return
@@ -672,6 +686,15 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 }
             }
         }
+        // Auto-place the user in the room's voice channel once when joining Watch Together
+        var autoJoinedVoice by remember(id) { mutableStateOf(false) }
+        val roomVoice = r?.s("voice") ?: ""
+        LaunchedEffect(roomVoice) {
+            if (!autoJoinedVoice && roomVoice.isNotEmpty() && NativeVoice.owner != "room:$id") {
+                autoJoinedVoice = true
+                NativeVoice.start("room:$id", roomVoice)
+            }
+        }
         if (pickMedia) MediaPicker("Change what plays", "Play this", allowNone = false, askName = false, onDismiss = { pickMedia = false }) { loc, _ ->
             pickMedia = false; s.ctl("media", "loc" to loc)
         }
@@ -682,7 +705,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 confirmButton = { TextButton({ rename = false; s.ctl("rename", "title" to t.trim()) }) { Text("Save") } },
                 dismissButton = { TextButton({ rename = false }) { Text("Cancel") } })
         }
-        if (endAsk) ConfirmDialog("End the room for everyone?", "Everyone in it leaves its picture and chat.", "End room", danger = true, onDismiss = { endAsk = false }) { endAsk = false; s.ctl("end") }
+        if (endAsk) ConfirmDialog("End the room for everyone?", "Everyone in it leaves its picture and chat.", "End room", danger = true, onDismiss = { endAsk = false }) { endAsk = false; s.endRoom(onClose) }
         memberAsk?.let { (op, m) ->
             val n = Rooms.who(m.s("nick"))
             if (op == "host") ConfirmDialog("Make $n the host?", "They will play, pause and choose what plays for everyone; you will follow like the others.", "Make host", onDismiss = { memberAsk = null }) { memberAsk = null; s.ctl("host", "nick" to m.s("nick")) }
@@ -720,6 +743,9 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
                 }
             } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
             IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
+            Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
+                modifier = Modifier.width(84.dp).heightIn(max = 28.dp))
             IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
         }
     }

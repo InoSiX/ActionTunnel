@@ -1,6 +1,9 @@
 package app.actiontunnel
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -20,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -213,6 +217,39 @@ fun VoiceSettingsScreen() {
                 }
             }
         }
+        Card {
+            SectionTitle("Diagnostics")
+            Text("Copy or export a .txt report with app version, Android device, voice settings, audio devices, and connection state (no passwords or tokens).", fontSize = 12.sp, color = muted())
+            var diagStatus by remember { mutableStateOf("") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    val txt = voiceDiagText(ctx)
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Action Tunnel Diagnostics", txt))
+                    diagStatus = "Copied to clipboard"
+                }) { Text("Copy diagnostics") }
+                OutlinedButton({
+                    try {
+                        val txt = voiceDiagText(ctx)
+                        val dir = java.io.File(ctx.cacheDir, "diag").apply { mkdirs() }
+                        val f = java.io.File(dir, "actiontunnel-voice-diagnostics.txt")
+                        f.writeText(txt)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                        val i = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "Action Tunnel Voice Diagnostics")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        ctx.startActivity(Intent.createChooser(i, "Export diagnostics .txt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        diagStatus = "Exported .txt"
+                    } catch (e: Exception) {
+                        diagStatus = "Export failed: ${e.message}"
+                    }
+                }) { Text("Export .txt") }
+            }
+            if (diagStatus.isNotEmpty()) Text(diagStatus, fontSize = 12.sp, color = muted())
+        }
         Text("These settings are kept on this phone.", fontSize = 11.sp, color = muted(), modifier = Modifier.padding(bottom = 16.dp))
     }
 }
@@ -240,4 +277,34 @@ fun LevelMeter(db: Float, line: Float?) {
             Box(Modifier.offset(x = x - 1.dp).width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.onSurface))
         }
     }
+}
+
+private fun voiceDiagText(ctx: Context): String = buildString {
+    appendLine("Action Tunnel Diagnostics Report")
+    appendLine("Generated (ISO): ${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())}")
+    appendLine("Interface: Action Tunnel Android App")
+    val pkg = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown" } catch (_: Exception) { "unknown" }
+    appendLine("App Version: $pkg")
+    appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+    appendLine()
+    appendLine("=== Voice Settings & State ===")
+    appendLine("Connected: ${NativeVoice.connected}")
+    appendLine("Owner: ${NativeVoice.owner}")
+    appendLine("Mode: ${VoiceCfg.mode}")
+    appendLine("VAD dB: ${VoiceCfg.vad.toInt()}")
+    appendLine("Hold ms: ${VoiceCfg.holdMs}")
+    appendLine("Bitrate: ${VoiceCfg.bitrate} bps")
+    appendLine("Echo cancellation: ${VoiceCfg.echo}")
+    appendLine("Noise suppression: ${VoiceCfg.noise}")
+    appendLine("Auto gain: ${VoiceCfg.agc}")
+    appendLine("Call audio stream: ${VoiceCfg.callStream}")
+    appendLine("Input device: ${VoiceCfg.input.ifEmpty { "auto" }}")
+    appendLine("Output volume: ${(VoiceCfg.outVol * 100).toInt()}%")
+    appendLine("Share sound enabled: ${VoiceCfg.shareSound}")
+    appendLine("Muted: ${NativeVoice.muted}")
+    appendLine("Deafened: ${NativeVoice.deaf}")
+    appendLine("Audio codecs: Opus 48kHz (mono voice, stereo screen share)")
+    val ins = VoiceCfg.inputs(ctx)
+    appendLine("Available inputs: ${ins.size} (${ins.joinToString { it.second }})")
 }

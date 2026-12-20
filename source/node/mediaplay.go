@@ -79,12 +79,18 @@ type mediaStream struct {
 	Copy  string `json:"copy,omitempty"` // the MSE codec string when it can go into MP4 as it is
 }
 
+type audioCodecOpt struct {
+	ID    string `json:"id"`    // query param value: aac, opus, mp3, flac
+	Codec string `json:"codec"` // MSE codec string: mp4a.40.2, opus, mp4a.6B, flac
+}
+
 type mediaProbe struct {
-	Dur   float64      `json:"dur"`
-	Video *mediaStream `json:"video,omitempty"`
-	Audio *mediaStream `json:"audio,omitempty"`
-	VX    string       `json:"vx"` // the codec string of a converted picture
-	AX    string       `json:"ax"` // and of converted sound
+	Dur    float64         `json:"dur"`
+	Video  *mediaStream    `json:"video,omitempty"`
+	Audio  *mediaStream    `json:"audio,omitempty"`
+	VX     string          `json:"vx"`               // the codec string of a converted picture
+	AX     string          `json:"ax"`               // and of default converted sound
+	AXOpts []audioCodecOpt `json:"axOpts,omitempty"` // browser-selectable audio codecs this ffmpeg can encode
 }
 
 var (
@@ -121,6 +127,7 @@ func parseProbe(out string) mediaProbe {
 		}
 	}
 	p.VX, p.AX = "avc1.640028", "mp4a.40.2"
+	p.AXOpts = []audioCodecOpt{{ID: "aac", Codec: "mp4a.40.2"}}
 	return p
 }
 
@@ -178,37 +185,117 @@ var ffEncoders = struct {
 	bin, list string
 }{}
 
-// h264Encoder picks an H.264 encoder this ffmpeg has: x264 where it is there, else the
-// system's own (Media Foundation on Windows, VideoToolbox, V4L2 on a Raspberry Pi).
-func h264Encoder(ff string) []string {
+func ffEncoderList(ff string) string {
 	ffEncoders.Lock()
-	if ffEncoders.bin != ff {
+	defer ffEncoders.Unlock()
+	if ffEncoders.bin != ff || ffEncoders.list == "" {
 		cmd := exec.Command(ff, "-hide_banner", "-encoders")
 		hideWindow(cmd)
-		out, _ := cmd.Output()
+		out, err := cmd.Output()
+		if err != nil || len(out) == 0 {
+			return ""
+		}
 		ffEncoders.bin, ffEncoders.list = ff, string(out)
 	}
-	list := ffEncoders.list
-	ffEncoders.Unlock()
+	return ffEncoders.list
+}
+
+// h264Encoder picks an H.264 encoder this ffmpeg has: x264 where it is there, else
+// openh264 or hardware encoders (NVENC, QSV, AMF, Media Foundation, VideoToolbox, VAAPI, V4L2).
+func h264Encoder(ff string) []string {
+	list := ffEncoderList(ff)
 	has := func(n string) bool { return strings.Contains(list, " "+n+" ") }
 	switch {
 	case has("libx264"):
 		return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-level", "4.0"}
 	case has("libopenh264"):
 		return []string{"-c:v", "libopenh264", "-b:v", "6M"}
+	case has("h264_nvenc"):
+		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-b:v", "6M"}
+	case has("h264_qsv"):
+		return []string{"-c:v", "h264_qsv", "-b:v", "6M"}
+	case has("h264_amf"):
+		return []string{"-c:v", "h264_amf", "-b:v", "6M"}
 	case has("h264_mf"):
 		return []string{"-c:v", "h264_mf", "-b:v", "6M", "-rate_control", "quality"}
 	case has("h264_videotoolbox"):
 		return []string{"-c:v", "h264_videotoolbox", "-b:v", "6M"}
+	case has("h264_vaapi"):
+		return []string{"-c:v", "h264_vaapi", "-b:v", "6M"}
 	case has("h264_v4l2m2m"):
 		return []string{"-c:v", "h264_v4l2m2m", "-b:v", "6M"}
 	}
 	return nil
 }
 
+// audioEncOptions returns browser-compatible audio transcode options supported by this ffmpeg.
+func audioEncOptions(ff string) []audioCodecOpt {
+	list := ffEncoderList(ff)
+	has := func(n string) bool { return strings.Contains(list, " "+n+" ") }
+	var out []audioCodecOpt
+	if has("libfdk_aac") || has("aac") || list == "" {
+		out = append(out, audioCodecOpt{ID: "aac", Codec: "mp4a.40.2"})
+	}
+	if has("libopus") {
+		out = append(out, audioCodecOpt{ID: "opus", Codec: "opus"})
+	}
+	if has("libmp3lame") {
+		out = append(out, audioCodecOpt{ID: "mp3", Codec: "mp4a.6B"})
+	}
+	if has("flac") {
+		out = append(out, audioCodecOpt{ID: "flac", Codec: "flac"})
+	}
+	if len(out) == 0 {
+		out = append(out, audioCodecOpt{ID: "aac", Codec: "mp4a.40.2"})
+	}
+	return out
+}
+
+func audioEncoderArgs(ff, want string) []string {
+	list := ffEncoderList(ff)
+	has := func(n string) bool { return strings.Contains(list, " "+n+" ") }
+	switch strings.ToLower(strings.TrimSpace(want)) {
+	case "opus":
+		if has("libopus") {
+			return []string{"-c:a", "libopus", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-strict", "-2"}
+		}
+	case "mp3":
+		if has("libmp3lame") {
+			return []string{"-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2"}
+		}
+	case "flac":
+		if has("flac") {
+			return []string{"-c:a", "flac", "-ac", "2"}
+		}
+	case "aac", "":
+		if has("libfdk_aac") {
+			return []string{"-c:a", "libfdk_aac", "-b:a", "192k", "-ac", "2"}
+		}
+		if has("aac") || list == "" {
+			return []string{"-c:a", "aac", "-b:a", "192k", "-ac", "2"}
+		}
+	}
+	// fallback to first available encoder
+	for _, opt := range audioEncOptions(ff) {
+		if opt.ID != strings.ToLower(strings.TrimSpace(want)) {
+			switch opt.ID {
+			case "aac":
+				return []string{"-c:a", "aac", "-b:a", "192k", "-ac", "2"}
+			case "opus":
+				return []string{"-c:a", "libopus", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-strict", "-2"}
+			case "mp3":
+				return []string{"-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2"}
+			case "flac":
+				return []string{"-c:a", "flac", "-ac", "2"}
+			}
+		}
+	}
+	return []string{"-c:a", "aac", "-b:a", "192k", "-ac", "2"}
+}
+
 // playArgs is the ffmpeg command line for the file from second t, the picture and the
-// sound copied (c) or converted (x).
-func playArgs(ff, in string, p mediaProbe, t float64, vm, am string) ([]string, error) {
+// sound copied (c) or converted (x). ac selects the target audio codec when converting.
+func playArgs(ff, in string, p mediaProbe, t float64, vm, am string, ac ...string) ([]string, error) {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if strings.HasPrefix(in, "http://") {
 		args = append(args, "-reconnect", "1", "-reconnect_on_network_error", "1")
@@ -240,7 +327,11 @@ func playArgs(ff, in string, p mediaProbe, t float64, vm, am string) ([]string, 
 		if am == "c" && p.Audio.Copy != "" {
 			args = append(args, "-c:a", "copy")
 		} else {
-			args = append(args, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
+			want := ""
+			if len(ac) > 0 {
+				want = ac[0]
+			}
+			args = append(args, audioEncoderArgs(ff, want)...)
 		}
 	}
 	// the MP4 muxer starts every output at 0 unless told not to (frag_discont, no edit list,
@@ -400,6 +491,10 @@ func (a *App) servePlay(ctx context.Context, cancel func(), w http.ResponseWrite
 	}
 	q := r.URL.Query()
 	if q.Get("probe") == "1" {
+		p.AXOpts = audioEncOptions(ff)
+		if len(p.AXOpts) > 0 {
+			p.AX = p.AXOpts[0].Codec
+		}
 		writeJSON(w, 200, p)
 		return
 	}
@@ -407,7 +502,7 @@ func (a *App) servePlay(ctx context.Context, cancel func(), w http.ResponseWrite
 	if t < 0 || (p.Dur > 0 && t > p.Dur) {
 		t = 0
 	}
-	args, err := playArgs(ff, in, p, t, q.Get("v"), q.Get("a"))
+	args, err := playArgs(ff, in, p, t, q.Get("v"), q.Get("a"), q.Get("ac"))
 	if err != nil {
 		fail(w, 415, err.Error())
 		return
