@@ -327,6 +327,7 @@ private fun ConnectionCard(node: JSONObject, autoType: String, save: (List<Pair<
     var prov by remember(key) { mutableStateOf(node.s("ddnsProvider")) }
     var domain by remember(key) { mutableStateOf(node.s("ddnsDomain")) }
     var token by remember(key) { mutableStateOf("") }
+    var ddnsUser by remember(key) { mutableStateOf(node.s("ddnsUser")) }
     var url by remember(key) { mutableStateOf(node.s("ddnsUrl")) }
     var laptop by remember(key) { mutableStateOf(node.b("laptop")) }
     var devType by remember(key) { mutableStateOf(node.s("deviceType")) }
@@ -350,13 +351,11 @@ private fun ConnectionCard(node: JSONObject, autoType: String, save: (List<Pair<
         if (AppState.nodeObj(key)?.s("os") == "synology" || node.s("webUiScheme").isNotEmpty() || isNasNode(key))
             SelectField("DSM opens with", scheme, listOf("" to "As DSM is set up", "https" to "HTTPS (5001)", "http" to "HTTP (5000)")) { scheme = it }
         Text("This device's own internet name: only for a device away from home. Leave it empty to use the cluster's (Cluster card above).", color = muted(), fontSize = 12.sp)
-        SelectField("Its own name kept up to date by", prov, listOf("" to "Kept up to date by my router (e.g. ASUS)", "duckdns" to "DuckDNS", "url" to "Another service (update address)")) { prov = it }
         OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Its own name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (node.s("ddnsToken") == "set") "DuckDNS token (saved; type to replace)" else "DuckDNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        DdnsFields(prov, { prov = it }, ddnsUser, { ddnsUser = it }, token, { token = it }, node.s("ddnsToken") == "set", null, {}, false, url, { url = it })
         Text("Changing how devices connect takes effect after a restart; you'll be asked.", color = muted(), fontSize = 12.sp)
         Button({
-            save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "deviceType" to devType, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, if (token.isNotEmpty()) "ddnsToken" to token else null))
+            save(listOfNotNull("mode" to mode, "upnp" to upnp, "laptop" to laptop, "deviceType" to devType, "webUiScheme" to scheme, "ddnsProvider" to prov, "ddnsDomain" to domain, "ddnsUrl" to url, "ddnsUser" to ddnsUser, if (token.isNotEmpty()) "ddnsToken" to token else null))
         }, Modifier.fillMaxWidth()) { Text("Save connection settings") }
     }
 }
@@ -543,6 +542,8 @@ private fun SiteCard() {
     var prov by remember { mutableStateOf(st.s("ddnsProvider")) }
     var token by remember { mutableStateOf("") }
     var url by remember { mutableStateOf(st.s("ddnsUrl")) }
+    var ddnsUser by remember { mutableStateOf(st.s("ddnsUser")) }
+    var ddnsKey by remember { mutableStateOf("") }
     val order = st.a("relayOrder").strs()
     var pref by remember { mutableStateOf(order.getOrNull(0) ?: "") }
     var fb by remember { mutableStateOf(order.getOrNull(1) ?: "") }
@@ -556,9 +557,7 @@ private fun SiteCard() {
         Text("Cluster", fontWeight = FontWeight.SemiBold)
         Text("One internet name for the home, used by every device and phone away from home. Whichever device is the Cluster Master keeps it up to date.", color = muted(), fontSize = 12.sp)
         OutlinedTextField(ddns, { ddns = it.trim() }, label = { Text("Cluster's internet name, e.g. myhome.asuscomm.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service", "duckdns" to "Action Tunnel, Duck DNS", "url" to "Action Tunnel, update address")) { prov = it }
-        if (prov == "duckdns") OutlinedTextField(token, { token = it.trim() }, label = { Text(if (st.s("ddnsToken") == "set") "Duck DNS token (saved; type to replace)" else "Duck DNS token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (prov == "url") OutlinedTextField(url, { url = it.trim() }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        DdnsFields(prov, { prov = it }, ddnsUser, { ddnsUser = it }, token, { token = it }, st.s("ddnsToken") == "set", ddnsKey, { ddnsKey = it }, st.s("ddnsKey") == "set", url, { url = it })
         SelectField("Preferred Cluster Master", pref, listOf("" to "Automatic (agent first)") + opts) { pref = it }
         SelectField("Fallback Cluster Master", fb, listOf("" to "Automatic") + opts) { fb = it }
         Text("Outside ports: only when you forwarded a port on the router to a different number. Away from home, devices use the internet name with these numbers. Empty = the same number.", color = muted(), fontSize = 12.sp)
@@ -572,10 +571,52 @@ private fun SiteCard() {
                 try {
                     val body = jobj("ddns" to ddns, "ddnsProvider" to prov, "ddnsUrl" to url, "relayOrder" to org.json.JSONArray(listOf(pref, fb).filter { it.isNotEmpty() }.distinct()))
                     if (token.isNotEmpty()) body.put("ddnsToken", token)
+                    if (ddnsKey.isNotEmpty()) body.put("ddnsKey", ddnsKey)
+                    body.put("ddnsUser", ddnsUser)
                     body.put("outPorts", jobj("voice" to (outVoice.toIntOrNull() ?: 0), "vpn" to (outVpn.toIntOrNull() ?: 0), "turn" to (outTurn.toIntOrNull() ?: 0)))
                     AppState.api("POST", "/api/site/settings", body); AppState.toast("Cluster settings saved"); AppState.refresh()
                 } finally { busy = false }
             }
         }, Modifier.fillMaxWidth(), enabled = !busy && AppState.can("devices.config")) { Text("Save cluster settings") }
     }
+}
+
+
+/** A free dynamic DNS service (the server's ddns_providers.go; the web page's DDNS_PROVS). */
+data class DdnsProv(val id: String, val name: String, val signup: String, val login: String, val keys: String, val user: String?, val tok: String, val key: String?, val txt: Boolean, val where: String)
+
+val DDNS_PROVS = listOf(
+    DdnsProv("duckdns", "Duck DNS", "https://www.duckdns.org/", "https://www.duckdns.org/", "", null, "Token", null, true, "The token is at the top of your duckdns.org page."),
+    DdnsProv("desec", "deSEC", "https://desec.io/signup", "https://desec.io/login", "https://desec.io/tokens", null, "Token", null, true, "Free names under dedyn.io; the token is shown when the account is made."),
+    DdnsProv("dynu", "Dynu", "https://www.dynu.com/en-US/ControlPanel/CreateAccount", "https://www.dynu.com/en-US/ControlPanel", "https://www.dynu.com/en-US/ControlPanel/APICredentials", "Dynu user name", "Dynu password (or IP update password)", "API key (for the certificate)", true, "Add the name under DDNS Services; the API key is under API Credentials."),
+    DdnsProv("dynv6", "dynv6", "https://dynv6.com/users/sign_up", "https://dynv6.com/users/sign_in", "https://dynv6.com/keys", null, "HTTP token", null, true, "Create a zone, then copy an HTTP token from Keys."),
+    DdnsProv("ipv64", "IPv64", "https://ipv64.net/account", "https://ipv64.net/account", "https://ipv64.net/dyndns", null, "Domain update token", "Account API key (for the certificate)", true, "The update token is on the DynDNS page, the API key under Account."),
+    DdnsProv("freemyip", "FreeMyIP", "https://freemyip.com/", "https://freemyip.com/", "", null, "Token", null, true, "Claim a name on freemyip.com; no account needed."),
+    DdnsProv("cloudflare", "Cloudflare (your own domain)", "https://dash.cloudflare.com/sign-up", "https://dash.cloudflare.com/login", "https://dash.cloudflare.com/profile/api-tokens", null, "API token (Zone › DNS › Edit)", null, true, "Make an API token with the Edit zone DNS template."),
+    DdnsProv("noip", "No-IP", "https://www.noip.com/sign-up", "https://www.noip.com/login", "https://my.noip.com/dynamic-dns", "No-IP user name or email", "Password", null, false, "Free names must be confirmed every 30 days. Certificates use port 443 or 80."),
+    DdnsProv("freedns", "FreeDNS (afraid.org)", "https://freedns.afraid.org/signup/", "https://freedns.afraid.org/zc.php?step=1", "https://freedns.afraid.org/dynamic/v2/", null, "Update token (or the v2 update link)", null, false, "Copy the v2 update link from Dynamic DNS. Certificates use port 443 or 80."),
+    DdnsProv("ydns", "YDNS", "https://ydns.io/signup", "https://ydns.io/login", "https://ydns.io/user/api", "API user name", "API secret", null, false, "The API user name and secret are on the API page. Certificates use port 443 or 80."),
+)
+
+/** The "Kept up to date by" picker and the boxes and links of the chosen service. key == null: no certificate key box. */
+@Composable
+fun DdnsFields(prov: String, setProv: (String) -> Unit, user: String, setUser: (String) -> Unit, token: String, setToken: (String) -> Unit, tokenSaved: Boolean,
+               key: String?, setKey: (String) -> Unit, keySaved: Boolean, url: String, setUrl: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val saved = { l: String, set: Boolean -> if (set) "$l (saved; type to replace)" else l }
+    SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service") + DDNS_PROVS.map { it.id to "Action Tunnel, ${it.name}" } + listOf("url" to "Action Tunnel, update address")) { setProv(it) }
+    val p = DDNS_PROVS.find { it.id == prov }
+    if (p != null) {
+        if (p.user != null) OutlinedTextField(user, { setUser(it.trim()) }, label = { Text(p.user) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(token, { setToken(it.trim()) }, label = { Text(saved(p.tok, tokenSaved)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (p.key != null && key != null) OutlinedTextField(key, { setKey(it.trim()) }, label = { Text(saved(p.key, keySaved)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text(p.where + if (p.txt && key != null) " The HTTPS certificate can come through this sign-in (Cluster › HTTPS certificate on the web page)." else "", color = muted(), fontSize = 12.sp)
+        val open = { u: String -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (p.signup == p.login) OutlinedButton({ open(p.signup) }) { Text("Open ${p.name.substringBefore(" (")}") }
+            else { OutlinedButton({ open(p.signup) }) { Text("Sign up") }; OutlinedButton({ open(p.login) }) { Text("Sign in") } }
+            if (p.keys.isNotEmpty()) TextButton({ open(p.keys) }) { Text("Keys") }
+        }
+    }
+    if (prov == "url") OutlinedTextField(url, { setUrl(it.trim()) }, label = { Text("Update address ({ip} is replaced)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 }

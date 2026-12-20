@@ -135,7 +135,7 @@ func (a *App) wipeSite(why string) {
 	a.leaveLocked()
 	a.node.Folders = nil
 	a.node.Mode, a.node.UPnP = "direct", true // the install defaults (0.8.8)
-	a.node.DDNSDomain, a.node.DDNSProv, a.node.DDNSToken, a.node.DDNSURL = "", "", "", ""
+	a.node.DDNSDomain, a.node.DDNSProv, a.node.DDNSToken, a.node.DDNSURL, a.node.DDNSUser = "", "", "", "", ""
 	a.node.PublicPort = 0
 	a.node.Pending = map[string]PendingChange{}
 	a.node.WakeMACs = nil
