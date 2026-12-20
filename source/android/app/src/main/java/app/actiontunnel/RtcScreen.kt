@@ -356,7 +356,9 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
             pcSent = p.optDouble("sent", -1.0)
-            perf = "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding (${when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }}): ${p.s("enc")} ms · sent ${p.s("sent")} of ${p.s("want")} a second"
+            val cn = when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }
+            perf = (if (p.s("via") == "ffmpeg") "Capture and encoding: ffmpeg on the PC ($cn), ${p.s("path")}, ${p.s("size")}"
+                else "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding ($cn): ${p.s("enc")} ms") + " · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
         j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
