@@ -30,9 +30,17 @@ func (a *App) externalSecretsLocked() []extSecret {
 		out = append(out, extSecret{What: "Your push server", Do: "The external push gateway key was not rotated by the recovery: change the push key by hand on your push server and restart it",
 			In: "#/settings/notifications", Txt: "Settings › Notifications"})
 	}
-	if st.DDNSToken != "" || a.node.DDNSToken != "" {
-		out = append(out, extSecret{What: "Duck DNS token", Do: "Make a new token on Duck DNS (it could move your home's internet name elsewhere)",
-			Link: "https://www.duckdns.org/", In: "#/settings/connection", Txt: "Settings › Connection"})
+	if st.DDNSToken != "" || st.DDNSKey != "" || a.node.DDNSToken != "" {
+		prov := st.DDNSProv
+		if prov == "" || st.DDNSToken == "" {
+			prov = a.node.DDNSProv
+		}
+		name, link := ddnsProvName(prov), ddnsLinks[prov]
+		if prov == "" || prov == "url" {
+			name, link = "dynamic DNS", ""
+		}
+		out = append(out, extSecret{What: name + " sign-in", Do: "Make a new token, key or password on " + name + " (it could move your home's internet name elsewhere)",
+			Link: link, In: "#/settings/connection", Txt: "Settings › Connection"})
 	}
 	if st.SMTP != nil && st.SMTP["pass"] != "" {
 		out = append(out, extSecret{What: "Email for alerts (" + st.SMTP["user"] + ")", Do: "Change the password or app password of that mailbox",

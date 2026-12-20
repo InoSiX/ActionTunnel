@@ -340,7 +340,7 @@ func (a *App) hDiagBundle(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 	out := map[string]any{
 		"generated": time.Now().Unix(), "version": version, "generatedBy": c.Name,
-		"redacted":    []string{"siteKey", "prevKeys", "ddnsToken", "ddnsUrl", "publicIpUrl", "vpnPrivateKeys", "tokenOverride", "passwordHashes", "deviceSecrets", "sessionTokens"},
+		"redacted":    []string{"siteKey", "prevKeys", "ddnsToken", "ddnsKey", "ddnsUrl", "publicIpUrl", "vpnPrivateKeys", "tokenOverride", "passwordHashes", "deviceSecrets", "sessionTokens"},
 		"site":        site,
 		"thisNode":    thisNode,
 		"devices":     devices,

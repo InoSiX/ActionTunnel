@@ -1472,34 +1472,23 @@ func (a *App) hReachReset(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func (a *App) updateDDNS(ip string) {
 	a.mu.Lock()
-	prov, dom, tok, u := a.node.DDNSProv, a.node.DDNSDomain, a.node.DDNSToken, a.node.DDNSURL
+	prov, dom, user, tok, u := a.node.DDNSProv, a.node.DDNSDomain, a.node.DDNSUser, a.node.DDNSToken, a.node.DDNSURL
 	// the site's name is kept up to date by whichever device holds the relay (0.6.3)
 	if st := a.settings(); dom == "" && st.DDNS != "" && a.relayHolder() == a.node.NodeID {
-		prov, dom, tok, u = st.DDNSProv, st.DDNS, st.DDNSToken, st.DDNSURL
+		prov, dom, user, tok, u = st.DDNSProv, st.DDNS, st.DDNSUser, st.DDNSToken, st.DDNSURL
 	}
 	a.mu.Unlock()
-	var target string
-	switch prov {
-	case "duckdns":
-		sub := strings.TrimSuffix(dom, ".duckdns.org")
-		target = "https://www.duckdns.org/update?domains=" + url.QueryEscape(sub) + "&token=" + url.QueryEscape(tok) + "&ip=" + url.QueryEscape(ip)
-	case "url":
-		target = strings.ReplaceAll(u, "{ip}", url.QueryEscape(ip))
-	default:
+	if prov == "" {
 		return
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(target)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := ddnsUpdate(ctx, prov, dom, user, tok, u, ip)
 	netState.Lock()
 	defer netState.Unlock()
-	if err != nil {
-		netState.ddnsErr = err.Error()
-		return
-	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-	resp.Body.Close()
 	netState.ddnsErr = ""
-	if resp.StatusCode != 200 || strings.HasPrefix(strings.TrimSpace(string(b)), "KO") {
-		netState.ddnsErr = "the dynamic DNS service refused the update: " + strings.TrimSpace(string(b))
+	if err != nil {
+		netState.ddnsErr = ddnsProvName(prov) + ": " + err.Error()
 	}
 }
 

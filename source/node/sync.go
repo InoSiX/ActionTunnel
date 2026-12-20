@@ -409,6 +409,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		safe := *st
 		safe.PushKey = ""
 		safe.DDNSToken = map[bool]string{true: "set", false: ""}[st.DDNSToken != ""]
+		safe.DDNSKey = map[bool]string{true: "set", false: ""}[st.DDNSKey != ""]
 		safe.UpdateToken = map[bool]string{true: "set", false: ""}[st.UpdateToken != ""]
 		if safe.SMTP != nil {
 			sm := map[string]string{}
@@ -449,7 +450,7 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if k == "pushKey" || (k == "roles" && !c.U.Master) {
 			continue
 		}
-		if k == "ddnsToken" {
+		if k == "ddnsToken" || k == "ddnsKey" {
 			var t string
 			json.Unmarshal(v, &t)
 			if t == "set" || t == "" {

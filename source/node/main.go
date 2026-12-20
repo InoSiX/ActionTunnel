@@ -145,6 +145,7 @@ type NodeConf struct {
 	PublicPort  int    `json:"publicPort,omitempty"` // router's outside port, when it differs from Port
 	DDNSToken   string `json:"ddnsToken"`
 	DDNSURL     string `json:"ddnsUrl"`
+	DDNSUser    string `json:"ddnsUser,omitempty"`
 	PublicIPURL string `json:"publicIpUrl"`
 	HomeNet     string `json:"homeNet"`
 

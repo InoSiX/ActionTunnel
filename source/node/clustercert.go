@@ -53,7 +53,7 @@ type ClusterCertCfg struct {
 	ACMEURL      string   `json:"acmeUrl,omitempty"`      // the ACME directory, for "custom"
 	ACMEEmail    string   `json:"acmeEmail,omitempty"`    // the account's contact (needed by ZeroSSL)
 	ACMENames    []string `json:"acmeNames,omitempty"`    // "" = the cluster's internet name (DDNS)
-	ACMEChal     string   `json:"acmeChal,omitempty"`     // "auto" (default), "tls", "http", "cloudflare", "duckdns"
+	ACMEChal     string   `json:"acmeChal,omitempty"`     // "auto" (default), "tls", "http", "ddns", or a DNS service id (ddns_providers.go)
 	ACMEDNSToken string   `json:"acmeDnsToken,omitempty"` // the DNS host's API token
 	EABKid       string   `json:"eabKid,omitempty"`       // external account binding (ZeroSSL, Google, others)
 	EABHMAC      string   `json:"eabHmac,omitempty"`
@@ -588,6 +588,10 @@ func (a *App) hClusterCertSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		if err := acmeCheckCfg(&in, a.acmeNamesLocked(in)); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		if err := acmeDDNSCheck(&in, a.settings()); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}

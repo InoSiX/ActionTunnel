@@ -301,9 +301,11 @@ type SiteSettings struct {
 	Deploy       []DeployLink `json:"deploy,omitempty"`    // extra packages for Deployment > Deploy On
 	// the site's internet name (0.6.3): one name for the home, kept up to date by the relay holder
 	DDNS      string `json:"ddns,omitempty"`
-	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", duckdns, url
+	DDNSProv  string `json:"ddnsProvider,omitempty"` // "", a service in ddns_providers.go, url
 	DDNSToken string `json:"ddnsToken,omitempty"`
 	DDNSURL   string `json:"ddnsUrl,omitempty"`
+	DDNSUser  string `json:"ddnsUser,omitempty"` // No-IP, YDNS, Dynu sign-in name
+	DDNSKey   string `json:"ddnsKey,omitempty"`  // Dynu/IPv64 API key, only for certificates
 	// OutPorts (0.7.6): the router's outside ports, when they were forwarded by hand to
 	// different numbers: "voice" (TCP, to 64738), "vpn" (UDP, to 47112), "turn" (UDP, remote
 	// screens). Absent or 0: the same number outside as inside.

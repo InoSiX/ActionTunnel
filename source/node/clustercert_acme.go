@@ -15,9 +15,13 @@ package main
 //     device's own port works too);
 //   - "http": HTTP-01 on outside port 80, mapped by UPnP for the minute the check takes
 //     to a small listener on the device (port+8); without UPnP, forward TCP 80 there;
-//   - "cloudflare" / "duckdns": DNS-01, a TXT record set through the DNS host's API (no
-//     port needs to be open, and wildcard names work).
-// "auto" (the default) tries the front door's 443 when it is on this device, then port 80.
+//   - a DNS service's id ("cloudflare", "duckdns", "desec", "dynu", "dynv6", "ipv64",
+//     "freemyip", ddns_providers.go): DNS-01, a TXT record set through the service's API
+//     (no port needs to be open, and wildcard names work);
+//   - "ddns": the same through the service that keeps the internet name, with its saved
+//     sign-in (Settings › Cluster › Connection).
+// "auto" (the default) tries the internet name's DNS service when it can set TXT records,
+// then the front door's 443 when it is on this device, then port 80.
 //
 // The account key and the certificate's key stay on the Cluster Master (and the copy the
 // Secondary keeps, as for the router's certificate).
@@ -122,12 +126,14 @@ func acmeCheckCfg(c *ClusterCertCfg, names []string) error {
 	}
 	switch c.acmeChal() {
 	case "auto", "tls", "http":
-	case "cloudflare", "duckdns":
+	case "ddns": // the internet name's service and sign-in (checked by acmeDDNSCheck)
+	default:
+		if p, ok := ddnsProvs[c.acmeChal()]; !ok || !p.TXT {
+			return errors.New("unknown way of proving the name")
+		}
 		if c.ACMEDNSToken == "" {
 			return errors.New("the DNS host's API token is needed")
 		}
-	default:
-		return errors.New("unknown way of proving the name")
 	}
 	if len(names) == 0 {
 		return errors.New("no name to ask for: type the cluster's internet name, or set the DDNS name first")
@@ -141,10 +147,10 @@ func acmeCheckCfg(c *ClusterCertCfg, names []string) error {
 			return fmt.Errorf("%q is not an internet name", n)
 		}
 		if strings.HasPrefix(n, "*.") && !c.dnsChal() {
-			return fmt.Errorf("%s: wildcard names can only be proven through DNS (Cloudflare or DuckDNS)", n)
+			return fmt.Errorf("%s: wildcard names can only be proven through DNS (a DNS service with an API)", n)
 		}
-		if c.acmeChal() == "duckdns" && !strings.HasSuffix(bare, ".duckdns.org") {
-			return fmt.Errorf("%s is not a duckdns.org name", n)
+		if p := ddnsProvs[c.acmeChal()]; p.Suffix != "" && !strings.HasSuffix(bare, p.Suffix) {
+			return fmt.Errorf("%s is not a %s name", n, strings.TrimPrefix(p.Suffix, "."))
 		}
 	}
 	if c.acmeCA() == "zerossl" && c.EABKid == "" && c.ACMEEmail == "" {
@@ -160,7 +166,34 @@ func acmeCheckCfg(c *ClusterCertCfg, names []string) error {
 }
 
 func (c *ClusterCertCfg) dnsChal() bool {
-	return c.acmeChal() == "cloudflare" || c.acmeChal() == "duckdns"
+	ch := c.acmeChal()
+	return ch == "ddns" || (ch != "url" && ddnsProvs[ch].TXT)
+}
+
+// acmeDDNSCheck: "ddns" needs an internet name kept by a service that can set TXT records.
+func acmeDDNSCheck(c *ClusterCertCfg, st *SiteSettings) error {
+	if c.acmeChal() != "ddns" {
+		return nil
+	}
+	if st == nil || st.DDNSProv == "" || !ddnsProvs[st.DDNSProv].TXT {
+		return errors.New("the internet name is not kept by a DNS service that can prove it (Duck DNS, deSEC, Dynu, dynv6, IPv64, FreeMyIP or Cloudflare): choose one under Internet name (DDNS) first")
+	}
+	if ddnsTXTCred(st.DDNSProv, st.DDNSToken, st.DDNSKey) == "" {
+		return errors.New(ddnsProvName(st.DDNSProv) + " needs its API key for certificates: add it under Internet name (DDNS)")
+	}
+	return nil
+}
+
+// acmeDNSWay: the service and secret that set the TXT record for a way.
+func (a *App) acmeDNSWay(cfg ClusterCertCfg, way string) (string, string) {
+	if way == "ddns" {
+		st := a.settings()
+		if st == nil {
+			return "", ""
+		}
+		return st.DDNSProv, ddnsTXTCred(st.DDNSProv, st.DDNSToken, st.DDNSKey)
+	}
+	return way, cfg.ACMEDNSToken
 }
 
 // ---------- renewal ----------
@@ -248,7 +281,7 @@ func (a *App) ccACME(slot string, cfg ClusterCertCfg, now bool) error {
 
 // acmeObtain orders a certificate, trying each way of proving the names in turn.
 func (a *App) acmeObtain(cfg ClusterCertCfg, names []string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	cl, err := a.acmeClient(ctx, cfg)
 	if err != nil {
@@ -257,6 +290,10 @@ func (a *App) acmeObtain(cfg ClusterCertCfg, names []string) ([]byte, []byte, er
 	var ways []string
 	switch ch := cfg.acmeChal(); ch {
 	case "auto":
+		// 1.0.x: the internet name's own DNS service first, when it can prove the name
+		if st := a.settings(); st != nil && st.DDNSProv != "" && ddnsProvs[st.DDNSProv].TXT && ddnsTXTCred(st.DDNSProv, st.DDNSToken, st.DDNSKey) != "" {
+			ways = append(ways, "ddns")
+		}
 		fd.Lock()
 		fdOn := fd.listening != 0
 		fd.Unlock()
@@ -287,10 +324,11 @@ func acmeWayName(way string) string {
 		return "port 443"
 	case "http":
 		return "port 80"
-	case "cloudflare":
-		return "Cloudflare DNS"
-	case "duckdns":
-		return "DuckDNS"
+	case "ddns":
+		return "the internet name's DNS service"
+	}
+	if p, ok := ddnsProvs[way]; ok {
+		return p.Name + " DNS"
 	}
 	return way
 }
@@ -432,7 +470,10 @@ func (a *App) acmeOrder(ctx context.Context, cl *acme.Client, cfg ClusterCertCfg
 		}
 		stop = append(stop, done)
 	}
-	typ := map[string]string{"tls": "tls-alpn-01", "http": "http-01", "cloudflare": "dns-01", "duckdns": "dns-01"}[way]
+	typ := map[string]string{"tls": "tls-alpn-01", "http": "http-01"}[way]
+	if typ == "" {
+		typ = "dns-01"
+	}
 	for _, zu := range order.AuthzURLs { // one at a time: DuckDNS keeps one TXT record per name
 		z, err := cl.GetAuthorization(ctx, zu)
 		if err != nil {
@@ -528,25 +569,24 @@ func (a *App) acmePrepare(ctx context.Context, cl *acme.Client, cfg ClusterCertC
 			delete(acmeHTTP.m, path)
 			acmeHTTP.Unlock()
 		}, nil
-	case "cloudflare", "duckdns":
+	default:
 		val, err := cl.DNS01ChallengeRecord(ch.Token)
 		if err != nil {
 			return nil, err
 		}
 		rec := "_acme-challenge." + strings.TrimPrefix(name, "*.")
-		var undo func()
-		if way == "cloudflare" {
-			undo, err = cloudflareTXT(ctx, cfg.ACMEDNSToken, rec, val)
-		} else {
-			undo, err = duckDNSTXT(ctx, cfg.ACMEDNSToken, name, val)
-		}
+		prov, cred := a.acmeDNSWay(cfg, way)
+		undo, err := ddnsTXT(ctx, prov, cred, name, rec, val)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", acmeWayName(way), err)
 		}
-		waitTXT(ctx, rec, val, 2*time.Minute)
+		wait := 2 * time.Minute
+		if prov == "desec" { // deSEC publishes within about a minute; its TTL is an hour
+			wait = 3 * time.Minute
+		}
+		waitTXT(ctx, rec, val, wait)
 		return undo, nil
 	}
-	return nil, errors.New("unknown way of proving the name")
 }
 
 func subjectFor(names []string) (s pkix.Name) {
@@ -632,67 +672,94 @@ func (a *App) acmeHTTPStart() (func(), error) {
 
 var cloudflareAPI = "https://api.cloudflare.com/client/v4"
 
-// cloudflareTXT adds the TXT record with an API token (Zone › DNS › Edit).
-func cloudflareTXT(ctx context.Context, token, rec, val string) (func(), error) {
-	call := func(method, path string, in any, out any) error {
-		var body io.Reader
-		if in != nil {
-			b, _ := json.Marshal(in)
-			body = strings.NewReader(string(b))
-		}
-		req, _ := http.NewRequestWithContext(ctx, method, cloudflareAPI+path, body)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		var env struct {
-			Success bool                       `json:"success"`
-			Errors  []struct{ Message string } `json:"errors"`
-			Result  json.RawMessage            `json:"result"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil {
-			return fmt.Errorf("unexpected answer (%s)", resp.Status)
-		}
-		if !env.Success {
-			msg := resp.Status
-			if len(env.Errors) > 0 {
-				msg = env.Errors[0].Message
-			}
-			return errors.New(msg)
-		}
-		if out != nil {
-			return json.Unmarshal(env.Result, out)
-		}
-		return nil
+// cfCall: one Cloudflare API call with an API token.
+func cfCall(ctx context.Context, token, method, path string, in any, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = strings.NewReader(string(b))
 	}
-	// the zone: the longest parent of the name Cloudflare holds
-	zone := ""
-	labels := strings.Split(rec, ".")
-	for i := 1; i < len(labels)-1 && zone == ""; i++ {
+	req, _ := http.NewRequestWithContext(ctx, method, cloudflareAPI+path, body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var env struct {
+		Success bool                       `json:"success"`
+		Errors  []struct{ Message string } `json:"errors"`
+		Result  json.RawMessage            `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil {
+		return fmt.Errorf("unexpected answer (%s)", resp.Status)
+	}
+	if !env.Success {
+		msg := resp.Status
+		if len(env.Errors) > 0 {
+			msg = env.Errors[0].Message
+		}
+		return errors.New(msg)
+	}
+	if out != nil {
+		return json.Unmarshal(env.Result, out)
+	}
+	return nil
+}
+
+// cfZone: the zone holding the name (the longest parent Cloudflare has).
+func cfZone(ctx context.Context, token, name string) (string, error) {
+	labels := strings.Split(name, ".")
+	for i := 0; i < len(labels)-1; i++ {
 		var zs []struct{ ID string }
-		if err := call("GET", "/zones?name="+url.QueryEscape(strings.Join(labels[i:], ".")), nil, &zs); err != nil {
-			return nil, err
+		if err := cfCall(ctx, token, "GET", "/zones?name="+url.QueryEscape(strings.Join(labels[i:], ".")), nil, &zs); err != nil {
+			return "", err
 		}
 		if len(zs) > 0 {
-			zone = zs[0].ID
+			return zs[0].ID, nil
 		}
 	}
-	if zone == "" {
-		return nil, fmt.Errorf("no Cloudflare zone for %s with that token", strings.TrimPrefix(rec, "_acme-challenge."))
+	return "", fmt.Errorf("no Cloudflare zone for %s with that token", strings.TrimPrefix(name, "_acme-challenge."))
+}
+
+// cloudflareTXT adds the TXT record with an API token (Zone › DNS › Edit).
+func cloudflareTXT(ctx context.Context, token, rec, val string) (func(), error) {
+	zone, err := cfZone(ctx, token, rec)
+	if err != nil {
+		return nil, err
 	}
 	var made struct{ ID string }
-	if err := call("POST", "/zones/"+zone+"/dns_records", map[string]any{"type": "TXT", "name": rec, "content": val, "ttl": 60}, &made); err != nil {
+	if err := cfCall(ctx, token, "POST", "/zones/"+zone+"/dns_records", map[string]any{"type": "TXT", "name": rec, "content": val, "ttl": 60}, &made); err != nil {
 		return nil, err
 	}
 	return func() {
 		ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		ctx = ctx2
-		call("DELETE", "/zones/"+zone+"/dns_records/"+made.ID, nil, nil)
+		cfCall(ctx2, token, "DELETE", "/zones/"+zone+"/dns_records/"+made.ID, nil, nil)
 	}, nil
+}
+
+// cloudflareA points the name's A record at ip (made when missing), for DDNS.
+func cloudflareA(ctx context.Context, token, name, ip string) error {
+	zone, err := cfZone(ctx, token, name)
+	if err != nil {
+		return err
+	}
+	var recs []struct {
+		ID      string `json:"id"`
+		Content string `json:"content"`
+	}
+	if err := cfCall(ctx, token, "GET", "/zones/"+zone+"/dns_records?type=A&name="+url.QueryEscape(name), nil, &recs); err != nil {
+		return err
+	}
+	if len(recs) == 0 {
+		return cfCall(ctx, token, "POST", "/zones/"+zone+"/dns_records", map[string]any{"type": "A", "name": name, "content": ip, "ttl": 120, "proxied": false}, nil)
+	}
+	if recs[0].Content == ip {
+		return nil
+	}
+	return cfCall(ctx, token, "PATCH", "/zones/"+zone+"/dns_records/"+recs[0].ID, map[string]any{"content": ip}, nil)
 }
 
 var duckDNSAPI = "https://www.duckdns.org/update"
