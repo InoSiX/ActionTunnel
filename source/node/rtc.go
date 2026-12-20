@@ -230,6 +230,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Monitor int    `json:"monitor"`
 		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
 		Codec   string `json:"codec"`  // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
+		Cursor  *bool  `json:"cursor"` // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -313,35 +314,19 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		if err == nil {
 			if snd, err := pc.AddTrack(tr); err == nil {
 				s.video = tr
-				go func() { // the viewer asks for a fresh key frame after a loss (PLI/FIR), and reports packet loss (RR)
-					var lastBW time.Time
+				go func() { // the viewer asks for a fresh key frame after a loss (PLI/FIR)
 					for {
 						pkts, _, err := snd.ReadRTCP()
 						if err != nil {
 							return
 						}
-						maxLoss := -1
 						for _, p := range pkts {
-							switch rp := p.(type) {
+							switch p.(type) {
 							case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 								select {
 								case s.input <- `{"t":"kf"}`:
 								default:
 								}
-							case *rtcp.ReceiverReport:
-								for _, rr := range rp.Reports {
-									if int(rr.FractionLost) > maxLoss {
-										maxLoss = int(rr.FractionLost)
-									}
-								}
-							}
-						}
-						if maxLoss >= 0 && time.Since(lastBW) >= 750*time.Millisecond {
-							lastBW = time.Now()
-							lossPct := float64(maxLoss) * 100.0 / 256.0
-							select {
-							case s.input <- fmt.Sprintf(`{"t":"bw","loss":%.1f}`, lossPct):
-							default:
 							}
 						}
 					}
@@ -368,7 +353,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
 	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
-		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor}
+		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor, "cursor": in.Cursor == nil || *in.Cursor}
 	if s.video != nil {
 		ov["codec"] = vcodec
 		if e := encs[vcodec]; e != "" {

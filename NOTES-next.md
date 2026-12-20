@@ -12,3 +12,20 @@
 - Windows' Network view gets each device's kind as its PnP-X category (and maker and model), so File Explorer can group them by Category instead of "Unspecified".
 - The kind and maker also show on "Devices on this network".
 - "Announced to the home network": both lists (with and without a web page) now have the same columns at the same widths, and Select all / Deselect all sit on the left above the checkboxes.
+- **Remote screen from a Windows PC is faster and sharper again.**
+  - The 1.0.0 change to remote screen video (hardware H.264 through ffmpeg, the new frame pipe and automatic bitrate drops) is undone: it left ghosting behind moving things and was slower. Video goes back to how it was before.
+  - Kept from that change: the AV1, VP9 and VP8 encoder settings and the better encoder check, which tells you why a codec is greyed out when ffmpeg is installed but its encoder fails.
+  - Fast screen capture (Desktop Duplication) now really works. A wrong interface ID made it fail every time, so every picture came from the slow GDI copy, and the status tip said "no IDXGIOutput1 (Windows 7?)". It is built into Windows 8 and later, so there is nothing to install.
+  - Only one mouse pointer. The PC no longer draws its pointer into the picture when the viewer has a mouse of its own; touch screens still get the drawn pointer.
+
+## Watch Together, voice and screen share in phone web browsers
+Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox, on the guest link page and the signed-in web page.
+- **iPhone: videos that never started.** iPhones load nothing until a video is played, so a guest saw a black picture with no button. After a moment the page now tries to play and shows **Join the playback** when the phone wants a tap.
+- **iPhone: MKV, AVI and other files that need converting now play.** iPhones have no MediaSource, only ManagedMediaSource (iOS 17.1 and later), so the convert-as-it-plays fallback failed with "cannot be played". It now uses ManagedMediaSource, pauses the stream when the phone asks, and restarts from the right place if the phone drops buffered video. Older iPhones get a clear "update to iOS 17.1" message.
+- **Sound but a black picture (HEVC/H.265 the phone or browser cannot decode)** is now converted to H.264 automatically in web browsers (Chrome, Firefox, Safari), as Dolby/DTS sound already was. The Windows and Linux apps keep their HEVC advice.
+- **Safari: sound it cannot decode** (no sound track listed) is now checked with the device and converted, as on Chrome and Firefox.
+- Full screen works on iPhone (the video's own full screen) in rooms, guest pages and shared screens (the tile fills the window). The volume slider is hidden on iPhone, where only the phone's buttons change it.
+- Watch Together rooms open in the page itself on phone and tablet browsers (a pop-up window was blocked or opened as a bare tab).
+- **Voice works in Firefox for Android and on iPhones before iOS 26.** They have no WebCodecs audio, so voice showed "This browser cannot send or play voice". Opus now comes from a small built-in WebAssembly copy of libopus (opus.wasm, 320 KB) where the browser has none: talking, hearing and a shared screen's sound.
+- **Shared screens show in Firefox for Android.** It has no video decoder for them; a built-in WebAssembly H.264 decoder (Cisco OpenH264, h264.wasm, 360 KB) now shows them there.
+- A **Tap to hear voice** button appears when the phone holds voice's sound back until a tap (Safari, Firefox). The microphone no longer waits forever on that.

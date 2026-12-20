@@ -51,7 +51,8 @@ namespace ActionTunnel.Desktop
         [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr soft, uint flags, IntPtr levels, int nLevels, int sdk, out IntPtr device, out int level, out IntPtr context);
 
         static readonly Guid IID_IDXGIFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-        static readonly Guid IID_IDXGIOutput1 = new Guid("00cd7c6c-7d93-4c25-8c4d-2b5e4b3fcd8d");
+        // 1.0.1: was a wrong GUID, so QueryInterface always failed and every frame came from GDI
+        static readonly Guid IID_IDXGIOutput1 = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
         static readonly Guid IID_ID3D11Texture2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
         const int WAIT_TIMEOUT = unchecked((int)0x887A0027), ACCESS_LOST = unchecked((int)0x887A0026);
@@ -98,7 +99,7 @@ namespace ActionTunnel.Desktop
                                     hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out device, out _, out context);
                                     if (hr < 0) { Error = $"Direct3D device 0x{hr:X8}"; return false; }
                                     var o1iid = IID_IDXGIOutput1;
-                                    if (Marshal.QueryInterface(output, ref o1iid, out var out1) < 0) { Error = "no IDXGIOutput1 (Windows 7?)"; return false; }
+                                    if (Marshal.QueryInterface(output, ref o1iid, out var out1) < 0) { Error = "no IDXGIOutput1 (Windows 7?)"; Reset(); return false; }
                                     try
                                     {
                                         hr = Fn<D_Dup>(out1, 22)(out1, device, out dupl); // DuplicateOutput
@@ -239,38 +240,23 @@ namespace ActionTunnel.Desktop
                 scaleSw = sw; scaleDw = dw;
             }
             var x0 = scaleX0; var x1 = scaleX1;
-            int[] xCnt = new int[dw];
-            for (int x = 0; x < dw; x++) xCnt[x] = x1[x] - x0[x] + 1;
             long sa = (long)src, da = (long)dst;
             Parallel.For(0, dh, y =>
             {
                 byte* s = (byte*)sa; byte* drow = (byte*)da + (long)y * dp;
                 int y0 = Math.Max(0, Math.Min(sh - 1, (int)((long)y * sh / dh)));
                 int y1 = Math.Max(y0, Math.Min(sh - 1, (int)((long)(y + 1) * sh / dh) - 1));
-                int yc = y1 - y0 + 1;
                 for (int x = 0; x < dw; x++)
                 {
-                    int b = 0, g = 0, r = 0;
+                    int b = 0, g = 0, r = 0, n = 0;
                     int xa = x0[x], xb = x1[x];
-                    int n = yc * xCnt[x];
-                    if (yc == 1 && xCnt[x] == 1)
-                    {
-                        byte* p = s + (long)y0 * sp + xa * 4;
-                        byte* q = drow + x * 4;
-                        q[0] = p[0]; q[1] = p[1]; q[2] = p[2]; q[3] = 255;
-                        continue;
-                    }
                     for (int yy = y0; yy <= y1; yy++)
                     {
                         byte* p = s + (long)yy * sp + xa * 4;
-                        for (int xx = xa; xx <= xb; xx++, p += 4) { b += p[0]; g += p[1]; r += p[2]; }
+                        for (int xx = xa; xx <= xb; xx++, p += 4) { b += p[0]; g += p[1]; r += p[2]; n++; }
                     }
-                    int inv = (65536 + n / 2) / n;
-                    byte* q2 = drow + x * 4;
-                    q2[0] = (byte)((b * inv) >> 16);
-                    q2[1] = (byte)((g * inv) >> 16);
-                    q2[2] = (byte)((r * inv) >> 16);
-                    q2[3] = 255;
+                    byte* q = drow + x * 4;
+                    q[0] = (byte)(b / n); q[1] = (byte)(g / n); q[2] = (byte)(r / n); q[3] = 255;
                 }
             });
         }

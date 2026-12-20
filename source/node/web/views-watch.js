@@ -18,6 +18,14 @@ const wtHub=()=>roleId("chat");
 const wtMedia=n=>/\.(mp4|mkv|webm|mov|m4v|avi|wmv|ts|mpe?g|mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n);
 const wtAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
 const wtPhone=()=>/ActionTunnelApp\//.test(navigator.userAgent);
+// 1.0.1: a phone or tablet web browser: rooms open in the page itself (a pop-up window was blocked
+// or opened as a bare tab there), with the compact layout
+const wtTouchWeb=()=>!WV&&(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&matchMedia("(pointer:coarse)").matches));
+// iPhones have no MediaSource, only ManagedMediaSource (iOS 17.1+): converted files play through that
+const WT_MSC=window.MediaSource||window.ManagedMediaSource||null;
+const WT_NOMSE="it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)";
+// iPhones keep a video's volume at 100% (the phone's buttons set it): the slider is hidden there
+const WT_VOLOK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(e){return true}})();
 // 0.8.2: the full-screen icons: a screen on its stand, open at two corners, with an arrow at each:
 // going out (enter full screen) or coming in (leave it). The stand sits right of centre so the
 // bottom-left arrow has room.
@@ -252,19 +260,19 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
    <div class="wtvoice"><button type="button" class="wtovx wtfsonly" data-wt="ovhide" data-ov="voice" title="Hide voice (a small tab brings it back)" aria-label="Hide voice">${WT_HIDE}</button><div id="wtvoice"></div></div></div>
   <button type="button" class="wttab" data-wt="side" aria-expanded="false" aria-label="Chat, voice and people" title="Chat, voice and people">‹</button></div>`;
  // phones (the Android app) and narrow windows: chat, voice and people wait behind a small "<" tab
- const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||box.clientWidth<760));compact();
+ const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||wtTouchWeb()||box.clientWidth<760));compact();
  new ResizeObserver(compact).observe(box);
  const vid=box.querySelector("video"),cover=box.querySelector(".wtcover"),seek=box.querySelector(".wtseek"),vol=box.querySelector(".wtvol"),rate=box.querySelector(".wtrate");W.vid=vid;
- vid.volume=1;vid.muted=false;vol.value=100;
+ vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
- vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
+ vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);if(WV)wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
  // 0.8.7: what the player cannot open is converted as it plays (wtMse); the error shows when that fails too
  const wtErr=m=>{W.lastErr=m;if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
  W.err=wtErr;
- vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h}))return;wtErr(vid.error&&vid.error.message)});
- wtSilent(vid,t=>{if(W.room&&W.room.loc)wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{sound:true,start:t})});
+ vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h}))return;wtErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
+ wtSilent(vid,(t,k)=>{if(W.room&&W.room.loc)wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{[k]:true,start:t})},()=>W.room&&wtAudio(W.room.name));
  // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
  // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
  const ctl=(op,extra)=>{if(!W.room||!W.room.amHost)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.id)wtApply(W,r)}).catch(e=>toast(e.message))};
@@ -291,7 +299,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   set:()=>ACT.mbAudio(null,null,true,{noShare:true}),
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},
-  go:()=>{cover.style.display="none";wtFollow(W,true)},
+  go:()=>{cover.style.display="none";const p=vid.play();if(p&&p.catch)p.catch(()=>{});wtFollow(W,true)},
   end:async()=>{if(!await confirmDo("End the room for everyone?","End room",true))return;
    try{await api("/api/watch/ctl","POST",{id,op:"end",device:S.me.node},wtHub())}catch(e){toast(e.message);return}
    wtExit()},
@@ -346,7 +354,9 @@ function wtPpSync(vid,b){if(!b)return;let was=null;
  const draw=()=>{if(!b.isConnected){clearInterval(t);return}const p=vid.paused||vid.ended;if(p===was)return;was=p;b.innerHTML=svg(p?"play":"pause",16);b.setAttribute("aria-label",p?"Play":"Pause")};
  ["play","playing","pause","ended","emptied","loadstart","loadedmetadata","canplay","waiting","error","abort"].forEach(x=>vid.addEventListener(x,draw));
  const t=setInterval(draw,500);draw()}
-const wtFull=g=>{document.fullscreenElement?document.exitFullscreen().catch(()=>{}):g.requestFullscreen&&g.requestFullscreen().catch(()=>{})};
+const wtFull=g=>{const fe=document.fullscreenElement||document.webkitFullscreenElement;if(fe){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+ const f=g.requestFullscreen||g.webkitRequestFullscreen,v=g.querySelector("video");if(f){try{const p=f.call(g);if(p&&p.catch)p.catch(()=>{if(v&&v.webkitEnterFullscreen)v.webkitEnterFullscreen()})}catch(e){}return}
+ if(v&&v.webkitEnterFullscreen)try{v.webkitEnterFullscreen()}catch(e){}}; // iPhone: the video's own full screen
 
 // 0.8.2b: which overlays are tucked away (people, chat, voice), remembered on this computer
 function wtOverlay(g,k,hide){let s={};try{s=JSON.parse(localStorage.getItem("at_wtov")||"{}")}catch(e){}
@@ -433,9 +443,9 @@ async function wtOpenWith(loc,name){let list=[];try{list=JSON.parse(await wvAsk(
 // opt.start plays from there (a switch while playing); opt.sound only switches when the file
 // has a sound the player could not decode (see wtSilent), and leaves the player alone otherwise.
 function wtMse(vid,loc,fail,opt){opt=opt||{};
- const base="/api/fs/play?loc="+encodeURIComponent(loc);let gen=0,ctrl=null,url="",stopped=false,want=-1;
+ const base="/api/fs/play?loc="+encodeURIComponent(loc);let gen=0,ctrl=null,url="",stopped=false,want=-1,stallT=0,maxEnd=0;
  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
- const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
+ const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
  let sb=null,ms=null,vm="",am="",ac="";
  // WebKitGTK (the Linux/Pi app) clears "updating" before it fires the last job's updateend, so
  // an append can start in between and that late updateend then arrives while it runs: wait until
@@ -444,7 +454,10 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
  const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
  const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
  const onSeek=()=>{if(!stopped&&!has(vid.currentTime)&&Math.abs(vid.currentTime-want)>1)run(vid.currentTime)};
- async function run(t){const my=++gen;want=t;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
+ // ManagedMediaSource (iPhone) may throw buffered parts away when memory is short: a player stuck
+ // waiting on a time it had and no longer has starts the stream again from there
+ const onStall=()=>{if(stopped||!sb||maxEnd<vid.currentTime+1||has(vid.currentTime)||Date.now()-stallT<4000)return;stallT=Date.now();run(vid.currentTime)};
+ async function run(t){const my=++gen;want=t;maxEnd=0;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
   await wait();if(my!==gen)return;
   if(ms.readyState==="open"){try{sb.abort()}catch(e){}}
   if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(e){}await wait();if(my!==gen)return}
@@ -453,7 +466,7 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
   const rd=resp.body.getReader();
   try{
    for(;;){
-    while(my===gen&&ahead()>90&&vid.isConnected)await sleep(400); // far enough ahead: let ffmpeg wait
+    while(my===gen&&(ahead()>90||(ms.streaming===false&&ahead()>10))&&vid.isConnected)await sleep(400); // far enough ahead (or the iPhone asks for a pause): let ffmpeg wait
     if(!vid.isConnected)ctl.stop(); // the player was closed
     if(my!==gen){rd.cancel().catch(()=>{});return}
     const {done,value}=await rd.read();if(done)break;
@@ -461,47 +474,53 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
      try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;
       const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}
     // what was watched more than two minutes ago makes room
-    const b=sb.buffered;if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(e){}}
+    const b=sb.buffered;if(b.length)maxEnd=Math.max(maxEnd,b.end(b.length-1));if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(e){}}
    }
    await wait();if(my===gen&&ms.readyState==="open")try{ms.endOfStream()}catch(e){}
   }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
  (async()=>{
   let p;try{p=await api(base+"&probe=1")}catch(e){fail(e);return}
   if(stopped)return;
-  if(opt.sound&&!p.audio){ctl.stop();return} // no sound in the file: nothing was missing
-  const ok=c=>{try{return !!c&&window.MediaSource&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(e){return false}};
+  if((opt.sound&&!p.audio)||(opt.picture&&!p.video)){ctl.stop();return} // nothing of that in the file: nothing was missing
+  if(!WT_MSC){fail(new Error("this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)"));return}
+  const ok=c=>{try{return !!c&&WT_MSC.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(e){return false}};
   const cs=[];
-  if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
+  // opt.picture: the browser says it takes this picture, yet decoded none of it: convert it anyway
+  if(p.video){vm=ok(p.video.copy)&&!opt.picture?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
   if(p.audio){
    if(ok(p.audio.copy)){am="c";cs.push(p.audio.copy)}
    else{am="x";const opts=Array.isArray(p.axOpts)&&p.axOpts.length?p.axOpts:[{id:"aac",codec:p.ax||"mp4a.40.2"}];
     const pick=opts.find(x=>ok(x.codec))||opts[0];ac=pick.id||"";cs.push(pick.codec)}}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
   ctl.info={vm,am,ac,type,probe:p};
-  if(!window.MediaSource||!MediaSource.isTypeSupported(type)){fail(new Error("this player cannot play "+type));return}
-  ms=new MediaSource();url=URL.createObjectURL(ms);if(opt.onSwitch)opt.onSwitch();vid.src=url;
+  if(!WT_MSC.isTypeSupported(type)){fail(new Error("this player cannot play "+type));return}
+  ms=new WT_MSC();if(WT_MSC===window.ManagedMediaSource)vid.disableRemotePlayback=true;url=URL.createObjectURL(ms);if(opt.onSwitch)opt.onSwitch();vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
   try{sb=ms.addSourceBuffer(type);if(p.dur>0)ms.duration=p.dur}catch(e){fail(e);return}
   const t0=opt.start>0?opt.start:0;if(t0)try{vid.currentTime=t0}catch(e){}
-  vid.addEventListener("seeking",onSeek);
+  vid.addEventListener("seeking",onSeek);vid.addEventListener("waiting",onStall);
   run(t0||vid.currentTime||0)})();
  return ctl}
 // the app's browser (Chromium/WebView2, WebKitGTK) opens MP4 and MKV whose sound is AC-3,
 // E-AC-3, DTS or TrueHD (most films) and plays the picture alone, with no error. A video that plays
 // on and has decoded no sound at all is played again through wtMse, which converts its sound to AAC
 // (only if the file has a sound; once per file).
-function wtSilent(vid,cb){let src="",t0=-1,done=false;
- if(!("webkitAudioDecodedByteCount" in vid)&&!("mozHasAudio" in vid))return;
+// 1.0.1: the same for a picture nothing decodes (HEVC with no decoder: sound and a black picture) in a
+// web browser: Chrome counts no decoded picture, Firefox and Safari have no picture size. Safari counts
+// neither; it lists no sound track when it cannot decode the sound, so the device is asked (probe).
+// cb(time, "sound" | "picture"); audio() tells a music file (no picture expected).
+function wtSilent(vid,cb,audio){let src="",t0=-1,done=false;
  vid.addEventListener("loadstart",()=>{if(vid.currentSrc!==src){src=vid.currentSrc;done=false;t0=-1}});
  vid.addEventListener("playing",()=>{t0=vid.currentTime});
  vid.addEventListener("timeupdate",()=>{if(done||t0<0||vid.paused||!vid.currentSrc||vid.currentSrc.startsWith("blob:"))return;
-  if(vid.currentTime-t0<1.5)return;done=true;
-  const silent=("webkitAudioDecodedByteCount" in vid)?(vid.webkitAudioDecodedByteCount===0&&vid.webkitVideoDecodedByteCount>0):(!vid.mozHasAudio&&vid.videoWidth>0);
-  if(silent)cb(vid.currentTime)})}
+  if(vid.currentTime-t0<1.5)return;done=true;const wk="webkitAudioDecodedByteCount" in vid;
+  const noPic=!WV&&!(audio&&audio())&&(wk?vid.webkitVideoDecodedByteCount===0&&vid.webkitAudioDecodedByteCount>0:vid.videoWidth===0);
+  const silent=wk?vid.webkitAudioDecodedByteCount===0&&vid.webkitVideoDecodedByteCount>0:"mozHasAudio" in vid?!vid.mozHasAudio&&vid.videoWidth>0:vid.audioTracks?vid.audioTracks.length===0:false;
+  if(noPic)cb(vid.currentTime,"picture");else if(silent)cb(vid.currentTime,"sound")})}
 // wtUnplayable: the player gave up on a file; play it through wtMse, once. Answers false when
 // that was already tried (the caller shows the error then).
 function wtUnplayable(o,vid,loc,showErr,showInfo,opt){
- if(o.mse||!loc||!window.MediaSource)return false;opt=opt||{};
+ if(o.mse||!loc||!WT_MSC)return false;opt=opt||{};
  const fail=async e=>{if(o.mse!==ctl)return;
   if(e.data&&e.data.needFfmpeg){
    if(await confirmDo(`${opt.sound?"This video plays without sound: its sound (likely Dolby or DTS) needs converting":"This file needs converting"} before this ${WV?"app":"browser"} can play it${opt.sound?" with sound":""}, and that needs <b>ffmpeg</b> (free) on ${esc(e.data.nodeName)}. Download it from github.com/BtbN/FFmpeg-Builds (about 200 MB) and install it now?`,"Install ffmpeg")){
@@ -509,7 +528,7 @@ function wtUnplayable(o,vid,loc,showErr,showInfo,opt){
    showErr(e.message);return}
   showErr(e.message)};
  // a room's host: the pause the swap makes is not the host pausing for everyone
- const ctl=wtMse(vid,loc,fail,Object.assign({},opt,{onSwitch:()=>{o.progAt=Date.now()}}));o.mse=ctl;return true}
+ const ctl=wtMse(vid,loc,fail,Object.assign({},opt,{onSwitch:()=>{o.progAt=Date.now();const nv=vid.parentNode&&vid.parentNode.querySelector(".wtnovid");if(nv)nv.remove()}}));o.mse=ctl;return true}
 // 0.8.7b: the ffmpeg download, with its progress where the picture would be: how much of how
 // much, the speed and the time left, then the unpacking
 async function wtFfmpegInstall(node,name,show){
@@ -543,7 +562,7 @@ function wtSolo(host,o){
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
    <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
  const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]");
- vid.volume=1;vid.muted=false;vol.value=100;vid.src=o.src;
+ vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";vid.src=o.src;
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  let drag=false;
@@ -551,8 +570,8 @@ function wtSolo(host,o){
  vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
  wtPpSync(vid,pp);
  const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
- const so={},soInfo=h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,soInfo))return;soloErr(vid.error&&vid.error.message)});
- wtSilent(vid,t=>{if(o.loc)wtUnplayable(so,vid,o.loc,soloErr,soInfo,{sound:true,start:t})});
+ const so={},soInfo=h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,soInfo))return;soloErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
+ wtSilent(vid,(t,k)=>{if(o.loc)wtUnplayable(so,vid,o.loc,soloErr,soInfo,{[k]:true,start:t})},()=>o.audio);
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
  rate.onchange=()=>{vid.playbackRate=+rate.value};
  // bookmarks: the room's dialog, with this player standing in for the room
@@ -610,7 +629,7 @@ function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`
    :`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc(r.host)}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
  // each computer streams the file itself, through its own Action Tunnel, from the device that has it
- W.vid.src="/api/fs/read?preview=1&loc="+encodeURIComponent(r.loc);
+ W.vid.src="/api/fs/read?preview=1&loc="+encodeURIComponent(r.loc);W.loadAt=Date.now();W.nudged=false;
  if(wtAudio(r.name)){st.classList.add("wtaud");st.insertAdjacentHTML("afterbegin",`<div class="wtart">${svg("audio",72)}<b>${esc(r.name)}</b></div>`)}
  cover.style.display="none"}
 const wtTitle=r=>(r.title||r.name||"Nothing chosen yet")+" · Watch Together";
@@ -635,8 +654,12 @@ function wtRole(W){const h=W.room.amHost,b=W.box;W.vid.controls=false;b.querySel
 // starts at that instant. While playing, a drift of more than 40 ms is evened out by playing up to 8 %
 // faster or slower (unnoticeable); more than a second is closed with a jump.
 const wtNow=W=>Date.now()+(W.off||0);
+const wtTapGo=W=>{const c=W.box.querySelector(".wtcover");if(!c||W.closed||(W.vid.error&&!W.mse))return;c.style.display="";c.innerHTML=`<button class="btn pri" data-wt="go">${svg("play",16)}Join the playback</button><p class="xs muted" style="margin-top:8px">The ${WV?"app":"browser"} needs one ${wtTouchWeb()?"tap":"click"} before it plays${WT_VOLOK?" sound":""}.</p>`};
 function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)return;
  if(r.playing&&!W.closed){try{localStorage.setItem("at_wtplay",String(Date.now()))}catch(e){}}
+ // 1.0.1: iPhones load nothing before play() (preload is ignored), so the picture stayed black with no
+ // button: after a moment play() is tried, and the "Join the playback" tap offered if it is refused
+ if(!v.readyState&&!W.mse&&r.playing&&W.loadAt&&!W.nudged&&Date.now()-W.loadAt>2500){W.nudged=true;W.progAt=Date.now();const p=v.play();if(p&&p.catch)p.catch(()=>{if(!v.readyState||v.paused)wtTapGo(W)})}
  if(!v.readyState&&!force)return;
  const rt=r.rate||1,rs=W.box.querySelector(".wtrate");if(rs&&document.activeElement!==rs)rs.value=String(rt);
  const now=wtNow(W),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
@@ -652,7 +675,7 @@ function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)re
  if(Math.abs(diff)>1)jump(target);
  else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
  if(Math.abs(v.playbackRate-want)>0.001)v.playbackRate=want;
- if(v.paused){W.progAt=Date.now();v.play().catch(()=>{const c=W.box.querySelector(".wtcover");c.style.display="";c.innerHTML=`<button class="btn pri" data-wt="go">${svg("play",16)}Join the playback</button><p class="xs muted" style="margin-top:8px">The ${WV?"app":"browser"} needs one click before it plays sound.</p>`})}}
+ if(v.paused){W.progAt=Date.now();v.play().catch(()=>wtTapGo(W))}}
 
 // the people in the room, each with a microphone that lights up while they talk
 function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLowerCase(),nk=(m.nick||"").toLowerCase(),vn=(m.vname||"").toLowerCase();
@@ -728,7 +751,7 @@ async function wtMarks(W,addNow){const r=W.room;if(!r||!r.loc){toast("Nothing is
     if(del){e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"del",id:del.dataset.mkdel});re()}catch(x){toast(x.message)}}}}})}
 
 // "#/pop/watch/<room>": the room's window
-VIEWS.watch=V=>{const id=POP?POP.arg:S.sub;if(!POP&&!wtPhone()){ACT.popOut("watch/"+id);go("activities/media");return}
+VIEWS.watch=V=>{const id=POP?POP.arg:S.sub;if(!POP&&!wtPhone()&&!wtTouchWeb()){ACT.popOut("watch/"+id);go("activities/media");return}
  if(WT.w&&WT.w.id===id&&V.contains(WT.w.box))return;
  document.body.classList.add("mediapop");V.innerHTML='<div class="wtpop"></div>';
  const h=mbHandTake();if(h){mbConnect(h.v||{server:""},Object.assign(h,{channel:0}))}

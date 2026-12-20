@@ -195,7 +195,9 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
   el.innerHTML=`<canvas></canvas><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s screen</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their screen in a window of its own" aria-label="Pop out">⧉</button>`:""}<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="100" value="${Math.round((VK.sndVol[u.session]==null?1:VK.sndVol[u.session])*100)}" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
   if(VK.popFn)el.querySelector('[data-vk="pop"]').onclick=()=>{VK.pops[u.name]=Date.now();VK.popFn(u.name);VK.resync()};
   const v=VK.views[u.session]={el,cv:el.querySelector("canvas"),codec:u.share,wait:true,ts:0};
-  el.querySelector('[data-vk="full"]').onclick=()=>{const f=el.requestFullscreen||el.webkitRequestFullscreen;if(document.fullscreenElement)document.exitFullscreen();else if(f)f.call(el)};
+  // 1.0.1: iPhones have no full screen for a page element: the tile fills the window instead
+  el.querySelector('[data-vk="full"]').onclick=()=>{if(el.classList.contains("vkmax")){el.classList.remove("vkmax");return}const f=el.requestFullscreen||el.webkitRequestFullscreen;const fe=document.fullscreenElement||document.webkitFullscreenElement;
+   if(fe){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}if(f){try{const p=f.call(el);if(p&&p.catch)p.catch(()=>el.classList.add("vkmax"))}catch(e){el.classList.add("vkmax")}}else el.classList.add("vkmax")};
   el.querySelector('[data-vk="hide"]').onclick=()=>{VK.hidden[u.session]=true;VK.sync(box,users,me,chan,send)};
   el.querySelector('[data-vk="snd"]').onclick=e=>{const s=u.session;VK.sndOff[s]=!VK.sndOff[s];if(VK.sndOff[s])VK.sndDrop(String(s));else VK.unlock();e.currentTarget.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};
   const sv=el.querySelector('[data-vk="svol"]');if(sv){sv.oninput=e=>{e.stopPropagation();const s=u.session,val=+e.target.value/100;VK.sndVol[s]=val;VK.sndOff[s]=val<=0;VK.unlock();const sb=el.querySelector('[data-vk="snd"]');if(sb)sb.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};sv.onclick=e=>e.stopPropagation();sv.ondblclick=e=>e.stopPropagation()}
@@ -291,8 +293,10 @@ VK.diagText=async extra=>{
  kv("setSinkId supported",typeof AudioContext!=="undefined"&&"setSinkId" in AudioContext.prototype);
  kv("AudioEncoder API",typeof AudioEncoder!=="undefined");
  kv("AudioDecoder API",typeof AudioDecoder!=="undefined");
+ kv("Opus from WebAssembly (no WebCodecs Opus here)",!!(window.AT_OPUS_SHIM&&window.AT_OPUS_SHIM()));
  kv("VideoEncoder API",typeof VideoEncoder!=="undefined");
  kv("VideoDecoder API",typeof VideoDecoder!=="undefined");
+ kv("H.264 from WebAssembly (no WebCodecs video here)",!!window.AT_H264_SHIM);
  kv("getUserMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia));
  kv("getDisplayMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia));
  kv("MediaStreamTrackProcessor",typeof MediaStreamTrackProcessor!=="undefined");
@@ -414,6 +418,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkvol{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:13px}.vkvol input{flex:1;min-width:0}.vkvol b{width:40px;text-align:right;font-variant-numeric:tabular-nums}
 .vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap;align-content:stretch;height:52vh;min-height:160px;max-height:85vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
 .vkv{position:relative;flex:1 1 220px;min-width:160px;min-height:0;background:#000;border-radius:10px;overflow:hidden}
+.vkv.vkmax{position:fixed;inset:0;z-index:9999;border-radius:0;min-width:0}.vkv.vkmax canvas{width:100%;height:100%;object-fit:contain}
 .vkv canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen{border-radius:0}
 .vkvout{flex:none;align-self:flex-start;width:100%;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px dashed var(--line);border-radius:10px;font-size:13px;color:var(--muted)}.vkvout .vkvn{flex:1;min-width:0}
 .vkshares:has(.vkvout):not(:has(.vkv)){height:auto;min-height:0;resize:none}
