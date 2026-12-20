@@ -52,3 +52,7 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - **Voice works in Firefox for Android and on iPhones before iOS 26.** They have no WebCodecs audio, so voice showed "This browser cannot send or play voice". Opus now comes from a small built-in WebAssembly copy of libopus (opus.wasm, 320 KB) where the browser has none: talking, hearing and a shared screen's sound.
 - **Shared screens show in Firefox for Android.** It has no video decoder for them; a built-in WebAssembly H.264 decoder (Cisco OpenH264, h264.wasm, 360 KB) now shows them there.
 - A **Tap to hear voice** button appears when the phone holds voice's sound back until a tap (Safari, Firefox). The microphone no longer waits forever on that.
+
+## Screen share sound from the Windows app
+- Sharing the whole screen from the Windows app (or Edge) with "Share audio" ticked sent no sound: the app only trusted the browser's "voice chat kept out" setting when the browser reported it back, and WebView2 can leave it out. Now the setting we asked for counts unless the browser says it is off.
+- Diagnostics show more for screen sound: on the sharer, the surface, the sound track's settings and how many sound packets went out; on viewers, how many arrived and the sound player's state.
