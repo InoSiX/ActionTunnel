@@ -67,6 +67,50 @@ namespace ActionTunnel.Desktop
             HasFrame = false; texW = texH = 0;
         }
 
+        /// <summary>
+        /// 1.0.2: the graphics card (adapter) and output numbers of the output that shows
+        /// <paramref name="screen"/>, in the order ffmpeg's ddagrab counts them (EnumAdapters1,
+        /// then EnumOutputs). False when no output shows it, or it is rotated.
+        /// </summary>
+        public static bool FindOutput(Rectangle screen, out int adapterIdx, out int outputIdx, out string why)
+        {
+            adapterIdx = outputIdx = -1; why = "";
+            IntPtr factory = IntPtr.Zero;
+            var desc = Marshal.AllocHGlobal(128);
+            try
+            {
+                var iid = IID_IDXGIFactory1;
+                int hr = CreateDXGIFactory1(ref iid, out factory);
+                if (hr < 0) { why = $"DXGI factory 0x{hr:X8}"; return false; }
+                for (int a = 0; ; a++)
+                {
+                    if (Fn<D_Idx>(factory, 12)(factory, a, out var adapter) < 0) break; // EnumAdapters1
+                    try
+                    {
+                        for (int o = 0; ; o++)
+                        {
+                            if (Fn<D_Idx>(adapter, 7)(adapter, o, out var output) < 0) break; // EnumOutputs
+                            try
+                            {
+                                if (Fn<D_Buf>(output, 7)(output, desc) < 0) continue; // GetDesc
+                                var r = Rectangle.FromLTRB(Marshal.ReadInt32(desc, 64), Marshal.ReadInt32(desc, 68), Marshal.ReadInt32(desc, 72), Marshal.ReadInt32(desc, 76));
+                                if (r != screen) continue;
+                                if (Marshal.ReadInt32(desc, 84) > 1) { why = "the screen is rotated"; return false; }
+                                adapterIdx = a; outputIdx = o;
+                                return true;
+                            }
+                            finally { Marshal.Release(output); }
+                        }
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+                why = "no graphics output shows this screen";
+                return false;
+            }
+            catch (Exception e) { why = e.Message; return false; }
+            finally { Marshal.FreeHGlobal(desc); if (factory != IntPtr.Zero) Marshal.Release(factory); }
+        }
+
         /// <summary>Sets up duplication of the output that shows <paramref name="screen"/>.</summary>
         bool Open(Rectangle screen)
         {
