@@ -12,6 +12,11 @@
 - Windows' Network view gets each device's kind as its PnP-X category (and maker and model), so File Explorer can group them by Category instead of "Unspecified".
 - The kind and maker also show on "Devices on this network".
 - "Announced to the home network": both lists (with and without a web page) now have the same columns at the same widths, and Select all / Deselect all sit on the left above the checkboxes.
+## Updates
+- **Wake › Install no longer stalls on a PC that just woke.** Right after waking, a PC often has no internet for a few seconds, so its update check failed; the app read that as "already up to date" and stopped, leaving the PC awake and not updated.
+  - The app now asks again every 10 seconds for up to 3 minutes until the update server answers, and retries the install up to 3 times.
+  - The wait for the PC to wake is at least 5 minutes, or twice its usual wake time, instead of a fixed 3.
+  - With Wake › Install › Sleep, the PC now goes back to sleep by itself about 90 seconds after the restart, so the app that started it can be closed. (A PC still on an older version is put to sleep by the app, as before.) It also goes back to sleep when there was nothing to install or the install could not start.
 ## File Drop
 - **Guest uploads no longer fail with "Unable to prepare transfer destination."** The save folder check only made the folder, which passes for an existing folder Action Tunnel can't write in (common on a Synology NAS, where DSM runs the package as the ActionTunnel user with no write permission on a shared folder until it's granted).
   - File Drop now proves it can write in the folder, both when you choose it and before each upload. On a Synology NAS it first tries to give itself Read/Write on that folder through the root helper or the linked NAS addon.
