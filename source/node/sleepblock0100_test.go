@@ -124,3 +124,29 @@ func TestRecordWakeAverage(t *testing.T) {
 		t.Fatal("negative time accepted")
 	}
 }
+
+func TestSleepBlockersAndRecord(t *testing.T) {
+	hs := []SleepHolder{
+		{Kind: "system", Name: "Modern Standby", What: "sleep"},
+		{Kind: "app", Name: "Plex Media Server.exe", Reason: "Streaming"},
+	}
+	bs := sleepBlockers(hs)
+	if len(bs) != 1 || bs[0].Name != "Plex Media Server.exe" {
+		t.Fatalf("sleepBlockers: got %+v", bs)
+	}
+	if got := sleepBlockers([]SleepHolder{{Kind: "system", Name: "Modern Standby"}}); len(got) != 0 {
+		t.Fatalf("Modern Standby alone should not block sleep: %+v", got)
+	}
+
+	a := newTestApp(t)
+	out := a.recordSleepBlocked("sleep", "alice", "c1", bs, false)
+	if out.State != "ignored" || !strings.Contains(out.Msg, "Plex Media Server.exe") {
+		t.Fatalf("outcome: %+v", out)
+	}
+	a.power.mu.Lock()
+	ig, last := a.power.ignored, a.power.last
+	a.power.mu.Unlock()
+	if ig == nil || last != out || !strings.Contains(ig.Why, "Plex Media Server.exe") {
+		t.Fatalf("power state not recorded: ig=%+v last=%+v", ig, last)
+	}
+}

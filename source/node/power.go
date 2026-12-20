@@ -126,6 +126,14 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if len(in.Client) > 40 {
 		in.Client = in.Client[:40]
 	}
+	if (in.Action == "sleep" || in.Action == "hibernate") && in.Delay <= 0 && in.When == "" {
+		if hs := sleepBlockers(a.sleepHolders()); len(hs) > 0 {
+			out := a.recordSleepBlocked(in.Action, c.Name, in.Client, hs, false)
+			a.auditLog(c, "power."+in.Action, "blocked: "+out.Msg, false)
+			writeJSON(w, 409, map[string]any{"error": out.Msg, "holders": hs, "why": out.Msg})
+			return
+		}
+	}
 	pp := &PendingPower{ID: randHex(4), Action: in.Action, When: in.When, By: c.Name, Force: in.Force, Client: in.Client, Stage: "delay"}
 	if in.Delay > 0 {
 		pp.At = time.Now().Add(time.Duration(in.Delay) * time.Second).Unix()
@@ -252,6 +260,14 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			setStopWhy(pp.Action)
 			a.announceDeparture(pp.Action, 1500*time.Millisecond)
 		case "sleep", "hibernate":
+			if hs := sleepBlockers(a.sleepHolders()); len(hs) > 0 {
+				blocked := a.recordSleepBlocked(pp.Action, pp.By, pp.Client, hs, true)
+				a.power.mu.Lock()
+				blocked.ID = out.ID
+				a.power.last = blocked
+				a.power.mu.Unlock()
+				return
+			}
 			a.announceDeparture("sleep", 1500*time.Millisecond)
 			go a.watchSleep(out)
 		}
