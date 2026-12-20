@@ -34,17 +34,19 @@ namespace ActionTunnel.Desktop
         sealed class Run : IDisposable
         {
             public readonly Process P;
-            public readonly BlockingCollection<byte[]> Q = new BlockingCollection<byte[]>(120);
+            public readonly BlockingCollection<byte[]> Q = new BlockingCollection<byte[]>(12);
             public volatile bool Ended, GotFrame;
             public readonly ManualResetEventSlim First = new ManualResetEventSlim(false);
             readonly object errLock = new object();
             string err = "";
             public string Err { get { lock (errLock) return err.Trim(); } }
             readonly Action signal;
+            readonly Action onDrop;
 
-            public Run(string ffmpeg, string args, Action signal)
+            public Run(string ffmpeg, string args, Action signal, Action onDrop = null)
             {
                 this.signal = signal;
+                this.onDrop = onDrop;
                 var psi = new ProcessStartInfo(ffmpeg, args)
                 {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
@@ -69,9 +71,11 @@ namespace ActionTunnel.Desktop
                         if (size <= 0 || size > 64 << 20) break;
                         var f = new byte[size];
                         if (!ReadAll(s, f, size)) break;
-                        // the viewer is behind (the path is full): drop the oldest rather than build a delay
-                        while (Q.Count >= 100 && Q.TryTake(out _)) { }
+                        // the viewer is behind (the path is full): drop oldest frames promptly instead of building 1–3s of lag
+                        bool dropped = false;
+                        while (Q.Count >= 4 && Q.TryTake(out _)) { dropped = true; }
                         Q.Add(f);
+                        if (dropped) onDrop?.Invoke();
                         GotFrame = true; First.Set();
                         signal?.Invoke();
                     }
@@ -195,7 +199,7 @@ namespace ActionTunnel.Desktop
                 try
                 {
                     fc = new FfCapture(ffmpeg, args, c, null, w, h, monitor, bounds);
-                    run = new Run(ffmpeg, args, fc.Signal);
+                    run = new Run(ffmpeg, args, fc.Signal, fc.KeyFrame);
                     // the first picture comes at once (Desktop Duplication hands over the current screen)
                     run.First.Wait(i == from ? 6000 : 4000);
                     if (run.GotFrame)
@@ -234,7 +238,7 @@ namespace ActionTunnel.Desktop
             Task.Run(() =>
             {
                 Run r = null;
-                try { r = new Run(ffmpeg, args, Signal); } catch { return; }
+                try { r = new Run(ffmpeg, args, Signal, KeyFrame); } catch { return; }
                 lock (swap) { if (disposed || next != null) { r.Dispose(); return; } next = r; }
             });
         }
