@@ -60,6 +60,10 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - **Shared screens show in Firefox for Android.** It has no video decoder for them; a built-in WebAssembly H.264 decoder (Cisco OpenH264, h264.wasm, 360 KB) now shows them there.
 - A **Tap to hear voice** button appears when the phone holds voice's sound back until a tap (Safari, Firefox). The microphone no longer waits forever on that.
 
+## Screen share sound from the Windows app
+- Sharing the whole screen from the Windows app (or Edge) with "Share audio" ticked sent no sound: the app only trusted the browser's "voice chat kept out" setting when the browser reported it back, and WebView2 can leave it out. Now the setting we asked for counts unless the browser says it is off.
+- Diagnostics show more for screen sound: on the sharer, the surface, the sound track's settings and how many sound packets went out; on viewers, how many arrived and the sound player's state.
+- Shared screens on phones without WebCodecs video (Firefox for Android) could turn grey with a strip of picture at the top for a few seconds: the decoder showed pictures it made up after a lost frame. Now those are not shown; the last good picture stays up and a keyframe is asked for at once. Diagnostics count these. The Voice connection also has more room for screen pictures now that screen sound shares it.
 ## Remote screen speed (AV1, VP9, VP8)
 - **ffmpeg now captures the screen itself.** Until now the Windows app copied every picture at full size to memory, scaled it and piped it raw to ffmpeg (about 440 MB/s at 2560x1440, 30 frames a second), where the colours were converted on the processor before encoding. Now ffmpeg captures with Desktop Duplication (ddagrab), so:
   - With a graphics card encoder (NVIDIA NVENC, Intel Quick Sync, AMD AMF) the picture stays on the card from capture to encoder, scaled and converted there.

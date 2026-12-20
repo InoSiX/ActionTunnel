@@ -183,15 +183,19 @@ VK.shareOpts=()=>{const sup=(navigator.mediaDevices.getSupportedConstraints&&nav
   o.systemAudio=sup.restrictOwnAudio?"include":"exclude"}
  return o};
 // may the picked surface's sound go out? (no voice chat in it)
+// 1.0.2: WebView2/Edge may honour restrictOwnAudio but leave it out of getSettings(); then the
+// constraint we asked for (and the browser said it knows) counts. Only an explicit false refuses.
 VK.soundSafe=(vt,at)=>{const vs=(vt.getSettings&&vt.getSettings())||{},as=(at.getSettings&&at.getSettings())||{};
- if(as.restrictOwnAudio===true)return true;return vs.displaySurface==="browser"};
+ if(as.restrictOwnAudio===true)return true;if(vs.displaySurface==="browser")return true;if(as.restrictOwnAudio===false)return false;
+ const sup=(navigator.mediaDevices.getSupportedConstraints&&navigator.mediaDevices.getSupportedConstraints())||{},ac=(at.getConstraints&&at.getConstraints())||{};
+ return !!sup.restrictOwnAudio&&(ac.restrictOwnAudio===true||ac.restrictOwnAudio==null)};
 VK.shareSound=async S2=>{const at=S2.stream.getAudioTracks()[0];
  if(!at){S2.sound=VK.cfg.shareSound?(typeof AudioEncoder==="undefined"||typeof MediaStreamTrackProcessor==="undefined"?"This browser cannot send screen sound.":"No sound: tick \"Share audio\" in the browser's picker to send it."):"Screen sound is off (voice settings).";return}
  if(!VK.soundSafe(S2.track,at)){try{at.stop()}catch(e){}S2.stream.removeTrack(at);S2.sound="No sound: this browser cannot keep the voice chat out of a whole-screen share. Share a browser tab to send its sound, or update the browser.";return}
  S2.atrack=at;S2.sound="on";let rd;try{rd=new MediaStreamTrackProcessor({track:at}).readable.getReader()}catch(e){S2.sound="This browser cannot send screen sound.";return}S2.areader=rd;
  const mk=async(rate,ch)=>{const cfg={codec:"opus",sampleRate:rate,numberOfChannels:ch,bitrate:ch>1?96000:64000,opus:{frameDuration:20000,application:"audio"}};
   try{const r=await AudioEncoder.isConfigSupported(cfg);if(!r.supported)return null}catch(e){return null}
-  const enc=new AudioEncoder({output:c=>{if(S2.stopped||!S2.ws||S2.ws.readyState!==1||S2.ws.bufferedAmount>1.5e6||S2.muteSnd)return;const d=new Uint8Array(c.byteLength+1);d[0]=0x11;c.copyTo(d.subarray(1));if(d.length<=4001)S2.ws.send(d)},error:e=>{console.warn("screen sound",e);S2.aenc=null}});
+  const enc=new AudioEncoder({output:c=>{if(S2.stopped||!S2.ws||S2.ws.readyState!==1||S2.ws.bufferedAmount>1.5e6||S2.muteSnd)return;const d=new Uint8Array(c.byteLength+1);d[0]=0x11;c.copyTo(d.subarray(1));if(d.length<=4001){S2.ws.send(d);S2.sndSent=(S2.sndSent||0)+1}},error:e=>{console.warn("screen sound",e);S2.aenc=null}});
   enc.configure(cfg);return enc};
  (async()=>{for(;;){const r=await rd.read().catch(()=>({done:true}));if(r.done||S2.stopped){if(r.value)r.value.close();break}const a=r.value;
    try{if(!S2.aenc&&!S2.afail){const ch=Math.min(2,a.numberOfChannels);S2.aenc=await mk(a.sampleRate,ch);if(!S2.aenc){S2.afail=true;S2.sound="This browser cannot code the screen's sound.";VK.previewNote(S2)}}
@@ -204,7 +208,7 @@ VK.soundIn=b=>{const s=new DataView(b.buffer,b.byteOffset).getUint32(4),data=b.s
  if(!u||!u.share||VK.hidden[s]||(u.channel||0)!==L.chan||VK.sndOff[s])return;let x=VK.snd[s];
  if(!x||x.dec.state==="closed"){const ctx=VK.sndCtx();x=VK.snd[s]={ctx,next:0,ts:0,name:u.name};
   x.dec=new AudioDecoder({output:a=>VK.sndPlay(s,a),error:()=>{delete VK.snd[s]}});try{x.dec.configure({codec:"opus",sampleRate:48000,numberOfChannels:2})}catch(e){delete VK.snd[s];return}}
- x.name=u.name;try{x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:(x.ts+=20000),data}))}catch(e){}};
+ x.got=(x.got||0)+1;x.name=u.name;try{x.dec.decode(new EncodedAudioChunk({type:"key",timestamp:(x.ts+=20000),data}))}catch(e){}};
 VK.sndPlay=(s,a)=>{const x=VK.snd[s];if(!x){a.close();return}const ctx=x.ctx,n=a.numberOfFrames,ch=Math.min(2,a.numberOfChannels),buf=ctx.createBuffer(ch,n,a.sampleRate);
  try{for(let c=0;c<ch;c++){const p=new Float32Array(n);a.copyTo(p,{planeIndex:c,format:"f32-planar"});buf.copyToChannel(p,c)}}catch(e){a.close();return}a.close();
  if(!x.g){x.g=ctx.createGain();x.g.connect(ctx.destination)}const sv=VK.sndVol[s]==null?1:VK.sndVol[s],ov=VK.outVol==null?1:VK.outVol;x.g.gain.value=(VK.sndOff[s]||VK.lmute(x.name)?0:sv)*ov;
@@ -361,7 +365,7 @@ VK.diagText=async extra=>{
  kv("Opus from WebAssembly (no WebCodecs Opus here)",!!(window.AT_OPUS_SHIM&&window.AT_OPUS_SHIM()));
  kv("VideoEncoder API",typeof VideoEncoder!=="undefined");
  kv("VideoDecoder API",typeof VideoDecoder!=="undefined");
- kv("H.264 from WebAssembly (no WebCodecs video here)",!!window.AT_H264_SHIM);
+ kv("H.264 from WebAssembly (no WebCodecs video here)",!!window.AT_H264_SHIM);if(window.AT_H264_SHIM)kv("Shared screen pictures lost (waited for a keyframe)",String(window.AT_H264_BAD||0));
  kv("getUserMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia));
  kv("getDisplayMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia));
  kv("MediaStreamTrackProcessor",typeof MediaStreamTrackProcessor!=="undefined");
@@ -417,10 +421,10 @@ VK.diagText=async extra=>{
  kv("Output sinkId",VK.sinkId||"(default)");
  kv("Latency (page RTT / server / total)",`${Math.round(VK.rtt)} ms / ${Math.round(VK.srv)} ms / ${VK.myLat()} ms`);
  if(extra.voice){for(const [k,v] of Object.entries(extra.voice))kv(k,typeof v==="object"?JSON.stringify(v):v)}
- if(VK.share){kv("Sharing screen",`${VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1})`);kv("Sharing sound status",VK.share.sound||"none")}
+ if(VK.share){kv("Sharing screen",`${VK.share.codec||"active"} (${VK.share.mode||"unknown"}, scale=${VK.share.scale||1})`);kv("Sharing sound status",VK.share.sound||"none");try{const at=VK.share.atrack||VK.share.stream.getAudioTracks()[0],vs=VK.share.track.getSettings();kv("Sharing sound packets sent",String(VK.share.sndSent||0));kv("Sharing surface",vs.displaySurface||"?");if(at){const as=at.getSettings();kv("Sharing sound track",`restrictOwnAudio=${as.restrictOwnAudio}, asked=${(at.getConstraints()||{}).restrictOwnAudio}, rate=${as.sampleRate||"?"}, ch=${as.channelCount||"?"}, state=${at.readyState}`)}else kv("Sharing sound track","none")}catch(e){}}
  const viewKeys=Object.keys(VK.views||{});
  if(viewKeys.length){
-  kv("Viewing shared screens",viewKeys.map(s=>{const v=VK.views[s];return `${s}: ${v.codec} (vol=${Math.round((VK.sndVol[s]==null?1:VK.sndVol[s])*100)}%, off=${!!VK.sndOff[s]})`}).join("; "));
+  kv("Viewing shared screens",viewKeys.map(s=>{const v=VK.views[s];return `${s}: ${v.codec} (vol=${Math.round((VK.sndVol[s]==null?1:VK.sndVol[s])*100)}%, off=${!!VK.sndOff[s]}, sound packets=${(VK.snd[s]&&VK.snd[s].got)||0}, sound ctx=${VK.sctx?VK.sctx.state:"none"})`}).join("; "));
  }
 
  if(extra.watch){

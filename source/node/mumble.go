@@ -750,7 +750,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				mc.out, mc.voice = sendJSON, sendBin
 				// 0.9.5: screen-share frames go to the page by a queue of their own, so a slow
 				// page skips frames (until the sharer's next keyframe) and voice never waits
-				vq := make(chan []byte, 16)
+				vq := make(chan []byte, 48) // 1.0.2: was 16; screen sound (50 packets a second) shares it now
 				wait := map[uint32]bool{}
 				m := mc
 				mc.videoOut = func(b []byte) {
