@@ -38,11 +38,6 @@ var rtcEncoders = map[string][]struct {
 	"vp8": {
 		{"libvpx", []string{"-deadline", "realtime", "-cpu-used", "16", "-lag-in-frames", "0", "-error-resilient", "1", "-static-thresh", "100"}},
 	},
-	"h264": {
-		{"h264_nvenc", []string{"-preset", "p1", "-tune", "ull", "-zerolatency", "1", "-rc", "cbr", "-profile:v", "baseline", "-bf", "0", "-forced-idr", "1"}},
-		{"h264_qsv", []string{"-preset", "veryfast", "-async_depth", "1", "-look_ahead", "0", "-profile:v", "baseline", "-bf", "0"}},
-		{"h264_amf", []string{"-usage", "ultralowlatency", "-quality", "speed", "-profile:v", "constrained_baseline", "-bf", "0"}},
-	},
 }
 
 var rtcCodecProbe = struct {
@@ -104,9 +99,6 @@ func (a *App) rtcCodecsDetailed() ([]string, map[string]string, bool, map[string
 			} else if r := rtcCodecProbe.why[c]; r != "" {
 				why[c] = r
 			}
-		}
-		if e := rtcCodecProbe.works["h264"]; e != "" {
-			enc["h264"] = e
 		}
 	} else if hasFF && rtcCodecProbe.running {
 		for _, c := range []string{"av1", "vp9", "vp8"} {
