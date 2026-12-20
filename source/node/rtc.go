@@ -216,8 +216,8 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcMonitors.Lock()
 	mons := rtcMonitors.n
 	rtcMonitors.Unlock()
-	codecs, _ := a.rtcCodecs() // 0.9.3: what this PC can send as video, best first
-	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs})
+	codecs, _, hasFF, codecWhy := a.rtcCodecsDetailed() // 0.9.3+: what this PC can send as video, best first
+	writeJSON(w, 200, map[string]any{"ok": ok, "why": why, "iceServers": a.rtcICE(), "monitors": mons, "codecs": codecs, "ffmpeg": hasFF, "codecWhy": codecWhy})
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.

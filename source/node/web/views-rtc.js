@@ -39,23 +39,29 @@ function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities(
  const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
  return [["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["v","Video (H.264)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
-function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
+function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="v"; // a saved codec this PC or app lacks: H.264 is what is sent
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
  return opt("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
   +[["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["v","H.264","made by Windows itself, no ffmpeg needed"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return opt(k,name,name+": "+why+".");
-   const short=!pc.includes(c)?"needs ffmpeg on PC":"unsupported here";
-   const t=!pc.includes(c)?`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`:`${name}: this app or browser can't show it.`;
-   return opt(k,`${name} — ${short}`,t,true)}).join("")
+   if(!pc.includes(c)){
+    const reason=cwhy[c]||"";
+    const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
+    const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
+    return opt(k,`${name} — ${short}`,t,true)}
+   return opt(k,`${name} — unsupported here`,`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
-function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
- const noPC=[],noApp=[];
+function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
+ const noFF=[],noEnc=[],noApp=[];
  [["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["v","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;
-  if(!pc.includes(RTC_VC[k]))noPC.push(l);else noApp.push(l)});
+  const c=RTC_VC[k];
+  if(!pc.includes(c)){if(hasFF&&cwhy[c])noEnc.push(`${l} (${cwhy[c]})`);else noFF.push(l)}
+  else noApp.push(l)});
  const parts=[];
- if(noPC.length)parts.push(`${noPC.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
+ if(noFF.length)parts.push(`${noFF.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
+ if(noEnc.length)parts.push(`ffmpeg is installed, but ${noEnc.join("; ")}.`);
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
 function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
