@@ -1537,6 +1537,7 @@ namespace ActionTunnel.Desktop
         readonly Font splashFont;
         readonly Label splash;
         bool showingExplain;
+        VoiceNativeShare voiceShare;
         void Step(string text) { if (!splash.IsDisposed) splash.Text = "Action Tunnel\n\n" + text; }
 
         protected override bool AllowLocalExplainMessage(string source, string msg) =>
@@ -1708,6 +1709,48 @@ namespace ActionTunnel.Desktop
                 }
                 return;
             }
+            if (msg != null && msg.StartsWith("vshare:"))
+            {
+                if (msg == "vshare:stop")
+                {
+                    var vs = voiceShare; voiceShare = null;
+                    if (vs != null) _ = Task.Run(() => vs.Dispose());
+                    return;
+                }
+                if (msg == "vshare:key")
+                {
+                    voiceShare?.KeyFrame();
+                    return;
+                }
+                if (msg.StartsWith("vshare:start"))
+                {
+                    var old = voiceShare; voiceShare = null;
+                    if (old != null) _ = Task.Run(() => old.Dispose());
+                    int fps = 30, maxW = 1920, br = 4_000_000;
+                    var parts = msg.Split(':');
+                    if (parts.Length >= 3 && int.TryParse(parts[2], out var pFps)) fps = pFps;
+                    if (parts.Length >= 4 && int.TryParse(parts[3], out var pW)) maxW = pW;
+                    if (parts.Length >= 5 && int.TryParse(parts[4], out var pBr)) br = pBr;
+                    Action<string> post = s =>
+                    {
+                        if (IsDisposed || web == null || web.IsDisposed) return;
+                        try
+                        {
+                            BeginInvoke((Action)(() =>
+                            {
+                                if (!IsDisposed && web != null && !web.IsDisposed)
+                                    try { web.CoreWebView2?.PostWebMessageAsString(s); } catch { }
+                            }));
+                        }
+                        catch { }
+                    };
+                    var ns = new VoiceNativeShare(post, fps, maxW, br);
+                    voiceShare = ns;
+                    ns.Start();
+                    return;
+                }
+                return;
+            }
             if (msg != null && msg.StartsWith("rdp:"))
             {
                 // only local tunnel addresses opened by the service
@@ -1751,6 +1794,7 @@ namespace ActionTunnel.Desktop
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing) { try { voiceShare?.Dispose(); } catch { } voiceShare = null; }
             base.Dispose(disposing);
             if (disposing) { splashFont?.Dispose(); }
         }
