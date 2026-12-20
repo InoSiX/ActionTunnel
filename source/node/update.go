@@ -241,6 +241,9 @@ func (a *App) hUpdateCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if v, t := updatingNow(); v != "" {
 		out["installing"], out["installingSince"] = v, t
 	}
+	if why, t := updWaitingNow(); why != "" {
+		out["waiting"], out["waitingSince"] = why, t
+	}
 	if src.owner != "" {
 		out["github"] = src.owner + "/" + src.repo
 	}
@@ -337,8 +340,17 @@ func (a *App) hUpdateApply(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	json.NewDecoder(r.Body).Decode(&in) // an empty body is fine
+	// updstagger.go: the other Cluster Master is installing; this device installs after it
+	if why := a.stagBeginOrWait(in.SleepAfter, false); why != "" {
+		a.auditLog(c, "update.apply", "waiting", true)
+		writeJSON(w, 200, map[string]any{"ok": true, "waiting": why, "version": latestVersion(), "sleepAfter": in.SleepAfter, "message": why})
+		return
+	}
 	m, err := a.applyUpdate(in.SleepAfter)
 	if err != nil {
+		if v, _ := updatingNow(); v == "" {
+			a.stagRelease()
+		}
 		fail(w, 400, err.Error())
 		return
 	}
@@ -501,12 +513,21 @@ func (a *App) updateLoop() {
 		if in {
 			if m, _, err := a.fetchManifest(); err == nil && newerVersion(m.Version, version) {
 				if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
+					// updstagger.go: when the other Cluster Master is installing, this waits for it
+					// and installs afterwards itself (or gives up with an alert)
+					if why := a.stagBeginOrWait(false, true); why != "" {
+						time.Sleep(time.Hour) // look again in an hour, not tomorrow
+						continue
+					}
 					if _, err := a.applyUpdate(false); err == nil && m.setupFile() != "" {
 						logf("installing %s; the installer restarts the service", m.Version)
 					} else if err == nil {
 						logf("updated to %s; restarting", m.Version)
 						a.restartKeep()
 					} else {
+						if v, _ := updatingNow(); v == "" {
+							a.stagRelease()
+						}
 						logf("automatic update failed: %v", err)
 						a.recordUpdateFailure(m.Version, err)
 						a.raise("update_failed", "", "Automatic update failed on "+a.node.Name, "Installing "+m.Version+" failed: "+err.Error(), "critical")

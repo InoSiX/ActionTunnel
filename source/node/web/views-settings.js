@@ -587,6 +587,11 @@ async function followUpdate(id){const name=nodeName(id),self=S.me&&id===S.me.nod
  const st={};const draw=d=>{const L=d.querySelector("#upl");if(!L)return;L.innerHTML=steps.map(([k,l])=>`<div class="row nowrap" style="gap:10px;padding:4px 0">${st[k]==="run"?'<span class="spin"></span>':st[k]==="ok"?`<span class="good">${svg("check",16)}</span>`:st[k]==="fail"?`<span class="crit">${svg("x",16)}</span>`:'<span style="width:16px;display:inline-block"></span>'}<span class="small ${st[k]?"":"muted"}">${esc(l)}</span></div>`).join("")};
  dialog({title:"Updating "+name,cancel:"Close",body:`<div id="upl" class="col" style="gap:0"></div><div id="upm"></div>`,init:async d=>{draw(d);const msg=h=>{const m=d.querySelector("#upm");if(m)m.innerHTML=h};
   st.send="run";draw(d);let r;try{r=await api("/api/update/apply","POST",{},id);target=r.version||""}catch(e){st.send="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(e.message)}</span></div>`);return}
+  // after 1.0.2: the other Cluster Master is installing; this one waits for it, then installs by itself
+  if(r.waiting){msg(`<div class="banner"><span class="grow small">${esc(r.waiting)} You can close this; it carries on by itself.</span></div>`);
+   const w0=Date.now();let w=null;while(Date.now()-w0<2400000&&d.open){await new Promise(x=>setTimeout(x,10000));try{w=await api("/api/update/check","GET",undefined,id)}catch(e){w=null;break}
+    if(!w||!w.waiting)break;msg(`<div class="banner"><span class="grow small">${esc(w.waiting)} You can close this; it carries on by itself.</span></div>`)}
+   if(!d.open)return;msg("")}
   st.send="ok";st.restart="run";draw(d);await new Promise(x=>setTimeout(x,6000));st.restart="ok";st.back="run";draw(d);
   const t0=Date.now();let u=null;while(Date.now()-t0<300000&&d.open){await new Promise(x=>setTimeout(x,5000));try{u=await api("/api/update/check","GET",undefined,id);if(u&&u.current&&u.current!==from)break;if(u&&u.last&&u.last.result)break}catch(e){u=null}}
   if(!u){st.back="fail";draw(d);msg(`<div class="banner crit"><span class="grow small">${esc(name)} has not answered for 5 minutes. It may still be installing; if it stays away, open Admin › Devices › Diagnostics, or check the device itself.</span></div>`);return}

@@ -102,6 +102,8 @@ func (a *App) secondaryReadyLocked() map[string]any {
 		switch {
 		case n.Updating != "":
 			add("warn", "Installing version "+n.Updating+" right now")
+		case n.UpdWait != "":
+			add("warn", n.UpdWait)
 		case hv != "" && newerVersion(hv, n.Version):
 			add("warn", fmt.Sprintf("Runs version %s; the Cluster Master runs %s. Update it so both behave the same after a takeover.", n.Version, hv))
 		case n.Version != "":

@@ -135,7 +135,7 @@ func (a *App) certKeeperLocked() string {
 	if !a.inSite() || self == "" {
 		return ""
 	}
-	if a.relayHolder() == self {
+	if a.routerDutyLocked() { // updstagger.go: not while it holds the role only for a short while
 		return "fetch"
 	}
 	if f := a.frontDoorCfgLocked(); f.On && a.frontDoorHoldsLocked(f) {

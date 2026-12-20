@@ -46,6 +46,9 @@ type beatState struct {
 	inGaps    int                  // beats from the peer that never arrived (gaps in its counter)
 	handovers int                  // times the peer was declared down since this device started
 	downIDs   map[string]time.Time // node ID -> declared down by a heartbeat (here or by the partner)
+	peerVer   string               // the version the partner runs, from its last answer (after 1.0.2)
+	peerUpd   string               // what the partner said it installs right now ("" when nothing)
+	peerAt    time.Time            // when that answer came
 }
 
 // beatPairLocked: who this device beats with, and as what. Caller holds a.mu.
@@ -211,6 +214,8 @@ func (a *App) sendBeat(peer string, seq uint16) error {
 	}
 	var out struct {
 		Echo *uint16 `json:"echo"`
+		Ver  string  `json:"ver"`
+		Upd  string  `json:"upd"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out) != nil || out.Echo == nil {
 		return fmt.Errorf("answered without a heartbeat")
@@ -218,6 +223,11 @@ func (a *App) sendBeat(peer string, seq uint16) error {
 	if *out.Echo != seq {
 		return fmt.Errorf("answered beat %d instead of %d", *out.Echo, seq)
 	}
+	a.mu.Lock()
+	if peer == a.beat.peer { // updstagger.go: is it installing, and on which version is it back
+		a.beat.peerVer, a.beat.peerUpd, a.beat.peerAt = out.Ver, out.Upd, time.Now()
+	}
+	a.mu.Unlock()
 	return nil
 }
 
@@ -243,7 +253,8 @@ func (a *App) hPeerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	mine := b.seq
 	a.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"echo": *in.Seq, "seq": mine})
+	upd, _ := updatingNow()
+	writeJSON(w, 200, map[string]any{"echo": *in.Seq, "seq": mine, "ver": version, "upd": upd})
 }
 
 // hPeerBeatDown: the partner of a pair says the other one missed three heartbeats. This

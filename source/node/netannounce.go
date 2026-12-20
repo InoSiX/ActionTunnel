@@ -125,7 +125,7 @@ func (a *App) netAnnounceLoop() {
 	time.Sleep(60 * time.Second)
 	for {
 		a.mu.Lock()
-		me := a.relayHolder() == a.node.NodeID
+		me := a.routerDutyLocked() // updstagger.go: not during a short stand-in
 		off := a.settings().NetAnnounceOff
 		prefs := a.settings().NetAnnounceDevs
 		port := a.node.Port + 7
