@@ -18,6 +18,7 @@ main{max-width:780px;margin:0 auto;padding:28px 18px 56px}
 .hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
 .hdr h1{font-size:21px;font-weight:700;margin:0;letter-spacing:-.01em}
 .tls-badge{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:600;background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.32)}
+.tls-badge.hide{display:none}
 .tls-badge.warn{background:rgba(245,158,11,.12);color:#fbbf24;border-color:rgba(245,158,11,.35)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px}
 label.lbl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px}
@@ -86,6 +87,10 @@ textarea{min-height:76px;resize:vertical}
     <span id="tlsBadge" class="tls-badge">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
       <span id="tlsText">Encrypted (TLS)</span>
+    </span>
+    <span id="directBadge" class="tls-badge warn hide">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+      <span id="directText"></span>
     </span>
   </div>
   <div id="content"></div>
@@ -872,6 +877,17 @@ function renderShareView(el){
   const hs=S.shareHandshake;
   const isClosed=Boolean(hs&&hs.closed);
 
+  // second badge under the green one: the page's own downloads stay end-to-end encrypted,
+  // but files this browser can only get by Direct Save don't
+  const dOnly=isClosed?[]:files.filter(f=>f.status!=="completed"&&directOnly(f,env));
+  const db=$("#directBadge");
+  if(db){
+    db.classList.toggle("hide",!dOnly.length);
+    $("#directText").textContent=!dOnly.length?""
+      :(dOnly.length===files.length?(files.length===1?"This file":"These files"):(dOnly.length===1?"1 file":dOnly.length+" files"))
+        +": Direct Save only · HTTPS, not end-to-end";
+  }
+
   let envBanner="";
   if(E2E_KEY_HEX&&!env.hasE2E){
     envBanner=`<div class="banner crit"><div class="btxt"><span><strong>End-to-End Encryption unavailable:</strong> This browser could not load the encryption key (for example over plain HTTP). Open the link over HTTPS in a modern browser.</span></div></div>`;
@@ -897,12 +913,13 @@ function renderShareView(el){
         <li>The extra end-to-end layer from the link's key isn't used.</li>`;
     envBanner=`<div class="banner warn">
       <div class="bbody">
-        <div class="bhead">Direct Save is the only option in this browser</div>
-        <p>${esc(what)} can't be downloaded with end-to-end encryption here:</p>
+        <div class="bhead">${big.length===1?"This file can only use Direct Save":"These files can only use Direct Save"}</div>
+        <p>${esc(what)} can't be downloaded with end-to-end encryption in this browser:</p>
         <ul>${directOnlyWhy(env).map(t=>`<li>${esc(t)}</li>`).join("")}</ul>
         <p>Direct Save hands the file to your browser's own download manager, which saves it straight to your device.</p>
         <div class="bsub">What this means for encryption</div>
         <ul>${enc}</ul>
+        ${big.length<files.filter(f=>f.status!=="completed").length?`<p>Your other files still download end-to-end encrypted with the normal Download button.</p>`:""}
       </div>
       ${env.isTunnel&&env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
     </div>`;
