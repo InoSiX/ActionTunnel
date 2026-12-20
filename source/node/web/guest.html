@@ -47,6 +47,8 @@ body.roomv .rvrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 body.roomv .vvol{flex:1;min-width:120px}body.roomv .vvol input[type=range]{flex:1;width:auto}
 body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
 </style>
+<script src="/assets/opus-shim.js"></script>
+<script src="/assets/h264-shim.js"></script>
 <script src="/assets/voice-kit.js"></script>
 </head>
 <body>
@@ -275,6 +277,13 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
 function dropped(){const me=G.users[G.me]||{};if(G.me)G.stay={channel:me.channel||0};G.me=0;micOff();VK.reset();if(!G.joined)return;
  if(!G.stay)G.stay={channel:0};G.err="The connection dropped. Reconnecting…";const w=G.ws;G.ws=null;try{w&&w.close()}catch(_){}
  clearTimeout(G.retryT);G.tries++;G.retryT=setTimeout(()=>{if(G.joined&&!G.ws)connect()},document.hidden?Math.min(30000,2000*G.tries):Math.min(15000,800*G.tries))}
+// 1.0.1: phone browsers (Safari, Firefox) keep the sound off until the page is tapped, and the
+// voice of others was decoded but not heard: say so, with a button that turns it on
+function sndGate(){let b=document.getElementById("sndgate");const off=G.me&&G.ctx&&G.ctx.state!=="running"&&!G.deaf;
+ if(!off){if(b)b.remove();return}if(b)return;b=document.createElement("button");b.id="sndgate";b.type="button";b.className="btn pri sm";b.textContent="🔈 Tap to hear voice";
+ b.style.cssText="position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.35)";
+ b.onclick=()=>{try{G.ctx.resume().then(sndGate,sndGate)}catch(_){}if(VK.unlock)VK.unlock();if(G.open&&!G.enc&&!G.muted)talk(true,"open")};document.body.appendChild(b)}
+setInterval(sndGate,1000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;try{G.ctx&&G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock();
  if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
 addEventListener("online",()=>{if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
@@ -283,7 +292,9 @@ function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b
  let d=G.dec[s];if(!d||d.state==="closed"){d=G.dec[s]=new AudioDecoder({output:a=>VK.play(G.ctx,s,(G.users[s]||{}).name||"",a,G.next),error:()=>{delete G.dec[s]}});d.configure({codec:"opus",sampleRate:48000,numberOfChannels:1})}
  const data=b.subarray(5);if(!data.length)return;try{d.decode(new EncodedAudioChunk({type:"key",timestamp:(G.ts+=20000),data}))}catch(_){}}
 async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot send voice.";draw();return false}
- try{const c=G.ctx||(G.ctx=new AudioContext({sampleRate:48000}));await c.resume();
+ try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=G.ctx||(G.ctx=new AudioContext({sampleRate:48000}));
+  // phones hold the sound back until a tap: resume() then waits for that tap, so do not wait on it
+  await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
   G.stream=await navigator.mediaDevices.getUserMedia({audio:VK.audioIn(GC.mic)});
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,G.stream,node);G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});

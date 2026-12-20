@@ -527,7 +527,7 @@ function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof Audi
 function mbPlay(s,a){VK.play(MB.ctx,s,(MB.users[s]||{}).name||"",a,MB.next)}
 // voice out
 async function mbMicOn(){if(MB.enc)return true;if(typeof AudioEncoder==="undefined"){toast("This browser cannot send voice (no WebCodecs)");return false}
- try{const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await c.resume();
+ try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=MB.ctx||(MB.ctx=new AudioContext({sampleRate:48000}));await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
   MB.stream=await navigator.mediaDevices.getUserMedia({audio:mbAudioIn()});
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");MB.mic=await VK.micChain(c,MB.stream,node);MB.mic.node=node;
   MB.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=MB.last?1:0;if(MB.ws&&MB.ws.readyState===1){MB.ws.send(d);mbSoundNow()}if(MB.last){MB.last=false;if(!MB.open)MB.sending=false}},error:e=>toast("Microphone: "+e.message)});
