@@ -40,12 +40,60 @@ func TestParseProbe(t *testing.T) {
 func TestPlayArgs(t *testing.T) {
 	p := parseProbe(`  Stream #0:0: Video: h264 (Main), yuv420p
   Stream #0:1: Audio: dts (DTS), 48000 Hz, 5.1`)
-	a, err := playArgs("ffmpeg", "/x.mkv", p, 12.5, "c", "x")
+	a, used, err := playArgs("ffmpeg", "/x.mkv", p, 12.5, "c", "x")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if used.name != "" {
+		t.Fatalf("expected no encoder for stream copy, got %+v", used)
+	}
 	s := strings.Join(a, " ")
 	for _, want := range []string{"-ss 12.500 -i /x.mkv", "-copyts", "-map 0:0 -c:v copy", "-map 0:1 -c:a aac", "frag_discont", "-use_editlist 0", "pipe:1"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q in %s", want, s)
+		}
+	}
+}
+
+func TestH264CandidatesOrderAndPixFmt(t *testing.T) {
+	firstSW := -1
+	for i, c := range h264Candidates {
+		if !c.hw && firstSW == -1 {
+			firstSW = i
+		}
+		if c.hw && firstSW != -1 {
+			t.Fatalf("hardware encoder %s appears after software encoder", c.name)
+		}
+		if (c.name == "h264_nvenc" || c.name == "h264_qsv" || c.name == "h264_amf") && c.pix != "nv12" {
+			t.Fatalf("%s must use nv12, got %s", c.name, c.pix)
+		}
+	}
+	if firstSW <= 0 {
+		t.Fatalf("expected hardware encoders before software encoders (firstSW=%d)", firstSW)
+	}
+}
+
+func TestPickH264EncoderAndPlayArgsTranscode(t *testing.T) {
+	ff := `C:\ProgramData\ActionTunnel\bin\ffmpeg.exe`
+	if _, err := os.Stat(ff); err != nil {
+		t.Skip("local ffmpeg not installed")
+	}
+	sp, ok := pickH264Encoder(ff)
+	if !ok || sp.name == "" {
+		t.Fatal("expected working H.264 encoder")
+	}
+	t.Logf("picked H.264 encoder: %s (hw=%v, pix=%s)", sp.name, sp.hw, sp.pix)
+	p := parseProbe(`  Stream #0:0: Video: mpeg4 (XVID), yuv420p, 1280x720
+  Stream #0:1: Audio: ac3, 48000 Hz, 5.1`)
+	a, used, err := playArgs(ff, "/x.avi", p, 0, "x", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used.name != sp.name {
+		t.Fatalf("used=%s want=%s", used.name, sp.name)
+	}
+	s := strings.Join(a, " ")
+	for _, want := range []string{"-c:v " + sp.name, "-pix_fmt " + sp.pix, "-force_key_frames"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in %s", want, s)
 		}

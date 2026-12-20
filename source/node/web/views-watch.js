@@ -242,6 +242,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
    <div class="wtbar row nowrap">
     <span class="wthostctl row nowrap hide" style="gap:2px"><button class="btn sm ghost icon" data-wt="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-wt="pp" aria-label="Play" title="Play or pause for everyone (Space, or click the picture)">${svg("play",16)}</button><button class="btn sm ghost icon wtfwd" data-wt="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button></span>
     <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position" disabled><span class="small muted wtdur">0:00</span>
+    <span class="xs muted wtcodec" hidden></span>
     <select class="wtrate hide" aria-label="Speed" title="Speed, for everyone">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
     <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
     <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
@@ -262,17 +263,17 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
  // phones (the Android app) and narrow windows: chat, voice and people wait behind a small "<" tab
  const g=box.querySelector(".wtg"),compact=()=>g.classList.toggle("wtc",!g.classList.contains("wtfs")&&(wtPhone()||wtTouchWeb()||box.clientWidth<760));compact();
  new ResizeObserver(compact).observe(box);
- const vid=box.querySelector("video"),cover=box.querySelector(".wtcover"),seek=box.querySelector(".wtseek"),vol=box.querySelector(".wtvol"),rate=box.querySelector(".wtrate");W.vid=vid;
+ const vid=box.querySelector("video"),cover=box.querySelector(".wtcover"),seek=box.querySelector(".wtseek"),vol=box.querySelector(".wtvol"),rate=box.querySelector(".wtrate"),codecEl=box.querySelector(".wtcodec");W.vid=vid;W.codecEl=codecEl;
  vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;box.querySelector("[data-wt=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  vid.addEventListener("timeupdate",()=>{box.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!W.dragging)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
- vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);if(WV)wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
+ vid.addEventListener("loadedmetadata",()=>{box.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtFollow(W,true);if(!W.mse)wtCodecShow(codecEl,null,W.room&&W.room.name);if(WV)wtNoPicture(box.querySelector(".wtstage"),vid,W.room&&wtAudio(W.room.name))});
  // 0.8.7: what the player cannot open is converted as it plays (wtMse); the error shows when that fails too
  const wtErr=m=>{W.lastErr=m;if(!W.room||!W.room.loc)return;cover.style.display="";cover.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>${W.room.amHost?`<button class="btn sm" data-wt="media">${svg("folder",14)}Choose another file</button>`:""}`};
  W.err=wtErr;
- vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h}))return;wtErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
- wtSilent(vid,(t,k)=>{if(W.room&&W.room.loc)wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{[k]:true,start:t})},()=>W.room&&wtAudio(W.room.name));
+ vid.addEventListener("error",()=>{if(!W.room||!W.room.loc||!vid.getAttribute("src"))return;if(wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{onInfo:i=>wtCodecShow(codecEl,i,W.room&&W.room.name)}))return;wtErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
+ wtSilent(vid,(t,k)=>{if(W.room&&W.room.loc)wtUnplayable(W,vid,W.room.loc,wtErr,h=>{cover.style.display="";cover.innerHTML=h},{[k]:true,start:t,onInfo:i=>wtCodecShow(codecEl,i,W.room&&W.room.name)})},()=>W.room&&wtAudio(W.room.name));
  // the host's own actions go to everyone. 0.8.2: the host's player does not act on its own either:
  // the room answers with the new timeline and every player, the host's too, follows it (wtFollow)
  const ctl=(op,extra)=>{if(!W.room||!W.room.amHost)return Promise.resolve();return api("/api/watch/ctl","POST",Object.assign({id,op,pos:vid.currentTime,device:S.me.node},extra||{}),wtHub()).then(r=>{if(r&&r.id)wtApply(W,r)}).catch(e=>toast(e.message))};
@@ -493,6 +494,7 @@ function wtMse(vid,loc,fail,opt){opt=opt||{};
     const pick=opts.find(x=>ok(x.codec))||opts[0];ac=pick.id||"";cs.push(pick.codec)}}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
   ctl.info={vm,am,ac,type,probe:p};
+  if(opt.onInfo)try{opt.onInfo(ctl.info)}catch(_){}
   if(!WT_MSC.isTypeSupported(type)){fail(new Error("this player cannot play "+type));return}
   ms=new WT_MSC();if(WT_MSC===window.ManagedMediaSource)vid.disableRemotePlayback=true;url=URL.createObjectURL(ms);if(opt.onSwitch)opt.onSwitch();vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
@@ -544,6 +546,35 @@ async function wtFfmpegInstall(node,name,show){
   if(s.state==="unpacking"){bar(null,`Downloaded ${bytes(s.got)}. Unpacking and installing…`);continue}
   const pct=s.total>0?Math.min(100,100*s.got/s.total):null,left=s.rate>0&&s.total>0?(s.total-s.got)/s.rate:0;
   bar(pct,`Downloading: ${bytes(s.got)}${s.total>0?" of "+bytes(s.total)+" ("+Math.floor(pct)+"%)":""}${s.rate>0?" · "+bytes(s.rate)+"/s":""}${left>0?" · about "+dur(left)+" left":""}`)}}
+function wtCodecShow(el,info,name){
+ if(!el)return;
+ if(info===undefined){el.hidden=true;el.textContent="";el.title="";return}
+ if(!info){
+  el.hidden=false;el.textContent="Direct";
+  el.title="Playing directly in this browser without transcoding"+(name?" ("+name+")":"")+".";
+  return;
+ }
+ const p=info.probe||{},vc=p.video&&p.video.codec||"",acSrc=p.audio&&p.audio.codec||"",enc=p.vxEnc||"",hw=!!p.vxHw;
+ const acOut=info.am==="c"?(acSrc||"copy"):(info.ac||"aac");
+ let label="";
+ const lines=[];
+ if(p.video){
+  if(info.vm==="c"){
+   label="Copy"+(vc?" · "+vc.toUpperCase():"");
+   lines.push(`Video: stream copy (${vc||"source"}) — no re-encoding`);
+  }else{
+   label="H.264"+(enc?` · ${hw?"GPU":"CPU"}`:"");
+   lines.push(`Video: ${vc||"source"} → H.264 (${enc||"ffmpeg"}${enc?(hw?", hardware":", software"):""})`);
+  }
+ }
+ if(p.audio){
+  if(info.am==="c")lines.push(`Audio: stream copy (${acSrc||"source"})`);
+  else lines.push(`Audio: ${acSrc||"source"} → ${acOut.toUpperCase()}`);
+  if(!p.video)label=`Audio · ${info.am==="c"?"Copy":acOut.toUpperCase()}`;
+ }
+ if(info.type)lines.push("Stream: "+info.type);
+ el.hidden=!label;el.textContent=label;el.title=lines.join("\n");
+}
 function wtMseStop(o){if(o&&o.mse){o.mse.stop();o.mse=null}}
 
 // ---------- 0.8.2b: the same player for one person (Files' viewer) ----------
@@ -555,23 +586,24 @@ function wtSolo(host,o){
   <div class="wtbar row nowrap">
    <button class="btn sm ghost icon" data-ws="back" aria-label="Back 10 seconds" title="Back 10 seconds (←)">${svg("back",16)}</button><button class="btn sm ghost icon" data-ws="pp" aria-label="Play or pause" title="Play or pause (Space, or click the picture)">${svg("pause",16)}</button><button class="btn sm ghost icon wtfwd" data-ws="fwd" aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">${svg("back",16)}</button>
    <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position"><span class="small muted wtdur">0:00</span>
+   <span class="xs muted wtcodec" hidden></span>
    <select class="wtrate" aria-label="Speed" title="Speed">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
    <button class="btn sm ghost icon" data-ws="mute" aria-label="Mute" title="Mute (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Volume" title="Volume (↑ ↓)">
    ${o.loc&&o.loc.startsWith("n/")?`<button class="btn sm ghost icon wtbm" data-ws="marks" aria-label="Bookmarks" title="Bookmarks (B adds one here)">${WT_BM}</button>`:""}
    ${o.audio?"":`<button class="btn sm ghost icon" data-ws="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>`}
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}
    <button class="btn sm ghost icon" data-ws="full" aria-label="Full screen" title="Full screen (F or Alt+Enter)">${WT_FS}</button></div></div></div>`;
- const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]");
+ const g=host.firstElementChild,vid=g.querySelector("video"),seek=g.querySelector(".wtseek"),vol=g.querySelector(".wtvol"),rate=g.querySelector(".wtrate"),pp=g.querySelector("[data-ws=pp]"),codecEl=g.querySelector(".wtcodec");
  vid.volume=1;vid.muted=false;vol.value=100;if(!WT_VOLOK)vol.style.display="none";vid.src=o.src;
  const setVol=v=>{v=Math.max(0,Math.min(100,Math.round(v)));vol.value=v;vid.volume=v/100;vid.muted=v===0;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1};
  vol.oninput=()=>setVol(+vol.value);
  let drag=false;
  vid.addEventListener("timeupdate",()=>{g.querySelector(".wtpos").textContent=wtFmt(vid.currentTime);if(vid.duration&&!drag)seek.value=Math.round(1000*vid.currentTime/vid.duration)});
- vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
+ vid.addEventListener("loadedmetadata",()=>{g.querySelector(".wtdur").textContent=wtFmt(vid.duration);if(!so.mse)wtCodecShow(codecEl,null,o.name);wtNoPicture(g.querySelector(".wtstage"),vid,o.audio)});
  wtPpSync(vid,pp);
  const soloErr=m=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=`<p class="small crit">This file cannot be played here${m?": "+esc(m):""}.</p>`};
- const so={},soInfo=h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,soInfo))return;soloErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
- wtSilent(vid,(t,k)=>{if(o.loc)wtUnplayable(so,vid,o.loc,soloErr,soInfo,{[k]:true,start:t})},()=>o.audio);
+ const so={},soInfo=h=>{const c=g.querySelector(".wtcover");c.style.display="";c.innerHTML=h};vid.addEventListener("error",()=>{if(o.loc&&wtUnplayable(so,vid,o.loc,soloErr,soInfo,{onInfo:i=>wtCodecShow(codecEl,i,o.name)}))return;soloErr(WT_MSC?vid.error&&vid.error.message:WT_NOMSE)});
+ wtSilent(vid,(t,k)=>{if(o.loc)wtUnplayable(so,vid,o.loc,soloErr,soInfo,{[k]:true,start:t,onInfo:i=>wtCodecShow(codecEl,i,o.name)})},()=>o.audio);
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
  rate.onchange=()=>{vid.playbackRate=+rate.value};
  // bookmarks: the room's dialog, with this player standing in for the room
@@ -623,7 +655,7 @@ async function wtClock(W){
   await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
 function wtEnded(W,why){wtMseStop(W);const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
 // what plays (again when the host changes it); with nothing chosen, what everyone waits for
-function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;wtMseStop(W);
+function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;wtMseStop(W);wtCodecShow(W.codecEl,undefined);
  st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();const nv=st.querySelector(".wtnovid");if(nv)nv.remove();
  if(!r.loc){try{W.progAt=Date.now();W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`

@@ -93,7 +93,7 @@ function draw(){const el=$("#app");
  if($("#room"))return head();
  el.innerHTML=`<div id="room"><div class="row" style="margin-bottom:10px"><div class="grow"><h1 class="ell" id="ttl"></h1><div class="xs muted" id="sub"></div></div><button class="btn sm" id="bye">Leave</button></div>
  <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto"></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
-  <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="grow"></span><button class="btn sm" id="mute">Mute</button>${VOL_OK?`<input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span>`:""}<button class="btn sm" id="full">Full screen</button></div></div>
+  <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="xs muted" id="wtcodec" style="padding:2px 7px;border-radius:999px;border:1px solid var(--line);background:var(--raised);white-space:nowrap;cursor:help" hidden></span><span class="grow"></span><button class="btn sm" id="mute">Mute</button>${VOL_OK?`<input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span>`:""}<button class="btn sm" id="full">Full screen</button></div></div>
  <div class="side"><div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
   <div class="card chat"><div class="hd ell" id="chan"></div><div class="log" id="log" role="log" aria-live="polite"></div><form class="row say" id="say" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message to the room"><button class="btn sm">Send</button></form></div>
   <div class="card voice" id="voice"></div></div></div></div>`;
@@ -102,13 +102,13 @@ function draw(){const el=$("#app");
  $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}};
  $("#full").onclick=()=>fullToggle($("#stage"),v);
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
- v.addEventListener("loadedmetadata",()=>follow(true));
+ v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
  const cant=m=>{W.lastErr=m;const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
  // 0.9.5b: only when the browser gives up on the file does the device that has it convert it as it plays
  v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;
   if(!W.mse&&MSC){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
-   const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
+   const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},{onInfo:i=>codecShow(i,W.room&&W.room.name)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
   cant(MSC?v.error&&v.error.message:"it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)")});
  // Chrome, Edge and Safari open MP4/MKV with Dolby or DTS sound and play the picture alone,
  // with no error: when nothing of the sound was decoded after a moment, convert the sound (if it has one).
@@ -123,7 +123,7 @@ function draw(){const el=$("#app");
    const noPic=!audio&&(wk?v.webkitVideoDecodedByteCount===0&&v.webkitAudioDecodedByteCount>0:v.videoWidth===0);
    const silent=!noPic&&(wk?v.webkitAudioDecodedByteCount===0&&v.webkitVideoDecodedByteCount>0:"mozHasAudio" in v?!v.mozHasAudio&&v.videoWidth>0:v.audioTracks?v.audioTracks.length===0:false);
    if(noPic||silent){const loc=W.loc;
-    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},noPic?{picture:true,start:v.currentTime}:{sound:true,start:v.currentTime})}})}
+    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},noPic?{picture:true,start:v.currentTime,onInfo:i=>codecShow(i,W.room&&W.room.name)}:{sound:true,start:v.currentTime,onInfo:i=>codecShow(i,W.room&&W.room.name)})}})}
  $("#bye").onclick=async()=>{W.userLeft=true;try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.",true)};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)tryRejoin(x.message,x)})};
  // the tap is what lets a phone play with sound: play() inside it, then the room's timeline is followed
@@ -155,7 +155,19 @@ async function clock(){const gen=W.gen;while(!W.ended&&gen===W.gen){let best=nul
  for(let i=0;i<4&&!W.ended;i++){const t0=Date.now();try{const r=await call("room","GET",null,"ver=0&wait=0");const t1=Date.now();const s={rtt:t1-t0,off:r.now-(t0+t1)/2};if(!best||s.rtt<best.rtt)best=s}catch(_){}await new Promise(ok=>setTimeout(ok,150))}
  if(best)W.off=W.synced?W.off*0.5+best.off*0.5:best.off,W.synced=true;await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
 
-function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;if(W.mse){W.mse.stop();W.mse=null}const art=st.querySelector(".art");if(art)art.remove();
+function codecShow(info,name){const el=$("#wtcodec");if(!el)return;
+ if(info===undefined){el.hidden=true;el.textContent="";el.title="";return}
+ if(!info){el.hidden=false;el.textContent="Direct";el.title="Playing directly in this browser without transcoding"+(name?" ("+name+")":"")+".";return}
+ const p=info.probe||{},vc=p.video&&p.video.codec||"",acSrc=p.audio&&p.audio.codec||"",enc=p.vxEnc||"",hw=!!p.vxHw;
+ const acOut=info.am==="c"?(acSrc||"copy"):(info.ac||"aac");
+ let label="";const lines=[];
+ if(p.video){if(info.vm==="c"){label="Copy"+(vc?" · "+vc.toUpperCase():"");lines.push(`Video: stream copy (${vc||"source"}) — no re-encoding`)}
+  else{label="H.264"+(enc?` · ${hw?"GPU":"CPU"}`:"");lines.push(`Video: ${vc||"source"} → H.264 (${enc||"ffmpeg"}${enc?(hw?", hardware":", software"):""})`)}}
+ if(p.audio){if(info.am==="c")lines.push(`Audio: stream copy (${acSrc||"source"})`);else lines.push(`Audio: ${acSrc||"source"} → ${acOut.toUpperCase()}`);
+  if(!p.video)label=`Audio · ${info.am==="c"?"Copy":acOut.toUpperCase()}`}
+ if(info.type)lines.push("Stream: "+info.type);
+ el.hidden=!label;el.textContent=label;el.title=lines.join("\n")}
+function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;if(W.mse){W.mse.stop();W.mse=null}codecShow(undefined);const art=st.querySelector(".art");if(art)art.remove();
  if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
  v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);W.loadAt=Date.now();W.nudged=false;
  if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
@@ -226,6 +238,7 @@ function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=f
     const pick=opts.find(x=>ok(x.codec))||opts[0];ac=pick.id||"";cs.push(pick.codec)}}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
   ctl.info={vm,am,ac,type,probe:p};
+  if(opt.onInfo)try{opt.onInfo(ctl.info)}catch(_){}
   if(!MSC.isTypeSupported(type)){fail(new Error("this browser cannot play "+type));return}
   ms=new MSC();if(MSC===window.ManagedMediaSource)vid.disableRemotePlayback=true;url=URL.createObjectURL(ms);vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
@@ -280,7 +293,11 @@ function openWtVoiceSettings(data,srcWin){
     playbackMode:mse?"MSE/transcode":"direct",
     mseType:mse?mse.type:"",
     videoMode:mse?mse.vm:"",
+    videoEncoder:mse&&mse.vm==="x"&&mse.probe?mse.probe.vxEnc||"":"",
+    videoHardware:mse&&mse.vm==="x"&&mse.probe?!!mse.probe.vxHw:false,
+    sourceVideoCodec:mse&&mse.probe&&mse.probe.video?mse.probe.video.codec||"":"",
     audioMode:mse?mse.am:"",
+    sourceAudioCodec:mse&&mse.probe&&mse.probe.audio?mse.probe.audio.codec||"":"",
     selectedAudioCodec:mse?mse.ac:"",
     probe:mse?mse.probe:"",
     videoReadyState:vid?vid.readyState:"",

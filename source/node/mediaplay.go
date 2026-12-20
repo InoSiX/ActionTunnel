@@ -102,6 +102,8 @@ type mediaProbe struct {
 	Video  *mediaStream    `json:"video,omitempty"`
 	Audio  *mediaStream    `json:"audio,omitempty"`
 	VX     string          `json:"vx"`               // the codec string of a converted picture
+	VXEnc  string          `json:"vxEnc,omitempty"`  // ffmpeg encoder used when converting video
+	VXHW   bool            `json:"vxHw,omitempty"`   // true when VXEnc is a hardware encoder
 	AX     string          `json:"ax"`               // and of default converted sound
 	AXOpts []audioCodecOpt `json:"axOpts,omitempty"` // browser-selectable audio codecs this ffmpeg can encode
 }
@@ -213,32 +215,93 @@ func ffEncoderList(ff string) string {
 	return ffEncoders.list
 }
 
-// h264Encoder picks an H.264 encoder this ffmpeg has: x264 where it is there, else
-// openh264 or hardware encoders (NVENC, QSV, AMF, Media Foundation, VideoToolbox, VAAPI, V4L2).
-func h264Encoder(ff string) []string {
+type ffEncSpec struct {
+	name string
+	pix  string // nv12 for hardware encoders, yuv420p for software
+	hw   bool
+	args []string
+}
+
+// h264Candidates lists H.264 encoders in preference order: hardware first (real-probed so a
+// missing GPU/driver falls through cleanly), then software fallback.
+var h264Candidates = []ffEncSpec{
+	{name: "h264_nvenc", pix: "nv12", hw: true, args: []string{"-c:v", "h264_nvenc", "-preset", "p4", "-b:v", "6M"}},
+	{name: "h264_qsv", pix: "nv12", hw: true, args: []string{"-c:v", "h264_qsv", "-b:v", "6M"}},
+	{name: "h264_amf", pix: "nv12", hw: true, args: []string{"-c:v", "h264_amf", "-b:v", "6M"}},
+	{name: "h264_videotoolbox", pix: "nv12", hw: true, args: []string{"-c:v", "h264_videotoolbox", "-b:v", "6M"}},
+	{name: "h264_vaapi", pix: "nv12", hw: true, args: []string{"-c:v", "h264_vaapi", "-b:v", "6M"}},
+	{name: "h264_v4l2m2m", pix: "yuv420p", hw: true, args: []string{"-c:v", "h264_v4l2m2m", "-b:v", "6M"}},
+	{name: "libx264", pix: "yuv420p", hw: false, args: []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-level", "4.0"}},
+	{name: "libopenh264", pix: "yuv420p", hw: false, args: []string{"-c:v", "libopenh264", "-b:v", "6M"}},
+	{name: "h264_mf", pix: "nv12", hw: false, args: []string{"-c:v", "h264_mf", "-b:v", "6M", "-rate_control", "quality"}},
+}
+
+var h264ProbeCache = struct {
+	sync.Mutex
+	bin  string
+	at   time.Time
+	spec *ffEncSpec
+}{}
+
+// probeSingleH264 tests one encoder on a short synthetic clip so hardware encoders that ffmpeg
+// merely lists (without a usable GPU/driver) are skipped cleanly.
+func probeSingleH264(ff string, c ffEncSpec) bool {
+	args := []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15:duration=0.4",
+		"-pix_fmt", c.pix}
+	args = append(args, c.args...)
+	args = append(args, "-f", "null", "-")
+	cmd := exec.Command(ff, args...)
+	hideWindow(cmd)
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(8 * time.Second):
+		cmd.Process.Kill()
+		return false
+	}
+}
+
+// pickH264Encoder returns the best working H.264 encoder for ff, probing hardware encoders first
+// and caching the result for 6 hours.
+func pickH264Encoder(ff string) (ffEncSpec, bool) {
+	h264ProbeCache.Lock()
+	if h264ProbeCache.bin == ff && h264ProbeCache.spec != nil && time.Since(h264ProbeCache.at) < 6*time.Hour {
+		sp := *h264ProbeCache.spec
+		h264ProbeCache.Unlock()
+		return sp, true
+	}
+	h264ProbeCache.Unlock()
+
 	list := ffEncoderList(ff)
 	has := func(n string) bool { return strings.Contains(list, " "+n+" ") }
-	switch {
-	case has("libx264"):
-		return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-level", "4.0"}
-	case has("libopenh264"):
-		return []string{"-c:v", "libopenh264", "-b:v", "6M"}
-	case has("h264_nvenc"):
-		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-b:v", "6M"}
-	case has("h264_qsv"):
-		return []string{"-c:v", "h264_qsv", "-b:v", "6M"}
-	case has("h264_amf"):
-		return []string{"-c:v", "h264_amf", "-b:v", "6M"}
-	case has("h264_mf"):
-		return []string{"-c:v", "h264_mf", "-b:v", "6M", "-rate_control", "quality"}
-	case has("h264_videotoolbox"):
-		return []string{"-c:v", "h264_videotoolbox", "-b:v", "6M"}
-	case has("h264_vaapi"):
-		return []string{"-c:v", "h264_vaapi", "-b:v", "6M"}
-	case has("h264_v4l2m2m"):
-		return []string{"-c:v", "h264_v4l2m2m", "-b:v", "6M"}
+	for _, c := range h264Candidates {
+		if !has(c.name) {
+			continue
+		}
+		if probeSingleH264(ff, c) {
+			sp := c
+			h264ProbeCache.Lock()
+			h264ProbeCache.bin, h264ProbeCache.at, h264ProbeCache.spec = ff, time.Now(), &sp
+			h264ProbeCache.Unlock()
+			logf("watch together: H.264 encoder %s (hardware=%v)", c.name, c.hw)
+			return c, true
+		}
 	}
-	return nil
+	return ffEncSpec{}, false
+}
+
+// h264Encoder picks the ffmpeg arguments of the best working H.264 encoder.
+func h264Encoder(ff string) []string {
+	sp, ok := pickH264Encoder(ff)
+	if !ok {
+		return nil
+	}
+	return sp.args
 }
 
 // audioEncOptions returns browser-compatible audio transcode options supported by this ffmpeg.
@@ -308,7 +371,8 @@ func audioEncoderArgs(ff, want string) []string {
 
 // playArgs is the ffmpeg command line for the file from second t, the picture and the
 // sound copied (c) or converted (x). ac selects the target audio codec when converting.
-func playArgs(ff, in string, p mediaProbe, t float64, vm, am string, ac ...string) ([]string, error) {
+func playArgs(ff, in string, p mediaProbe, t float64, vm, am string, ac ...string) ([]string, ffEncSpec, error) {
+	var usedEnc ffEncSpec
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if strings.HasPrefix(in, "http://") {
 		args = append(args, "-reconnect", "1", "-reconnect_on_network_error", "1")
@@ -325,14 +389,15 @@ func playArgs(ff, in string, p mediaProbe, t float64, vm, am string, ac ...strin
 				args = append(args, "-tag:v", "hvc1")
 			}
 		} else {
-			enc := h264Encoder(ff)
-			if enc == nil {
-				return nil, errors.New("this ffmpeg has no H.264 encoder to convert the picture with")
+			sp, ok := pickH264Encoder(ff)
+			if !ok {
+				return nil, ffEncSpec{}, errors.New("this ffmpeg has no H.264 encoder to convert the picture with")
 			}
-			args = append(args, enc...)
+			usedEnc = sp
+			args = append(args, sp.args...)
 			// 8-bit 4:2:0 at most 1080p, a key frame every 2 seconds so the player can start
 			// quickly and fragments stay small
-			args = append(args, "-pix_fmt", "yuv420p", "-vf", "scale='min(1920,iw)':-2", "-force_key_frames", "expr:gte(t,n_forced*2)")
+			args = append(args, "-pix_fmt", sp.pix, "-vf", "scale='min(1920,iw)':-2", "-force_key_frames", "expr:gte(t,n_forced*2)")
 		}
 	}
 	if p.Audio != nil {
@@ -351,7 +416,7 @@ func playArgs(ff, in string, p mediaProbe, t float64, vm, am string, ac ...strin
 	// negative times only shifted at the very start): the player must see the file's own times
 	args = append(args, "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof+frag_discont", "-use_editlist", "0",
 		"-avoid_negative_ts", "make_non_negative", "-frag_duration", "2000000", "pipe:1")
-	return args, nil
+	return args, usedEnc, nil
 }
 
 // storeURL serves one file of any store (another device, a NAS share, cloud storage) to
@@ -504,6 +569,9 @@ func (a *App) servePlay(ctx context.Context, cancel func(), w http.ResponseWrite
 	}
 	q := r.URL.Query()
 	if q.Get("probe") == "1" {
+		if sp, ok := pickH264Encoder(ff); ok {
+			p.VXEnc, p.VXHW = sp.name, sp.hw
+		}
 		p.AXOpts = audioEncOptions(ff)
 		if len(p.AXOpts) > 0 {
 			p.AX = p.AXOpts[0].Codec
@@ -515,7 +583,8 @@ func (a *App) servePlay(ctx context.Context, cancel func(), w http.ResponseWrite
 	if t < 0 || (p.Dur > 0 && t > p.Dur) {
 		t = 0
 	}
-	args, err := playArgs(ff, in, p, t, q.Get("v"), q.Get("a"), q.Get("ac"))
+	vm, am := q.Get("v"), q.Get("a")
+	args, usedEnc, err := playArgs(ff, in, p, t, vm, am, q.Get("ac"))
 	if err != nil {
 		fail(w, 415, err.Error())
 		return
@@ -549,6 +618,17 @@ func (a *App) servePlay(ctx context.Context, cancel func(), w http.ResponseWrite
 	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "no-store")
+	if p.Video != nil {
+		if usedEnc.name != "" {
+			w.Header().Set("X-AT-Video-Mode", "transcode")
+			w.Header().Set("X-AT-Video-Encoder", usedEnc.name)
+			if usedEnc.hw {
+				w.Header().Set("X-AT-Video-HW", "1")
+			}
+		} else if vm == "c" && p.Video.Copy != "" {
+			w.Header().Set("X-AT-Video-Mode", "copy")
+		}
+	}
 	w.WriteHeader(200)
 	w.Write(first[:n])
 	fl, _ := w.(http.Flusher)
