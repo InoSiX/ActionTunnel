@@ -225,15 +225,16 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
-		SDP     string `json:"sdp"`
-		FPS     int    `json:"fps"`
-		Width   int    `json:"width"`
-		Quality int    `json:"quality"`
-		Monitor int    `json:"monitor"`
-		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
-		Codec   string `json:"codec"`  // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
-		Cursor  *bool  `json:"cursor"` // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
-		Audio   bool   `json:"audio"`  // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
+		SDP      string `json:"sdp"`
+		FPS      int    `json:"fps"`
+		Width    int    `json:"width"`
+		Quality  int    `json:"quality"`
+		Monitor  int    `json:"monitor"`
+		Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
+		Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
+		H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
+		Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
+		Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -368,6 +369,9 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if s.video != nil {
 		ov["codec"] = vcodec
+		if vcodec == "h264" && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
+			ov["h264Mode"] = in.H264Mode
+		}
 		if e := encs[vcodec]; e != "" {
 			ov["ffmpeg"], ov["encoder"], ov["encArgs"] = a.ffmpegPath(), e, rtcEncoderArgs(e)
 		}

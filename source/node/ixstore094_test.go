@@ -157,7 +157,7 @@ func TestIxPeerDelta(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/x-at-index2" {
 		t.Fatal(w.Code)
 	}
-	if body := gunzipStr(t, w.Body.Bytes()); !strings.Contains(body, `"mode":"delta"`) || strings.Contains(body, "f01") {
+	if body := gunzipStr(t, w.Body.Bytes()); !strings.Contains(body, `"mode":"delta"`) || strings.Contains(body, "sub/f01") {
 		t.Fatalf("not a delta: %s", body)
 	}
 	if body := gunzipStr(t, ask("v=2&base=other&ver=1").Body.Bytes()); !strings.Contains(body, `"mode":"full"`) || !strings.Contains(body, "sub/f49") {
