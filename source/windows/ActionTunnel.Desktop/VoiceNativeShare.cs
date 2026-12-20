@@ -15,6 +15,7 @@ namespace ActionTunnel.Desktop
     internal sealed class VoiceNativeShare : IDisposable
     {
         readonly Action<string> send;
+        readonly Func<string, bool> sendFrame;
         readonly int fps;
         readonly int maxWidth;
         readonly int bitrate;
@@ -23,9 +24,10 @@ namespace ActionTunnel.Desktop
         H264Encoder enc;
         Thread thread;
 
-        public VoiceNativeShare(Action<string> send, int fps = 30, int maxWidth = 1920, int bitrate = 4_000_000)
+        public VoiceNativeShare(Action<string> send, Func<string, bool> sendFrame = null, int fps = 30, int maxWidth = 1920, int bitrate = 4_000_000)
         {
             this.send = send;
+            this.sendFrame = sendFrame ?? (msg => { send?.Invoke(msg); return true; });
             this.fps = Math.Max(5, Math.Min(60, fps));
             this.maxWidth = Math.Max(640, Math.Min(2560, maxWidth));
             this.bitrate = Math.Max(500_000, Math.Min(8_000_000, bitrate));
@@ -151,7 +153,13 @@ namespace ActionTunnel.Desktop
                                 if (f.Length == 0 || f.Length > 1_000_000) continue;
                                 bool key = IsIdrOrSps(f);
                                 if (key) lastKey = DateTime.UtcNow;
-                                send?.Invoke("vshare:f:" + (key ? "1" : "0") + ":" + Convert.ToBase64String(f));
+                                if (!sendFrame("vshare:f:" + (key ? "1" : "0") + ":" + Convert.ToBase64String(f)))
+                                {
+                                    // UI thread is behind: drop frame and force a clean keyframe on the next send
+                                    // instead of letting BeginInvoke pile up seconds of lag.
+                                    enc.KeyFrame();
+                                    break;
+                                }
                             }
                         }
                     }

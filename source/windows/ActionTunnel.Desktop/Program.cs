@@ -1731,6 +1731,7 @@ namespace ActionTunnel.Desktop
                     if (parts.Length >= 3 && int.TryParse(parts[2], out var pFps)) fps = pFps;
                     if (parts.Length >= 4 && int.TryParse(parts[3], out var pW)) maxW = pW;
                     if (parts.Length >= 5 && int.TryParse(parts[4], out var pBr)) br = pBr;
+                    int uiPending = 0;
                     Action<string> post = s =>
                     {
                         if (IsDisposed || web == null || web.IsDisposed) return;
@@ -1744,7 +1745,35 @@ namespace ActionTunnel.Desktop
                         }
                         catch { }
                     };
-                    var ns = new VoiceNativeShare(post, fps, maxW, br);
+                    Func<string, bool> postFrame = s =>
+                    {
+                        if (IsDisposed || web == null || web.IsDisposed) return false;
+                        // Cap queued video frames at 2 so the WinForms UI message queue can never build lag.
+                        if (Interlocked.Increment(ref uiPending) > 2)
+                        {
+                            Interlocked.Decrement(ref uiPending);
+                            return false;
+                        }
+                        try
+                        {
+                            BeginInvoke((Action)(() =>
+                            {
+                                try
+                                {
+                                    if (!IsDisposed && web != null && !web.IsDisposed)
+                                        try { web.CoreWebView2?.PostWebMessageAsString(s); } catch { }
+                                }
+                                finally { Interlocked.Decrement(ref uiPending); }
+                            }));
+                            return true;
+                        }
+                        catch
+                        {
+                            Interlocked.Decrement(ref uiPending);
+                            return false;
+                        }
+                    };
+                    var ns = new VoiceNativeShare(post, postFrame, fps, maxW, br);
                     voiceShare = ns;
                     ns.Start();
                     return;

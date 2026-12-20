@@ -84,15 +84,19 @@ VK.canShare=()=>!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedi
 VK.canNativeShare=()=>!!(window.chrome&&window.chrome.webview&&typeof window.chrome.webview.postMessage==="function");
 VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeShare())throw new Error("Native GPU sharing is only available in the Windows Action Tunnel app.");
  return new Promise((resolve,reject)=>{let settled=false;
-  const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,key:true};
+  const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,lastKeyReq:0,key:true};
+  const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
   const onMsg=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(!m.startsWith("vshare:"))return;
    if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;resolve(S2)}return}
    if(m.startsWith("vshare:err:")){const msg=m.slice(11)||"native share failed";VK.noteErr("share-native",msg);if(!settled){settled=true;VK.shareStop();reject(new Error(msg))}else{VK.shareStop()}return}
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
-   if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1||S2.ws.bufferedAmount>1.5e6)return;
+   if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
     const key=m[9]==="1"?1:0,b64=m.slice(11);if(!b64)return;
+    if(S2.ws.bufferedAmount>1.5e6){askKey();return}
+    if(S2.key&&!key)return;
     let raw;try{raw=atob(b64)}catch(_){return}
-    if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);return}
+    if(raw.length+2>1000000){VK.noteErr("share-native-big",`key=${key} bytes=${raw.length}`);askKey();return}
+    if(key)S2.key=false;
     const d=new Uint8Array(raw.length+2);d[0]=0x10;d[1]=key;for(let i=0;i<raw.length;i++)d[i+2]=raw.charCodeAt(i);
     S2.ws.send(d);S2.lastSent=performance.now()}};
   S2.onNativeMsg=onMsg;VK.share=S2;
