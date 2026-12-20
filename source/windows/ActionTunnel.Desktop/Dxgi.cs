@@ -51,7 +51,8 @@ namespace ActionTunnel.Desktop
         [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr soft, uint flags, IntPtr levels, int nLevels, int sdk, out IntPtr device, out int level, out IntPtr context);
 
         static readonly Guid IID_IDXGIFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-        static readonly Guid IID_IDXGIOutput1 = new Guid("00cd7c6c-7d93-4c25-8c4d-2b5e4b3fcd8d");
+        // 1.0.1: was a wrong GUID, so QueryInterface always failed and every frame came from GDI
+        static readonly Guid IID_IDXGIOutput1 = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
         static readonly Guid IID_ID3D11Texture2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
         const int WAIT_TIMEOUT = unchecked((int)0x887A0027), ACCESS_LOST = unchecked((int)0x887A0026);
@@ -98,7 +99,7 @@ namespace ActionTunnel.Desktop
                                     hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out device, out _, out context);
                                     if (hr < 0) { Error = $"Direct3D device 0x{hr:X8}"; return false; }
                                     var o1iid = IID_IDXGIOutput1;
-                                    if (Marshal.QueryInterface(output, ref o1iid, out var out1) < 0) { Error = "no IDXGIOutput1 (Windows 7?)"; return false; }
+                                    if (Marshal.QueryInterface(output, ref o1iid, out var out1) < 0) { Error = "no IDXGIOutput1 (Windows 7?)"; Reset(); return false; }
                                     try
                                     {
                                         hr = Fn<D_Dup>(out1, 22)(out1, device, out dupl); // DuplicateOutput

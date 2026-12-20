@@ -28,6 +28,9 @@ namespace ActionTunnel.Desktop
         readonly string sid, viewer;
         readonly int port;
         int fps, width, quality, monitor;
+        // 1.0.1: the viewer shows its own mouse pointer when it has one; drawing the PC's on top
+        // of the picture gave two pointers (the drawn one lagging behind). Only touch viewers ask for it.
+        bool drawCursor = true;
         /// <summary>
         /// 0.7.0: started by the service as SYSTEM in the console session ("--rtc-agent"), not
         /// by the tray app. Windows lets it send keys and clicks to programs running as
@@ -65,6 +68,7 @@ namespace ActionTunnel.Desktop
             width = Math.Max(640, Math.Min(3840, I("width", 1600)));
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
+            if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -287,7 +291,7 @@ namespace ActionTunnel.Desktop
                 {
                     int got = dx.Acquire(b);
                     var cp0 = Cursor.Position;
-                    bool moved = cp0 != lastCursor; lastCursor = cp0;
+                    bool moved = drawCursor && cp0 != lastCursor; lastCursor = cp0;
                     if (got >= 0)
                     {
                         capVia = "dxgi";
@@ -295,7 +299,7 @@ namespace ActionTunnel.Desktop
                         var bm = dx.Read(w, h);
                         if (bm != null)
                         {
-                            if (b.Contains(cp0)) try { using (var g2 = Graphics.FromImage(bm)) { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g2, new Rectangle((int)((cp0.X - b.X) * k), (int)((cp0.Y - b.Y) * k), cs, cs)); } } catch { }
+                            if (drawCursor && b.Contains(cp0)) try { using (var g2 = Graphics.FromImage(bm)) { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g2, new Rectangle((int)((cp0.X - b.X) * k), (int)((cp0.Y - b.Y) * k), cs, cs)); } } catch { }
                             lastSent = DateTime.UtcNow;
                             return bm;
                         }
@@ -315,7 +319,7 @@ namespace ActionTunnel.Desktop
                     }
                     finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
                     var cp = Cursor.Position;
-                    if (b.Contains(cp)) try { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g, new Rectangle((int)((cp.X - b.X) * k), (int)((cp.Y - b.Y) * k), cs, cs)); } catch { }
+                    if (drawCursor && b.Contains(cp)) try { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g, new Rectangle((int)((cp.X - b.X) * k), (int)((cp.Y - b.Y) * k), cs, cs)); } catch { }
                 }
                 long sum = Checksum(small);
                 if (sum != lastSum || force || (DateTime.UtcNow - lastSent).TotalSeconds > 3)

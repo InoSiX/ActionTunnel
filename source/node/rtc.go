@@ -230,6 +230,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Monitor int    `json:"monitor"`
 		Direct  bool   `json:"direct"` // 0.7.1: never through the Cluster Master's relay (TURN)
 		Codec   string `json:"codec"`  // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
+		Cursor  *bool  `json:"cursor"` // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -352,7 +353,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
 	ov := map[string]any{"fps": clampInt(in.FPS, 1, 60, 15), "width": clampInt(in.Width, 640, 3840, 1600),
-		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor}
+		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor, "cursor": in.Cursor == nil || *in.Cursor}
 	if s.video != nil {
 		ov["codec"] = vcodec
 		if e := encs[vcodec]; e != "" {
