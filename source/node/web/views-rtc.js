@@ -39,29 +39,23 @@ function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities(
  const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
  return [["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["v","Video (H.264)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
-function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
+function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="v"; // a saved codec this PC or app lacks: H.264 is what is sent
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
  return opt("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
   +[["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["v","H.264","made by Windows itself, no ffmpeg needed"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return opt(k,name,name+": "+why+".");
-   if(!pc.includes(c)){
-    const reason=cwhy[c]||"";
-    const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
-    const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
-    return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,`${name}: this app or browser can't show it.`,true)}).join("")
+   const short=!pc.includes(c)?"needs ffmpeg on PC":"unsupported here";
+   const t=!pc.includes(c)?`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`:`${name}: this app or browser can't show it.`;
+   return opt(k,`${name} — ${short}`,t,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
-function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
- const noFF=[],noEnc=[],noApp=[];
+function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]);
+ const noPC=[],noApp=[];
  [["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["v","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;
-  const c=RTC_VC[k];
-  if(!pc.includes(c)){if(hasFF&&cwhy[c])noEnc.push(`${l} (${cwhy[c]})`);else noFF.push(l)}
-  else noApp.push(l)});
+  if(!pc.includes(RTC_VC[k]))noPC.push(l);else noApp.push(l)});
  const parts=[];
- if(noFF.length)parts.push(`${noFF.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
- if(noEnc.length)parts.push(`ffmpeg is installed, but ${noEnc.join("; ")}.`);
+ if(noPC.length)parts.push(`${noPC.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
 function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
@@ -234,7 +228,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends
   if(!phone&&wantVideo&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
    if(caps&&tr.setCodecPreferences){const re=RTC_MIME[vwant],h=caps.codecs.filter(c=>re.test(c.mimeType)),o=caps.codecs.filter(c=>!re.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
-   pc.ontrack=e=>{try{const rx=e.receiver;if(rx){if("jitterBufferTarget"in rx)rx.jitterBufferTarget=0;if("playoutDelayHint"in rx)rx.playoutDelayHint=0}}catch(_){}vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
+   pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
   // 0.7.8: a connection that does not come up in 25 s is given up, and the keyboard and mouse
   // are given back to the app (it looked frozen while WebRTC kept trying)
   const giveUp=why=>{if(R.up||closed)return;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
