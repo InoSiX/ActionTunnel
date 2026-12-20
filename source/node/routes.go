@@ -126,9 +126,28 @@ func mergeRoutes(lists ...[]RouteInfo) []RouteInfo {
 // entries ("<192.168.50.0>255.255.255.0>192.168.24.2>1>LAN"). Older firmware leaves the
 // interface out; Merlin adds a description in front on some builds.
 func asusStaticRoutes(list string, own []ifInfo) []RouteInfo {
-	out := []RouteInfo{}
+	out, _, _ := asusStaticRoutesWhy(list, own)
+	return out
+}
+
+// RouteSkip: an entry of the router's list that is not used, and why (shown in Settings).
+type RouteSkip struct {
+	Entry string `json:"entry"`
+	Why   string `json:"why"`
+}
+
+// asusStaticRoutesWhy: the routes kept, the number of entries in the list, and why each
+// entry that was not kept was left out.
+func asusStaticRoutesWhy(list string, own []ifInfo) ([]RouteInfo, int, []RouteSkip) {
+	out, skip, n := []RouteInfo{}, []RouteSkip{}, 0
 	for _, e := range strings.Split(list, "<") {
-		f := strings.Split(strings.TrimSpace(e), ">")
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		n++
+		f := strings.Split(e, ">")
+		why := "not read as destination>mask>gateway"
 		// find the first field that is an IPv4 address followed by a mask and a gateway
 		for i := 0; i+2 < len(f); i++ {
 			d, m, g := net.ParseIP(strings.TrimSpace(f[i])), net.ParseIP(strings.TrimSpace(f[i+1])), strings.TrimSpace(f[i+2])
@@ -137,6 +156,7 @@ func asusStaticRoutes(list string, own []ifInfo) []RouteInfo {
 			}
 			ones, bits := net.IPMask(m.To4()).Size()
 			if bits != 32 {
+				why = "the mask " + strings.TrimSpace(f[i+1]) + " is not a network mask"
 				break
 			}
 			metric, iface := 0, ""
@@ -147,64 +167,114 @@ func asusStaticRoutes(list string, own []ifInfo) []RouteInfo {
 				iface = strings.TrimSpace(f[i+4])
 			}
 			if strings.EqualFold(iface, "WAN") || strings.EqualFold(iface, "MAN") {
-				break // a route to the provider's side, not the home network
+				why = "a route on the internet side (" + iface + "), not the home network"
+				break
 			}
 			cidr := (&net.IPNet{IP: d.To4().Mask(net.CIDRMask(ones, 32)), Mask: net.CIDRMask(ones, 32)}).String()
 			if r, ok := staticRoute(cidr, g, "", metric, "router", own); ok {
 				out = append(out, r)
+				why = ""
+			} else {
+				why = routeSkipWhy(cidr, g, own)
 			}
 			break
 		}
+		if why != "" {
+			skip = append(skip, RouteSkip{Entry: "<" + e, Why: why})
+		}
 	}
-	return out
+	return out, n, skip
+}
+
+// routeSkipWhy: the reason staticRoute refused a route, in words.
+func routeSkipWhy(dest, via string, own []ifInfo) string {
+	_, n, err := net.ParseCIDR(dest)
+	g := net.ParseIP(via)
+	switch {
+	case err != nil:
+		return "the destination is not a network"
+	case g == nil || g.To4() == nil || g.IsUnspecified():
+		return "the gateway " + via + " is not an IPv4 address"
+	case !n.IP.IsPrivate():
+		return dest + " is not a home (private) network"
+	}
+	if ones, _ := n.Mask.Size(); ones == 0 {
+		return "a default route"
+	}
+	if _, vn, _ := net.ParseCIDR(vpnNet); vn != nil && (vn.Contains(n.IP) || n.Contains(vn.IP)) {
+		return "overlaps the cluster's VPN network " + vpnNet
+	}
+	return dest + " is a network the device is on itself"
+}
+
+// RouteCheck: the last read of the ASUS router's static route list, published by the device
+// that hosts the ASUS addon (NodeRec.RouterRoutes) so every device's Settings shows it.
+type RouteCheck struct {
+	At      int64       `json:"checkedAt"`
+	Enable  string      `json:"enable"`            // sr_enable_x: "1" when "Enable static routes" is Yes
+	Entries int         `json:"entries"`           // rules in the router's list (LAN › Route)
+	Count   int         `json:"count"`             // rules used
+	Skipped []RouteSkip `json:"skipped,omitempty"` // rules not used, with the reason
+	Error   string      `json:"error,omitempty"`
 }
 
 // routesTick reads the router's static routes, at most every 10 minutes (from Poll).
 var (
-	asusRoutesAt     time.Time
-	asusRoutesEnable string
-	asusRoutesErr    string
+	asusRoutesMu    sync.Mutex
+	asusRoutesAt    time.Time
+	asusRoutesCheck *RouteCheck
 )
 
-func (r *asusConn) routesReadNow() ([]RouteInfo, string, error) {
-	r.mu.Lock()
+func lastRouterCheck() *RouteCheck {
+	asusRoutesMu.Lock()
+	defer asusRoutesMu.Unlock()
+	if asusRoutesCheck == nil {
+		return nil
+	}
+	c := *asusRoutesCheck
+	return &c
+}
+
+func (r *asusConn) routesReadNow() *RouteCheck {
+	asusRoutesMu.Lock()
 	asusRoutesAt = time.Now()
-	r.mu.Unlock()
+	asusRoutesMu.Unlock()
+	st := &RouteCheck{At: time.Now().Unix()}
 	m, err := r.appGet("nvram_get(sr_enable_x)", "nvram_get(sr_rulelist)")
 	if err != nil {
-		r.mu.Lock()
-		asusRoutesErr = err.Error()
-		r.mu.Unlock()
+		st.Error = err.Error()
 		logf("static routes: failed to read ASUS router NVRAM: %v", err)
-		return nil, "", err
+	} else {
+		st.Enable = rawStr(m, "sr_enable_x")
+		raw := asusVtsDecode(rawStr(m, "sr_rulelist"))
+		parsed, n, skip := asusStaticRoutesWhy(raw, nil)
+		st.Entries, st.Skipped = n, skip
+		if st.Enable != "1" {
+			// the router does not use its list: neither do we, but say what is in it
+			noteRouterRoutes(nil)
+			logf("static routes: ASUS router static routes are off (sr_enable_x=%q), %d rule(s) in its list", st.Enable, n)
+		} else {
+			st.Count = len(parsed)
+			noteRouterRoutes(parsed)
+			logf("static routes: read %d of %d rule(s) from ASUS router (sr_enable_x=1)", len(parsed), n)
+		}
+		for _, x := range skip {
+			logf("static routes: router rule %s not used: %s", x.Entry, x.Why)
+		}
 	}
-	en := rawStr(m, "sr_enable_x")
-	raw := asusVtsDecode(rawStr(m, "sr_rulelist"))
-	if en != "1" {
-		r.mu.Lock()
-		asusRoutesEnable, asusRoutesErr = en, ""
-		r.mu.Unlock()
-		noteRouterRoutes(nil)
-		logf("static routes: ASUS router static routes are disabled (sr_enable_x=%q)", en)
-		return nil, en, nil
-	}
-	parsed := asusStaticRoutes(raw, nil)
-	r.mu.Lock()
-	asusRoutesEnable, asusRoutesErr = en, ""
-	r.mu.Unlock()
-	noteRouterRoutes(parsed)
-	logf("static routes: read %d route(s) from ASUS router (sr_enable_x=1)", len(parsed))
-	return parsed, en, nil
+	asusRoutesMu.Lock()
+	asusRoutesCheck = st
+	asusRoutesMu.Unlock()
+	return st
 }
 
 func (r *asusConn) routesTick() {
-	r.mu.Lock()
-	if time.Since(asusRoutesAt) < 10*time.Minute {
-		r.mu.Unlock()
-		return
+	asusRoutesMu.Lock()
+	recent := time.Since(asusRoutesAt) < 10*time.Minute
+	asusRoutesMu.Unlock()
+	if !recent {
+		r.routesReadNow()
 	}
-	r.mu.Unlock()
-	r.routesReadNow()
 }
 
 // clusterRoutesLocked: every static route the cluster's devices know (a route two devices
@@ -255,34 +325,48 @@ func bestNetsFirst(nets []ifInfo, own []ifInfo, routes []RouteInfo) []ifInfo {
 func (a *App) hNetRoutes(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	writeJSON(w, 200, a.netRoutesJSONLocked(nil))
+	writeJSON(w, 200, a.netRoutesJSONLocked())
 }
 
-func (a *App) netRoutesJSONLocked(routerStatus map[string]any) map[string]any {
+func (a *App) netRoutesJSONLocked() map[string]any {
 	devs := []map[string]any{}
+	var rs *RouteCheck
+	rsFrom := ""
 	for _, rr := range a.recList("node") {
 		n := decode[NodeRec](rr)
-		if n == nil || len(n.Routes) == 0 {
+		if n == nil {
+			continue
+		}
+		if n.RouterRoutes != nil && (rs == nil || n.RouterRoutes.At > rs.At) {
+			rs, rsFrom = n.RouterRoutes, rr.ID
+		}
+		if len(n.Routes) == 0 {
 			continue
 		}
 		devs = append(devs, map[string]any{"id": rr.ID, "name": n.Name, "routes": n.Routes})
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i]["name"].(string) < devs[j]["name"].(string) })
 	out := map[string]any{"devices": devs, "vpnNets": a.vpnRoutedNetsLocked()}
-	if routerStatus != nil {
-		out["routerStatus"] = routerStatus
-	} else if !asusRoutesAt.IsZero() {
-		st := map[string]any{"checkedAt": asusRoutesAt.Unix(), "enable": asusRoutesEnable}
-		if asusRoutesErr != "" {
-			st["error"] = asusRoutesErr
+	if own := lastRouterCheck(); own != nil && (rs == nil || own.At >= rs.At) {
+		rs, rsFrom = own, a.node.NodeID
+	}
+	if rs != nil {
+		out["routerStatus"] = rs
+		out["routerFrom"] = rsFrom
+	}
+	// the device that reads the router: refresh is sent there, so this device does not sign in
+	// to the router as well (an ASUS router keeps one sign-in at a time)
+	for _, rr := range a.recList("connector") {
+		if c := decode[ConnRec](rr); c != nil && c.Type == "asus" {
+			out["routerHost"] = a.connectorHost(*c)
+			break
 		}
-		out["routerStatus"] = st
 	}
 	return out
 }
 
-// POST /api/net/routes/refresh: re-read this device's OS routes and the ASUS router's
-// static routes immediately (bypassing the 5/10 minute caches).
+// POST /api/net/routes/refresh: re-read this device's OS routes and, when this device hosts
+// the ASUS addon, the router's static routes immediately (bypassing the 5/10 minute caches).
 func (a *App) hNetRoutesRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	own := []RouteInfo{}
 	nets := localNets()
@@ -295,18 +379,23 @@ func (a *App) hNetRoutesRefresh(w http.ResponseWriter, r *http.Request, c *Ctx) 
 	routeCache.own, routeCache.ownAt, routeCache.busy = own, time.Now(), false
 	routeCache.Unlock()
 
-	var rs map[string]any
-	if ar, err := a.asusRouter(""); err == nil && ar != nil {
-		parsed, en, rerr := ar.routesReadNow()
-		rs = map[string]any{"checkedAt": time.Now().Unix(), "enable": en, "count": len(parsed)}
-		if rerr != nil {
-			rs["error"] = rerr.Error()
+	a.mu.Lock()
+	var ar *asusConn
+	for _, rt := range a.conns {
+		rt.mu.Lock()
+		if x, ok := rt.c.(*asusConn); ok && ar == nil {
+			ar = x
 		}
+		rt.mu.Unlock()
+	}
+	a.mu.Unlock()
+	if ar != nil {
+		ar.routesReadNow()
 	}
 
 	a.mu.Lock()
 	a.publishSelfLocked()
-	out := a.netRoutesJSONLocked(rs)
+	out := a.netRoutesJSONLocked()
 	a.mu.Unlock()
 	writeJSON(w, 200, out)
 }
