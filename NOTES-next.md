@@ -52,3 +52,13 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - **Voice works in Firefox for Android and on iPhones before iOS 26.** They have no WebCodecs audio, so voice showed "This browser cannot send or play voice". Opus now comes from a small built-in WebAssembly copy of libopus (opus.wasm, 320 KB) where the browser has none: talking, hearing and a shared screen's sound.
 - **Shared screens show in Firefox for Android.** It has no video decoder for them; a built-in WebAssembly H.264 decoder (Cisco OpenH264, h264.wasm, 360 KB) now shows them there.
 - A **Tap to hear voice** button appears when the phone holds voice's sound back until a tap (Safari, Firefox). The microphone no longer waits forever on that.
+
+## Remote screen speed (AV1, VP9, VP8)
+- **ffmpeg now captures the screen itself.** Until now the Windows app copied every picture at full size to memory, scaled it and piped it raw to ffmpeg (about 440 MB/s at 2560x1440, 30 frames a second), where the colours were converted on the processor before encoding. Now ffmpeg captures with Desktop Duplication (ddagrab), so:
+  - With a graphics card encoder (NVIDIA NVENC, Intel Quick Sync, AMD AMF) the picture stays on the card from capture to encoder, scaled and converted there.
+  - On a PC without a graphics card of its own (software VP9, AV1, VP8), ffmpeg reads the picture once and scales it with all its threads, with nothing piped in between.
+  - A frame is only made when the screen or the pointer changed.
+  - Several ways are tried in order (scaling on the card needs a recent ffmpeg); the first that works is kept. When none does, or for "all screens at once", the lock and sign-in screens, or a rotated screen, the app captures pictures itself as before.
+- **Quick recovery after a lost packet.** The viewer's request for a fresh key frame now gets one in a moment (a second ffmpeg starts and takes over at its first frame). It used to wait for the next 2-second key frame, so a loss smeared the picture for up to 2 seconds. Regular key frames now come every 10 seconds.
+- VP9 on the processor uses cyclic-refresh adaptive quantization (as real-time video calls do).
+- The status line's tip says "Capture and encoding: ffmpeg on the PC" with the path used and the size sent.
