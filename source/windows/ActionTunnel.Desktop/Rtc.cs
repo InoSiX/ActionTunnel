@@ -28,6 +28,9 @@ namespace ActionTunnel.Desktop
         readonly string sid, viewer;
         readonly int port;
         int fps, width, quality, monitor;
+        // 1.0.1: the viewer shows its own mouse pointer when it has one; drawing the PC's on top
+        // of the picture gave two pointers (the drawn one lagging behind). Only touch viewers ask for it.
+        bool drawCursor = true;
         /// <summary>
         /// 0.7.0: started by the service as SYSTEM in the console session ("--rtc-agent"), not
         /// by the tray app. Windows lets it send keys and clicks to programs running as
@@ -43,7 +46,6 @@ namespace ActionTunnel.Desktop
         double capMs, encMs; int sentFrames;
         string clipOut; // the PC's clipboard text, waiting to go to the viewer
         readonly ClientWebSocket ws = new ClientWebSocket();
-        readonly SemaphoreSlim wsSend = new SemaphoreSlim(1, 1);
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         volatile bool force = true;
         Rectangle bounds;
@@ -52,11 +54,6 @@ namespace ActionTunnel.Desktop
         string vcodec = "h264", ffmpeg = "", ffEncoder = "";
         List<string> ffArgs = new List<string>();
         volatile bool reinit = true;
-        double bwScale = 1.0;
-        int lastRate = 0;
-        DateTime lastReinit = DateTime.MinValue;
-        long asyncEncStart;
-        System.Diagnostics.Stopwatch loopClock;
         IVideoEncoder enc264;
         readonly RemotePads pads = new RemotePads();
         bool padTold;
@@ -71,15 +68,14 @@ namespace ActionTunnel.Desktop
             width = Math.Max(640, Math.Min(3840, I("width", 1600)));
             quality = Math.Max(20, Math.Min(95, I("quality", 60)));
             monitor = I("monitor", 0);
+            if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
-            // For non-H.264 codecs without ffmpeg, fall back to Windows' own H.264.
-            // For H.264 with a working hardware ffmpeg encoder, keep ffmpeg/ffEncoder so we use GPU encoding first.
-            if (vcodec != "h264" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264";
+            if (vcodec != "h264" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
         }
 
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
@@ -130,7 +126,6 @@ namespace ActionTunnel.Desktop
                 // wait for it, so neither the agent process nor the app ends with it still open
                 await Task.Run(() => desk.Join(3000));
                 try { stop.Dispose(); } catch { }
-                try { wsSend.Dispose(); } catch { }
                 ended.TrySetResult(true);
             }
         }
@@ -142,22 +137,10 @@ namespace ActionTunnel.Desktop
             return (monitor < all.Length ? all[monitor] : Screen.PrimaryScreen).Bounds;
         }
 
-        async Task SendWsAsync(byte[] data, CancellationToken ct)
-        {
-            if (ws.State != WebSocketState.Open) return;
-            await wsSend.WaitAsync(ct);
-            try
-            {
-                if (ws.State == WebSocketState.Open)
-                    await ws.SendAsync(new ArraySegment<byte>(data), WebSocketMessageType.Binary, true, ct);
-            }
-            finally { wsSend.Release(); }
-        }
-
         async Task Note(object o)
         {
             var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(o));
-            await SendWsAsync(b, stop.Token);
+            await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
         }
 
         /// <summary>
@@ -176,7 +159,7 @@ namespace ActionTunnel.Desktop
             var encq = new Queue<Task<byte[]>>();
             int maxq = Math.Max(1, Math.Min(3, Environment.ProcessorCount / 2));
             var perfAt = DateTime.UtcNow;
-            var clock = loopClock = System.Diagnostics.Stopwatch.StartNew();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             long next = 0;
             try
             {
@@ -200,13 +183,14 @@ namespace ActionTunnel.Desktop
                     while (encq.Count > 0 && (encq.Peek().IsCompleted || encq.Count >= maxq))
                     {
                         var prev = await encq.Dequeue();
-                        if (prev != null) { await SendWsAsync(prev, stop.Token); Interlocked.Increment(ref sentFrames); }
+                        if (prev != null) { await ws.SendAsync(new ArraySegment<byte>(prev), WebSocketMessageType.Binary, true, stop.Token); sentFrames++; }
                     }
                     if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
                     {
                         // 0.8.0: where the time goes, for the viewer's status line
                         double secs = (DateTime.UtcNow - perfAt).TotalSeconds; perfAt = DateTime.UtcNow;
-                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(Interlocked.Exchange(ref sentFrames, 0) / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", dx.Error } } } });
+                        await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", capVia }, { "cap", Math.Round(capMs, 1) }, { "enc", Math.Round(encMs, 1) }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", h264 ? vcodec : "jpeg" }, { "why", dx.Error } } } });
+                        sentFrames = 0;
                     }
                     if (bmp != null && h264)
                     {
@@ -220,64 +204,21 @@ namespace ActionTunnel.Desktop
                                 var old = enc264; enc264 = null; reinit = false;
                                 if (old != null) await Task.Run(() => old.Dispose());
                                 // about 0.04-0.24 bits a pixel per frame, by the quality chosen (0.8.2: was
-                                // 0.03-0.15, which left text soft on High; the encoder here reaches about 22 Mbit/s),
-                                // scaled down dynamically by bwScale when RTCP reports packet loss
+                                // 0.03-0.15, which left text soft on High; the encoder here reaches about 22 Mbit/s)
                                 double bpp = 0.04 + quality / 100.0 * 0.20;
-                                int baseRate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
-                                int rate = (int)Math.Max(250_000, baseRate * bwScale);
-                                lastRate = rate;
-                                lastReinit = DateTime.UtcNow;
+                                int rate = (int)Math.Max(300_000, Math.Min(40_000_000, bmp.Width * bmp.Height * (double)fps * bpp));
                                 // 0.8.2: made (and used, and ended) on the thread pool: made on this thread (the UI
                                 // thread, a single-threaded apartment) every call from the pool failed with E_NOINTERFACE
                                 int bw = bmp.Width, bh = bmp.Height, bf = fps;
-                                // 0.9.3+: AV1/VP9/VP8 or hardware H.264 through ffmpeg; else Windows Media Foundation H.264
-                                bool useFf = ffmpeg != "" && ffEncoder != "";
-                                if (useFf)
-                                {
-                                    int r2 = (vcodec == "vp8" || vcodec == "h264") ? rate : Math.Max(250_000, rate * 2 / 3);
-                                    try
-                                    {
-                                        var ff = await Task.Run(() => new FfVideoEncoder(ffmpeg, ffEncoder, ffArgs, bw, bh, bf, r2));
-                                        ff.OnFrame += f =>
-                                        {
-                                            if (stop.IsCancellationRequested) return;
-                                            long tStart = Interlocked.Read(ref asyncEncStart);
-                                            if (tStart > 0 && loopClock != null)
-                                            {
-                                                double ms = (loopClock.ElapsedTicks - tStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                                                if (ms >= 0 && ms < 2000) encMs = encMs * 0.9 + ms * 0.1;
-                                            }
-                                            var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
-                                            try { SendWsAsync(m, stop.Token).GetAwaiter().GetResult(); Interlocked.Increment(ref sentFrames); } catch { }
-                                        };
-                                        enc264 = ff;
-                                    }
-                                    catch
-                                    {
-                                        if (vcodec == "h264")
-                                        {
-                                            // Fall back cleanly from hardware ffmpeg H.264 to Windows' built-in MFT
-                                            ffmpeg = ""; ffEncoder = "";
-                                            enc264 = await Task.Run(() => (IVideoEncoder)new H264Encoder(bw, bh, bf, rate));
-                                        }
-                                        else throw;
-                                    }
-                                }
-                                else enc264 = await Task.Run(() => (IVideoEncoder)new H264Encoder(bw, bh, bf, rate));
-                                if (first) await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", (ffmpeg != "" && ffEncoder != "") ? ffEncoder : "Windows" } });
+                                // 0.9.3: AV1/VP9/VP8 through ffmpeg (about half the bits of H.264 for the same picture)
+                                if (vcodec == "h264") enc264 = await Task.Run(() => (IVideoEncoder)new H264Encoder(bw, bh, bf, rate));
+                                else { int r2 = vcodec == "vp8" ? rate : rate * 2 / 3; enc264 = await Task.Run(() => (IVideoEncoder)new FfVideoEncoder(ffmpeg, ffEncoder, ffArgs, bw, bh, bf, r2)); }
+                                if (first) await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", vcodec == "h264" ? "Windows" : ffEncoder } });
                             }
                             var b2 = bmp; var te = clock.Elapsed.TotalMilliseconds;
-                            if (enc264 is FfVideoEncoder)
-                            {
-                                Interlocked.Exchange(ref asyncEncStart, clock.ElapsedTicks);
-                                await Task.Run(() => { using (b2) enc264.Encode(b2); });
-                            }
-                            else
-                            {
-                                outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
-                                encMs = encMs * 0.9 + (clock.Elapsed.TotalMilliseconds - te) * 0.1;
-                                if (outs != null && outs.Count > 0) Interlocked.Increment(ref sentFrames);
-                            }
+                            outs = await Task.Run(() => { using (b2) return enc264.Encode(b2); });
+                            encMs = encMs * 0.9 + (clock.Elapsed.TotalMilliseconds - te) * 0.1;
+                            sentFrames++;
                         }
                         catch (Exception e) { fail = e.Message; try { bmp.Dispose(); } catch { } }
                         if (fail != null)
@@ -286,10 +227,10 @@ namespace ActionTunnel.Desktop
                             h264 = false; { var e0 = enc264; enc264 = null; if (e0 != null) _ = Task.Run(() => { try { e0.Dispose(); } catch { } }); } force = true;
                             await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", (vcodec == "h264" ? "H.264" : vcodec.ToUpperInvariant()) + " is not available on this PC (" + fail + "); sending pictures instead." } });
                         }
-                        else if (outs != null) foreach (var f in outs)
+                        else foreach (var f in outs)
                         {
                             var m = new byte[f.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(f, 0, m, 1, f.Length);
-                            await SendWsAsync(m, stop.Token);
+                            await ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token);
                         }
                         bmp = null;
                     }
@@ -311,7 +252,7 @@ namespace ActionTunnel.Desktop
             }
             finally
             {
-                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await SendWsAsync(last, CancellationToken.None); } catch { }
+                while (encq.Count > 0) try { var last = await encq.Dequeue(); if (last != null && ws.State == WebSocketState.Open) await ws.SendAsync(new ArraySegment<byte>(last), WebSocketMessageType.Binary, true, CancellationToken.None); } catch { }
             }
         }
 
@@ -334,6 +275,7 @@ namespace ActionTunnel.Desktop
         [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
         [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(IntPtr dc, int x, int y, IntPtr old);
 
+        Point lastCursor;
         /// <summary>One picture of the screen at the size sent, on the desktop thread; null when nothing changed.</summary>
         Bitmap Grab(ref long lastSum, ref DateTime lastSent)
         {
@@ -349,16 +291,15 @@ namespace ActionTunnel.Desktop
                 {
                     int got = dx.Acquire(b);
                     var cp0 = Cursor.Position;
+                    bool moved = drawCursor && cp0 != lastCursor; lastCursor = cp0;
                     if (got >= 0)
                     {
                         capVia = "dxgi";
-                        // Don't force a full-frame readback + encode just because the cursor moved;
-                        // the viewer already renders its own OS cursor locally at 0 ms latency.
-                        if (got == 0 && !force && (DateTime.UtcNow - lastSent).TotalSeconds <= 3) return null;
+                        if (got == 0 && !moved && !force && (DateTime.UtcNow - lastSent).TotalSeconds <= 3) return null;
                         var bm = dx.Read(w, h);
                         if (bm != null)
                         {
-                            if (b.Contains(cp0)) try { using (var g2 = Graphics.FromImage(bm)) { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g2, new Rectangle((int)((cp0.X - b.X) * k), (int)((cp0.Y - b.Y) * k), cs, cs)); } } catch { }
+                            if (drawCursor && b.Contains(cp0)) try { using (var g2 = Graphics.FromImage(bm)) { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g2, new Rectangle((int)((cp0.X - b.X) * k), (int)((cp0.Y - b.Y) * k), cs, cs)); } } catch { }
                             lastSent = DateTime.UtcNow;
                             return bm;
                         }
@@ -378,7 +319,7 @@ namespace ActionTunnel.Desktop
                     }
                     finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
                     var cp = Cursor.Position;
-                    if (b.Contains(cp)) try { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g, new Rectangle((int)((cp.X - b.X) * k), (int)((cp.Y - b.Y) * k), cs, cs)); } catch { }
+                    if (drawCursor && b.Contains(cp)) try { int cs = Math.Max(12, (int)(32 * k)); Cursors.Arrow.DrawStretched(g, new Rectangle((int)((cp.X - b.X) * k), (int)((cp.Y - b.Y) * k), cs, cs)); } catch { }
                 }
                 long sum = Checksum(small);
                 if (sum != lastSum || force || (DateTime.UtcNow - lastSent).TotalSeconds > 3)
@@ -462,23 +403,6 @@ namespace ActionTunnel.Desktop
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
                 case "kf": enc264?.KeyFrame(); force = true; break;
-                case "bw":
-                    {
-                        double loss = D(m, "loss");
-                        double prev = bwScale;
-                        if (loss >= 5.0) bwScale = Math.Max(0.35, bwScale * 0.78);
-                        else if (loss >= 2.0) bwScale = Math.Max(0.45, bwScale * 0.90);
-                        else if (loss < 0.5) bwScale = Math.Min(1.0, bwScale + 0.05);
-                        var curEnc = enc264;
-                        if (h264 && curEnc != null && lastRate > 0 && Math.Abs(bwScale - prev) > 0.01 && (DateTime.UtcNow - lastReinit).TotalSeconds >= 4)
-                        {
-                            double bpp = 0.04 + quality / 100.0 * 0.20;
-                            int baseRate = (int)Math.Max(300_000, Math.Min(40_000_000, curEnc.W * curEnc.H * (double)fps * bpp));
-                            int target = (int)Math.Max(250_000, baseRate * bwScale);
-                            if (Math.Abs(target - lastRate) > lastRate * 0.28) { reinit = true; force = true; }
-                        }
-                        break;
-                    }
                 case "r":
                     {
                         var i = new INPUT { type = 0 };
