@@ -674,6 +674,7 @@ VIEWS.drop = function (V) {
             <button class="btn" id="dropNewLink" title="Make a link someone can use to send files to the Cluster Master">${svg("down", 16)} Receive</button>
           </div>
         </div>
+        ${cfg.saveDirChosen && cfg.saveDirError ? `<div class="banner crit small" style="margin-top:12px">${svg("folder", 16)}<span><b>Guests can't upload right now.</b> ${esc(cfg.saveDirError)}</span></div>` : ""}
         ${!cfg.saveDirChosen ? `<div class="banner warn small" style="margin-top:12px">${svg("folder", 16)}<span>${cfg.canEdit ? "Choose the folder where File Drop saves the files people send you before you send or receive." : "An admin has to choose File Drop's save folder before files can be received."}</span></div>` : ""}
       </div>
 

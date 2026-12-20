@@ -634,6 +634,31 @@ async function cleanupOldOPFS(){
   }catch(_){}
 }
 
+// free private browser storage (OPFS) in bytes, or null when the browser won't say
+async function opfsFreeBytes(){
+  try{
+    if(!navigator.storage||!navigator.storage.estimate)return null;
+    const est=await navigator.storage.estimate();
+    if(!(est.quota>0))return null;
+    return Math.max(0,(est.quota||0)-(est.usage||0));
+  }catch(_){return null}
+}
+
+// True when this browser has no safe way to download f with end-to-end encryption: no
+// save-file picker, too big to hold in memory, and private storage (OPFS) missing or too
+// small. Then Direct Save (the browser's own download manager) is the only option that works.
+function directOnly(f,env){
+  if(!f||!env.hasE2E||env.hasSavePicker||f.size<env.ramBlock)return false;
+  if(f.received>0&&(f.writable||f.parts))return false;
+  if(!env.hasOPFS||env.isInAppBrowser)return true;
+  return S.opfsFree!=null&&S.opfsFree<f.size+16*1024*1024;
+}
+
+function directOnlyWhy(env,big){
+  if(!env.hasOPFS||env.isInAppBrowser)return "This browser can't save an encrypted download straight to disk, and "+big+" is too big to hold in its memory.";
+  return "This browser can't save an encrypted download straight to disk, "+big+" is too big to hold in its memory, and the private storage it lets this page use has only "+fmtBytes(S.opfsFree||0)+" free.";
+}
+
 async function openOPFSWritable(f){
   if(!navigator.storage||typeof navigator.storage.getDirectory!=="function")return null;
   if(navigator.storage.estimate){
@@ -664,7 +689,7 @@ async function openOPFSWritable(f){
 async function boot(){
   await initE2EKey();
   updateTLS(false);
-  cleanupOldOPFS();
+  const opfsCleaned=cleanupOldOPFS();
   if(!TOKEN){render();return}
   const sidKey="at_drop_sid_"+TOKEN.slice(0,12);
   let sid="";
@@ -678,6 +703,8 @@ async function boot(){
         id:f.id,name:f.name,size:f.size,received:0,rateBps:0,
         status:"ready",paused:false,parts:null,writable:null,opfs:null,direct:false,err:"",modeLabel:""
       }));
+      await opfsCleaned;
+      S.opfsFree=await opfsFreeBytes();
     }
   }catch(err){
     S.err=err.message;
@@ -851,6 +878,16 @@ function renderShareView(el){
       <div class="btxt"><span><strong>Opened in ${esc(env.browserLabel)}:</strong> Large encrypted downloads can run out of memory and close the app here. ${esc(useNote)}</span></div>
       ${env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn pri sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
     </div>`;
+  }else if(!isClosed&&files.some(f=>f.status!=="completed"&&directOnly(f,env))){
+    const big=files.filter(f=>f.status!=="completed"&&directOnly(f,env));
+    const what=big.length===1?`${big[0].name.split("/").pop()} (${fmtBytes(big[0].size)})`:`${big.length} of these files`;
+    const enc=env.isTunnel
+      ?`<strong>What this means for encryption:</strong> the download is still protected by HTTPS, so nobody on your Wi-Fi, mobile network or internet provider can read it. But it is <strong>not end-to-end encrypted</strong>: the secret key in your link isn't used, and the tunnel service this link goes through (${esc(IS_LHR?"localhost.run":"Cloudflare")}) unwraps HTTPS on its servers on the way, so it could technically see the file. If that matters, copy the full link and open it on a computer in Chrome or Edge, which keeps end-to-end encryption.`
+      :`<strong>What this means for encryption:</strong> this link goes straight to the sender's device with no tunnel service in between, so HTTPS still protects the file the whole way. The extra end-to-end layer from the link's key isn't used.`;
+    envBanner=`<div class="banner warn">
+      <div class="btxt"><span><strong>Direct Save is the only option in this browser.</strong> ${esc(directOnlyWhy(env,what))} Direct Save hands the download to your browser's own download manager, which saves it straight to your device. ${enc}</span></div>
+      ${env.isTunnel&&env.usesRemaining!==0?`<div class="bact"><button type="button" class="btn sm" onclick="copyFullLink()">${esc(S.copiedMsg||"Copy Full Link")}</button></div>`:""}
+    </div>`;
   }else if(!env.hasSavePicker&&maxFile>=env.ramWarn&&!isClosed){
     if(env.hasOPFS){
       envBanner=`<div class="banner info"><div class="btxt"><span><strong>Disk-backed E2EE download active:</strong> This browser doesn't support direct file picking, so encrypted chunks stream to private browser disk storage (OPFS) to avoid crashing memory, then save when finished.</span></div></div>`;
@@ -900,7 +937,7 @@ function renderShareView(el){
       ${anyActive&&files.some(f=>f.direct&&f.status==="downloading")?`<div class="banner info"><div class="btxt"><span>Direct Save started in your browser's download manager. Live progress is shown below.</span></div></div>`:""}
       <div class="actions" style="margin-top:8px">
         <span class="small muted">Overall: ${pct}% (${fmtBytes(recv)} / ${fmtBytes(total)})</span>
-        ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>Download All (E2EE)</button>`:""}
+        ${files.length>1&&!isClosed?`<button type="button" class="btn pri" id="dlAllBtn" ${anyActive?"disabled":""}>${files.some(f=>directOnly(f,env))?"Download All":"Download All (E2EE)"}</button>`:""}
       </div>
       <div class="bar-wrap" style="margin-top:10px"><div class="bar ${pct===100&&total>0?"done":""}" style="width:${pct}%"></div></div>
       <div class="files">
@@ -916,8 +953,10 @@ function renderShareView(el){
               ?(f.direct?"":`<button type="button" class="btn sm" onclick="pauseShareFile(${i})">Pause</button>`)
               :f.status==="completed"
                 ?`<button type="button" class="btn sm" onclick="downloadShareFile(${i},true,false)">Download Again</button>`
-                :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false,false)">${f.received>0?"Resume":"Download"}</button>`;
-          const dBtn=isClosed?"":`<button type="button" class="btn sm" onclick="requestDirectSave(${i})">${esc(directLabel)}</button>`;
+                :directOnly(f,env)
+                  ?`<button type="button" class="btn pri sm" onclick="triggerDirectSave(${i})">Direct Save</button>`
+                  :`<button type="button" class="btn pri sm" onclick="downloadShareFile(${i},false,false)">${f.received>0?"Resume":"Download"}</button>`;
+          const dBtn=isClosed||(f.status!=="completed"&&f.status!=="downloading"&&directOnly(f,env))?"":`<button type="button" class="btn sm" onclick="requestDirectSave(${i})">${esc(directLabel)}</button>`;
           return `<div class="frow">
             <div class="ftop">
               <div class="fname">${esc(f.name)}</div>
@@ -941,6 +980,7 @@ function renderShareView(el){
   if(allBtn)allBtn.onclick=async()=>{
     for(let i=0;i<files.length;i++){
       if(files[i].status!=="completed"){
+        if(directOnly(files[i],getEnv())){triggerDirectSave(i);continue}
         await downloadShareFile(i,false,false);
         if(S.sharePrompt||files[i].status!=="completed")break;
       }

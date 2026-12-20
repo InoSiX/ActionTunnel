@@ -176,38 +176,48 @@ func (a *App) hDSMFolderGrant(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
+	via, err := a.dsmGrantFolder(cleanPath, shareName, in.Inherit)
+	if err != nil {
+		a.auditLog(c, "dsm.grant_perm", cleanPath+" ("+orDefault(via, "none")+"): "+err.Error(), false)
+		code := 400
+		if via == "helper" {
+			code = 500
+		}
+		fail(w, code, err.Error())
+		return
+	}
+	a.auditLog(c, "dsm.grant_perm", cleanPath+" ("+via+")", true)
+	writeJSON(w, 200, map[string]any{"ok": true, "via": via, "path": cleanPath})
+}
+
+// dsmGrantFolder gives the ActionTunnel package user read/write on cleanPath (a checked
+// /volumeN/... path): through the root Task Scheduler helper when it runs, else through the
+// linked Synology NAS addon. via says which one was used ("" when neither is set up).
+func (a *App) dsmGrantFolder(cleanPath, shareName string, inherit bool) (via string, err error) {
 	// 1. Prefer the local root Task Scheduler helper if running.
 	if dsmHelperReachable(a.dir) {
 		resp, err := dsmHelperCall(a.dir, dsmHelperReq{
 			Op:      "grant_perm",
 			Path:    cleanPath,
-			Inherit: in.Inherit,
+			Inherit: inherit,
 		})
 		if err != nil {
-			fail(w, 500, "DSM root helper failed: "+err.Error())
-			return
+			return "helper", errors.New("DSM root helper failed: " + err.Error())
 		}
 		if !resp.OK {
-			fail(w, 400, orDefault(resp.Error, "DSM root helper refused the permission change"))
-			return
+			return "helper", errors.New(orDefault(resp.Error, "DSM root helper refused the permission change"))
 		}
-		a.auditLog(c, "dsm.grant_perm", cleanPath+" (helper)", true)
-		writeJSON(w, 200, map[string]any{"ok": true, "via": "helper", "path": cleanPath})
-		return
+		return "helper", nil
 	}
 	// 2. Fall back to the linked Synology NAS addon (DSM Web API).
 	rec, ok := a.dsmAddon()
 	if !ok {
-		fail(w, 400, "No DSM permission bridge is set up yet. Link the Synology NAS addon (Addons › Add › Synology NAS) or add the root Task Scheduler helper in Settings › Shared folders.")
-		return
+		return "", errors.New("No DSM permission bridge is set up yet. Link the Synology NAS addon (Addons › Add › Synology NAS) or add the root Task Scheduler helper in Settings › Shared folders.")
 	}
 	if err := newSyno(rec.Settings).GrantSharePermission(cleanPath, shareName, "ActionTunnel"); err != nil {
-		a.auditLog(c, "dsm.grant_perm", cleanPath+" (dsm_api): "+err.Error(), false)
-		fail(w, 400, err.Error())
-		return
+		return "dsm_api", err
 	}
-	a.auditLog(c, "dsm.grant_perm", cleanPath+" (dsm_api)", true)
-	writeJSON(w, 200, map[string]any{"ok": true, "via": "dsm_api", "path": cleanPath})
+	return "dsm_api", nil
 }
 
 func (a *App) hDSMShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
