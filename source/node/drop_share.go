@@ -567,6 +567,7 @@ func (a *App) hDropShareVerify(w http.ResponseWriter, r *http.Request, tok, sess
 			"modTime": f.ModTime,
 		})
 	}
+	a.dropSendJobOpenLocked(sh, sid, dropGuestIP(r))
 	dropLiveTouch("send:"+sh.ID+":"+sid, "send", sh.ID, dropTunOf(sh.Tunnel))
 	dropLive.Lock()
 	if e := dropLive.m["send:"+sh.ID+":"+sid]; e != nil {
@@ -692,6 +693,9 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dropLiveBusy(liveKey, 1)
+	// after 1.0.1: the guest's Send job follows the download (runs after Busy drops again)
+	reachedEnd := false
+	defer func() { a.dropSendJobSync(sh.ID, sid, reachedEnd, false) }()
 	defer dropLiveBusy(liveKey, -1)
 	var target *DropShareFile
 	for i := range sh.Files {
@@ -781,6 +785,7 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = w.Write(sealed)
 		dropLiveSend(liveKey, target.ID, name, end+1)
+		reachedEnd = end+1 >= sz
 		return
 	}
 
@@ -789,6 +794,7 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
 	http.ServeContent(cw, r, name, fi.ModTime(), f)
 	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
+	reachedEnd = cw.off+cw.n >= fi.Size()
 }
 
 // POST /api/drop/share/status returns live download progress for the caller's share
@@ -912,6 +918,7 @@ func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, sh
 	uses := sh.Uses
 	id := sh.ID
 	dropMu.Unlock()
+	a.dropSendJobSync(id, sid, true, true)
 
 	usesRemaining := -1
 	if maxUses > 0 {

@@ -26,6 +26,12 @@ func newDropTestApp(t *testing.T) (*App, *Ctx) {
 			SiteID: "site-1",
 		},
 	}
+	// after 1.0.1: choosing the save folder can publish it (saves the node settings)
+	if v, err := openVault(dir); err == nil {
+		a.vault = v
+	}
+	a.db.Recs = map[string]*Record{}
+	a.node.SiteID = "" // publishing a folder then skips telling the (absent) cluster
 	c := &Ctx{
 		Name: "SiX",
 		U: &UserRec{

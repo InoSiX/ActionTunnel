@@ -41,6 +41,12 @@
   - Fast screen capture (Desktop Duplication) now really works. A wrong interface ID made it fail every time, so every picture came from the slow GDI copy, and the status tip said "no IDXGIOutput1 (Windows 7?)". It is built into Windows 8 and later, so there is nothing to install.
   - Only one mouse pointer. The PC no longer draws its pointer into the picture when the viewer has a mouse of its own; touch screens still get the drawn pointer.
 
+- **The Receive save folder is a shared folder.** Change Folder opens a single-pane browser in the look of the Files tab, showing the Cluster Master's published folders, with New folder. "Another folder…" still picks any folder on the Cluster Master; it is then published as a shared folder named **File Drop**. A save folder chosen before this is published the same way the first time the File Drop page opens. The page shows it as e.g. **Media › Inbox**, and a click opens it.
+- **Send and Receive jobs.** Every guest who opens a Send link is now a job too (one per guest), next to the Receive jobs, so the job lists read **Incomplete Send & Receive Jobs** and **Completed Send & Receive Jobs**, and each job says whether it is a Send or a Receive.
+- **Clear** next to each list removes the completed or incomplete jobs in one go. Files stay where they are; a job that is transferring right now is kept, and a cleared incomplete Receive job's link stops working.
+- **The other person's address.** Each job keeps the IP address of the person at the other end (through a Cloudflare tunnel, the address Cloudflare reports), on its tile and in its details with a copy button.
+- **Open Folder** on a completed job opens its files in a window of their own: a single-pane file window (the Files explorer with one pane).
+
 ## Watch Together, voice and screen share in phone web browsers
 Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox, on the guest link page and the signed-in web page.
 - **iPhone: videos that never started.** iPhones load nothing until a video is played, so a guest saw a black picture with no button. After a moment the page now tries to play and shows **Join the playback** when the phone wants a tap.

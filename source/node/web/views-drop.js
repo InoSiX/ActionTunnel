@@ -143,7 +143,7 @@ VIEWS.drop = function (V) {
       : tot > 0
         ? `${p}% (${bytes(rec)} / ${bytes(tot)}${j.rateBps > 0 ? " · " + rate(j.rateBps) : ""})`
         : j.status === "awaiting"
-          ? "Waiting for sender to start"
+          ? (isSend(j) ? "Waiting for the download to start" : "Waiting for sender to start")
           : "0%";
     return `
       <div style="height:7px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:10px 0 6px">
@@ -152,14 +152,21 @@ VIEWS.drop = function (V) {
       <div class="xs muted">${esc(meta)}</div>`;
   }
 
-  function statusPill(st) {
+  function statusPill(st, kind) {
     switch (st) {
       case "completed": return `<span class="pill good">Completed</span>`;
-      case "transferring": return `<span class="pill acc">Transferring</span>`;
-      case "disconnected": return `<span class="pill warn">Disconnected (Resumable)</span>`;
+      case "transferring": return `<span class="pill acc">${kind === "send" ? "Sending" : "Receiving"}</span>`;
+      case "disconnected": return `<span class="pill warn">Disconnected${kind === "send" ? "" : " (Resumable)"}</span>`;
       case "expired": return `<span class="pill crit">Expired</span>`;
-      default: return `<span class="pill">Awaiting files</span>`;
+      default: return `<span class="pill">${kind === "send" ? "Opened, not started" : "Awaiting files"}</span>`;
     }
+  }
+  // after 1.0.1: every job says which way it went
+  const isSend = j => j.kind === "send";
+  function kindPill(j) {
+    return isSend(j)
+      ? `<span class="pill acc" title="Files sent from the Cluster Master with a Send link">${svg("up", 12)} Send</span>`
+      : `<span class="pill" title="Files someone sent you with a Receive link">${svg("down", 12)} Receive</span>`;
   }
 
   function jobPct(j) {
@@ -174,11 +181,12 @@ VIEWS.drop = function (V) {
     const n = (j.files || []).length;
     const sub = done
       ? `${n} file${n === 1 ? "" : "s"} · ${bytes(j.totalBytes || 0)}`
-      : j.status === "awaiting" ? "Waiting for sender"
+      : j.status === "awaiting" ? (isSend(j) ? "Not started" : "Waiting for sender")
         : `${bytes(j.receivedBytes || 0)} / ${bytes(j.totalBytes || 0)}`;
     const rateTxt = j.status === "transferring" && j.rateBps > 0 ? " · " + rate(j.rateBps) : "";
-    return `<div class="droptile${done ? " done" : ""}" tabindex="0" role="button" data-drop-tile="${esc(j.id)}" title="${esc(j.title || "File Drop")}: double-click for details" aria-label="${esc(j.title || "File Drop")}, ${esc(j.status)}. Double-click for details">
-      <div>${statusPill(j.status)}</div>
+    return `<div class="droptile${done ? " done" : ""}" tabindex="0" role="button" data-drop-tile="${esc(j.id)}" title="${esc(j.title || "File Drop")}${j.remoteIp ? " · " + esc(j.remoteIp) : ""}: double-click for details" aria-label="${isSend(j) ? "Send" : "Receive"}: ${esc(j.title || "File Drop")}, ${esc(j.status)}. Double-click for details">
+      <div>${statusPill(j.status, j.kind)}</div>
+      <span class="xs dtk ell"><b>${svg(isSend(j) ? "up" : "down", 12)} ${isSend(j) ? "Send" : "Receive"}</b>${j.remoteIp ? ` <span class="muted">· ${esc(j.remoteIp)}</span>` : ""}</span>
       <b class="dtt">${esc(j.title || "File Drop")}</b>
       <div class="dtp">${p}%</div>
       <div class="dtbar"><div style="width:${p}%"></div></div>
@@ -190,7 +198,8 @@ VIEWS.drop = function (V) {
     .dropgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
     .droptile{aspect-ratio:1;display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card,var(--bg));cursor:default;user-select:none;min-width:0;overflow:hidden}
     .droptile:hover,.droptile:focus-visible{border-color:var(--accent);outline:none}
-    .droptile .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .droptile .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
+    .droptile .dtk svg{vertical-align:-2px}
     .droptile .dtt{font-size:13px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
     .droptile .dtp{font-size:24px;font-weight:700;margin-top:auto;line-height:1}
     .droptile .dtbar{height:6px;background:var(--bg);border:1px solid var(--line);border-radius:999px;overflow:hidden}
@@ -204,18 +213,21 @@ VIEWS.drop = function (V) {
     const done = j.status === "completed";
     const files = j.files || [];
     const tun = j.tunnelProvider ? tunnelName(j.tunnelProvider) + " tunnel" : "Direct link";
+    const send = isSend(j);
     return `
-      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${statusPill(j.status)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
-      ${!done ? expiryBannerHTML(j.expiresAt, j.tunnelProvider) : ""}
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${kindPill(j)}${statusPill(j.status, j.kind)}${j.comment ? `<span class="small">${esc(j.comment)}</span>` : ""}</div>
+      ${!done && !send ? expiryBannerHTML(j.expiresAt, j.tunnelProvider) : ""}
       ${jobBarHTML(j)}
       <dl class="kv">
-        <dt>Created by</dt><dd>${esc(j.createdBy || "unknown")}</dd>
+        <dt>Type</dt><dd>${send ? "Send: a guest downloaded files from the Cluster Master" : "Receive: a guest sent files to the Cluster Master"}</dd>
+        <dt>Link made by</dt><dd>${esc(j.createdBy || "unknown")}</dd>
+        <dt>${send ? "Sent to" : "Sent from"}</dt><dd class="mono small">${j.remoteIp ? `${esc(j.remoteIp)} <button type="button" class="btn sm ghost" data-copy-ip="${esc(j.remoteIp)}" title="Copy the address" aria-label="Copy the address">${svg("copy", 12)}</button>` : `<span class="muted">${send ? "Not recorded" : "Not recorded (before the files started)"}</span>`}</dd>
         ${j.linkLabel ? `<dt>Link label</dt><dd>${esc(j.linkLabel)}</dd>` : ""}
         <dt>Link</dt><dd>${esc(tun)}</dd>
-        <dt>Created</dt><dd>${esc(when(j.createdAt))}</dd>
+        <dt>${send ? "Opened" : "Created"}</dt><dd>${esc(when(j.createdAt))}</dd>
         <dt>Last activity</dt><dd>${esc(when(j.updatedAt))} (${esc(ago(j.updatedAt))})</dd>
         ${!done && j.expiresAt ? `<dt>Link expires</dt><dd>${esc(when(j.expiresAt))}</dd>` : ""}
-        <dt>Received</dt><dd>${p}% · ${bytes(j.receivedBytes || 0)} of ${bytes(j.totalBytes || 0)}${j.rateBps > 0 && !done ? " · " + rate(j.rateBps) : ""}</dd>
+        <dt>${send ? "Sent" : "Received"}</dt><dd>${p}% · ${bytes(j.receivedBytes || 0)} of ${bytes(j.totalBytes || 0)}${j.rateBps > 0 && !done ? " · " + rate(j.rateBps) : ""}</dd>
         ${j.saveSubdir ? `<dt>Saved in</dt><dd class="mono small">${esc(((state && state.config && state.config.saveDir) || "") + "/" + j.saveSubdir)}</dd>` : ""}
       </dl>
       <h4 class="lbl" style="margin:6px 0 0">Files (${files.length})</h4>
@@ -253,8 +265,8 @@ VIEWS.drop = function (V) {
         ${canDel ? `<button class="btn ghost" data-del>${svg("trash", 14)} Remove</button>` : ""}
         <button class="btn" data-x>Close</button>
         ${done
-          ? `<button class="btn pri" data-open>${svg("folder", 14)} Open in Files</button>`
-          : `<button class="btn pri" data-regen>${svg("link", 14)} Generate Link Again</button>`}
+          ? (j.openLoc ? `<button class="btn pri" data-open title="Open the folder in a window of its own">${svg("popout", 14)} Open Folder</button>` : "")
+          : !isSend(j) ? `<button class="btn pri" data-regen>${svg("link", 14)} Generate Link Again</button>` : ""}
       </div>`;
     document.body.appendChild(d);
     detailId = id;
@@ -262,12 +274,17 @@ VIEWS.drop = function (V) {
     d.addEventListener("close", () => { detailId = null; if (d.isConnected) d.remove(); });
     d.querySelectorAll("[data-x]").forEach(b => b.onclick = close);
     const ob = d.querySelector("[data-open]");
-    if (ob) ob.onclick = () => { close(); go("files"); };
+    if (ob) ob.onclick = () => { close(); dropOpenFolder(j.openLoc); };
+    d.addEventListener("click", async e => {
+      const b = e.target.closest("[data-copy-ip]");
+      if (!b) return;
+      try { await clipWrite(b.dataset.copyIp); toast("Address copied"); } catch (err) { toast(err.message); }
+    });
     const rb = d.querySelector("[data-regen]");
     if (rb) rb.onclick = () => { close(); regenJob(cfg, id); };
     const db = d.querySelector("[data-del]");
     if (db) db.onclick = async () => {
-      if (!await confirmDo("Remove this guest upload job from the list? Uploaded files on disk are kept.", "Remove")) return;
+      if (!await confirmDo(isSend(j) ? "Remove this Send job from the list? The Send link and its files are not changed." : "Remove this Receive job from the list? Files already received stay on disk." + (done ? "" : " Its link stops working."), "Remove")) return;
       try {
         await api("/api/drop/job?id=" + encodeURIComponent(id), "DELETE");
         toast("Job removed");
@@ -668,9 +685,11 @@ VIEWS.drop = function (V) {
       <div class="card" style="padding:16px">
         <div class="row" style="justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
           <div class="col" style="gap:4px;min-width:220px">
-            <span class="xs muted">Upload Save Location (Cluster Master)</span>
-            <div class="row" style="gap:8px;flex-wrap:wrap">
-              <code class="mono small" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${esc(cfg.saveDir || "")}</code>
+            <span class="xs muted">Receive Save Location (a shared folder on the Cluster Master)</span>
+            <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+              ${cfg.saveDirChosen && cfg.saveLoc
+                ? `<button type="button" class="btn sm ghost" id="dropOpenSave" title="${esc(cfg.saveDir || "")}: open in a window of its own" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${svg("folder", 14)} <b>${esc(locNice(cfg.saveLoc))}</b></button><span class="xs muted mono">${esc(cfg.saveDir || "")}</span>`
+                : `<code class="mono small" style="padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px">${esc(cfg.saveDirChosen ? (cfg.saveDir || "") : "Not chosen yet")}</code>`}
               ${cfg.canEdit ? `<button class="btn sm" id="dropPickDir">${svg("folder", 14)} ${cfg.saveDirChosen ? "Change Folder" : "Choose Folder"}</button>` : ""}
             </div>
           </div>
@@ -701,18 +720,21 @@ VIEWS.drop = function (V) {
       </div>
 
       ${TILE_CSS}
-      <div class="row" style="gap:8px;margin:20px 0 10px">
-        <h3 style="margin:0">Incomplete Upload Jobs</h3>
+      <div class="row" style="gap:8px;margin:20px 0 10px;align-items:center">
+        <h3 style="margin:0">Incomplete Send &amp; Receive Jobs</h3>
         <span class="pill">${inc.length}</span>
-        ${inc.length || comp.length ? `<span class="xs muted">Double-click a job for its details</span>` : ""}
+        ${inc.length || comp.length ? `<span class="xs muted grow">Double-click a job for its details</span>` : `<span class="grow"></span>`}
+        ${inc.length ? `<button class="btn sm ghost" data-drop-clear="incomplete" title="Remove the incomplete jobs from the list">${svg("trash", 14)} Clear</button>` : ""}
       </div>
-      ${inc.length ? `<div class="dropgrid">${inc.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No incomplete guest upload jobs.</p></div>`}
+      ${inc.length ? `<div class="dropgrid">${inc.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No incomplete Send or Receive jobs.</p></div>`}
 
-      <div class="row" style="gap:8px;margin:22px 0 10px">
-        <h3 style="margin:0">Completed Upload Jobs</h3>
+      <div class="row" style="gap:8px;margin:22px 0 10px;align-items:center">
+        <h3 style="margin:0">Completed Send &amp; Receive Jobs</h3>
         <span class="pill">${comp.length}</span>
+        <span class="grow"></span>
+        ${comp.length ? `<button class="btn sm ghost" data-drop-clear="completed" title="Remove the completed jobs from the list (files stay where they are)">${svg("trash", 14)} Clear</button>` : ""}
       </div>
-      ${comp.length ? `<div class="dropgrid">${comp.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No completed guest upload jobs yet.</p></div>`}
+      ${comp.length ? `<div class="dropgrid">${comp.map(jobTileHTML).join("")}</div>` : `<div class="card"><p class="small muted" style="margin:0">No completed Send or Receive jobs yet.</p></div>`}
     `;
 
     const shareBtn = V.querySelector("#dropShareContent");
@@ -741,6 +763,21 @@ VIEWS.drop = function (V) {
 
     const pickBtn = V.querySelector("#dropPickDir");
     if (pickBtn) pickBtn.onclick = () => pickSaveDir(cfg);
+    const openSave = V.querySelector("#dropOpenSave");
+    if (openSave) openSave.onclick = () => dropOpenFolder(cfg.saveLoc);
+
+    V.querySelectorAll("[data-drop-clear]").forEach(b => b.onclick = async () => {
+      const which = b.dataset.dropClear;
+      const msg = which === "completed"
+        ? "Clear the completed Send and Receive jobs from the list? Files that were received stay in the save folder."
+        : "Clear the incomplete Send and Receive jobs from the list? Jobs transferring right now are kept. A cleared Receive job's link stops working; files already received stay on disk.";
+      if (!await confirmDo(msg, "Clear")) return;
+      try {
+        const r = await api("/api/drop/jobs/clear", "POST", { which });
+        toast(`${r.cleared || 0} job${r.cleared === 1 ? "" : "s"} cleared${r.kept ? ` · ${r.kept} still transferring kept` : ""}`);
+        await load();
+      } catch (e) { toast(e.message); }
+    });
 
     const netBtn = V.querySelector("#dropEditNet");
     if (netBtn) netBtn.onclick = async () => {
@@ -829,15 +866,163 @@ VIEWS.drop = function (V) {
 
   }
 
-  // 0.9.8: File Drop asks where to save before it is used the first time
-  function pickSaveDir(cfg, then) {
+  // "n/<device>/Folder/a/b" -> "Folder › a › b"
+  function locNice(loc) {
+    return String(loc || "").split("/").slice(2).join(" › ");
+  }
+
+  async function saveSaveLoc(loc, then) {
+    try {
+      const r = await api("/api/drop/config", "POST", { saveLoc: loc });
+      toast(r.published ? "Save location updated and published as a shared folder" : "Save location updated");
+      await load();
+      if (then && state && state.config && state.config.saveDirChosen) then(state.config);
+    } catch (e) { toast(e.message, 6000); }
+  }
+
+  // after 1.0.1: the save folder is chosen in the Cluster Master's shared (published) folders,
+  // in a single-pane browser in the look of the Files tab. An admin can still pick any folder
+  // on the Cluster Master ("Another folder…"); the server then publishes it as "File Drop".
+  async function pickSaveDir(cfg, then) {
+    let fr;
+    try { fr = await api("/api/fs/roots"); } catch (e) { toast(e.message, 6000); return; }
+    const mid = cfg.masterNodeId || fr.self || S.node;
+    const node = (fr.nodes || []).find(n => n.id === mid);
+    const devName = (node && node.name) || nodeName(mid);
+    const folders = (node && node.folders) || [];
+    const home = "n/" + mid;
+    let loc = cfg.saveLoc && cfg.saveLoc.startsWith(home + "/") ? cfg.saveLoc : (folders.length ? home + "/" + folders[0] : home);
+    let ents = [], hist = [], fwd = [], filter = "", loading = false, err = "", gen = 0;
+    const isRoot = l => l.split("/").length >= 3;
+    const picked = () => isRoot(loc) ? loc : "";
+    const r = await dialog({
+      title: cfg.saveDirChosen ? "Choose the Receive save folder" : "Choose where File Drop saves files",
+      ok: "Save Here",
+      wide: true,
+      extra: `<button type="button" class="btn ghost" id="dpOther" title="Any folder on ${esc(devName)}: it is published as a shared folder named File Drop">Another folder…</button>`,
+      body: `<p class="small muted" style="margin:0 0 8px">Files people send you are saved in a folder of their own inside this folder. It has to be in one of ${esc(devName)}'s shared folders, so you can open what arrives in Files.${folders.length ? "" : " No folder is published on it yet: use <b>Another folder…</b> and it is published for you."}</p>
+        <div class="xw wtpick-xw" id="dpxw" style="--z:64px">
+          <div class="xtop">
+            <button type="button" class="xb" data-dp="back" title="Back" aria-label="Back">${svg("back", 16)}</button>
+            <button type="button" class="xb" data-dp="fwd" title="Forward" aria-label="Forward">${svg("fwd", 16)}</button>
+            <button type="button" class="xb" data-dp="up" title="Up" aria-label="Up">${svg("upw", 16)}</button>
+            <label class="xsearch">${svg("search", 14)}<input type="search" id="dpq" placeholder="Filter this folder…" aria-label="Filter folder"></label>
+            <button type="button" class="xb" data-dp="mk" title="New folder in here" aria-label="New folder">${svg("folderplus", 16)}</button>
+            <button type="button" class="xb" data-dp="refresh" title="Refresh" aria-label="Refresh">${svg("refresh", 16)}</button>
+          </div>
+          <div class="row nowrap hide" id="dpmk" style="gap:6px;padding:6px 10px;border-bottom:1px solid var(--xline)">
+            <input type="text" id="dpmkname" maxlength="120" placeholder="New folder name" autocomplete="off" style="flex:1">
+            <button type="button" class="btn sm pri" data-dp="mkok">Create</button><button type="button" class="btn sm" data-dp="mkno">Cancel</button>
+          </div>
+          <div class="xmid">
+            <nav class="xside" id="dpside" aria-label="Shared folders"></nav>
+            <div class="xpanes"><section class="xpane act">
+              <div class="xph"><div class="xcrumbs" id="dpcr"></div></div>
+              <div class="xbody" id="dpbody" tabindex="0"></div>
+            </section></div>
+          </div>
+          <div class="xstat" id="dpstat"></div>
+        </div>`,
+      init: d => {
+        d.classList.add("wtpick-dlg");
+        const xw = d.querySelector("#dpxw"), side = d.querySelector("#dpside"), cr = d.querySelector("#dpcr"), body = d.querySelector("#dpbody"), stat = d.querySelector("#dpstat"), q = d.querySelector("#dpq");
+        const vis = () => ents.filter(e => !filter || e.name.toLowerCase().includes(filter.toLowerCase()));
+        const draw = () => {
+          const it = (l, ic, lbl) => `<button type="button" class="xsi${loc === l || loc.startsWith(l + "/") ? " on" : ""}" data-dpgo="${esc(l)}" title="${esc(lbl)}">${ic}<span class="ell">${esc(lbl)}</span></button>`;
+          side.innerHTML = `<div class="xsh">${esc(devName)}</div>` + folders.map(f => it(home + "/" + f, `<span class="xsic">${xfFolder(16, isSysRoot(node, f) ? "#8a93a0" : "#4a9eef")}</span>`, f)).join("");
+          const p = loc.split("/"), c = [[home, devName]];
+          let a = home;
+          p.slice(2).forEach(x => { a += "/" + x; c.push([a, x]); });
+          cr.innerHTML = c.map(([l, t], k) => `${k ? `<span class="xcs">${svg("fwd", 12)}</span>` : ""}<button type="button" class="xcrumb" data-dpgo="${esc(l)}">${k ? "" : svg(devIcon(nodeById(mid) || { os: "" }), 14)}${esc(t)}</button>`).join("");
+          const pk = picked();
+          stat.innerHTML = `<span>${vis().length} folder${vis().length === 1 ? "" : "s"}</span><span class="xsep"></span><span class="ell">${pk ? `Saves in: <b>${esc(locNice(pk))}</b>` : "Open a shared folder"}</span>`;
+          d.querySelector("#dok").disabled = !pk;
+          d.querySelector("[data-dp=mk]").disabled = !pk;
+          if (loading) { body.innerHTML = '<p class="empty">Loading…</p>'; return; }
+          if (err) { body.innerHTML = `<p class="empty">${esc(err)}</p>`; return; }
+          const items = vis();
+          if (!items.length) { body.innerHTML = `<p class="empty">${ents.length ? "Nothing matches the filter" : isRoot(loc) ? "No folders in here. Files are saved right here, or make a new folder." : "No shared folders on " + esc(devName) + "."}</p>`; return; }
+          body.innerHTML = items.map(e => `<div class="xtile xt" data-dpit="${esc(e.loc)}" title="${esc(e.name)}"><span class="xic" style="height:64px">${xfFolder(64, e.share ? (e.sys ? "#8a93a0" : "#4a9eef") : undefined)}</span><span class="xnm">${esc(e.name)}</span></div>`).join("");
+        };
+        const loadDir = async () => {
+          const my = ++gen, myLoc = loc;
+          err = "";
+          if (!isRoot(myLoc)) {
+            loading = false;
+            ents = folders.map(f => ({ name: f, loc: home + "/" + f, share: 1, sys: isSysRoot(node, f) }));
+            draw();
+            return;
+          }
+          loading = true; ents = []; draw();
+          try {
+            const res = await api("/api/fs/list?loc=" + encodeURIComponent(myLoc));
+            if (my !== gen) return;
+            ents = (res.entries || []).filter(x => x.dir).filter(sysOK)
+              .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
+              .map(x => ({ name: x.name, loc: joinLoc(myLoc, x.name) }));
+          } catch (x) { if (my !== gen) return; err = x.message || "Could not open the folder"; ents = []; }
+          loading = false;
+          draw();
+        };
+        const goLoc = (next, noHist) => {
+          if (next !== loc && !noHist) { hist.push(loc); fwd = []; }
+          loc = next; filter = ""; q.value = ""; loadDir();
+        };
+        xw.addEventListener("click", async e => {
+          const b = e.target.closest("[data-dp]");
+          if (b && !b.disabled) {
+            e.preventDefault();
+            const k = b.dataset.dp;
+            if (k === "back") { if (hist.length) { fwd.push(loc); goLoc(hist.pop(), true); } }
+            else if (k === "fwd") { if (fwd.length) { hist.push(loc); goLoc(fwd.pop(), true); } }
+            else if (k === "up") { const p = loc.split("/"); if (p.length > 2) goLoc(p.slice(0, -1).join("/")); }
+            else if (k === "refresh") loadDir();
+            else if (k === "mk") { d.querySelector("#dpmk").classList.remove("hide"); d.querySelector("#dpmkname").focus(); }
+            else if (k === "mkno") d.querySelector("#dpmk").classList.add("hide");
+            else if (k === "mkok") {
+              const name = d.querySelector("#dpmkname").value.trim();
+              if (!name) return;
+              try {
+                await api("/api/fs/op", "POST", { op: "mkdir", loc, name });
+                d.querySelector("#dpmk").classList.add("hide");
+                d.querySelector("#dpmkname").value = "";
+                goLoc(joinLoc(loc, name));
+              } catch (x) { toast(x.message, 6000); }
+            }
+            return;
+          }
+          const g = e.target.closest("[data-dpgo]");
+          if (g) { e.preventDefault(); goLoc(g.dataset.dpgo); return; }
+          const t = e.target.closest("[data-dpit]");
+          if (t) { e.preventDefault(); body.querySelectorAll(".xt.sel").forEach(x => x.classList.remove("sel")); t.classList.add("sel"); }
+        });
+        xw.addEventListener("dblclick", e => {
+          const t = e.target.closest("[data-dpit]");
+          if (t) { e.preventDefault(); goLoc(t.dataset.dpit); }
+        });
+        d.querySelector("#dpmkname").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); xw.querySelector("[data-dp=mkok]").click(); } });
+        q.addEventListener("input", () => { filter = q.value; draw(); });
+        d.querySelector("#dpOther").onclick = e => { e.preventDefault(); d.close(); pickSaveDirAbs(cfg, then); };
+        loadDir();
+      },
+      onOk: () => {
+        const pk = picked();
+        if (!pk) { toast("Open a shared folder first"); return false; }
+        return { loc: pk };
+      }
+    });
+    if (r && r.loc) await saveSaveLoc(r.loc, then);
+  }
+
+  // any folder on the Cluster Master (the server publishes it as "File Drop")
+  function pickSaveDirAbs(cfg, then) {
     // folderPick fills in .value and fires change: saving happens then
     const inp = {
       value: cfg.saveDirChosen ? (cfg.saveDir || "") : "",
       dispatchEvent(ev) {
         if (ev.type !== "change" || !this.value) return;
-        api("/api/drop/config", "POST", { saveDir: this.value }).then(async () => {
-          toast("Save location updated");
+        api("/api/drop/config", "POST", { saveDir: this.value }).then(async r => {
+          toast(r && r.published ? "Save location updated and published as a shared folder" : "Save location updated");
           await load();
           if (then && state && state.config && state.config.saveDirChosen) then(state.config);
         }).catch(e => toast(e.message, 6000));

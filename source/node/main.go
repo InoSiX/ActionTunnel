@@ -819,6 +819,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/link", site("files.transfer", a.hDropLinkCreate))
 	m.HandleFunc("POST /api/drop/regen", site("files.transfer", a.hDropLinkRegen))
 	m.HandleFunc("DELETE /api/drop/job", site("files.transfer", a.hDropJobDelete))
+	m.HandleFunc("POST /api/drop/jobs/clear", site("files.transfer", a.hDropJobsClear))
 	m.HandleFunc("GET /api/drop/browse", site("files.transfer", a.hDropBrowse))
 	m.HandleFunc("POST /api/drop/mkdir", site("files.transfer", a.hDropMkdir))
 	m.HandleFunc("POST /api/drop/share", site("files.transfer", a.hDropShareCreate))

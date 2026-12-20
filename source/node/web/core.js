@@ -895,7 +895,7 @@ function route(){
  S.lastView=S.view;
  document.body.classList.toggle("vwide",WIDE_VIEWS.includes(S.view)); // 0.9.3: tabs with lists and grids use the whole window
  S.timers.forEach(clearInterval);S.timers=[];S.gen++;
- if(S.view!=="files"&&S.view!=="xfer"&&typeof xfThumbClearAll==="function")xfThumbClearAll();
+ if(S.view!=="files"&&S.view!=="xfer"&&S.view!=="folder"&&typeof xfThumbClearAll==="function")xfThumbClearAll();
  const top=S.view==="more"?"more":S.view,mob=mobileTabs();
  $$("#nav button[data-act=go]").forEach(b=>{const on=b.dataset.arg===top||(top==="more"&&b.dataset.arg==="more")||(!mob.includes(top)&&b.dataset.arg==="more"&&innerWidth<=820&&b.classList.contains("mob"));on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
  const V=$("#view");dtabWatch();const f=VIEWS[S.view];if(!f){V.innerHTML=head("Not found");return}
