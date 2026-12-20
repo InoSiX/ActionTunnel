@@ -52,3 +52,9 @@ Checked on emulated iPhone (Safari, Chrome), Android Chrome and Android Firefox,
 - **Voice works in Firefox for Android and on iPhones before iOS 26.** They have no WebCodecs audio, so voice showed "This browser cannot send or play voice". Opus now comes from a small built-in WebAssembly copy of libopus (opus.wasm, 320 KB) where the browser has none: talking, hearing and a shared screen's sound.
 - **Shared screens show in Firefox for Android.** It has no video decoder for them; a built-in WebAssembly H.264 decoder (Cisco OpenH264, h264.wasm, 360 KB) now shows them there.
 - A **Tap to hear voice** button appears when the phone holds voice's sound back until a tap (Safari, Firefox). The microphone no longer waits forever on that.
+
+## Video thumbnails on a Synology
+- A Synology now gets a full ffmpeg by itself the first time Files shows a folder with videos. DSM's own ffmpeg can't read H.264 or HEVC and can't make pictures, so it never made a thumbnail. Linux devices without ffmpeg get one by themselves too, like Windows already did.
+- The ffmpeg download is unpacked by the app itself (DSM has no xz, so unpacking failed there).
+- Files says why a video has no thumbnail: ffmpeg being fetched, the fetch failing (with a Try again button), a format the device can't read, or Action Tunnel not being allowed to read the file (with where to give it Read in DSM).
+- Video thumbnail failures are written to the log.

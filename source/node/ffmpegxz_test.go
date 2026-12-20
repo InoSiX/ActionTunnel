@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,5 +31,19 @@ func TestUntarXzFile(t *testing.T) {
 	}
 	if err := untarXzFile(arc, "bin/nothing", dst); err == nil {
 		t.Fatal("want an error for a missing file")
+	}
+}
+
+// after 1.0.1: DSM's stripped ffmpeg gave tiles only "cannot be previewed".
+func TestFfmpegWhy(t *testing.T) {
+	for in, want := range map[string]string{
+		"[NULL @ 0x1] Requested output format 'image2' is not a suitable output format\npipe:: Invalid argument": "cannot make pictures",
+		"Decoder (codec h264) not found for input stream #0:0": "cannot read this video's format",
+		"x.mkv: Permission denied": "may not read this file",
+		"": "cannot be previewed",
+	} {
+		if got := ffmpegWhy(in); !strings.Contains(got, want) {
+			t.Errorf("%q: got %q", in, got)
+		}
 	}
 }

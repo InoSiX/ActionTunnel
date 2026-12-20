@@ -255,7 +255,12 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 			why = "Install a VNC server on this device by hand"
 		}
 	case "ffmpeg":
-		installed = a.ffmpegPath() != ""
+		// after 1.0.1: DSM's own /usr/bin/ffmpeg (no H.264/HEVC, no picture output) does not count
+		ff := a.ffmpegPath()
+		installed = ff != "" && !(isDSM() && ff != a.ownFfmpeg())
+		if ff != "" && !installed {
+			why = "DSM's own ffmpeg cannot read most videos"
+		}
 		_, err := ffmpegDownload()
 		canInstall = err == nil
 		if err != nil {
