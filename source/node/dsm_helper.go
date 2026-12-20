@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -293,3 +295,66 @@ func (a *App) hDSMShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.auditLog(c, "dsm.create_share", fullPath+" ("+via+")", true)
 	writeJSON(w, 200, map[string]any{"ok": true, "via": via, "name": name, "path": fullPath})
 }
+
+// dsmAutoGrant (after 1.0.1): a thumbnail could not read a file because DSM leaves the
+// ActionTunnel user out of that shared folder. It gives that user access to the whole share
+// in the background, as Files' "Give access" does (root helper, else the Synology NAS addon),
+// at most once every 10 minutes per share. It returns what the tile should say, or "" when
+// no permission bridge is set up.
+func (a *App) dsmAutoGrant(absPath string) string {
+	if !isDSM() {
+		return ""
+	}
+	parts := strings.Split(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(absPath)), "/"), "/")
+	if len(parts) < 3 {
+		return ""
+	}
+	root, err := validateDSMVolumePath("/" + parts[0] + "/" + parts[1])
+	if err != nil {
+		return ""
+	}
+	hasHelper, hasAddon, _ := a.dsmFolderGrantInfo()
+	if !hasHelper && !hasAddon {
+		return ""
+	}
+	share := parts[1]
+	dsmAutoGrants.Lock()
+	g := dsmAutoGrants.m[root]
+	if g == nil || (!g.running && time.Since(g.at) > 10*time.Minute) {
+		g = &dsmAutoGrant{at: time.Now(), running: true}
+		dsmAutoGrants.m[root] = g
+		go func() {
+			via, err := a.dsmGrantFolder(root, share, true)
+			dsmAutoGrants.Lock()
+			g.running, g.err = false, err
+			dsmAutoGrants.Unlock()
+			if err != nil {
+				logf("thumbs: could not give ActionTunnel access to %s (%s): %v", root, orDefault(via, "none"), err)
+				a.auditLog(nil, "dsm.grant_perm", root+" (thumbnails, "+orDefault(via, "none")+"): "+err.Error(), false)
+				return
+			}
+			logf("thumbs: gave ActionTunnel access to %s (%s)", root, via)
+			a.auditLog(nil, "dsm.grant_perm", root+" (thumbnails, "+via+")", true)
+		}()
+	}
+	running, gerr := g.running, g.err
+	dsmAutoGrants.Unlock()
+	switch {
+	case running:
+		return "giving Action Tunnel access to the shared folder " + share + "; look again in a moment"
+	case gerr != nil:
+		return "Action Tunnel could not get access to " + share + ": " + gerr.Error()
+	}
+	return "Action Tunnel was given access to " + share + ", but still cannot read this file; look again in a moment"
+}
+
+type dsmAutoGrant struct {
+	at      time.Time
+	running bool
+	err     error
+}
+
+var dsmAutoGrants = struct {
+	sync.Mutex
+	m map[string]*dsmAutoGrant
+}{m: map[string]*dsmAutoGrant{}}

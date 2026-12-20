@@ -256,13 +256,35 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	if l.Kind == "n" {
-		if a.ffmpegPath() != "" {
+		hasVid := false
+		for _, e := range ents {
+			if !e.Dir && isVideoThumb(e.Name) {
+				hasVid = true
+				break
+			}
+		}
+		if ff := a.ffmpegPath(); ff != "" && hasVid && isDSM() && ff != a.ownFfmpeg() && a.fetchOwnFfmpeg() {
+			// after 1.0.1: DSM's own ffmpeg has no H.264/HEVC decoder and no picture output, so
+			// it makes no thumbnails; a full one is fetched into the data folder first
+			out["ffmpegState"] = "installing"
+		} else if ff != "" {
 			depKnownSet("ffmpeg", true)
 			out["vthumbs"] = true // 0.9.3: this device can make video thumbnails (it has ffmpeg)
+			if j := depJobGet("ffmpeg"); ff != a.ownFfmpeg() && j.State == "error" && j.Error != "" {
+				out["ffmpegError"] = j.Error
+			}
 		} else {
 			for _, e := range ents {
 				if !e.Dir && isVideoThumb(e.Name) {
 					out["ffmpegState"] = a.ensureDep("ffmpeg", c)
+					if out["ffmpegState"] == "missing" {
+						// after 1.0.1: say why, so the page does not just show no thumbnails
+						if j := depJobGet("ffmpeg"); j.State == "error" && j.Error != "" {
+							out["ffmpegError"] = j.Error
+						} else if _, err := ffmpegDownload(); err != nil {
+							out["ffmpegError"] = err.Error()
+						}
+					}
 					break
 				}
 			}

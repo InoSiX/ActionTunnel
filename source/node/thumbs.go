@@ -302,9 +302,30 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		}
 	}
 	b, err := makeThumb(ff, st, l, size)
+	if errors.Is(err, errThumbNoRead) {
+		// after 1.0.1: on a Synology, give the app's own user access to the share the way
+		// Files does (root helper or the Synology NAS addon), then the next look works
+		if ls, ok := st.(*localStore); ok {
+			if p, perr := ls.abs(l.Path); perr == nil {
+				if msg := a.dsmAutoGrant(p); msg != "" {
+					return nil, errors.New(msg)
+				}
+			}
+		}
+		return nil, errors.New(noReadMsg())
+	}
 	if err != nil {
 		if video && ff != "" {
+			// after 1.0.1: a Synology's own ffmpeg (DSM 7.2 /usr/bin/ffmpeg) cannot read HEVC
+			// and others. Fetch a full one into the data folder once; until it is there the
+			// tile says so, and the failure is not kept, so the next look makes the thumbnail.
+			if own := a.ownFfmpeg(); runtime.GOOS == "linux" && ff != own && !fileExists(own) {
+				if a.fetchOwnFfmpeg() {
+					return nil, errors.New(err.Error() + " with this device's ffmpeg; downloading a full ffmpeg, so look again in a few minutes")
+				}
+			}
 			thumbBadPut(key, err.Error())
+			logf("thumbs: no preview for %s (ffmpeg %s): %v", l.Path, ff, err)
 		}
 		return nil, err
 	}
@@ -313,6 +334,29 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		saveSidecarThumb(sidecar, b, size, mod)
 	}
 	return b, nil
+}
+
+// fetchOwnFfmpeg starts downloading Action Tunnel's own ffmpeg (at most every 15 minutes) and
+// says whether a download is running.
+func (a *App) fetchOwnFfmpeg() bool {
+	if depJobGet("ffmpeg").State == "working" {
+		return true
+	}
+	if _, err := ffmpegDownload(); err != nil {
+		return false
+	}
+	depCache.Lock()
+	if t, ok := depCache.failAt["ffmpeg-own"]; ok && time.Since(t) < 15*time.Minute {
+		depCache.Unlock()
+		return false
+	}
+	if depCache.failAt == nil {
+		depCache.failAt = map[string]time.Time{}
+	}
+	depCache.failAt["ffmpeg-own"] = time.Now()
+	depCache.Unlock()
+	_, err := a.startFfmpegInstall(nil)
+	return err == nil
 }
 
 func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -657,6 +701,9 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 		}
 		rd, err := st.Open(l.Path, 0)
 		if err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return nil, errThumbNoRead
+			}
 			return nil, err
 		}
 		defer rd.Close()
@@ -705,6 +752,16 @@ func makeThumb(ff string, st Store, l Loc, size int64) ([]byte, error) {
 		p, err := ls.abs(l.Path)
 		if err != nil {
 			return nil, err
+		}
+		// after 1.0.1: on a Synology the app runs as its own user, which a share's permissions
+		// often leave out; ffmpeg then only said "cannot be previewed"
+		if f, err := os.Open(p); err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return nil, errThumbNoRead
+			}
+			return nil, errors.New("this video cannot be opened: " + err.Error())
+		} else {
+			f.Close()
 		}
 		// 8 s in skips black openings; a clip shorter than that gives nothing there, so its
 		// first frame is taken instead (0.9.3)
@@ -792,10 +849,12 @@ func encodeThumb(src image.Image) ([]byte, error) {
 
 // ffmpegFrame takes one frame at ss seconds as a JPEG (empty when the video is shorter).
 func ffmpegFrame(ff, p, ss string) ([]byte, error) {
-	var out bytes.Buffer
-	cmd := exec.Command(ff, "-v", "error", "-ss", ss, "-i", p, "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-")
+	var out, errb bytes.Buffer
+	// -f mjpeg (after 1.0.1): builds without the image2 muxer (DSM's) refused -f image2
+	cmd := exec.Command(ff, "-v", "error", "-ss", ss, "-i", p, "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-f", "mjpeg", "-c:v", "mjpeg", "-")
 	hideWindow(cmd)
 	cmd.Stdout = &out
+	cmd.Stderr = &limitedBuf{b: &errb, max: 4 << 10}
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -804,11 +863,60 @@ func ffmpegFrame(ff, p, ss string) ([]byte, error) {
 	select {
 	case err := <-done:
 		if err != nil && out.Len() == 0 {
-			return nil, errors.New("this video cannot be previewed")
+			return nil, errors.New(ffmpegWhy(errb.String()))
 		}
 	case <-time.After(15 * time.Second):
 		cmd.Process.Kill()
 		return nil, errors.New("the video preview took too long")
 	}
 	return out.Bytes(), nil
+}
+
+// limitedBuf keeps the first max bytes written to it (ffmpeg's error text).
+type limitedBuf struct {
+	b   *bytes.Buffer
+	max int
+}
+
+func (l *limitedBuf) Write(p []byte) (int, error) {
+	if n := l.max - l.b.Len(); n > 0 {
+		if len(p) < n {
+			n = len(p)
+		}
+		l.b.Write(p[:n])
+	}
+	return len(p), nil
+}
+
+// ffmpegWhy turns ffmpeg's error text into the reason a tile shows (after 1.0.1).
+func ffmpegWhy(stderr string) string {
+	low := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(low, "permission denied"):
+		return noReadMsg()
+	case strings.Contains(low, "decoder") && strings.Contains(low, "not found"):
+		return "this device's ffmpeg cannot read this video's format"
+	case strings.Contains(low, "not a suitable output format"), strings.Contains(low, "unknown encoder"):
+		return "this device's ffmpeg cannot make pictures"
+	}
+	for _, ln := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			if len(ln) > 160 {
+				ln = ln[:160]
+			}
+			return "this video cannot be previewed (" + ln + ")"
+		}
+	}
+	return "this video cannot be previewed"
+}
+
+// errThumbNoRead: the app's own account may not open the file.
+var errThumbNoRead = errors.New("no permission to read the file")
+
+// noReadMsg: the app's own account may not read the file (a Synology share's permissions).
+func noReadMsg() string {
+	if isDSM() {
+		return "Action Tunnel may not read this file. Set up the DSM permission helper or link the Synology NAS addon (Settings > Shared folders) and it gives itself access, or in DSM: Control Panel > Shared Folder > this folder > Edit > Permissions > System internal user > ActionTunnel"
+	}
+	return "Action Tunnel may not read this file (no permission)"
 }

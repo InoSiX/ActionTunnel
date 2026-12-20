@@ -255,7 +255,12 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 			why = "Install a VNC server on this device by hand"
 		}
 	case "ffmpeg":
-		installed = a.ffmpegPath() != ""
+		// after 1.0.1: DSM's own /usr/bin/ffmpeg (no H.264/HEVC, no picture output) does not count
+		ff := a.ffmpegPath()
+		installed = ff != "" && !(isDSM() && ff != a.ownFfmpeg())
+		if ff != "" && !installed {
+			why = "DSM's own ffmpeg cannot read most videos"
+		}
 		_, err := ffmpegDownload()
 		canInstall = err == nil
 		if err != nil {
@@ -400,7 +405,9 @@ func (a *App) ensureDep(id string, c *Ctx) string {
 	if j := depJobGet(id); j.State == "working" {
 		return "installing"
 	}
-	if runtime.GOOS != "windows" || !can || (id != "ffmpeg" && id != "rclone") {
+	// after 1.0.1: ffmpeg downloads by itself on Linux and a Synology too (it was Windows
+	// only, so a NAS holding videos never made their thumbnails)
+	if !can || (id != "ffmpeg" && (runtime.GOOS != "windows" || id != "rclone")) {
 		return "missing"
 	}
 	depCache.Lock()
