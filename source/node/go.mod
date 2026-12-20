@@ -50,6 +50,7 @@ require (
 	github.com/pion/transport/v4 v4.1.0 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v5 v5.1.4 // indirect
+	github.com/ulikunitz/xz v0.5.18 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect

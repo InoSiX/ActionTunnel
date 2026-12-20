@@ -263,6 +263,14 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			for _, e := range ents {
 				if !e.Dir && isVideoThumb(e.Name) {
 					out["ffmpegState"] = a.ensureDep("ffmpeg", c)
+					if out["ffmpegState"] == "missing" {
+						// after 1.0.1: say why, so the page does not just show no thumbnails
+						if j := depJobGet("ffmpeg"); j.State == "error" && j.Error != "" {
+							out["ffmpegError"] = j.Error
+						} else if _, err := ffmpegDownload(); err != nil {
+							out["ffmpegError"] = err.Error()
+						}
+					}
 					break
 				}
 			}

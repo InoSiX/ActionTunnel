@@ -400,7 +400,9 @@ func (a *App) ensureDep(id string, c *Ctx) string {
 	if j := depJobGet(id); j.State == "working" {
 		return "installing"
 	}
-	if runtime.GOOS != "windows" || !can || (id != "ffmpeg" && id != "rclone") {
+	// after 1.0.1: ffmpeg downloads by itself on Linux and a Synology too (it was Windows
+	// only, so a NAS holding videos never made their thumbnails)
+	if !can || (id != "ffmpeg" && (runtime.GOOS != "windows" || id != "rclone")) {
 		return "missing"
 	}
 	depCache.Lock()

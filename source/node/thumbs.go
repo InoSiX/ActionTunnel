@@ -304,6 +304,14 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 	b, err := makeThumb(ff, st, l, size)
 	if err != nil {
 		if video && ff != "" {
+			// after 1.0.1: a Synology's own ffmpeg (DSM 7.2 /usr/bin/ffmpeg) cannot read HEVC
+			// and others. Fetch a full one into the data folder once; until it is there the
+			// tile says so, and the failure is not kept, so the next look makes the thumbnail.
+			if own := a.ownFfmpeg(); runtime.GOOS == "linux" && ff != own && !fileExists(own) {
+				if a.fetchOwnFfmpeg() {
+					return nil, errors.New(err.Error() + " with this device's ffmpeg; downloading a full ffmpeg, so look again in a few minutes")
+				}
+			}
 			thumbBadPut(key, err.Error())
 		}
 		return nil, err
@@ -313,6 +321,29 @@ func (a *App) buildOrReadThumb(r *http.Request, st Store, l Loc, size, mod int64
 		saveSidecarThumb(sidecar, b, size, mod)
 	}
 	return b, nil
+}
+
+// fetchOwnFfmpeg starts downloading Action Tunnel's own ffmpeg (at most every 15 minutes) and
+// says whether a download is running.
+func (a *App) fetchOwnFfmpeg() bool {
+	if depJobGet("ffmpeg").State == "working" {
+		return true
+	}
+	if _, err := ffmpegDownload(); err != nil {
+		return false
+	}
+	depCache.Lock()
+	if t, ok := depCache.failAt["ffmpeg-own"]; ok && time.Since(t) < 15*time.Minute {
+		depCache.Unlock()
+		return false
+	}
+	if depCache.failAt == nil {
+		depCache.failAt = map[string]time.Time{}
+	}
+	depCache.failAt["ffmpeg-own"] = time.Now()
+	depCache.Unlock()
+	_, err := a.startFfmpegInstall(nil)
+	return err == nil
 }
 
 func (a *App) hFsThumb(w http.ResponseWriter, r *http.Request, c *Ctx) {

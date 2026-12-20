@@ -17,7 +17,9 @@ package main
 // downloads ffmpeg for this device, as rclone is installed.
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -36,7 +38,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ulikunitz/xz"
 )
+
+// ownFfmpeg is where Action Tunnel puts the ffmpeg it downloads (in its data folder).
+func (a *App) ownFfmpeg() string {
+	name := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		name = "ffmpeg.exe"
+	}
+	return filepath.Join(a.dir, "bin", name)
+}
 
 // ffmpegPath finds ffmpeg: one installed by Action Tunnel, one next to it, the system's,
 // and on a Synology the copies its packages bring.
@@ -773,23 +786,49 @@ func downloadFfmpeg(u, dir, dst, name string) error {
 			return errors.New("ffmpeg was not found in the download")
 		}
 	} else {
-		// .tar.xz: Go has no xz reader; Linux has tar
-		xdir := filepath.Join(dir, "ffmpeg-extract.tmp")
-		os.RemoveAll(xdir)
-		os.MkdirAll(xdir, 0o755)
-		defer os.RemoveAll(xdir)
-		if out, err := exec.Command("tar", "-xJf", arc, "-C", xdir, "--wildcards", "*/bin/ffmpeg").CombinedOutput(); err != nil {
-			return fmt.Errorf("cannot unpack the download: %s", strings.TrimSpace(string(out)))
-		}
-		ms, _ := filepath.Glob(filepath.Join(xdir, "*", "bin", "ffmpeg"))
-		if len(ms) == 0 {
-			return errors.New("ffmpeg was not found in the download")
-		}
-		if err := os.Rename(ms[0], tmp); err != nil {
+		// .tar.xz, unpacked here (after 1.0.1): a Synology has no xz, so "tar -xJf" failed
+		// there and the NAS never got ffmpeg for video thumbnails
+		if err := untarXzFile(arc, "bin/"+name, tmp); err != nil {
 			return err
 		}
 		os.Chmod(tmp, 0o755)
 	}
 	os.Remove(dst)
 	return os.Rename(tmp, dst)
+}
+
+// untarXzFile copies the one file of a .tar.xz whose path ends in suffix to dst.
+func untarXzFile(arc, suffix, dst string) error {
+	f, err := os.Open(arc)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// BtbN packs with a 256 MB dictionary (xz -9e); the decoder needs that much room
+	xr, err := xz.ReaderConfig{DictCap: 1 << 28}.NewReader(bufio.NewReaderSize(f, 1<<20))
+	if err != nil {
+		return errors.New("cannot unpack the download: " + err.Error())
+	}
+	tr := tar.NewReader(xr)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return errors.New("ffmpeg was not found in the download")
+		}
+		if err != nil {
+			return errors.New("cannot unpack the download: " + err.Error())
+		}
+		if h.Typeflag != tar.TypeReg || !strings.HasSuffix(h.Name, "/"+suffix) {
+			continue
+		}
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, io.LimitReader(tr, 600<<20))
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
 }
