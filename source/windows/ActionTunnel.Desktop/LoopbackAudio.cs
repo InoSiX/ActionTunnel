@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Concentus;
@@ -35,6 +36,15 @@ namespace ActionTunnel.Desktop
         public void Dispose() { stopping = true; try { th.Join(1500); } catch { } }
 
         void Run()
+        {
+            // Keep Concentus types out of this method so a missing/mismatched DLL or JIT failure
+            // is caught here instead of terminating ActionTunnel.Desktop.exe on this background thread.
+            try { RunLoop(); }
+            catch (Exception e) { Error = "Opus: " + e.Message; }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void RunLoop()
         {
             IOpusEncoder enc;
             try
@@ -144,7 +154,14 @@ namespace ActionTunnel.Desktop
                         isFloat = new Guid(sub) == new Guid("00000003-0000-0010-8000-00aa00389b71");
                     }
                     if (ch < 1 || rate < 8000 || (!isFloat && bits != 16 && bits != 24 && bits != 32)) throw new Exception("the speakers' sound format is not supported");
-                    Check(ac.Initialize(0 /* shared */, 0x00020000 /* LOOPBACK */, 2_000_000 /* 200 ms */, 0, fmt, IntPtr.Zero));
+                    int hr = ac.Initialize(0 /* shared */, 0x00020000 /* LOOPBACK */, 2_000_000 /* 200 ms */, 0, fmt, IntPtr.Zero);
+                    if (hr < 0)
+                    {
+                        var ex = Marshal.GetExceptionForHR(hr);
+                        if (hr == unchecked((int)0x88890008))
+                            throw new Exception($"unsupported speaker format ({(isFloat ? "float" : "pcm")} {bits}-bit, {ch} ch, {rate} Hz; 0x88890008)", ex);
+                        throw ex;
+                    }
                 }
                 finally { Marshal.FreeCoTaskMem(fmt); }
                 var ciid = typeof(IAudioCaptureClient).GUID;

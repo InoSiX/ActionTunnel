@@ -204,6 +204,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         static void RunRtcAgent(string[] args)
         {
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => WebViewDiag.Log("UNHANDLED (rtc-agent) " + e.ExceptionObject);
             string A(string k) { var i = Array.IndexOf(args, k); return i >= 0 && i < args.Length - 1 ? args[i + 1] : ""; }
             string B64(string v) { try { return Encoding.UTF8.GetString(Convert.FromBase64String(v)); } catch { return ""; } }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;

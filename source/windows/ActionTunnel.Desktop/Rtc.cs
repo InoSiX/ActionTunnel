@@ -355,7 +355,7 @@ namespace ActionTunnel.Desktop
             return true;
         }
 
-        Task SendFrame(byte[] b) => ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, stop.Token);
+        Task SendFrame(byte[] b) => SendRaw(b, stop.Token);
 
         static byte[] Encode(Bitmap img, ImageCodecInfo codec, int quality)
         {
