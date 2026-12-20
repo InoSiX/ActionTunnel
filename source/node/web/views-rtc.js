@@ -64,13 +64,16 @@ function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodec
  if(noEnc.length)parts.push(`ffmpeg is installed, but ${noEnc.join("; ")}.`);
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
+// 1.0.2: ask for stereo Opus on the audio line (adds stereo=1 to its fmtp)
+function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!m)return sdp;
+ return sdp.replace(new RegExp("a=fmtp:"+m[1]+" ([^\\r\\n]*)"),(x,p)=>/stereo=1/.test(p)?x:`a=fmtp:${m[1]} ${p};stereo=1;sprop-stereo=1`)}
 function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
  if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
  Object.assign(w.style,{left:Math.max(8,innerWidth/2-620)+"px",top:"56px",width:Math.min(1240,innerWidth-16)+"px",height:Math.min(820,innerHeight-70)+"px",zIndex:43});
  w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b></span><span class="xs muted rtcst">Connecting…</span>
-  <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
+  <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span>${phone?"":`<span class="rtcsnd row nowrap" style="gap:2px"><button class="btn sm ghost icon" data-rw="snd" aria-label="PC sound">${svg("speaker",16)}</button><input type="range" class="rtcvol" min="0" max="100" step="1" style="width:76px" aria-label="PC sound volume"></span>`}<span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?"":`<select class="rtccodec" title="Video codec: AV1 and VP9 need fewer bits than H.264. Auto uses H.264 in a browser and Pictures (JPEG) in the Windows app. Changing reconnects." style="min-height:28px;width:auto;font-size:12px">${rtcCodecOptions(cfg,st.codec||"")}</select>`}
@@ -91,6 +94,19 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
  const QF=()=>Object.assign({},Q[qs.value],fp.value?{fps:Math.min(60,+fp.value)}:{});
  const R=RTC[rkey]={w,pc:null,inp:null};
+ // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
+ let SND={};try{SND=JSON.parse(localStorage.getItem("at_rtcsnd")||"{}")}catch(e){}
+ const sndOn=!phone&&!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;
+ const sndB=w.querySelector("[data-rw=snd]"),volEl=w.querySelector(".rtcvol");
+ const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute;
+  volEl.value=String(vol);volEl.title=`Volume ${vol}%`;volEl.disabled=!sndOn;
+  sndB.innerHTML=svg(mute||!sndOn?"speakeroff":"speaker",16);sndB.setAttribute("aria-pressed",String(!mute&&sndOn));
+  sndB.title=!sndOn?"The PC's sound is off (turn it on in the gear menu)":R.sndWhy?"No sound from the PC: "+R.sndWhy:R.sndBlocked?"Click to hear the PC's sound (this browser waits for a click before playing sound)":mute?"Unmute the PC's sound":"Mute the PC's sound";
+  sndB.classList.toggle("on",!!R.sndBlocked)};
+ const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(SND))}catch(e){}};
+ if(sndB){sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
+  volEl.oninput=()=>{SND.vol=+volEl.value;SND.mute=false;sndSave();if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{})}sndShow()};
+  volEl.addEventListener("pointerdown",e=>e.stopPropagation());sndShow()}
  // 0.8.0: the connection settings drop down from the gear in the title bar
  const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
  const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
@@ -102,6 +118,9 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
    if(POP){WV.postMessage("win:reopen");return}
    const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};drop.appendChild(l)}
  {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
+ if(!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
+  l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the PC's sound here <span class="xs muted">(reconnects)</span>`;
+  l.querySelector("input").onchange=e=>{SND.off=!e.target.checked;sndSave();reopen()};drop.appendChild(l)}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
  const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
@@ -120,7 +139,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
-  clearInterval(R.t);R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+  clearInterval(R.t);try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();drop.remove();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>{send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
@@ -161,6 +180,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const note=t=>{let j;try{j=JSON.parse(t)}catch(e){return}
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
+  if(j.sound){R.sndWhy=j.sound==="off"?(j.why||"the PC could not capture its sound"):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
@@ -234,7 +254,11 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   R.asked=phone?"":wantVideo?vwant:"jpeg";R.inUse=R.asked; // 0.9.4: what this window asked for; the PC's note says what it really sends
   if(!phone&&wantVideo&&pc.addTransceiver){try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
    if(caps&&tr.setCodecPreferences){const re=RTC_MIME[vwant],h=caps.codecs.filter(c=>re.test(c.mimeType)),o=caps.codecs.filter(c=>!re.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(e){}
-   pc.ontrack=e=>{vid.srcObject=e.streams&&e.streams[0]||new MediaStream([e.track]);vid.play().catch(()=>{})}}
+   }
+  // 1.0.2: the PC's sound on its own track (any codec, JPEG pictures too)
+  if(sndOn&&pc.addTransceiver){try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(e){}}
+  pc.ontrack=e=>{if(e.track.kind==="audio"){aud.srcObject=new MediaStream([e.track]);sndShow();aud.play().then(()=>{R.sndBlocked=false;sndShow()}).catch(()=>{R.sndBlocked=true;sndShow()});return}
+   vid.srcObject=new MediaStream([e.track]);vid.play().catch(()=>{})};
   // 0.7.8: a connection that does not come up in 25 s is given up, and the keyboard and mouse
   // are given back to the app (it looked frozen while WebRTC kept trying)
   const giveUp=why=>{if(R.up||closed)return;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
@@ -245,11 +269,12 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(s==="connected"){R.up=true;R.upAt=R.upAt||Date.now();clearTimeout(R.giveUp)}
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
-  await pc.setLocalDescription(await pc.createOffer());
+  // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
+  {const o=await pc.createOffer();if(sndOn&&o.sdp)o.sdp=rtcStereo(o.sdp);await pc.setLocalDescription(o)}
   if(closed){try{pc.close()}catch(_){}return}
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
-  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
+  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);

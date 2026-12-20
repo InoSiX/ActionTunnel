@@ -1,5 +1,12 @@
 # Action Tunnel (next)
 
+## Remote screen sound
+- **The PC's sound now comes with its remote screen.** What the PC plays on its speakers goes to the viewer as stereo Opus on its own WebRTC track, with any picture choice (AV1, VP9, VP8, H.264 or JPEG pictures). The PC's own speakers keep playing. Until now the remote screen carried no sound at all; only Voice screen share did.
+  - The screen window's title bar has a speaker button (mute and unmute) and a volume slider, kept for next time. The gear menu has "Play the PC's sound here" to turn it off (it reconnects).
+  - The Android app has the same: a speaker button in the top bar, and Sound on/off and a volume slider in Connection settings. The sound plays as media, so the phone's volume keys work too.
+  - When the browser waits for a click before playing sound, the speaker button says so and starts it when clicked.
+  - The PC follows a change of default speakers or headphones within about 2 seconds. Sound is captured in the Windows tray app and in the agent that also shows the sign-in screen, so no ffmpeg is needed.
+
 ## ASUS router features marked
 - Features that only work with an ASUS router now carry an **ASUS router** badge: solid when an ASUS router addon is set up, dashed when none is. Where none is set up, the ASUS-only choice is greyed out and a short note points to Addons and says what is used instead.
   - Marked: the cluster's HTTPS certificate copied from the router (and the VPN's), the front door's port forward when UPnP is refused, the Dual NIC note, static routes read from the router, and DHCP names from the router (Tools › Network names).
