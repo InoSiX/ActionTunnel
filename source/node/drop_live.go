@@ -277,7 +277,7 @@ func (a *App) dropActivityJobs() []*Job {
 			Source:    "filedrop",
 			Node:      self,
 			NodeName:  selfName,
-			Path:      "Guest upload" + dropViaText(j.TunnelProvider),
+			Path:      "Receive" + dropViaText(j.TunnelProvider),
 		})
 	}
 	dropLive.Lock()
@@ -312,7 +312,7 @@ func (a *App) dropActivityJobs() []*Job {
 			Source:    "filedrop",
 			Node:      self,
 			NodeName:  selfName,
-			Path:      "Guest download" + dropViaText(e.Provider),
+			Path:      "Send" + dropViaText(e.Provider),
 		})
 	}
 	dropLive.Unlock()

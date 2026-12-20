@@ -87,6 +87,15 @@ type DropJob struct {
 	RateBps        int64      `json:"rateBps"`
 	SaveSubdir     string     `json:"saveSubdir,omitempty"`
 	Files          []DropFile `json:"files"`
+	// after 1.0.1: Kind is "" (a Receive job: a guest sends files in) or "send" (a guest
+	// downloads a Send link; kept in drop-sendjobs.json). RemoteIP is the guest's address as
+	// last seen (behind a tunnel, the address the tunnel reports).
+	Kind     string `json:"kind,omitempty"`
+	RemoteIP string `json:"remoteIp,omitempty"`
+	ShareID  string `json:"shareId,omitempty"`
+	Session  string `json:"session,omitempty"`
+	// OpenDir: the folder a Send job's files are in (their common parent)
+	OpenDir string `json:"openDir,omitempty"`
 }
 
 var (
@@ -746,6 +755,7 @@ func (a *App) hDropInit(w http.ResponseWriter, r *http.Request) {
 		comment = comment[:2000]
 	}
 	j.Title = title
+	j.RemoteIP = dropGuestIP(r)
 	if comment != "" {
 		j.Comment = comment
 	}
@@ -1126,8 +1136,16 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	dropMu.Lock()
 	cfg := a.dropConfigLocked()
 	jobs := a.dropJobsLocked()
+	jobs = append(jobs, a.dropSendJobsLocked()...)
 	shares := a.dropSharesLocked()
 	dropMu.Unlock()
+
+	// after 1.0.1: the save folder is a published shared folder (published as "File Drop"
+	// when it is not in one yet), so received files open in Files
+	saveLoc := ""
+	if cfg.SaveDirChosen {
+		saveLoc, _ = a.dropEnsurePublished(cfg.SaveDir, c)
+	}
 
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].UpdatedAt > jobs[j].UpdatedAt })
 	sort.Slice(shares, func(i, j int) bool { return shares[i].UpdatedAt > shares[j].UpdatedAt })
@@ -1165,20 +1183,24 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	completed := []map[string]any{}
 	for _, j := range jobs {
 		item := map[string]any{
-			"id":            j.ID,
-			"title":         j.Title,
-			"comment":       j.Comment,
-			"linkLabel":     j.LinkLabel,
-			"createdBy":     j.CreatedBy,
-			"status":        j.Status,
-			"createdAt":     j.CreatedAt,
-			"updatedAt":     j.UpdatedAt,
-			"expiresAt":     j.ExpiresAt,
-			"totalBytes":    j.TotalBytes,
-			"receivedBytes": j.ReceivedBytes,
-			"rateBps":       j.RateBps,
-			"saveSubdir":    j.SaveSubdir,
-			"files":         j.Files,
+			"id":             j.ID,
+			"title":          j.Title,
+			"comment":        j.Comment,
+			"linkLabel":      j.LinkLabel,
+			"createdBy":      j.CreatedBy,
+			"status":         j.Status,
+			"createdAt":      j.CreatedAt,
+			"updatedAt":      j.UpdatedAt,
+			"expiresAt":      j.ExpiresAt,
+			"totalBytes":     j.TotalBytes,
+			"receivedBytes":  j.ReceivedBytes,
+			"rateBps":        j.RateBps,
+			"saveSubdir":     j.SaveSubdir,
+			"files":          j.Files,
+			"kind":           dropKindOf(j),
+			"remoteIp":       j.RemoteIP,
+			"tunnelProvider": j.TunnelProvider,
+			"openLoc":        a.dropJobOpenLoc(j, cfg, saveLoc),
 		}
 		if j.Status == "completed" {
 			completed = append(completed, item)
@@ -1202,6 +1224,7 @@ func (a *App) hDropAdmin(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"config": map[string]any{
 			"saveDir":         cfg.SaveDir,
 			"saveDirChosen":   cfg.SaveDirChosen,
+			"saveLoc":         saveLoc,
 			"saveDirError":    saveDirErr,
 			"port":            cfg.Port,
 			"proxyName":       cfg.ProxyName,
@@ -1234,10 +1257,21 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		DefaultTunnel   string `json:"defaultTunnel"`
 		TunnelByDefault *bool  `json:"tunnelByDefault"`
 		DlStreams       int    `json:"dlStreams"`
+		// after 1.0.1: the save folder as a Files location in one of the Cluster Master's
+		// published folders (the File Drop page's folder browser sends this)
+		SaveLoc string `json:"saveLoc"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		fail(w, 400, "bad request")
 		return
+	}
+	if l := strings.TrimSpace(in.SaveLoc); l != "" {
+		p, err := a.dropResolveLoc(l)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		in.SaveDir = p
 	}
 	newDir := ""
 	if strings.TrimSpace(in.SaveDir) != "" {
@@ -1294,7 +1328,11 @@ func (a *App) hDropConfigSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	dropMu.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": true, "config": cfg})
+	saveLoc, published := "", false
+	if newDir != "" {
+		saveLoc, published = a.dropEnsurePublished(newDir, c)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "config": cfg, "saveLoc": saveLoc, "published": published})
 }
 
 func (a *App) hDropLinkCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -1505,12 +1543,33 @@ func (a *App) hDropJobDelete(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		out = append(out, j)
 	}
+	if found {
+		_ = a.dropSaveJobsLocked(out)
+	} else {
+		// after 1.0.1: a Send job
+		sjobs := a.dropSendJobsLocked()
+		sout := sjobs[:0]
+		for _, j := range sjobs {
+			if j.ID == id {
+				if j.CreatedBy != c.Name && !c.U.Master && !c.U.can("devices.config", "*") {
+					dropMu.Unlock()
+					fail(w, 403, "not allowed to delete another user's job")
+					return
+				}
+				found = true
+				continue
+			}
+			sout = append(sout, j)
+		}
+		if found {
+			_ = a.dropSaveSendJobsLocked(sout)
+		}
+	}
 	if !found {
 		dropMu.Unlock()
 		fail(w, 404, "job not found")
 		return
 	}
-	_ = a.dropSaveJobsLocked(out)
 	dropMu.Unlock()
 	a.reconcileDropTunnels()
 	writeJSON(w, 200, map[string]any{"ok": true})
