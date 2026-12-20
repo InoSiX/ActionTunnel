@@ -29,6 +29,9 @@ type updateState struct {
 	OK      bool   `json:"ok"`
 	Result  string `json:"result,omitempty"` // "", "ok", "failed"
 	Message string `json:"message,omitempty"`
+	// SleepAfter (0.10.0): Wake › Install › Sleep. The device sleeps by itself after the
+	// restart, so the app that woke it can close.
+	SleepAfter bool `json:"sleepAfter,omitempty"`
 }
 
 func (a *App) updStatePath() string { return filepath.Join(a.dir, "update-state.json") }
@@ -51,8 +54,8 @@ func (a *App) saveUpdState(s *updateState) {
 }
 
 // markUpdating: called once the new files are in place, right before the restart.
-func (a *App) markUpdating(to string) {
-	a.saveUpdState(&updateState{From: version, To: to, Started: time.Now().Unix()})
+func (a *App) markUpdating(to string, sleepAfter bool) {
+	a.saveUpdState(&updateState{From: version, To: to, Started: time.Now().Unix(), SleepAfter: sleepAfter})
 	logf("update: installing %s over %s; restarting", to, version)
 }
 
@@ -79,6 +82,9 @@ func (a *App) checkUpdateResult() {
 	a.mu.Lock()
 	name := a.node.Name
 	a.mu.Unlock()
+	if s.takeSleepAfter(time.Now()) {
+		go a.sleepAfterUpdate()
+	}
 	s.Done = time.Now().Unix()
 	if version == s.To || newerVersion(version, s.To) {
 		s.OK, s.Result = true, "ok"
@@ -100,6 +106,42 @@ func (a *App) checkUpdateResult() {
 		time.Sleep(20 * time.Second)
 		a.raise("update_failed", "", "Update failed on "+name, s.Message+" Open Settings › Updates on it, or install the package by hand. Settings › General › Diagnostics on it has its logs.", "critical")
 	}()
+}
+
+// takeSleepAfter: should this start put the device back to sleep? Asked once: the flag
+// is cleared so a later restart does not, and a stale one (over 30 minutes) is ignored.
+func (s *updateState) takeSleepAfter(now time.Time) bool {
+	if !s.SleepAfter {
+		return false
+	}
+	s.SleepAfter = false
+	return now.Sub(time.Unix(s.Started, 0)) < 30*time.Minute
+}
+
+// sleepAfterUpdate puts the device back to sleep a little after the restart that
+// finished an update, whether or not the new version took (the person asked for it to
+// go back to sleep; a failure is a critical event of its own). The wait lets the site
+// see the new version and the update note go out first; the person at the PC still
+// gets the usual countdown they can cancel.
+func (a *App) sleepAfterUpdate() {
+	time.Sleep(90 * time.Second)
+	a.mu.Lock()
+	kind := a.node.Kind
+	a.mu.Unlock()
+	if kind == "agent" && !hasCap("power") {
+		return
+	}
+	pp := &PendingPower{ID: randHex(4), Action: "sleep", By: "Action Tunnel (after the update)", Stage: "delay"}
+	a.power.mu.Lock()
+	if a.power.pending != nil { // someone already asked for something else
+		a.power.mu.Unlock()
+		return
+	}
+	ch := make(chan struct{})
+	a.power.cancel, a.power.pending = ch, pp
+	a.power.mu.Unlock()
+	logf("update: going back to sleep, as asked when the update was started")
+	a.runPower(pp, ch, 0)
 }
 
 // dsmPackageVersion: the version Package Center shows for this package, or "".
