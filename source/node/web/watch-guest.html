@@ -48,6 +48,15 @@ select{font:inherit;color:var(--text);background:var(--raised);border:1px solid 
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")};
 const isAudio=n=>/\.(mp3|flac|wav|aac|ogg|opus|m4a)$/i.test(n||"");
+// 1.0.1: iPhones have no MediaSource, only ManagedMediaSource (iOS 17.1+): converted files play through that
+const MSC=window.MediaSource||window.ManagedMediaSource||null;
+// iPhones keep a video's volume at 100% (only the phone's buttons change it): the slider is hidden there
+const VOL_OK=(()=>{try{const a=document.createElement("audio");a.volume=0.5;return Math.abs(a.volume-0.5)<0.01}catch(_){return true}})();
+// full screen: the stage where the browser can, else the video's own player (iPhone)
+function fullToggle(stage,v){const fe=document.fullscreenElement||document.webkitFullscreenElement;
+ if(fe){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+ const f=stage.requestFullscreen||stage.webkitRequestFullscreen;if(f){try{const p=f.call(stage);if(p&&p.catch)p.catch(()=>{if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()})}catch(_){}return}
+ if(v.webkitEnterFullscreen)try{v.webkitEnterFullscreen()}catch(_){}}
 // the token stays out of the address bar and history; the session id (not the token) is kept for a reload of this tab
 const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_wg_tok")||"";try{if(TOKEN)sessionStorage.setItem("at_wg_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname);
 // persistent per-device id so opening the same link again on this device replaces the old session instead of duplicating it
@@ -83,36 +92,41 @@ function draw(){const el=$("#app");
  if($("#room"))return head();
  el.innerHTML=`<div id="room"><div class="row" style="margin-bottom:10px"><div class="grow"><h1 class="ell" id="ttl"></h1><div class="xs muted" id="sub"></div></div><button class="btn sm" id="bye">Leave</button></div>
  <div class="g"><div><div class="stage" id="stage"><video playsinline preload="auto"></video><div class="cover" id="cover"><p class="small"><span class="spin"></span></p></div></div>
-  <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="grow"></span><button class="btn sm" id="mute">Mute</button><input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span><button class="btn sm" id="full">Full screen</button></div></div>
+  <div class="row bar"><span class="small muted" id="pos">0:00</span><span class="grow"></span><button class="btn sm" id="mute">Mute</button>${VOL_OK?`<input type="range" id="vol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you"><span class="xs muted" id="volv" style="min-width:34px;text-align:right">100%</span>`:""}<button class="btn sm" id="full">Full screen</button></div></div>
  <div class="side"><div class="card ppl"><div class="small" style="font-weight:600;margin-bottom:4px">In the room</div><div id="ppl"></div></div>
   <div class="card chat"><div class="hd ell" id="chan"></div><div class="log" id="log" role="log" aria-live="polite"></div><form class="row say" id="say" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message to the room"><button class="btn sm">Send</button></form></div>
   <div class="card voice" id="voice"></div></div></div></div>`;
  const v=$("video"),vol=$("#vol"),volv=$("#volv");v.volume=1;v.muted=false;
- vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute"};
- $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0){v.volume=1;vol.value=100;volv.textContent="100%"}};
- $("#full").onclick=()=>{const s=$("#stage");document.fullscreenElement?document.exitFullscreen().catch(()=>{}):s.requestFullscreen&&s.requestFullscreen().catch(()=>{})};
+ if(vol)vol.oninput=()=>{const val=+vol.value;v.volume=Math.max(0,Math.min(1,val/100));v.muted=val===0;volv.textContent=val+"%";$("#mute").textContent=v.muted?"Unmute":"Mute"};
+ $("#mute").onclick=()=>{v.muted=!v.muted;$("#mute").textContent=v.muted?"Unmute":"Mute";if(!v.muted&&v.volume===0&&vol){v.volume=1;vol.value=100;volv.textContent="100%"}};
+ $("#full").onclick=()=>fullToggle($("#stage"),v);
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>follow(true));
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
  const cant=m=>{W.lastErr=m;const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
  // 0.9.5b: only when the browser gives up on the file does the device that has it convert it as it plays
  v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;
-  if(!W.mse&&window.MediaSource){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
+  if(!W.mse&&MSC){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
    const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
-  cant(v.error&&v.error.message)});
+  cant(MSC?v.error&&v.error.message:"it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)")});
  // Chrome, Edge and Safari open MP4/MKV with Dolby or DTS sound and play the picture alone,
- // with no error: when nothing of the sound was decoded after a moment, convert (if it has a sound).
- // Also check mozHasAudio on Firefox when available.
- if("webkitAudioDecodedByteCount" in v||"mozHasAudio" in v){let t0=-1,src="",done=false;
+ // with no error: when nothing of the sound was decoded after a moment, convert the sound (if it has one).
+ // 1.0.1: the same for a picture nothing decodes (HEVC where the phone or browser has no decoder:
+ // sound and a black picture), on Chrome (decoded bytes), Firefox and Safari (no picture size).
+ // Safari tells neither; it lists no sound track when it cannot decode the sound: ask the device.
+ {let t0=-1,src="",done=false;
   v.addEventListener("loadstart",()=>{if(v.currentSrc!==src){src=v.currentSrc;done=false;t0=-1}});
   v.addEventListener("playing",()=>{t0=v.currentTime});
   v.addEventListener("timeupdate",()=>{if(done||t0<0||v.paused||W.mse||W.ended||!W.loc||!v.currentSrc||v.currentSrc.startsWith("blob:")||v.currentTime-t0<1.5)return;done=true;
-   const silent=("webkitAudioDecodedByteCount" in v)?(v.webkitAudioDecodedByteCount===0&&v.webkitVideoDecodedByteCount>0):(!v.mozHasAudio&&v.videoWidth>0);
-   if(silent){const loc=W.loc;
-    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},{sound:true,start:v.currentTime})}})}
+   const audio=isAudio(W.room&&W.room.name),wk="webkitAudioDecodedByteCount" in v;
+   const noPic=!audio&&(wk?v.webkitVideoDecodedByteCount===0&&v.webkitAudioDecodedByteCount>0:v.videoWidth===0);
+   const silent=!noPic&&(wk?v.webkitAudioDecodedByteCount===0&&v.webkitVideoDecodedByteCount>0:"mozHasAudio" in v?!v.mozHasAudio&&v.videoWidth>0:v.audioTracks?v.audioTracks.length===0:false);
+   if(noPic||silent){const loc=W.loc;
+    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},noPic?{picture:true,start:v.currentTime}:{sound:true,start:v.currentTime})}})}
  $("#bye").onclick=async()=>{W.userLeft=true;try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.",true)};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)tryRejoin(x.message,x)})};
- $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";follow(true)}};
+ // the tap is what lets a phone play with sound: play() inside it, then the room's timeline is followed
+ $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";W.tapped=true;const p=v.play();if(p&&p.catch)p.catch(()=>{});follow(true)}};
  voiceDraw();load();head();roomLoop();chatLoop();clock();W.ts=setInterval(()=>follow(false),500);
  // Auto-place guests into voice when they join Watch Together
  if(!W.voiceLeft&&!W.voice)voiceJoin()}
@@ -142,11 +156,16 @@ async function clock(){const gen=W.gen;while(!W.ended&&gen===W.gen){let best=nul
 
 function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;if(W.mse){W.mse.stop();W.mse=null}const art=st.querySelector(".art");if(art)art.remove();
  if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
- v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);
+ v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);W.loadAt=Date.now();W.nudged=false;
  if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
  c.style.display="none"}
 // every player follows the room's timeline on the shared clock (as the room window does)
-function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)return;if(!v.readyState&&!force)return;
+const tapGo=()=>{const c=$("#cover"),v=$("video");if(!c||W.ended||(v&&v.error&&!W.mse))return;c.style.display="";c.innerHTML=`<button class="btn pri" id="go">▶ Join the playback</button><p class="xs">The browser needs one tap before it plays${VOL_OK?" sound":""}.</p>`};
+function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)return;
+ // 1.0.1: iPhones load nothing until play() (preload is ignored), so the video sat black with no
+ // button: after a moment, play() is tried, and the "Join the playback" tap is offered if refused
+ if(!v.readyState&&!W.mse&&r.playing&&W.loadAt&&!W.nudged&&Date.now()-W.loadAt>2500){W.nudged=true;const p=v.play();if(p&&p.catch)p.catch(()=>{if(!v.readyState||v.paused)tapGo()})}
+ if(!v.readyState&&!force)return;
  const rt=r.rate||1,now=Date.now()+(W.off||0),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
  const jump=t=>{if(!v.readyState||v.seeking||(v.duration&&t>=v.duration))return;v.currentTime=t};
  const hold=()=>{if(!v.paused)v.pause()};
@@ -156,7 +175,7 @@ function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)re
  const diff=target-v.currentTime;if(v.duration&&target>=v.duration){hold();return}
  let want=rt;if(Math.abs(diff)>1)jump(target);else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
  if(Math.abs(v.playbackRate-want)>0.001)v.playbackRate=want;
- if(v.paused)v.play().catch(()=>{const c=$("#cover");c.style.display="";c.innerHTML=`<button class="btn pri" id="go">▶ Join the playback</button><p class="xs">The browser needs one click before it plays sound.</p>`})}
+ if(v.paused)v.play().catch(tapGo)}
 
 async function chatLoop(){const log=$("#log"),gen=W.gen;
  while(!W.ended&&gen===W.gen){let r;try{r=await call("chat","GET",null,`since=${W.seq}&wait=${W.seq?1:0}`)}catch(e){if(e.status===410){if(await tryRejoin(e.message,e))continue;return}await new Promise(ok=>setTimeout(ok,3000));continue}
@@ -168,45 +187,50 @@ async function chatLoop(){const log=$("#log"),gen=W.gen;
 // the file as MP4 through Media Source (as wtMse in views-watch.js): ffmpeg copies what the browser
 // takes as it is and converts the rest; the file's own times are kept, so following the room works
 // unchanged. A seek outside what has arrived starts the stream again from there.
-function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="",ac="",want=-1;
+function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="",ac="",want=-1,stallT=0,maxEnd=0;
  const sleep=t=>new Promise(ok=>setTimeout(ok,t));
- const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);if(url)URL.revokeObjectURL(url)}};
+ const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
  const wait=async()=>{while(sb&&sb.updating)await new Promise(ok=>sb.addEventListener("updateend",ok,{once:true}))};
  const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
  const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
  const onSeek=()=>{if(!stopped&&!has(vid.currentTime)&&Math.abs(vid.currentTime-want)>1)run(vid.currentTime)};
+ // ManagedMediaSource (iPhone) may throw away what was buffered when memory is short: a player
+ // stuck waiting on a time it no longer has starts the stream again from there
+ const onStall=()=>{if(stopped||!sb||maxEnd<vid.currentTime+1||has(vid.currentTime)||Date.now()-stallT<4000)return;stallT=Date.now();run(vid.currentTime)};
  const err=async resp=>{let j={};try{j=await resp.json()}catch(_){}return new Error(j.needFfmpeg?"the device that has it cannot convert it (no ffmpeg there)":j.error||"request failed ("+resp.status+")")};
- async function run(t){const my=++gen;want=t;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
+ async function run(t){const my=++gen;want=t;maxEnd=0;if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
   await wait();if(my!==gen)return;if(ms.readyState==="open"){try{sb.abort()}catch(_){}}
   if(sb.buffered.length){try{sb.remove(0,Infinity)}catch(_){}await wait();if(my!==gen)return}
   let resp;try{resp=await fetch(`${base}&v=${vm}&a=${am}${ac?"&ac="+encodeURIComponent(ac):""}&t=${Math.max(0,t).toFixed(3)}`,{signal:sig,cache:"no-store"})}catch(e){if(my===gen&&!stopped)fail(e);return}
   if(!resp.ok){const e=await err(resp);if(my===gen)fail(e);return}
   const rd=resp.body.getReader();
-  try{for(;;){while(my===gen&&ahead()>90&&vid.isConnected)await sleep(400);
+  try{for(;;){while(my===gen&&(ahead()>90||(ms.streaming===false&&ahead()>10))&&vid.isConnected)await sleep(400);
     if(!vid.isConnected)ctl.stop();if(my!==gen){rd.cancel().catch(()=>{});return}
     const {done,value}=await rd.read();if(done)break;
     for(;;){await wait();if(my!==gen){rd.cancel().catch(()=>{});return}
      try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}
-    const b=sb.buffered;if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(_){}}}
+    const b=sb.buffered;if(b.length)maxEnd=Math.max(maxEnd,b.end(b.length-1));if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(_){}}}
    await wait();if(my===gen&&ms.readyState==="open")try{ms.endOfStream()}catch(_){}
   }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
  (async()=>{let p;try{const r=await fetch(base+"&probe=1",{cache:"no-store"});if(!r.ok)throw await err(r);p=await r.json()}catch(e){fail(e);return}
   if(stopped)return;
-  if(opt.sound&&!p.audio){ctl.stop();return}
-  const ok=c=>{try{return !!c&&MediaSource.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(_){return false}};
-  const cs=[];if(p.video){vm=ok(p.video.copy)?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
+  if((opt.sound&&!p.audio)||(opt.picture&&!p.video)){ctl.stop();return}
+  if(!MSC){fail(new Error("this browser cannot convert as it plays (on an iPhone, update to iOS 17.1 or later)"));return}
+  const ok=c=>{try{return !!c&&MSC.isTypeSupported(`${p.video?"video":"audio"}/mp4; codecs="${c}"`)}catch(_){return false}};
+  // opt.picture: the browser says it takes this picture but decoded none of it: convert it anyway
+  const cs=[];if(p.video){vm=ok(p.video.copy)&&!opt.picture?"c":"x";cs.push(vm==="c"?p.video.copy:p.vx)}
   if(p.audio){
    if(ok(p.audio.copy)){am="c";cs.push(p.audio.copy)}
    else{am="x";const opts=Array.isArray(p.axOpts)&&p.axOpts.length?p.axOpts:[{id:"aac",codec:p.ax||"mp4a.40.2"}];
     const pick=opts.find(x=>ok(x.codec))||opts[0];ac=pick.id||"";cs.push(pick.codec)}}
   const type=`${p.video?"video":"audio"}/mp4; codecs="${cs.join(",")}"`;
   ctl.info={vm,am,ac,type,probe:p};
-  if(!MediaSource.isTypeSupported(type)){fail(new Error("this browser cannot play "+type));return}
-  ms=new MediaSource();url=URL.createObjectURL(ms);vid.src=url;
+  if(!MSC.isTypeSupported(type)){fail(new Error("this browser cannot play "+type));return}
+  ms=new MSC();if(MSC===window.ManagedMediaSource)vid.disableRemotePlayback=true;url=URL.createObjectURL(ms);vid.src=url;
   await new Promise(ok=>ms.addEventListener("sourceopen",ok,{once:true}));if(stopped)return;
   try{sb=ms.addSourceBuffer(type);if(p.dur>0)ms.duration=p.dur}catch(e){fail(e);return}
   const t0=opt.start>0?opt.start:0;if(t0)try{vid.currentTime=t0}catch(_){}
-  vid.addEventListener("seeking",onSeek);run(t0||vid.currentTime||0)})();
+  vid.addEventListener("seeking",onSeek);vid.addEventListener("waiting",onStall);run(t0||vid.currentTime||0)})();
  return ctl}
 
 // voice: the room's voice channel, through the voice guest page in a compact frame (auto-joined on entry)
