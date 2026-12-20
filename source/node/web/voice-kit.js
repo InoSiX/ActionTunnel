@@ -365,7 +365,7 @@ VK.diagText=async extra=>{
  kv("Opus from WebAssembly (no WebCodecs Opus here)",!!(window.AT_OPUS_SHIM&&window.AT_OPUS_SHIM()));
  kv("VideoEncoder API",typeof VideoEncoder!=="undefined");
  kv("VideoDecoder API",typeof VideoDecoder!=="undefined");
- kv("H.264 from WebAssembly (no WebCodecs video here)",!!window.AT_H264_SHIM);
+ kv("H.264 from WebAssembly (no WebCodecs video here)",!!window.AT_H264_SHIM);if(window.AT_H264_SHIM)kv("Shared screen pictures lost (waited for a keyframe)",String(window.AT_H264_BAD||0));
  kv("getUserMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia));
  kv("getDisplayMedia",!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia));
  kv("MediaStreamTrackProcessor",typeof MediaStreamTrackProcessor!=="undefined");

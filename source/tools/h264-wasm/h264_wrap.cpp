@@ -8,9 +8,12 @@ static inline unsigned char clamp8(int v){ return v<0?0:v>255?255:(unsigned char
 AtDec* ath_create(){ AtDec* a=(AtDec*)calloc(1,sizeof(AtDec)); if(WelsCreateDecoder(&a->d)!=0||!a->d){free(a);return 0;}
  SDecodingParam p; memset(&p,0,sizeof p); p.sVideoProperty.eVideoBsType=VIDEO_BITSTREAM_AVC; p.eEcActiveIdc=ERROR_CON_SLICE_COPY;
  if(a->d->Initialize(&p)!=0){WelsDestroyDecoder(a->d);free(a);return 0;} return a; }
-// decodes one access unit (Annex B); answers 1 when a picture is ready in ath_rgba (ath_w x ath_h), 0 when not yet, <0 on error
+// decodes one access unit (Annex B); answers 1 when a picture is ready in ath_rgba (ath_w x ath_h), 0 when not yet, <0 on error.
+// 1.0.2: a picture made up for lost or broken data (grey blocks under a strip of the real one) is
+// not shown: answers 2, and the page waits for the sharer's next keyframe
 int ath_decode(AtDec* a,const unsigned char* buf,int len){ unsigned char* pd[3]={0,0,0}; SBufferInfo bi; memset(&bi,0,sizeof bi);
- DECODING_STATE s=a->d->DecodeFrameNoDelay(buf,len,pd,&bi); if(bi.iBufferStatus!=1) return (s&~dsDataErrorConcealed)?-(int)s:0;
+ DECODING_STATE s=a->d->DecodeFrameNoDelay(buf,len,pd,&bi); if(bi.iBufferStatus!=1) return (s&~dsFramePending)?-(int)s:0;
+ if(s&(dsRefLost|dsBitstreamError|dsDepLayerLost|dsNoParamSets|dsDataErrorConcealed|dsRefListNullPtrs)) return 2;
  int w=bi.UsrData.sSystemBuffer.iWidth,h=bi.UsrData.sSystemBuffer.iHeight,ys=bi.UsrData.sSystemBuffer.iStride[0],cs=bi.UsrData.sSystemBuffer.iStride[1];
  if(w*h*4>a->cap){free(a->rgba);a->cap=w*h*4;a->rgba=(unsigned char*)malloc(a->cap);} a->w=w;a->h=h;
  for(int y=0;y<h;y++){const unsigned char* Y=pd[0]+y*ys; const unsigned char* U=pd[1]+(y>>1)*cs; const unsigned char* V=pd[2]+(y>>1)*cs; unsigned char* o=a->rgba+y*w*4;
