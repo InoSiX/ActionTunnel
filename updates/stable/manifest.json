@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860819467,
+  "expires": 1860833885,
   "files": {
     "linux-amd64": {
-      "sha256": "136bcbbaff217cae34271f4d50d2417571f1b91c8d8fe793c0375503a05fa9fa",
-      "size": "32034976",
+      "sha256": "e573b2b4b87bf4113e0721552bfcd0905b24a616f1cf6934bf1cb4163598724b",
+      "size": "32333984",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "06b3a6adf51234f997bcaf338ccdc96a995d3841964527cb0497bc79d48333df",
-      "size": "30015648",
+      "sha256": "900a25b33b67374c20a53f7a7be8d67aa39de994776908b1262c5a84f5d01cde",
+      "size": "30343328",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "86f6764ff01a9d20f2cb5daa75e4ffb21b8602fe1de01d1dd0059073b6cf753c",
+      "sha256": "c11e552341b9c20b24d99eebdd131bef56432ddd8de0b508f776415a5f89718d",
       "size": "34441211",
-      "url": "android/ActionTunnel-1.0.1.apk"
+      "url": "android/ActionTunnel-1.0.2.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "7c526aeac1288971ad6b085a9135d7af1b4d38015a82132218e8efc40ae412af",
-      "size": "11138944",
-      "url": "linux-x64/actiontunnel_1.0.1_amd64.deb"
+      "sha256": "54a65cc10f63392739c873b55223914b517c3d4c26f594ee4f04f13412bbb5d7",
+      "size": "11240552",
+      "url": "linux-x64/actiontunnel_1.0.2_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "480b5d633301219d50c330152631e37027aec0a6607e3fd8f2e9045666b5bc23",
-      "size": "10149268",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.1_arm64.deb"
+      "sha256": "37982f3b947f8f220115ed2053344cad445d5ea87a4f357182313a71a514e679",
+      "size": "10241662",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.2_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "96ec1eae89702b3e74cf7c558434e8c298c3056ae182fc1ae6c549a65d746801",
-      "size": "13240320",
-      "url": "synology/ActionTunnel-1.0.1-x86_64.spk"
+      "sha256": "79032b83dcc5d547ad73c5426d97e9bd192bd32b0044e4119e9d121a54d9af6f",
+      "size": "13363200",
+      "url": "synology/ActionTunnel-1.0.2-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "047c20903ecbc47bdc1cd19b94e0f74b9c88c32188c3182ca1bbd05d93d664b1",
-      "size": "12232845",
-      "url": "windows/ActionTunnel-1.0.1-Setup.exe"
+      "sha256": "e668661667e0a0a74de5bf9256079e1bbf8540543bf599786290b6ac0c305980",
+      "size": "12490684",
+      "url": "windows/ActionTunnel-1.0.2-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "047c20903ecbc47bdc1cd19b94e0f74b9c88c32188c3182ca1bbd05d93d664b1",
-      "size": "12232845",
-      "url": "windows/ActionTunnel-1.0.1-Setup.exe"
+      "sha256": "e668661667e0a0a74de5bf9256079e1bbf8540543bf599786290b6ac0c305980",
+      "size": "12490684",
+      "url": "windows/ActionTunnel-1.0.2-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "b85e16d2bd0114534e4d334c18a8245cd15c7181931951518e501006625c82d6",
-      "size": "32898560",
+      "sha256": "0683ae9fd104af3ff046f6386b039ffb3f7799d69be4bd6892a03b83ef3c8f81",
+      "size": "33203712",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "2c7f4aa04413fd151f8712f9210cfed548e09f835255cf7925d1595b0e084ed4",
-      "size": "560128",
+      "sha256": "1776be8696c0d74d4cf687c070c6317c151bd0606348320b38c3a3cab4bc423e",
+      "size": "582144",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "c3f9ad88029f2c2be18c043c9a0d622ab932ebaef5aa2c44c45d1f9c069084dd",
+      "sha256": "1c7e0a1cf146f0306c7ebc7fc8fed28b8ed23ca41a4c0c956f1cd94b808d36ce",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "ASUS-only features marked, faster VPN transfers on Synology, free DDNS services with HTTPS certificate, Local Network Discovery, update after wake fixes, File Drop fixes, phone browser voice/Watch Together/screen share fixes, web UI polish",
-  "sig": "DORHdvAOMXV8v/N+tLOv1P5XI1gyqhfMgPkQVPzquB0KD/VdBQfHF9G6eHB6r5xincjIA13Y09xLBHBoDLXzDw==",
-  "version": "1.0.1"
+  "notes": "Remote screen PC sound with mute/volume, ffmpeg screen capture for AV1/VP9/VP8 with quick key frames, Windows screen share sound fix, Synology video thumbnails, File Drop published save folder and Send/Receive jobs, website backup viewer controls. Full list in NOTES-1.0.2.md.",
+  "sig": "TFIvqV6syNMTy8dCncYq5smvHHplQ4Nl5sNQrmYEChyHB2pXKvBlQ8g6ZZ/P5BqcgwIq9Fqi7J/fhNiE1s/HBw==",
+  "version": "1.0.2"
 }
