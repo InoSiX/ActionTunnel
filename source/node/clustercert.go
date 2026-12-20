@@ -42,7 +42,7 @@ const peerSNI = "peer.actiontunnel.invalid"
 
 // ClusterCertCfg: signed record "settings"/"clustercert" (the master only).
 type ClusterCertCfg struct {
-	Src     string `json:"src,omitempty"`     // "router" (default), "paste", "acme" (0.9.5), "off"
+	Src     string `json:"src,omitempty"`     // "router" (default with an ASUS router addon), "paste", "acme" (0.9.5; default without one), "off"
 	Conn    string `json:"conn,omitempty"`    // the ASUS router addon to copy from ("" = the first one)
 	VPNConn string `json:"vpnConn,omitempty"` // the router the VPN's certificate comes from ("" = the cluster's)
 	CertPEM string `json:"certPem,omitempty"` // pasted
@@ -103,13 +103,19 @@ func ccSlot(name string) *certSlot {
 }
 
 // clusterCertCfgLocked: the saved choice; without one, the router (the one the front door
-// used, if it named one). Caller holds a.mu.
+// used, if it named one), or, when no ASUS router addon is set up (0.9.10), a free
+// certificate from Let's Encrypt: copying the router's only works with an ASUS router.
+// Caller holds a.mu.
 func (a *App) clusterCertCfgLocked() ClusterCertCfg {
 	if c := decode[ClusterCertCfg](a.recGet("settings", "clustercert")); c != nil {
 		c.set = true
 		return *c
 	}
 	out := ClusterCertCfg{}
+	if len(a.asusRoutersLocked()) == 0 {
+		out.Src = "acme"
+		return out
+	}
 	if f := a.frontDoorCfgLocked(); f != nil && f.Conn != "" {
 		out.Conn = f.Conn
 	}
