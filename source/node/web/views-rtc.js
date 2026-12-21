@@ -38,7 +38,7 @@ const RTC_CN={h264:"H.264",h265:"H.265",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG
 // hardware encoder) or the classic JPEG pictures; kept apart from the PC's codec choice
 const RTC_PCAP={vs:["h264","smooth"],ve:["h264","eco"],hs:["h265","smooth"],he:["h265","eco"],p:["jpeg",""]};
 function rtcPhoneCapOptions(cur){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
- const h265=dec.some(m=>/h265|hevc/.test(m)),why=" (this browser has no H.265 video)";
+ const h265=dec.some(m=>/h265|hevc/.test(m)),why=window.chrome&&window.chrome.webview&&localStorage.getItem("at_hwdec")!=="1"?" (turn on Graphics card decodes video)":" (this browser has no H.265 video)";
  const o=(v,t,ti,dis)=>`<option value="${v}" title="${esc(ti)}" ${cur===v?"selected":""} ${dis?"disabled":""}>${esc(t)}</option>`;
  return o("vs","Fast capture · H.264 Smooth 60","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, held at 60 even on a still screen so it stays sharp.")
   +o("ve","Fast capture · H.264 Eco 30","Up to 30 frames a second, never fewer: less data and battery on the phone.")
@@ -129,11 +129,11 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  lab("Quality",qs);lab("Frames per second",fp);{const cc=cdc;if(cc){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';cc.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(cc);const cn=rtcCodecNote(cfg);if(cn){const s=document.createElement("span");s.className="xs muted";s.textContent=cn;l.appendChild(s)}drop.appendChild(l)}}lab("Path",pth);
  const pcap=w.querySelector(".rtcpcap");if(pcap){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Phone capture <span class="xs muted">(reconnects)</span></span>';pcap.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(pcap);drop.appendChild(l);
   pcap.onchange=()=>{try{localStorage.setItem("at_rtcphone",pcap.value)}catch(e){}reopen()}}
- if(WV&&!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
+ if(WV){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
   l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
   l.querySelector("input").onchange=e=>{const on=e.target.checked;try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(on?1:0));
    if(POP){WV.postMessage("win:reopen");return}
-   const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};drop.appendChild(l)}
+   const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut(phone?"phone/"+phone:"screen/"+n.id+"/"+m)};drop.appendChild(l)}
  {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
  if(!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
   l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the PC's sound here <span class="xs muted">(reconnects)</span>`;

@@ -230,7 +230,10 @@ namespace ActionTunnel.Desktop
                 {
                     var folder = hw ? "WebView2-hw" : "WebView2";
                     var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", folder);
-                    var args = hw ? "" : "--disable-accelerated-video-decode";
+                    // after 1.0.4: H.265 over WebRTC (a phone's Fast capture, a PC's H.265 Smooth) is off in
+                    // Edge/WebView2 by default; Chromium has it behind this switch. It decodes only on the
+                    // graphics card, so only the hardware-decoding profile gets it.
+                    var args = hw ? "--enable-features=WebRtcAllowH265Receive" : "--disable-accelerated-video-decode";
                     var opts = new CoreWebView2EnvironmentOptions(args);
                     WebViewDiag.Log($"creating environment {folder} (hardware video decoding {(hw ? "on" : "off")})");
                     var task = CoreWebView2Environment.CreateAsync(null, data, opts);

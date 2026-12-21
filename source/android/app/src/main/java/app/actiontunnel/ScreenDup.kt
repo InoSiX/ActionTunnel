@@ -82,6 +82,9 @@ class ScreenDup(
     private val ht = HandlerThread("screendup").also { it.start() }
     private val handler = Handler(ht.looper)
     @Volatile private var lastKeyAsk = 0L
+    /** after 1.0.4: the floor drawn by the app (GlRelay); null: only the encoder's own repeat. */
+    private var relay: GlRelay? = null
+    private val relayWanted get() = opts.floor > 0
     @Volatile private var contentW = 0
     @Volatile private var contentH = 0
 
@@ -106,17 +109,26 @@ class ScreenDup(
                     handler.post { reshape() }
                 }
             }, handler)
+            // the floor: the screen goes into a GPU texture that is drawn into the encoder at least
+            // `floor` times a second (encoders' own repeat stops after one frame on some phones)
+            var into: Surface = s
+            if (relayWanted) {
+                val r = GlRelay(opts.fps, opts.floor)
+                if (r.start(w, h)) { r.target(s, w, h); relay = r; into = r.input }
+                else { r.release(); VLog.w("screendup: no GL relay; the encoder's own repeat is used") }
+            }
             val d = try {
-                projection.createVirtualDisplay(opts.name, w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, s, null, handler)
+                projection.createVirtualDisplay(opts.name, w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, into, null, handler)
             } catch (e: Exception) {
                 lastError = "screen capture would not start: ${e.message ?: e.javaClass.simpleName}"
+                relay?.release(); relay = null
                 try { c.stop() } catch (_: Exception) {}; try { c.release() } catch (_: Exception) {}; s.release()
                 return false
             }
             codec = c; surface = s; vd = d; running = true
             drain = Thread({ drainLoop(c, s) }, "screendup-enc").apply { isDaemon = true; start() }
             watchDisplay()
-            VLog.i("screendup: ${opts.codec} ${w}x$h ≤${opts.fps} fps (floor ${opts.floor}), ${bitrate / 1000} kbit/s, $encoderName${if (hardware) " (hardware)" else ""}")
+            VLog.i("screendup: ${opts.codec} ${w}x$h ≤${opts.fps} fps (floor ${opts.floor}${if (relay != null) " drawn by the app" else ""}), ${bitrate / 1000} kbit/s, $encoderName${if (hardware) " (hardware)" else ""}")
             return true
         }
     }
@@ -144,6 +156,7 @@ class ScreenDup(
     fun change(o: Opts) {
         if (o == opts) return
         opts = o
+        relay?.let { it.cap = o.fps; it.floor = o.floor }
         handler.post { reshape(force = true) }
     }
 
@@ -155,6 +168,7 @@ class ScreenDup(
             unwatchDisplay()
             try { vd?.release() } catch (_: Exception) {}
             vd = null
+            relay?.release(); relay = null
             try { codec?.signalEndOfInputStream() } catch (_: Exception) {}
             try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
@@ -220,7 +234,7 @@ class ScreenDup(
             setInteger(MediaFormat.KEY_BIT_RATE, rate)
             setInteger(MediaFormat.KEY_FRAME_RATE, opts.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10) // key frames come when asked for
-            if (opts.floor > 0) setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / opts.floor)
+            if (opts.floor > 0 && relay == null) setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / opts.floor)
             if (tier >= 2) return@apply
             val enc = caps.encoderCapabilities
             if (enc != null && enc.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR))
@@ -284,7 +298,10 @@ class ScreenDup(
                 s = c.createInputSurface()
                 c.start()
             } catch (e: Exception) { VLog.w("screendup: re-size failed: $e"); w = oldW; h = oldH; return }
-            try { d.resize(w, h, dpi); d.surface = s } catch (e: Exception) {
+            try {
+                val r = relay
+                if (r != null) { r.target(s, w, h); d.resize(w, h, dpi) } else { d.resize(w, h, dpi); d.surface = s }
+            } catch (e: Exception) {
                 VLog.w("screendup: display re-size failed: $e")
                 try { c.stop() } catch (_: Exception) {}; try { c.release() } catch (_: Exception) {}; s.release()
                 w = oldW; h = oldH
