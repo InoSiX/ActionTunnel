@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
@@ -233,6 +234,9 @@ func TestHidUsages(t *testing.T) {
 
 // A made-up /sys with the likely kinds and a few others: the kinds, defaults and order.
 func TestUsbScanSysfsClassifies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sysfs interface folders are named \"1-1:1.0\", which Windows cannot create; this reader only runs on Linux")
+	}
 	root := t.TempDir()
 	base := filepath.Join(root, "bus", "usb", "devices")
 	w := func(p, v string) {
@@ -264,6 +268,8 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 	dev("1-5", "046d", "085e", "ef", "BRIO 4K Stream Edition", "5000", [3]string{"0e", "01", "00"}, [3]string{"01", "01", "00"})
 	dev("1-6", "1a86", "7523", "ff", "USB Serial", "12", [3]string{"ff", "01", "02"})
 	dev("2-1", "05e3", "0610", "09", "USB2.1 Hub", "480")
+	dev("1-8", "0b05", "19af", "00", "AURA LED Controller", "12", [3]string{"03", "00", "00"})
+	dev("1-9", "f400", "f400", "00", "DiskStation", "480", [3]string{"08", "06", "50"})
 	hidDir := dev("1-7", "1234", "5678", "00", "Arcade Stick", "12", [3]string{"03", "00", "00"})
 	w(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), "")
 	os.WriteFile(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), []byte{0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0xC0}, 0o644)
@@ -281,6 +287,12 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s: got %q, want %q", k, got[k], v)
 		}
+	}
+	if got["1-8"] == "gamepad/lowlag" {
+		t.Error("an RGB/LED controller was taken for a game controller")
+	}
+	if _, ok := got["1-9"]; ok {
+		t.Error("the Synology boot flash was listed")
 	}
 	if _, ok := got["2-1"]; ok {
 		t.Error("a hub was listed")

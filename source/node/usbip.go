@@ -248,7 +248,10 @@ func usbClassify(d *usbLocalDev) usbCat {
 	switch {
 	case hid("fido") || word("security key", "fido", "yubikey", "u2f", "passkey"):
 		return usbCatByID("securitykey")
-	case hid("gamepad") || win("XnaComposite") || win("XboxComposite") || word("controller", "gamepad", "joystick", "xbox", "dualshock", "dualsense", "joy-con") ||
+	// "controller" alone also names RGB/LED, fan, hub and host controllers (ASUS "AURA LED
+	// Controller" on a motherboard): those are not game controllers
+	case hid("gamepad") || win("XnaComposite") || win("XboxComposite") || word("gamepad", "joystick", "xbox", "dualshock", "dualsense", "joy-con") ||
+		word("controller") && !word("led", "rgb", "aura", "light", "fan", "pump", "cooler", "commander", "hub", "host", "usb controller", "bluetooth", "raid", "sata", "nvme", "storage", "power", "ups") ||
 		(has(0xFF) && len(d.Ifaces) > 0 && d.Ifaces[0][1] == 0x5D) || (has(0x58) && d.VID == 0x045e):
 		return usbCatByID("gamepad")
 	case has(0x0B) || win("SmartCardReader"):
@@ -439,6 +442,11 @@ func usbScanSysfs(root string) []usbLocalDev {
 		p := filepath.Join(base, id)
 		cls := uint8(sysHex(filepath.Join(p, "bDeviceClass")))
 		if cls == 0x09 { // hubs
+			continue
+		}
+		// a Synology NAS's own boot flash (f400:f400 "DiskStation" / synoboot): never offered
+		if v, pr := sysHex(filepath.Join(p, "idVendor")), sysHex(filepath.Join(p, "idProduct")); v == 0xf400 && pr == 0xf400 ||
+			strings.EqualFold(sysRead(filepath.Join(p, "product")), "DiskStation") || strings.Contains(strings.ToLower(sysRead(filepath.Join(p, "product"))), "synoboot") {
 			continue
 		}
 		d := usbLocalDev{BusID: id, VID: uint16(sysHex(filepath.Join(p, "idVendor"))), PID: uint16(sysHex(filepath.Join(p, "idProduct"))),
