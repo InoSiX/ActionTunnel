@@ -105,8 +105,13 @@ data class SiteEntry(
 object Store {
     private lateinit var ctx: Context
     private val prefs by lazy { ctx.getSharedPreferences("at", Context.MODE_PRIVATE) }
-    var sites: MutableList<SiteEntry> = mutableListOf()
+    // after 1.0.3: one immutable list, replaced whole under a lock. Before, the connection code,
+    // the UI and the node-list refresh changed one shared MutableList at once while another
+    // thread iterated or saved it: the app crashed when SiX-NAS restarted (seen on an S23 Ultra),
+    // and a save between upsert's remove and add could have written the list without the site.
+    @Volatile var sites: List<SiteEntry> = emptyList()
         private set
+    private val lock = Any()
     @Volatile var loadError: String? = null
         private set
     @Volatile private var locked = false
@@ -116,32 +121,32 @@ object Store {
         reload()
     }
 
-    fun reload(): Boolean {
+    fun reload(): Boolean = synchronized(lock) {
         val sealed = prefs.getString("sites", null)
         if (sealed == null) {
-            sites = mutableListOf(); locked = false; loadError = null
+            sites = emptyList(); locked = false; loadError = null
             return true
         }
-        return try {
+        try {
             val txt = Vault.openStrict(sealed)
-            sites = JSONArray(txt).objs().map { SiteEntry.from(it) }.toMutableList()
+            sites = JSONArray(txt).objs().map { SiteEntry.from(it) }
             locked = false; loadError = null
             true
         } catch (e: Exception) {
             android.util.Log.e("ActionTunnel", "failed to unlock saved clusters from Android Keystore", e)
-            sites = mutableListOf(); locked = true
+            sites = emptyList(); locked = true
             loadError = "Could not unlock saved clusters from Android Keystore (${e.message ?: e.javaClass.simpleName}). Your saved data was kept: tap Retry, or Start over to pair again."
             false
         }
     }
 
     /** Gives up on saved clusters that cannot be unlocked (e.g. restored onto another phone): pair again. */
-    fun discardLocked() {
+    fun discardLocked() = synchronized(lock) {
         prefs.edit().remove("sites").apply()
-        sites = mutableListOf(); locked = false; loadError = null
+        sites = emptyList(); locked = false; loadError = null
     }
 
-    fun save() {
+    fun save() = synchronized(lock) {
         if (locked) {
             android.util.Log.w("ActionTunnel", "refusing to overwrite saved clusters while Keystore is locked")
             return
@@ -149,14 +154,13 @@ object Store {
         prefs.edit().putString("sites", Vault.seal(JSONArray(sites.map { it.toJson() }).toString())).apply()
     }
 
-    fun upsert(s: SiteEntry) {
-        sites.removeAll { it.id == s.id }
-        sites.add(s)
+    fun upsert(s: SiteEntry) = synchronized(lock) {
+        sites = sites.filter { it.id != s.id } + s
         save()
     }
 
-    fun remove(id: String) {
-        sites.removeAll { it.id == id }
+    fun remove(id: String) = synchronized(lock) {
+        sites = sites.filter { it.id != id }
         save()
         if (current == id) current = sites.firstOrNull()?.id ?: ""
     }
