@@ -1842,7 +1842,7 @@ namespace ActionTunnel.Desktop
     internal sealed class PopForm : WebForm
     {
         readonly string route;
-        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("media/") || r.StartsWith("watch/");
+        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
         {
