@@ -76,14 +76,13 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     fun unplug(node: String, id: String) { busy = id; scope.launch {
         try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node) } catch (e: Exception) { tell(e.message ?: "Could not unplug it") }
         busy = ""; gen++ } }
-    AppDialog(onClose, title = { Text("USB devices for $tname") }, confirmButton = { TextButton(onClose) { Text("Close") } }, text = {
-        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    AppDialog(onClose, title = { Text("USB devices for $tname") }, confirmButton = { TextButton(onClose) { Text("Close") } }, text = { Column {
+        Column(Modifier.weight(1f, fill = false).heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
                 srcs == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.width(18.dp), strokeWidth = 2.dp); Gap(10); Text("Looking for USB devices…", fontSize = 13.sp, color = muted()) }
                 terr.isNotEmpty() -> Text(terr, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 !canUse -> Text("$tname cannot use USB devices from elsewhere yet: ${sup.s("useWhy")}", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             }
-            if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = if (note.contains("plugged in to")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             srcs?.let { list ->
                 if (list.isEmpty()) Text("No other device you may control is online.", fontSize = 13.sp, color = muted())
                 list.forEach { s ->
@@ -138,5 +137,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
             Text("The device's data goes from the PC it is plugged in to straight to $tname over USB over IP, encrypted inside the cluster's own connection, not through this phone. Lossless for drives, keys and printers; Low Lag for controllers, keyboards, mice and audio.",
                 fontSize = 11.sp, color = muted())
         }
-    })
+        // under the list, outside the scrolling, so it shows wherever the list is scrolled to
+        if (note.isNotEmpty()) Text(note, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = if (note.contains("plugged in to")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+    } })
 }

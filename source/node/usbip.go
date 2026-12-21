@@ -254,7 +254,7 @@ func usbClassify(d *usbLocalDev) usbCat {
 	// "controller" alone also names RGB/LED, fan, hub and host controllers (ASUS "AURA LED
 	// Controller" on a motherboard): those are not game controllers
 	case hid("gamepad") || win("XnaComposite") || win("XboxComposite") || word("gamepad", "joystick", "xbox", "dualshock", "dualsense", "joy-con") ||
-		word("controller") && !word("led", "rgb", "aura", "light", "fan", "pump", "cooler", "commander", "hub", "host", "usb controller", "bluetooth", "raid", "sata", "nvme", "storage", "power", "ups") ||
+		word("controller") && !word("led", "rgb", "aura", "light", "fan", "pump", "cooler", "commander", "hub", "host", "usb controller", "bluetooth", "raid", "sata", "nvme", "storage", "power", "ups", "system controller", "consumer control", "vendor") ||
 		(has(0xFF) && len(d.Ifaces) > 0 && d.Ifaces[0][1] == 0x5D) || (has(0x58) && d.VID == 0x045e):
 		return usbCatByID("gamepad")
 	case has(0x0B) || win("SmartCardReader"):
@@ -829,6 +829,11 @@ func (a *App) usbOpen(c *Ctx, target, path string, q url.Values, mode string) (i
 	if err != nil && c.Proxied && c.Grant != "" {
 		// signed in through another device, which signed this for us (forwardUsbAssert)
 		as, err = usbForwardedAssert(c, target, path)
+	}
+	if err != nil && c.Proxied && c.Grant == "" {
+		// the device signed in to passed the request on without the person's assertion: it runs a
+		// version from before 1.0.3 (signing in again there changes nothing)
+		return nil, errors.New("the device you are signed in through needs an Action Tunnel update to plug in USB devices from another device (Settings › Updates), or sign in on " + a.node.Name)
 	}
 	if err != nil {
 		return nil, err
