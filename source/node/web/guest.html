@@ -56,6 +56,7 @@ body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
 </style>
 <script src="/assets/opus-shim.js"></script>
 <script src="/assets/h264-shim.js"></script>
+<script src="/assets/h264enc-shim.js"></script>
 <script src="/assets/voice-kit.js"></script>
 </head>
 <body>
@@ -211,14 +212,16 @@ function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.
    <label class="vvol"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label></div>`;
  } else {
   c.innerHTML=`<button class="btn pri ptt${tk?" on":""}" id="ptt" title="Hold to talk (or hold ${esc(keyName(GC.ptt))})">${lbl}</button>
-   <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.canShare()?`<button class="btn sm${VK.share?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share?"Stop sharing":"Share screen"}</button>`:""}<span class="grow"></span>
+   <label class="row small"><input type="checkbox" id="om" ${G.open?"checked":""}> Open microphone</label>${VK.canShare()||VK.isMobile()?`<button class="btn sm${VK.share&&!VK.share.cam?" on":""}" id="shr" title="Share your screen (or a window) with your room">🖥 ${VK.share&&!VK.share.cam?"Stop sharing":"Share screen"}</button>`:""}${VK.canCam()?`<button class="btn sm${VK.share&&VK.share.cam?" on":""}" id="cam" title="Share your camera with your room">📷 ${VK.share&&VK.share.cam?"Stop camera":"Camera"}</button>`:""}<span class="grow"></span>
    <label class="vvol" title="Output volume"><span>Vol</span><input type="range" id="ovol" min="0" max="200" step="5" value="${ovPct}" aria-label="Voice volume"><b id="ovolv">${ovPct}%</b></label>
    <button class="btn sm${G.muted?" on":""}" id="mu">${G.muted?"Unmute":"Mute"}</button><button class="btn sm${G.deaf?" on":""}" id="de">${G.deaf?"Undeafen":"Deafen"}</button>`;
  }
  pttBind($("#ptt"),()=>talk(true),()=>talk(false));
  $("#om").onchange=e=>setOpen(e.target.checked);
  const ov=$("#ovol"),ovb=$("#ovolv");if(ov)ov.oninput=()=>{const v=+ov.value;G.outVol=v/100;VK.setOutVol(G.outVol);if(ovb)ovb.textContent=v+"%"};
- const sh=$("#shr");if(sh)sh.onclick=async()=>{if(VK.share){VK.shareStop();ctl();return}try{await VK.shareStart(G.ws,send,()=>ctl());ctl()}catch(x){if(x&&x.name!=="NotAllowedError"){G.log.push({sys:1,text:x.message});draw()}}};
+ const sh=$("#shr");if(sh)sh.onclick=async()=>{if(VK.share&&!VK.share.cam){VK.shareStop();ctl();return}if(!VK.canShare()){G.log.push({sys:1,text:VK.noShareWhy()});draw();return}if(VK.share)VK.shareStop();try{await VK.shareStart(G.ws,send,()=>ctl());ctl()}catch(x){if(x&&x.name!=="NotAllowedError"){G.log.push({sys:1,text:x.message});draw()}}};
+ const cm=$("#cam");if(cm)cm.onclick=async()=>{if(VK.share&&VK.share.cam){VK.shareStop();ctl();return}const r=cm.getBoundingClientRect();
+  try{const id=await VK.camPick(r.left,r.bottom+4);if(id===null)return;await VK.camStart(G.ws,send,()=>ctl(),id);ctl()}catch(x){ctl();G.log.push({sys:1,text:x&&x.name==="NotAllowedError"?"Camera access was refused. Allow the camera for this page in the browser's settings.":x.message});draw()}};
  $("#mu").onclick=()=>{G.muted=!G.muted;send({t:"mute",on:G.muted});if(G.muted){G.stopAfter=2;G.tx=false}ctl();draw()};
  $("#de").onclick=()=>{G.deaf=!G.deaf;G.muted=G.deaf||G.muted;send({t:"deaf",on:G.deaf});ctl();draw()}}
 function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held=false;G.vadOn=false;G.hang=0;if(on)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}}
