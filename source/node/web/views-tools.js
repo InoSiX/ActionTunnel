@@ -2,10 +2,10 @@
 // Tools, Connectors
 
 VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}
- const tl=[["network","Diagnostics"],["lan","Local Network Discovery"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["play","Play Together"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+ const tl=[["network","Diagnostics"],["lan","Local Network Discovery"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["play","Play Together"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
- ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
+ ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,usb:toolsUsb,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
 function toolsNet(el,n){const others=S.site.nodes.filter(x=>x.id!==n.id&&x.online);
  // four boxes of one size (0.6.9): same height, the form on top, the buttons in one row, the result filling the rest
  el.innerHTML=`<div class="dgrid">
