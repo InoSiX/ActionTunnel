@@ -270,6 +270,7 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 	dev("1-6", "1a86", "7523", "ff", "USB Serial", "12", [3]string{"ff", "01", "02"})
 	dev("2-1", "05e3", "0610", "09", "USB2.1 Hub", "480")
 	dev("1-8", "0b05", "19af", "00", "AURA LED Controller", "12", [3]string{"03", "00", "00"})
+	dev("1-10", "0b05", "1234", "00", "HID-compliant system controller", "12", [3]string{"03", "00", "00"})
 	dev("1-9", "f400", "f400", "00", "DiskStation", "480", [3]string{"08", "06", "50"})
 	hidDir := dev("1-7", "1234", "5678", "00", "Arcade Stick", "12", [3]string{"03", "00", "00"})
 	w(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), "")
@@ -296,6 +297,9 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s: got %q, want %q", k, got[k], v)
 		}
+	}
+	if got["1-10"] == "gamepad/lowlag" {
+		t.Error("a HID system controller was taken for a game controller")
 	}
 	if got["1-8"] == "gamepad/lowlag" {
 		t.Error("an RGB/LED controller was taken for a game controller")
