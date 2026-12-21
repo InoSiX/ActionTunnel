@@ -203,10 +203,13 @@ VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;
 // A camera goes out as a shared screen does (same picture channel, same codecs), so every viewer
 // that shows shared screens (web, Windows and Android apps) shows it with nothing new. One picture
 // per person: starting the camera ends a screen share and the other way round.
+// 1.0.3: on phones and tablets the Share button is only for iPhone/iPad (iOS 27+ can share; older iOS says why)
+VK.isIOS=()=>/iPhone|iPad|iPod/i.test(navigator.userAgent||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+VK.showShare=()=>VK.isIOS()||(!VK.isMobile()&&VK.canShare());
 VK.canCam=()=>!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&typeof VideoEncoder!=="undefined");
 VK.noShareWhy=()=>{const ua=navigator.userAgent||"",gdm=!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia);
  if(!VK.isMobile())return "This browser cannot share the screen: use Chrome, Edge, Firefox or Safari.";
- if(/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))
+ if(VK.isIOS())
   return gdm?"This browser cannot code video for screen sharing. Update iOS.":"Screen sharing from a browser needs iOS/iPadOS 27 or later (Safari, or Chrome/Firefox on that iOS). You can share your camera instead.";
  if(/Android/i.test(ua))return "Browsers on Android phones cannot share the screen (Chrome, Firefox and Samsung Internet have no screen capture there). Use the Action Tunnel app for Android to share your screen, or share your camera here.";
  return "This mobile browser cannot share the screen."+(VK.canCam()?" You can share your camera instead.":"")};
