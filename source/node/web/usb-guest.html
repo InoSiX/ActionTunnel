@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>USB over IP · Action Tunnel</title>
+<link rel="icon" href="/assets/icon-64.png">
+<style>
+/* after 1.0.2: the page a USB over IP link opens: plug a controller or USB device from this browser into a Cluster Node */
+:root{color-scheme:dark light;--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80;--warn:#f59e0b}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 8px}.muted{color:var(--muted)}.small{font-size:13px}.xs{font-size:12px}.crit{color:var(--crit)}.good{color:var(--good)}.warn{color:var(--warn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);border-radius:9px;height:36px;padding:0 14px;font:inherit;cursor:pointer;white-space:nowrap}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.btn.sm{height:30px;padding:0 10px;font-size:13px}.btn:disabled{opacity:.55;cursor:default}
+input[type=text],select{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;height:36px;padding:0 10px}
+input[type=text]{width:100%}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.grow{flex:1;min-width:0}
+.dev{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.dev:first-of-type{border-top:0}
+.ico{width:38px;height:38px;border-radius:10px;background:var(--raised);display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 6px;color:var(--muted);white-space:nowrap}.tag.likely{border-color:var(--accent);color:var(--accent)}
+.on{color:var(--good);font-weight:600}
+.cant li{margin:3px 0}
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">Loading…</p></main>
+<script src="/assets/usb-pad.js"></script>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_ug_tok")||"";try{if(TOKEN)sessionStorage.setItem("at_ug_tok",TOKEN)}catch(_){}history.replaceState(null,"",location.pathname);
+const G={sid:"",name:localStorage.getItem("at_guest_name")||"",info:null,err:"",pads:{},padLink:null,padMode:localStorage.getItem("at_ug_padmode")||"lowlag",padStatus:{},usb:[],usbLinks:{},ended:""};
+async function call(op,body){const r=await fetch("/api/guest/usb/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{}),cache:"no-store"});
+ let j={};try{j=await r.json()}catch(_){}if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j}
+const wsBase=()=>(location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/usb/ws";
+
+// ---------- kinds, as Tools › USB over IP names them (usbip.go) ----------
+const CAT={securitykey:["Security key","🔑","lossless",1],gamepad:["Game controller","🎮","lowlag",2],storage:["Drive","💾","lossless",3],smartcard:["Smart card reader","🪪","lossless",4],
+ serial:["Serial adapter or programmer","🔌","lossless",5],dongle:["Licence dongle","🔐","lossless",6],printer:["Printer or scanner","🖨️","lossless",7],keyboard:["Keyboard or mouse","⌨️","lowlag",8],
+ audio:["Audio or MIDI","🎧","lowlag",9],camera:["Webcam or video","📷","lowlag",10],input:["Other input device","🕹️","lowlag",11],network:["Network or Bluetooth adapter","📶","lossless",12],phone:["Phone or tablet","📱","lossless",13],other:["Other","🔧","lowlag",20]};
+const VEND={0x1050:"securitykey",0x096e:"securitykey",0x20a0:"securitykey",0x054c:"gamepad",0x057e:"gamepad",0x2dc8:"gamepad",0x28de:"gamepad",0x0e6f:"gamepad",0x0f0d:"gamepad",0x24c6:"gamepad",
+ 0x0403:"serial",0x1a86:"serial",0x10c4:"serial",0x067b:"serial",0x2341:"serial",0x2e8a:"serial",0x303a:"serial",0x064f:"dongle",0x0529:"dongle",0x04b9:"dongle",0x18d1:"phone",0x04e8:"phone"};
+function usbKind(d){const cls=[d.deviceClass];try{(d.configuration||d.configurations[0]).interfaces.forEach(i=>cls.push(i.alternates[0].interfaceClass))}catch(_){}
+ const has=c=>cls.includes(c),n=((d.productName||"")+" "+(d.manufacturerName||"")).toLowerCase();
+ if(/security key|fido|yubikey|u2f/.test(n))return"securitykey";if(has(0xFF)&&/controller|gamepad|xbox/.test(n)||/controller|gamepad|joystick/.test(n))return"gamepad";
+ if(has(0x0B))return"smartcard";if(VEND[d.vendorId])return VEND[d.vendorId];if(has(8))return"storage";if(has(7)||has(6))return"printer";if(has(0x0E))return"camera";if(has(1))return"audio";
+ if(has(2)||has(0x0A))return"serial";if(has(0xE0))return"network";if(has(3))return"input";return"other"}
+const modeName=m=>m==="lossless"?"Lossless":"Low Lag";
+const modeSel=(id,cur)=>`<select data-mode="${esc(id)}" title="How the data travels">${["lowlag","lossless"].map(m=>`<option value="${m}" ${m===cur?"selected":""}>${modeName(m)}</option>`).join("")}</select>`;
+
+// ---------- drawing ----------
+function draw(){const A=$("#app");
+ if(G.ended){A.innerHTML=`<div class="card"><h1>USB over IP</h1><p>${esc(G.ended)}</p></div>`;return}
+ if(!G.sid){A.innerHTML=`<div class="card"><h1>Plug a USB device in from here</h1>
+  <p class="muted small">Someone has invited you to use a game controller or USB device from this browser on one of their computers. Nothing is installed.</p>
+  ${G.err?`<p class="crit small">${esc(G.err)}</p>`:""}
+  <form id="fj" class="row" style="margin-top:10px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" class="grow" autocomplete="nickname"><button class="btn pri">Continue</button></form></div>`;
+  $("#fj").onsubmit=e=>{e.preventDefault();join($("#nm").value)};return}
+ const I=G.info,pads=(navigator.getGamepads?[...navigator.getGamepads()]:[]).filter(Boolean);
+ const padRows=pads.map(gp=>{const on=!!G.padLink&&!G.padOff?.[gp.index],num=G.pads[gp.index];return`<div class="dev"><div class="ico">🎮</div><div class="grow"><div><b>${esc(gp.id.replace(/\s*\(.*?Vendor:.*$/,""))}</b> <span class="tag likely">Game controller</span></div>
+  <div class="xs muted">${on?`<span class="on">Connected</span> as controller ${num?num:"…"} on ${esc(I.target)}`:`Not connected`}</div></div>
+  <button class="btn sm ${on?"":"pri"}" data-pad="${gp.index}">${on?"Disconnect":"Connect"}</button></div>`}).join("");
+ const s=G.padStatus;
+ const usbRows=G.usb.map((d,i)=>{const k=usbKind(d),c=CAT[k],l=G.usbLinks[i],m=(l&&l.mode)||G.usbMode?.[i]||c[2];return`<div class="dev"><div class="ico">${c[1]}</div><div class="grow"><div><b>${esc(d.productName||"USB device")}</b> <span class="tag ${c[3]<=3?"likely":""}">${esc(c[0])}</span></div>
+  <div class="xs muted">${esc(d.manufacturerName||"")} ${hex4(d.vendorId)}:${hex4(d.productId)} · ${l?(l.err?`<span class="crit">${esc(l.err)}</span>`:l.on?`<span class="on">Connected</span> to ${esc(I.target)} · ${modeName(m)}`:"Connecting…"):`${modeName(m)} suggested`}</div></div>
+  ${l?"":modeSel("u"+i,m)}<button class="btn sm ${l?"":"pri"}" data-usb="${i}">${l?"Disconnect":"Connect"}</button></div>`}).join("");
+ A.innerHTML=`<div class="card"><div class="row"><h1 class="grow">Plug in to ${esc(I.target)}</h1><button class="btn sm" id="bye">Leave</button></div>
+  <p class="muted small" style="margin:4px 0 0">${I.label?esc(I.label)+" · ":""}You are ${esc(I.name)}. ${I.online?"":`<span class="warn">${esc(I.target)} seems to be asleep.</span>`}</p></div>
+ <div class="card"><div class="row"><h2 class="grow">Game controllers</h2>${modeSel("pad",G.padMode)}</div>
+  ${pads.length?padRows:`<p class="muted small">Connect a controller to this computer or phone and <b>press any button on it</b>: browsers show controllers only after a press.</p>`}
+  ${G.padLink?`<p class="xs muted" style="margin:8px 0 0">${s.via?`Sending over ${esc(s.via)}`:"Connecting…"}${s.lag?` · round trip <b class="${s.lag<30?"good":s.lag<80?"warn":"crit"}">${Math.round(s.lag)} ms</b>`:""}${s.error?` · <span class="crit">${esc(s.error)}</span>`:""}. Keep this tab in front: browsers slow down hidden tabs.</p>`:""}
+  <p class="xs muted" style="margin:8px 0 0"><b>Low Lag</b> skips anything late (the newest press wins); <b>Lossless</b> delivers every change in order, a little later on a poor connection.</p></div>
+ ${I.allowUsb?`<div class="card"><div class="row"><h2 class="grow">Other USB devices</h2>${navigator.usb?`<button class="btn sm" id="pick">Choose a USB device…</button>`:""}</div>
+  ${navigator.usb?(usbRows||`<p class="muted small">Choose a device to plug it in to ${esc(I.target)}. Browsers offer only devices they let web pages use.</p>`):`<p class="muted small">This browser cannot reach USB devices. Chrome or Edge on a computer or on Android can (not Safari, Firefox or any iPhone browser). Controllers above work everywhere.</p>`}
+  <details class="small" style="margin-top:8px"><summary class="muted">Not listed: drives, security keys, keyboards, webcams</summary><ul class="cant muted">
+   <li><b>Drives and security keys</b>: browsers never let a web page reach them. Install Action Tunnel on this computer and share them from Tools › USB over IP, where they use Lossless.</li>
+   <li><b>Keyboards, mice and most input devices</b>: also kept from web pages by browsers.</li>
+   <li><b>Webcams and microphones</b>: use Voice (its camera and screen sharing) instead.</li></ul></details></div>`:""}`;
+ $("#bye").onclick=leave;
+ const pk=$("#pick");if(pk)pk.onclick=pickUsb;
+ A.querySelectorAll("[data-pad]").forEach(b=>b.onclick=()=>togglePad(+b.dataset.pad));
+ A.querySelectorAll("[data-usb]").forEach(b=>b.onclick=()=>toggleUsb(+b.dataset.usb));
+ A.querySelectorAll("[data-mode]").forEach(s=>s.onchange=()=>{const id=s.dataset.mode;if(id==="pad"){G.padMode=s.value;localStorage.setItem("at_ug_padmode",s.value);if(G.padLink){G.padLink.close();G.padLink=null;startPads()}}else{G.usbMode=G.usbMode||{};G.usbMode[+id.slice(1)]=s.value}})}
+const hex4=n=>(n||0).toString(16).padStart(4,"0");
+async function join(n){n=String(n||"").trim();if(!n){G.err="Type your name first.";draw();return}G.name=n;localStorage.setItem("at_guest_name",n);
+ try{const j=await call("join",{token:TOKEN,name:n});G.sid=j.sid;G.info=j;G.err="";draw();if(navigator.usb)navigator.usb.getDevices().then(l=>{G.usb=l;draw()}).catch(()=>{})}catch(e){G.err=e.message;draw()}}
+function leave(){if(G.padLink)G.padLink.close();Object.values(G.usbLinks).forEach(l=>l.close());call("leave",{sid:G.sid}).catch(()=>{});G.ended="You left. Close this tab, or open the link again to come back.";try{sessionStorage.removeItem("at_ug_tok")}catch(_){}draw()}
+window.addEventListener("gamepadconnected",draw);window.addEventListener("gamepaddisconnected",draw);
+setInterval(()=>{if(G.sid&&!G.ended&&!document.querySelector("select:focus"))draw()},3000);
+
+// ---------- controllers ----------
+function startPads(){G.padOff=G.padOff||{};
+ G.padLink=ATPad.connect({iceServers:G.info.iceServers,mode:G.padMode,wsUrl:wsBase()+"?sid="+encodeURIComponent(G.sid)+"&kind=pad&mode="+G.padMode,
+  offer:sdp=>call("rtc",{sid:G.sid,sdp}).then(j=>j.sdp),only:null,onStatus:s=>{G.padStatus=s;draw()},onPad:(i,j)=>{G.pads[i]=j.num;draw()}});
+ G.padLink.only=null}
+function togglePad(i){G.padOff=G.padOff||{};
+ if(!G.padLink){G.padOff={};startPads();draw();return}
+ G.padOff[i]=!G.padOff[i];const pads=(navigator.getGamepads?[...navigator.getGamepads()]:[]).filter(Boolean).map(g=>g.index).filter(x=>!G.padOff[x]);
+ if(!pads.length){G.padLink.close();G.padLink=null;G.pads={};G.padStatus={}}else G.padLink.only=pads;
+ // ATPad reads o.only: keep the same object
+ draw()}
+
+// ---------- WebUSB: this page serves the device over USB/IP (the node is the client) ----------
+async function pickUsb(){try{const d=await navigator.usb.requestDevice({filters:[]});if(!G.usb.includes(d))G.usb.push(d);draw()}catch(_){}}
+function toggleUsb(i){const l=G.usbLinks[i];if(l){l.close();delete G.usbLinks[i];draw();return}
+ const d=G.usb[i],m=G.usbMode?.[i]||CAT[usbKind(d)][2];G.usbLinks[i]=usbServe(d,i,m)}
+const ERR={ok:0,stall:-32,babble:-75};
+function usbServe(dev,num,mode){
+ const L={on:false,err:"",mode,ws:null,buf:new Uint8Array(0),phase:0,pend:new Map(),gone:new Set(),closed:false};
+ const busid=`web-${num+1}`;
+ L.close=()=>{if(L.closed)return;L.closed=true;try{L.ws&&L.ws.close()}catch(_){}dev.close().catch(()=>{})};
+ const fail=e=>{L.err=String(e&&e.message||e);L.close();draw()};
+ const out=b=>{if(L.ws&&L.ws.readyState===1)L.ws.send(b)};
+ const be=(v,o,x)=>v.setUint32(o,x>>>0,false);
+ const speed=()=>dev.usbVersionMajor>=3?5:dev.usbVersionMajor>=2?3:2;
+ function info(){const b=new Uint8Array(312),v=new DataView(b.buffer),te=new TextEncoder();b.set(te.encode("/web/"+busid).slice(0,255),0);b.set(te.encode(busid),256);
+  be(v,288,201);be(v,292,num+1);be(v,296,speed());v.setUint16(300,dev.vendorId);v.setUint16(302,dev.productId);
+  v.setUint16(304,(dev.deviceVersionMajor<<8)|(dev.deviceVersionMinor<<4)|dev.deviceVersionSubminor);b[306]=dev.deviceClass;b[307]=dev.deviceSubclass;b[308]=dev.deviceProtocol;
+  b[309]=dev.configuration?dev.configuration.configurationValue:1;b[310]=dev.configurations.length;b[311]=dev.configuration?dev.configuration.interfaces.length:0;return b}
+ async function claimAll(){if(!dev.configuration)return;for(const it of dev.configuration.interfaces){if(!it.claimed)await dev.claimInterface(it.interfaceNumber).catch(()=>{})}}
+ // descriptors made from what WebUSB knows, when the browser will not pass a GET_DESCRIPTOR on
+ function synthDevice(){return new Uint8Array([18,1,dev.usbVersionSubminor|(dev.usbVersionMinor<<4),dev.usbVersionMajor,dev.deviceClass,dev.deviceSubclass,dev.deviceProtocol,64,
+  dev.vendorId&255,dev.vendorId>>8,dev.productId&255,dev.productId>>8,(dev.deviceVersionMinor<<4)|dev.deviceVersionSubminor,dev.deviceVersionMajor,0,0,0,dev.configurations.length])}
+ function synthConfig(idx){const c=dev.configurations[idx]||dev.configuration;if(!c)return null;const p=[];
+  c.interfaces.forEach(it=>it.alternates.forEach(al=>{p.push(9,4,it.interfaceNumber,al.alternateSetting,al.endpoints.length,al.interfaceClass,al.interfaceSubclass,al.interfaceProtocol,0);
+   al.endpoints.forEach(e=>p.push(7,5,e.endpointNumber|(e.direction==="in"?0x80:0),{control:0,isochronous:1,bulk:2,interrupt:3}[e.type]||2,e.packetSize&255,e.packetSize>>8,e.type==="interrupt"?4:e.type==="isochronous"?1:0))}));
+  const tot=9+p.length;return new Uint8Array([9,2,tot&255,tot>>8,c.interfaces.length,c.configurationValue,0,0x80,50,...p])}
+ const epType=(n,dir)=>{try{for(const it of dev.configuration.interfaces)for(const e of it.alternate.endpoints)if(e.endpointNumber===n&&e.direction===dir)return e.type}catch(_){}return"bulk"};
+ function ret(seq,status,data,iso){const n=data?data.length:0,isoN=iso?iso.length:0,b=new Uint8Array(48+n+isoN*16),v=new DataView(b.buffer);
+  be(v,0,3);be(v,4,seq);be(v,20,status);be(v,24,iso?iso.reduce((s,x)=>s+x.actual,0):n);be(v,32,iso?isoN:0);if(data)b.set(data,48);
+  if(iso)iso.forEach((x,i)=>{const o=48+n+i*16;be(v,o,x.offset);be(v,o+4,x.length);be(v,o+8,x.actual);be(v,o+12,x.status)});return b}
+ async function urb(h,v,data,iso){const seq=v.getUint32(4),dir=v.getUint32(12),ep=v.getUint32(16),len=v.getInt32(24);
+  let status=0,res=null,isoRes=null;
+  try{if(ep===0){const s=new DataView(h.buffer,h.byteOffset+40,8),bm=s.getUint8(0),req=s.getUint8(1),wv=s.getUint16(2,true),wi=s.getUint16(4,true),wl=s.getUint16(6,true);
+    const type=["standard","class","vendor","standard"][(bm>>5)&3],rec=["device","interface","endpoint","other"][bm&3];
+    if(type==="standard"&&rec==="device"&&req===9){await dev.selectConfiguration(wv);await claimAll()}
+    else if(type==="standard"&&rec==="interface"&&req===11){await dev.selectAlternateInterface(wi,wv)}
+    else if(type==="standard"&&rec==="endpoint"&&req===1&&wv===0){await dev.clearHalt(wi&0x80?"in":"out",wi&0x7F)}
+    else if(type==="standard"&&req===5){/* SET_ADDRESS: the browser's own */}
+    else if(bm&0x80){let r;try{r=await dev.controlTransferIn({requestType:type,recipient:rec,request:req,value:wv,index:wi},wl)}
+      catch(e){if(type==="standard"&&req===6&&(wv>>8)<=2){const d=(wv>>8)===1?synthDevice():synthConfig(wv&255);if(!d)throw e;r={status:"ok",data:new DataView(d.buffer)}}else throw e}
+     status=ERR[r.status]??-71;res=r.data?new Uint8Array(r.data.buffer,r.data.byteOffset,r.data.byteLength).slice(0,wl):new Uint8Array(0)}
+    else{const r=await dev.controlTransferOut({requestType:type,recipient:rec,request:req,value:wv,index:wi},data||new Uint8Array(0));status=ERR[r.status]??-71}}
+   else{const n=ep&0x7F,t=epType(n,dir?"in":"out");
+    if(t==="isochronous"){const lens=iso.map(x=>x.length);
+     if(dir){const r=await dev.isochronousTransferIn(n,lens);let off=0;const parts=[];isoRes=r.packets.map((p,i)=>{const d=p.data?new Uint8Array(p.data.buffer,p.data.byteOffset,p.data.byteLength):new Uint8Array(0);parts.push(d);const x={offset:iso[i].offset,length:lens[i],actual:d.length,status:ERR[p.status]??-71};off+=d.length;return x});
+      res=new Uint8Array(off);let o=0;parts.forEach(d=>{res.set(d,o);o+=d.length})}
+     else{const r=await dev.isochronousTransferOut(n,data,lens);isoRes=r.packets.map((p,i)=>({offset:iso[i].offset,length:lens[i],actual:p.bytesWritten,status:ERR[p.status]??-71}))}}
+    else if(dir){const r=await dev.transferIn(n,len);status=ERR[r.status]??-71;res=r.data?new Uint8Array(r.data.buffer,r.data.byteOffset,r.data.byteLength):new Uint8Array(0)}
+    else{const r=await dev.transferOut(n,data||new Uint8Array(0));status=ERR[r.status]??-71}}}
+  catch(e){status=L.closed?-108:-71}
+  if(L.gone.has(seq)){L.gone.delete(seq);return}L.pend.delete(seq);
+  if(dir)out(ret(seq,status,res||new Uint8Array(0),isoRes));else{const b=ret(seq,status,null,isoRes);new DataView(b.buffer).setUint32(24,data?data.length:0);out(b)}}
+ function feed(chunk){const nb=new Uint8Array(L.buf.length+chunk.length);nb.set(L.buf);nb.set(chunk,L.buf.length);L.buf=nb;
+  for(;;){const b=L.buf,v=new DataView(b.buffer,b.byteOffset,b.byteLength);
+   if(L.phase===0){if(b.length<40)return;const code=v.getUint16(2);
+    if(code!==0x8003){fail("The other side did not ask for the device.");return}
+    const r=new Uint8Array(8+312),rv=new DataView(r.buffer);rv.setUint16(0,0x0111);rv.setUint16(2,0x0003);r.set(info(),8);out(r);L.buf=b.slice(40);L.phase=1;L.on=true;draw();continue}
+   if(b.length<48)return;const cmd=v.getUint32(0);
+   if(cmd===2){const seq=v.getUint32(4),vic=v.getUint32(20);const was=L.pend.has(vic);if(was){L.pend.delete(vic);L.gone.add(vic)}
+    const r=new Uint8Array(48),rv=new DataView(r.buffer);be(rv,0,4);be(rv,4,seq);be(rv,20,was?-104:0);out(r);L.buf=b.slice(48);continue}
+   if(cmd!==1){fail("The connection got out of step.");return}
+   const dir=v.getUint32(12),len=v.getInt32(24),np=v.getInt32(32),nIso=np>0&&np<4096?np:0;const need=48+(dir===0?len:0)+nIso*16;if(b.length<need)return;
+   const h=b.slice(0,48),data=dir===0&&len>0?b.slice(48,48+len):null,iso=[];
+   for(let k=0;k<nIso;k++){const o=48+(dir===0?len:0)+k*16;iso.push({offset:v.getUint32(o),length:v.getUint32(o+4)})}
+   L.buf=b.slice(need);L.pend.set(v.getUint32(4),1);urb(h,new DataView(h.buffer),data,nIso?iso:null)}}
+ (async()=>{try{await dev.open();if(!dev.configuration)await dev.selectConfiguration(1);await claimAll()}
+  catch(e){fail("This browser could not open it ("+(e.message||e)+"). Another program may be using it.");return}
+  const w=new WebSocket(wsBase()+"?sid="+encodeURIComponent(G.sid)+"&kind=usb&mode="+mode+"&busid="+busid+"&name="+encodeURIComponent(dev.productName||"USB device"));
+  w.binaryType="arraybuffer";L.ws=w;
+  w.onmessage=e=>{const u=new Uint8Array(e.data);if(u[0]===0xFF&&L.buf.length===0){try{const j=JSON.parse(new TextDecoder().decode(u.slice(1)));fail(j.error)}catch(_){}return}feed(u)};
+  w.onclose=()=>{if(!L.closed){L.err=L.on?"Disconnected.":"Could not connect.";L.close();draw()}}})();
+ draw();return L}
+navigator.usb&&navigator.usb.addEventListener("disconnect",e=>{const i=G.usb.indexOf(e.device);if(i>=0){if(G.usbLinks[i]){G.usbLinks[i].close();delete G.usbLinks[i]}G.usb.splice(i,1);draw()}});
+if(!TOKEN){G.ended="This page opens from a USB link someone sends you. Ask them for one."}
+draw();
+</script>
+</body>
+</html>

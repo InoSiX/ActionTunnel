@@ -53,6 +53,9 @@ var depCatalog = []depSpec{
 	{ID: "gstlibav", Name: "GStreamer libav", Adds: "HEVC (H.265) videos in the desktop window", Lic: "LGPL", URL: "https://gstreamer.freedesktop.org/modules/gst-libav.html", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
 	{ID: "remmina", Name: "Remmina", Adds: "Opening other PCs' Remote Desktop from this device", Lic: "GPL", URL: "https://remmina.org/how-to-install-remmina/", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
 	{ID: "vlc", Name: "VLC media player", Adds: "Open with VLC for files Watch Together cannot play", Lic: "GPL", URL: "https://www.videolan.org/vlc/", OS: []string{"windows"}, Optional: true},
+	// after 1.0.2: USB over IP (usbip.go). Linux uses the kernel's own drivers (modprobe).
+	{ID: "usbipd", Name: "usbipd-win", Adds: "USB over IP: sharing this PC's USB devices with other devices", Lic: "GPL", URL: "https://github.com/dorssel/usbipd-win/releases", OS: []string{"windows"}, Optional: true},
+	{ID: "usbipwin2", Name: "usbip-win2", Adds: "USB over IP: using other devices' USB devices, and controllers from a browser (Play Together)", Lic: "GPL", URL: "https://github.com/vadimgrn/usbip-win2/releases", OS: []string{"windows"}, Optional: true},
 	{ID: "avnc", Name: "AVNC", Adds: "VNC remote desktop on the phone", Lic: "GPL", URL: "https://play.google.com/store/apps/details?id=com.gaurav.avnc", OS: []string{"android"}},
 }
 
@@ -297,6 +300,12 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		canInstall = aptReady()
 	case "vlc":
 		installed = programFiles(`VideoLAN\VLC\vlc.exe`)
+		canInstall = runtime.GOOS == "windows"
+	case "usbipd":
+		installed = usbipdInstalled()
+		canInstall = runtime.GOOS == "windows"
+	case "usbipwin2":
+		installed = usbipWin2Installed()
 		canInstall = runtime.GOOS == "windows"
 	}
 	return
@@ -660,6 +669,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return a.installTightVNC(pw)
 	case "vlc":
 		return a.installVLC()
+	case "usbipd", "usbipwin2":
+		return a.installUsbipWin(id)
 	case "vncserver":
 		return aptInstallVNC(id)
 	case "smartctl":

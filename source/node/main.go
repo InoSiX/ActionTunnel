@@ -712,6 +712,14 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
 	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)
 	m.HandleFunc("GET /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
+	m.HandleFunc("GET /guest/usb", a.hUsbGuestPage)       // after 1.0.2: a USB over IP guest link (usbip_guest.go)
+	m.HandleFunc("GET /api/guest/usb/{op}", a.hGuestUsb)  // its WebSocket
+	m.HandleFunc("POST /api/guest/usb/{op}", a.hGuestUsb) // join, rtc, leave
+	m.HandleFunc("GET /api/peer/uguest/{op}", a.peer(a.hPeerUsbGuest))
+	m.HandleFunc("POST /api/peer/uguest/{op}", a.peer(a.hPeerUsbGuest))
+	m.HandleFunc("GET /api/peer/usb/guest", a.peer(a.hPeerUsbGuestStream))
+	m.HandleFunc("POST /api/peer/usb/rtc", a.peer(a.hPeerUsbRTC))
+	m.HandleFunc("POST /api/peer/usb/guestend", a.peer(a.hPeerUsbGuestEnd))
 	m.HandleFunc("POST /api/peer/wguest/{op}", a.peer(a.hPeerWatchGuest))
 	m.HandleFunc("GET /api/peer/wmedia", a.peer(a.hPeerWatchMedia))
 	m.HandleFunc("POST /api/peer/wguestend", a.peer(a.hPeerWatchGuestEnd))
@@ -1039,6 +1047,13 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/node/leave", node("users.manage", a.hLeave))
 	m.HandleFunc("POST /api/site/destroy", node("users.manage", a.hSiteDestroy))
 	m.HandleFunc("GET /api/tunnel", node("remote.desktop", a.hTunnel))
+	m.HandleFunc("GET /api/usb", node("remote.desktop", a.hUsb))               // after 1.0.2: USB over IP (usbip.go)
+	m.HandleFunc("POST /api/usb/share", node("remote.desktop", a.hUsbShare))   // share a device plugged in here
+	m.HandleFunc("DELETE /api/usb/share", node("remote.desktop", a.hUsbShare)) // stop
+	m.HandleFunc("GET /api/usb/import", node("remote.desktop", a.hUsbImport))  // at-tunnel from the device's node
+	m.HandleFunc("GET /api/usb/links", site("", a.hUsbLinks))                  // guest links (usbip_guest.go)
+	m.HandleFunc("POST /api/usb/links", site("", a.hUsbLinks))
+	m.HandleFunc("DELETE /api/usb/links", site("", a.hUsbLinks))
 	m.HandleFunc("POST /api/rdp/open", site("", a.hRDPOpen))
 	m.HandleFunc("GET /api/rdp/status", node("remote.desktop", a.hRDPStatus))
 	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
