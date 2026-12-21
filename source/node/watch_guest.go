@@ -320,7 +320,7 @@ func (a *App) wgForward(w http.ResponseWriter, r *http.Request, target, path, ip
 	}
 	var body io.Reader
 	if r.Method == http.MethodPost {
-		b, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		b, err := io.ReadAll(io.LimitReader(r.Body, 64<<10)) // a Play Together offer (SDP) can pass 16 KB
 		if err != nil {
 			fail(w, 400, "bad request")
 			return

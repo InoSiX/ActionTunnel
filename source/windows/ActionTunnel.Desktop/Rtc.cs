@@ -65,6 +65,7 @@ namespace ActionTunnel.Desktop
         bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: change-driven
         bool zcEco;    // "eco": change-driven and at most 30 fps; neither set (Auto or an older viewer): change-driven at the asked fps
         readonly RemotePads pads = new RemotePads();
+        bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
         bool padTold;
         string padNote;
         // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
@@ -90,6 +91,8 @@ namespace ActionTunnel.Desktop
             monitor = I("monitor", 0);
             if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
             if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
+            if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
+            pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
@@ -120,7 +123,8 @@ namespace ActionTunnel.Desktop
             string why = null;
             Active[sid] = this;
             tray?.RtcChanged();
-            tray?.Toast("Action Tunnel", $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+            tray?.Toast("Action Tunnel", play ? $"{viewer} joined Play Together: they see this screen and play with a controller. Right-click the tray icon › Stop screen sharing to end it."
+                : $"{viewer} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
             Task recv = null;
             try
             {
@@ -589,6 +593,13 @@ namespace ActionTunnel.Desktop
                         }
                         if (r.Count > 0) ms.Write(buf, 0, r.Count);
                     } while (!r.EndOfMessage);
+                    // after 1.0.2 (Play Together): a controller's state from its own fast channel,
+                    // binary and applied here at once, never queued behind the desktop thread's capture
+                    if (r.MessageType == WebSocketMessageType.Binary)
+                    {
+                        if (ms.Length >= 17 && ms.GetBuffer()[0] == (byte)'P') FastPad(ms.GetBuffer());
+                        continue;
+                    }
                     try
                     {
                         var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
@@ -603,9 +614,36 @@ namespace ActionTunnel.Desktop
         static double D(Dictionary<string, object> m, string k) => m.TryGetValue(k, out var v) && double.TryParse(Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) ? x : 0;
         static string Str(Dictionary<string, object> m, string k) => m.TryGetValue(k, out var v) ? v?.ToString() ?? "" : "";
 
+        /// <summary>
+        /// [P][index][seq u16][buttons u16][LT][RT][LX LY RX RY i16][flags] (little-endian, XInput
+        /// layout, up positive). The service has already dropped packets older than the last one.
+        /// </summary>
+        void FastPad(byte[] b)
+        {
+            int idx = b[1] & 3;
+            if ((b[16] & 1) != 0) { pads.Remove(idx); return; }
+            short S(int o) => (short)(b[o] | (b[o + 1] << 8));
+            if (!pads.SetRaw(idx, (ushort)(b[4] | (b[5] << 8)), b[6], b[7], S(8), S(10), S(12), S(14)) && !padTold && pads.Error != "")
+            { padTold = true; padNote = pads.Error; }
+        }
+
+        /// <summary>A game's rumble back to the viewer: [R][index][large][small].</summary>
+        void SendRumble(int idx, byte large, byte small)
+        {
+            if (stop.IsCancellationRequested || ws.State != WebSocketState.Open) return;
+            var m = new byte[] { (byte)'R', (byte)idx, large, small };
+            if (!sendLock.Wait(100)) return;
+            try { ws.SendAsync(new ArraySegment<byte>(m), WebSocketMessageType.Binary, true, stop.Token).Wait(); }
+            catch { }
+            finally { sendLock.Release(); }
+        }
+
         void Input(Dictionary<string, object> m)
         {
-            switch (Str(m, "t"))
+            var kind = Str(m, "t");
+            // Play Together guests send a controller only: never a mouse, keys or the clipboard
+            if (play && kind != "pad" && kind != "kf") return;
+            switch (kind)
             {
                 case "m": Move(D(m, "x"), D(m, "y")); break;
                 case "d":

@@ -34,7 +34,8 @@ type guestTunnelSlot struct {
 var guestTunnels = map[string]*guestTunnelSlot{
 	"watch": {service: "watch"},
 	"chat":  {service: "chat"},
-	"usb":   {service: "usb"}, // after 1.0.2: USB over IP guest links
+	"usb":   {service: "usb"},  // after 1.0.2: USB over IP guest links
+	"play":  {service: "play"}, // after 1.0.2: Play Together
 }
 
 func (a *App) guestTunnelHandler(service string) http.Handler {
@@ -55,6 +56,9 @@ func (a *App) guestTunnelHandler(service string) http.Handler {
 		m.HandleFunc("GET /guest/usb", a.hUsbGuestPage)
 		m.HandleFunc("GET /api/guest/usb/{op}", a.hGuestUsb)
 		m.HandleFunc("POST /api/guest/usb/{op}", a.hGuestUsb)
+	case "play":
+		m.HandleFunc("GET /guest/play", a.hPlayGuestPage)
+		m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay)
 	case "chat":
 		m.HandleFunc("GET /guest/chat", a.hChatGuestPage)
 		m.HandleFunc("GET /chat", a.hChatGuestPage)
@@ -237,6 +241,8 @@ func (a *App) guestTunnelNeeded(service string) bool {
 			}
 		}
 		return false
+	case "play":
+		return playTunnelNeeded()
 	}
 	return false
 }
@@ -288,7 +294,7 @@ func (a *App) localActiveTunnels() []map[string]any {
 		vst.mu.Unlock()
 	}
 	// 3. Watch Together & Chat tunnels
-	names := map[string]string{"watch": "Watch Together", "chat": "Chat", "usb": "USB over IP"}
+	names := map[string]string{"watch": "Watch Together", "chat": "Chat", "play": "Play Together", "usb": "USB over IP"}
 	for svc, slot := range guestTunnels {
 		slot.Lock()
 		st := slot.st
@@ -369,7 +375,7 @@ func (a *App) hTunnelsStop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		} else {
 			a.stopAllDropTunnels()
 		}
-	case "voice", "watch", "chat", "usb":
+	case "voice", "watch", "chat", "play", "usb":
 		a.stopGuestTunnel(in.Service)
 	default:
 		fail(w, 400, "unknown service")

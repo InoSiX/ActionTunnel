@@ -55,7 +55,10 @@ var depCatalog = []depSpec{
 	{ID: "vlc", Name: "VLC media player", Adds: "Open with VLC for files Watch Together cannot play", Lic: "GPL", URL: "https://www.videolan.org/vlc/", OS: []string{"windows"}, Optional: true},
 	// after 1.0.2: USB over IP (usbip.go). Linux uses the kernel's own drivers (modprobe).
 	{ID: "usbipd", Name: "usbipd-win", Adds: "USB over IP: sharing this PC's USB devices with other devices", Lic: "GPL", URL: "https://github.com/dorssel/usbipd-win/releases", OS: []string{"windows"}, Optional: true},
-	{ID: "usbipwin2", Name: "usbip-win2", Adds: "USB over IP: using other devices' USB devices, and controllers from a browser (Play Together)", Lic: "GPL", URL: "https://github.com/vadimgrn/usbip-win2/releases", OS: []string{"windows"}, Optional: true},
+	{ID: "usbipwin2", Name: "usbip-win2", Adds: "USB over IP: using other devices' USB devices, and game controllers from a browser USB link", Lic: "GPL", URL: "https://github.com/vadimgrn/usbip-win2/releases", OS: []string{"windows"}, Optional: true},
+	// after 1.0.2: Windows cannot add a game controller without a driver; ViGEmBus is the one game
+	// streaming tools use (its project is retired; 1.22.0 is its last, signed release)
+	{ID: "vigembus", Name: "ViGEmBus", Adds: "Game controllers of Remote screen viewers and Play Together guests appear on this PC as Xbox controllers", Lic: "BSD-3-Clause", URL: "https://github.com/nefarius/ViGEmBus/releases", OS: []string{"windows"}, Optional: true},
 	{ID: "avnc", Name: "AVNC", Adds: "VNC remote desktop on the phone", Lic: "GPL", URL: "https://play.google.com/store/apps/details?id=com.gaurav.avnc", OS: []string{"android"}},
 }
 
@@ -306,6 +309,9 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		canInstall = runtime.GOOS == "windows"
 	case "usbipwin2":
 		installed = usbipWin2Installed()
+		canInstall = runtime.GOOS == "windows"
+	case "vigembus":
+		installed = vigemInstalled()
 		canInstall = runtime.GOOS == "windows"
 	}
 	return
@@ -671,6 +677,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return a.installVLC()
 	case "usbipd", "usbipwin2":
 		return a.installUsbipWin(id)
+	case "vigembus":
+		return a.installViGEmBus()
 	case "vncserver":
 		return aptInstallVNC(id)
 	case "smartctl":

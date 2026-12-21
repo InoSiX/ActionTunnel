@@ -1043,6 +1043,8 @@ namespace ActionTunnel.Desktop
                 if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
                 // 0.7.6: voice chat in our own pages uses the microphone without asking every time
                 if (e.PermissionKind == CoreWebView2PermissionKind.Microphone) e.State = CoreWebView2PermissionState.Allow;
+                // 1.0.3: and the camera, only after "Camera" was clicked in Voice
+                if (e.PermissionKind == CoreWebView2PermissionKind.Camera) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
         }
@@ -2228,7 +2230,10 @@ namespace ActionTunnel.Desktop
                         {
                             RtcStreamer.AgentSessions[rsid] = Str(c, "body");
                             tray.RtcChanged();
-                            tray.Toast("Action Tunnel", $"{Str(c, "body")} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+                            var who = Str(c, "body");
+                            tray.Toast("Action Tunnel", who.EndsWith(" (Play Together)")
+                                ? $"{who.Substring(0, who.Length - 16)} joined Play Together: they see this screen and play with a controller. Right-click the tray icon › Stop screen sharing to end it."
+                                : $"{who} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
                         }
                     }
                     break;

@@ -20,7 +20,8 @@ package main
 //   Low Lag   the smallest delay: small buffers (no queue builds up behind a slow link), the
 //             packets marked for expedited forwarding (DSCP EF), a dead link noticed in about
 //             3 s instead of hanging, and for controllers held in a browser, state messages
-//             over an unordered WebRTC channel where the newest state wins (usbip_vpad.go).
+//             over an unordered WebRTC channel where the newest state wins (usbip_vpad.go),
+//             the same way Play Together carries them.
 //             For game controllers, keyboards and mice, audio and MIDI, webcams and the rest.
 //
 // USB/IP itself cannot drop a packet (each request waits for its answer), so between two nodes

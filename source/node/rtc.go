@@ -65,6 +65,15 @@ type rtcSession struct {
 	lastV time.Time
 	// 1.0.2: the PC's sound (Opus, 20 ms a packet) when the viewer asked for it
 	audio *webrtc.TrackLocalStaticSample
+	// after 1.0.2 (Play Together): controllers on their own unordered, never-resent channel
+	// ("pad"), passed to the helper ahead of anything else; play: a guest (screen and
+	// controllers only, no mouse, keys or clipboard)
+	play   string // the Play Together guest's session id ("" for a signed-in viewer)
+	pad    chan []byte
+	padDC  *webrtc.DataChannel
+	padSeq [4]uint16
+	padHas [4]bool
+	padN   atomic.Int64 // controller packets passed on
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -223,35 +232,48 @@ func (a *App) hRTCConfig(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 // POST /api/rtc/offer {sdp, fps, width, quality}: the viewer's offer; answers with this PC's.
+// rtcOfferIn: what a viewer asks for.
+type rtcOfferIn struct {
+	SDP      string `json:"sdp"`
+	FPS      int    `json:"fps"`
+	Width    int    `json:"width"`
+	Quality  int    `json:"quality"`
+	Monitor  int    `json:"monitor"`
+	Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
+	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
+	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
+	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
+	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
+}
+
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	var in struct {
-		SDP      string `json:"sdp"`
-		FPS      int    `json:"fps"`
-		Width    int    `json:"width"`
-		Quality  int    `json:"quality"`
-		Monitor  int    `json:"monitor"`
-		Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
-		Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
-		H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
-		Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
-		Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
-	}
+	var in rtcOfferIn
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if !rtcOS {
-		fail(w, 400, "screen sharing over WebRTC needs a Windows PC")
+	res, code, msg := a.rtcOpen(in, c.Name, "")
+	if code != 0 {
+		fail(w, code, msg)
 		return
 	}
+	a.auditLog(c, "remote screen", "WebRTC session "+res["id"].(string), true)
+	writeJSON(w, 200, res)
+}
+
+// rtcOpen answers a viewer's offer and starts the capture on the PC. who is the viewer's name;
+// play is set for a Play Together guest (after 1.0.2): the screen and controllers only.
+// On failure it gives the HTTP status and the reason.
+func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, string) {
+	if !rtcOS {
+		return nil, 400, "screen sharing over WebRTC needs a Windows PC"
+	}
 	if !a.helper.connected() && a.rtcAgentSession() < 0 {
-		fail(w, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there")
-		return
+		return nil, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there"
 	}
 	n := 0
 	rtcSessions.Range(func(_, _ any) bool { n++; return true })
 	if n >= 4 {
-		fail(w, 429, "four people are already viewing this screen")
-		return
+		return nil, 429, "four people are already viewing this screen"
 	}
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(8*time.Second, 25*time.Second, 2*time.Second)
@@ -262,10 +284,10 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: iceForPion(ice)})
 	if err != nil {
-		fail(w, 500, err.Error())
-		return
+		return nil, 500, err.Error()
 	}
-	s := &rtcSession{id: randHex(8), user: c.Name, pc: pc, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now()}
+	s := &rtcSession{id: randHex(8), user: who, pc: pc, input: make(chan string, 256), ready: make(chan struct{}), started: time.Now(),
+		play: play, pad: make(chan []byte, 64)}
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		switch dc.Label() {
 		case "screen":
@@ -273,7 +295,20 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.screen = dc
 			s.mu.Unlock()
 			dc.SetBufferedAmountLowThreshold(512 << 10)
+		case "pad":
+			s.mu.Lock()
+			s.padDC = dc
+			s.mu.Unlock()
+			dc.OnMessage(func(m webrtc.DataChannelMessage) { s.onPad(dc, m) })
 		case "input":
+			if play != "" { // a guest's mouse, keys and clipboard are never taken
+				dc.OnMessage(func(m webrtc.DataChannelMessage) {
+					if m.IsString && string(m.Data) == `{"t":"bye"}` {
+						go s.close("the viewer closed it")
+					}
+				})
+				return
+			}
 			dc.OnMessage(func(m webrtc.DataChannelMessage) {
 				// clipboard text (0.7.4) may be longer than an input event
 				if !m.IsString || len(m.Data) > 4096 && !(len(m.Data) <= 64<<10 && strings.HasPrefix(string(m.Data), `{"t":"clip"`)) {
@@ -305,8 +340,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	})
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: in.SDP}); err != nil {
 		pc.Close()
-		fail(w, 400, "the viewer's offer was not understood: "+err.Error())
-		return
+		return nil, 400, "the viewer's offer was not understood: " + err.Error()
 	}
 	// 0.7.6: a viewer that asks for video gets the picture as H.264 (Media Foundation on the
 	// PC); the JPEG frames on the "screen" channel stay as the fallback
@@ -347,14 +381,12 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	ans, err := pc.CreateAnswer(nil)
 	if err != nil {
 		pc.Close()
-		fail(w, 500, err.Error())
-		return
+		return nil, 500, err.Error()
 	}
 	gather := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(ans); err != nil {
 		pc.Close()
-		fail(w, 500, err.Error())
-		return
+		return nil, 500, err.Error()
 	}
 	select {
 	case <-gather:
@@ -366,6 +398,9 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"quality": clampInt(in.Quality, 20, 95, 60), "monitor": in.Monitor, "cursor": in.Cursor == nil || *in.Cursor}
 	if s.audio != nil {
 		ov["audio"] = true
+	}
+	if play != "" {
+		ov["play"] = true
 	}
 	if s.video != nil {
 		ov["codec"] = vcodec
@@ -387,11 +422,11 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		s.mu.Lock()
 		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
 		s.mu.Unlock()
-		if stop, err := a.rtcStartAgent(s.id, port, opts, c.Name, as); err == nil {
+		if stop, err := a.rtcStartAgent(s.id, port, opts, who, as); err == nil {
 			s.mu.Lock()
 			s.stopAgt = stop
 			s.mu.Unlock()
-			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Body: c.Name, Session: as})
+			a.helper.add(HelperCmd{Type: "rtc-notice", Text: s.id, Body: rtcNoticeName(who, play), Session: as})
 		} else {
 			logf("remote screen: the agent did not start (%v); using the tray app", err)
 		}
@@ -405,10 +440,9 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		s.session = sess
 		s.mu.Unlock()
 		a.helper.add(HelperCmd{Type: "rtc-start", Text: s.id, Cmd: string(opts), Session: sess, Action: strconv.Itoa(port),
-			Body: c.Name})
+			Body: who})
 	}
-	a.auditLog(c, "remote screen", "WebRTC session "+s.id, true)
-	logf("remote screen: %s opened session %s", c.Name, s.id)
+	logf("remote screen: %s opened session %s", who, s.id)
 	go func() { // the helper did not come: tell the viewer and end it
 		s.mu.Lock()
 		agt := s.stopAgt != nil
@@ -434,7 +468,7 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				s.mu.Lock()
 				s.session = sess
 				s.mu.Unlock()
-				a.helper.add(HelperCmd{Type: "rtc-start", Text: s.id, Cmd: string(opts), Session: sess, Action: strconv.Itoa(port), Body: c.Name})
+				a.helper.add(HelperCmd{Type: "rtc-start", Text: s.id, Cmd: string(opts), Session: sess, Action: strconv.Itoa(port), Body: who})
 			}
 		}
 		select {
@@ -450,7 +484,52 @@ func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.close("the tray app did not answer")
 		}
 	}()
-	writeJSON(w, 200, map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id})
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id}, 0, ""
+}
+
+func rtcNoticeName(who, play string) string {
+	if play != "" {
+		return who + " (Play Together)"
+	}
+	return who
+}
+
+// onPad: one message on the "pad" channel. [P]: a controller's state (20 bytes), passed on
+// unless an older one than the last arrived (the channel is unordered); [T]: a ping, sent
+// straight back so the viewer sees the delay to this PC.
+func (s *rtcSession) onPad(dc *webrtc.DataChannel, m webrtc.DataChannelMessage) {
+	if m.IsString || len(m.Data) == 0 || len(m.Data) > 64 {
+		return
+	}
+	d := m.Data
+	switch d[0] {
+	case 'T':
+		dc.Send(d)
+	case 'P':
+		if len(d) < 20 {
+			return
+		}
+		i := d[1] & 3
+		seq := uint16(d[2]) | uint16(d[3])<<8
+		if s.padHas[i] && int16(seq-s.padSeq[i]) <= 0 && d[16]&1 == 0 {
+			return // late or a repeat
+		}
+		s.padHas[i], s.padSeq[i] = true, seq
+		b := append([]byte(nil), d[:20]...)
+		select {
+		case s.pad <- b:
+		default: // full: the oldest goes, the newest state matters
+			select {
+			case <-s.pad:
+			default:
+			}
+			select {
+			case s.pad <- b:
+			default:
+			}
+		}
+		s.padN.Add(1)
+	}
 }
 
 // rtcAddAudio adds the PC's sound track (Opus, stereo) to the answer.
@@ -540,9 +619,21 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		close(s.ready)
 		done := make(chan struct{})
-		go func() { // input from the viewer to the helper
+		go func() { // input from the viewer to the helper (controllers first, as binary)
 			for {
 				select {
+				case p := <-s.pad:
+					if websocket.Message.Send(ws, p) != nil {
+						return
+					}
+					continue
+				default:
+				}
+				select {
+				case p := <-s.pad:
+					if websocket.Message.Send(ws, p) != nil {
+						return
+					}
 				case m := <-s.input:
 					if websocket.Message.Send(ws, m) != nil {
 						return
@@ -569,6 +660,16 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 				if s.video.WriteSample(media.Sample{Data: msg[1:], Duration: d}) == nil {
 					s.frames.Add(1)
 					s.bytes.Add(int64(len(msg)))
+				}
+				continue
+			}
+			// after 1.0.2: a game made a controller rumble: [R][index][large][small] to the viewer
+			if len(msg) == 4 && msg[0] == 'R' {
+				s.mu.Lock()
+				pdc := s.padDC
+				s.mu.Unlock()
+				if pdc != nil && pdc.ReadyState() == webrtc.DataChannelStateOpen {
+					pdc.Send(msg)
 				}
 				continue
 			}

@@ -1,6 +1,7 @@
 "use strict";
 // after 1.0.2: game controllers held in this browser, sent to a Cluster Node as virtual Xbox 360
-// controllers (usbip_vpad.go). Shared by the USB over IP guest page and Play Together.
+// controllers (usbip_vpad.go), for the USB over IP guest page (Play Together has its own, in
+// play-guest.html). Any page can use it:
 //
 //   const link=ATPad.connect({iceServers, offer:sdp=>fetch(...).then(j=>j.sdp), wsUrl, mode,
 //                            onStatus:s=>{}, onPad:(idx,info)=>{}});

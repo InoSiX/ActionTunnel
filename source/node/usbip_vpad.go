@@ -13,8 +13,10 @@ package main
 // never moves a stick backwards and nothing waits for a lost one. The PC's driver asks for the
 // next report and is answered as soon as the state changes (no polling delay of our own).
 //
-// Play Together reuses this: openPad gives a controller, applyWire feeds it, and the rumble the
-// game asks for comes back through onRumble.
+// openPad gives a controller, applyWire feeds it, and the rumble the game asks for comes back
+// through onRumble. Play Together (play.go) has its own path on Windows PCs (the tray helper and
+// ViGEmBus, beside the screen it shares); this one needs no signed-in desktop and also works on
+// Linux, so it can stand in where that one cannot.
 
 import (
 	"encoding/binary"
