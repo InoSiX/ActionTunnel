@@ -44,6 +44,8 @@ namespace ActionTunnel.Desktop
         public string Error { get; private set; } = "";
         public bool Failed { get; private set; }
         public bool HasFrame { get; private set; }
+        /// <summary>After 1.0.3: H.265 (HEVC) from the graphics card's HEVC encoder instead of H.264.</summary>
+        public bool Hevc { get; private set; }
         public double CapMs { get; private set; }
         public double EncMs { get; private set; }
         public bool IsBusy { get { lock (poolLock) return inFlightSlots.Count > 0 || pendingSlots.Count > 0; } }
@@ -254,6 +256,7 @@ namespace ActionTunnel.Desktop
         static Guid MF_MT_SUBTYPE = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
         static Guid MFMediaType_Video = new Guid("73646976-0000-0010-8000-00aa00389b71");
         static Guid MFVideoFormat_H264 = new Guid("34363248-0000-0010-8000-00aa00389b71");
+        static Guid MFVideoFormat_HEVC = new Guid("43564548-0000-0010-8000-00aa00389b71");
         static Guid MFVideoFormat_NV12 = new Guid("3231564e-0000-0010-8000-00aa00389b71");
         static Guid MF_MT_AVG_BITRATE = new Guid("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
         static Guid MF_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
@@ -302,7 +305,7 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75)
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false)
         {
             why = "";
             if (monitor < 0) { why = "all screens mode uses software capture"; return null; }
@@ -313,7 +316,7 @@ namespace ActionTunnel.Desktop
             var zc = new ZeroCopyH264
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds,
-                DrawCursor = drawCursor, Quality = quality, fps = fps, bitrate = bitrate
+                DrawCursor = drawCursor, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc
             };
             try
             {
@@ -548,13 +551,15 @@ namespace ActionTunnel.Desktop
             Check(Fn<D_ResetDev>(devMgr, 7)(devMgr, device, resetToken), "IMFDXGIDeviceManager::ResetDevice");
 
             var inInfo = new MFT_REGISTER_TYPE_INFO { Major = MFMediaType_Video, Sub = MFVideoFormat_NV12 };
-            var outInfo = new MFT_REGISTER_TYPE_INFO { Major = MFMediaType_Video, Sub = MFVideoFormat_H264 };
+            var outSub = Hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+            string cn = Hevc ? "H.265" : "H.264";
+            var outInfo = new MFT_REGISTER_TYPE_INFO { Major = MFMediaType_Video, Sub = outSub };
             Check(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-                ref inInfo, ref outInfo, out var activates, out uint count), "MFTEnumEx(hardware H.264)");
+                ref inInfo, ref outInfo, out var activates, out uint count), $"MFTEnumEx(hardware {cn})");
             if (count == 0 || activates == IntPtr.Zero)
             {
                 if (activates != IntPtr.Zero) CoTaskMemFree(activates);
-                throw new InvalidOperationException("no hardware H.264 encoder MFT found");
+                throw new InvalidOperationException($"no hardware {cn} encoder MFT found");
             }
 
             IntPtr chosen = IntPtr.Zero;
@@ -576,7 +581,7 @@ namespace ActionTunnel.Desktop
                 if (pick < 0) pick = 0;
 
                 chosen = Marshal.ReadIntPtr(activates, pick * IntPtr.Size);
-                chosenName = ReadStringAttr(chosen, ref MFT_FRIENDLY_NAME_Attribute) ?? "Hardware H.264 MFT";
+                chosenName = ReadStringAttr(chosen, ref MFT_FRIENDLY_NAME_Attribute) ?? $"Hardware {cn} MFT";
                 var mftIid = IID_IMFTransform;
                 Check(Fn<D_ActivateObj>(chosen, 33)(chosen, ref mftIid, out mft), $"ActivateObject({chosenName})");
                 EncoderName = chosenName;
@@ -613,15 +618,16 @@ namespace ActionTunnel.Desktop
             Check(Fn<D_MftProcMsg>(mft, 23)(mft, MFT_MESSAGE_SET_D3D_MANAGER, devMgr), "MFT_MESSAGE_SET_D3D_MANAGER");
 
             // Output type first (Baseline profile 66 for widest WebRTC decode support; retry without profile if rejected)
-            IntPtr ot = CreateMediaType(MFVideoFormat_H264, bitrate, 66);
+            // HEVC: Main profile (eAVEncH265VProfile_Main_420_8 = 1), what WebRTC decoders take
+            IntPtr ot = CreateMediaType(outSub, bitrate, Hevc ? 1 : 66);
             try
             {
                 int hr = Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0);
                 if (hr < 0)
                 {
                     Marshal.Release(ot);
-                    ot = CreateMediaType(MFVideoFormat_H264, bitrate, 0);
-                    Check(Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0), "SetOutputType(H264)");
+                    ot = CreateMediaType(outSub, bitrate, 0);
+                    Check(Fn<D_MftSetType>(mft, 16)(mft, 0, ot, 0), Hevc ? "SetOutputType(HEVC)" : "SetOutputType(H264)");
                 }
             }
             finally { Marshal.Release(ot); }
@@ -652,7 +658,7 @@ namespace ActionTunnel.Desktop
                 SetCodecU32(CODECAPI_AVEncCommonQualityVsSpeed, 0u);           // favor speed/lowest latency on iGPU
                 SetCodecU32(CODECAPI_AVEncMPVGOPSize, (uint)(fps * 4));
                 SetCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);        // 0 B-frames for minimal latency
-                SetCodecBool(CODECAPI_AVEncH264CABACEnable, false);            // Baseline disallows CABAC
+                if (!Hevc) SetCodecBool(CODECAPI_AVEncH264CABACEnable, false); // Baseline disallows CABAC (HEVC always uses it)
             }
 
             UpdateOutputInfo();
@@ -789,6 +795,10 @@ namespace ActionTunnel.Desktop
                 try
                 {
                     long lastPresent = Marshal.ReadInt64(info, 0);
+                    // after 1.0.3: a pointer-only update before the first real picture carries a
+                    // texture that was never drawn (black): the sign-in screen stayed black, since a
+                    // still screen presents nothing new. Wait for a real picture instead.
+                    if (lastPresent == 0 && !HasFrame) return 0;
                     if (lastPresent == 0 && HasFrame && !force && !moved && !keepalive && !repeatStatic) return 0;
 
                     if (lastPresent == 0 && HasFrame)
@@ -1072,7 +1082,7 @@ namespace ActionTunnel.Desktop
                         {
                             var raw = new byte[len];
                             Marshal.Copy(p, raw, 0, (int)len);
-                            var frame = H264Encoder.WithHeaders(raw, seqHeader, ref inband);
+                            var frame = Hevc ? H264Encoder.WithHeadersHevc(raw, seqHeader, ref inband) : H264Encoder.WithHeaders(raw, seqHeader, ref inband);
                             // Drop oldest if consumer falls way behind so latency stays low
                             while (outq.Count >= 8 && outq.TryDequeue(out _)) { }
                             outq.Enqueue(frame);

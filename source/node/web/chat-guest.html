@@ -79,7 +79,7 @@ function draw(){
     <form id="lf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
      <label class="fld"><span>Username</span><input type="text" id="lu" maxlength="32" autocomplete="username" required autofocus></label>
      <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
-     <button class="btn pri">Sign in to chat</button></form>
+     <button class="btn pri" style="justify-content:center">Sign in to chat</button></form>
     <p class="crit small">${esc(C.err)}</p>
     <p class="xs muted" style="margin-top:8px">Have a full Action Tunnel account? <a href="/#/activities/chat">Open Action Tunnel</a>.</p></div>`;
    $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;C.err="";

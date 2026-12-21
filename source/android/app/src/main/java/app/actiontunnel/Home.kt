@@ -356,7 +356,7 @@ fun TileLabel(t: String) = Text(t, fontSize = 11.sp, color = muted(), maxLines =
 
 @Composable
 fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    Column(modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
+    Column(modifier.fillMaxWidth().heightIn(min = 75.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
@@ -457,10 +457,11 @@ fun HomeTile(n: JSONObject, def: TileDef, onOpen: () -> Unit, onPower: () -> Uni
         }
         "remote" -> TileBox(onClick = { remote(n, 3389) }) {
             TileLabel("Remote desktop")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // each word stays whole: with large text the last one goes to the next line
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (n.s("os") == "windows") Text("WebRTC", Modifier.clickable { openRtc(n.s("id")) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 if (n.s("os") == "windows") Text("RDP", Modifier.combinedClickable(onLongClick = { RemoteDesktop.ask = n }, onClick = { remote(n, 3389) }), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                Text("VNC", Modifier.clickable { remote(n, 5900) }, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                Text("VNC", Modifier.clickable { remote(n, 5900) }, maxLines = 1, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
         }
         "web" -> TileBox(onClick = { openWebUI(n) }) {
@@ -750,12 +751,11 @@ fun MonitorScreen() {
                     x.a("physDisks").objs().forEach { p ->
                         // SMART status sits beside the drive name
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.s("name"), Modifier.weight(1f, fill = false), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(p.s("name"), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.width(6.dp))
                             val ok = p.s("health") == "healthy"
                             Pill(if (ok) "SMART OK" else cap(p.s("health")), if (ok) good() else if (p.s("health") == "unknown") muted() else crit())
-                            Spacer(Modifier.weight(1f))
-                            if (p.d("temp") > 0) Text(temp(p.d("temp")), fontSize = 13.sp, color = tempColor(p.d("temp")))
+                            if (p.d("temp") > 0) Text(temp(p.d("temp")), Modifier.padding(start = 8.dp), fontSize = 13.sp, color = tempColor(p.d("temp")))
                         }
                     }
                 }
@@ -898,7 +898,7 @@ fun PhoneCard() {
         Fold("phone", "This phone", if (b.i("percent", -1) >= 0) "${b.i("percent")}%${if (b.b("charging")) " ⚡" else ""}" else "") {
             Text("${p.s("model")} · Android ${p.s("android")} · app ${p.s("app")}", color = muted(), fontSize = 12.sp)
             if (b.i("percent", -1) >= 0) {
-                Bar(b.i("percent") / 100.0)
+                Bar(b.i("percent") / 100.0, warnAt = 2.0) // a full battery is good: never red
                 KV("Battery", "${b.i("percent")}%" + (if (b.b("charging")) ", charging" + (if (b.s("plug").isNotEmpty()) " (${b.s("plug")})" else "") else "") + " · " + temp(b.d("temp")),
                     if (b.i("percent") < 15 && !b.b("charging")) crit() else Color.Unspecified)
                 KV("Battery health", cap(b.s("health")), if (b.s("health") != "good") warnC() else Color.Unspecified)

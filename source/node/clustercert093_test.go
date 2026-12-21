@@ -103,6 +103,16 @@ func TestRTCPickCodec(t *testing.T) {
 	}
 	if got := rtcPickCodec("av1", "v=0\r\nm=video 9 X 102\r\na=rtpmap:102 H264/90000\r\n", []string{"av1", "h264"}); got != "h264" {
 		t.Fatalf("viewer without AV1: %q", got)
+	}	// after 1.0.3: H.265 only when the viewer's offer has it
+	h265 := sdp + "a=rtpmap:49 H265/90000\r\n"
+	if got := rtcPickCodec("h265", h265, []string{"h265", "h264"}); got != "h265" {
+		t.Fatalf("H.265 asked and offered: %q", got)
+	}
+	if got := rtcPickCodec("h265", sdp, []string{"h265", "h264"}); got != "h264" {
+		t.Fatalf("viewer without H.265: %q", got)
+	}
+	if c, ok := rtcCodecMime("h265"); !ok || c.MimeType != "video/H265" {
+		t.Fatalf("H.265 track type: %v %v", c, ok)
 	}
 }
 

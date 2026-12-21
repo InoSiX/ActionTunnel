@@ -404,7 +404,7 @@ fun DeployScreen() {
             Card(padding = 14) {
                 Text("QR codes", fontWeight = FontWeight.SemiBold)
                 Text("After installing, the new device needs the cluster's address and someone to sign in.", color = muted(), fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton({ deployQr = "site" }) { Text("Site address") }
                     OutlinedButton({ deployQr = "login" }) { Text("Sign in as a user") }
                     if (AppState.canAny("devices.pair")) OutlinedButton({ deployQr = "pair" }) { Text("Join a device") }
@@ -419,7 +419,7 @@ fun DeployScreen() {
                     Icon(deployIcon(it.s("icon")), null, tint = MaterialTheme.colorScheme.primary); Gap(10)
                     Column(Modifier.weight(1f)) {
                         Text(it.s("label").ifEmpty { it.s("name") }, fontWeight = FontWeight.SemiBold)
-                        Text("${if (dir) "${it.a("files").length()} files · " else ""}${bytes(it.l("size"))}", color = muted(), fontSize = 12.sp)
+                        Text("${if (dir) "${it.a("files").length().let { c -> if (c == 1) "1 file" else "$c files" }} · " else ""}${bytes(it.l("size"))}", color = muted(), fontSize = 12.sp)
                     }
                     IconButton({ deployDownload(ctx, it.s("file").ifEmpty { it.s("path") }, it.s("name") + if (dir && !single) ".zip" else "") }) { Icon(Icons.Outlined.Download, if (dir && !single) "Download as zip" else "Download") }
                     IconButton({ deployShare(ctx, it.s("package").ifEmpty { it.s("file").ifEmpty { it.s("path") } }, it.s("label").ifEmpty { it.s("name") }) }) { Icon(Icons.Outlined.Share, "Share a link") }

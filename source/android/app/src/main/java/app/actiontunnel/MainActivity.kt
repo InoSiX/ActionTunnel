@@ -606,10 +606,11 @@ fun LoginScreen() {
             busy = true; err = ""
             scope.launch { try { AppState.loginQr(t) } catch (e: Exception) { failed(e) } finally { busy = false } }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ scope.launch { withCode(Act.scan?.invoke(), "That isn't an Action Tunnel sign-in code.") } }, Modifier.weight(1f), enabled = !busy) {
+        // one row each: side by side the first one broke over two lines
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton({ scope.launch { withCode(Act.scan?.invoke(), "That isn't an Action Tunnel sign-in code.") } }, Modifier.fillMaxWidth(), enabled = !busy) {
                 Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in with a QR code") }
-            OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, enabled = !busy) { Text("From a photo") }
+            OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Sign in from a photo of the code") }
         }
         if (unpaired) Card(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

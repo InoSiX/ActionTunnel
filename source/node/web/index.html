@@ -67,7 +67,7 @@ label.chk input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
 .col{display:flex;flex-direction:column;gap:10px;min-width:0}
 .grow{flex:1;min-width:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:12px;align-items:start}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
 .tile{background:var(--raised);border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .tile b{font-size:22px;font-variant-numeric:tabular-nums;font-weight:650;overflow-wrap:anywhere;line-height:1.2}
@@ -173,7 +173,7 @@ body.has-sc #adocks{right:92px}
 .qbdisks svg{flex:none}
 .umenu{position:absolute;z-index:5;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:4px;display:flex;flex-direction:column;min-width:170px}
 .umenu button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:8px;display:flex;gap:8px;align-items:center;color:var(--text)}.umenu button:hover{background:var(--raised)}.umenu button.crit{color:var(--crit)}
-.ugroups{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:12px}.ugrp{border:1px solid var(--line);border-radius:12px;padding:6px 12px 12px;margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}.ugrp>legend{display:flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;color:var(--text)}.ugrp>legend svg{color:var(--accent)}.ugb{justify-content:space-between;width:100%}
+.ugroups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin-top:12px}.ugrp{border:1px solid var(--line);border-radius:12px;padding:6px 12px 12px;margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}.ugrp>legend{display:flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;color:var(--text)}.ugrp>legend svg{color:var(--accent)}.ugb{justify-content:space-between;width:100%}
 .wtg{display:grid;grid-template-columns:minmax(0,1fr) 300px;height:100%;min-height:0}.wtv{display:flex;flex-direction:column;min-width:0;min-height:0;background:#000}
 .wtstage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000}.wtstage video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain}
 .wtstage.wtaud video{position:absolute;width:1px;height:1px;opacity:0}.wtart{display:flex;flex-direction:column;align-items:center;gap:12px;color:#ddd;text-align:center;padding:16px}.wtart svg{color:var(--accent)}
@@ -345,7 +345,7 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .tile-ph{position:absolute;left:0;top:0;border:2px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,transparent);transition:transform .12s}
 .mgrid .tile .big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.mgrid .tile .li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;align-items:center;min-width:0}.mgrid .tile .li>:first-child{min-width:0;max-width:100%}.mgrid .tile .li>:last-child{flex-shrink:0;white-space:nowrap;margin-left:auto}
 /* 0.7.6 */
-.sigrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}.sigrid .card{padding:10px 12px;min-width:0}.sigrid .kv{grid-template-columns:minmax(0,auto) minmax(55%,1fr);gap:6px 12px}.sigrid .kv dt{color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.sigrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:10px}.sigrid .card{padding:10px 12px;min-width:0}.sigrid .kv{grid-template-columns:minmax(0,auto) minmax(55%,1fr);gap:6px 12px}.sigrid .kv dt{color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .mgrid .tile .tb2.sc{padding-right:8px}
 /* 0.8.8: tiles that show a fixed set of values scale to their size and never scroll; a list
    scrolls only when it really overflows (a pixel or two from rounding is clipped) */
@@ -421,7 +421,7 @@ body.framed #winbar{app-region:no-drag;-webkit-app-region:no-drag}body.framed #a
 .mgrid .tile{background:var(--surface)}.mgrid .tile b{font-size:inherit;font-weight:600}
 /* Home tiles */
 .lbl{color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.04em}
-.hcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px;align-items:start}
+.hcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start}
 .hdev{display:flex;flex-direction:column;gap:8px;min-width:0}
 .dhead{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px}.dhead b{font-size:15px}.dhead .ico{width:28px;height:28px;color:var(--accent)}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -490,14 +490,19 @@ body.popwin .awin.popfill .awh{cursor:default}
 .qbdrop{display:flex;align-items:center;justify-content:center;min-height:64px;border:2px dashed var(--line);border-radius:10px;color:var(--muted);cursor:pointer;text-align:center;padding:10px}
 .qbdrop:hover,.qbdrop.over{border-color:var(--accent);color:var(--text)}.qbdrop u{color:var(--accent)}
 .op-top{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}.opcam{border:1px solid var(--line);border-radius:10px;padding:0;background:#000;width:220px;min-height:124px;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:zoom-in}.opcam img{width:100%;display:block}.opcam img:not([src]){display:none}
-.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
 .dbox{min-height:0}.dbox .dout{flex:1;min-height:90px;max-height:none;overflow:auto}.dbox .f.dnum{flex:0 0 104px}div.dout{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
 .shellc .shout{height:min(56vh,520px);max-height:none;background:#0b0d0f;color:#d6dde4;border-color:#1f262c;font-size:12.5px;line-height:1.4}
+<<<<<<< HEAD
 .rdbs{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.rdside{flex:0 0 30px;width:30px;display:flex;justify-content:center}.rdside>.icon{width:30px}.rdb{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}
 .rdsub{border-top:0;padding-top:0;min-height:30px}.rdseg{display:flex;flex:1 1 0;min-width:0;gap:2px;padding:2px;border:1px solid var(--line);border-radius:999px}.rdseg .btn{flex:1 1 0;min-width:0;justify-content:center;padding:2px 6px;min-height:26px;border-radius:999px}.rdk{flex:0 0 132px}.warnc{color:var(--warn)}
 .rdgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;align-items:start}.rdtile{padding:14px}.rdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-height:34px;border-top:1px solid var(--line);padding-top:6px}.rdk{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0;white-space:nowrap}
+=======
+.rdbs{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.rdside{flex:0 0 30px;width:30px;display:flex;justify-content:center}.rdside>.icon{width:30px}.rdb{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}.rdk{flex:0 0 132px}.warnc{color:var(--warn)}
+.rdgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:12px;align-items:start}.rdtile{padding:14px}.rdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-height:34px;border-top:1px solid var(--line);padding-top:6px}.rdk{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0;white-space:nowrap}
+>>>>>>> 9d8dea4 (Layout pass: units stay with their numbers, no clipped or overlapping text on web and Android)
 .rdgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:minmax(124px,auto);gap:10px}.rdt{height:100%}.rdt .prow{margin-top:auto}
-.depgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:minmax(112px,1fr);gap:12px}.depbox{height:100%}
+.depgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));grid-auto-rows:minmax(112px,1fr);gap:12px}.depbox{height:100%}
 .fdevs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
 .fdev{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:84px;max-width:150px;padding:7px 4px 5px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);font-size:11px;position:relative}
 .fdev span{max-width:140px}.fdev small{font-size:9.5px;opacity:.75;font-weight:400;line-height:1}.fdev:hover{border-color:var(--muted);color:var(--text)}.fdev[aria-checked=true]{border-color:var(--accent);color:var(--text);background:var(--raised);font-weight:600}.fdev[aria-checked=true] svg{color:var(--accent)}.fdev .dot{position:absolute;top:5px;right:6px}
@@ -518,7 +523,7 @@ tr.fdover td{background:color-mix(in srgb,var(--accent) 18%,transparent)!importa
 @media (max-width:820px){.qbdrop{display:flex;align-items:center;justify-content:center;min-height:64px;border:2px dashed var(--line);border-radius:10px;color:var(--muted);cursor:pointer;text-align:center;padding:10px}
 .qbdrop:hover,.qbdrop.over{border-color:var(--accent);color:var(--text)}.qbdrop u{color:var(--accent)}
 .op-top{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}.opcam{border:1px solid var(--line);border-radius:10px;padding:0;background:#000;width:220px;min-height:124px;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:zoom-in}.opcam img{width:100%;display:block}.opcam img:not([src]){display:none}
-.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
 .dbox{min-height:0}.dbox .dout{flex:1;min-height:90px;max-height:none;overflow:auto}.dbox .f.dnum{flex:0 0 104px}div.dout{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
 .shellc .shout{height:min(56vh,520px);max-height:none;background:#0b0d0f;color:#d6dde4;border-color:#1f262c;font-size:12.5px;line-height:1.4}
 #busyring{bottom:84px}}
@@ -760,6 +765,38 @@ html.skin-inpane,html.skin-inpane body{background:transparent!important}
 @media (max-width:520px){.navbf .btn.icon{width:28px}}
 .devib{position:relative}.devib.warn{color:var(--warn)}.devib .ibdot{position:absolute;top:-3px;right:-3px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--warn);color:var(--surface);font-size:10px;font-weight:700;line-height:15px;text-align:center}
 .devib .ibdot.spin{min-width:0;width:11px;height:11px;padding:0;background:none;border-width:2px}
+/* layout pass after 1.0.3: a number keeps its unit, words are never cut in half, and rows with
+   controls wrap instead of squeezing the name out */
+:is(.tmt,.ndev,#ocon,#onames,#oev) :is(td.small,td .small,td .xs){overflow-wrap:break-word}.audt td:nth-child(-n+3){white-space:nowrap}.scroll td.small{min-width:72px}#maplegend svg,#maplegend .dot{flex:none}
+.hgrid .htile{container-type:inline-size}
+.htile>b,.htile .fanrow b{max-width:100%;min-width:0;flex-wrap:wrap;gap:0 6px;line-height:1.15}
+.htile b .u,.htile b .nb,.htile .num{white-space:nowrap;flex:none}
+.htile>b.fitn{font-size:clamp(13px,17cqi,20px);gap:0 .3em}
+.htile .ghead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 8px;width:100%}
+.htile>.row.between{width:100%}
+.prow{gap:4px}.prow .btn{flex:1 1 30px;min-width:30px}
+.mgrid .tile .li>:only-child{margin-left:0}
+#depl{display:flex;flex-direction:column;gap:14px}#depl>*{margin:0!important}#depdeps:empty{display:none}
+#wolc{display:flex;flex-direction:column;gap:16px}#wolc:empty{display:none}
+.usbrow{flex-wrap:wrap}.usbrow>.grow{flex:1 1 200px}.usbrow .usbn{overflow-wrap:anywhere}.usbctl{display:flex;flex-wrap:wrap;gap:6px;flex:0 1 auto;margin-left:auto}.usbctl select{flex:1 1 130px;min-width:0;width:auto}
+.wrow{flex-wrap:wrap}.wrow>.grow{flex:1 1 220px;min-width:0}
+.tmt td.small{white-space:nowrap}.tmt .cmd{max-width:clamp(160px,24vw,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tm,.ndev{container-type:inline-size}
+@container (max-width:690px){.tmp td,.tmp th{padding-left:5px;padding-right:5px}.tmp .btn.sm{padding:0 7px}.tmp th:nth-child(2),.tmp td:nth-child(2),.tmp th:nth-child(3),.tmp td:nth-child(3){display:none}.ndev th:nth-child(2),.ndev td:nth-child(2),.ndev th:nth-child(3),.ndev td:nth-child(3){display:none}}
+.chhd>.ell{flex:1 1 auto}.chhd>.row{flex:0 1 auto;min-width:0}.chhd .swl .xs{white-space:nowrap}
+@media (min-width:901px) and (max-width:1250px){.chatc{grid-template-columns:150px minmax(0,1fr) 150px}.chhd #chme{display:none}}
+@media (max-width:900px){.chhd #chme{display:none}}
+@media (max-width:480px){.chhd .btn span{display:none}}
+@media (max-width:700px){#oev table,#oev tbody,#oev tr,#oev td{display:block}#oev tr{position:relative;border-top:1px solid var(--line);padding:8px 0}#oev td{border:0;padding:2px 0}#oev td:nth-child(2){position:absolute;right:40px;top:6px}#oev td.r{position:absolute;right:0;top:2px}}
+.wolw .wolt b{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:break-word;max-width:100%}.wolw .woll{white-space:normal}
+.mgrid .tile .tb2>.center:has(>.ring){container-type:size;width:100%}@container (max-width:90px){.ring .rsub{display:none}.ring .rlbl{font-size:13px}.ring .rbig{font-size:21px}}
+.mgrid .tile .tb2:has(>.lcx){container-type:inline-size}@container (max-width:370px){.lcx{gap:0 8px}.lcx>:nth-child(2){order:3;flex:1 0 100%}}
+.wtpick-xw .xpanes,.wtpick-xw.xw .xpanes{grid-template-rows:minmax(0,1fr)!important}
+dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:flex-end}dialog .row>label.chk:has(~label.f),dialog .row>label.f~label.chk{align-self:flex-end;min-height:36px;margin:0 8px 0 2px}
+.mchk td:nth-child(2){overflow-wrap:normal;word-break:normal}
+@media (max-width:560px){.upkrow{flex-wrap:wrap}.upkrow>.upkn{flex:1 1 calc(100% - 60px)}.upkrow>.row{margin-left:auto}}
+.wtbar .wtpos,.wtbar .wtdur{white-space:nowrap;flex:none}
+.tmt td>b,.htile .lbl{overflow-wrap:anywhere}.tmt th:last-child{white-space:normal}
 </style>
 </head>
 <body>

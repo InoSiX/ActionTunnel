@@ -201,7 +201,7 @@ fun PhoneSummary(info: JSONObject, onRefresh: (() -> Unit)? = null) {
                 "Backed up" to info.l("at").let { if (it <= 0) "" else ago(it) },
             ).filter { it.second.isNotEmpty() }
             rows.forEach { (k, v) ->
-                Row { Text(k, fontSize = 12.sp, color = muted(), modifier = Modifier.width(96.dp)); Text(v, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Row { Text(k, fontSize = 12.sp, color = muted(), maxLines = 1, modifier = Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { 92.sp.toDp() })); Text(v, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
     }

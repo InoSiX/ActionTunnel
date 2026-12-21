@@ -111,7 +111,7 @@ namespace ActionTunnel.Desktop
         }
 
         /// <summary>The types of the NAL units in an Annex B frame.</summary>
-        static List<(int type, int start, int end)> Nals(byte[] f)
+        static List<(int type, int start, int end)> Nals(byte[] f, bool hevc = false)
         {
             var at = new List<int>(); // where each start code begins
             for (int i = 0; i + 3 <= f.Length; i++)
@@ -121,7 +121,7 @@ namespace ActionTunnel.Desktop
             {
                 int st = at[k], end = k + 1 < at.Count ? at[k + 1] : f.Length;
                 int hdr = st + (f[st + 2] == 1 ? 3 : 4);
-                if (hdr < end) l.Add((f[hdr] & 0x1F, st, end));
+                if (hdr < end) l.Add((hevc ? (f[hdr] >> 1) & 0x3F : f[hdr] & 0x1F, st, end));
             }
             return l;
         }
@@ -140,6 +140,22 @@ namespace ActionTunnel.Desktop
                 return f;
             }
             if (!idr) return f;
+            var h = inband != null && inband.Length > 0 ? inband : seqHeader;
+            if (h == null || h.Length == 0) return f;
+            var o = new byte[h.Length + f.Length]; Buffer.BlockCopy(h, 0, o, 0, h.Length); Buffer.BlockCopy(f, 0, o, h.Length, f.Length); return o;
+        }
+
+        /// <summary>After 1.0.3: the same for H.265: key frames (IDR 19/20, CRA 21) carry VPS, SPS and PPS (32-34).</summary>
+        internal static byte[] WithHeadersHevc(byte[] f, byte[] seqHeader, ref byte[] inband)
+        {
+            var n = Nals(f, true);
+            bool key = n.Exists(x => x.type >= 16 && x.type <= 21), ps = n.Exists(x => x.type == 33);
+            if (ps)
+            {
+                using (var ms = new MemoryStream()) { foreach (var x in n) if (x.type >= 32 && x.type <= 34) ms.Write(f, x.start, x.end - x.start); inband = ms.ToArray(); }
+                return f;
+            }
+            if (!key) return f;
             var h = inband != null && inband.Length > 0 ? inband : seqHeader;
             if (h == null || h.Length == 0) return f;
             var o = new byte[h.Length + f.Length]; Buffer.BlockCopy(h, 0, o, 0, h.Length); Buffer.BlockCopy(f, 0, o, h.Length, f.Length); return o;
