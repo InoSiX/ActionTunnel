@@ -480,6 +480,7 @@ fun RemoteScreen() {
     val nodes = AppState.nodes().filter { canRemote(it) && AppState.can("remote.desktop", it.s("id")) }
     val webs = AppState.nodes().filter { it.s("webUi").isNotEmpty() }
     var pick by remember { mutableStateOf<JSONObject?>(null) }
+    var usbFor by remember { mutableStateOf("") }
     // looked at again whenever the screen comes back (AVNC may have been installed meanwhile)
     val hasViewer = remember(AppState.foreground) { RemoteDesktop.vncViewerInstalled() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -521,6 +522,8 @@ fun RemoteScreen() {
                     if (RemoteDesktop.user(n.s("id")) != null) TextButton({ pick = null; RemoteDesktop.ask = n }, Modifier.fillMaxWidth()) { Text("Remote Desktop user name: " + RemoteDesktop.user(n.s("id")).orEmpty().ifEmpty { "none" }) }
                 }
                 OutlinedButton({ pick = null; remote(n, 5900) }, Modifier.fillMaxWidth()) { Text("VNC") }
+                // after 1.0.3: USB devices from the other devices plugged in to this one (USB over IP)
+                OutlinedButton({ pick = null; usbFor = n.s("id") }, Modifier.fillMaxWidth()) { Text("USB devices…") }
                 // 0.8.8: Raspberry Pi Connect, in the browser (connect.raspberrypi.com)
                 if (n.optJSONObject("vnc")?.optBoolean("pi") == true && n.optJSONObject("vnc")?.optString("piConnect") == "on")
                     OutlinedButton({ pick = null; openUrl("https://connect.raspberrypi.com/devices") }, Modifier.fillMaxWidth()) { Text("Raspberry Pi Connect") }
@@ -528,6 +531,7 @@ fun RemoteScreen() {
             }
         }, confirmButton = { TextButton({ pick = null }) { Text("Cancel") } })
     }
+    if (usbFor.isNotEmpty()) UsbPicker(usbFor, { usbFor = "" }) { AppState.toast(it) }
 }
 
 @Composable

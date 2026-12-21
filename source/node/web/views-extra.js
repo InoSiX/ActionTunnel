@@ -322,6 +322,9 @@ VIEWS.remote=async V=>{
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
     `<button type="button" class="btn sm ghost icon${vs.level==="warn"?" warnc":""}" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg(vs.level==="warn"?"warn":"info",14)}</button>`))}
+   // after 1.0.3: USB devices from anywhere in the cluster plugged in to this one (USB over IP),
+   // for whichever way in is used: the WebRTC window has the same button in its title bar
+   if(rd&&on)rows.push(rr("USB","usb",`<button class="btn sm rdb" data-act="usbFor" data-arg="${esc(n.id)}" title="Plug a USB device from this computer or another device in to ${esc(n.name)} (USB over IP)">Devices…</button>`,"USB devices from this computer or another device of the cluster, plugged in to this one over USB over IP"));
    // 0.8.8: Raspberry Pi Connect, Raspberry Pi's own remote screen and shell (connect.raspberrypi.com)
    if(on&&n.vnc&&n.vnc.pi&&(rd||can("devices.config",n.id))){const pc=n.vnc.piConnect;
     rows.push(rr("Pi Connect","globe",pc==="on"?`<a class="btn sm rdb" href="https://connect.raspberrypi.com/devices" target="_blank" rel="noopener noreferrer">Open</a>`:`<button class="btn sm rdb" data-act="piConnect" data-arg="${esc(n.id)}">Set up</button>`,"Raspberry Pi Connect: the Pi's screen and shell in a browser, through Raspberry Pi's own service",
