@@ -320,7 +320,13 @@ VIEWS.remote=async V=>{
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
    if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("monitor",13)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
-   if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
+   // after 1.0.3: Action Tunnel VNC (the device's own, built in): Smooth or Eco, then Connect
+   const vb=n.vnc&&n.vnc.builtin;
+   if(rd&&on&&vb&&vb.on&&vb.ready){const md=vncMode(n),vs=vncNote(n);
+    rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens your VNC viewer, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
+     `<button type="button" class="btn sm ghost icon" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg("info",14)}</button>`));
+    rows.push(`<div class="rdrow rdsub"><span class="rdk muted">Picture</span><span class="rdbs"><span class="rdseg" role="group" aria-label="Capture rate"><button type="button" class="btn sm ${md==="smooth"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="smooth" aria-pressed="${md==="smooth"}" title="30 pictures a second: for working on ${esc(n.name)}">Smooth</button><button type="button" class="btn sm ${md==="eco"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="eco" aria-pressed="${md==="eco"}" title="10 pictures a second: the least CPU on ${esc(n.name)}">Eco</button></span></span></div>`)}
+   else if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
     `<button type="button" class="btn sm ghost icon${vs.level==="warn"?" warnc":""}" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg(vs.level==="warn"?"warn":"info",14)}</button>`))}
    // after 1.0.3: USB devices from anywhere in the cluster plugged in to this one (USB over IP),
    // for whichever way in is used: the WebRTC window has the same button in its title bar
@@ -359,7 +365,13 @@ ACT.vncGet=async()=>{const r=await api("/api/vnc/packages");const p=r.packages;c
 // 0.8.8: what the device itself reports about VNC (vnc.go): which server, whether port 5900
 // answers and which sign-in it offers. Before this the (i) always said "TightVNC is not
 // installed", even where TightVNC was running.
+// after 1.0.3: Smooth or Eco for Action Tunnel VNC, remembered per device on this viewer
+function vncMode(n){let m="";try{m=localStorage.getItem("at_vncmode_"+n.id)||""}catch(e){}return m==="eco"||m==="smooth"?m:((n.vnc&&n.vnc.builtin&&n.vnc.builtin.mode)||"smooth")}
+ACT.vncMode=(id,b)=>{const m=b&&b.dataset.mode;if(m!=="eco"&&m!=="smooth")return;try{localStorage.setItem("at_vncmode_"+id,m)}catch(e){}
+ const t=b.closest(".rdseg");if(t)t.querySelectorAll("button").forEach(x=>{const on=x.dataset.mode===m;x.classList.toggle("pri",on);x.classList.toggle("ghost",!on);x.setAttribute("aria-pressed",on)})};
 function vncNote(n){const v=n.vnc,srv=v&&v.server;
+ const vb=v&&v.builtin;
+ if(vb&&vb.on&&vb.ready)return {level:"info",builtin:true,short:"Action Tunnel VNC on "+n.name,text:`<b>Action Tunnel VNC</b> is built into ${esc(n.name)}: nothing to install there and no password to type, because the connection only opens for people signed in to Action Tunnel with permission to control it. Any VNC viewer works (TigerVNC, RealVNC Viewer, Remmina, AVNC). The screen is read with <b>${esc(vb.capture||"screen capture")}</b>, and only the parts that change are sent.${vb.viewers?` ${vb.viewers} viewer${vb.viewers>1?"s are":" is"} connected now.`:""}`};
  if(!v)return {level:"info",short:"About VNC on "+n.name,text:`${esc(n.name)} runs an older version of Action Tunnel that does not say whether a VNC server is installed. Update it to see.`};
  if(!v.on&&!srv)return {level:"warn",short:"No VNC server on "+n.name,text:`No VNC server is installed on <b>${esc(n.name)}</b>, so VNC connections to it have nothing to reach.`,missing:true};
  if(!v.on)return {level:"warn",short:srv+" is installed but not running",text:`<b>${esc(srv)}</b> is installed on ${esc(n.name)} but nothing answers on port 5900. Start its service, or check that it listens on port 5900.`,off:true};
@@ -368,12 +380,27 @@ function vncNote(n){const v=n.vnc,srv=v&&v.server;
  const how=v.auth==="vnc"?"It asks for its VNC password when you connect.":v.auth==="user"?"It asks for a user name and password of that device when you connect. On Windows, TigerVNC Viewer or RealVNC Viewer can sign in to it; TightVNC Viewer can't.":v.auth==="none"?"It lets anyone in without a password; set one in its settings.":"";
  return {level:"info",short:srv+" is running on "+n.name,text:`<b>${esc(srv)}</b> is running on ${esc(n.name)} and accepts connections. ${how}`}}
 ACT.vncInfo=async id=>{const n=nodeById(id);if(!n)return;const vs=vncNote(n),v=n.vnc||{},win=n.os==="windows",cfg=can("devices.config",id);
+ if(v.builtin){await vncBuiltinDlg(n,vs,cfg);return}
  let act="";
  if((vs.missing||vs.off)&&v.pi&&cfg)act=`<button type="button" class="btn pri" data-act="vncPiOn" data-arg="${esc(id)}" style="align-self:flex-start">Turn on VNC on ${esc(n.name)}</button><p class="xs muted">The same switch as raspi-config › Interface Options › VNC. Raspberry Pi OS then asks for the Pi's user name and password.</p>`;
  else if(vs.missing&&win&&cfg)act=`<button type="button" class="btn pri" data-act="vncInstall" data-arg="${esc(id)}" style="align-self:flex-start">${svg("download",16)}Install TightVNC on ${esc(n.name)}</button><p class="xs muted">TightVNC is free (GPL). It installs as a service on ${esc(n.name)}; Action Tunnel shows the VNC password it sets.</p>`;
  else if(vs.missing&&!win)act=`<p class="small">On a Linux PC, install a VNC server, for example:</p>${copyField("x11vnc (X11 desktops)","sudo apt install -y x11vnc && x11vnc -storepasswd","sudo apt install -y x11vnc && x11vnc -storepasswd")}${copyField("wayvnc (Wayland desktops)","sudo apt install -y wayvnc","sudo apt install -y wayvnc")}`;
  if(vs.missing&&!act)act=`<a class="btn" href="https://www.tightvnc.com/download.php" target="_blank" rel="noopener noreferrer" style="align-self:flex-start">${svg("link",16)}TightVNC download page</a>`;
  await dialog({title:"VNC on "+n.name,cancel:"Close",body:`<p class="small">${vs.text}</p>${act}${v.types&&v.types.length?`<p class="xs muted">Sign-in types offered: ${esc(v.types.join(", "))}</p>`:""}`})};
+// after 1.0.3: Action Tunnel VNC's settings on a Linux device or Pi
+async function vncBuiltinDlg(n,vs,cfg){const id=n.id;let r={};try{r=await api("/api/vnc/builtin",undefined,undefined,id)}catch(e){}
+ const b=r.state||n.vnc.builtin,pw=r.password||"";
+ const why=!b.on?`<p class="small">Action Tunnel VNC is off on ${esc(n.name)}${b.other?`: VNC connections go to <b>${esc(b.other)}</b> instead`:""}.</p>`:!b.ready?`<p class="small warn">Action Tunnel VNC can't see the screen of ${esc(n.name)} yet. ${esc(b.error||"")}</p><p class="xs muted">It reads the screen of a Wayland desktop (Raspberry Pi OS Bookworm and later) or, without one, the display controller directly. A Pi with no screen connected and no desktop has nothing to show.</p>`:`<p class="small">${vs.text}</p>`;
+ const res=await dialog({title:"VNC on "+n.name,cancel:"Close",wide:true,ok:cfg?"Save":undefined,body:`${why}
+  <dl class="kv"><dt>Picture</dt><dd>${esc(b.capture||"none")}</dd>${b.other?`<dt>Also installed</dt><dd>${esc(b.other)}</dd>`:""}</dl>`,
+  fields:cfg?[{key:"on",label:"Use Action Tunnel VNC for VNC connections to "+n.name,type:"check",value:!!b.on},
+   {key:"mode",label:"Capture rate for viewers that don't choose (phones, direct)",type:"select",value:b.mode||"smooth",options:[["smooth","Smooth: 30 pictures a second"],["eco","Eco: 10 pictures a second, least CPU"]]},
+   {key:"lan",label:"Also let VNC viewers on the home network connect directly (port 5900, with a VNC password)",type:"check",value:!!b.lan}]:undefined});
+ if(!res||!cfg)return;
+ try{const o=await api("/api/vnc/builtin","POST",{on:!!res.on,mode:res.mode,lan:!!res.lan},id);await refreshSite();
+  if(res.lan&&o.password)await dialog({title:"Direct VNC on "+n.name,cancel:"Done",body:`<p class="small">Viewers on the home network can connect to ${esc(n.name)} on port 5900 with this password. Connections through Action Tunnel still need none.</p>${copyField("VNC password",o.password,o.password)}`});
+  else toast("Saved",3000);if(S.view==="remote")route()}
+ catch(e){toast(e.message,8000)}}
 ACT.vncInstall=async id=>{const n=nodeById(id);
  try{const r=await api("/api/deps/install","POST",{id:"tightvnc"},id);
   await dialog({title:"Installing TightVNC on "+n.name,cancel:"Close",body:`<p class="small">${esc(r.message||"TightVNC is being installed. The VNC row updates by itself once it runs.")}</p>${r.password?copyField("VNC password",r.password,r.password)+'<p class="xs muted">Keep it: VNC viewers ask for it. You can change it in TightVNC Server settings on the PC.</p>':""}`})}

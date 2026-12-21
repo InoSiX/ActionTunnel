@@ -68,6 +68,9 @@ func (a *App) hTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "a tunnel request needs Upgrade: at-tunnel")
 		return
 	}
+	if port == 5900 && a.vncServeTunnel(w, r, c) { // after 1.0.3: Action Tunnel VNC (atvnc.go)
+		return
+	}
 	d, err := dialDesktopPort(port)
 	if err != nil {
 		fail(w, 502, tunnelPorts[port]+" is not accepting connections on "+a.node.Name+". Turn it on from Tools › Remote desktop.")
@@ -85,7 +88,8 @@ func (a *App) hTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // openTunnel connects to the desktop port of another device in the site, through the
 // site's peer connection, on behalf of the signed-in user.
-func (a *App) openTunnel(c *Ctx, target string, port int) (io.ReadWriteCloser, error) {
+// mode: "smooth" or "eco" for Action Tunnel VNC, "" for the device's default.
+func (a *App) openTunnel(c *Ctx, target string, port int, mode string) (io.ReadWriteCloser, error) {
 	path := "/api/tunnel"
 	as, err := a.userAssert(c, target, "GET", path)
 	if err != nil {
@@ -95,7 +99,7 @@ func (a *App) openTunnel(c *Ctx, target string, port int) (io.ReadWriteCloser, e
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(context.Background(), "GET", "https://"+addr+path+"?port="+strconv.Itoa(port), nil)
+	req, err := http.NewRequestWithContext(context.Background(), "GET", "https://"+addr+path+"?port="+strconv.Itoa(port)+vncModeQuery(mode), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +153,7 @@ func (a *App) hTunnelRelay(w http.ResponseWriter, r *http.Request, c *Ctx, targe
 		fail(w, 403, "your account does not have permission for this (remote.desktop)")
 		return
 	}
-	up, err := a.openTunnel(c, target, port)
+	up, err := a.openTunnel(c, target, port, r.URL.Query().Get("mode"))
 	if err != nil {
 		fail(w, 502, err.Error())
 		return
@@ -171,6 +175,7 @@ type rdpListener struct {
 	port   int
 	last   time.Time
 	active int
+	mode   string // Action Tunnel VNC: smooth or eco, for the next connection
 }
 
 var rdpMu sync.Mutex
@@ -182,6 +187,7 @@ func (a *App) hRDPOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Node string
 		Port int
+		Mode string // after 1.0.3: Action Tunnel VNC's Smooth or Eco
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -224,6 +230,7 @@ func (a *App) hRDPOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		go a.serveRDP(key, l, c)
 	}
 	l.last = time.Now()
+	l.mode = in.Mode
 	lp := l.ln.Addr().(*net.TCPAddr).Port
 	rdpMu.Unlock()
 	addr := "127.0.0.1:" + strconv.Itoa(lp)
@@ -252,7 +259,10 @@ func (a *App) serveRDP(key string, l *rdpListener, c *Ctx) {
 			return
 		}
 		go func() {
-			up, err := a.openTunnel(c, l.target, l.port)
+			rdpMu.Lock()
+			mode := l.mode
+			rdpMu.Unlock()
+			up, err := a.openTunnel(c, l.target, l.port, mode)
 			if err != nil {
 				logf("remote desktop to %s: %v", l.target, err)
 				conn.Close()
@@ -343,4 +353,11 @@ func ownIPv4s() []string {
 		}
 	}
 	return append(priv, other...)
+}
+
+func vncModeQuery(mode string) string {
+	if mode == "smooth" || mode == "eco" {
+		return "&mode=" + mode
+	}
+	return ""
 }
