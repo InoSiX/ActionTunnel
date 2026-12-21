@@ -201,6 +201,9 @@ func (r *asusConn) appGet(hooks ...string) (map[string]json.RawMessage, error) {
 var (
 	asusHex      = regexp.MustCompile(`:\s*(0x[0-9a-fA-F]+)\s*([,}])`)
 	asusTrailing = regexp.MustCompile(`,\s*([}\]])`)
+	// GT-AX6000 firmware writes `{"memory_usage":"mem_total":"1048576",...}`: the object's
+	// opening brace is missing after the hook's name (one hook per answer when it happens)
+	asusNoBrace = regexp.MustCompile(`^\{\s*("\w+"\s*:\s*)("\w+"\s*:)`)
 )
 
 // asusParse reads an appGet answer, repairing the usual firmware mistakes.
@@ -215,6 +218,9 @@ func asusParse(b []byte) (map[string]json.RawMessage, error) {
 	t := strings.TrimSpace(string(fixed))
 	if !strings.HasPrefix(t, "{") { // a bare `"key":value` list without braces
 		t = "{" + strings.TrimSuffix(t, ",") + "}"
+	}
+	if asusNoBrace.MatchString(t) && strings.HasSuffix(t, "}") {
+		t = asusNoBrace.ReplaceAllString(t, "{$1{$2") + "}"
 	}
 	out = map[string]json.RawMessage{}
 	if json.Unmarshal([]byte(t), &out) == nil {
