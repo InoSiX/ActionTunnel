@@ -107,6 +107,7 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		a.power.pending = nil
 		a.power.mu.Unlock()
+		a.sharePrompt()
 		cancelPower()
 		a.helper.add(HelperCmd{Type: "warn-cancel"})
 		a.auditLog(c, "power.cancel", "", true)
@@ -158,6 +159,7 @@ func (a *App) stage(pp *PendingPower, st string, until int64) {
 	a.power.mu.Lock()
 	pp.Stage, pp.Until = st, until
 	a.power.mu.Unlock()
+	a.sharePrompt()
 }
 
 // hPowerState: the pending power action on this device and how the last one ended (0.7.0).
@@ -238,6 +240,7 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 	out := &PowerOutcome{ID: pp.ID, Action: pp.Action, State: "done", By: pp.By, Client: pp.Client, T: time.Now().Unix()}
 	a.power.last = out
 	a.power.mu.Unlock()
+	a.sharePrompt()
 	var err error
 	switch pp.Action {
 	case "lock", "displayoff":
@@ -272,12 +275,16 @@ func (a *App) runPower(pp *PendingPower, cancel chan struct{}, delay time.Durati
 			go a.watchSleep(out)
 		}
 		err = powerAction(pp.Action, warn, pp.Force)
+		if err == nil && runtime.GOOS == "windows" && (pp.Action == "shutdown" || pp.Action == "restart") {
+			go a.watchShutdown(out)
+		}
 	}
 	if err != nil {
 		a.power.mu.Lock()
 		out.State, out.Msg = "failed", err.Error()
 		a.power.mu.Unlock()
 		logf("power action %s failed: %v", pp.Action, err)
+		a.logPower(PowerLogEntry{Action: pp.Action, Result: "failed", By: pp.By, Msg: err.Error()})
 		a.raise("power_failed", "", "Power action failed", fmt.Sprintf("%s on %s: %v", pp.Action, a.node.Name, err), "warning")
 	}
 }
@@ -375,6 +382,7 @@ func sendWake(mac, bcast string, port, repeat int) error {
 		return err
 	}
 	defer c.Close()
+	noteWakeSent(mac)
 	sent := 0
 	if repeat < 1 {
 		repeat = 1
@@ -409,6 +417,7 @@ func sendWakeTo(mac, hostport string) error {
 		return err
 	}
 	defer c.Close()
+	noteWakeSent(mac)
 	for i := 0; i < 3; i++ {
 		c.Write(pkt)
 	}
@@ -1082,8 +1091,14 @@ func (a *App) hHelperResult(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.power.mu.Unlock()
+		a.sharePrompt()
 		// the person who asked hears it, with what was typed at the PC (0.6.3)
 		if pp != nil {
+			why := "Cancelled by the person at the PC."
+			if msg != "" {
+				why = "Cancelled by the person at the PC, who wrote: \"" + msg + "\""
+			}
+			a.logPower(PowerLogEntry{Action: pp.Action, Result: "cancelled", By: pp.By, Msg: why})
 			a.mu.Lock()
 			name := a.node.Name
 			a.mu.Unlock()

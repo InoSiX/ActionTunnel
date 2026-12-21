@@ -128,7 +128,8 @@ func TestRecordWakeAverage(t *testing.T) {
 func TestSleepBlockersAndRecord(t *testing.T) {
 	hs := []SleepHolder{
 		{Kind: "system", Name: "Modern Standby", What: "sleep"},
-		{Kind: "app", Name: "Plex Media Server.exe", Reason: "Streaming"},
+		{Kind: "app", Name: "Plex Media Server.exe", Reason: "Streaming", Blocks: true},
+		{Kind: "app", Name: "OpenRGB.exe"}, // only holds off the idle timer
 	}
 	bs := sleepBlockers(hs)
 	if len(bs) != 1 || bs[0].Name != "Plex Media Server.exe" {

@@ -37,13 +37,17 @@ object SleepGuard {
 
     /** null: cancelled; else the apps to close first (often none). */
     suspend fun check(n: JSONObject, action: String): List<String>? {
-        val r = try { AppState.api("GET", "/api/power/sleepcheck", null, n.s("id")) } catch (_: Exception) { return emptyList() }
-        if (r.optJSONObject("ignored") == null) return emptyList()
+        val r = try { AppState.api("GET", "/api/power/sleepcheck?live=1", null, n.s("id")) } catch (_: Exception) { return emptyList() }
+        val hs = r.a("holders").objs()
+        // other power requests only stop the idle timer: a commanded sleep ends them
+        if (r.optJSONObject("ignored") == null && hs.none { it.b("blocks") || it.s("kind") in inUse }) return emptyList()
         val d = CompletableDeferred<List<String>?>()
         req = Req(n, action, r, d)
         return d.await()
     }
 }
+
+private val inUse = setOf("copies", "viewer", "remote")
 
 private val holderKind = mapOf("app" to "App", "service" to "Service", "driver" to "Driver", "remote" to "Remote session",
     "viewer" to "Screen viewer", "copies" to "Copies", "system" to "Windows")
@@ -52,21 +56,27 @@ private val holderKind = mapOf("app" to "App", "service" to "Service", "driver" 
 fun SleepGuardHost() {
     val q = SleepGuard.req ?: return
     val name = q.n.s("name")
-    val ig = q.r.o("ignored")
+    val ig = q.r.o("ignored") // empty when the last sleep worked
     val hs = q.r.a("holders").objs()
-    val closable = if (q.r.b("admin")) hs.filter { it.b("closable") } else emptyList()
+    val hard = hs.filter { it.b("blocks") }
+    val failed = ig.length() > 0
+    val list = if (failed || hard.isNotEmpty()) hs else hs.filter { it.s("kind") in inUse }
+    val closable = if (q.r.b("admin") && (failed || hard.isNotEmpty())) hs.filter { it.b("closable") } else emptyList()
+    val canSleep = hard.all { it in closable }
     val pick = remember(q) { mutableStateListOf<String>() }
     fun finish(v: List<String>?) { SleepGuard.req = null; q.done.complete(v) }
     val verb = if (q.action == "hibernate") "hibernate" else "sleep"
-    AppDialog(onDismissRequest = { finish(null) }, title = { Text("${verb.replaceFirstChar { it.uppercase() }} may be ignored") }, text = {
+    val title = verb.replaceFirstChar { it.uppercase() } + when { hard.isNotEmpty() -> " blocked"; failed -> " may be ignored"; else -> "?" }
+    AppDialog(onDismissRequest = { finish(null) }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("$name did not go to sleep the last time (${ago(ig.l("t"))}, asked by ${ig.s("by").ifEmpty { "someone" }}), so this may not work either.", fontSize = 14.sp)
-            if (hs.isEmpty()) Text(q.r.s("why"), color = muted(), fontSize = 13.sp)
-            else {
-                Text("Keeping it awake now:", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                hs.forEach { h ->
-                    Text("• ${holderKind[h.s("kind")] ?: h.s("kind")}: ${h.s("name")}${if (h.s("reason").isNotEmpty()) " (${h.s("reason")})" else ""}", fontSize = 13.sp)
-                }
+            Text(when {
+                hard.isNotEmpty() -> "$name is being kept awake right now:"
+                failed -> "$name did not go to sleep the last time (${ago(ig.l("t"))}, asked by ${ig.s("by").ifEmpty { "someone" }}), so this may not work either."
+                else -> "$name is in use. Sleeping interrupts:"
+            }, fontSize = 14.sp)
+            if (list.isEmpty()) Text(q.r.s("why"), color = muted(), fontSize = 13.sp)
+            else list.forEach { h ->
+                Text("• ${holderKind[h.s("kind")] ?: h.s("kind")}: ${h.s("name")}${if (h.s("reason").isNotEmpty()) " (${h.s("reason")})" else ""}", fontSize = 13.sp)
             }
             closable.forEach { h ->
                 val nm = h.s("name")
@@ -75,15 +85,14 @@ fun SleepGuardHost() {
                     Text("Close $nm first, then $verb at once", fontSize = 14.sp)
                 }
             }
-            if (closable.isEmpty() && hs.any { it.s("kind") == "app" })
-                Text(if (q.r.b("admin")) "These apps cannot be closed from here." else "An admin can close the apps on this list before sleeping.", color = muted(), fontSize = 12.sp)
-            Text("Hold the button for 1 second.", color = muted(), fontSize = 12.sp)
+            if (!canSleep) Text(if (q.r.b("admin")) "These cannot be closed from here." else "An admin can close them before sleeping.", color = muted(), fontSize = 12.sp)
+            else Text("Hold the button for 1 second.", color = muted(), fontSize = 12.sp)
         }
     }, confirmButton = {
-        HoldButton(verb, MaterialTheme.colorScheme.primary, Modifier.height(44.dp), onHeld = { finish(pick.toList()) }) {
+        if (canSleep) HoldButton(verb, MaterialTheme.colorScheme.primary, Modifier.height(44.dp), onHeld = { finish(pick.toList()) }) {
             Text("Hold to $verb", Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
-    }, dismissButton = { TextButton({ finish(null) }) { Text("Cancel") } })
+    }, dismissButton = { TextButton({ finish(null) }) { Text(if (canSleep) "Cancel" else "OK") } })
 }
 
 /** The Waking pill, counting down the device's usual wake time. */

@@ -758,6 +758,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/jobcreate", a.peer(a.hPeerJobCreate))
 	m.HandleFunc("POST /api/peer/wake", a.peer(a.hPeerWake))
 	m.HandleFunc("POST /api/peer/bye", a.peer(a.hPeerBye))
+	m.HandleFunc("POST /api/peer/powerprompt", a.peer(a.hPeerPowerPrompt))
+	m.HandleFunc("POST /api/peer/wakesent", a.peer(a.hPeerWakeSent))
 	m.HandleFunc("POST /api/peer/heartbeat", a.peer(a.hPeerHeartbeat))
 	m.HandleFunc("POST /api/peer/beatdown", a.peer(a.hPeerBeatDown))
 	m.HandleFunc("POST /api/peer/updclaim", a.peer(a.hPeerUpdClaim))
@@ -847,6 +849,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/chat/file", node("", a.hChatFileGet))
 	m.HandleFunc("GET /api/avatar", site("", a.hAvatar))
 	m.HandleFunc("GET /api/site", site("", a.hSite))
+	m.HandleFunc("GET /api/power/prompts", site("", a.hPowerPrompts))
+	m.HandleFunc("GET /api/power/history", site("", a.hPowerHistory))
 	m.HandleFunc("GET /api/ipbans", site("users.manage", a.hIPBans))                         // 0.9.2: blocked internet addresses (ipban.go)
 	m.HandleFunc("POST /api/ipbans/lift", site("users.manage", a.hIPBanLift))                // lift a block
 	m.HandleFunc("GET /api/floodguard", site("users.manage", a.hFloodGuard))                 // 0.9.9: flood guard (floodguard.go)

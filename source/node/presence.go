@@ -240,6 +240,7 @@ func (a *App) onResume(gap time.Duration) {
 		if a.helper != nil {
 			a.helper.cancelWarnings()
 		}
+		go a.noteWake(gap)
 		go func() {
 			// adapters may need a few seconds for an address after resume
 			for i := 0; i < 6; i++ {
