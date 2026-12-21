@@ -27,7 +27,8 @@ func TestPhonePickCodec(t *testing.T) {
 		{"h264", sdp, both, "h264"},
 		{"jpeg", sdp, both, ""},
 		{"h264", sdp, nil, "h264"}, // no report yet: H.264 (an older app answers "jpeg")
-		{"h265", sdp, nil, "h264"},
+		{"h265", sdp, nil, "h265"},
+		{"h265", only264, nil, "h264"},
 		{"h264", "v=0\r\n", both, ""},
 	}
 	for _, c := range cases {

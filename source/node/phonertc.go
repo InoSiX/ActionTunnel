@@ -94,7 +94,8 @@ func phonePickCodec(want, sdp string, caps map[string]any) string {
 		// no report from the phone on this device yet (it reports to the device it is connected
 		// to, and a restart forgets): offer H.264, which every phone has; an app without Fast
 		// capture answers that it sends pictures, and the viewer is told
-		caps = map[string]any{"h264": true}
+		// (H.265 when asked: a phone without a hardware H.265 encoder then sends pictures and says why)
+		caps = map[string]any{"h264": true, "h265": want == "h265"}
 	}
 	have := []string{}
 	if b, _ := caps["h265"].(bool); b && want == "h265" {
