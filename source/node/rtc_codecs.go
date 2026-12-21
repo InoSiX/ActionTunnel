@@ -62,11 +62,11 @@ func rtcCodecMime(c string) (webrtc.RTPCodecCapability, bool) {
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP9, ClockRate: 90000, SDPFmtpLine: "profile-id=0"}, true
 	case "vp8":
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, true
-	case "h265": // after 1.0.3: Main profile from the graphics card's encoder
-		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH265, ClockRate: 90000}, true
 	case "h264":
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, true
+	case "h265": // after 1.0.3: a phone's Fast capture, or a PC's graphics card (H.265 Smooth)
+		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH265, ClockRate: 90000}, true
 	}
 	return webrtc.RTPCodecCapability{}, false
 }
@@ -229,10 +229,10 @@ func rtcPickCodec(want, sdp string, have []string) string {
 			return strings.Contains(up, " VP9/90000")
 		case "vp8":
 			return strings.Contains(up, " VP8/90000")
-		case "h265":
-			return strings.Contains(up, " H265/90000")
 		case "h264":
 			return strings.Contains(up, "H264")
+		case "h265":
+			return strings.Contains(up, " H265/90000")
 		}
 		return false
 	}

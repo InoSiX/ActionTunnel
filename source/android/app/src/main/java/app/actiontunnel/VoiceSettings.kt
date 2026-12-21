@@ -74,6 +74,8 @@ object VoiceCfg {
     var readAloud by mutableStateOf(Store.bool("voiceTts", false))
     var joinSounds by mutableStateOf(Store.bool("voiceJoinSounds", true))
     var shareSound by mutableStateOf(Store.bool("voiceShareSound", true)) // 1.0: send the shared screen's sound
+    var shareEngine by mutableStateOf(Store.str("voiceShareEngine", "smooth")) // after 1.0.3: smooth, eco, classic
+    fun changeShareEngine(v: String) { shareEngine = v; Store.putStr("voiceShareEngine", v) }
 
     fun changeMode(m: String) { mode = m; Store.putStr("voiceMode", m); NativeVoice.held = false; Mic.update(); NativeVoice.sendPtt() }
     fun set(key: String, v: Boolean) {
@@ -194,6 +196,9 @@ fun VoiceSettingsScreen() {
             Slider(c.outVol, { c.changeOutVol((it * 20).toInt() / 20f) }, valueRange = 0.25f..3f)
             SwitchRow("Others quieter while I talk", null, c.duck) { c.set("voiceDuck", it) }
             SwitchRow("Send the sound of my shared screen", "Other apps' sound only: the voice chat is always left out, so nobody hears an echo.", c.shareSound) { c.set("voiceShareSound", it) }
+            Text("Screen share capture", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Tabs(VoiceScreenShare.ENGINES.map { it.first to it.second.substringAfter("· ") }, c.shareEngine) { c.changeShareEngine(it) }
+            Text(VoiceScreenShare.ENGINES.firstOrNull { it.first == c.shareEngine }?.third ?: "", fontSize = 12.sp, color = muted())
         }
         Card {
             SectionTitle("Notifications")
@@ -302,6 +307,7 @@ private fun voiceDiagText(ctx: Context): String = buildString {
     appendLine("Input device: ${VoiceCfg.input.ifEmpty { "auto" }}")
     appendLine("Output volume: ${(VoiceCfg.outVol * 100).toInt()}%")
     appendLine("Share sound enabled: ${VoiceCfg.shareSound}")
+    appendLine("Share capture: ${VoiceCfg.shareEngine}")
     appendLine("Muted: ${NativeVoice.muted}")
     appendLine("Deafened: ${NativeVoice.deaf}")
     appendLine("Audio codecs: Opus 48kHz (mono voice, stereo screen share)")

@@ -96,6 +96,8 @@ object PhoneStats {
         val uid = android.os.Process.myUid()
         net.put("appRx", TrafficStats.getUidRxBytes(uid)).put("appTx", TrafficStats.getUidTxBytes(uid))
         o.put("network", net)
+        // after 1.0.3: what Fast capture can send from this phone (viewers offer only that)
+        try { o.put("capture", ScreenDup.caps()) } catch (_: Exception) {}
         // how it reaches the site
         o.put("site", JSONObject().put("path", AppState.path).put("via", AppState.conn?.nodeId?.let { AppState.nodeName(it) } ?: "")
             .put("vpn", Vpn.state))

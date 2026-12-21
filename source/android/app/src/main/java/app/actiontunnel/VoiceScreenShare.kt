@@ -40,41 +40,58 @@ import kotlinx.coroutines.launch
 /**
  * Shares this Android device's screen into the active voice channel using MediaProjection and
  * hardware H.264 (Annex B, avc1.42E032) over the voice WebSocket: `[0x10][flags][data]`.
+ * After 1.0.3 the capture is ScreenDup (Fast capture: Smooth 60 / Eco 30, or Classic 15).
  */
 object VoiceScreenShare {
     private const val CODEC_NAME = "avc1.42E032"
-    private const val MAX_DIM = 1280
-    private const val FPS = 15
-    private const val BITRATE = 2_000_000
     private const val MAX_PACKET_BYTES = 1_000_000
 
     var active by mutableStateOf(false)
     var err by mutableStateOf("")
+    /** after 1.0.3: the engine/frame-rate picker shows before Android's capture prompt. */
+    var picking by mutableStateOf(false)
+    /** What is in use while sharing ("Fast capture · 60 fps · c2.qti.avc.encoder"). */
+    var inUse by mutableStateOf("")
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Object()
     @Volatile private var running = false
-    @Volatile private var encoder: MediaCodec? = null
     private var projection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var inputSurface: Surface? = null
-    private var thread: Thread? = null
+    @Volatile private var dup: ScreenDup? = null
     private var announced = false
-    private var curW = 0
-    private var curH = 0
-    private var displayListener: DisplayManager.DisplayListener? = null
-    private var appCtx: Context? = null
 
+    /**
+     * The engines offered where the screen is shared (after 1.0.3). All three send H.264, which
+     * every voice viewer decodes (browsers, the Windows app, phones); they differ in frame rate.
+     */
+    val ENGINES = listOf(
+        Triple("smooth", "Fast capture · Smooth 60", "Up to 60 frames a second and held there, even on a still screen, so it stays sharp. Screen straight to the hardware encoder."),
+        Triple("eco", "Fast capture · Eco 30", "Up to 30 frames a second, never fewer than 30: less data and battery."),
+        Triple("classic", "Classic · 15", "15 frames a second, only when the screen changes (the engine before 1.0.4)."),
+    )
+
+    private fun optsFor(engine: String) = when (engine) {
+        "eco" -> ScreenDup.Opts(fps = 30, floor = 30, maxSide = 1280, bitrate = 2_500_000, name = "ActionTunnelVoiceShare")
+        "classic" -> ScreenDup.Opts(fps = 15, floor = 0, maxSide = 1280, bitrate = 2_000_000, name = "ActionTunnelVoiceShare")
+        else -> ScreenDup.Opts(fps = 60, floor = 60, maxSide = 1280, bitrate = 4_000_000, name = "ActionTunnelVoiceShare")
+    }
+
+    /** The Share button: stop, or ask which engine (then Android's prompt). */
     fun toggle(ctx: Context) {
-        if (active || running) {
-            stop()
-            return
-        }
-        if (!NativeVoice.connected) {
-            err = "Connect to voice before sharing your screen."
-            return
-        }
+        if (active || running) { stop(); return }
+        if (!NativeVoice.connected) { err = "Connect to voice before sharing your screen."; return }
         err = ""
+        picking = true
+    }
+
+    /** The picker's Share: remember the choice and start. */
+    fun startWith(ctx: Context, engine: String) {
+        picking = false
+        VoiceCfg.changeShareEngine(engine)
+        startCapture(ctx)
+    }
+
+    private fun startCapture(ctx: Context) {
         AppState.scope.launch {
             val res = Act.screenCapture?.invoke()
             if (res == null) return@launch
@@ -104,67 +121,53 @@ object VoiceScreenShare {
                 main.post { err = "Screen capture permission failed: ${e.message ?: e.javaClass.simpleName}" }
                 return false
             } ?: return false
-
-            val (w, h, dpi) = captureSize(ctx)
-            val codec = try {
-                openEncoder(w, h)
-            } catch (e: Exception) {
-                VLog.w("voice screen encoder init failed: $e")
-                try { mp.stop() } catch (_: Exception) {}
-                main.post { err = "Video encoder unavailable: ${e.message ?: e.javaClass.simpleName}" }
-                return false
-            }
-            val surf = try {
-                codec.createInputSurface()
-            } catch (e: Exception) {
-                VLog.w("createInputSurface failed: $e")
-                try { codec.release() } catch (_: Exception) {}
-                try { mp.stop() } catch (_: Exception) {}
-                main.post { err = "Could not create capture surface: ${e.message ?: e.javaClass.simpleName}" }
-                return false
-            }
-
+            // Android 14+: a callback before the virtual display (ScreenDup adds its own as well)
             mp.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    VLog.i("MediaProjection stopped by system")
-                    stop()
-                }
+                override fun onStop() { VLog.i("MediaProjection stopped by system"); stop() }
             }, main)
-
-            val vd = try {
-                codec.start()
-                mp.createVirtualDisplay(
-                    "ActionTunnelVoiceShare",
-                    w, h, dpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    surf, null, null,
-                )
-            } catch (e: Exception) {
-                VLog.w("createVirtualDisplay failed: $e")
-                try { codec.stop() } catch (_: Exception) {}
-                try { codec.release() } catch (_: Exception) {}
-                try { surf.release() } catch (_: Exception) {}
+            val engine = VoiceCfg.shareEngine
+            val d = ScreenDup(ctx.applicationContext, mp, optsFor(engine)) { data, key, _ -> sendFrame(data, key) }
+            d.onEnd = { why -> main.post { if (running) err = "Screen sharing stopped: $why" }; stop() }
+            if (!d.start()) {
                 try { mp.stop() } catch (_: Exception) {}
-                main.post { err = "Could not start screen capture: ${e.message ?: e.javaClass.simpleName}" }
+                main.post { err = "Video encoder unavailable: ${d.lastError}" }
                 return false
             }
-
             projection = mp
-            encoder = codec
-            inputSurface = surf
-            virtualDisplay = vd
-            curW = w; curH = h
-            appCtx = ctx.applicationContext
+            dup = d
             running = true
             announced = true
-            main.post { active = true; err = "" }
+            val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
+            main.post { active = true; err = ""; inUse = "$label · ${d.w}×${d.h}" + if (d.hardware) "" else " · software encoder" }
             NativeVoice.send(jobj("t" to "share", "name" to CODEC_NAME))
-            thread = Thread({ drainLoop(codec, surf) }, "voice-share-enc").apply { isDaemon = true; start() }
             startSound(ctx, mp)
-            watchRotation(ctx)
-            VLog.i("voice screen share started (${w}x${h})")
+            keepKeys()
+            VLog.i("voice screen share started (${d.w}x${d.h}, $engine, ${d.encoderName})")
             return true
         }
+    }
+
+    private fun sendFrame(payload: ByteArray, key: Boolean) {
+        if (!running || !NativeVoice.connected) return
+        if (payload.size + 2 > MAX_PACKET_BYTES) { requestKeyFrame(); return }
+        val pkt = ByteArray(payload.size + 2)
+        pkt[0] = 0x10
+        pkt[1] = if (key) 1 else 0
+        System.arraycopy(payload, 0, pkt, 2, payload.size)
+        NativeVoice.sendVoice(pkt)
+        if (key) lastKeyAt = System.currentTimeMillis()
+    }
+
+    // A key frame at least every 5 s, so someone who starts watching sees a picture soon
+    @Volatile private var lastKeyAt = 0L
+    private fun keepKeys() {
+        Thread({
+            while (running) {
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                if (!NativeVoice.connected) { stop(); break }
+                if (System.currentTimeMillis() - lastKeyAt > 5_000L) { lastKeyAt = System.currentTimeMillis(); requestKeyFrame() }
+            }
+        }, "voice-share-keys").apply { isDaemon = true; start() }
     }
 
     // ---- 1.0: the sound of what is shared ----
@@ -242,246 +245,27 @@ object VoiceScreenShare {
         }, "voice-share-sound").apply { isDaemon = true; start() }
     }
 
-    fun requestKeyFrame() {
-        val c = encoder ?: return
-        if (!running) return
-        try {
-            c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
-        } catch (_: Exception) {}
-    }
+    fun requestKeyFrame() { if (running) dup?.keyFrame() }
 
     fun stop() {
         val wasAnnounced: Boolean
-        val t: Thread?
         synchronized(lock) {
-            if (!running && projection == null && encoder == null) return
+            if (!running && projection == null && dup == null) return
             running = false
             wasAnnounced = announced
             announced = false
-            t = thread; thread = null
-            unwatchRotation()
-            try { virtualDisplay?.release() } catch (_: Exception) {}
-            virtualDisplay = null
             soundRun = false
+            try { dup?.stop() } catch (_: Exception) {}
+            dup = null
             try { projection?.stop() } catch (_: Exception) {}
             projection = null
-            try { encoder?.signalEndOfInputStream() } catch (_: Exception) {}
-            try { encoder?.stop() } catch (_: Exception) {}
-            try { encoder?.release() } catch (_: Exception) {}
-            encoder = null
-            try { inputSurface?.release() } catch (_: Exception) {}
-            inputSurface = null
         }
-        t?.interrupt()
         if (wasAnnounced && NativeVoice.connected) {
             NativeVoice.send(jobj("t" to "share", "name" to ""))
         }
-        main.post { active = false }
+        main.post { active = false; inUse = "" }
         VoiceShareService.stop(AppState.ctx)
         VLog.i("voice screen share stopped")
-    }
-
-    private fun captureSize(ctx: Context): Triple<Int, Int, Int> {
-        val wm = ctx.getSystemService(WindowManager::class.java)
-        val rawW: Int
-        val rawH: Int
-        val dpi: Int
-        val disp = ctx.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-        if (disp != null) {
-            // the real display in its current rotation (a Service has no window of its own)
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            disp.getRealMetrics(dm)
-            rawW = dm.widthPixels.coerceAtLeast(320)
-            rawH = dm.heightPixels.coerceAtLeast(320)
-            dpi = dm.densityDpi.coerceAtLeast(160)
-        } else if (Build.VERSION.SDK_INT >= 30 && wm != null) {
-            val b = wm.currentWindowMetrics.bounds
-            rawW = b.width().coerceAtLeast(320)
-            rawH = b.height().coerceAtLeast(320)
-            dpi = ctx.resources.displayMetrics.densityDpi.coerceAtLeast(160)
-        } else {
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm?.defaultDisplay?.getRealMetrics(dm)
-            rawW = dm.widthPixels.coerceAtLeast(320)
-            rawH = dm.heightPixels.coerceAtLeast(320)
-            dpi = dm.densityDpi.coerceAtLeast(160)
-        }
-        val maxSide = maxOf(rawW, rawH)
-        val scale = if (maxSide > MAX_DIM) MAX_DIM.toFloat() / maxSide else 1f
-        val w = ((rawW * scale).toInt() and 1.inv()).coerceAtLeast(2)
-        val h = ((rawH * scale).toInt() and 1.inv()).coerceAtLeast(2)
-        return Triple(w, h, dpi)
-    }
-
-    /**
-     * The virtual display keeps the size it was made with, so after the phone turns the picture
-     * was letterboxed into the old shape (tiny landscape picture inside a portrait frame). On a
-     * rotation the capture gets a new encoder and the virtual display the new shape.
-     */
-    private fun watchRotation(ctx: Context) {
-        val dm = ctx.getSystemService(DisplayManager::class.java) ?: return
-        val l = object : DisplayManager.DisplayListener {
-            override fun onDisplayAdded(displayId: Int) {}
-            override fun onDisplayRemoved(displayId: Int) {}
-            override fun onDisplayChanged(displayId: Int) {
-                if (displayId == Display.DEFAULT_DISPLAY) reshape()
-            }
-        }
-        displayListener = l
-        main.post { if (displayListener === l) dm.registerDisplayListener(l, main) }
-    }
-
-    private fun unwatchRotation() {
-        val l = displayListener ?: return
-        displayListener = null
-        val dm = appCtx?.getSystemService(DisplayManager::class.java) ?: return
-        main.post { try { dm.unregisterDisplayListener(l) } catch (_: Exception) {} }
-    }
-
-    private fun reshape() {
-        val ctx = appCtx ?: return
-        synchronized(lock) {
-            if (!running) return
-            val vd = virtualDisplay ?: return
-            val (w, h, dpi) = captureSize(ctx)
-            if (w == curW && h == curH) return
-            val codec: MediaCodec
-            val surf: Surface
-            try {
-                codec = openEncoder(w, h)
-                surf = codec.createInputSurface()
-                codec.start()
-            } catch (e: Exception) {
-                VLog.w("voice screen share re-size failed: $e")
-                return
-            }
-            try {
-                vd.resize(w, h, dpi)
-                vd.surface = surf
-            } catch (e: Exception) {
-                VLog.w("voice screen share virtual display re-size failed: $e")
-                try { codec.stop() } catch (_: Exception) {}
-                try { codec.release() } catch (_: Exception) {}
-                try { surf.release() } catch (_: Exception) {}
-                return
-            }
-            // the old drain thread sees encoder != its codec, stops and frees the old encoder
-            encoder = codec
-            inputSurface = surf
-            curW = w; curH = h
-            thread = Thread({ drainLoop(codec, surf) }, "voice-share-enc").apply { isDaemon = true; start() }
-            VLog.i("voice screen share turned (${w}x${h})")
-        }
-    }
-
-    private fun openEncoder(w: Int, h: Int): MediaCodec {
-        fun makeFmt(withProfile: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 5)
-            if (withProfile) {
-                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel32)
-            }
-        }
-        try {
-            return MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(makeFmt(true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
-        } catch (_: Exception) {
-            return MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                configure(makeFmt(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
-        }
-    }
-
-    private fun startsWithSps(b: ByteArray): Boolean {
-        var i = 0
-        while (i + 4 < b.size) {
-            if (b[i] == 0.toByte() && b[i + 1] == 0.toByte()) {
-                val naluIdx = when {
-                    b[i + 2] == 1.toByte() -> i + 3
-                    b[i + 2] == 0.toByte() && b[i + 3] == 1.toByte() -> i + 4
-                    else -> -1
-                }
-                if (naluIdx in b.indices) {
-                    val nalType = b[naluIdx].toInt() and 0x1F
-                    return nalType == 7 // SPS
-                }
-            }
-            i++
-        }
-        return false
-    }
-
-    private fun drainLoop(codec: MediaCodec, surf: Surface) {
-        val info = MediaCodec.BufferInfo()
-        var csd: ByteArray? = null
-        var lastKeyAt = System.currentTimeMillis()
-        try {
-            while (running && NativeVoice.connected && encoder === codec) {
-                val now = System.currentTimeMillis()
-                if (now - lastKeyAt > 5_000L) {
-                    lastKeyAt = now
-                    requestKeyFrame()
-                }
-                val outIdx = try {
-                    codec.dequeueOutputBuffer(info, 50_000)
-                } catch (_: IllegalStateException) {
-                    break
-                }
-                if (outIdx < 0) continue
-                try {
-                    val buf = codec.getOutputBuffer(outIdx) ?: continue
-                    if (info.size > 0) {
-                        buf.position(info.offset)
-                        buf.limit(info.offset + info.size)
-                        val bytes = ByteArray(info.size)
-                        buf.get(bytes)
-                        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (isConfig) {
-                            csd = bytes
-                        } else {
-                            val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-                            val payload = if (isKey && csd != null && !startsWithSps(bytes)) {
-                                ByteArray(csd!!.size + bytes.size).also {
-                                    System.arraycopy(csd!!, 0, it, 0, csd!!.size)
-                                    System.arraycopy(bytes, 0, it, csd!!.size, bytes.size)
-                                }
-                            } else bytes
-                            if (payload.size + 2 <= MAX_PACKET_BYTES) {
-                                val pkt = ByteArray(payload.size + 2)
-                                pkt[0] = 0x10
-                                pkt[1] = if (isKey) 1 else 0
-                                System.arraycopy(payload, 0, pkt, 2, payload.size)
-                                NativeVoice.sendVoice(pkt)
-                                if (isKey) lastKeyAt = now
-                            } else {
-                                requestKeyFrame()
-                            }
-                        }
-                    }
-                } finally {
-                    try { codec.releaseOutputBuffer(outIdx, false) } catch (_: Exception) {}
-                }
-            }
-        } catch (e: Exception) {
-            if (running && encoder === codec) {
-                VLog.w("voice screen share error: $e")
-                main.post { err = "Screen sharing stopped: ${e.message ?: e.javaClass.simpleName}" }
-            }
-        } finally {
-            if (encoder === codec) stop()
-            else {
-                // replaced after a rotation: free this encoder only
-                try { codec.stop() } catch (_: Exception) {}
-                try { codec.release() } catch (_: Exception) {}
-                try { surf.release() } catch (_: Exception) {}
-            }
-        }
     }
 }
 
