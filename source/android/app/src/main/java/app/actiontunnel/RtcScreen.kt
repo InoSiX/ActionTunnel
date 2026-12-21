@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -585,6 +586,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     var kb by remember { mutableStateOf(false) }
     var keysMenu by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var usb by remember { mutableStateOf(false) }
     var clip by remember { mutableStateOf<String?>(null) }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -620,6 +622,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 IconButton({
                     clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" }
                 }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
+                IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
                 IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
                 IconButton({ bars = false }) { Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White) }
             }
@@ -661,6 +664,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 dismissButton = { TextButton({ s.clipGet(); clip = null; RtcNotice.say("Asking $name for its clipboard…") }) { Text("Get the PC's") } })
         }
         if (settings) RtcSettings(s, node, monitor, { settings = false }) { gen++ }
+        if (usb) UsbPicker(node, { usb = false }) { RtcNotice.say(it) }
     }
 }
 
