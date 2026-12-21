@@ -8,6 +8,15 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -179,13 +188,27 @@ object RtcLib {
     }
 }
 
+/** After 1.0.3: the picture choices, as the viewer names them and as the PC is asked for them. */
+object RtcCodecs {
+    fun wire(k: String) = when (k) { "hs" -> "h265"; "av1", "vp9", "vp8" -> k; else -> "h264" }
+    fun name(c: String) = when (c) { "h265" -> "H.265"; "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }
+}
+
 /** The viewer's choices, kept between screens (like the web interface's at_rtc). */
 object RtcPrefs {
     private val p get() = AppState.ctx.getSharedPreferences("rtc", Context.MODE_PRIVATE)
     var q: String get() = p.getString("q", "m") ?: "m"; set(v) { p.edit().putString("q", v).apply() }
-    var fps: Int get() = p.getInt("fps", 0); set(v) { p.edit().putInt("fps", v).apply() }
-    /** "" or "v": H.264 video when the PC can; "av1", "vp9", "vp8" (0.9.3, when the PC has ffmpeg); "p": JPEG pictures. */
-    var codec: String get() = p.getString("codec", "") ?: ""; set(v) { p.edit().putString("codec", v).apply() }
+    /**
+     * After 1.0.3, the picture: "vs" H.264 Smooth (the default, as in a phone's browser), "hs" H.265 Smooth
+     * (the PC's graphics card and this phone both have it), "av1", "vp9", "vp8" (ffmpeg on the PC), "p" JPEG
+     * pictures. Until 1.0.3 "codec" held "" for H.264 sent only when the screen changed.
+     */
+    var vcodec: String
+        get() = p.getString("vcodec", null) ?: when (val old = p.getString("codec", "") ?: "") { "p", "av1", "vp9", "vp8" -> old; else -> "vs" }
+        set(v) { p.edit().putString("vcodec", v).apply() }
+    /** After 1.0.3, the frame rate: "60" steady 60 (default), "eco" steady 30, "saver" only when the screen changes (up to 30), "auto" by quality. */
+    var rate: String get() = p.getString("rate", "60") ?: "60"; set(v) { p.edit().putString("rate", v).apply() }
+    fun h264Mode() = when (rate) { "60", "eco" -> "smooth"; "saver" -> "eco"; else -> "" }
     var direct: Boolean get() = p.getBoolean("direct", false); set(v) { p.edit().putBoolean("direct", v).apply() }
     /** 1.0.2: the PC's sound: sent at all (reconnects), muted here, volume 0-100. */
     var sound: Boolean get() = p.getBoolean("sound", true); set(v) { p.edit().putBoolean("sound", v).apply() }
@@ -194,13 +217,20 @@ object RtcPrefs {
 
     fun preset(o: JSONObject): JSONObject {
         val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
-        return o.put("fps", if (fps > 0) min(60, fps) else f).put("width", w).put("quality", q)
+        val fps = when (rate) { "60" -> 60; "eco", "saver" -> 30; else -> f }
+        return o.put("fps", min(60, fps)).put("width", w).put("quality", q).put("h264Mode", h264Mode())
     }
 }
 
 class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boolean = false) {
-    /** H.264 video was asked for (JPEG pictures otherwise). */
-    val askedVideo = !jpeg && RtcPrefs.codec != "p"
+    /** Video was asked for (JPEG pictures otherwise). */
+    val askedVideo = !jpeg && RtcPrefs.vcodec != "p"
+    /** After 1.0.3: the video codec asked for and the one the PC says it sends ("h265", "h264", "av1", ...). */
+    var asked = "h264"
+    var inUse by mutableStateOf("")
+    /** Why the PC cannot send a codec (from /api/rtc/config), and whether it has ffmpeg. */
+    var codecWhy by mutableStateOf(mapOf<String, String>())
+    var pcFfmpeg by mutableStateOf(false)
     var status by mutableStateOf("Connecting…")
     var error by mutableStateOf("")
     var up by mutableStateOf(false)
@@ -212,6 +242,10 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     var monitors by mutableIntStateOf(0)
     var stalled by mutableStateOf(false)
     var perf by mutableStateOf("")
+    /** After 1.0.3: the network path (direct, through the Cluster Master) and the PC's capture path. */
+    var netPath by mutableStateOf("")
+    var capPath by mutableStateOf("")
+    var encoder = ""
     val mods = mutableStateListOf<String>()
     /** 0.9.3: the video codecs the PC sends, best first. */
     var pcCodecs by mutableStateOf(listOf("h264"))
@@ -254,7 +288,11 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         if (!cfg.b("ok")) { fail(cfg.s("why").ifEmpty { "This PC cannot share its screen." }); return }
         monitors = cfg.i("monitors")
         cfg.a("codecs").strs().takeIf { it.isNotEmpty() }?.let { pcCodecs = it }
-        val want = RtcPrefs.codec.let { c -> if (c in listOf("av1", "vp9", "vp8") && c in pcCodecs && c in RtcLib.decodes) c else "h264" }
+        pcFfmpeg = cfg.optBoolean("ffmpeg", false)
+        cfg.optJSONObject("codecWhy")?.let { o -> codecWhy = o.keys().asSequence().associateWith { o.optString(it) } }
+        // after 1.0.3: H.265 Smooth when both ends have it; a choice this PC or phone lacks is sent as H.264 Smooth
+        val want = RtcCodecs.wire(RtcPrefs.vcodec).let { c -> if (c != "h264" && c in pcCodecs && c in RtcLib.decodes) c else "h264" }
+        asked = want
         val direct = RtcPrefs.direct
         // "Direct only" leaves out the Cluster Master's relay (TURN), as in the web interface
         val ice = cfg.a("iceServers").objs().mapNotNull { s ->
@@ -393,13 +431,19 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         }
         if (j.has("error")) { fail(j.s("error")); return }
         if (j.has("sound")) { soundWhy = if (j.s("sound") == "off") j.s("why").ifEmpty { "the PC could not capture its sound" } else ""; if (soundWhy.isNotEmpty()) RtcNotice.say("No sound from $name: $soundWhy"); return }
-        if (j.s("video") == "jpeg") { videoShown = false; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
+        if (j.s("video") == "jpeg") { videoShown = false; inUse = "jpeg"; if (j.s("why").isNotEmpty()) RtcNotice.say(j.s("why")); return }
+        if (j.s("video").isNotEmpty()) { inUse = j.s("video"); encoder = j.s("encoder"); if (inUse != asked) RtcNotice.say("Asked for ${RtcCodecs.name(asked)}; $name sends ${RtcCodecs.name(inUse)}"); return }
         if (j.has("perf")) {
             val p = j.optJSONObject("perf") ?: return
             pcSent = p.optDouble("sent", -1.0)
-            val cn = when (p.s("codec")) { "h264" -> "H.264"; "av1" -> "AV1"; "vp9" -> "VP9"; "vp8" -> "VP8"; else -> "JPEG" }
-            perf = (if (p.s("via") == "ffmpeg") "Capture and encoding: ffmpeg on the PC ($cn), ${p.s("path")}, ${p.s("size")}"
-                else "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}, ${p.s("cap")} ms a picture · Encoding ($cn): ${p.s("enc")} ms") + " · sent ${p.s("sent")} of ${p.s("want")} a second"
+            val cn = RtcCodecs.name(p.s("codec"))
+            // after 1.0.3: the PC's own path (zero-copy on the graphics card, as H.264/H.265 Smooth use) was shown as GDI
+            capPath = when (p.s("via")) { "ffmpeg" -> "ffmpeg ${p.s("path")}"; "d3d11-mft" -> p.s("path").ifEmpty { "zero-copy D3D11" }; "dxgi" -> "Desktop Duplication"; else -> "GDI" }
+            perf = when (p.s("via")) {
+                "ffmpeg" -> "Capture and encoding: ffmpeg on the PC ($cn), ${p.s("path")}, ${p.s("size")}"
+                "d3d11-mft" -> "Capture and encoding: Desktop Duplication → graphics card ($cn${if (encoder.isNotEmpty()) ", $encoder" else ""}), ${p.s("path")}, ${p.s("size")} · capture ${p.s("cap")} ms, encoding ${p.s("enc")} ms"
+                else -> "Capture: ${if (p.s("via") == "dxgi") "Desktop Duplication" else "GDI"}${if (p.s("why").isNotEmpty()) " (${p.s("why")})" else ""}, ${p.s("cap")} ms a picture · Encoding ($cn): ${p.s("enc")} ms"
+            } + " · sent ${p.s("sent")} of ${p.s("want")} a second"
             return
         }
         j.optJSONObject("screen")?.let { monitors = it.i("monitors", 1) }
@@ -413,11 +457,17 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             if (closed || error.isNotEmpty()) return
             val rep = suspendCancellableCoroutine { k -> p.getStats { r -> if (k.isActive) k.resume(r) } }
             var via = ""; var vfps: Double? = null; var vb = 0L; var decoded = 0L
+            // after 1.0.3: the pair in use is the transport's selected one (Android's WebRTC may not mark it nominated)
+            val sel = rep.statsMap.values.firstOrNull { it.type == "transport" }?.members?.get("selectedCandidatePairId") as? String
+            val pair = sel?.let { rep.statsMap[it] }
+                ?: rep.statsMap.values.firstOrNull { it.type == "candidate-pair" && it.members["state"] == "succeeded" && it.members["nominated"] == true }
+                ?: rep.statsMap.values.firstOrNull { it.type == "candidate-pair" && it.members["state"] == "succeeded" }
+            pair?.let { r ->
+                val l = rep.statsMap[r.members["localCandidateId"] as? String]
+                val rm = rep.statsMap[r.members["remoteCandidateId"] as? String]
+                via = if (l?.members?.get("candidateType") == "relay" || rm?.members?.get("candidateType") == "relay") "through the Cluster Master" else "direct"
+            }
             rep.statsMap.values.forEach { r ->
-                if (r.type == "candidate-pair" && r.members["state"] == "succeeded" && r.members["nominated"] == true) {
-                    val l = rep.statsMap[r.members["localCandidateId"] as? String]
-                    via = if (l?.members?.get("candidateType") == "relay") "through the Cluster Master" else "direct"
-                }
                 if (r.type == "inbound-rtp" && r.members["kind"] == "video") {
                     vfps = (r.members["framesPerSecond"] as? Number)?.toDouble() ?: 0.0
                     vb = (r.members["bytesReceived"] as? Number)?.toLong() ?: 0L
@@ -430,7 +480,9 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             val video = videoShown && vfps != null
             if (vb > vbLast) { bytesIn += vb - vbLast; vbLast = vb }
             val shown = if (video) vfps!!.roundToInt() else (frames / dt).roundToInt()
-            if (up) status = listOf(via, if (video) "H.264" else "", "$shown fps", "${humanBytes((bytesIn / dt).toLong())}/s").filter { it.isNotEmpty() }.joinToString(" · ")
+            if (via.isNotEmpty()) netPath = via
+            val cn = if (video) RtcCodecs.name(inUse.ifEmpty { asked }) else "JPEG"
+            if (up) status = listOf(netPath.ifEmpty { "finding the path" }, cn, "$shown fps", "${humanBytes((bytesIn / dt).toLong())}/s", capPath).filter { it.isNotEmpty() }.joinToString(" · ")
             frames = 0; bytesIn = 0
             // connected but no picture: say so, and offer pictures instead of video
             val quiet = now - (if (lastPic > 0) lastPic else if (upAt > 0) upAt else now)
@@ -588,6 +640,7 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
     var usb by remember { mutableStateOf(false) }
     var clip by remember { mutableStateOf<String?>(null) }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         val window = (view.parent as? DialogWindowProvider)?.window
@@ -624,7 +677,9 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                 }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
                 IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
                 IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
-                IconButton({ bars = false }) { Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White) }
+                // after 1.0.3: held sideways the bar rolls up (a small tab at the top brings it back)
+                if (landscape) IconButton({ bars = false }) { Icon(Icons.Outlined.ExpandLess, "Roll up the title bar", tint = Color.White) }
+                else IconButton({ bars = false }) { Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White) }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RtcPicture(s)
@@ -647,8 +702,11 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     }
                 }
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
-                if (!bars) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color(0x88000000), RoundedCornerShape(50))) {
-                    IconButton({ bars = true }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Settings, "Show the controls", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                // after 1.0.3: rolled up: a small, see-through tab at the top centre rolls the bar down again
+                if (!bars) Box(Modifier.align(Alignment.TopCenter).size(width = 64.dp, height = 22.dp)
+                    .clip(RoundedCornerShape(bottomStart = 11.dp, bottomEnd = 11.dp)).background(Color(0x59000000))
+                    .clickable(onClickLabel = "Show the title bar") { bars = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.ArrowDropDown, "Show the title bar", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
                 }
             }
             if (kb) RtcKeyboard(s) { kb = false }
@@ -821,62 +879,87 @@ private fun RtcKeyboard(s: RtcSession, hide: () -> Unit) {
 @Composable
 private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -> Unit, reconnect: () -> Unit) {
     var q by remember { mutableStateOf(RtcPrefs.q) }
-    var fps by remember { mutableIntStateOf(RtcPrefs.fps) }
-    var codec by remember { mutableStateOf(RtcPrefs.codec) }
+    var rate by remember { mutableStateOf(RtcPrefs.rate) }
+    var codec by remember { mutableStateOf(RtcPrefs.vcodec) }
     var direct by remember { mutableStateOf(RtcPrefs.direct) }
     var sound by remember { mutableStateOf(RtcPrefs.sound) }
-    val again = codec != RtcPrefs.codec || direct != RtcPrefs.direct || sound != s.soundOn
+    val again = codec != RtcPrefs.vcodec || direct != RtcPrefs.direct || sound != s.soundOn
+    // after 1.0.3: drop-downs instead of rows of pills; what the PC or this phone cannot do stays listed, greyed, with why
+    fun why(k: String): String? {
+        val c = RtcCodecs.wire(k)
+        if (k == "p" || k == "vs") return null
+        if (c !in RtcLib.decodes) return "this phone can't decode ${RtcCodecs.name(c)}"
+        if (c !in s.pcCodecs) return s.codecWhy[c]?.takeIf { it.isNotEmpty() }
+            ?: if (c == "h265") "the PC's graphics card has no H.265 encoder" else if (!s.pcFfmpeg) "needs ffmpeg on the PC (Deployment › Programs)" else "the PC's encoder check failed"
+        return null
+    }
     AlertDialog(dismiss, title = { Text("Connection settings") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Quality", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("l" to "Low (slow connection)", "m" to "Medium", "h" to "High", "x" to "Very high (full size)").forEach { (k, l) ->
-                    FilterChip(q == k, { q = k; RtcPrefs.q = k; s.quality() }, { Text(l) })
-                }
-            }
-            Text("Frames per second", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 10, 15, 20, 30, 45, 60).forEach { f ->
-                    FilterChip(fps == f, { fps = f; RtcPrefs.fps = f; s.quality() }, { Text(if (f == 0) "Auto" else "$f") })
-                }
-            }
-            Text("Picture", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // 0.9.3: AV1, VP9, VP8 when the PC sends them (ffmpeg there) and this phone decodes them
-                listOf("av1" to "Video (AV1)", "vp9" to "Video (VP9)", "vp8" to "Video (VP8)").filter { it.first in s.pcCodecs && it.first in RtcLib.decodes }.forEach { (k, l) ->
-                    FilterChip(codec == k, { codec = k }, { Text(l) })
-                }
-                FilterChip(codec == "" || codec == "v" || (codec != "p" && codec !in s.pcCodecs), { codec = "" }, { Text("Video (H.264)") })
-                FilterChip(codec == "p", { codec = "p" }, { Text("Pictures (JPEG)") })
-            }
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            RtcDrop("Picture", listOf(
+                RtcOpt("vs", "Video · H.264 Smooth", "Constant frame rate on the PC's graphics card (recommended)"),
+                RtcOpt("hs", "Video · H.265 Smooth", "Like H.264 Smooth with about half the data", why("hs")),
+                RtcOpt("av1", "Video · AV1", "Fewest bits for the same picture (ffmpeg on the PC)", why("av1")),
+                RtcOpt("vp9", "Video · VP9", "Fewer bits than H.264 (ffmpeg on the PC)", why("vp9")),
+                RtcOpt("vp8", "Video · VP8", "Works almost everywhere (ffmpeg on the PC)", why("vp8")),
+                RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), codec) { codec = it }
+            RtcDrop("Frame rate", listOf(
+                RtcOpt("60", "60 fps, steady", "Stays at 60 even when the screen is still (recommended)"),
+                RtcOpt("eco", "Eco · 30 fps, steady", "Never drops below 30; about half the work of 60"),
+                RtcOpt("saver", "Data saver · up to 30 fps", "Sends only when the screen changes"),
+                RtcOpt("auto", "By quality · 10 to 30 fps", "Set by the quality below, sent when the screen changes")), rate) { rate = it; RtcPrefs.rate = it; s.quality() }
+            RtcDrop("Quality", listOf(
+                RtcOpt("l", "Low (slow connection)"), RtcOpt("m", "Medium"), RtcOpt("h", "High"), RtcOpt("x", "Very high (full size)")), q) { q = it; RtcPrefs.q = it; s.quality() }
             // 1.0.2: the PC's sound (what its speakers play; they keep playing)
-            Text("Sound", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(sound, { sound = true }, { Text("Play the PC's sound") })
-                FilterChip(!sound, { sound = false }, { Text("Off") })
-            }
+            RtcDrop("Sound", listOf(RtcOpt("on", "Play the PC's sound"), RtcOpt("off", "Off")), if (sound) "on" else "off") { sound = it == "on" }
             if (sound && s.soundOn) {
                 Text(if (s.muted) "Muted" else "Volume ${s.vol}%", fontSize = 12.sp, color = muted())
                 Slider(s.vol.toFloat(), { s.setVolume(it.toInt()) }, valueRange = 0f..100f)
             }
             if (s.soundWhy.isNotEmpty()) Text("No sound from the PC: ${s.soundWhy}", fontSize = 11.sp, color = muted())
-            Text("Path", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(!direct, { direct = false }, { Text("Auto") })
-                FilterChip(direct, { direct = true }, { Text("Direct only") })
-            }
+            RtcDrop("Path", listOf(RtcOpt("auto", "Auto", "Direct when it can, else through the Cluster Master"), RtcOpt("direct", "Direct only", "Never through the Cluster Master's relay")),
+                if (direct) "direct" else "auto") { direct = it == "direct" }
+            if (s.netPath.isNotEmpty()) Text("Now: ${s.netPath}${if (s.capPath.isNotEmpty()) " · on the PC: ${s.capPath}" else ""}", fontSize = 12.sp, color = muted())
             if (s.monitors > 1) {
-                Text("Screen", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (0 until s.monitors).forEach { i -> FilterChip(monitor == i, { dismiss(); if (i != monitor) openRtc(node, i) }, { Text("${i + 1}") }) }
-                    FilterChip(monitor == -1, { dismiss(); if (monitor != -1) openRtc(node, -1) }, { Text("All") })
+                RtcDrop("Screen", (0 until s.monitors).map { RtcOpt("$it", "Screen ${it + 1}") } + RtcOpt("-1", "All screens"), "$monitor") { v ->
+                    val i = v.toInt(); dismiss(); if (i != monitor) openRtc(node, i)
                 }
             }
             if (s.perf.isNotEmpty()) Text(s.perf, fontSize = 11.sp, color = muted())
         }
     }, confirmButton = {
-        TextButton({ RtcPrefs.codec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
+        TextButton({ RtcPrefs.vcodec = codec; RtcPrefs.direct = direct; RtcPrefs.sound = sound; dismiss(); if (again) reconnect() }) { Text(if (again) "Reconnect" else "Done") }
     })
+}
+
+/** After 1.0.3: one choice of a drop-down; off: why it cannot be picked here (null when it can). */
+private data class RtcOpt(val key: String, val label: String, val note: String = "", val off: String? = null)
+
+/** After 1.0.3: a labelled drop-down (it replaced rows of pills in Connection settings). */
+@Composable
+private fun RtcDrop(title: String, opts: List<RtcOpt>, sel: String, pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Box {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                .clickable { open = true }.padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(opts.firstOrNull { it.key == sel }?.label ?: sel, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Filled.ArrowDropDown, null)
+            }
+            DropdownMenu(open, { open = false }) {
+                opts.forEach { o ->
+                    DropdownMenuItem({
+                        Column(Modifier.padding(vertical = 2.dp)) {
+                            Text(o.label, fontSize = 14.sp, fontWeight = if (o.key == sel) FontWeight.SemiBold else FontWeight.Normal)
+                            val n = o.off ?: o.note
+                            if (n.isNotEmpty()) Text(n, fontSize = 11.sp, color = muted())
+                        }
+                    }, { open = false; pick(o.key) }, enabled = o.off == null,
+                        trailingIcon = if (o.key == sel) ({ Icon(Icons.Filled.Check, null) }) else null)
+                }
+            }
+        }
+    }
 }
 
 /** Notes shown on the screen itself: the app's own notes sit under this full-screen window. */

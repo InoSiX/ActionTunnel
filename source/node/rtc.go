@@ -404,7 +404,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if s.video != nil {
 		ov["codec"] = vcodec
-		if vcodec == "h264" && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
+		if (vcodec == "h264" || vcodec == "h265") && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
 			ov["h264Mode"] = in.H264Mode
 		}
 		if e := encs[vcodec]; e != "" {

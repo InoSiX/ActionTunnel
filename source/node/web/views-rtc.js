@@ -45,20 +45,21 @@ function rtcPhoneCapOptions(cur){let dec=[];try{dec=(RTCRtpReceiver.getCapabilit
   +o("hs","Fast capture · H.265 Smooth 60"+(h265?"":why),"H.265 needs fewer bits for the same picture. Needs a hardware H.265 encoder on the phone (else H.264 is sent) and H.265 video here.",!h265)
   +o("he","Fast capture · H.265 Eco 30"+(h265?"":why),"H.265 at up to 30 frames a second, never fewer.",!h265)
   +o("p","Classic · Pictures (JPEG)","JPEG pictures, up to 15 a second, only when the screen changes (the way before 1.0.4). Works with every phone app version.")}
-const RTC_VC={vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
+const RTC_VC={hs:"h265",vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h265:/h265/i,h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
  const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
- return [["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["vs","Video (H.264 · Smooth)"],["v","Video (H.264 · Eco)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
+ return [["hs","Video (H.265 · Smooth)"],["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["vs","Video (H.264 · Smooth)"],["v","Video (H.264 · Eco)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
 function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="vs"; // a saved codec this PC or app lacks: H.264 Smooth is what is sent
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
  return opt("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
-  +[["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","constant 60 fps on the GPU, prioritizes smooth pacing over data saving"],["v","H.264 · Eco","up to 30 fps, skips unchanged frames to save data"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
+  +[["hs","H.265 · Smooth","the graphics card's HEVC encoder at a constant frame rate, about half the bits of H.264"],["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","constant 60 fps on the GPU, prioritizes smooth pacing over data saving"],["v","H.264 · Eco","up to 30 fps, skips unchanged frames to save data"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return opt(k,name,name+": "+why+".");
    if(!pc.includes(c)){
     const reason=cwhy[c]||"";
+    if(c==="h265")return opt(k,`${name} — not on this PC`,`${name}: ${reason||"this PC's graphics card has no H.265 encoder"}.`,true); // after 1.0.3: the GPU's own encoder, not ffmpeg
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
@@ -66,9 +67,9 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
- [["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["vs","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;
+ [["hs","H.265"],["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["vs","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;
   const c=RTC_VC[k];
-  if(!pc.includes(c)){if(hasFF&&cwhy[c])noEnc.push(`${l} (${cwhy[c]})`);else noFF.push(l)}
+  if(!pc.includes(c)){if(c==="h265")return;if(hasFF&&cwhy[c])noEnc.push(`${l} (${cwhy[c]})`);else noFF.push(l)}
   else noApp.push(l)});
  const parts=[];
  if(noFF.length)parts.push(`${noFF.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
@@ -309,7 +310,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   if(closed){try{pc.close()}catch(_){}return}
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
-  const h264Mode=vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: change-driven at the asked fps
+  const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: change-driven at the asked fps
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:""}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
@@ -332,7 +333,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
     if(P){const want=+P.want||0,sent=+P.sent||0,per=Math.max(+P.cap||0,R.video?(+P.enc||0):(+P.enc||0)/Math.max(1,Math.min(3,4)));
      if(want&&sent<want*0.8)lim=(+P.cap||0)>900/want?"held back by the PC's screen capture":(+P.enc||0)>2700/want?"held back by the PC's encoding":(+P.drop||0)>0?"held back by the network path":"the screen changed less often";
      else if(+P.drop>0)lim="held back by the network path";else if(sent&&shown<sent*0.75)lim="held back by this device's drawing";
-     const cn=({h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8"})[P.codec]||"JPEG",ve=R.venc&&P.codec!=="jpeg"?", "+R.venc:"";
+     const cn=({h265:"H.265",h264:"H.264",av1:"AV1",vp9:"VP9",vp8:"VP8"})[P.codec]||"JPEG",ve=R.venc&&P.codec!=="jpeg"?", "+R.venc:"";
      tip=(P.via==="ffmpeg"?`Capture and encoding: ffmpeg on the PC (${cn}${ve}), ${P.path||""}${P.size?", "+P.size:""}\n`:P.via==="d3d11-mft"?`Capture and encoding: Desktop Duplication → GPU (${cn}${ve})${P.size?", "+P.size:""}\nCapture ${P.cap} ms · Encoding ${P.enc} ms a picture\n`:`Capture: ${P.via==="dxgi"?"Desktop Duplication":"GDI"}${P.why?" ("+P.why+")":""}, ${P.cap} ms a picture\nEncoding (${cn}${ve}): ${P.enc} ms a picture\n`)+`Sent ${P.sent} of ${want} a second, shown here ${shown}${+P.drop?"\nSkipped "+P.drop+" (the path was full)":""}`}
     const inUse=RTC_CN[R.video?R.vcodecOn||"h264":R.inUse||"jpeg"]||"JPEG pictures",off=R.asked&&R.asked!==(R.video?R.vcodecOn||"h264":R.inUse);
     tip=`In use: ${inUse}${R.video&&R.venc?" ("+R.venc+")":""}${off?" (asked for "+RTC_CN[R.asked]+")":""}`+(tip?"\n"+tip:"");

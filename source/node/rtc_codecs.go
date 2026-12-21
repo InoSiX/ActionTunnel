@@ -65,7 +65,7 @@ func rtcCodecMime(c string) (webrtc.RTPCodecCapability, bool) {
 	case "h264":
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, true
-	case "h265": // after 1.0.3: a phone's Fast capture, where its encoder and the viewer have it
+	case "h265": // after 1.0.3: a phone's Fast capture, or a PC's graphics card (H.265 Smooth)
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH265, ClockRate: 90000}, true
 	}
 	return webrtc.RTPCodecCapability{}, false
@@ -108,6 +108,12 @@ func (a *App) rtcCodecsDetailed() ([]string, map[string]string, bool, map[string
 		}
 	}
 	rtcCodecProbe.Unlock()
+	// after 1.0.3: H.265 Smooth when the graphics card has an HEVC encoder (no software one)
+	if ok, r := rtcHasHWHevc(); ok {
+		out = append([]string{"h265"}, out...)
+	} else if r != "" {
+		why["h265"] = r
+	}
 	return append(out, "h264"), enc, hasFF, why
 }
 

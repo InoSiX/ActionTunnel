@@ -62,6 +62,8 @@ namespace ActionTunnel.Desktop
         volatile ZeroCopyH264 zc;
         string zcWhy = ""; bool zcOff, zcWorked; DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
+        // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
+        DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
         bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: change-driven
         bool zcEco;    // "eco": change-driven and at most 30 fps; neither set (Auto or an older viewer): change-driven at the asked fps
         readonly RemotePads pads = new RemotePads();
@@ -94,13 +96,13 @@ namespace ActionTunnel.Desktop
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
-            h264 = cvs == "h264" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
+            h264 = cvs == "h264" || cvs == "h265" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
             if (o.TryGetValue("h264Mode", out var hm)) { zcSmooth = string.Equals(hm?.ToString(), "smooth", StringComparison.OrdinalIgnoreCase); zcEco = string.Equals(hm?.ToString(), "eco", StringComparison.OrdinalIgnoreCase); }
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
-            if (vcodec != "h264" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
+            if (vcodec != "h264" && vcodec != "h265" && (ffmpeg == "" || ffEncoder == "")) vcodec = "h264"; // no ffmpeg named: Windows' own H.264
         }
 
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
@@ -227,6 +229,17 @@ namespace ActionTunnel.Desktop
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
                     if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await ZcStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs; continue; }
+                    // after 1.0.3: H.265 comes only from the graphics card (there is no software H.265 here):
+                    // wait while it reopens (the desktop switched), pictures when it never worked
+                    if (h264 && vcodec == "h265")
+                    {
+                        if (zcOff)
+                        {
+                            h264 = false; force = true;
+                            await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 is not available on this PC (" + (zcWhy == "" ? "no hardware H.265 encoder" : zcWhy) + "); sending pictures instead." } });
+                        }
+                        else { try { await Task.Delay(30, stop.Token); } catch { } continue; }
+                    }
                     var t0 = clock.Elapsed.TotalMilliseconds;
                     var bmp = await desk.Run(() => Grab(ref lastSum, ref lastSent));
                     capMs = capMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
@@ -314,7 +327,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> FfStep(DateTime perfAt, Queue<Task<byte[]>> encq)
         {
-            if (!h264 || vcodec == "h264" || ffOff) return false;
+            if (!h264 || vcodec == "h264" || vcodec == "h265" || ffOff) return false;
             var b = bounds;
             var f = ffc;
             // the desktop thread stays on the input desktop; ffmpeg runs on the normal one
@@ -375,7 +388,10 @@ namespace ActionTunnel.Desktop
         /// </summary>
         async Task<bool> ZcStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
         {
-            if (!h264 || vcodec != "h264" || zcOff) return false;
+            if (!h264 || (vcodec != "h264" && vcodec != "h265") || zcOff) return false;
+            bool hevc = vcodec == "h265";
+            // a sign-in screen that gave no picture through the GPU path twice: GDI there until the desktop changes
+            if (!hevc && zcNoPic >= 2 && desk.Name == zcNoPicDesk) return false;
             var b = bounds;
             var z = zc;
             double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
@@ -399,7 +415,7 @@ namespace ActionTunnel.Desktop
                 int rate = (int)Math.Max(300_000, Math.Min(12_000_000, w * h * (double)effFps * bpp));
                 int fp = effFps, mon = monitor, qual = quality; bool dm = drawCursor;
                 string why = "";
-                var nz = await desk.Run(() => ZeroCopyH264.Open(b, mon, w, h, fp, rate, dm, out why, qual));
+                var nz = await desk.Run(() => ZeroCopyH264.Open(b, mon, w, h, fp, rate, dm, out why, qual, hevc));
                 if (nz == null)
                 {
                     zcWhy = why;
@@ -410,7 +426,8 @@ namespace ActionTunnel.Desktop
                 zc = z = nz;
                 capVia = "d3d11-mft";
                 videoTold = true;
-                await Note(new Dictionary<string, object> { { "video", "h264" }, { "encoder", nz.EncoderName } });
+                zcOpenedAt = DateTime.UtcNow; zcNudged = false;
+                await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", nz.EncoderName } });
             }
 
             bool needForce = force;
@@ -432,6 +449,23 @@ namespace ActionTunnel.Desktop
                 return false;
             }
             if (got > 0) force = false;
+            if (!z.HasFrame)
+            {
+                double since = (DateTime.UtcNow - zcOpenedAt).TotalMilliseconds;
+                // a still screen presents nothing: have the desktop repaint itself once
+                if (!zcNudged && since > 300) { zcNudged = true; await desk.Run(() => { RedrawWindow(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100); return 0; }); }
+                if (since > 2500 && !hevc)
+                {
+                    zcWhy = "no picture from Desktop Duplication on the " + (desk.Name == "" ? "desktop" : desk.Name + " desktop");
+                    if (desk.Name == zcNoPicDesk) zcNoPic++; else { zcNoPicDesk = desk.Name; zcNoPic = 1; }
+                    zcRetry = DateTime.UtcNow.AddSeconds(2);
+                    zc = null; var z0 = z; z = null;
+                    await desk.Run(() => { try { z0.Dispose(); } catch { } return 0; });
+                    force = true;
+                    return false;
+                }
+            }
+            else if (zcNoPic > 0 && desk.Name != zcNoPicDesk) zcNoPic = 0;
 
             double now = clock.Elapsed.TotalMilliseconds;
             if (zcNextMs < now - 500) zcNextMs = now;
@@ -466,9 +500,9 @@ namespace ActionTunnel.Desktop
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
-                    { "via", "d3d11-mft" }, { "path", repeatStatic ? "zero-copy D3D11 · Smooth" : zcEco ? "zero-copy D3D11 · Eco" : "zero-copy D3D11" }, { "size", z.W + "x" + z.H },
+                    { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (repeatStatic ? "zero-copy D3D11 · Smooth" : zcEco ? "zero-copy D3D11 · Eco" : "zero-copy D3D11") }, { "size", z.W + "x" + z.H },
                     { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
-                    { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", "h264" }, { "why", "" }
+                    { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", vcodec }, { "why", "" }
                 } } });
                 sentFrames = 0;
             }
@@ -490,6 +524,7 @@ namespace ActionTunnel.Desktop
         }
 
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr rgn, uint flags);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
         [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int rop);
         [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
@@ -678,6 +713,8 @@ namespace ActionTunnel.Desktop
                     if (D(m, "fps") > 0) fps = Math.Max(1, Math.Min(60, (int)D(m, "fps")));
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
+                    // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
+                    if (m.ContainsKey("h264Mode")) { var hm2 = Str(m, "h264Mode"); zcSmooth = string.Equals(hm2, "smooth", StringComparison.OrdinalIgnoreCase); zcEco = string.Equals(hm2, "eco", StringComparison.OrdinalIgnoreCase); }
                     force = true; reinit = true; break;
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
                 case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
