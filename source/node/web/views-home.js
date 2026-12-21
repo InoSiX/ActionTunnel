@@ -60,16 +60,16 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
   case"web":return `<button class="htile act" data-act="dsmWindow" data-arg="${esc(n.id)}" title="${isNas(n)?"DSM":"Its web interface"} in an Action Tunnel window"><span class="lbl">${isNas(n)?"DSM":"Web interface"}</span><b style="font-size:16px">${svg("window",16)} Open</b></button>`;
   case"cpuGraph":case"memGraph":case"netGraph":case"tempGraph":{const h=S.hist[n.id]||[];const f={cpuGraph:"cpu",memGraph:"mem",netGraph:"net",tempGraph:"temp"}[k];
    const vals=k==="cpuGraph"&&m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x[f]);
-   return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}"><div class="row between nowrap" style="width:100%">${lbl}<span class="num small">${tileVal(f==="temp"?"temp":f==="net"?"net":f,m)}</span></div>${sparkSVG(vals,k==="netGraph"?0:100,"hspark")}</button>`}
+   return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}"><div class="ghead"><span class="lbl">${esc(def[1].replace(/ graph$/,""))}</span><span class="num small">${tileVal(f==="temp"?"temp":f==="net"?"net":f,m)}</span></div>${sparkSVG(vals,k==="netGraph"?0:100,"hspark")}</button>`}
   case"topCpu":case"topGpu":case"topNet":case"topDisk":{const kind=TOPK[k][0];
    return `<div class="htile span2 htop"><span class="lbl">${esc(def[1])}</span>${topRows(kind,S.top[n.id])}</div>`}
   // 0.7.1: modern tiles
   case"cpuRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="cpu">${ringSVG(m?m.cpu:0,tileVal("cpu",m),"","cpu","CPU")}</button>`;
   case"memRing":return `<button class="htile act hring" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="mem">${ringSVG(memPct(m),tileVal("mem",m),m?bytes(m.memUsed):"","mem","RAM")}</button>`;
-  case"fanSpin":{const f=m?fanMain(m):0;return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="fan">${lbl}<span class="row nowrap" style="gap:8px;color:#22d3ee">${fanSVG(f,30)}<b style="color:var(--text)">${f>0?Math.round(f):"–"} <span class="xs muted">rpm</span></b></span></button>`}
+  case"fanSpin":{const f=m?fanMain(m):0;return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="fan">${lbl}<span class="row nowrap fanrow" style="gap:8px;color:#22d3ee;max-width:100%">${fanSVG(f,30)}<b style="color:var(--text)"><span class="nb">${f>0?Math.round(f):"–"}</span><span class="xs muted u">rpm</span></b></span></button>`}
   case"rings":return `<div class="htile span2 hrings">${ringSVG(m?m.cpu:0,tileVal("cpu",m),"","cpu","CPU")}${ringSVG(memPct(m),tileVal("mem",m),"","mem","RAM")}${(t=>t!=null?ringSVG(t,temp(t),"","temp","Temp"):ringSVG(0,"–","","temp","Temp"))(m?cpuTemp(m):null)}</div>`;
   default:{const v=tileVal(k,m);const hot=k==="temp"&&cpuTemp(m)>85||k==="cpu"&&m&&m.cpu>90;
-   return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}">${lbl}<b class="${hot?"crit":""}">${v}${k==="fan"&&v!=="–"?' <span class="xs muted">rpm</span>':""}</b></button>`}}}
+   return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}">${lbl}<b class="fitn${hot?" crit":""}">${v.toString().split(" · ").map((x,i,l)=>`<span class="nb">${x}${i<l.length-1?" ·":""}</span>`).join("")}${k==="fan"&&v!=="–"?'<span class="xs muted u">rpm</span>':""}</b></button>`}}}
 
 const homeHidden=()=>{try{const h=JSON.parse(localStorage.getItem("at_home_hide")||"[]");return Array.isArray(h)?h:[]}catch(e){return[]}};
 VIEWS.home=V=>{
@@ -199,7 +199,7 @@ ACT.metricsCheck=async a=>{const id=a||S.node,n=nodeById(id)||{name:"this device
    <p class="small">${n.online?"It is online but the request failed: check its connection (Admin › Devices › Check connection)":"It is asleep or offline: wake it first"}. Devices before 0.6.6 cannot run this check; update them (Settings › Updates).</p>`;return}
   const ic={ok:`<span class="good">${svg("check",16)}</span>`,warn:`<span class="warn">${svg("warn",16)}</span>`,bad:`<span class="crit">${svg("x",16)}</span>`};
   el.innerHTML=`<div class="banner ${r.state==="ok"?"good":r.state==="warn"?"warn":"crit"}"><span class="grow small">${r.state==="bad"?"Something is wrong on "+esc(r.device)+": see the red lines below.":"Metrics work on "+esc(r.device)+(r.state==="warn"?" (some values are not available, see below)":"")+". If tiles still show nothing, reload the page; Monitor › Edit › Reset brings back the default layout."}</span></div>
-   <table class="small"><tbody>${r.checks.map(x=>`<tr><td style="width:24px">${ic[x.state]}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.detail)}${x.fix?`<br><span class="muted">Fix: ${esc(x.fix)}</span>`:""}</td><td class="xs muted" style="white-space:nowrap">${x.ms} ms</td></tr>`).join("")}</tbody></table>
+   <table class="small mchk"><tbody>${r.checks.map(x=>`<tr><td style="width:24px">${ic[x.state]}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.detail)}${x.fix?`<br><span class="muted">Fix: ${esc(x.fix)}</span>`:""}</td><td class="xs muted" style="white-space:nowrap">${x.ms} ms</td></tr>`).join("")}</tbody></table>
    <p class="xs muted">${esc(r.device)} · Action Tunnel ${esc(r.version)} · ${esc(r.os)}</p>`}})};
 
 // System information (0.7.6): one page per device, like Windows' System Information

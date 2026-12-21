@@ -268,7 +268,7 @@ function lineChart(points,key,fmt,max){
  const xs=p=>((p.t-t0)/Math.max(1,t1-t0)*w).toFixed(1),ys=v=>(h-4-(v/mx)*(h-12)).toFixed(1);
  const pts=points.map(p=>xs(p)+","+ys(p[key]||0)).join(" ");const avg=vals.reduce((a,b)=>a+b,0)/vals.length,peak=Math.max(...vals);
  return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(key)} history"><line x1="0" x2="${w}" y1="${ys(mx/2)}" y2="${ys(mx/2)}" stroke="var(--line)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline points="0,${h} ${pts} ${w},${h}" fill="var(--accent)" fill-opacity=".1"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
- <div class="row between small muted"><span>${when(t0)}</span><span>average ${fmt(avg)} · peak ${fmt(peak)}</span><span>${when(t1)}</span></div>`}
+ <div class="row between small muted lcx"><span>${when(t0)}</span><span>average ${fmt(avg)} · peak ${fmt(peak)}</span><span>${when(t1)}</span></div>`}
 const barHTML=(v,max,warnAt)=>{const p=Math.max(0,Math.min(100,100*v/(max||100)));const w=warnAt||90;return `<div class="bar ${w<=100&&p>w?"crit":w<=100&&p>w-10?"hot":""}"><i style="width:${p}%"></i></div>`};
 
 // ---------- auth screens ----------

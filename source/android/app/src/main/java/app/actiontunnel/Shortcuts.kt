@@ -70,8 +70,9 @@ fun ShortcutEdge(modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
     Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface).border(1.dp, line.copy(alpha = 0.5f), shape).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(width = if (open) 72.dp else 30.dp, height = 44.dp).clickable { open = !open }, contentAlignment = Alignment.Center) {
-            Icon(if (open) Icons.Outlined.ChevronRight else Icons.Outlined.Cable, if (open) "Hide shortcuts" else "Shortcuts", Modifier.size(18.dp), tint = muted())
+        // closed it is as narrow as the margin beside the cards, so it covers no values (taps near it still count)
+        Box(Modifier.size(width = if (open) 72.dp else 16.dp, height = if (open) 44.dp else 60.dp).clickable { open = !open }, contentAlignment = Alignment.Center) {
+            Icon(if (open) Icons.Outlined.ChevronRight else Icons.Outlined.Cable, if (open) "Hide shortcuts" else "Shortcuts", Modifier.size(if (open) 18.dp else 13.dp), tint = muted())
         }
         if (open) Column(Modifier.width(72.dp).verticalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {

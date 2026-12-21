@@ -499,7 +499,7 @@ fun PhoneBackupScreen() {
                             Text("Folders in the backup", fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 androidx.compose.material3.FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
-                                androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone (DCIM/Camera…)", fontSize = 12.sp) })
+                                androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone", fontSize = 12.sp) })
                             }
                             Text("A change applies to files backed up from now on; files already sent stay where they are.", color = muted(), fontSize = 12.sp)
                         }
