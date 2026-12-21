@@ -74,7 +74,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     val tsess = tg?.a("sessions")?.objs()?.filter { it.s("role") == "import" } ?: emptyList()
     val modes = tg?.a("modes")?.objs()?.takeIf { it.isNotEmpty() }?.map { it.s("id") to it.s("name") } ?: listOf("lossless" to "Lossless", "lowlag" to "Low Lag")
     fun unplug(node: String, id: String) { busy = id; scope.launch {
-        try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node) } catch (e: Exception) { tell(e.message ?: "Could not unplug it") }
+        try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node); note = "Unplugged" } catch (e: Exception) { tell(e.message ?: "Could not unplug it") }
         busy = ""; gen++
         // each end lets go on its own: look again once both have
         delay(2500); gen++ } }
@@ -140,6 +140,6 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                 fontSize = 11.sp, color = muted())
         }
         // under the list, outside the scrolling, so it shows wherever the list is scrolled to
-        if (note.isNotEmpty()) Text(note, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = if (note.contains("plugged in to")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        if (note.isNotEmpty()) Text(note, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = if (note.contains("plugged in to") || note == "Unplugged") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     } })
 }
