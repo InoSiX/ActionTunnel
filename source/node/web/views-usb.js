@@ -106,7 +106,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   else if(x.noBusId||!ss.canShare)right=`<span class="xs muted" title="${esc(x.noBusId?"usbipd-win is needed on "+s.n.name:ss.shareWhy||"")}">${x.noBusId?"needs usbipd-win":"can't share"}</span>`;
   else right=`${modeSel(k,m)}<button class="btn sm pri" data-upp="${esc(k)}" ${sup.canUse?"":"disabled"}>Plug in</button>`;
   return`<div class="li upkrow" style="gap:10px;align-items:center;padding:7px 0"><span style="font-size:19px;width:26px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
-   <div class="col grow" style="min-width:0;gap:1px"><span class="ell small"><b>${esc(x.name)}</b></span><span class="xs muted ell">${esc([x.catName,x.maker].filter(Boolean).join(" · "))}</span></div>
+   <div class="col grow" style="min-width:0;gap:1px"><span class="ell small"><b>${esc(x.name)}</b></span><span class="xs muted ell">${esc([x.catName,x.maker,x.vid!=null?usbHex(x.vid)+":"+usbHex(x.pid):""].filter(Boolean).join(" · "))}</span></div>
    <span class="row nowrap" style="gap:6px">${right}</span></div>`};
  const group=s=>{const d=s.d||{},devs=(d.devices||[]).slice();
   // a device being shared can drop out of its node's list for a few seconds (usbipd-win): keep its row

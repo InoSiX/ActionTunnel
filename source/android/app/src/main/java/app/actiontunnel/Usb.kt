@@ -58,6 +58,9 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     var srcs by remember { mutableStateOf<List<UsbSrc>?>(null) }
     var gen by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf("") }
+    // shown inside the list: a toast or the screen's notice would sit behind this dialog
+    var note by remember { mutableStateOf("") }
+    val tell: (String) -> Unit = { note = it; say(it) }
     val mode = remember { mutableStateMapOf<String, String>() }
     suspend fun load() {
         val others = AppState.nodes().filter { it.s("id") != target && it.b("online") && AppState.can("remote.desktop", it.s("id")) }.sortedBy { it.s("name").lowercase() }
@@ -71,7 +74,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     val tsess = tg?.a("sessions")?.objs()?.filter { it.s("role") == "import" } ?: emptyList()
     val modes = tg?.a("modes")?.objs()?.takeIf { it.isNotEmpty() }?.map { it.s("id") to it.s("name") } ?: listOf("lossless" to "Lossless", "lowlag" to "Low Lag")
     fun unplug(node: String, id: String) { busy = id; scope.launch {
-        try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node) } catch (e: Exception) { say(e.message ?: "Could not unplug it") }
+        try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node) } catch (e: Exception) { tell(e.message ?: "Could not unplug it") }
         busy = ""; gen++ } }
     AppDialog(onClose, title = { Text("USB devices for $tname") }, confirmButton = { TextButton(onClose) { Text("Close") } }, text = {
         Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -80,6 +83,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                 terr.isNotEmpty() -> Text(terr, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 !canUse -> Text("$tname cannot use USB devices from elsewhere yet: ${sup.s("useWhy")}", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             }
+            if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = if (note.contains("plugged in to")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             srcs?.let { list ->
                 if (list.isEmpty()) Text("No other device you may control is online.", fontSize = 13.sp, color = muted())
                 list.forEach { s ->
@@ -99,10 +103,12 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(USB_EMOJI[x.s("category")] ?: "🔧", fontSize = 18.sp); Gap(8)
                             Column(Modifier.weight(1f)) {
-                                Text(x.s("name"), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOf(x.s("catName"), if (imp != null || exp != null) "plugged in to $tname" else x.s("inUse").let { if (it.isNotEmpty()) "in use on $it" else "" })
-                                    .filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 11.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(x.s("name"), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(x.s("catName"), x.s("maker"), if (x.has("vid")) "%04x:%04x".format(x.i("vid"), x.i("pid")) else "", if (imp != null || exp != null) "plugged in to $tname" else x.s("inUse").let { if (it.isNotEmpty()) "in use on $it" else "" })
+                                    .filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                             when {
                                 imp != null -> TextButton({ unplug(target, imp.s("id")) }, enabled = busy.isEmpty()) { Text("Unplug", color = MaterialTheme.colorScheme.error) }
                                 exp != null -> TextButton({ unplug(s.node.s("id"), exp.s("id")) }, enabled = busy.isEmpty()) { Text("Unplug", color = MaterialTheme.colorScheme.error) }
@@ -117,8 +123,8 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                                     }
                                     OutlinedButton({
                                         busy = key; scope.launch {
-                                            try { AppState.api("POST", "/api/usb/share", jobj("busid" to x.s("busid"), "target" to target, "mode" to m), s.node.s("id")); say("${x.s("name")} is plugged in to $tname") }
-                                            catch (e: Exception) { say(e.message ?: "Could not plug it in") }
+                                            try { AppState.api("POST", "/api/usb/share", jobj("busid" to x.s("busid"), "target" to target, "mode" to m), s.node.s("id")); tell("${x.s("name")} is plugged in to $tname") }
+                                            catch (e: Exception) { tell(e.message ?: "Could not plug it in") }
                                             busy = ""; gen++
                                         }
                                     }, enabled = canUse && busy.isEmpty()) { Text(if (busy == key) "…" else "Plug in") }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -446,5 +447,27 @@ func TestUsbGuardRefusesHID(t *testing.T) {
 	}
 	if why, err := run(0xFF); err != nil || why != "" {
 		t.Fatalf("a vendor-specific device was refused: %q %v", why, err)
+	}
+}
+
+// a share asked through another device (signed in there) carries that device's assertion for
+// the one call to the target; it is accepted only for that person, target and call
+func TestUsbForwardedAssert(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	mk := func(u, n, m, p string, e int64) string {
+		return signAssertion(priv, assertion{U: u, N: n, E: e, M: m, P: p})
+	}
+	soon := time.Now().Add(time.Minute).Unix()
+	c := &Ctx{Name: "six", Proxied: true}
+	c.Grant = mk("six", "pi", "GET", "/api/usb/import", soon)
+	if g, err := usbForwardedAssert(c, "pi", "/api/usb/import"); err != nil || g != c.Grant {
+		t.Fatalf("refused a good one: %v", err)
+	}
+	for _, g := range []string{mk("other", "pi", "GET", "/api/usb/import", soon), mk("six", "megaserver", "GET", "/api/usb/import", soon),
+		mk("six", "pi", "POST", "/api/usb/import", soon), mk("six", "pi", "GET", "/api/fs/list", soon), mk("six", "pi", "GET", "/api/usb/import", time.Now().Add(-time.Minute).Unix()), "junk"} {
+		c.Grant = g
+		if _, err := usbForwardedAssert(c, "pi", "/api/usb/import"); err == nil {
+			t.Errorf("accepted %s", g)
+		}
 	}
 }

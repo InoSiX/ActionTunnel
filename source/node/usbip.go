@@ -36,9 +36,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -775,9 +778,58 @@ func (a *App) hUsbImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.auditLog(c, "usb over ip", "using "+s.Name+" from "+s.PeerName, true)
 }
 
+// forwardUsbAssert: on the device that holds the session's key, while passing a POST
+// /api/usb/share on to the device the USB device is plugged in to, the person's assertion for
+// the one call that device then makes to the target (GET /api/usb/import), so the share works
+// when the device, the target and the device signed in to are three different ones. Found on
+// a real phone signed in through SiX-NAS: "this session cannot act on other Cluster Nodes".
+func (a *App) forwardUsbAssert(c *Ctx, r *http.Request, req *http.Request) string {
+	if c.Sess == nil || (c.Sess.Priv == nil && c.Sess.DPriv == nil) || r.ContentLength > 64<<10 {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return ""
+	}
+	req.Body = io.NopCloser(bytes.NewReader(b))
+	req.ContentLength = int64(len(b))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+	var in struct{ Target string }
+	if json.Unmarshal(b, &in) != nil || in.Target == "" {
+		return ""
+	}
+	as, err := a.userAssert(c, in.Target, "GET", "/api/usb/import")
+	if err != nil {
+		return ""
+	}
+	return as
+}
+
+// usbForwardedAssert accepts the forwarded assertion only for this person, this target and this
+// call, while it is fresh; the target checks its signature as for any other.
+func usbForwardedAssert(c *Ctx, target, path string) (string, error) {
+	i := strings.IndexByte(c.Grant, '.')
+	if i < 0 {
+		return "", errors.New("bad forwarded USB grant")
+	}
+	pb, err := base64.RawURLEncoding.DecodeString(c.Grant[:i])
+	var as assertion
+	if err != nil || json.Unmarshal(pb, &as) != nil {
+		return "", errors.New("bad forwarded USB grant")
+	}
+	if !strings.EqualFold(as.U, c.Name) || as.N != target || as.M != "GET" || as.P != path || as.E < time.Now().Unix() {
+		return "", errors.New("the forwarded USB grant is not for this device; try again")
+	}
+	return c.Grant, nil
+}
+
 // usbOpen opens an at-tunnel to path on target for the signed-in user, its socket tuned for mode.
 func (a *App) usbOpen(c *Ctx, target, path string, q url.Values, mode string) (io.ReadWriteCloser, error) {
 	as, err := a.userAssert(c, target, "GET", path)
+	if err != nil && c.Proxied && c.Grant != "" {
+		// signed in through another device, which signed this for us (forwardUsbAssert)
+		as, err = usbForwardedAssert(c, target, path)
+	}
 	if err != nil {
 		return nil, err
 	}
