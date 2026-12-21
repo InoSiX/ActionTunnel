@@ -344,6 +344,17 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	okJSON(w)
 }
 
+// GET /api/phonertc/want?sid=: what the viewer asked for, straight from the device that holds
+// the session. The request also reaches the phone through whichever device it is connected
+// to, and a device on an older version drops the codec on the way, so the phone asks here.
+func (a *App) hPhoneRTCWant(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	s := a.phoneSess(w, c, r.URL.Query().Get("sid"))
+	if s == nil {
+		return
+	}
+	writeJSON(w, 200, map[string]any{"codec": s.codec, "mode": s.mode})
+}
+
 // PUT /api/phonertc/frame?sid=: one JPEG picture of the screen.
 func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	s := a.phoneSess(w, c, r.URL.Query().Get("sid"))

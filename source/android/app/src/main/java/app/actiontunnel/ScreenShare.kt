@@ -138,7 +138,7 @@ object ScreenShare {
 
 /** Asks the person holding the phone, then Android's own capture prompt. */
 class ScreenAskActivity : Activity() {
-    private var sid = ""; private var node = ""; private var codec = ""; private var mode = ""
+    private var sid = ""; private var node = ""; @Volatile private var codec = ""; @Volatile private var mode = ""
     private val reqCapture = 41
     private var startedService = false
 
@@ -146,6 +146,17 @@ class ScreenAskActivity : Activity() {
         super.onCreate(b)
         sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
         codec = intent.getStringExtra("codec") ?: ""; mode = intent.getStringExtra("mode") ?: ""
+        // the device the phone is connected to may be older and drop the codec: ask the session's device
+        if (codec.isEmpty() && node.isNotEmpty()) {
+            val s0 = sid; val n0 = node
+            AppState.scope.launch(Dispatchers.IO) {
+                try {
+                    val j = ScreenShare.conn()?.call("GET", "/api/phonertc/want?sid=$s0", null, n0) ?: return@launch
+                    val c = j.s("codec")
+                    if (c == "h264" || c == "h265") { codec = c; mode = j.s("mode") }
+                } catch (_: Exception) {}
+            }
+        }
         val user = intent.getStringExtra("user") ?: "Someone"
         getSystemService(NotificationManager::class.java).cancel(7001)
         val control = ControlService.instance != null || ScreenShare.controlEnabled(this) || ScreenShare.canEnableControl(this)
@@ -390,9 +401,13 @@ class ScreenShareService : Service() {
         val conn = ScreenShare.conn() ?: return stopAll(false)
         val jpeg = "image/jpeg".toMediaType()
         var fails = 0
+        var last: ByteArray? = null; var lastAt = 0L
         while (scope.isActive && !stopping) {
             val t0 = System.currentTimeMillis()
-            val b = latest.getAndSet(null)
+            // a still screen makes no new pictures: send the last one again now and then, so the
+            // viewer does not take the quiet for a lost connection
+            val b = latest.getAndSet(null) ?: last?.takeIf { t0 - lastAt > 2000 }
+            if (b != null) { last = b; lastAt = t0 }
             if (b != null) {
                 try {
                     conn.rawPut("/api/phonertc/frame?sid=$sid&node=$node", b.toRequestBody(jpeg)).use { r ->
