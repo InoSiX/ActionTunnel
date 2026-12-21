@@ -30,6 +30,7 @@ type humanCheck struct {
 	mu      sync.Mutex
 	active  bool
 	passed  bool
+	cont    bool // the person pressed "Save this page" (1.0.3)
 	endedAt time.Time
 	frame   string // data:image/jpeg;base64,...
 	frameAt time.Time
@@ -91,6 +92,17 @@ func finishHumanCheck(jobID string, passed bool) {
 		}
 		humanChecksMu.Unlock()
 	})
+}
+
+// humanContinued: the person said the page is as it should be saved.
+func humanContinued(jobID string) bool {
+	hc := getHumanCheck(jobID)
+	if hc == nil {
+		return false
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.cont
 }
 
 func getHumanCheck(jobID string) *humanCheck {
@@ -256,7 +268,7 @@ func (a *App) hWebHumanState(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hWebHumanAct(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		ID         string  `json:"id"`
-		Action     string  `json:"action"` // click, wheel, key, text, reload
+		Action     string  `json:"action"` // click, wheel, key, text, reload, continue
 		X          float64 `json:"x"`
 		Y          float64 `json:"y"`
 		DX         float64 `json:"dx"`
@@ -288,6 +300,10 @@ func (a *App) hWebHumanAct(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	switch in.Action {
+	case "continue":
+		hc.mu.Lock()
+		hc.cont = true
+		hc.mu.Unlock()
 	case "click":
 		px, py := clamp01(in.X)*vw, clamp01(in.Y)*vh
 		btn := "left"

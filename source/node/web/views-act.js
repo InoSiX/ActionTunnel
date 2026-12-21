@@ -135,7 +135,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  wc.innerHTML=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
-    <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
+    <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAssist" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} aria-label="Open in a visible browser and save" title="Open in a visible browser: use the page yourself first (a check, an age question), then save it">${svg("eye",14)}</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
@@ -165,27 +165,35 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
  if(!r)return;if(!a)await webStart(r.id,r.rec);else route()};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
-async function webStart(id,x,exec){let j;try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
+// visible (1.0.3): the page opens in a browser the person sees and can use; it is saved when they say so
+async function webStart(id,x,exec,visible){let j;if(visible){x=Object.assign({},x,{direct:false});if(!exec&&x.exec&&!hasCap(nodeById(x.exec),"browser"))x=Object.assign(x,{exec:""})}try{j=await api("/api/jobs","POST",{mode:"website",src:[x.url],dst:x.dst,depth:x.depth,maxPages:x.maxPages,maxMb:x.maxMb,subs:!!x.subs,noVideos:!!x.noVideos,allQualities:!!x.allQualities,direct:!!x.direct,assist:!!visible,website:id,exec:exec||x.exec||"",wake:true,client:S.cid||"",name:"Website "+(x.name||x.url)})}catch(e){toast(e.message,6000);return}
  toast("Saving "+(x.name||x.url)+" on "+j.nodeName+"…",5000);route();
  const t0=Date.now(),poll=async()=>{let l;try{l=(await api("/api/jobs")).jobs}catch(e){return}const k=l.find(y=>y.id===j.id);if(!k)return;
   if(!k.finished){if(k.status==="attention"&&k.attention&&k.attention.kind==="human")maybeOpenHumanCheck(k);if(Date.now()-t0<6*3600e3)setTimeout(poll,3000);return}
   if(k.status==="done"){toast(`${x.name||x.url} saved: ${k.filesDone} files, ${bytes(k.done)}`,7000);return}
   if(k.status!=="failed")return;
+  if(k.gate&&k.gate.hard&&!visible){if(await dialog({title:webGateText(k.gate).title,ok:"Open in a visible browser",cancel:"Close",body:`<p>${esc(k.error||"")}</p><p class="small">${esc(webGateText(k.gate).how)}</p>`}))webStart(id,x,"",true);return}
   const here=S.me.node;if(k.node!==here&&nodeById(here)){
    if(await dialog({title:"Download from this device instead?",ok:"Download from "+nodeName(here),body:`<p>${esc(nodeName(k.node))} could not save <b>${esc(x.name||x.url)}</b>:</p><p class="small crit">${esc(k.error||"")}</p><p class="small">Some sites refuse other networks or automatic downloads. ${esc(nodeName(here))}, the device you are using, can try instead; the copy still goes to ${esc(locLabel(x.dst))}.</p>`}))webStart(id,x,here)}
   else dialog({title:"The website could not be saved",cancel:"Close",body:`<p class="small crit">${esc(k.error||"")}</p>`})};
  setTimeout(poll,3000)}
 
+// 1.0.3: a page that wanted something before it showed itself
+function webGateText(g){let h="This page";try{h=new URL(g.url).host}catch(e){}
+ const how="Action Tunnel can open it in a real browser window that you see and use here. Answer what it asks, then press Save this page.";
+ return {human:{title:h+" checks for a person",how},script:{title:h+" runs a verification script",how:how+" Most of these scripts let a real browser through without asking anything."},age:{title:h+" asks for your age",how},consent:{title:h+" wants an answer first",how},refused:{title:h+" refuses direct downloads",how}}[g.kind]||{title:h+" could not be saved",how}}
+ACT.webAssist=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site,"",true)};
 // one line per website: what its last download did, its rate, and why things were skipped
 function webJobLine(j,x){const st=j.status,run=!j.finished,rs=Object.entries(j.reasons||{}).sort((a,b)=>b[1]-a[1]);
  const isHuman=run&&j.attention&&j.attention.kind==="human";
  const why=rs.length?`<details class="xs" style="margin-top:4px"><summary class="muted">${j.skipped} skipped: ${esc(rs.slice(0,2).map(([k,n])=>n+" "+k).join(", "))}${rs.length>2?"…":""}</summary>
   <ul style="margin:6px 0 0 16px">${rs.map(([k,n])=>`<li><b class="num">${n}</b> ${esc(k)}</li>`).join("")}</ul>${(j.skipLog||[]).length?`<div class="mono xs muted" style="max-height:140px;overflow:auto;margin-top:6px">${j.skipLog.slice().reverse().map(l=>esc(l)).join("<br>")}</div>`:""}</details>`:"";
  const head=st==="done"?`Saved ${ago(j.finished)} · ${j.filesDone} files · ${bytes(j.done)}`:st==="failed"?"Failed: "+esc(j.error||""):st==="canceled"?"Canceled":
-  `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${bytes(j.done)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>`:run&&st==="running"?" · waiting for the site…":""}`;
- const hc=isHuman?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div><button class="btn sm pri" data-act="webHuman" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-url="${esc(j.attention.url||"")}" data-nodename="${esc(j.nodeName||"")}">Complete check</button></div>`:"";
- return `<div class="small" style="margin-top:4px">${hc}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
-  ${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
+  `${esc(cap(st))} on ${esc(j.nodeName)} · ${j.filesDone} saved of ${j.files} found · ${xferNums(j)}${j.speed>0?` · <b>${fmtRate(j.speed)}</b>${xferLeft(j)}`:j.phase==="joining"?" · joining the video's pieces":run&&st==="running"?" · waiting for the site…":""}`;
+ const hc=isHuman?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(j.attention.msg)}</b></div><button class="btn sm pri" data-act="webHuman" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}" data-url="${esc(j.attention.url||"")}" data-nodename="${esc(j.nodeName||"")}">${j.attention.gate==="assist"?"Show the page":"Open the page"}</button></div>`:"";
+ const gt=!run&&j.gate&&canAny("files.transfer")?`<div class="banner warn" style="margin-top:6px"><div class="grow"><b>${esc(webGateText(j.gate).title)}</b>${j.gate.hard?"":`<p class="xs">The page was saved with that question over it. If something is missing from the copy, open the page yourself and save it from there.</p>`}</div><button class="btn sm ${j.gate.hard?"pri":""}" data-act="webAssist" data-arg="${esc(j.website||"")}">Open in a visible browser</button></div>`:"";
+ return `<div class="small" style="margin-top:4px">${hc}${gt}<div class="row between"><span class="${st==="failed"?"crit":st==="done"?"good":isHuman?"warn":"acc"}">${head}</span><span class="row nowrap" style="gap:4px">${run?`<button class="btn sm ghost" data-act="jobact" data-arg="cancel" data-id="${esc(j.id)}" data-node="${esc(j.node||"")}">Cancel</button>`:""}${st==="done"?`<button class="btn sm ghost" data-act="webOpen" data-arg="${esc(x.dst)}">Show in Files</button>`:""}</span></div>
+  ${run&&!isHuman?barHTML(xferPct(j),100,101):""}${run&&j.current&&!isHuman?`<p class="xs muted ell" title="${esc(j.current)}">${esc(j.current)}</p>`:""}${why}</div>`}
 
 // ---- interactive human check modal (shown to the user making the request) ----
 const HC_CLOSED=new Set();let HC_OPEN="";
@@ -199,20 +207,20 @@ function hcEnsureCSS(){if(document.getElementById("hccss"))return;const st=docum
 function maybeOpenHumanCheck(j){if(!j||!j.attention||j.attention.kind!=="human"||j.finished)return;
  const key=j.id+"|"+(j.attention.url||"");
  if(HC_OPEN===j.id||HC_CLOSED.has(key))return;
- openHumanCheck(j.id,j.node||"",j.attention.url||"",j.nodeName||"")}
+ openHumanCheck(j.id,j.node||"",j.attention.url||"",j.nodeName||"",j.attention.gate||"")}
 ACT.webHuman=(a,b)=>{openHumanCheck(b.dataset.id,b.dataset.node||"",b.dataset.url||"",b.dataset.nodename||"")};
-function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr){if(!jobId)return;
+function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr,gate){const free=gate==="assist",HT=free?"Website":"Human check";if(!jobId)return;
  hcEnsureCSS();
  const old=document.querySelector("dialog.hcdlg");if(old){old._stop&&old._stop();old.remove()}
  HC_OPEN=jobId;
  const key=jobId+"|"+(siteUrl||"");
  let host="";try{host=new URL(siteUrl).host}catch(e){host=siteUrl||"the website"}
  const d=document.createElement("dialog");d.className="hcdlg";
- d.innerHTML=`<div class="dh"><div style="min-width:0"><h3 class="ell">Human check · ${esc(host)}</h3><span class="xs muted ell" style="display:block">Click the check below to continue the backup${nodeNameStr?" on "+esc(nodeNameStr):""}</span></div><button class="btn icon ghost" data-hcx aria-label="Close">${svg("x")}</button></div>
+ d.innerHTML=`<div class="dh"><div style="min-width:0"><h3 class="ell">${HT} · ${esc(host)}</h3><span class="xs muted ell" style="display:block">${free?"This is the page in a browser":"Answer what the page asks to continue the backup"}${nodeNameStr?" on "+esc(nodeNameStr):""}. Click, scroll and type in it here</span></div><button class="btn icon ghost" data-hcx aria-label="Close">${svg("x")}</button></div>
   <div class="db"><div class="hcwrap"><img class="hcimg hide" alt="Browser check view" draggable="false"><p class="small muted" data-hcwait>Loading browser view…</p></div>
-  <p class="small muted" data-hcstat style="margin-top:8px">Waiting for you to complete the check…</p>
+  <p class="small muted" data-hcstat style="margin-top:8px">Waiting for you…</p>
   <form class="hcbar" data-hcform><input type="text" data-hctxt placeholder="Type text here if asked, then Send" maxlength="256" autocomplete="off"><button class="btn sm" type="submit">Send text</button><button class="btn sm" type="button" data-hcbtn="reload">${svg("refresh",14)}Reload</button></form></div>
-  <div class="df"><button class="btn sm danger" type="button" data-hccancel>Cancel backup</button><span class="grow"></span><button class="btn" type="button" data-hcx>Close (keep waiting)</button></div>`;
+  <div class="df"><button class="btn sm danger" type="button" data-hccancel>Cancel backup</button><span class="grow"></span><button class="btn" type="button" data-hcx>Close (keep waiting)</button><button class="btn pri" type="button" data-hccont title="Save the page as it is now">Save this page</button></div>`;
  document.body.appendChild(d);
  const img=d.querySelector(".hcimg"),waitEl=d.querySelector("[data-hcwait]"),statEl=d.querySelector("[data-hcstat]");
  let alive=true,timer=0,busySend=false;
@@ -222,13 +230,13 @@ function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr){if(!jobId)return;
  const act=async body=>{if(!alive)return;try{await api("/api/websites/human","POST",Object.assign({id:jobId},body),nodeId||undefined);setTimeout(()=>alive&&poll(),180)}catch(e){if(alive)statEl.textContent=e.message}};
  const poll=async()=>{if(!alive)return;
   try{const r=await api(qUrl,undefined,undefined,nodeId||undefined);if(!alive)return;
-   if(!r.active){statEl.textContent=r.passed?"Check passed! Continuing the backup…":"The check ended.";
-    if(r.passed){HC_CLOSED.delete(key);toast("Human check passed — continuing backup",4000)}
+   if(!r.active){statEl.textContent=r.passed?"Continuing the backup…":"The browser window was closed.";
+    if(r.passed){HC_CLOSED.delete(key);toast("Continuing the backup",4000)}
     setTimeout(()=>stop(false),r.passed?900:400);return}
    if(r.frame){img.src=r.frame;img.classList.remove("hide");waitEl.classList.add("hide")}
    else if(r.error){statEl.textContent="Waiting for browser view… ("+r.error+")"}
-   if(r.url&&r.url!==siteUrl){siteUrl=r.url;try{d.querySelector("h3").textContent="Human check · "+new URL(r.url).host}catch(e){}}
-   if(!r.error)statEl.textContent="Click the check above to complete it. The backup continues automatically once it clears."}
+   if(r.url&&r.url!==siteUrl){siteUrl=r.url;try{d.querySelector("h3").textContent=HT+" · "+new URL(r.url).host}catch(e){}}
+   if(!r.error)statEl.textContent=free?"When the page looks right, press Save this page.":"The backup continues by itself once the page lets you in. If it does not, press Save this page."}
   catch(e){if(alive)statEl.textContent=e.message}
   if(alive)timer=setTimeout(poll,450)};
  const normXY=e=>{const rect=img.getBoundingClientRect();if(!rect.width||!rect.height)return null;
@@ -246,6 +254,7 @@ function openHumanCheck(jobId,nodeId,siteUrl,nodeNameStr){if(!jobId)return;
   if(["Enter","Tab","Backspace","Escape"," ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();act({action:"key",key:e.key,code:e.code,vk:e.keyCode||0})}});
  d.querySelector("[data-hcform]").onsubmit=e=>{e.preventDefault();const inp=d.querySelector("[data-hctxt]"),v=inp.value;if(!v)return;inp.value="";act({action:"text",text:v})};
  d.querySelector('[data-hcbtn="reload"]').onclick=()=>act({action:"reload"});
+ d.querySelector("[data-hccont]").onclick=()=>act({action:"continue"});
  d.querySelector("[data-hccancel]").onclick=async()=>{if(!await confirmDo("Cancel this website backup?","Cancel backup",true))return;
   try{await api("/api/jobs/action","POST",{id:jobId,node:nodeId||"",action:"cancel"});toast("Backup canceled");stop(true)}catch(e){toast(e.message)}};
  d.querySelectorAll("[data-hcx]").forEach(b=>b.onclick=()=>stop(true));

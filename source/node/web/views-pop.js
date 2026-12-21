@@ -215,7 +215,7 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
  let allowPopups=!!t.allowPopups;
  let pageScripts=[],popupBlocked=0,jsOpen=false,jsDirty=false;
  let treeOpen=false,treeData=null,treeLoading=false,treeErr="",treePos=null;
- let curPage="",picking=false,videoCount=0;
+ let curPage="",picking=false,videoCount=0,wantPage=false;
  const h5Key="at_wc_html5_"+id;
  let html5Mode=false;try{html5Mode=localStorage.getItem(h5Key)==="1"}catch(e){}
  const relFromPath=p=>{if(!p)return"";const m=/^\/webcopy\/[^/]+\/(.*)$/.exec(p);return m?decodeURIComponent(m[1]):""};
@@ -226,17 +226,20 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
  const isScriptBlocked=s=>blockedScripts.has(s.id)||(s.host&&blockedScripts.has("host:"+s.host));
  const flaggedCount=()=>pageScripts.filter(s=>(s.flags||[]).length>0).length;
  const cls=btnCls?` class="${btnCls}"`:"";
+ if(!IC.linkurl)IC.linkurl='<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>';
  const drawTools=()=>{const slot=typeof toolsSlot==="function"?toolsSlot():toolsSlot;if(!slot||slot===NOWHERE)return;const n=countPage(),fl=flaggedCount(),bl=blockedScripts.size;
   const scTitle=`Scripts & popups${fl?" ("+fl+" flagged)":""}${bl?" · "+bl+" blocked":""}${popupBlocked?" · "+popupBlocked+" popup(s) blocked":""}`;
   const vTitle=html5Mode?"Switch back to the page's video player":"Replace video player with generic HTML5 player (←/→ ±10s, ↑/↓ volume)";
   slot.innerHTML=`<button${cls} data-svt="tree" aria-pressed="${treeOpen}" title="Saved files & disk space tree" aria-label="Saved files tree"${treeOpen?' style="color:var(--accent)"':""}>${svg("folder",16)}</button>`+
    `<button${cls} data-svt="html5" aria-pressed="${html5Mode}" title="${esc(vTitle)}" aria-label="${esc(vTitle)}"${html5Mode?' style="color:var(--accent)"':""}>${svg("video",16)}</button>`+
+   `<button${cls} data-svt="link" title="Copy this page's original address" aria-label="Copy this page's original address">${svg("linkurl",16)}</button>`+
    (canEdit?`<button${cls} data-svt="scripts" aria-pressed="${jsOpen}" title="${esc(scTitle)}" aria-label="Scripts and popups"${jsOpen?' style="color:var(--accent)"':(popupBlocked||fl?' style="color:var(--warn,#f59e0b)"':"")}>${svg("admin",16)}</button>`+
    (n?`<button${cls} data-svt="hidden" title="Manage ${n} hidden element${n===1?"":"s"} on this page" aria-label="Manage hidden elements">${svg("eye",16)}</button>`:"")+
    `<button${cls} data-svt="pick" aria-pressed="${picking}" title="${picking?"Click an element on the page to hide it (Esc to stop)":"Hide elements on this saved copy"}" aria-label="Hide elements"${picking?' style="color:var(--crit)"':""}>${svg("eyeoff",16)}</button>`:"");
   slot.onclick=e=>{const b=e.target.closest("[data-svt]");if(!b)return;
    if(b.dataset.svt==="pick")setPick(!picking);
    else if(b.dataset.svt==="hidden")manageHidden();
+   else if(b.dataset.svt==="link"){wantPage=true;post({at:"getPage"})}
    else if(b.dataset.svt==="html5"){html5Mode=!html5Mode;try{localStorage.setItem(h5Key,html5Mode?"1":"0")}catch(_){}
     post({at:"videoPlayer",mode:html5Mode?"html5":"page"});drawTools();
     if(stat)stat.textContent=html5Mode?"Generic HTML5 video player enabled (←/→ ±10s, ↑/↓ volume, Space play/pause).":"Using the page's own video player.";
@@ -334,6 +337,9 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
   else if(d.at==="videoState"){if(typeof d.count==="number")videoCount=d.count;drawTools()}
   else if(d.at==="popupBlocked"){popupBlocked++;drawTools();if(jsOpen)drawJSPanel();if(stat)stat.textContent=`Blocked ${popupBlocked} popup attempt${popupBlocked===1?"":"s"} on this page.`}
   else if(d.at==="pickEnd"){setPick(false)}
+  // 1.0.3: right-click in the copy: the Windows app's Copy image link takes the original address
+  else if(d.at==="ctx"){if(WV)WV.postMessage("win:ctxsrc:"+(/^https?:\/\//i.test(d.src||"")?String(d.src).slice(0,4000):""))}
+  else if(d.at==="page"&&wantPage){wantPage=false;const u=String(d.url||"");if(/^https?:\/\//i.test(u))copyText(u);else toast("This copy does not know its original address")}
   else if(d.at==="picked"&&d.selector&&canEdit){const pg=relFromPath(d.path)||curPage;
    try{const r=await api("/api/webcopies/hide","POST",{id,page:pg,selector:d.selector,action:"add"});
     hidden[r.page||pg]=r.list||[];drawTools();toast("Hidden "+(d.label||"element")+" (saved for future visits)")}

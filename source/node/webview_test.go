@@ -220,7 +220,7 @@ func TestScriptAnalysisAndBlocking(t *testing.T) {
 		}
 		return []byte(`console.log("ok")`)
 	}
-	out := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, []string{"host:ads.example"}, false, nil))
+	out := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, []string{"host:ads.example"}, false, savedVideos{}))
 	if !strings.Contains(out, `id="at-popup-guard"`) {
 		t.Fatalf("expected popup guard when allowPopups=false")
 	}
@@ -234,7 +234,7 @@ func TestScriptAnalysisAndBlocking(t *testing.T) {
 		t.Fatalf("missing scripts metadata in %s", out)
 	}
 	// With allowPopups=true, popup guard is omitted.
-	out2 := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, nil, true, nil))
+	out2 := string(enhanceSavedHTMLFull([]byte(page), "ex.com/index.html", "ex.com", func(string) bool { return true }, readLocal, nil, nil, true, savedVideos{}))
 	if strings.Contains(out2, `id="at-popup-guard"`) {
 		t.Fatalf("did not expect popup guard when allowPopups=true")
 	}
@@ -357,7 +357,7 @@ func TestSavedVideosForPageAndRewrite(t *testing.T) {
 	noopAdd := func(*url.URL, int, bool) {}
 	raw := `<html><body><video id="a" src="/vfile/42.mp4"></video><video id="b"></video></body></html>`
 	rewritten := string(m.rewriteHTML([]byte(raw), base, "ex.com/watch/42/index.html", 0, noopAdd))
-	if strings.Contains(rewritten, "vfile/42.mp4") {
+	if strings.Contains(rewritten, `src="/vfile/42.mp4`) || strings.Contains(rewritten, `../ex.com/vfile/42`) {
 		t.Fatalf("expected redirected video URL to be rewritten to CDN path: %s", rewritten)
 	}
 	if strings.Count(rewritten, "cdn.example/fs/42_720p_") < 2 {

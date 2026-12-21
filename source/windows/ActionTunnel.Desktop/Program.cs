@@ -1022,6 +1022,8 @@ namespace ActionTunnel.Desktop
                         try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(10) + ":" + new JavaScriptSerializer().Serialize(paths)); } catch { }
                         return;
                     }
+                    // 1.0.3: right-click in a saved website: the original address of the picture under it
+                    if (own && msg.StartsWith("win:ctxsrc:")) { ctxSrc = msg.Substring(11); return; }
                     OnPageMessage(msg);
                 };
                 // clear LocalPlayer relay routes (which hold at_session) when the user signs out
@@ -1207,6 +1209,7 @@ namespace ActionTunnel.Desktop
             return false;
         }
 
+        string ctxSrc = "";
         void OnContextMenu(object s, CoreWebView2ContextMenuRequestedEventArgs e)
         {
             try
@@ -1218,6 +1221,17 @@ namespace ActionTunnel.Desktop
                     bool keep = it.Kind == CoreWebView2ContextMenuItemKind.Separator || KeepMenu.Contains(it.Name ?? "") || (it.Name ?? "").StartsWith("spellCheck", StringComparison.OrdinalIgnoreCase);
                     if (!keep) items.RemoveAt(i);
                 }
+                // 1.0.3: in a saved website "Copy image link" gives the picture's address on the
+                // internet, not the one inside this device (links are handled by the page)
+                if ((e.ContextMenuTarget.SourceUri ?? "").Contains("/webcopy/"))
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        if (!string.Equals(items[i].Name, "copyImageLocation", StringComparison.OrdinalIgnoreCase)) continue;
+                        var own = web.CoreWebView2.Environment.CreateContextMenuItem("Copy image link", null, CoreWebView2ContextMenuItemKind.Command);
+                        own.CustomItemSelected += (o, a) => { try { if (ctxSrc.StartsWith("http", StringComparison.OrdinalIgnoreCase)) Clipboard.SetText(ctxSrc); } catch { } };
+                        items.RemoveAt(i);
+                        items.Insert(i, own);
+                    }
                 // no separators at the start, the end, or twice in a row
                 for (int i = items.Count - 1; i >= 0; i--)
                     if (items[i].Kind == CoreWebView2ContextMenuItemKind.Separator && (i == 0 || i == items.Count - 1 || items[i - 1].Kind == CoreWebView2ContextMenuItemKind.Separator)) items.RemoveAt(i);

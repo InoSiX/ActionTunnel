@@ -41,6 +41,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	xhtml "golang.org/x/net/html"
 )
 
 // video and stream file endings
@@ -70,7 +72,7 @@ var (
 	vidEncRe = regexp.MustCompile(`(?i)https?%3A%2F%2F[^\s"'<>&]+`)
 	// the quality in a name or folder: clip_1080p.mp4, /720p/
 	resRe     = regexp.MustCompile(`(?i)(^|[^0-9])([0-9]{3,4})p([^a-z0-9]|$)`)
-	previewRe = regexp.MustCompile(`(?i)(preview|trailer|teaser|sample|thumb|_prev\b|/prev/)`)
+	previewRe = regexp.MustCompile(`(?i)(preview|trailer|teaser|sample|thumb|/tmb/|rollover|mouseover|hover|_prev\b|/prev/)`)
 )
 
 // unescapeJS turns the escaped forms scripts and JSON use back into plain text.
@@ -214,6 +216,7 @@ type foundVideo struct {
 	Kind  string // file, hls, dash; "" = not known until it is fetched
 	Local string // saved file (relative to the copy's folder)
 	Mp4   string // the joined .mp4, for a stream
+	Main  bool   // what its page's own player plays (1.0.3)
 }
 
 // noteVideo records a video address seen on a page (once).
@@ -774,10 +777,14 @@ func (m *mirror) pageRef(manifest *url.URL) *url.URL {
 func (m *mirror) finishVideos(ff string) int {
 	m.mu.Lock()
 	vids := append([]*foundVideo(nil), m.videos...)
+	mains := m.mains
 	m.mu.Unlock()
 	saved := []*foundVideo{}
 	for _, v := range vids {
 		if v.Local != "" {
+			if pu, err := url.Parse(v.Page); err == nil {
+				v.Main = mains[keyOf(pu)] == v.URL
+			}
 			saved = append(saved, v)
 		}
 	}
@@ -802,7 +809,7 @@ func (m *mirror) finishVideos(ff string) int {
 			continue
 		}
 		os.MkdirAll(filepath.Dir(out), 0o755)
-		m.q.set(m.j, func() { m.j.Current = "Joining " + v.URL + " into one video" })
+		m.q.set(m.j, func() { m.j.Phase, m.j.Current = "joining", path.Base(v.Local) })
 		if err := joinStream(ff, in, out, v.Kind); err != nil {
 			os.Remove(out)
 			m.skip(v.URL, "stream saved, but ffmpeg could not join it into one video")
@@ -816,7 +823,11 @@ func (m *mirror) finishVideos(ff string) int {
 		html.EscapeString(title), html.EscapeString(title), time.Now().Format("2 January 2006 15:04"), len(saved))
 	for _, v := range saved {
 		kind := map[string]string{"file": "video file", "hls": "HLS stream", "dash": "DASH stream"}[v.Kind]
-		b.WriteString("<li>")
+		if v.Main { // read back by the viewer
+			b.WriteString(`<li data-main="1">`)
+		} else {
+			b.WriteString("<li>")
+		}
 		if v.Mp4 != "" {
 			fmt.Fprintf(&b, `<video controls preload="metadata" src="%s"></video><a href="%s">%s</a> (joined from the %s) · `, html.EscapeString(escPath(v.Mp4)), html.EscapeString(escPath(v.Mp4)), html.EscapeString(path.Base(v.Mp4)), kind)
 		} else if v.Kind == "file" {
@@ -965,4 +976,131 @@ func (m *mirror) freshLink(u *url.URL) *url.URL {
 		}
 	}
 	return nil
+}
+
+// ---------- which video is the page's own (1.0.3) ----------
+
+// videoRoles: what the page's own player plays, and what only previews another page.
+type videoRoles struct {
+	Main     string   `json:"main"`
+	Previews []string `json:"previews"`
+}
+
+// videoRolesJS: a video inside a link is a thumbnail's preview. Of the others the page's own is
+// the one in a player, then the longest, then the largest on the page.
+const videoRolesJS = `(()=>{const abs=s=>{try{const u=new URL(s,document.baseURI);return /^https?:$/.test(u.protocol)?u.href:""}catch(e){return ""}};
+const previews=[],own=[];
+for(const v of document.querySelectorAll("video")){
+ const l=[v.currentSrc,v.getAttribute("src"),v.dataset.src,...[...v.querySelectorAll("source")].map(s=>s.getAttribute("src")||s.dataset.src)].filter(Boolean).map(abs).filter(Boolean);
+ if(v.closest("a[href]"))previews.push(...l);
+ else{const r=v.getBoundingClientRect(),pl=!!v.closest(".video-js,.plyr,.jwplayer,.flowplayer,.mejs__container,.shaka-video-container,.dplayer,.artplayer-app,[id*=player i],[class*=player i]");
+  own.push({src:l[0]||"",pl:pl?1:0,d:isFinite(v.duration)?v.duration:0,a:r.width*r.height})}}
+for(const e of document.querySelectorAll("a[href] [data-preview],a[href][data-preview],a[href] [data-video],a[href] [data-mediabook]")){for(const a of e.attributes)if(/\.(mp4|webm|m3u8)/i.test(a.value))previews.push(abs(a.value))}
+own.sort((x,y)=>(y.pl-x.pl)||(y.d-x.d)||(y.a-x.a));
+return {main:own.length?own[0].src:"",previews:[...new Set(previews.filter(Boolean))]}})()`
+
+// order puts the page's own video first and leaves out previews of other pages (unless there
+// is nothing else). media is in the order the browser asked for it, and thumbnails often ask first.
+func (r videoRoles) order(media []*url.URL, moved map[string]string) ([]*url.URL, *url.URL) {
+	final := func(s string) string {
+		for i := 0; i < 8 && moved[s] != ""; i++ {
+			s = moved[s]
+		}
+		if u, err := url.Parse(s); err == nil {
+			return keyOf(u)
+		}
+		return s
+	}
+	prev := map[string]bool{}
+	for _, p := range r.Previews {
+		prev[final(p)] = true
+	}
+	mainKey := ""
+	if r.Main != "" {
+		mainKey = final(r.Main)
+	}
+	delete(prev, mainKey)
+	var first *url.URL
+	rest, previews := []*url.URL{}, []*url.URL{}
+	for _, u := range media {
+		switch k := keyOf(u); {
+		case k == mainKey:
+			first = u
+		case prev[k] || previewRe.MatchString(u.Path):
+			previews = append(previews, u)
+		default:
+			rest = append(rest, u)
+		}
+	}
+	if first == nil && len(rest) > 0 { // the player has a blob: address: its stream or file is in rest
+		first, rest = rest[0], rest[1:]
+	}
+	if first == nil {
+		return previews, nil
+	}
+	return append([]*url.URL{first}, rest...), first
+}
+
+var playerishRe = regexp.MustCompile(`(?i)(^|[\s_-])(video-js|vjs|plyr|jwplayer|flowplayer|player|vplayer|mejs)`)
+
+// ownVideo: whether a <video> of a page is the page's own (not a preview inside a link), and
+// whether it sits in a player.
+func ownVideo(n *xhtml.Node) (own, player bool) {
+	own = true
+	for p, up := n, 0; p != nil; p, up = p.Parent, up+1 {
+		if p.Type != xhtml.ElementNode {
+			continue
+		}
+		if p.Data == "a" && getAttr(p, "href") != "" {
+			return false, false
+		}
+		if up < 5 && p.Data != "body" && playerishRe.MatchString(getAttr(p, "class")+" "+getAttr(p, "id")) {
+			player = true
+		}
+	}
+	return own, player
+}
+
+func isBlob(s string) bool { return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "blob:") }
+
+// emptyVideo: a <video> with nothing of its own to play (or a blob: made by a script).
+func emptyVideo(n *xhtml.Node) bool {
+	if s := strings.TrimSpace(getAttr(n, "src")); s != "" && !isBlob(s) {
+		return false
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == xhtml.ElementNode && c.Data == "source" {
+			if s := strings.TrimSpace(getAttr(c, "src")); s != "" && !isBlob(s) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// placeVideos decides which empty <video> of a page gets which of the videos the browser saw:
+// the page's own video goes to its player, the others in order; thumbnails get none.
+func placeVideos(doc *xhtml.Node, vids []*url.URL) map[*xhtml.Node]*url.URL {
+	out := map[*xhtml.Node]*url.URL{}
+	var first, rest []*xhtml.Node
+	var walk func(n *xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.Data == "video" && emptyVideo(n) {
+			if own, player := ownVideo(n); own && player {
+				first = append(first, n)
+			} else if own {
+				rest = append(rest, n)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	for i, n := range append(first, rest...) {
+		if i < len(vids) {
+			out[n] = vids[i]
+		}
+	}
+	return out
 }
