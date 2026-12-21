@@ -75,7 +75,9 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     val modes = tg?.a("modes")?.objs()?.takeIf { it.isNotEmpty() }?.map { it.s("id") to it.s("name") } ?: listOf("lossless" to "Lossless", "lowlag" to "Low Lag")
     fun unplug(node: String, id: String) { busy = id; scope.launch {
         try { AppState.api("DELETE", "/api/usb/share?id=$id", null, node) } catch (e: Exception) { tell(e.message ?: "Could not unplug it") }
-        busy = ""; gen++ } }
+        busy = ""; gen++
+        // each end lets go on its own: look again once both have
+        delay(2500); gen++ } }
     AppDialog(onClose, title = { Text("USB devices for $tname") }, confirmButton = { TextButton(onClose) { Text("Close") } }, text = { Column {
         Column(Modifier.weight(1f, fill = false).heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when {

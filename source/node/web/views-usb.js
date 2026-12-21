@@ -133,7 +133,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
  box.querySelectorAll("[data-upu]").forEach(b=>b.onclick=async()=>{b.disabled=true;const f=b.dataset.upk&&find(b.dataset.upk);
   try{await api("/api/usb/share?id="+encodeURIComponent(b.dataset.upu),"DELETE",undefined,b.dataset.upn||G.target)}catch(e){toast(e.message,6000)}
   if(f&&f.x)usbAutoPut(G.target,l=>l.filter(z=>!(z.src===f.s.n.id&&z.vid===f.x.vid&&z.pid===f.x.pid)));
-  if(W&&f)W.mine=W.mine.filter(z=>!(z.node===f.s.n.id&&z.busid===f.x.busid));again()});
+  if(W&&f)W.mine=W.mine.filter(z=>!(z.node===f.s.n.id&&z.busid===f.x.busid));again();setTimeout(again,2500)}); // each end lets go on its own
  box.querySelectorAll("[data-upo]").forEach(c=>c.onchange=()=>{const p=usbWinPref();p[c.dataset.upo]=c.checked;usbLSet("at_usbwin",p);if(c.dataset.upo==="again"&&!c.checked)usbAutoPut(G.target,()=>[])});
  const rb=box.querySelector("[data-upr]");if(rb)rb.onclick=again}
 // fills box with the picker for target and keeps it fresh while it is shown
