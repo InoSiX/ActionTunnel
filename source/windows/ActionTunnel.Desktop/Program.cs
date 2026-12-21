@@ -1043,6 +1043,8 @@ namespace ActionTunnel.Desktop
                 if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
                 // 0.7.6: voice chat in our own pages uses the microphone without asking every time
                 if (e.PermissionKind == CoreWebView2PermissionKind.Microphone) e.State = CoreWebView2PermissionState.Allow;
+                // 1.0.3: and the camera, only after "Camera" was clicked in Voice
+                if (e.PermissionKind == CoreWebView2PermissionKind.Camera) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
         }
