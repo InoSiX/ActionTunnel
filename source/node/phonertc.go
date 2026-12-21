@@ -53,8 +53,8 @@ type phoneRTC struct {
 	frames              atomic.Int64
 	bytes               atomic.Int64
 	video               *webrtc.TrackLocalStaticSample // after 1.0.3: Fast capture (nil: JPEG only)
-	codec, mode         string                          // what the viewer was given: "h264"/"h265", "smooth"/"eco"
-	loss                atomic.Int32                    // the viewer's last fraction lost (0…255)
+	codec, mode         string                         // what the viewer was given: "h264"/"h265", "smooth"/"eco"
+	loss                atomic.Int32                   // the viewer's last fraction lost (0…255)
 }
 
 var phoneRTCs sync.Map // session id -> *phoneRTC
@@ -106,7 +106,6 @@ func phonePickCodec(want, sdp string, caps map[string]any) string {
 	}
 	return c
 }
-
 
 var phoneScreenReqs sync.Map // device ID -> phoneScreenReq
 

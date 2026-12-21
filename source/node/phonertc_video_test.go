@@ -22,7 +22,7 @@ func TestPhonePickCodec(t *testing.T) {
 		out       string
 	}{
 		{"h265", sdp, both, "h265"},
-		{"h265", sdp, avc, "h264"},     // no HEVC encoder on the phone
+		{"h265", sdp, avc, "h264"},      // no HEVC encoder on the phone
 		{"h265", only264, both, "h264"}, // the browser has no H.265
 		{"h264", sdp, both, "h264"},
 		{"jpeg", sdp, both, ""},
