@@ -26,6 +26,9 @@ type VNCState struct {
 	// PiConnect: Raspberry Pi Connect is installed ("on" while its service runs, "off" otherwise, "" not installed)
 	PiConnect string `json:"piConnect,omitempty"`
 	Pi        bool   `json:"pi,omitempty"` // a Raspberry Pi (Pi Connect and raspi-config's VNC switch apply)
+	// after 1.0.3: Action Tunnel's own VNC server (atvnc.go); when on and able to see the
+	// screen, it is what VNC connections through Action Tunnel reach
+	Builtin *VNCBuiltin `json:"builtin,omitempty"`
 }
 
 var vncCache struct {
@@ -66,6 +69,20 @@ func vncServer() (name string, running bool) {
 
 func detectVNC() VNCState {
 	st := VNCState{Server: vncInstalled(), PiConnect: piConnectState(), Pi: isRaspberryPi()}
+	vncB.Lock()
+	never := vncB.probeAt.IsZero()
+	vncB.Unlock()
+	if never { // the first report after start says whether it can see the screen
+		vncProbe()
+	}
+	if b := vncBuiltinState(); b != nil {
+		st.Builtin = b
+		if b.On && b.Ready { // the tunnel is served by Action Tunnel itself: no password, any viewer
+			b.Other = st.Server
+			st.Server, st.On, st.Auth, st.Types = "Action Tunnel VNC", true, "none", []int{1}
+			return st
+		}
+	}
 	if c, err := dialDesktopPort(5900); err == nil {
 		st.On = true
 		st.Types = rfbSecurityTypes(c)

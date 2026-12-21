@@ -571,6 +571,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.connectorLoop()
 	go a.ircLoop()
 	go a.mumbleLoop()
+	a.vncBuiltinStart()    // after 1.0.3: Action Tunnel VNC's settings (and its network listener when on)
 	go a.voiceTunnelLoop() // 1.0: guest links through a zero-account tunnel (off by default)
 	go a.guestTunnelLoop() // Watch Together & Chat guest tunnels (off by default)
 	go a.indexLoop()
@@ -1069,6 +1070,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
 	m.HandleFunc("GET /api/vnc/setup", node("remote.desktop", a.hVNCSetupGet)) // 0.8.8: VNC state, Pi VNC / Pi Connect job
 	m.HandleFunc("POST /api/vnc/setup", node("devices.config", a.hVNCSetup))
+	m.HandleFunc("GET /api/vnc/builtin", node("remote.desktop", a.hVNCBuiltinGet)) // after 1.0.3: Action Tunnel VNC (atvnc.go)
+	m.HandleFunc("POST /api/vnc/builtin", node("devices.config", a.hVNCBuiltinSet))
 	// 0.5.0
 	m.HandleFunc("GET /api/activity", site("", a.hActivity))
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))

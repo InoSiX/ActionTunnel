@@ -1100,7 +1100,7 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
  if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the cluster.</p>`,cancel:"Close"});return}
- const o=await api("/api/rdp/open","POST",{node:id,port:+r.port});
+ const o=await api("/api/rdp/open","POST",{node:id,port:+r.port,mode:r.port==="5900"&&n.vnc&&n.vnc.builtin&&typeof vncMode==="function"?vncMode(n):""});
  const wv=window.chrome&&window.chrome.webview;
  if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}
  // 0.7.9: VNC connects by itself where a VNC viewer is installed (the Windows app finds it).
