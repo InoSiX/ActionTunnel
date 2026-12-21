@@ -151,10 +151,12 @@ class ScreenAskActivity : Activity() {
             val s0 = sid; val n0 = node
             AppState.scope.launch(Dispatchers.IO) {
                 try {
-                    val j = ScreenShare.conn()?.call("GET", "/api/phonertc/want?sid=$s0", null, n0) ?: return@launch
+                    // on the input route: an older device in between forwards only routes it knows
+                    val j = ScreenShare.conn()?.call("GET", "/api/phonertc/input?sid=$s0&want=1", null, n0) ?: return@launch
                     val c = j.s("codec")
+                    VLog.i("phone screen: the viewer chose ${c.ifEmpty { "pictures" }} ${j.s("mode")}")
                     if (c == "h264" || c == "h265") { codec = c; mode = j.s("mode") }
-                } catch (_: Exception) {}
+                } catch (e: Exception) { VLog.w("phone screen: could not ask for the codec: $e") }
             }
         }
         val user = intent.getStringExtra("user") ?: "Someone"
@@ -235,6 +237,7 @@ class ScreenShareService : Service() {
         if (intent?.action == "stop") { stopAll(true); return START_NOT_STICKY }
         sid = intent?.getStringExtra("sid") ?: ""; node = intent?.getStringExtra("node") ?: ""
         vcodec = intent?.getStringExtra("codec") ?: ""; vmode = intent?.getStringExtra("mode") ?: ""
+        VLog.i("phone screen: starting with ${vcodec.ifEmpty { "pictures" }} $vmode")
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sharing", "Screen sharing", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 2, Intent(this, ScreenShareService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
