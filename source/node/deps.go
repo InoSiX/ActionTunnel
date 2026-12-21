@@ -53,6 +53,9 @@ var depCatalog = []depSpec{
 	{ID: "gstlibav", Name: "GStreamer libav", Adds: "HEVC (H.265) videos in the desktop window", Lic: "LGPL", URL: "https://gstreamer.freedesktop.org/modules/gst-libav.html", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
 	{ID: "remmina", Name: "Remmina", Adds: "Opening other PCs' Remote Desktop from this device", Lic: "GPL", URL: "https://remmina.org/how-to-install-remmina/", OS: []string{"linux", "raspberrypi"}, Desktop: true, Optional: true},
 	{ID: "vlc", Name: "VLC media player", Adds: "Open with VLC for files Watch Together cannot play", Lic: "GPL", URL: "https://www.videolan.org/vlc/", OS: []string{"windows"}, Optional: true},
+	// after 1.0.2: Windows cannot add a game controller without a driver; ViGEmBus is the one game
+	// streaming tools use (its project is retired; 1.22.0 is its last, signed release)
+	{ID: "vigembus", Name: "ViGEmBus", Adds: "Game controllers of Remote screen viewers and Play Together guests appear on this PC as Xbox controllers", Lic: "BSD-3-Clause", URL: "https://github.com/nefarius/ViGEmBus/releases", OS: []string{"windows"}, Optional: true},
 	{ID: "avnc", Name: "AVNC", Adds: "VNC remote desktop on the phone", Lic: "GPL", URL: "https://play.google.com/store/apps/details?id=com.gaurav.avnc", OS: []string{"android"}},
 }
 
@@ -297,6 +300,9 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 		canInstall = aptReady()
 	case "vlc":
 		installed = programFiles(`VideoLAN\VLC\vlc.exe`)
+		canInstall = runtime.GOOS == "windows"
+	case "vigembus":
+		installed = vigemInstalled()
 		canInstall = runtime.GOOS == "windows"
 	}
 	return
@@ -660,6 +666,8 @@ func (a *App) runDepInstall(id, pw string) (string, error) {
 		return a.installTightVNC(pw)
 	case "vlc":
 		return a.installVLC()
+	case "vigembus":
+		return a.installViGEmBus()
 	case "vncserver":
 		return aptInstallVNC(id)
 	case "smartctl":
