@@ -138,7 +138,7 @@ object ScreenShare {
 
 /** Asks the person holding the phone, then Android's own capture prompt. */
 class ScreenAskActivity : Activity() {
-    private var sid = ""; private var node = ""; private var codec = ""; private var mode = ""
+    private var sid = ""; private var node = ""; @Volatile private var codec = ""; @Volatile private var mode = ""
     private val reqCapture = 41
     private var startedService = false
 
@@ -146,6 +146,19 @@ class ScreenAskActivity : Activity() {
         super.onCreate(b)
         sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
         codec = intent.getStringExtra("codec") ?: ""; mode = intent.getStringExtra("mode") ?: ""
+        // the device the phone is connected to may be older and drop the codec: ask the session's device
+        if (codec.isEmpty() && node.isNotEmpty()) {
+            val s0 = sid; val n0 = node
+            AppState.scope.launch(Dispatchers.IO) {
+                try {
+                    // on the input route: an older device in between forwards only routes it knows
+                    val j = ScreenShare.conn()?.call("GET", "/api/phonertc/input?sid=$s0&want=1", null, n0) ?: return@launch
+                    val c = j.s("codec")
+                    VLog.i("phone screen: the viewer chose ${c.ifEmpty { "pictures" }} ${j.s("mode")}")
+                    if (c == "h264" || c == "h265") { codec = c; mode = j.s("mode") }
+                } catch (e: Exception) { VLog.w("phone screen: could not ask for the codec: $e") }
+            }
+        }
         val user = intent.getStringExtra("user") ?: "Someone"
         getSystemService(NotificationManager::class.java).cancel(7001)
         val control = ControlService.instance != null || ScreenShare.controlEnabled(this) || ScreenShare.canEnableControl(this)
@@ -197,7 +210,7 @@ class ScreenAskActivity : Activity() {
 
 /** Captures the screen and sends it; brings the viewer's input back. */
 class ScreenShareService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -222,8 +235,12 @@ class ScreenShareService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { stopAll(true); return START_NOT_STICKY }
+        // after 1.0.4: a new request while one is shared (the viewer reconnected): Android has ended
+        // the old capture with the new permission; drop it here and start again cleanly
+        if (projection != null || stopping) teardown()
         sid = intent?.getStringExtra("sid") ?: ""; node = intent?.getStringExtra("node") ?: ""
         vcodec = intent?.getStringExtra("codec") ?: ""; vmode = intent?.getStringExtra("mode") ?: ""
+        VLog.i("phone screen: starting with ${vcodec.ifEmpty { "pictures" }} $vmode")
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sharing", "Screen sharing", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 2, Intent(this, ScreenShareService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
@@ -247,7 +264,7 @@ class ScreenShareService : Service() {
         }
         projection = mp
         thread = HandlerThread("capture").also { it.start() }
-        mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopAll(true) } }, Handler(thread.looper))
+        mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { if (projection === mp) stopAll(true) } }, Handler(thread.looper))
         var vwhy = ""
         if (vcodec == "h264" || vcodec == "h265") {
             if (startVideo()) {
@@ -259,7 +276,13 @@ class ScreenShareService : Service() {
             }
             vwhy = dupWhy
         }
-        startCapture()
+        try { startCapture() } catch (e: Exception) {
+            VLog.w("phone screen: capture would not start: $e")
+            val s = sid; val n2 = node
+            AppState.scope.launch(Dispatchers.IO) { ScreenShare.answer(s, n2, false, "Android ended the screen capture on the phone (${e.message ?: e.javaClass.simpleName}). Try again.") }
+            stopAll(false)
+            return START_NOT_STICKY
+        }
         scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH, video = "jpeg", vwhy = vwhy) }
         scope.launch { sendLoop() }
         scope.launch { inputLoop() }
@@ -302,6 +325,23 @@ class ScreenShareService : Service() {
     }
 
     private var dupWhy = ""
+
+    /** Ends the capture in hand without ending the service (a new request replaces it). */
+    private fun teardown() {
+        scope.cancel()
+        try { dup?.stop() } catch (_: Exception) {}
+        dup = null
+        try { display?.release() } catch (_: Exception) {}
+        display = null
+        try { reader?.close() } catch (_: Exception) {}
+        reader = null
+        val old = projection; projection = null
+        try { old?.stop() } catch (_: Exception) {}
+        if (::thread.isInitialized) thread.quitSafely()
+        vq.clear(); vqBytes = 0; lastPts = 0; waitKey = false; latest.set(null)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        stopping = false
+    }
 
     private fun dupOpts(maxSide: Int = 1920, fpsAsk: Int = 0): ScreenDup.Opts {
         val eco = vmode == "eco"
@@ -390,9 +430,13 @@ class ScreenShareService : Service() {
         val conn = ScreenShare.conn() ?: return stopAll(false)
         val jpeg = "image/jpeg".toMediaType()
         var fails = 0
+        var last: ByteArray? = null; var lastAt = 0L
         while (scope.isActive && !stopping) {
             val t0 = System.currentTimeMillis()
-            val b = latest.getAndSet(null)
+            // a still screen makes no new pictures: send the last one again now and then, so the
+            // viewer does not take the quiet for a lost connection
+            val b = latest.getAndSet(null) ?: last?.takeIf { t0 - lastAt > 2000 }
+            if (b != null) { last = b; lastAt = t0 }
             if (b != null) {
                 try {
                     conn.rawPut("/api/phonertc/frame?sid=$sid&node=$node", b.toRequestBody(jpeg)).use { r ->

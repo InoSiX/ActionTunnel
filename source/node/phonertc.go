@@ -87,8 +87,15 @@ func phoneCaptureCaps(dev string) map[string]any {
 // phonePickCodec: the codec for a viewer that asked for want ("h264", "h265", or "" / "jpeg"
 // for pictures), given the phone's encoders and what the viewer's offer can decode.
 func phonePickCodec(want, sdp string, caps map[string]any) string {
-	if caps == nil || want == "" || want == "jpeg" {
+	if want == "" || want == "jpeg" {
 		return ""
+	}
+	if caps == nil {
+		// no report from the phone on this device yet (it reports to the device it is connected
+		// to, and a restart forgets): offer H.264, which every phone has; an app without Fast
+		// capture answers that it sends pictures, and the viewer is told
+		// (H.265 when asked: a phone without a hardware H.265 encoder then sends pictures and says why)
+		caps = map[string]any{"h264": true, "h265": want == "h265"}
 	}
 	have := []string{}
 	if b, _ := caps["h265"].(bool); b && want == "h265" {
@@ -228,6 +235,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	phoneRTCs.Store(s.id, s)
+	logf("phone screen: session %s for %s asks %q (%s), sends %q", s.id, d.Name, in.Codec, in.Mode, s.codec)
 	req := phoneScreenReq{SID: s.id, Node: self, User: c.Name, T: time.Now().Unix(), Codec: s.codec, Mode: s.mode}
 	phoneScreenReqs.Store(in.Dev, req)
 	b, _ := json.Marshal(map[string]any{"dev": in.Dev, "req": req})
@@ -344,6 +352,17 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	okJSON(w)
 }
 
+// GET /api/phonertc/want?sid=: what the viewer asked for, straight from the device that holds
+// the session. The request also reaches the phone through whichever device it is connected
+// to, and a device on an older version drops the codec on the way, so the phone asks here.
+func (a *App) hPhoneRTCWant(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	s := a.phoneSess(w, c, r.URL.Query().Get("sid"))
+	if s == nil {
+		return
+	}
+	writeJSON(w, 200, map[string]any{"codec": s.codec, "mode": s.mode})
+}
+
 // PUT /api/phonertc/frame?sid=: one JPEG picture of the screen.
 func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	s := a.phoneSess(w, c, r.URL.Query().Get("sid"))
@@ -381,6 +400,13 @@ func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hPhoneRTCInput(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	s := a.phoneSess(w, c, r.URL.Query().Get("sid"))
 	if s == nil {
+		return
+	}
+	// after 1.0.3: ?want=1 answers at once with what the viewer chose (as /api/phonertc/want).
+	// The phone asks on this older route because a device it is connected to that runs an
+	// older version forwards only the routes it knows.
+	if r.URL.Query().Get("want") == "1" {
+		writeJSON(w, 200, map[string]any{"codec": s.codec, "mode": s.mode})
 		return
 	}
 	out := []json.RawMessage{}

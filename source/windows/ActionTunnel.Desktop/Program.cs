@@ -230,6 +230,9 @@ namespace ActionTunnel.Desktop
                 {
                     var folder = hw ? "WebView2-hw" : "WebView2";
                     var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", folder);
+                    // H.265 over WebRTC stays off: WebView2 159 has it behind --enable-features=WebRtcAllowH265Receive,
+                    // and with it on its page process crashed (access violation) on the first H.265 frames
+                    // from a phone (tested 2026-12-21, S26 Ultra)
                     var args = hw ? "" : "--disable-accelerated-video-decode";
                     var opts = new CoreWebView2EnvironmentOptions(args);
                     WebViewDiag.Log($"creating environment {folder} (hardware video decoding {(hw ? "on" : "off")})");
@@ -1839,7 +1842,7 @@ namespace ActionTunnel.Desktop
     internal sealed class PopForm : WebForm
     {
         readonly string route;
-        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("media/") || r.StartsWith("watch/");
+        static bool IsVideoRoute(string r) => r.StartsWith("screen/") || r.StartsWith("phone/") || r.StartsWith("media/") || r.StartsWith("watch/");
         protected override void ReopenSelf() => TrayContext.Current?.ReopenPop(route);
         public PopForm(string route) : base(true)
         {

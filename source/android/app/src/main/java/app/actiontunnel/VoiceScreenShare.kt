@@ -71,9 +71,9 @@ object VoiceScreenShare {
     )
 
     private fun optsFor(engine: String) = when (engine) {
-        "eco" -> ScreenDup.Opts(fps = 30, floor = 30, maxSide = 1280, bitrate = 2_500_000, name = "ActionTunnelVoiceShare")
+        "eco" -> ScreenDup.Opts(fps = 30, floor = 30, maxSide = 1920, bitrate = 3_500_000, name = "ActionTunnelVoiceShare")
         "classic" -> ScreenDup.Opts(fps = 15, floor = 0, maxSide = 1280, bitrate = 2_000_000, name = "ActionTunnelVoiceShare")
-        else -> ScreenDup.Opts(fps = 60, floor = 60, maxSide = 1280, bitrate = 4_000_000, name = "ActionTunnelVoiceShare")
+        else -> ScreenDup.Opts(fps = 60, floor = 60, maxSide = 1920, bitrate = 6_000_000, name = "ActionTunnelVoiceShare")
     }
 
     /** The Share button: stop, or ask which engine (then Android's prompt). */
