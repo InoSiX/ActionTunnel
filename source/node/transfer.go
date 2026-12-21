@@ -50,7 +50,16 @@ type JobSpec struct {
 	NoVideos     bool `json:"noVideos,omitempty"`
 	AllQualities bool `json:"allQualities,omitempty"`
 	Direct       bool   `json:"direct,omitempty"` // 0.9.4: not through a hidden browser
+	Assist       bool   `json:"assist,omitempty"` // 1.0.3: the browser opens where the person can see it, and waits for them before saving
 	Client       string `json:"client,omitempty"` // requesting browser window (shows human check to requester)
+}
+
+// JobGate: a website backup met a page that wants something first (1.0.3): a bot check, the
+// site's own verification script, an age question. The app offers the visible browser.
+type JobGate struct {
+	Kind string `json:"kind"`           // human, script, age, consent, refused
+	Hard bool   `json:"hard,omitempty"` // the page could not be saved
+	URL  string `json:"url"`
 }
 
 type Attn struct {
@@ -60,6 +69,7 @@ type Attn struct {
 	Kind    string   `json:"kind,omitempty"` // "human" for a website bot check
 	URL     string   `json:"url,omitempty"`
 	Node    string   `json:"node,omitempty"`
+	Gate    string   `json:"gate,omitempty"` // what the page wants (1.0.3): human, script, age, consent, assist
 }
 
 type Job struct {
@@ -76,6 +86,8 @@ type Job struct {
 	Reasons   map[string]int `json:"reasons,omitempty"` // why items were skipped, with counts (website backup, 0.7.1)
 	SkipLog   []string       `json:"skipLog,omitempty"` // the last skipped items and why
 	Speed     float64        `json:"speed"`
+	TotalEst  bool           `json:"totalEst,omitempty"` // Total is an estimate that still changes (website backup, 1.0.3)
+	Gate      *JobGate       `json:"gate,omitempty"`
 	Current   string         `json:"current"`
 	Phase     string         `json:"phase,omitempty"` // verifying: the copy is being checked (0.7.0)
 	Resumed   bool           `json:"resumed,omitempty"`
@@ -1781,6 +1793,7 @@ func (a *App) hJobAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		j.Status, j.Finished, j.Started, j.Error, j.cancel, j.pause, j.Done, j.FilesDone, j.Skipped = "queued", 0, 0, "", false, false, 0, 0, 0
+		j.Gate, j.TotalEst = nil, false
 		q.mu.Unlock()
 		select {
 		case q.wake <- struct{}{}:

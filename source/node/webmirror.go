@@ -124,6 +124,8 @@ type mirror struct {
 	brName   string
 	captured map[string][]*url.URL // page -> videos its players asked for
 	moved    map[string]string     // redirected URL -> final signed URL seen by the browser
+	mains    map[string]string     // page -> the video its own player plays (1.0.3)
+	xfer     xferStats
 	doms     map[string][]byte     // page -> the page after its scripts ran
 }
 
@@ -174,6 +176,7 @@ type mirrorItem struct {
 	u     *url.URL
 	depth int
 	page  bool
+	class string // what it counts as in the progress (webprogress.go)
 }
 
 // keyOf: a URL without its fragment, the way it is fetched.
@@ -387,14 +390,26 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		}
 		return strings.Join(parts, ", ")
 	}
+	placed := map[*html.Node]*url.URL{}
 	m.mu.Lock()
-	capVids := append([]*url.URL(nil), m.captured[keyOf(base)]...)
+	capVids, mainVid := append([]*url.URL(nil), m.captured[keyOf(base)]...), m.mains[keyOf(base)]
 	m.mu.Unlock()
-	capIdx := 0
+	if !m.noVideos {
+		placed = placeVideos(doc, capVids)
+	}
+	// 1.0.3: the original addresses, for Copy link in the saved copy
+	orig := func(n *html.Node, key, ref string) {
+		if u, err := base.Parse(strings.TrimSpace(ref)); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			setAttr(n, key, u.String())
+		}
+	}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			tag := n.Data
+			if tag == "html" {
+				setAttr(n, "data-at-page", base.String())
+			}
 			for i, at := range n.Attr {
 				k := strings.ToLower(at.Key)
 				switch {
@@ -405,6 +420,9 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 				case tag == "a" && k == "href", tag == "area" && k == "href", (tag == "iframe" || tag == "frame") && k == "src":
 					if l, ok := link(at.Val, true); ok {
 						n.Attr[i].Val = l
+						if tag != "iframe" && tag != "frame" {
+							orig(n, "data-at-orig", at.Val)
+						}
 					}
 				case tag == "link" && k == "href":
 					relv := ""
@@ -433,43 +451,27 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 								n.Attr[i].Val = srcset(at.Val)
 							} else if l, ok := link(at.Val, false); ok {
 								n.Attr[i].Val = l
+								if k == "src" && (tag == "img" || tag == "video" || tag == "source") {
+									orig(n, "data-at-src", at.Val)
+								}
 							}
 						}
 					}
 				}
 			}
-			if tag == "video" && !m.noVideos && len(capVids) > 0 {
-				// If a JS player left <video> empty or pointing at blob:, attach the captured local video file.
-				hasSrc := false
-				hasControls := false
-				for i, at := range n.Attr {
-					k := strings.ToLower(at.Key)
-					if k == "controls" {
-						hasControls = true
-					}
-					if k == "src" && at.Val != "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(at.Val)), "blob:") {
-						hasSrc = true
-					} else if k == "src" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(at.Val)), "blob:") {
-						n.Attr[i].Val = ""
-					}
+			if tag == "video" {
+				// If a JS player left <video> empty or pointing at blob:, attach the captured local
+				// video file: the page's own video to its player. A thumbnail's preview is left alone.
+				if isBlob(getAttr(n, "src")) {
+					setAttr(n, "src", "")
 				}
-				if !hasSrc {
-					for c := n.FirstChild; c != nil; c = c.NextSibling {
-						if c.Type == html.ElementNode && c.Data == "source" {
-							sv := strings.TrimSpace(getAttr(c, "src"))
-							if sv != "" && !strings.HasPrefix(strings.ToLower(sv), "blob:") {
-								hasSrc = true
-								break
-							}
-						}
+				if cu := placed[n]; cu != nil {
+					setAttr(n, "src", rel(self, m.localPath(cu, "")))
+					setAttr(n, "data-at-src", cu.String())
+					if keyOf(cu) == mainVid {
+						setAttr(n, "data-at-main", "1")
 					}
-				}
-				if !hasSrc && capIdx < len(capVids) {
-					cu := capVids[capIdx]
-					capIdx++
-					lp := rel(self, m.localPath(cu, ""))
-					setAttr(n, "src", lp)
-					if !hasControls {
+					if !hasAttr(n, "controls") {
 						setAttr(n, "controls", "")
 					}
 				}
@@ -603,6 +605,10 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
 	if !j.Direct {
 		if name, err := m.openBrowser(); err != nil {
+			if j.Assist {
+				finish("failed", "there is no window to open the page in on "+j.NodeName+": "+err.Error()+". Choose a Windows or Linux PC with Edge or Chrome in Download with")
+				return
+			}
 			q.set(j, func() { j.logf("downloading directly: %v", err) })
 		} else {
 			defer m.closeBrowser()
@@ -619,8 +625,23 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		finish("failed", "could not reach "+root.Host+" from "+j.NodeName+": "+explainNetErr(err, root.Host).Error())
 		return
 	}
+	// 1.0.3: a direct download that got a check instead of the page says so, and the app
+	// offers the browser (which shows the check to the person)
+	if m.br == nil {
+		if g := pageCheck(resp); g != nil && g.Hard {
+			resp.Body.Close()
+			m.noteGate(g, root)
+			finish("failed", g.why(root.Host)+". Open it in a visible browser to answer it and save the page.")
+			return
+		} else if g != nil {
+			m.noteGate(g, root)
+		}
+	}
 	resp.Body.Close()
 	if resp.StatusCode >= 400 {
+		if m.br == nil && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 429 || resp.StatusCode == 503) {
+			m.noteGate(&pageGate{Kind: "refused", Hard: true}, root)
+		}
 		why := "the site may refuse automatic downloads, or need a sign-in"
 		switch {
 		case resp.StatusCode == 403 && m.br == nil:
@@ -649,29 +670,17 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			return
 		}
 		m.queued[k] = true
-		work = append(work, mirrorItem{u: u, depth: d, page: page})
+		class := m.classOf(u)
+		m.xfer.of(class).waiting++
+		work = append(work, mirrorItem{u: u, depth: d, page: page, class: class})
 		q.set(j, func() { j.Files++ }) // found; FilesDone counts the saved ones
 	}
-	// the download rate, every second (0.7.1)
+	// what is done, the total and the speed, every second (0.7.1; as the bytes arrive since 1.0.3)
 	rateStop := make(chan struct{})
-	go func() {
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		var prev int64
-		for {
-			select {
-			case <-rateStop:
-				return
-			case <-t.C:
-				m.mu.Lock()
-				b := m.bytes
-				m.mu.Unlock()
-				q.set(j, func() { j.Speed = 0.6*j.Speed + 0.4*float64(b-prev) })
-				prev = b
-			}
-		}
-	}()
-	defer close(rateStop)
+	var rateOnce sync.Once
+	stopRate := func() { rateOnce.Do(func() { close(rateStop) }) }
+	go m.watchProgress(rateStop)
+	defer stopRate()
 	add(m.root, 0, true)
 	q.set(j, func() {
 		j.Status, j.Current = "running", m.root.String()
@@ -713,6 +722,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		if len(work) > 0 && m.bytes >= m.maxBytes { // the size limit: what is left is not saved
 			left := len(work)
 			work = nil
+			for _, c := range m.xfer.class {
+				c.waiting = 0
+			}
 			m.mu.Unlock()
 			for k := 0; k < left; k++ {
 				m.skip("", "size limit reached")
@@ -723,6 +735,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			x := work[0]
 			work = work[1:]
 			it = &x
+			m.xfer.of(x.class).waiting--
 		}
 		m.mu.Unlock()
 		pmu.Lock()
@@ -766,6 +779,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		}
 		nVideos = m.finishVideos(ff)
 	}
+	stopRate()
 	// a page at the top that opens the saved site
 	start := m.localPath(m.root, "text/html")
 	redirect := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>%s (saved)</title><meta http-equiv="refresh" content="0; url=%s"><p>Saved by Action Tunnel on %s. <a href="%s">Open the saved %s</a>.</p>`,
@@ -783,7 +797,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	pages, failed, lastErr, total := m.pages, m.failed, m.lastErr, m.bytes
 	m.mu.Unlock()
 	q.set(j, func() {
-		j.Total, j.Done = total, total
+		j.Total, j.Done, j.TotalEst, j.Speed, j.Phase = total, total, false, 0, ""
 		j.logf("%d pages, %s", pages, humanBytes(total))
 		if nVideos > 0 {
 			j.logf("%d videos (listed on Videos.html in the copy)", nVideos)
@@ -827,12 +841,32 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	finish("done", "")
 }
 
+// pageCheck reads a direct answer's page and says whether it is a check instead (the body
+// can still be read afterwards).
+func pageCheck(resp *http.Response) *pageGate {
+	if ct := strings.ToLower(resp.Header.Get("Content-Type")); !strings.Contains(ct, "html") && ct != "" {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	rest := resp.Body
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(b), rest), rest}
+	if err != nil {
+		return nil
+	}
+	return findGate(htmlFacts(b, resp.StatusCode, resp.Header))
+}
+
 // one downloads one URL, rewrites it when it is a page, a style sheet or a playlist, and saves it.
 func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	q, j := m.q, m.j
 	if q.isCanceled(j) {
 		return
 	}
+	xi := m.beginItem(it.u)
+	defer func() { m.endItem(xi, 0) }()
 	resp, err := m.get(it.u, it.page)
 	if err != nil {
 		m.mu.Lock()
@@ -854,6 +888,19 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 				} else {
 					r2.Body.Close()
 				}
+			}
+		}
+	}
+	if it.page && m.br == nil {
+		if g := pageCheck(resp); g != nil {
+			m.noteGate(g, it.u)
+			if g.Hard { // the check is not the page: not saved as if it were
+				m.mu.Lock()
+				m.failed++
+				m.lastErr = it.u.String() + ": " + g.why(it.u.Host)
+				m.mu.Unlock()
+				m.skip(it.u.String(), "a verification page instead of the page (open it in a visible browser)")
+				return
 			}
 		}
 	}
@@ -880,6 +927,12 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		m.skip(it.u.String(), why)
 		return
 	}
+	if resp.ContentLength > 0 {
+		m.mu.Lock()
+		xi.total = resp.ContentLength
+		m.mu.Unlock()
+	}
+	in := &itemReader{m: m, it: xi, r: resp.Body}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	// after a redirect, the page's own address is what its links are relative to
 	base := it.u
@@ -910,7 +963,8 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		depth = m.depth
 	}
 	if isHTML || isCSS || isM3U || isMPD {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		body, err := io.ReadAll(io.LimitReader(in, 64<<20))
+		m.endItem(xi, int64(len(body)))
 		if err != nil {
 			m.skip(it.u.String(), netReason(err))
 			return
@@ -947,9 +1001,15 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	if m.br == nil && !m.noVideos && (strings.HasPrefix(ct, "video/") || m.isNotedVideo(it.u)) && resp.ContentLength > 0 {
 		// 0.9.3: a long video whose connection breaks carries on from where it stopped
 		final, size := base, resp.ContentLength
-		resume = func(off int64) (io.ReadCloser, error) { return m.fetchRange(final, it.u, off, size) }
+		resume = func(off int64) (io.ReadCloser, error) {
+			rc, err := m.fetchRange(final, it.u, off, size)
+			if err != nil {
+				return nil, err
+			}
+			return &itemReadCloser{itemReader{m: m, it: xi, r: rc}, rc}, nil
+		}
 	}
-	if m.saveResume(self, resp.Body, resume) {
+	if m.saveResume(self, in, resume) {
 		m.videoSaved(it.u, lp, ct)
 	}
 }
@@ -1001,7 +1061,9 @@ func (m *mirror) saveResume(p string, r io.Reader, resume func(off int64) (io.Re
 	}
 	m.mu.Lock()
 	m.bytes += n
-	total := m.bytes
+	if in, ok := r.(*itemReader); ok {
+		m.endItemLocked(in.it, n)
+	}
 	if err == nil {
 		err = cerr
 	}
@@ -1012,10 +1074,9 @@ func (m *mirror) saveResume(p string, r io.Reader, resume func(off int64) (io.Re
 	m.mu.Unlock()
 	if err != nil {
 		m.skip(p, "could not write to the destination: "+err.Error())
-		q.set(j, func() { j.Done, j.Total = total, total })
 		return false
 	}
-	q.set(j, func() { j.Done, j.Total = total, total; j.FilesDone++ })
+	q.set(j, func() { j.FilesDone++ })
 	return true
 }
 
@@ -1770,10 +1831,18 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			}
 			a.mu.Unlock()
 		}
-		var fallbackVideos []string
+		var fallbackVideos savedVideos
 		if !strings.EqualFold(path.Base(crel), "Videos.html") {
 			if vhtml := readJS("Videos.html"); len(vhtml) > 0 {
-				fallbackVideos = savedVideosForPage(vhtml, crel, pageURL)
+				fallbackVideos = rankVideos(savedVideoEntries(vhtml, crel, pageURL), func(rel string) int64 {
+					if jp, ok := joinWebCopyPath(l.Path, rel); ok {
+						if fe, err := st.Stat(jp); err == nil && !fe.Dir {
+							return fe.Size
+						}
+					}
+					return 0
+				}, crel)
+				fallbackVideos.Page = pageURL
 			}
 		}
 		body := enhanceSavedHTMLFull(raw, crel, siteHost, dirLister(st, cleanRel(l.Path)), readJS, hidden, blockedScripts, allowPopups, fallbackVideos)

@@ -928,7 +928,10 @@ fun JobCard(j: JSONObject, onChoose: () -> Unit) {
         }
         Bar(if (total > 0) done / total else 0.0, 2.0)
         Text(buildString {
-            append("${if (total > 0) (100 * done / total).toInt() else 0}% · ${bytes(done)} of ${bytes(total)}")
+            // a website backup finds files as it goes: its total is an estimate, and it is not at 100% before it is done
+            val site = j.s("mode") == "website" && j.l("finished") == 0L
+            val p = if (total > 0) (100 * done / total).toInt() else 0
+            append("${if (site) p.coerceAtMost(99) else p}% · ${bytes(done)} of ${if (site && j.b("totalEst")) "about " else ""}${bytes(total)}")
             if (st == "running" && j.d("speed") > 0) append(" · ${bytes(j.d("speed"))}/s · ${dur(((total - done) / j.d("speed")).toLong())} left")
             if (j.b("resumed")) append(" · resumed from partial file")
         }, color = muted(), fontSize = 12.sp)

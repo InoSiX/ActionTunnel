@@ -153,6 +153,53 @@ const viewerPickerScript = `(function(){
 var on=false,box=null,cur=null;
 var html5On=false,genItems=[],genStandalone=null,genStyleEl=null,osdEl=null,osdTimer=0,lastVidCount=-1;
 var vids=Array.isArray(window.__AT_VIDEOS)?window.__AT_VIDEOS:[];
+var meta=window.__AT_META||{},origOf=meta.orig||{};
+function absURL(s){try{return new URL(s,location.href).href}catch(e){return ""}}
+var prevSet={};(meta.previews||[]).forEach(function(s){prevSet[absURL(s)]=1});
+var PLAYERS=".video-js,.plyr,.jwplayer,.jw-wrapper,.fluid_video_wrapper,.flowplayer,.mejs__container,.fp-player,.artplayer-app,.dplayer,.xgplayer,.shaka-video-container,[data-plyr-provider]";
+// a video inside a link is a thumbnail's preview of another page: never touched
+function isThumb(v){return !!(v.closest&&v.closest("a[href]"))}
+function srcOf(v){var a=(v.getAttribute("src")||"").trim();if(!a){var s=v.querySelector("source[src]");if(s)a=s.getAttribute("src")||""}return a}
+function ownVideos(){return pageVideos().filter(function(v){return !isThumb(v)})}
+function mainVideo(){
+ var l=ownVideos(),best=null,bs=-1;
+ for(var i=0;i<l.length;i++){
+  var v=l[i];if(v.dataset.atMain)return v;
+  var r=v.getBoundingClientRect(),s=Math.min(r.width*r.height,4e6)/4e6;
+  if(v.closest(PLAYERS+",[id*=player i],[class*=player i]"))s+=2;
+  if(v.loop&&v.muted&&!v.controls)s-=1;
+  if(s>bs){bs=s;best=v}
+ }
+ return best
+}
+// which saved video belongs in a page's own <video>: the page's own to its player; the others
+// only when they pair up one to one. Never one video in several places.
+function videoFor(v){
+ if(!vids.length||isThumb(v))return "";
+ var m=mainVideo();if(v===m)return vids[0];
+ var used={};used[absURL(vids[0])]=1;
+ var open=[];ownVideos().forEach(function(x){if(x===m)return;var s=srcOf(x);if(s&&isLocalURL(s)&&!x.dataset.atBound)used[absURL(s)]=1;else open.push(x)});
+ var left=vids.filter(function(s){return !used[absURL(s)]});
+ return left.length===open.length?(left[open.indexOf(v)]||""):""
+}
+// copies made before 1.0.3 have the mix-up in their pages: a preview in the player and the
+// page's own video in the thumbnails
+function repair(){
+ if(!vids.length)return;
+ var top=absURL(vids[0]);
+ pageVideos().forEach(function(v){
+  if(!isThumb(v)||v.dataset.atFixed)return;
+  var s=(v.getAttribute("src")||"").trim();
+  if(s&&absURL(s)===top){v.dataset.atFixed="1";v.removeAttribute("src");v.controls=false;try{v.load()}catch(e){}}
+  else if(v.dataset.src)prevSet[absURL(v.dataset.src)]=1
+ });
+ var m=mainVideo();if(!m||m.dataset.atFixed)return;
+ var ms=srcOf(m);
+ if(ms&&absURL(ms)!==top&&prevSet[absURL(ms)]){
+  m.dataset.atFixed="1";m.dataset.atBound="1";while(m.firstChild)m.removeChild(m.firstChild);
+  m.removeAttribute("data-at-src");m.src=vids[0];m.preload="metadata";m.controls=true;try{m.load()}catch(e){}
+ }
+}
 function cssPath(el){
  if(!el||el.nodeType!==1)return "";
  if(el.id){var idSel="#"+CSS.escape(el.id);try{if(document.querySelectorAll(idSel).length===1)return idSel}catch(e){}}
@@ -209,14 +256,13 @@ function hasLocalSource(v){
  if(isLocalURL(v.currentSrc))return true;
  return false
 }
-function bestVideoURL(v,idx){
+function bestVideoURL(v){
  var attr=(v.getAttribute("src")||"").trim();
  if(isLocalURL(attr))return attr;
  var srcs=v.querySelectorAll("source");
  for(var i=0;i<srcs.length;i++){var ss=(srcs[i].getAttribute("src")||"").trim();if(isLocalURL(ss))return ss}
  if(isLocalURL(v.currentSrc))return v.currentSrc;
- if(vids.length)return vids[Math.min(Math.max(0,idx),vids.length-1)];
- return attr||v.currentSrc||""
+ return videoFor(v)
 }
 function isGenericVideo(v){return !!(v&&v.dataset&&v.dataset.atGeneric==="1")}
 function pageVideos(){
@@ -239,13 +285,13 @@ function needsFallback(v,allowBlob){
  if(/^blob:/i.test(attr)||/^blob:/i.test(v.currentSrc||""))return !!allowBlob;
  return true
 }
-function attachOne(v,idx,allowBlob){
- if(!v||isGenericVideo(v)||!vids.length)return;
+function attachOne(v,allowBlob){
+ if(!v||isGenericVideo(v)||!vids.length||isThumb(v))return;
  if(!v.dataset.atErrHook){
   v.dataset.atErrHook="1";
   v.addEventListener("error",function(){
    if(v.dataset.atBound||isGenericVideo(v))return;
-   var next=vids[Math.min(idx,vids.length-1)];if(!next)return;
+   var next=videoFor(v);if(!next)return;
    v.dataset.atBound="1";
    while(v.firstChild)v.removeChild(v.firstChild);
    v.src=next;v.preload="metadata";
@@ -254,7 +300,7 @@ function attachOne(v,idx,allowBlob){
  }
  if(v.dataset.atBound)return;
  if(needsFallback(v,allowBlob)){
-  var url=vids[Math.min(idx,vids.length-1)];if(!url)return;
+  var url=videoFor(v);if(!url)return;
   v.dataset.atBound="1";
   while(v.firstChild)v.removeChild(v.firstChild);
   v.src=url;v.preload="metadata";
@@ -263,8 +309,9 @@ function attachOne(v,idx,allowBlob){
  }
 }
 function attachAll(allowBlob){
- var els=pageVideos();
- for(var i=0;i<els.length;i++)attachOne(els[i],i,allowBlob);
+ repair();
+ var els=ownVideos();
+ for(var i=0;i<els.length;i++)attachOne(els[i],allowBlob);
  reportVideoState()
 }
 function fmtTime(sec){
@@ -313,8 +360,7 @@ function handleVideoKey(key){
  return false
 }
 function findPlayerWrapper(v){
- var sel=".video-js,.plyr,.jwplayer,.jw-wrapper,.fluid_video_wrapper,.flowplayer,.mejs__container,.fp-player,.artplayer-app,.dplayer,.xgplayer,.shaka-video-container,[data-plyr-provider]";
- var known=v.closest&&v.closest(sel);
+ var known=v.closest&&v.closest(PLAYERS);
  if(known&&known!==document.body&&known!==document.documentElement)return known;
  var vr=v.getBoundingClientRect();
  var curEl=v.parentElement;
@@ -375,17 +421,24 @@ function makeGenericWrap(src,poster,idx,origV){
  }
  return {wrap:wrap,vid:gv}
 }
+function playerSpot(){
+ var l=document.querySelectorAll("#player,#video,#video-player,.player-container,.video-player,.video-container,[id*=player i],[class*=player i]");
+ for(var i=0;i<l.length;i++){var e=l[i];if(/^(DIV|SECTION|FIGURE|ARTICLE)$/.test(e.tagName)&&!e.closest("a[href]")&&e.getBoundingClientRect().width>=280)return e}
+ return null
+}
 function enableHTML5(){
  html5On=true;
  if(genItems.length)return;
  ensureGenStyle();
- var els=pageVideos();
+ repair();
+ // the page's own videos only, each with a video of its own: thumbnails stay as they are
+ var els=ownVideos().filter(function(v){return !!bestVideoURL(v)});
  if(els.length){
   for(var i=0;i<els.length;i++){
    var v=els[i];
    var target=findPlayerWrapper(v);
    if(!target||!target.parentNode||target.classList.contains("at-gen-hidden"))continue;
-   var src=bestVideoURL(v,i);
+   var src=bestVideoURL(v);
    if(!src)continue;
    var wasPlaying=!v.paused;
    try{v.pause()}catch(e){}
@@ -396,9 +449,11 @@ function enableHTML5(){
   }
  }else if(vids.length&&document.body){
   var g2=makeGenericWrap(vids[0],"",0,null);
-  g2.wrap.classList.add("at-gen-standalone");
   genStandalone=g2.wrap;
-  document.body.insertBefore(g2.wrap,document.body.firstChild);
+  // the place the page keeps for its player, when it can be told; else the top
+  var spot=playerSpot();
+  if(spot)spot.insertBefore(g2.wrap,spot.firstChild);
+  else{g2.wrap.classList.add("at-gen-standalone");document.body.insertBefore(g2.wrap,document.body.firstChild)}
   genItems.push({orig:null,origV:null,wrap:g2.wrap,vid:g2.vid,wasPlaying:false});
  }
  try{parent.postMessage({at:"videoState",count:Math.max(pageVideos().length,vids.length),html5:true},"*")}catch(e){}
@@ -457,6 +512,69 @@ function key(e){
   if(handleVideoKey(e.key)){e.preventDefault();e.stopPropagation()}
  }
 }
+// ---- original addresses (1.0.3): Copy link in the browser's or the app's own right-click menu
+// takes the address from the link, so while that menu opens the link has its original one.
+function origURL(u){
+ var a=absURL(u);if(!a)return "";
+ var x;try{x=new URL(a)}catch(e){return ""}
+ var m=/^\/webcopy\/[^\/]+\/([^\/]+)(\/.*)?$/.exec(x.pathname);
+ if(!m)return /^https?:$/.test(x.protocol)&&x.origin!==location.origin?a:"";
+ for(var k in origOf){if(absURL(k)===x.origin+x.pathname)return origOf[k]+x.hash}
+ var sch="https:";try{sch=new URL(pageURL()).protocol}catch(e){}
+ return sch+"//"+m[1].replace(/_(\d+)$/,":$1")+(m[2]||"/").replace(/\/index\.html$/,"/").replace(/_[0-9a-f]{8}(\.\w+)?$/,"$1")+x.hash
+}
+var savedPage=document.documentElement.getAttribute("data-at-page")||meta.page||"";
+function pageURL(){
+ if(savedPage)return savedPage+location.hash;
+ savedPage=" ";var u=origURL(location.href);savedPage="";return u
+}
+function mediaURL(e){
+ var s=e.getAttribute("src")||"",d=e.getAttribute("data-at-src");if(d)return d;
+ if(!s){var q=e.querySelector&&e.querySelector("source");if(q)return q.getAttribute("data-at-src")||origURL(q.getAttribute("src")||"")}
+ return origURL(s||e.currentSrc||"")
+}
+function copyOut(t){
+ var a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();
+ var ok=false;try{ok=document.execCommand("copy")}catch(e){}a.remove();showOSD(ok?"Address copied":"Could not copy")
+}
+var ctxBox=null;function ctxClose(){if(ctxBox){ctxBox.remove();ctxBox=null}}
+function ctxMenu(e,items){
+ ctxClose();ctxBox=document.createElement("div");ctxBox.id="at-ctx";
+ ctxBox.style.cssText="position:fixed;z-index:2147483647;min-width:210px;padding:5px;background:#1b1d22;color:#eee;border:1px solid #444;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.5);font:13px/1.3 system-ui,sans-serif";
+ items.forEach(function(it){
+  var b=document.createElement(it[1]?"button":"div");b.textContent=it[0];
+  b.style.cssText="display:block;width:100%;box-sizing:border-box;text-align:left;padding:7px 10px;border:0;border-radius:5px;background:none;color:inherit;font:inherit;"+(it[1]?"cursor:pointer":"opacity:.6;font-size:11px");
+  if(it[1]){b.type="button";b.onmouseenter=function(){b.style.background="#343842"};b.onmouseleave=function(){b.style.background="none"};b.onclick=function(ev){ev.preventDefault();ev.stopPropagation();ctxClose();it[1]()}}
+  ctxBox.appendChild(b)});
+ document.documentElement.appendChild(ctxBox);
+ var r=ctxBox.getBoundingClientRect();
+ ctxBox.style.left=Math.max(4,Math.min(e.clientX,innerWidth-r.width-4))+"px";ctxBox.style.top=Math.max(4,Math.min(e.clientY,innerHeight-r.height-4))+"px"
+}
+document.addEventListener("pointerdown",function(e){if(ctxBox&&!ctxBox.contains(e.target))ctxClose()},true);
+window.addEventListener("scroll",ctxClose,true);window.addEventListener("blur",ctxClose);
+document.addEventListener("contextmenu",function(e){
+ if(on)return;
+ var t=e.target;if(!t||!t.closest||t.closest("#at-ctx"))return;
+ var a=t.closest("a[href],area[href]"),img=t.closest("img"),v=t.closest("video"),link="";
+ if(a){link=a.getAttribute("data-at-orig")||origURL(a.href)}
+ // the Windows app puts these behind its own menu items
+ try{parent.postMessage({at:"ctx",link:link,src:img?mediaURL(img):"",page:pageURL()},"*")}catch(err){}
+ if(a&&link&&a.tagName){
+  var old=a.getAttribute("href");if(link===old)return;
+  a.setAttribute("href",link);
+  setTimeout(function(){if(a.getAttribute("href")===link)a.setAttribute("href",old)},400);
+  return
+ }
+ if(v&&!e.shiftKey){
+  e.preventDefault();e.stopPropagation();
+  var pu=pageURL(),vu=mediaURL(v),its=[];
+  if(pu)its.push(["Copy page address",function(){copyOut(pu)}]);
+  if(vu)its.push(["Copy video address",function(){copyOut(vu)}]);
+  its.push([v.loop?"Stop repeating":"Repeat",function(){v.loop=!v.loop}]);
+  its.push(["Shift + right-click: the browser's menu",null]);
+  ctxMenu(e,its)
+ }
+},true);
 document.addEventListener("mousemove",move,true);
 document.addEventListener("click",click,true);
 document.addEventListener("keydown",key,true);
@@ -471,6 +589,9 @@ window.addEventListener("message",function(e){
  }
  else if(d.at==="videoPlayer"){
   if(d.mode==="html5"){enableHTML5()}else{disableHTML5()}
+ }
+ else if(d.at==="getPage"){
+  try{parent.postMessage({at:"page",url:pageURL()},"*")}catch(err){}
  }
  else if(d.at==="videoKey"){
   handleVideoKey(d.key)
@@ -487,7 +608,7 @@ if(window.MutationObserver&&document.documentElement){
   mt=setTimeout(function(){
    mt=0;
    if(html5On){
-    var pv=pageVideos();
+    var pv=ownVideos().filter(function(v){return !!bestVideoURL(v)});
     var needNew=false;
     for(var i=0;i<pv.length;i++){
      var found=false;for(var j=0;j<genItems.length;j++){if(genItems[j].origV===pv[i]){found=true;break}}
@@ -626,6 +747,15 @@ func setAttr(n *html.Node, key, val string) {
 	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
 }
 
+func hasAttr(n *html.Node, key string) bool {
+	for _, at := range n.Attr {
+		if strings.EqualFold(at.Key, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func getAttr(n *html.Node, key string) string {
 	for _, at := range n.Attr {
 		if strings.ToLower(at.Key) == strings.ToLower(key) {
@@ -702,19 +832,75 @@ func localPathCandidates(rawURL string) []string {
 // pageRel to any captured playable video files (preferring entries whose source page matches
 // pageRel or pageURL when multiple pages have videos).
 func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
+	out := []string{}
+	for _, e := range savedVideoEntries(videosHTML, pageRel, pageURL) {
+		out = append(out, rel(pageRel, e.src))
+	}
+	return out
+}
+
+// savedVideo: a video listed on Videos.html.
+type savedVideo struct {
+	src  string // inside the copy
+	url  string // its original address
+	page string
+	main bool // what its page's own player played (since 1.0.3)
+}
+
+// savedVideos: what the viewer's script gets to know about a page's videos.
+type savedVideos struct {
+	Videos   []string          `json:"-"`        // the page's own first; no previews
+	Previews []string          `json:"previews"` // previews of other pages (thumbnails)
+	Orig     map[string]string `json:"orig"`     // saved file -> its original address
+	Page     string            `json:"page,omitempty"`
+}
+
+// rankVideos puts the page's own video first and tells previews apart. A copy made before
+// 1.0.3 has no mark, so there the size tells: the page's own video is the largest, and what
+// is named like a preview, or tiny next to it, is one.
+func rankVideos(in []savedVideo, size func(rel string) int64, pageRel string) savedVideos {
+	out := savedVideos{Orig: map[string]string{}}
+	best, marked := -1, false
+	sizes := make([]int64, len(in))
+	for i, e := range in {
+		if i < 60 {
+			sizes[i] = size(e.src)
+		}
+		if e.main && !marked {
+			best, marked = i, true
+		} else if !marked && (best < 0 || sizes[i] > sizes[best]) {
+			best = i
+		}
+	}
+	rest := []string{}
+	for i, e := range in {
+		r := rel(pageRel, e.src)
+		if e.url != "" {
+			out.Orig[r] = e.url
+		}
+		switch {
+		case i == best:
+			out.Videos = append(out.Videos, r)
+		case previewRe.MatchString(e.src), sizes[i] > 0 && sizes[i] < 30<<20 && sizes[i]*20 < sizes[best]:
+			out.Previews = append(out.Previews, r)
+		default:
+			rest = append(rest, r)
+		}
+	}
+	out.Videos = append(out.Videos, rest...)
+	return out
+}
+
+func savedVideoEntries(videosHTML []byte, pageRel, pageURL string) []savedVideo {
 	doc, err := html.Parse(bytes.NewReader(videosHTML))
 	if err != nil {
 		return nil
 	}
-	type entry struct {
-		src  string
-		page string
-	}
-	var all []entry
+	var all []savedVideo
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "li" {
-			var src, pg string
+			var src, pg, addr string
 			var inner func(*html.Node)
 			inner = func(x *html.Node) {
 				if x.Type == html.ElementNode {
@@ -727,6 +913,11 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 								break
 							}
 						}
+						if x.LastChild != nil && x.LastChild.Type == html.TextNode {
+							if _, v, ok := strings.Cut(x.LastChild.Data, "Address: "); ok {
+								addr = strings.TrimSpace(v)
+							}
+						}
 					}
 				}
 				for c := x.FirstChild; c != nil; c = c.NextSibling {
@@ -735,7 +926,7 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 			}
 			inner(n)
 			if src != "" {
-				all = append(all, entry{src: src, page: pg})
+				all = append(all, savedVideo{src: src, page: pg, url: addr, main: getAttr(n, "data-main") != ""})
 			}
 			return
 		}
@@ -757,7 +948,7 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 	}
 	wantRel := strings.ToLower(strings.TrimPrefix(path.Clean(pageRel), "./"))
 	wantPage := normURL(pageURL)
-	var matched []entry
+	var matched []savedVideo
 	for _, e := range all {
 		if wantRel != "" {
 			hit := false
@@ -777,11 +968,12 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 		}
 	}
 	pick := matched
-	if len(pick) == 0 && len(all) <= 3 {
-		// Small / single-page backup: fall back to the captured video(s) directly.
+	if len(pick) == 0 && len(all) <= 3 && pageURL != "" {
+		// Small backup, its first page: fall back to the captured video(s) directly. Another page
+		// does not get them: they are not its own.
 		pick = all
 	}
-	out := make([]string, 0, len(pick))
+	out := make([]savedVideo, 0, len(pick))
 	seen := map[string]bool{}
 	for _, e := range pick {
 		dec, err := url.PathUnescape(e.src)
@@ -793,7 +985,8 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 			continue
 		}
 		seen[dec] = true
-		out = append(out, rel(pageRel, dec))
+		e.src = dec
+		out = append(out, e)
 	}
 	return out
 }
@@ -801,13 +994,13 @@ func savedVideosForPage(videosHTML []byte, pageRel, pageURL string) []string {
 // enhanceSavedHTML applies missing-link markers, persisted hidden-element CSS rules, and the
 // dormant element-picker bridge script (controlled via postMessage from the viewer shell).
 func enhanceSavedHTML(body []byte, pageRel string, has func(rel string) bool, hidden []string) []byte {
-	return enhanceSavedHTMLFull(body, pageRel, "", has, nil, hidden, nil, true, nil)
+	return enhanceSavedHTMLFull(body, pageRel, "", has, nil, hidden, nil, true, savedVideos{})
 }
 
 // enhanceSavedHTMLFull adds script inventory, heuristic popup/obfuscation flags, non-destructive
 // script blocking (rewriting blocked <script> tags to type="text/blocked-by-at"), a
 // top-of-<head> popup guard when popups are disabled, and local video reattachment.
-func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel string) bool, readLocal func(rel string) []byte, hidden, blockedScripts []string, allowPopups bool, fallbackVideos []string) []byte {
+func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel string) bool, readLocal func(rel string) []byte, hidden, blockedScripts []string, allowPopups bool, fallback savedVideos) []byte {
 	body = markMissingLinks(body, pageRel, has)
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
@@ -938,10 +1131,11 @@ func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel st
 	sjson, _ := json.Marshal(scripts)
 	// Escape </script inside JSON so inline previews cannot break out of the script element.
 	sjsonStr := strings.ReplaceAll(string(sjson), "</", `<\/`)
-	vjson, _ := json.Marshal(fallbackVideos)
+	vjson, _ := json.Marshal(fallback.Videos)
 	vjsonStr := strings.ReplaceAll(string(vjson), "</", `<\/`)
+	mjson, _ := json.Marshal(fallback) // Marshal writes < as an escape, so </script cannot appear
 	dataSc := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-scripts-data"}}}
-	dataSc.AppendChild(&html.Node{Type: html.TextNode, Data: "window.__AT_SCRIPTS=" + sjsonStr + ";window.__AT_VIDEOS=" + vjsonStr + ";"})
+	dataSc.AppendChild(&html.Node{Type: html.TextNode, Data: "window.__AT_SCRIPTS=" + sjsonStr + ";window.__AT_VIDEOS=" + vjsonStr + ";window.__AT_META=" + string(mjson) + ";"})
 	sc := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-picker-script"}}}
 	sc.AppendChild(&html.Node{Type: html.TextNode, Data: viewerPickerScript})
 	if bodyEl != nil {

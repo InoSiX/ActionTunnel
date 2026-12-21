@@ -289,8 +289,9 @@ fun WebsitesScreen() {
                 if (j != null) {
                     val st = j.s("status")
                     if (j.l("finished") == 0L) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("${j.optInt("filesDone")} saved of ${j.optInt("files")} found · ${bytesText(j.l("done"))}" + (if (j.d("speed") > 0) " · ${bytesText(j.d("speed").toLong())}/s" else ""), fontSize = 12.sp)
+                        if (j.l("done") > 0 && j.l("total") > 0) LinearProgressIndicator({ (j.d("done") / j.d("total")).toFloat().coerceIn(0f, 0.99f) }, Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("${j.optInt("filesDone")} saved of ${j.optInt("files")} found · ${bytesText(j.l("done"))}" + (if (j.l("total") > j.l("done")) " of about ${bytesText(j.l("total"))}" else "") + (if (j.d("speed") > 0) " · ${bytesText(j.d("speed").toLong())}/s" else ""), fontSize = 12.sp)
                     } else Text(when (st) { "done" -> "Saved · ${j.optInt("filesDone")} files · ${bytesText(j.l("done"))}"; "failed" -> "Failed: ${j.s("error")}"; else -> st }, fontSize = 12.sp, color = if (st == "failed") crit() else muted())
                     val rs = j.optJSONObject("reasons")
                     if (rs != null && rs.length() > 0) Text("Skipped: " + rs.keys().asSequence().map { "${rs.optInt(it)} $it" }.joinToString(", "), fontSize = 12.sp, color = muted())

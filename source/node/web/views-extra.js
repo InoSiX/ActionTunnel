@@ -57,14 +57,15 @@ ACT.xferMin=()=>{const w=document.getElementById("xferwin");if(w){clearInterval(
 function xferNow(j){if(j.attention)return "Needs attention: "+j.attention.msg;
  if(j.source==="filedrop")return (/^drop-send/.test(j.id)?"Sending ":"Receiving ")+(j.current||"files")+(j.path?" · "+j.path.replace(/^(Guest (upload|download)|Send|Receive) /,""):"");
  if(j.phase==="verifying")return (/^Checking/.test(j.current||"")?j.current.replace(/…$/,""):"Checking the copy"+(j.current?" of "+j.current:""))+(j.mode==="move"?" before deleting the original":"")+"…";
+ if(j.phase==="joining")return "Joining the pieces of "+(j.current||"a video")+"…";
  if(j.phase==="deleting")return "Deleting the originals"+(j.current?": "+j.current:"");
  if(j.status==="queued")return "Waiting for its turn";if(j.status==="waiting")return j.current||"Waiting for the device";if(j.status==="paused")return "Paused";
- return j.current?(j.status==="running"?"Copying "+j.current:j.current):"Getting ready…"}
+ return j.current?(j.status==="running"?(j.mode!=="website"?"Copying ":/^(Opening|Waking) /.test(j.current)?"":"Downloading ")+j.current:j.current):"Getting ready…"}
 // the dock: one block per running transfer: name (scrolling when cut), speed, bar, what it does now
-function xferDockRow(j){const p=j.total?100*j.done/j.total:0;
+function xferDockRow(j){const p=xferPct(j);
  return `<div class="col xdr" style="gap:3px;padding:6px 0;border-top:1px solid var(--line)"><div class="row between nowrap small" style="gap:8px"><b class="mq grow"><span>${esc(j.name)}</span></b><span class="xspd">${j.status==="running"&&j.speed?rate(j.speed):esc(cap(j.status))}</span></div>${barHTML(p,100,101)}
   <span class="xs mq"><span>${j.phase==="verifying"?'<span class="spin"></span> ':""}${esc(xferNow(j))}</span></span>
-  <span class="xs muted ell">${j.total?pct(p)+" · "+bytes(j.done)+" of "+bytes(j.total)+" · "+j.filesDone+"/"+j.files+" files"+(j.speed&&j.total>j.done?" · "+dur((j.total-j.done)/j.speed)+" left":""):""}</span>
+  <span class="xs muted ell">${j.total?xferNums(j)+" · "+j.filesDone+"/"+j.files+" files"+xferLeft(j):""}</span>
   ${j.path?`<span class="xs muted mq" title="${esc(j.path)}"><span>${esc(j.path)}</span></span>`:""}</div>`}
 // text cut by its box scrolls back and forth (0.7.8)
 function marquee(root){requestAnimationFrame(()=>(root||document).querySelectorAll(".mq").forEach(m=>{const i=m.firstElementChild;if(!i)return;const d=i.scrollWidth-m.clientWidth;

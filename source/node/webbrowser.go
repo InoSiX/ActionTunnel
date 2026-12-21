@@ -497,8 +497,10 @@ type cdpTab struct {
 	target   string
 	// onHuman is called when a page is a "prove you are human" check that does not clear by
 	// itself (0.9.9); it shows the browser to the person and waits for them
-	onHuman func(ctx context.Context, u *url.URL) error
-	jobCtx  context.Context // job-level context (survives the per-page load timeout)
+	onHuman func(ctx context.Context, u *url.URL, g *pageGate) error
+	onGate  func(g *pageGate, u *url.URL) // the page is there, with a question over it (1.0.3)
+	assist  bool                          // the person asked to see the first page before it is saved (1.0.3)
+	jobCtx  context.Context               // job-level context (survives the per-page load timeout)
 }
 
 type netReq struct {
@@ -594,7 +596,7 @@ func (t *cdpTab) event(method string, p json.RawMessage) {
 			if r := t.reqs[e.RequestID]; r != nil {
 				r.status, r.mime = e.Response.Status, strings.ToLower(e.Response.MimeType)
 				for k := range e.Response.Headers {
-					if strings.EqualFold(k, "cf-mitigated") {
+					if strings.EqualFold(k, "cf-mitigated") || strings.EqualFold(k, "x-amzn-waf-action") {
 						r.mitigated = true
 					}
 				}
@@ -644,9 +646,10 @@ func (t *cdpTab) eval(ctx context.Context, js string, out any) error {
 type browserPage struct {
 	status int
 	final  *url.URL
-	body   []byte // the page as the server sent it (saved, like a direct download)
-	dom    []byte // the page after its scripts ran (searched for videos)
-	media  []*url.URL
+	body   []byte            // the page as the server sent it (saved, like a direct download)
+	dom    []byte            // the page after its scripts ran (searched for videos)
+	media  []*url.URL        // the main video first, no previews (1.0.3)
+	main   *url.URL          // what the page's own player plays
 	moved  map[string]string // address -> where it redirected (the signed link)
 	ctype  string
 }
@@ -685,16 +688,27 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	// 0.9.9: a "prove you are human" page (Cloudflare and others). A real browser usually
 	// passes on its own within seconds; when the check wants a click, the person is asked.
 	// Nothing here clicks it or tries to get around it.
-	if t.challenged(ctx) {
-		if !t.waitClear(ctx, 30*time.Second) {
+	// 1.0.3: also a site's own verification script, an age question, a consent wall (webgate.go),
+	// and any page when the person asked to see it first.
+	gateDoc := ""
+	g := t.gate(ctx)
+	hard := g != nil && g.Hard
+	if hard || t.assist {
+		t.mu.Lock()
+		gateDoc = t.docID
+		t.mu.Unlock()
+		if t.assist {
+			t.assist, g = false, &pageGate{Kind: "assist", Hard: true}
+		}
+		if g.Kind == "assist" || !t.waitClear(ctx, gateGrace(g)) {
 			if t.onHuman == nil {
-				return nil, errors.New("the site shows a \"prove you are human\" check")
+				return nil, errors.New(g.why(u.Host))
 			}
 			hctx := ctx
 			if t.jobCtx != nil {
 				hctx = t.jobCtx
 			}
-			if err := t.onHuman(hctx, u); err != nil {
+			if err := t.onHuman(hctx, u, g); err != nil {
 				return nil, err
 			}
 			// The person may take up to 15 minutes, longer than the page's own timeout: the
@@ -706,14 +720,18 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			}
 		}
 		t.settle(ctx, 1500*time.Millisecond, 15*time.Second)
+	} else if g != nil && t.onGate != nil {
+		t.onGate(g, u)
 	}
 	// lazy pictures and players appear as the page scrolls
 	t.eval(ctx, `(async()=>{const h=()=>Math.max(document.body?document.body.scrollHeight:0,document.documentElement.scrollHeight);for(let y=0,i=0;y<h()&&i<40;y+=innerHeight*0.8,i++){scrollTo(0,y);await new Promise(r=>setTimeout(r,150))}scrollTo(0,0)})()`, nil)
 	t.settle(ctx, 1000*time.Millisecond, 8*time.Second)
 	var seekSrcs []string
+	var roles videoRoles
 	if seek {
 		t.eval(ctx, seekJS, &seekSrcs)
 		t.settle(ctx, 1000*time.Millisecond, 6*time.Second)
+		t.eval(ctx, videoRolesJS, &roles)
 	}
 	p := &browserPage{moved: map[string]string{}}
 	var dom string
@@ -746,6 +764,7 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			p.media = append(p.media, ru)
 		}
 	}
+	p.media, p.main = roles.order(p.media, p.moved)
 	if doc == nil {
 		return nil, errors.New("the page did not load")
 	}
@@ -769,6 +788,22 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 		}
 	} else {
 		p.body = p.dom
+	}
+	// 1.0.3: a check that puts the page in place without loading it again: what the server sent
+	// is the check, the page is what the browser shows now
+	if len(p.dom) > 0 && !bytes.Equal(p.body, p.dom) {
+		same := gateDoc != "" && gateDoc == t.docID && !t.hardGate(ctx)
+		if !same {
+			if rg := findGate(htmlFacts(p.body, p.status, nil)); rg != nil && rg.Hard && rg.Kind != "age" && rg.Kind != "consent" {
+				same = !t.hardGate(ctx)
+			}
+		}
+		if same {
+			p.body = p.dom
+			if p.status >= 400 {
+				p.status = 200
+			}
+		}
 	}
 	return p, nil
 }
@@ -800,12 +835,14 @@ const collect=(root,sel,out=[])=>{
  try{for(const el of root.querySelectorAll("*")){if(el.shadowRoot)collect(el.shadowRoot,sel,out)}}catch(e){}
  try{for(const fr of root.querySelectorAll("iframe")){try{if(fr.contentDocument)collect(fr.contentDocument,sel,out)}catch(e){}}}catch(e){}
  return out};
-let vids=collect(document,"video");
+// 1.0.3: a video inside a link is a thumbnail's preview of another page
+const own=l=>{const o=l.filter(v=>!(v.closest&&v.closest("a[href]")));return o.length?o:l};
+let vids=own(collect(document,"video"));
 if(!vids.some(v=>v.currentSrc||v.src||v.querySelector("source"))){
  for(const s of [".vjs-big-play-button",".jw-display-icon-container",".plyr__control--overlaid",".ytp-large-play-button",".play-button",".btn-play","[class*=play-button]","[aria-label*=Play i]","[title*=Play i]"]){
   const bs=collect(document,s);
   if(bs.length){for(const b of bs.slice(0,3)){try{b.click()}catch(e){}}await sleep(1500);break}}
- vids=collect(document,"video")}
+ vids=own(collect(document,"video"))}
 const srcs=[];
 for(const v of vids.slice(0,6)){try{
  v.muted=true;if(v.preload==="none")v.preload="auto";
@@ -837,7 +874,13 @@ type fetchPart struct {
 
 var crTotal = regexp.MustCompile(`/(\d+)\s*$`)
 
-const browserChunk = 4 << 20
+// parts start small and grow or shrink so that one takes about a second or two: the
+// progress and the speed then follow a slow line as well as a fast one (1.0.3)
+const (
+	browserChunk    = 1 << 20
+	browserChunkMin = 256 << 10
+	browserChunkMax = 8 << 20
+)
 
 func (t *cdpTab) fetchPart(ctx context.Context, u, ref string, a, b int64) (*fetchPart, []byte, error) {
 	js := fmt.Sprintf("%s(%s,%s,%d,%d)", fetchJS, jsStr(u), jsStr(ref), a, b)
@@ -873,6 +916,7 @@ type browserBody struct {
 	off      int64
 	total    int64 // -1: unknown (whole answer already in buf)
 	buf      []byte
+	chunk    int64 // size of the next part
 	done     bool
 	maxBytes int64
 }
@@ -895,7 +939,7 @@ func (t *cdpTab) browserGet(ctx context.Context, u, ref string, maxBytes int64) 
 	if r.Status >= 400 {
 		return r.Status, ct, r.URL, io.NopCloser(strings.NewReader("")), nil
 	}
-	body := &browserBody{t: t, ctx: ctx, u: r.URL, ref: ref, buf: data, maxBytes: maxBytes, total: -1, off: int64(len(data))}
+	body := &browserBody{t: t, ctx: ctx, u: r.URL, ref: ref, buf: data, chunk: browserChunk, maxBytes: maxBytes, total: -1, off: int64(len(data))}
 	if r.Status == 206 {
 		if sm := crTotal.FindStringSubmatch(r.CR); sm != nil {
 			body.total, _ = strconv.ParseInt(sm[1], 10, 64)
@@ -915,13 +959,20 @@ func (b *browserBody) Read(p []byte) (int, error) {
 		if b.done || b.off >= b.maxBytes {
 			return 0, io.EOF
 		}
-		end := min(b.off+browserChunk, b.total) - 1
+		end := min(b.off+b.chunk, b.total) - 1
+		t0 := time.Now()
 		r, data, err := b.t.fetchPart(b.ctx, b.u, b.ref, b.off, end)
 		if err != nil {
 			return 0, err
 		}
 		if r.Status != 206 || len(data) == 0 {
 			return 0, fmt.Errorf("the server stopped giving the file in parts (answered %d)", r.Status)
+		}
+		switch d := time.Since(t0); {
+		case d < 700*time.Millisecond:
+			b.chunk = min(b.chunk*2, browserChunkMax)
+		case d > 2500*time.Millisecond:
+			b.chunk = max(b.chunk/2, browserChunkMin)
 		}
 		b.buf = data
 		b.off += int64(len(data))
@@ -989,6 +1040,8 @@ func (m *mirror) openBrowser() (string, error) {
 	}
 	if err == nil {
 		mb.page.onHuman = m.askHuman
+		mb.page.onGate = m.noteGate
+		mb.page.assist = m.j.Assist
 		mb.page.jobCtx = ctx
 	}
 	if err != nil {
@@ -1051,6 +1104,12 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 			m.captured = map[string][]*url.URL{}
 		}
 		m.captured[keyOf(p.final)] = p.media
+		if p.main != nil {
+			if m.mains == nil {
+				m.mains = map[string]string{}
+			}
+			m.mains[keyOf(p.final)] = keyOf(p.main)
+		}
 		for from, to := range p.moved {
 			if m.moved == nil {
 				m.moved = map[string]string{}
@@ -1101,7 +1160,13 @@ func (m *mirror) get(u *url.URL, page bool) (*http.Response, error) {
 	}
 	h := http.Header{}
 	h.Set("Content-Type", ct)
-	return &http.Response{StatusCode: st, Header: h, Body: body, ContentLength: -1, Request: &http.Request{URL: fu}}, nil
+	size := int64(-1)
+	if bb, ok := body.(*browserBody); ok {
+		if size = bb.total; size < 0 && bb.done {
+			size = int64(len(bb.buf))
+		}
+	}
+	return &http.Response{StatusCode: st, Header: h, Body: body, ContentLength: size, Request: &http.Request{URL: fu}}, nil
 }
 
 // browserVideos: for a page opened in the browser, the videos its players used and the ones
@@ -1156,33 +1221,44 @@ func (t *cdpTab) navigate(ctx context.Context, u *url.URL) error {
 	return nil
 }
 
-// humanCheckJS: whether the page is a bot check rather than the site (title or the check's
-// own scripts and frames, on an almost empty page).
-const humanCheckJS = `(()=>{const t=document.title||"";const h=document.documentElement?document.documentElement.innerHTML:"";
-const title=/just a moment|attention required|checking (if the site connection is secure|your browser|you.re human)|verify you are human|are you a robot|ddos-guard|security check/i.test(t);
-const marks=/challenges\.cloudflare\.com|cf-chl-|cf_chl_|hcaptcha\.com|google\.com\/recaptcha|captcha-delivery\.com/i.test(h)&&(document.body?document.body.innerText.length:0)<3000;
-return {title,marks}})()`
-
-// challenged: the page in the tab is a "prove you are human" check.
-func (t *cdpTab) challenged(ctx context.Context) bool {
+// gate: what the page in the tab stopped at (webgate.go); nil when it is the page.
+func (t *cdpTab) gate(ctx context.Context) *pageGate {
+	var f gateFacts
+	err := t.eval(ctx, gateFactsJS, &f)
 	t.mu.Lock()
-	doc := t.reqs[t.docID]
-	status, mitig := 0, false
-	if doc != nil {
-		status, mitig = doc.status, doc.mitigated
+	if doc := t.reqs[t.docID]; doc != nil {
+		f.Status, f.Mitigated = doc.status, doc.mitigated
 	}
 	t.mu.Unlock()
-	var r struct{ Title, Marks bool }
-	t.eval(ctx, humanCheckJS, &r)
-	return mitig || r.Title || (status >= 400 && r.Marks)
+	if err != nil && !f.Mitigated {
+		return nil // between two pages
+	}
+	return findGate(f)
 }
 
-// waitClear waits up to d for a bot check to let the browser through.
+func (t *cdpTab) hardGate(ctx context.Context) bool {
+	g := t.gate(ctx)
+	return g != nil && g.Hard
+}
+
+// gateGrace: how long a check gets to let the browser through by itself. An age question or
+// a consent wall never does.
+func gateGrace(g *pageGate) time.Duration {
+	if g.Kind == "age" || g.Kind == "consent" {
+		return 2 * time.Second
+	}
+	return 30 * time.Second
+}
+
+// waitClear waits up to d for a check to let the browser through.
 func (t *cdpTab) waitClear(ctx context.Context, d time.Duration) bool {
 	end := time.Now().Add(d)
+	clear := 0
 	for time.Now().Before(end) && ctx.Err() == nil {
 		time.Sleep(time.Second)
-		if !t.challenged(ctx) {
+		if t.hardGate(ctx) {
+			clear = 0
+		} else if clear++; clear == 2 { // twice: not just the moment between two pages
 			return true
 		}
 	}
@@ -1217,7 +1293,7 @@ var testHumanHook func(t *cdpTab)
 // when a local desktop window is available it brings that window on screen too. It waits up
 // to 15 minutes for the person to pass the check. The kept profile remembers the pass, so
 // the next backup of the site usually needs nothing.
-func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
+func (m *mirror) askHuman(ctx context.Context, u *url.URL, g *pageGate) error {
 	q, j := m.q, m.j
 	baseCtx := ctx
 	if m.br != nil && m.br.ctx != nil {
@@ -1225,9 +1301,12 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 	}
 	hctx, hcancel := context.WithTimeout(baseCtx, 15*time.Minute)
 	defer hcancel()
-	msg := fmt.Sprintf("%s wants to check that a person is visiting. Open the check in Action Tunnel to click it and carry on.", u.Host)
+	msg := g.ask(u.Host)
+	if g.Kind != "assist" {
+		msg += " Open it in Action Tunnel, answer it, and the backup carries on."
+	}
 	if m.br.b.window {
-		msg = fmt.Sprintf("%s wants to check that a person is visiting. Complete the check in Action Tunnel (or in the browser window on %s) and the backup carries on.", u.Host, j.NodeName)
+		msg = strings.Replace(msg, "in Action Tunnel,", "in Action Tunnel (or in the browser window on "+j.NodeName+"),", 1)
 		m.br.page.showWindow(hctx, true)
 	}
 	registerHumanCheck(j.ID, j.Owner, m.br.page, u, j.NodeName)
@@ -1238,11 +1317,12 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 			Kind: "human",
 			URL:  u.String(),
 			Node: j.Node,
+			Gate: g.Kind,
 		}
 		if m.br.b.window {
-			j.logf("%s asked for a human check; waiting for you in Action Tunnel or in the browser window on %s", u.Host, j.NodeName)
+			j.logf("%s needs a person (%s); waiting for you in Action Tunnel or in the browser window on %s", u.Host, g.Kind, j.NodeName)
 		} else {
-			j.logf("%s asked for a human check; waiting for you in Action Tunnel", u.Host)
+			j.logf("%s needs a person (%s); waiting for you in Action Tunnel", u.Host, g.Kind)
 		}
 	})
 	if a := q.a; a != nil && j.Owner != "" {
@@ -1251,7 +1331,17 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 	if testHumanHook != nil {
 		go testHumanHook(m.br.page)
 	}
-	ok := m.br.page.waitClear(hctx, 15*time.Minute)
+	ok := false
+	for hctx.Err() == nil && !ok { // cleared, or the person pressed Save this page
+		if ok = humanContinued(j.ID); ok {
+			break
+		}
+		if g.Kind == "assist" {
+			time.Sleep(300 * time.Millisecond)
+			continue
+		}
+		ok = m.br.page.waitClear(hctx, 3*time.Second)
+	}
 	finishHumanCheck(j.ID, ok)
 	if m.br.b.window {
 		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -1261,14 +1351,14 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL) error {
 	q.set(j, func() {
 		j.Status, j.Attention = "running", nil
 		if ok {
-			j.logf("the human check was passed; carrying on")
+			j.logf("the page was let through; carrying on")
 		}
 	})
 	if !ok {
 		if baseCtx.Err() != nil {
 			return baseCtx.Err()
 		}
-		return fmt.Errorf("%s's \"prove you are human\" check was not completed within 15 minutes", u.Host)
+		return fmt.Errorf("%s was not answered within 15 minutes (%s)", u.Host, g.why(u.Host))
 	}
 	return nil
 }
