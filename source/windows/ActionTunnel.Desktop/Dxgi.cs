@@ -190,6 +190,7 @@ namespace ActionTunnel.Desktop
                 {
                     long lastPresent = Marshal.ReadInt64(info, 0);
                     if (lastPresent == 0 && HasFrame) return 0; // only the pointer moved
+                    if (lastPresent == 0) return -1; // after 1.0.3: no picture drawn yet (black): GDI this time
                     var tiid = IID_ID3D11Texture2D;
                     if (Marshal.QueryInterface(res, ref tiid, out var tex) < 0) return -1;
                     try

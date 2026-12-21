@@ -62,6 +62,8 @@ func rtcCodecMime(c string) (webrtc.RTPCodecCapability, bool) {
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP9, ClockRate: 90000, SDPFmtpLine: "profile-id=0"}, true
 	case "vp8":
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, true
+	case "h265": // after 1.0.3: Main profile from the graphics card's encoder
+		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH265, ClockRate: 90000}, true
 	case "h264":
 		return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, true
@@ -106,6 +108,12 @@ func (a *App) rtcCodecsDetailed() ([]string, map[string]string, bool, map[string
 		}
 	}
 	rtcCodecProbe.Unlock()
+	// after 1.0.3: H.265 Smooth when the graphics card has an HEVC encoder (no software one)
+	if ok, r := rtcHasHWHevc(); ok {
+		out = append([]string{"h265"}, out...)
+	} else if r != "" {
+		why["h265"] = r
+	}
 	return append(out, "h264"), enc, hasFF, why
 }
 
@@ -221,6 +229,8 @@ func rtcPickCodec(want, sdp string, have []string) string {
 			return strings.Contains(up, " VP9/90000")
 		case "vp8":
 			return strings.Contains(up, " VP8/90000")
+		case "h265":
+			return strings.Contains(up, " H265/90000")
 		case "h264":
 			return strings.Contains(up, "H264")
 		}
