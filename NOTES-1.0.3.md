@@ -1,4 +1,4 @@
-# Action Tunnel (next)
+# Action Tunnel 1.0.3
 
 - Remote screen (Windows): match `ActionTunnel.Desktop`'s `System.Memory`/`System.Buffers`/`System.Numerics.Vectors`/`System.Runtime.CompilerServices.Unsafe` package versions to `ActionTunnel.Sensors` (built into the same folder) and auto-generate binding redirects in `ActionTunnel.Desktop.exe.config`, fixing the `FileLoadException` crash when remote-screen sound is on.
 - Remote screen (Windows): route ffmpeg-capture frames (AV1, VP9, VP8) through `SendRaw` so they share `sendLock` with the audio thread instead of triggering concurrent `ClientWebSocket.SendAsync` errors.
@@ -18,3 +18,8 @@
 - Lowest controller delay: controllers have their own WebRTC data channel that is unordered and never resends (a lost packet is replaced by the next state, sent at once, again a moment later, and at least every 50 ms), 20-byte binary packets read every 4 ms in the browser, passed to the tray helper ahead of any other input, and applied there on the socket thread instead of waiting behind the screen capture. The guest page shows the controller's delay to the PC (measured on that channel), the frame rate and how long the browser holds a picture, and asks the browser to show pictures with no playout delay. Encryption stays on: WebRTC always encrypts (DTLS), which costs microseconds for these packets; the delay came from resending and ordering, which this channel no longer does.
 - Remote screen: game controllers of a viewer use the same fast channel (older PCs keep the previous way), and rumble reaches the viewer's controller.
 - ViGEmBus (the driver Windows needs to add a controller) is listed under Deployment's third-party programs and can be installed from Play Together (signed 1.22.0 installer, silent).
+- Voice screen share from the Windows app can use the graphics card's H.264 encoder (Desktop Duplication + Media Foundation); a slow screen drops old pictures (at most 2 waiting) and asks for a fresh keyframe instead of falling behind.
+- Remote screen (AV1, VP9, VP8): the capture queue holds at most 4 pictures; when it is full the oldest is dropped and a keyframe is asked for, so the picture no longer lags further and further behind.
+- Watch Together tries the graphics card's H.264 encoders first and shows which codec and encoder it uses.
+- Sleep: a device that is kept awake by a program (a sleep blocker) says so at once when asked to sleep, instead of appearing to ignore it.
+- Cluster Master: the hold-back state resets after the device wakes, and no alert is raised while a handover is still being confirmed.
