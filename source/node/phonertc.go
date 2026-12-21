@@ -87,8 +87,14 @@ func phoneCaptureCaps(dev string) map[string]any {
 // phonePickCodec: the codec for a viewer that asked for want ("h264", "h265", or "" / "jpeg"
 // for pictures), given the phone's encoders and what the viewer's offer can decode.
 func phonePickCodec(want, sdp string, caps map[string]any) string {
-	if caps == nil || want == "" || want == "jpeg" {
+	if want == "" || want == "jpeg" {
 		return ""
+	}
+	if caps == nil {
+		// no report from the phone on this device yet (it reports to the device it is connected
+		// to, and a restart forgets): offer H.264, which every phone has; an app without Fast
+		// capture answers that it sends pictures, and the viewer is told
+		caps = map[string]any{"h264": true}
 	}
 	have := []string{}
 	if b, _ := caps["h265"].(bool); b && want == "h265" {
