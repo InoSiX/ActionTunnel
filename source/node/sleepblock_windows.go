@@ -25,6 +25,7 @@ func runSys(name string, args ...string) string {
 func osSleepHolders() []SleepHolder {
 	hs := parsePowercfgRequests(runSys("powercfg.exe", "/requests"))
 	for i := range hs {
+		hs[i].Blocks = strings.Contains(hs[i].What, "awaymode")
 		// the request Action Tunnel itself holds during copies is listed as copies
 		if strings.HasPrefix(strings.ToLower(hs[i].Name), "actiontunnel") {
 			hs[i].Kind, hs[i].Name = "copies", "Action Tunnel"
@@ -36,4 +37,17 @@ func osSleepHolders() []SleepHolder {
 			Reason: "this PC has no classic sleep (S3), so Windows only turns the screen off and keeps running while anything is active"})
 	}
 	return hs
+}
+
+// osWakeCause: what woke the PC last (powercfg, else the system event log).
+func osWakeCause() *LastWake {
+	lw := parseLastWake(runSys("powercfg.exe", "/lastwake"), nil)
+	if lw.Kind == "unknown" {
+		ev := runSys("wevtutil.exe", "qe", "System",
+			"/q:*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]", "/c:1", "/rd:true", "/f:xml")
+		if e := parseWakeEvent(ev, time.Now()); e != nil {
+			return e
+		}
+	}
+	return lw
 }

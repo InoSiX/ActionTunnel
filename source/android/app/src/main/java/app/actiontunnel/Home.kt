@@ -257,6 +257,7 @@ fun HomeScreen() {
             launch { TopApps.fetch(on.associate { n -> n.s("id") to kinds(n).mapNotNull { TOPK[it] }.distinct() }.filterValues { it.isNotEmpty() }) }
         }
     }
+    Every(3000, AppState.site.s("siteId")) { PowerPrompts.fetch() }
     val nodes = AppState.nodes().ifEmpty {
         // offline: show what this phone remembers, so it can still wake devices
         Store.site()?.nodes?.map { jobj("id" to it.id, "name" to it.name, "kind" to it.kind, "online" to false, "wake" to "unknown") } ?: emptyList()
@@ -270,6 +271,10 @@ fun HomeScreen() {
                 Spacer(Modifier.weight(1f))
                 IconButton({ layout = true }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Tune, "Edit layout", Modifier.size(20.dp), tint = muted()) }
             }
+        }
+        nodes.forEach { n ->
+            val w = unseenWoke(n)
+            if (w != null) item(key = "wk" + n.s("id"), span = { GridItemSpan(maxLineSpan) }) { WokeCard(n, w) }
         }
         nodes.forEachIndexed { idx, n ->
             val id = n.s("id")
@@ -385,6 +390,7 @@ fun DeviceHeader(n: JSONObject, onLayout: (() -> Unit)? = null, onInfo: () -> Un
             "failed" -> { Spacer(Modifier.width(6.dp)); Pill("Didn't wake", crit()) }
             else -> if (!online) { Spacer(Modifier.width(6.dp)); Pill(if (notAnswering(n)) "Not answering" else offLabel(n), if (notAnswering(n)) crit() else offColor(n)) }
         }
+        PromptPill(n.s("id"))
         if (why) NotAnsweringDialog(n) { why = false }
         Spacer(Modifier.weight(1f))
         if (online && n.s("webUi").isNotEmpty()) IconButton({ openWebUI(n) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open web interface", Modifier.size(18.dp), tint = muted()) }
@@ -411,6 +417,9 @@ fun DeviceInfo(n: JSONObject) {
             TextButton({ upd = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 0.dp)) { Text("Update…") }
         }
         if (upd) UpdateDeviceDialog(n) { upd = false }
+        var history by remember { mutableStateOf(false) }
+        if (canSeePower(n.s("id"))) TextButton({ history = true }, contentPadding = PaddingValues(0.dp)) { Text("Power history") }
+        if (history) PowerHistoryDialog(n) { history = false }
         KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
         if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
         if (n.b("relay")) KV("Role", "Cluster Master (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")

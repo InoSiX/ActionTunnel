@@ -41,7 +41,7 @@ func parseInhibitors(b []byte) []SleepHolder {
 		if !strings.Contains(what, "sleep") || mode != "block" {
 			continue
 		}
-		h := SleepHolder{Kind: "app", Name: who, Reason: why, What: "sleep"}
+		h := SleepHolder{Kind: "app", Name: who, Reason: why, What: "sleep", Blocks: true}
 		if pid > 1 {
 			h.PIDs = []int{int(pid)}
 		} else {
@@ -51,3 +51,6 @@ func parseInhibitors(b []byte) []SleepHolder {
 	}
 	return hs
 }
+
+// osWakeCause: Linux does not record what woke it.
+func osWakeCause() *LastWake { return nil }

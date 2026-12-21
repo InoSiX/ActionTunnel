@@ -28,6 +28,8 @@ type SleepHolder struct {
 	What     string `json:"what,omitempty"`   // the kind of request: display, system, awaymode, execution, sleep
 	PIDs     []int  `json:"pids,omitempty"`
 	Closable bool   `json:"closable,omitempty"` // an app an admin may close from here
+	// Blocks: it stops a sleep that someone asks for, not only the idle timer
+	Blocks bool `json:"blocks,omitempty"`
 }
 
 // SleepIgnored: the last sleep request this device did not follow.
@@ -80,6 +82,7 @@ func (a *App) watchSleep(out *PowerOutcome) {
 	name := a.node.Name
 	a.mu.Unlock()
 	logf("%s request by %s was ignored: %s", out.Action, out.By, why)
+	a.logPower(PowerLogEntry{Action: out.Action, Result: "ignored", By: out.By, Msg: why, Holders: hs})
 	a.raise("sleep_ignored", "", name+" did not go to sleep", fmt.Sprintf("%s asked %s to %s, but it is still awake after %d seconds. %s", out.By, name, out.Action, int(sleepGrace.Seconds()), why), "warning")
 }
 
@@ -112,15 +115,16 @@ func (a *App) sleepHolders() []SleepHolder {
 	return markClosable(a, hs)
 }
 
-// sleepBlockers returns the holders that are actively telling the device not to sleep
-// (excluding informational system capabilities like Modern Standby).
+// sleepBlockers returns the holders that stop a sleep someone asks for. Windows ends the
+// other power requests (a program that only wants the PC not to doze off, such as an RGB
+// controller) when the sleep is commanded, so those never refuse it: only a Windows "away
+// mode" request and, on Linux, a blocking inhibitor do.
 func sleepBlockers(hs []SleepHolder) []SleepHolder {
 	var out []SleepHolder
 	for _, h := range hs {
-		if h.Kind == "system" && h.Name == "Modern Standby" {
-			continue
+		if h.Blocks {
+			out = append(out, h)
 		}
-		out = append(out, h)
 	}
 	return out
 }
@@ -138,6 +142,7 @@ func (a *App) recordSleepBlocked(action, by, client string, hs []SleepHolder, no
 	name := a.node.Name
 	a.mu.Unlock()
 	logf("%s request by %s was blocked: %s", action, by, why)
+	a.logPower(PowerLogEntry{Action: action, Result: "blocked", By: by, Msg: why, Holders: hs})
 	if notify {
 		a.raise("sleep_ignored", "", name+" did not go to sleep", fmt.Sprintf("%s asked %s to %s, but it is being kept awake. %s", by, name, action, why), "warning")
 	}
@@ -315,6 +320,10 @@ func (a *App) hSleepCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if ig != nil || r.URL.Query().Get("live") == "1" {
 		hs := a.sleepHolders()
 		res["holders"], res["why"] = hs, sleepWhy(hs)
+		// the apps do not send a sleep that would be refused, so the refusal is noted here
+		if bs := sleepBlockers(hs); len(bs) > 0 && r.URL.Query().Get("live") == "1" {
+			a.logPower(PowerLogEntry{Action: "sleep", Result: "blocked", By: c.Name, Msg: sleepWhy(bs), Holders: bs})
+		}
 	}
 	writeJSON(w, 200, res)
 }
