@@ -68,6 +68,7 @@ object ScreenShare {
         handled = sid
         val i = Intent(c, ScreenAskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("sid", sid).putExtra("node", q.s("node")).putExtra("user", q.s("user"))
+            .putExtra("codec", q.s("codec")).putExtra("mode", q.s("mode"))
         // in the foreground the question opens at once; otherwise a notification opens it
         if (AppState.foreground) try { c.startActivity(i); return } catch (_: Exception) {}
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -81,9 +82,11 @@ object ScreenShare {
 
     fun conn(): SiteConn? = AppState.conn ?: Store.site()?.let { SiteConn(it) }
 
-    suspend fun answer(sid: String, node: String, ok: Boolean, why: String = "", w: Int = 0, h: Int = 0) {
+    /** video: what the phone sends ("h264", "h265", or "jpeg"); enc: the encoder, for the viewer's tip. */
+    suspend fun answer(sid: String, node: String, ok: Boolean, why: String = "", w: Int = 0, h: Int = 0, video: String = "", enc: String = "", vwhy: String = "") {
         try {
-            conn()?.call("POST", "/api/phonertc/answer", jobj("sid" to sid, "ok" to ok, "why" to why, "control" to (ControlService.instance != null), "w" to w, "h" to h), node)
+            conn()?.call("POST", "/api/phonertc/answer", jobj("sid" to sid, "ok" to ok, "why" to why, "control" to (ControlService.instance != null), "w" to w, "h" to h,
+                "video" to video, "enc" to enc, "vwhy" to vwhy), node)
         } catch (_: Exception) {}
     }
 
@@ -135,13 +138,14 @@ object ScreenShare {
 
 /** Asks the person holding the phone, then Android's own capture prompt. */
 class ScreenAskActivity : Activity() {
-    private var sid = ""; private var node = ""
+    private var sid = ""; private var node = ""; private var codec = ""; private var mode = ""
     private val reqCapture = 41
     private var startedService = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         sid = intent.getStringExtra("sid") ?: ""; node = intent.getStringExtra("node") ?: ""
+        codec = intent.getStringExtra("codec") ?: ""; mode = intent.getStringExtra("mode") ?: ""
         val user = intent.getStringExtra("user") ?: "Someone"
         getSystemService(NotificationManager::class.java).cancel(7001)
         val control = ControlService.instance != null || ScreenShare.controlEnabled(this) || ScreenShare.canEnableControl(this)
@@ -174,7 +178,7 @@ class ScreenAskActivity : Activity() {
         if (requestCode != reqCapture) return
         if (resultCode != RESULT_OK || data == null) { decline("Android's screen capture was not allowed on the phone."); return }
         val i = Intent(this, ScreenShareService::class.java).putExtra("sid", sid).putExtra("node", node)
-            .putExtra("code", resultCode).putExtra("data", data)
+            .putExtra("code", resultCode).putExtra("data", data).putExtra("codec", codec).putExtra("mode", mode)
         try {
             startForegroundService(i)
             startedService = true
@@ -204,12 +208,22 @@ class ScreenShareService : Service() {
     @Volatile private var capW = 0; @Volatile private var capH = 0
     @Volatile private var stopping = false
     @Volatile private var lastEncAt = 0L
+    // after 1.0.3: Fast capture (ScreenDup): video straight from the screen to the hardware encoder
+    @Volatile private var dup: ScreenDup? = null
+    private var vcodec = ""; private var vmode = ""
+    private class VFrame(val data: ByteArray, val key: Boolean, val durUs: Int)
+    private val vq = java.util.concurrent.ConcurrentLinkedDeque<VFrame>()
+    @Volatile private var vqBytes = 0L
+    @Volatile private var lastPts = 0L
+    @Volatile private var waitKey = false
+    @Volatile private var target = 0
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { stopAll(true); return START_NOT_STICKY }
         sid = intent?.getStringExtra("sid") ?: ""; node = intent?.getStringExtra("node") ?: ""
+        vcodec = intent?.getStringExtra("codec") ?: ""; vmode = intent?.getStringExtra("mode") ?: ""
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sharing", "Screen sharing", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 2, Intent(this, ScreenShareService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
@@ -234,8 +248,19 @@ class ScreenShareService : Service() {
         projection = mp
         thread = HandlerThread("capture").also { it.start() }
         mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopAll(true) } }, Handler(thread.looper))
+        var vwhy = ""
+        if (vcodec == "h264" || vcodec == "h265") {
+            if (startVideo()) {
+                val d = dup!!
+                scope.launch { ScreenShare.answer(sid, node, true, w = d.w, h = d.h, video = vcodec, enc = d.encoderName + (if (d.hardware) "" else " (software)")) }
+                scope.launch { videoSendLoop() }
+                scope.launch { inputLoop() }
+                return START_NOT_STICKY
+            }
+            vwhy = dupWhy
+        }
         startCapture()
-        scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH) }
+        scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH, video = "jpeg", vwhy = vwhy) }
         scope.launch { sendLoop() }
         scope.launch { inputLoop() }
         scope.launch { watchRotation() }
@@ -275,6 +300,80 @@ class ScreenShareService : Service() {
         else { display?.resize(capW, capH, dpi); display?.surface = r.surface }
         reader?.close(); reader = r
     }
+
+    private var dupWhy = ""
+
+    private fun dupOpts(maxSide: Int = 1920, fpsAsk: Int = 0): ScreenDup.Opts {
+        val eco = vmode == "eco"
+        val top = if (eco) 30 else 60
+        val f = if (fpsAsk in 1 until top) fpsAsk else top
+        return ScreenDup.Opts(codec = vcodec, fps = f, floor = if (eco) minOf(30, f) else f, maxSide = maxSide, name = "ActionTunnel")
+    }
+
+    /** Fast capture: false when this phone's encoder would not start (then JPEG pictures, as before). */
+    private fun startVideo(): Boolean {
+        val mp = projection ?: return false
+        val d = ScreenDup(this, mp, dupOpts()) { data, key, pts ->
+            val dur = if (lastPts == 0L) 1_000_000 / 60 else (pts - lastPts).coerceIn(1_000, 1_000_000).toInt()
+            lastPts = pts
+            if (waitKey && !key) return@ScreenDup // behind: everything up to the next key frame is dropped
+            if (key) waitKey = false
+            vq.add(VFrame(data, key, dur)); vqBytes += data.size
+        }
+        d.onResize = { w, h -> capW = w; capH = h; scope.launch { ScreenShare.answer(sid, node, true, w = w, h = h, video = vcodec, enc = d.encoderName) } }
+        d.onEnd = { why -> VLog.w("phone screen: $why"); stopAll(true) }
+        if (!d.start()) { dupWhy = "Fast capture did not start (${d.lastError}); sending pictures."; return false }
+        dup = d; capW = d.w; capH = d.h; target = d.bitrate
+        return true
+    }
+
+    /**
+     * The encoded frames, in order, as few requests as the path allows: each PUT carries every
+     * frame made since the last one (one frame on the home network, a few through the relay),
+     * so the frame rate does not depend on the round trip. A long queue (the path is slower
+     * than the video) drops to the next key frame and lowers the bitrate; the viewer's lost
+     * packets (its RTCP reports, passed back by the device) lower it too.
+     */
+    private suspend fun videoSendLoop() {
+        val conn = ScreenShare.conn() ?: return stopAll(false)
+        val bin = "application/octet-stream".toMediaType()
+        var fails = 0; var calmSince = System.currentTimeMillis()
+        val d = dup ?: return
+        while (scope.isActive && !stopping) {
+            if (vq.isEmpty()) { delay(4); continue }
+            // more than half a second waiting: start again from a fresh key frame
+            if (vq.size > (d.opts.fps / 2).coerceAtLeast(8)) {
+                vq.clear(); vqBytes = 0; waitKey = true; d.keyFrame()
+                target = (target * 0.7).toInt(); d.setBitrate(target); calmSince = System.currentTimeMillis()
+                continue
+            }
+            val out = ByteArrayOutputStream((vqBytes.coerceIn(4096, 8L shl 20)).toInt() + 64)
+            out.write("ATV1".toByteArray())
+            var n = 0
+            while (n < 30) {
+                val f = vq.poll() ?: break
+                vqBytes -= f.data.size
+                out.write(if (f.key) 1 else 0)
+                writeInt(out, f.durUs); writeInt(out, f.data.size); out.write(f.data); n++
+            }
+            try {
+                conn.rawPut("/api/phonertc/frame?sid=$sid&node=$node", out.toByteArray().toRequestBody(bin)).use { r ->
+                    if (r.code == 410 || r.code == 403) { stopAll(false); return }
+                    val j = try { JSONObject(r.body?.string() ?: "{}") } catch (_: Exception) { JSONObject() }
+                    fails = if (r.isSuccessful) 0 else fails + 1
+                    val loss = j.optInt("loss", 0) // 0…255, the viewer's last report
+                    val now = System.currentTimeMillis()
+                    if (loss > 12 || j.optBoolean("busy")) { target = (target * 0.8).toInt().coerceAtLeast(400_000); d.setBitrate(target); calmSince = now }
+                    else if (now - calmSince > 3000 && target < d.bitrate.coerceAtLeast(ScreenDup.autoRate(d.w, d.h, d.opts.fps, vcodec))) {
+                        target = (target * 1.1).toInt(); d.setBitrate(target); calmSince = now
+                    }
+                }
+            } catch (_: Exception) { fails++; delay(200) }
+            if (fails > 20) { stopAll(true); return }
+        }
+    }
+
+    private fun writeInt(o: ByteArrayOutputStream, v: Int) { o.write(v ushr 24); o.write(v ushr 16); o.write(v ushr 8); o.write(v) }
 
     /** Turning the phone (or a new quality) makes a new capture size. */
     private suspend fun watchRotation() {
@@ -338,8 +437,10 @@ class ScreenShareService : Service() {
                     }
                     "g" -> ctl?.global(e.s("a"))
                     "k" -> if (e.optBoolean("down")) ctl?.key(e.s("key"), e.s("code"))
-                    "q" -> { maxW = (e.optInt("width", 1600) / 2).coerceIn(360, 1080); quality = e.optInt("quality", 60).coerceIn(25, 90); fps = e.optInt("fps", 8).coerceIn(2, 15)
+                    "q" -> dup?.let { d -> d.change(dupOpts(e.optInt("width", 1920).coerceIn(720, 2560), e.optInt("fpsAsk", 0))) } ?: run {
+                        maxW = (e.optInt("width", 1600) / 2).coerceIn(360, 1080); quality = e.optInt("quality", 60).coerceIn(25, 90); fps = e.optInt("fps", 8).coerceIn(2, 15)
                         Handler(thread.looper).post { startCapture() } }
+                    "kf" -> dup?.keyFrame() // the viewer lost a picture (its PLI)
                     "bye" -> { stopAll(false); return }
                 }
             }
@@ -353,6 +454,8 @@ class ScreenShareService : Service() {
         if (tell) CoroutineScope(Dispatchers.IO).launch { try { ScreenShare.conn()?.call("POST", "/api/phonertc/stop", jobj("sid" to s), n) } catch (_: Exception) {} }
         ScreenShare.active = ""
         ScreenShare.restoreControl(this)
+        try { dup?.stop() } catch (_: Exception) {}
+        dup = null
         try { display?.release() } catch (_: Exception) {}
         try { reader?.close() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}

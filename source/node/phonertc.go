@@ -11,6 +11,13 @@ package main
 //   phone ──PUT frames (JPEG), long poll for input──▶ D (routed by ?node=D, so it works
 //   wherever the phone is connected, at home or through the relay)
 //
+// After 1.0.3, Fast capture: the phone's ScreenDup engine (MediaProjection straight into the
+// hardware encoder, the Android counterpart of Desktop Duplication) sends H.264 or H.265
+// instead of JPEG. The frames come in the same PUTs ("ATV1" batches) and D puts them on a
+// WebRTC video track, so the viewer's own video decoder shows them; the viewer's lost-picture
+// requests (PLI) reach the phone as {"t":"kf"} on its input, and its loss reports come back
+// in the PUT's answer for the phone's bitrate. Older phone apps keep sending JPEG.
+//
 // The phone asks every time: Android shows its own "start recording or casting" prompt,
 // and nothing is shared until the person holding the phone accepts. Control needs the
 // Action Tunnel accessibility service, which the person turns on once in Android's
@@ -19,14 +26,18 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 type phoneRTC struct {
@@ -41,16 +52,59 @@ type phoneRTC struct {
 	lastFrame           time.Time
 	frames              atomic.Int64
 	bytes               atomic.Int64
+	video               *webrtc.TrackLocalStaticSample // after 1.0.3: Fast capture (nil: JPEG only)
+	codec, mode         string                         // what the viewer was given: "h264"/"h265", "smooth"/"eco"
+	loss                atomic.Int32                   // the viewer's last fraction lost (0…255)
 }
 
 var phoneRTCs sync.Map // session id -> *phoneRTC
 
 // pending requests, known on every device so the phone learns them wherever it is connected
 type phoneScreenReq struct {
-	SID  string `json:"sid"`
-	Node string `json:"node"`
-	User string `json:"user"`
-	T    int64  `json:"t"`
+	SID   string `json:"sid"`
+	Node  string `json:"node"`
+	User  string `json:"user"`
+	T     int64  `json:"t"`
+	Codec string `json:"codec,omitempty"` // after 1.0.3: "h264"/"h265" for Fast capture, "" for JPEG
+	Mode  string `json:"mode,omitempty"`  // "smooth" (60) or "eco" (30)
+}
+
+// phoneCaptureCaps: what the phone's Fast capture can send, from its last metrics report
+// (nil: an app from before Fast capture, which sends only JPEG).
+func phoneCaptureCaps(dev string) map[string]any {
+	v, ok := phoneMetrics.Load(dev)
+	if !ok {
+		return nil
+	}
+	rep, ok := v.(phoneReport)
+	if !ok || rep.Data == nil {
+		return nil
+	}
+	c, _ := rep.Data["capture"].(map[string]any)
+	return c
+}
+
+// phonePickCodec: the codec for a viewer that asked for want ("h264", "h265", or "" / "jpeg"
+// for pictures), given the phone's encoders and what the viewer's offer can decode.
+func phonePickCodec(want, sdp string, caps map[string]any) string {
+	if caps == nil || want == "" || want == "jpeg" {
+		return ""
+	}
+	have := []string{}
+	if b, _ := caps["h265"].(bool); b && want == "h265" {
+		have = append(have, "h265")
+	}
+	if b, _ := caps["h264"].(bool); b {
+		have = append(have, "h264")
+	}
+	if len(have) == 0 {
+		return ""
+	}
+	c := rtcPickCodec(want, sdp, have)
+	if c == "h264" && !contains(have, "h264") {
+		return ""
+	}
+	return c
 }
 
 var phoneScreenReqs sync.Map // device ID -> phoneScreenReq
@@ -84,8 +138,10 @@ func (s *phoneRTC) close(why string) {
 // POST /api/phonertc/offer {dev, sdp}: a viewer asks for a phone's screen.
 func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
-		Dev string `json:"dev"`
-		SDP string `json:"sdp"`
+		Dev   string `json:"dev"`
+		SDP   string `json:"sdp"`
+		Codec string `json:"codec"` // after 1.0.3: "h264", "h265", or "jpeg"
+		Mode  string `json:"mode"`  // "smooth" or "eco"
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -139,6 +195,16 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "the viewer's offer was not understood: "+err.Error())
 		return
 	}
+	if vc := phonePickCodec(strings.ToLower(in.Codec), in.SDP, phoneCaptureCaps(in.Dev)); vc != "" {
+		s.addVideo(pc, vc)
+		if s.video != nil {
+			s.codec = vc
+			s.mode = "smooth"
+			if in.Mode == "eco" {
+				s.mode = "eco"
+			}
+		}
+	}
 	ans, err := pc.CreateAnswer(nil)
 	if err != nil {
 		pc.Close()
@@ -162,7 +228,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	phoneRTCs.Store(s.id, s)
-	req := phoneScreenReq{SID: s.id, Node: self, User: c.Name, T: time.Now().Unix()}
+	req := phoneScreenReq{SID: s.id, Node: self, User: c.Name, T: time.Now().Unix(), Codec: s.codec, Mode: s.mode}
 	phoneScreenReqs.Store(in.Dev, req)
 	b, _ := json.Marshal(map[string]any{"dev": in.Dev, "req": req})
 	go func() {
@@ -237,6 +303,9 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Control bool   `json:"control"`
 		W       int    `json:"w"`
 		H       int    `json:"h"`
+		Video   string `json:"video"` // after 1.0.3: what the phone sends: "h264", "h265", "jpeg" ("" older apps)
+		Enc     string `json:"enc"`   // its encoder
+		VWhy    string `json:"vwhy"`  // why pictures, when video was asked for
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -262,6 +331,15 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		s.close("declined")
 	} else {
 		s.note(map[string]any{"screen": map[string]any{"monitors": 1, "monitor": 0, "w": in.W, "h": in.H, "phone": true, "control": in.Control}})
+		if s.video != nil && (in.Video == "h264" || in.Video == "h265") {
+			s.note(map[string]any{"video": in.Video, "encoder": in.Enc})
+		} else if s.video != nil {
+			why := in.VWhy
+			if why == "" {
+				why = "The phone sends pictures (JPEG): update its Action Tunnel app for Fast capture."
+			}
+			s.note(map[string]any{"video": "jpeg", "why": why})
+		}
 	}
 	okJSON(w)
 }
@@ -272,7 +350,11 @@ func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if s == nil {
 		return
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if err == nil && len(b) > 4 && string(b[:4]) == "ATV1" {
+		a.phoneVideoFrames(w, s, b[4:])
+		return
+	}
 	if err != nil || len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
 		fail(w, 400, "not a JPEG picture")
 		return
@@ -343,3 +425,81 @@ func (a *App) hPhoneRTCStop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
+
+// addVideo: a video track for Fast capture, and the viewer's RTCP back to the phone:
+// lost pictures (PLI/FIR) ask it for a key frame, receiver reports carry the loss.
+func (s *phoneRTC) addVideo(pc *webrtc.PeerConnection, codec string) {
+	capab, ok := rtcCodecMime(codec)
+	if !ok {
+		return
+	}
+	tr, err := webrtc.NewTrackLocalStaticSample(capab, "video", "phone")
+	if err != nil {
+		return
+	}
+	snd, err := pc.AddTrack(tr)
+	if err != nil {
+		return
+	}
+	s.video = tr
+	go func() {
+		for {
+			pkts, _, err := snd.ReadRTCP()
+			if err != nil {
+				return
+			}
+			for _, p := range pkts {
+				switch p := p.(type) {
+				case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+					select {
+					case s.input <- `{"t":"kf"}`:
+					default:
+					}
+				case *rtcp.ReceiverReport:
+					for _, rr := range p.Reports {
+						s.loss.Store(int32(rr.FractionLost))
+					}
+				}
+			}
+		}
+	}()
+}
+
+// phoneVideoFrames: one batch from the phone's Fast capture: records of
+// [flags 1 (1: key frame)][duration µs, 4][length 4][Annex B access unit].
+func (a *App) phoneVideoFrames(w http.ResponseWriter, s *phoneRTC, b []byte) {
+	s.mu.Lock()
+	closed := s.closed
+	s.lastFrame = time.Now()
+	s.mu.Unlock()
+	if closed {
+		fail(w, 410, "the viewer closed the screen")
+		return
+	}
+	if s.video == nil {
+		fail(w, 400, "this screen was not asked for as video")
+		return
+	}
+	n := 0
+	for len(b) >= 9 {
+		dur := time.Duration(binary.BigEndian.Uint32(b[1:5])) * time.Microsecond
+		l := int(binary.BigEndian.Uint32(b[5:9]))
+		if l <= 0 || l > len(b)-9 {
+			break
+		}
+		if dur <= 0 || dur > time.Second {
+			dur = 16 * time.Millisecond
+		}
+		if s.video.WriteSample(media.Sample{Data: b[9 : 9+l], Duration: dur}) == nil {
+			s.frames.Add(1)
+			s.bytes.Add(int64(l))
+		}
+		b = b[9+l:]
+		n++
+	}
+	if n == 0 {
+		fail(w, 400, "no video frames")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "loss": s.loss.Load()})
+}
