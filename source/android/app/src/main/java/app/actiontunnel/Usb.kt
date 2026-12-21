@@ -86,7 +86,10 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                     Text(s.node.s("name"), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     val d = s.data
                     val ss = d?.optJSONObject("support") ?: JSONObject()
-                    val devs = d?.a("devices")?.objs() ?: emptyList()
+                    val listed = d?.a("devices")?.objs() ?: emptyList()
+                    // a device being shared can drop out of its PC's list for a few seconds (usbipd-win): keep its row
+                    val devs = listed + (d?.a("sessions")?.objs() ?: emptyList()).filter { z -> z.s("role") == "export" && z.s("peer") == target && listed.none { it.s("busid") == z.s("busid") } }
+                        .map { z -> jobj("busid" to z.s("busid"), "name" to z.s("name").ifEmpty { z.s("busid") }, "category" to z.s("category"), "mode" to z.s("mode"), "inUse" to z.s("peerName")) }
                     if (d == null) Text(s.err, fontSize = 12.sp, color = muted())
                     else if (devs.isEmpty()) Text(d.s("why").ifEmpty { "Nothing plugged in." }, fontSize = 12.sp, color = muted())
                     devs.forEach { x ->

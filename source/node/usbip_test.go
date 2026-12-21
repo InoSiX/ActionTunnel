@@ -274,6 +274,14 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 	w(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), "")
 	os.WriteFile(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), []byte{0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0xC0}, 0o644)
 	os.MkdirAll(filepath.Join(base, "usb1"), 0o755) // a root hub: not a device to share
+	// a device borrowed over USB over IP sits under vhci_hcd (sysfs links it from bus/usb/devices)
+	vh := filepath.Join(root, "devices", "platform", "vhci_hcd.0", "usb3", "3-1")
+	w(filepath.Join(vh, "idVendor"), "046d")
+	w(filepath.Join(vh, "idProduct"), "0826")
+	w(filepath.Join(vh, "product"), "HD Webcam C615")
+	if err := os.Symlink(vh, filepath.Join(base, "3-1")); err != nil {
+		t.Fatal(err)
+	}
 	l := usbScanSysfs(root)
 	got := map[string]string{}
 	order := []string{}
@@ -290,6 +298,9 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 	}
 	if got["1-8"] == "gamepad/lowlag" {
 		t.Error("an RGB/LED controller was taken for a game controller")
+	}
+	if _, ok := got["3-1"]; ok {
+		t.Error("a device borrowed over USB over IP was offered again")
 	}
 	if _, ok := got["1-9"]; ok {
 		t.Error("the Synology boot flash was listed")

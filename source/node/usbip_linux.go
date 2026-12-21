@@ -243,3 +243,6 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 		})
 	}, nil
 }
+
+// usbStartup: nothing to clean up here (the kernel driver is given back when a share ends).
+func usbStartup(dir string) {}

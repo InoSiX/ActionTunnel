@@ -564,6 +564,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.met.run()
 	go a.discovery()
 	go a.syncLoop()
+	go usbStartup(a.dir) // usbip_windows.go: unbinds devices an earlier run left shared
 	go a.housekeeping()
 	go a.jobs.run()
 	go a.scheduler()

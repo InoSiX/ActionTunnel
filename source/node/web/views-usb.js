@@ -108,7 +108,9 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   return`<div class="li upkrow" style="gap:10px;align-items:center;padding:7px 0"><span style="font-size:19px;width:26px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
    <div class="col grow" style="min-width:0;gap:1px"><span class="ell small"><b>${esc(x.name)}</b></span><span class="xs muted ell">${esc([x.catName,x.maker].filter(Boolean).join(" · "))}</span></div>
    <span class="row nowrap" style="gap:6px">${right}</span></div>`};
- const group=s=>{const d=s.d||{},devs=d.devices||[];
+ const group=s=>{const d=s.d||{},devs=(d.devices||[]).slice();
+  // a device being shared can drop out of its node's list for a few seconds (usbipd-win): keep its row
+  (d.sessions||[]).forEach(z=>{if(z.role==="export"&&z.peer===G.target&&!devs.some(x=>x.busid===z.busid))devs.push({busid:z.busid,name:z.name||z.busid,category:z.category,catName:"",mode:z.mode,inUse:z.peerName})});
   const head=`<h4 class="lbl" style="margin:10px 0 2px">${svg(devIcon(s.n),13)} ${esc(s.n.name)}${s.here?` <span class="xs muted">(this computer)</span>`:""}</h4>`;
   if(d.err)return head+`<p class="xs muted">${esc(/older version/.test(d.err)?s.n.name+" needs an update for USB over IP.":d.err)}</p>`;
   const sh=d.support||{};

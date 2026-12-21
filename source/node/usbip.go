@@ -444,6 +444,10 @@ func usbScanSysfs(root string) []usbLocalDev {
 		if cls == 0x09 { // hubs
 			continue
 		}
+		// a device borrowed from another node (vhci_hcd, USB over IP) is not this node's to share
+		if l, err := os.Readlink(p); err == nil && strings.Contains(l, "vhci_hcd") {
+			continue
+		}
 		// a Synology NAS's own boot flash (f400:f400 "DiskStation" / synoboot): never offered
 		if v, pr := sysHex(filepath.Join(p, "idVendor")), sysHex(filepath.Join(p, "idProduct")); v == 0xf400 && pr == 0xf400 ||
 			strings.EqualFold(sysRead(filepath.Join(p, "product")), "DiskStation") || strings.Contains(strings.ToLower(sysRead(filepath.Join(p, "product"))), "synoboot") {
