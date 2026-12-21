@@ -17,6 +17,19 @@ namespace ActionTunnel.Desktop
         ViGEmClient client;
         readonly Dictionary<int, IXbox360Controller> pads = new Dictionary<int, IXbox360Controller>();
         public string Error = "";
+        // after 1.0.2 (Play Together): the fast path (binary state from its own data channel) is
+        // applied on the socket's receive thread, not the desktop thread, so the two can meet
+        readonly object gate = new object();
+        /// <summary>A game made a controller rumble: (index, large motor, small motor), 0…255.</summary>
+        public Action<int, byte, byte> Rumble;
+
+        // the XInput button bits (XUSB_GAMEPAD_*) the fast path carries, in bit order
+        static readonly Xbox360Button[] Bits =
+        {
+            Xbox360Button.Up, Xbox360Button.Down, Xbox360Button.Left, Xbox360Button.Right, Xbox360Button.Start, Xbox360Button.Back,
+            Xbox360Button.LeftThumb, Xbox360Button.RightThumb, Xbox360Button.LeftShoulder, Xbox360Button.RightShoulder, Xbox360Button.Guide, null,
+            Xbox360Button.A, Xbox360Button.B, Xbox360Button.X, Xbox360Button.Y,
+        };
 
         static readonly Xbox360Button[] Buttons =
         {
@@ -38,23 +51,79 @@ namespace ActionTunnel.Desktop
         /// <summary>One controller's state, in the browser's standard layout: buttons 0…1, axes -1…1.</summary>
         public bool Set(int index, double[] b, double[] a)
         {
+            lock (gate) return SetLocked(index, b, a);
+        }
+
+        IXbox360Controller Get(int index)
+        {
+            if (client == null) client = new ViGEmClient();
+            if (pads.TryGetValue(index, out var p)) return p;
+            if (pads.Count >= 4)
+            {
+                Error = "All 4 Xbox controller slots are already in use on this PC.";
+                return null;
+            }
+            p = client.CreateXbox360Controller();
+            p.AutoSubmitReport = false;
+            var at = index;
+            p.FeedbackReceived += (s, e) => { try { Rumble?.Invoke(at, e.LargeMotor, e.SmallMotor); } catch { } };
+            p.Connect();
+            pads[index] = p;
+            return p;
+        }
+
+        /// <summary>
+        /// After 1.0.2 (Play Together): one controller's whole state as XInput has it (button
+        /// bits, triggers 0…255, sticks with up positive), straight from the viewer's packet.
+        /// </summary>
+        public bool SetRaw(int index, ushort buttons, byte lt, byte rt, short lx, short ly, short rx, short ry)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    var p = Get(index);
+                    if (p == null) return false;
+                    for (int i = 0; i < Bits.Length; i++)
+                        if (Bits[i] != null) p.SetButtonState(Bits[i], (buttons & (1 << i)) != 0);
+                    p.SetSliderValue(Xbox360Slider.LeftTrigger, lt);
+                    p.SetSliderValue(Xbox360Slider.RightTrigger, rt);
+                    p.SetAxisValue(Xbox360Axis.LeftThumbX, lx);
+                    p.SetAxisValue(Xbox360Axis.LeftThumbY, ly);
+                    p.SetAxisValue(Xbox360Axis.RightThumbX, rx);
+                    p.SetAxisValue(Xbox360Axis.RightThumbY, ry);
+                    p.SubmitReport();
+                    return true;
+                }
+                catch (Exception e) { Fail(index, e); return false; }
+            }
+        }
+
+        void Fail(int index, Exception e)
+        {
+            Error = DescribeError(e);
+            if (e.GetType().Name.Contains("Bus"))
+            {
+                foreach (var broken in pads.Values) try { broken.Disconnect(); } catch { }
+                pads.Clear();
+                try { client?.Dispose(); } catch { }
+                client = null;
+            }
+            else if (pads.TryGetValue(index, out var broken))
+            {
+                try { broken.Disconnect(); } catch { }
+                pads.Remove(index);
+            }
+        }
+
+        bool SetLocked(int index, double[] b, double[] a)
+        {
             b = b ?? Array.Empty<double>();
             a = a ?? Array.Empty<double>();
             try
             {
-                if (client == null) client = new ViGEmClient();
-                if (!pads.TryGetValue(index, out var p))
-                {
-                    if (pads.Count >= 4)
-                    {
-                        Error = "All 4 Xbox controller slots are already in use on this PC.";
-                        return false;
-                    }
-                    p = client.CreateXbox360Controller();
-                    p.AutoSubmitReport = false;
-                    p.Connect();
-                    pads[index] = p;
-                }
+                var p = Get(index);
+                if (p == null) return false;
                 for (int i = 0; i < Buttons.Length && i < b.Length; i++)
                     if (Buttons[i] != null) p.SetButtonState(Buttons[i], !double.IsNaN(b[i]) && !double.IsInfinity(b[i]) && b[i] > 0.5);
                 p.SetSliderValue(Xbox360Slider.LeftTrigger, (byte)Math.Round(Clamp(b.Length > 6 ? b[6] : 0, 0, 1) * 255));
@@ -67,28 +136,12 @@ namespace ActionTunnel.Desktop
                 p.SubmitReport();
                 return true;
             }
-            catch (Exception e)
-            {
-                Error = DescribeError(e);
-                if (e.GetType().Name.Contains("Bus"))
-                {
-                    foreach (var broken in pads.Values) try { broken.Disconnect(); } catch { }
-                    pads.Clear();
-                    try { client?.Dispose(); } catch { }
-                    client = null;
-                }
-                else if (pads.TryGetValue(index, out var broken))
-                {
-                    try { broken.Disconnect(); } catch { }
-                    pads.Remove(index);
-                }
-                return false;
-            }
+            catch (Exception e) { Fail(index, e); return false; }
         }
 
         public void Remove(int index)
         {
-            if (pads.TryGetValue(index, out var p)) { try { p.Disconnect(); } catch { } pads.Remove(index); }
+            lock (gate) if (pads.TryGetValue(index, out var p)) { try { p.Disconnect(); } catch { } pads.Remove(index); }
         }
 
         static double Clamp(double v, double lo, double hi)
@@ -98,6 +151,11 @@ namespace ActionTunnel.Desktop
         }
 
         public void Dispose()
+        {
+            lock (gate) DisposeLocked();
+        }
+
+        void DisposeLocked()
         {
             foreach (var p in pads.Values) try { p.Disconnect(); } catch { }
             pads.Clear();

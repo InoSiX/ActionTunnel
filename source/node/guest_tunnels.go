@@ -34,6 +34,7 @@ type guestTunnelSlot struct {
 var guestTunnels = map[string]*guestTunnelSlot{
 	"watch": {service: "watch"},
 	"chat":  {service: "chat"},
+	"play":  {service: "play"}, // after 1.0.2: Play Together
 }
 
 func (a *App) guestTunnelHandler(service string) http.Handler {
@@ -50,6 +51,9 @@ func (a *App) guestTunnelHandler(service string) http.Handler {
 		m.HandleFunc("GET /api/guest/voice/meta", a.hGuestVoiceMeta)
 		m.HandleFunc("POST /api/guest/voice/claim", a.hGuestVoiceClaim)
 		m.HandleFunc("POST /api/guest/voice/login", a.hGuestVoiceLogin)
+	case "play":
+		m.HandleFunc("GET /guest/play", a.hPlayGuestPage)
+		m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay)
 	case "chat":
 		m.HandleFunc("GET /guest/chat", a.hChatGuestPage)
 		m.HandleFunc("GET /chat", a.hChatGuestPage)
@@ -223,6 +227,8 @@ func (a *App) guestTunnelNeeded(service string) bool {
 			}
 		}
 		return false
+	case "play":
+		return playTunnelNeeded()
 	}
 	return false
 }
@@ -274,7 +280,7 @@ func (a *App) localActiveTunnels() []map[string]any {
 		vst.mu.Unlock()
 	}
 	// 3. Watch Together & Chat tunnels
-	names := map[string]string{"watch": "Watch Together", "chat": "Chat"}
+	names := map[string]string{"watch": "Watch Together", "chat": "Chat", "play": "Play Together"}
 	for svc, slot := range guestTunnels {
 		slot.Lock()
 		st := slot.st

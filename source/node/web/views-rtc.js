@@ -220,19 +220,24 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const plc=()=>{lockMsg.classList.toggle("hide",!locked());if(gm)gm.classList.toggle("pri",locked())};document.addEventListener("pointerlockchange",plc);
  const kl=()=>{try{if(document.fullscreenElement===w&&navigator.keyboard&&navigator.keyboard.lock)navigator.keyboard.lock();else if(navigator.keyboard&&navigator.keyboard.unlock)navigator.keyboard.unlock()}catch(_){}};document.addEventListener("fullscreenchange",kl);
  // 0.7.6: game controllers: their state goes to the PC, where each appears as an Xbox controller
- const padLast={};let padRaf=0,padSeen=new Set();
+ const padLast={},padFast={};let padRaf=0,padSeen=new Set();
  const hasPad=()=>{if(!navigator.getGamepads)return false;for(const g of navigator.getGamepads())if(g&&g.connected)return true;return false};
  const padStop=()=>{if(padRaf){cancelAnimationFrame(padRaf);padRaf=0}};
  const padLoop=()=>{padRaf=0;if(closed||!navigator.getGamepads)return;const now=new Set();
   for(const g of navigator.getGamepads()){if(!g||!g.connected)continue;now.add(g.index);
    if(R.active){const st={t:"pad",i:g.index,b:g.buttons.map(x=>Math.round(x.value*100)/100),a:g.axes.slice(0,4).map(v=>Math.abs(v)<0.08?0:Math.round(v*1000)/1000)},js=JSON.stringify(st);
-    if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}}
+    // after 1.0.2: on the PC's fast controller channel when it has one (unordered, never resent:
+    // a change goes out at once and on the next frame, the state at least every 50 ms)
+    if(R.pad&&R.pad.readyState==="open"&&g.index<4){const f=padFast[g.index]||(padFast[g.index]={seq:0,t:0,twice:false}),t=performance.now(),ch=padLast[g.index]!==js;
+     if(ch||f.twice||t-f.t>50){padLast[g.index]=js;f.twice=ch;f.t=t;f.seq++;try{R.pad.send(rtcPadPacket(g.index,f.seq,g))}catch(_){}}}
+    else if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}}
    if(!padSeen.has(g.index)){padSeen.add(g.index);toast(`Controller ${g.index+1} goes to ${n.name}`)}}
-  padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];send({t:"pad",i,gone:true})}});
+  padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];padGone(i)}});
   if(now.size&&!closed)padRaf=requestAnimationFrame(padLoop)};
  const padStart=()=>{if(!closed&&!padRaf&&hasPad())padRaf=requestAnimationFrame(padLoop)};
  const onPadConn=()=>padStart();
- const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];send({t:"pad",i:e.gamepad.index,gone:true})}if(!hasPad())padStop()};
+ const padGone=i=>{const f=padFast[i];if(f&&R.pad&&R.pad.readyState==="open"){try{R.pad.send(rtcPadPacket(i,++f.seq,null))}catch(_){}}else send({t:"pad",i,gone:true});delete padFast[i]};
+ const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];padGone(e.gamepad.index)}if(!hasPad())padStop()};
  if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
  R.cleanup=()=>{padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
  // the H.264 picture
@@ -246,6 +251,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const pc=R.pc=new RTCPeerConnection({iceServers:ice});
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
+  if(!phone){R.pad=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});R.pad.binaryType="arraybuffer";R.pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===82&&d.length>=4)rtcRumble(d[1],d[2],d[3])}}
   // 0.7.6: the picture as H.264 video when the PC can encode it (JPEG pictures stay as the fallback)
   // 0.7.9: video only when chosen, or by default outside the Windows app (WebView2 froze on
   // some graphics drivers while decoding the PC's H.264, taking the whole app with it)
@@ -306,3 +312,15 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    frames=0;bytesIn=0},2000);
  }catch(e){clearTimeout(R.giveUp);R.active=false;try{R.pc&&R.pc.close()}catch(_){}if(closed)return;say(esc(e.message)+(phone?"":` <button class="btn sm" type="button" data-rtcalt2="1">Use Remote Desktop or VNC instead</button>`),true);stEl.textContent="Failed";
   const b=w.querySelector("[data-rtcalt2]");if(b)b.onclick=()=>{close();ACT.rdp(n.id)}}})()}
+
+// after 1.0.2: a controller's state for the PC's fast controller channel, in XInput's layout:
+// [P][index][seq u16][buttons u16][LT][RT][LX LY RX RY i16, up positive][flags: 1 = unplugged] (20 bytes)
+const RTC_PADBIT=[1<<12,1<<13,1<<14,1<<15,1<<8,1<<9,0,0,1<<5,1<<4,1<<6,1<<7,1<<0,1<<1,1<<2,1<<3,1<<10];
+function rtcPadPacket(i,seq,g){const b=new ArrayBuffer(20),d=new DataView(b);d.setUint8(0,80);d.setUint8(1,i&3);d.setUint16(2,seq&65535,true);
+ if(!g){d.setUint8(16,1);return b}
+ const B=g.buttons,A=g.axes,s16=v=>{v=Math.max(-1,Math.min(1,+v||0));return Math.abs(v)<0.08?0:Math.round(v*32767)},t=k=>Math.round(Math.max(0,Math.min(1,B[k]?B[k].value:0))*255);let m=0;
+ for(let k=0;k<RTC_PADBIT.length&&k<B.length;k++)if(RTC_PADBIT[k]&&(B[k].pressed||B[k].value>0.5))m|=RTC_PADBIT[k];
+ d.setUint16(4,m,true);d.setUint8(6,t(6));d.setUint8(7,t(7));d.setInt16(8,s16(A[0]),true);d.setInt16(10,-s16(A[1]),true);d.setInt16(12,s16(A[2]),true);d.setInt16(14,-s16(A[3]),true);return b}
+// a game made the controller rumble on the PC: [R][index][large][small]
+function rtcRumble(i,large,small){const g=navigator.getGamepads&&navigator.getGamepads()[i],v=g&&g.vibrationActuator;if(!v)return;
+ try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}

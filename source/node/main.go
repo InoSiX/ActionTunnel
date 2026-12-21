@@ -708,6 +708,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/drop/complete", a.dropMasterOnly(a.hDropComplete))
 	m.HandleFunc("POST /api/drop/share/status", a.dropMasterOnly(a.hDropShareStatus))
 	m.HandleFunc("GET /api/drop/file", a.dropMasterOnly(a.hDropFileDownload))
+	m.HandleFunc("GET /guest/play", a.hPlayGuestPage)       // after 1.0.2: a Play Together guest link
+	m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay) // join, offer (the screen), leave
+	m.HandleFunc("POST /api/peer/pguest/{op}", a.peer(a.hPeerPlayGuest))
 	m.HandleFunc("GET /guest/watch", a.hWatchGuestPage)      // 0.9.5: a Watch Together guest link
 	m.HandleFunc("GET /api/guest/watch/{op}", a.hGuestWatch) // its room, chat, picture and voice ticket
 	m.HandleFunc("POST /api/guest/watch/{op}", a.hGuestWatch)
@@ -1044,6 +1047,9 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
+	m.HandleFunc("GET /api/play", node("remote.desktop", a.hPlay)) // after 1.0.2: Play Together links on this PC
+	m.HandleFunc("POST /api/play", node("remote.desktop", a.hPlay))
+	m.HandleFunc("DELETE /api/play", node("remote.desktop", a.hPlay))
 	m.HandleFunc("POST /api/rdp/enable", node("devices.config", a.hRDPEnable))
 	m.HandleFunc("GET /api/vnc/setup", node("remote.desktop", a.hVNCSetupGet)) // 0.8.8: VNC state, Pi VNC / Pi Connect job
 	m.HandleFunc("POST /api/vnc/setup", node("devices.config", a.hVNCSetup))

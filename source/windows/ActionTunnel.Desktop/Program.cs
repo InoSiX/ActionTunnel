@@ -2228,7 +2228,10 @@ namespace ActionTunnel.Desktop
                         {
                             RtcStreamer.AgentSessions[rsid] = Str(c, "body");
                             tray.RtcChanged();
-                            tray.Toast("Action Tunnel", $"{Str(c, "body")} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
+                            var who = Str(c, "body");
+                            tray.Toast("Action Tunnel", who.EndsWith(" (Play Together)")
+                                ? $"{who.Substring(0, who.Length - 16)} joined Play Together: they see this screen and play with a controller. Right-click the tray icon › Stop screen sharing to end it."
+                                : $"{who} is viewing and controlling this screen. Right-click the tray icon › Stop screen sharing to end it.", ToolTipIcon.Warning);
                         }
                     }
                     break;
