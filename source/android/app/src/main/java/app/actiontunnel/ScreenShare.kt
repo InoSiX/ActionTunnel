@@ -210,7 +210,7 @@ class ScreenAskActivity : Activity() {
 
 /** Captures the screen and sends it; brings the viewer's input back. */
 class ScreenShareService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -235,6 +235,9 @@ class ScreenShareService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { stopAll(true); return START_NOT_STICKY }
+        // after 1.0.4: a new request while one is shared (the viewer reconnected): Android has ended
+        // the old capture with the new permission; drop it here and start again cleanly
+        if (projection != null || stopping) teardown()
         sid = intent?.getStringExtra("sid") ?: ""; node = intent?.getStringExtra("node") ?: ""
         vcodec = intent?.getStringExtra("codec") ?: ""; vmode = intent?.getStringExtra("mode") ?: ""
         VLog.i("phone screen: starting with ${vcodec.ifEmpty { "pictures" }} $vmode")
@@ -261,7 +264,7 @@ class ScreenShareService : Service() {
         }
         projection = mp
         thread = HandlerThread("capture").also { it.start() }
-        mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopAll(true) } }, Handler(thread.looper))
+        mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { if (projection === mp) stopAll(true) } }, Handler(thread.looper))
         var vwhy = ""
         if (vcodec == "h264" || vcodec == "h265") {
             if (startVideo()) {
@@ -273,7 +276,13 @@ class ScreenShareService : Service() {
             }
             vwhy = dupWhy
         }
-        startCapture()
+        try { startCapture() } catch (e: Exception) {
+            VLog.w("phone screen: capture would not start: $e")
+            val s = sid; val n2 = node
+            AppState.scope.launch(Dispatchers.IO) { ScreenShare.answer(s, n2, false, "Android ended the screen capture on the phone (${e.message ?: e.javaClass.simpleName}). Try again.") }
+            stopAll(false)
+            return START_NOT_STICKY
+        }
         scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH, video = "jpeg", vwhy = vwhy) }
         scope.launch { sendLoop() }
         scope.launch { inputLoop() }
@@ -316,6 +325,23 @@ class ScreenShareService : Service() {
     }
 
     private var dupWhy = ""
+
+    /** Ends the capture in hand without ending the service (a new request replaces it). */
+    private fun teardown() {
+        scope.cancel()
+        try { dup?.stop() } catch (_: Exception) {}
+        dup = null
+        try { display?.release() } catch (_: Exception) {}
+        display = null
+        try { reader?.close() } catch (_: Exception) {}
+        reader = null
+        val old = projection; projection = null
+        try { old?.stop() } catch (_: Exception) {}
+        if (::thread.isInitialized) thread.quitSafely()
+        vq.clear(); vqBytes = 0; lastPts = 0; waitKey = false; latest.set(null)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        stopping = false
+    }
 
     private fun dupOpts(maxSide: Int = 1920, fpsAsk: Int = 0): ScreenDup.Opts {
         val eco = vmode == "eco"
