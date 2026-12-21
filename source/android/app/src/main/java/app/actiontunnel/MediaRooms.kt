@@ -766,7 +766,7 @@ private fun RoomChat(s: RoomSession, r: JSONObject) {
                     color = if (m.s("nick") == r.s("me")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp, bottom = 6.dp + TAB_LINE)) { // clear of the Apps tab
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Message to the room") }, maxLines = 3)
             Button({ val t = text.trim(); if (t.isNotEmpty()) { text = ""; s.say(t) } }) { Text("Send") }
         }

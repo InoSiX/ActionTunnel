@@ -205,7 +205,7 @@ fun ChatScreen() {
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp, bottom = 6.dp + TAB_LINE)) { // clear of the Apps tab
             IconButton({ pick.launch("*/*") }) { Icon(Icons.Outlined.AttachFile, "Send a file") }
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Message $cur") }, maxLines = 4)
             Button({

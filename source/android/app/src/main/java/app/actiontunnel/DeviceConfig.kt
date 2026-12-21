@@ -385,7 +385,7 @@ private fun ReachCard(id: String, n: JSONObject) {
             KV("Cluster Master", AppState.nodeName(x.s("relayHolder")))
         }
         if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ diag = true }) { Text("Check connection") }
             if (AppState.can("net.diag", id)) OutlinedButton({ sdiag = true }) { Text("Full diagnosis") }
             if (AppState.can("devices.config", id)) TextButton({ busy = true; AppState.scope.launchSafe {

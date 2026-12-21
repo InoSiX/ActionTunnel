@@ -88,7 +88,7 @@ fun NetMapScreen() {
         if (d != null) item {
             val homeDev = nodes.filter { it.s("group") == "home" && it.s("id") !in setOf(holder, primary, secondary) }
             val rows = maxOf(1, (homeDev.size + 2) / 3)
-            val hDp = 330 + rows * 110
+            val hDp = 372 + rows * 110 // room for two-line names in the last row
             Canvas(Modifier.fillMaxWidth().height(hDp.dp).clipToBounds()
                 .pointerInput(Unit) { detectTransformGestures { c, pan, zoom, _ -> val ns = (zScale * zoom).coerceIn(0.6f, 4f); zOff = (zOff - c) * (ns / zScale) + c + pan; zScale = ns } }
                 .pointerInput(nodes, links) {
@@ -146,7 +146,12 @@ fun NetMapScreen() {
                     val glyph = when (n.s("kind")) { "entry" -> "◎"; "phone", "apps" -> "▯"; "agent" -> "▤"; "laptop" -> "⌨"; "vpn" -> "⚿"; else -> "▭" }.let { if (isH) "✳" else it }
                     val g = tm.measure(glyph, TextStyle(fontSize = 15.sp, color = if (n.b("online") || n.b("seen")) text else mut))
                     drawText(g, topLeft = Offset(p.x - g.size.width / 2, p.y - g.size.height / 2))
-                    val lb = tm.measure(n.s("name").substringBefore(" (").take(20) + if (n.b("asleep")) " zzz" else "", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = text))
+                    // a name is as wide as the room beside its neighbours allows, on two lines if needed
+                    val near = pos.values.filter { it != p && kotlin.math.abs(it.y - p.y) < 60 * px }.minOfOrNull { kotlin.math.abs(it.x - p.x) } ?: (160 * px)
+                    val room = androidx.compose.ui.unit.Constraints(maxWidth = (near - 10 * px).coerceIn(60 * px, 160 * px).toInt())
+                    val mid = androidx.compose.ui.text.style.TextAlign.Center; val dots = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    val lb = tm.measure(n.s("name").substringBefore(" (").take(32) + if (n.b("asleep")) " zzz" else "", TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = text, textAlign = mid), overflow = dots, maxLines = 2, constraints = room)
+                    val under = p.y + r + 3 * px + lb.size.height
                     drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - lb.size.width / 2 - 3 * px, p.y + r + 2 * px), androidx.compose.ui.geometry.Size(lb.size.width + 6 * px, lb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px))
                     drawText(lb, topLeft = Offset(p.x - lb.size.width / 2, p.y + r + 2 * px))
                     val sub = when {
@@ -159,8 +164,8 @@ fun NetMapScreen() {
                         n.s("vpnIp").isNotEmpty() -> "VPN ${n.s("vpnIp")}"
                         else -> mapOf("relay" to "via Cluster Master", "direct" to "own open port", "own" to "own address", "none" to "not reachable away")[n.s("reach")] ?: ""
                     }
-                    if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else if (lost) bad else mut, fontWeight = if (isH || lost) FontWeight.Bold else FontWeight.Normal))
-                        drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - sb.size.width / 2 - 3 * px, p.y + r + 16 * px), androidx.compose.ui.geometry.Size(sb.size.width + 6 * px, sb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, p.y + r + 16 * px)) }
+                    if (sub.isNotEmpty()) { val sb = tm.measure(sub, TextStyle(fontSize = 9.sp, color = if (isH) accent else if (lost) bad else mut, fontWeight = if (isH || lost) FontWeight.Bold else FontWeight.Normal, textAlign = mid), overflow = dots, maxLines = 2, constraints = room)
+                        drawRoundRect(surface.copy(alpha = 0.85f), Offset(p.x - sb.size.width / 2 - 3 * px, under), androidx.compose.ui.geometry.Size(sb.size.width + 6 * px, sb.size.height.toFloat()), androidx.compose.ui.geometry.CornerRadius(4 * px)); drawText(sb, topLeft = Offset(p.x - sb.size.width / 2, under)) }
                     if (lost) {
                         val c = Offset(p.x + r - 3 * px, p.y - r + 3 * px)
                         drawCircle(bad, 9 * px, c)

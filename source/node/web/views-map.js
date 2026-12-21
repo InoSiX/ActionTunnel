@@ -39,7 +39,7 @@ function mapDraw(){const d=MAP.data,box=$("#mapsvg");if(!d||box===NOWHERE)return
   const mx=l.kind==="vpn"?(ax+bx)/2+(a.x<W/2?-45:45):(ax+bx)/2,my=(ay+by)/2;
   return `<g class="mlink" data-li="${i}" style="cursor:pointer"><path d="M ${ax} ${ay}${curve}" fill="none" stroke="${c}" stroke-width="${h?k.w+2.5:k.w}" ${k.dash||l.state==="off"?`stroke-dasharray="${k.dash||"5 5"}"`:""} marker-end="url(#ar-${h?"acc":l.state||"ok"})" opacity="${MAP.sel&&!h&&paths.length?.35:1}"/>
   <path d="M ${ax} ${ay}${curve}" fill="none" stroke="transparent" stroke-width="16"/>
-  ${l.label&&(l.kind!=="relay")?`<text x="${mx+(l.tunnel?16:6)}" y="${my-6}" font-size="10" fill="currentColor" opacity=".85">${esc(l.label)}</text>`:""}
+  ${l.label&&(l.kind!=="relay")?`<text x="${mx+(l.tunnel?16:l.issue?14:6)}" y="${my+(l.issue?4:-6)}" font-size="10" fill="currentColor" opacity=".85">${esc(l.label)}</text>`:""}
   ${l.tunnel?`<g transform="translate(${mx-(l.issue?24:9)} ${my-9})"><circle cx="9" cy="9" r="11" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/><svg x="2" y="2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${IC.lock}</svg><title>Inside the VPN tunnel</title></g>`:""}
   ${l.issue?`<circle cx="${mx}" cy="${my}" r="8" fill="${MCOL[l.state]||MCOL.warn}"/><text x="${mx}" y="${my+4}" font-size="11" text-anchor="middle" fill="#fff" font-weight="700" class="bd">!</text>`:""}<title>${esc((l.issue?(l.state==="bad"?"Problem: ":"Needs attention: ")+l.issue+(l.fix?"\nFix: "+l.fix:"")+"\n\n":"")+(l.text||(MKIND[l.kind]||{}).lab||""))}</title></g>`}).join("");
  let extra="";paths.forEach(p=>{for(let i=0;i+1<p.hops.length;i++){const a=p.hops[i],b=p.hops[i+1];if(d.links.some(l=>(l.from===a&&l.to===b)||(l.from===b&&l.to===a)))continue;const P=pos[a],Q=pos[b];if(!P||!Q)continue;
@@ -68,6 +68,8 @@ function mapDraw(){const d=MAP.data,box=$("#mapsvg");if(!d||box===NOWHERE)return
  box.querySelectorAll("svg text:not(.bd)").forEach(t=>{try{const b=t.getBBox();if(!b.width)return;const r=document.createElementNS("http://www.w3.org/2000/svg","rect");
   Object.entries({x:b.x-3,y:b.y-1,width:b.width+6,height:b.height+2,rx:4,fill:"var(--surface)","fill-opacity":".82"}).forEach(([k,v])=>r.setAttribute(k,v));t.parentNode.insertBefore(r,t)}catch(e){}});
  mapZoomWire(box,W,H+30);
+ // narrower than the map: start in the middle, where the Cluster Master is
+ if(!box._mid&&box.scrollWidth>box.clientWidth){box._mid=1;box.scrollLeft=(box.scrollWidth-box.clientWidth)/2}
  box.querySelectorAll(".mlink").forEach(g=>g.onclick=()=>{MAP.sel={link:+g.dataset.li};mapDraw();const mi=$("#mapinfo");if(mi!==NOWHERE&&mi.scrollIntoView)mi.scrollIntoView({behavior:"smooth",block:"nearest"})});
  box.querySelectorAll(".mnode").forEach(g=>g.onclick=()=>{const id=g.dataset.ni;MAP.sel=MAP.sel&&MAP.sel.node===id?null:{node:id};mapDraw()});
  $("#maplegend").innerHTML=`<div class="row small muted" style="gap:14px;flex-wrap:wrap;margin-top:8px">${Object.entries(MKIND).map(([k,v])=>`<span class="row nowrap" style="gap:6px"><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="currentColor" stroke-width="${v.w}" ${v.dash?`stroke-dasharray="${v.dash}"`:""}/></svg>${esc(v.lab)}</span>`).join("")}
