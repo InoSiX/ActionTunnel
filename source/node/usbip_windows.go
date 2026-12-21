@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -152,6 +154,86 @@ func allClasses(l []string, c string) bool {
 	return true
 }
 
+// usbipd-win answers on every network the PC is on (0.0.0.0:3240), so a device left bound after
+// its share ends could be taken by anything on the LAN. Found on SiX-PC: "unbind" run the moment
+// the connection closed failed (usbipd still saw the client attached) and the webcam stayed
+// shared. So unbind is retried for about half a minute, every failure is logged, and the devices
+// this node bound are written down (usb-bound.json) so a crash or restart cleans them up too.
+var usbBound = struct {
+	sync.Mutex
+	file string
+}{}
+
+func usbBoundNote(busid string, on bool) {
+	usbBound.Lock()
+	defer usbBound.Unlock()
+	if usbBound.file == "" {
+		return
+	}
+	m := map[string]bool{}
+	if b, err := os.ReadFile(usbBound.file); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	if on {
+		m[busid] = true
+	} else {
+		delete(m, busid)
+	}
+	if len(m) == 0 {
+		os.Remove(usbBound.file)
+		return
+	}
+	b, _ := json.Marshal(m)
+	os.WriteFile(usbBound.file, b, 0o600)
+}
+
+func usbipdUnbind(p, busid string) bool {
+	wait := 300 * time.Millisecond
+	for i := 0; i < 8; i++ {
+		time.Sleep(wait)
+		if usbSessBusy(busid) != "" { // shared again meanwhile: leave it bound
+			return true
+		}
+		c := exec.Command(p, "unbind", "--busid", busid)
+		hideWindow(c)
+		out, err := c.CombinedOutput()
+		if err == nil {
+			usbBoundNote(busid, false)
+			if i > 0 {
+				logf("usb: usbipd unbind %s worked on try %d", busid, i+1)
+			}
+			return true
+		}
+		logf("usb: usbipd unbind %s failed (try %d): %v %s", busid, i+1, err, strings.TrimSpace(string(out)))
+		if wait < 8*time.Second {
+			wait *= 2
+		}
+	}
+	logf("usb: %s is still shared by usbipd after 8 tries; it is unbound at the next start", busid)
+	return false
+}
+
+// usbStartup: unbinds what this node bound before a crash or restart.
+func usbStartup(dir string) {
+	usbBound.Lock()
+	usbBound.file = filepath.Join(dir, "usb-bound.json")
+	usbBound.Unlock()
+	b, err := os.ReadFile(usbBound.file)
+	if err != nil {
+		return
+	}
+	m := map[string]bool{}
+	json.Unmarshal(b, &m)
+	p := usbipdPath()
+	if p == "" {
+		return
+	}
+	for busid := range m {
+		logf("usb: unbinding %s left shared by an earlier run", busid)
+		usbipdUnbind(p, busid)
+	}
+}
+
 // usbExportLocal: usbipd-win serves the device; this joins its connection to stream.
 func usbExportLocal(stream io.ReadWriteCloser, busid string) (func(), error) {
 	p := usbipdPath()
@@ -173,6 +255,7 @@ func usbExportLocal(stream io.ReadWriteCloser, busid string) (func(), error) {
 			return nil, fmt.Errorf("usbipd could not share it: %s", strings.TrimSpace(string(out)))
 		}
 		bound = true
+		usbBoundNote(busid, true)
 	}
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:3240", 5*time.Second)
 	if err != nil {
@@ -186,9 +269,7 @@ func usbExportLocal(stream io.ReadWriteCloser, busid string) (func(), error) {
 			stream.Close()
 			conn.Close()
 			if bound {
-				c := exec.Command(p, "unbind", "--busid", busid)
-				hideWindow(c)
-				c.Run()
+				go usbipdUnbind(p, busid)
 			}
 		})
 	}, nil

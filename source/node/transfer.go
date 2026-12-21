@@ -1177,6 +1177,9 @@ func (a *App) checkForwardedGrant(c *Ctx, want []string, bind string) (string, e
 // that another device will create (POST /api/jobs and /api/savedjobs through X-AT-Node).
 // The body is read and put back unchanged, apart from a saved job's new id.
 func (a *App) forwardGrant(c *Ctx, r *http.Request, req *http.Request) string {
+	if r.Method == "POST" && r.URL.Path == "/api/usb/share" {
+		return a.forwardUsbAssert(c, r, req)
+	}
 	if r.Method != "POST" || (r.URL.Path != "/api/jobs" && r.URL.Path != "/api/savedjobs") || c.Sess == nil || (c.Sess.Priv == nil && c.Sess.DPriv == nil) {
 		return ""
 	}

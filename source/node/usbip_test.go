@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
@@ -233,6 +235,9 @@ func TestHidUsages(t *testing.T) {
 
 // A made-up /sys with the likely kinds and a few others: the kinds, defaults and order.
 func TestUsbScanSysfsClassifies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sysfs interface folders are named \"1-1:1.0\", which Windows cannot create; this reader only runs on Linux")
+	}
 	root := t.TempDir()
 	base := filepath.Join(root, "bus", "usb", "devices")
 	w := func(p, v string) {
@@ -264,10 +269,20 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 	dev("1-5", "046d", "085e", "ef", "BRIO 4K Stream Edition", "5000", [3]string{"0e", "01", "00"}, [3]string{"01", "01", "00"})
 	dev("1-6", "1a86", "7523", "ff", "USB Serial", "12", [3]string{"ff", "01", "02"})
 	dev("2-1", "05e3", "0610", "09", "USB2.1 Hub", "480")
+	dev("1-8", "0b05", "19af", "00", "AURA LED Controller", "12", [3]string{"03", "00", "00"})
+	dev("1-9", "f400", "f400", "00", "DiskStation", "480", [3]string{"08", "06", "50"})
 	hidDir := dev("1-7", "1234", "5678", "00", "Arcade Stick", "12", [3]string{"03", "00", "00"})
 	w(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), "")
 	os.WriteFile(filepath.Join(hidDir+":1.0", "0003:1234:5678.0001", "report_descriptor"), []byte{0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0xC0}, 0o644)
 	os.MkdirAll(filepath.Join(base, "usb1"), 0o755) // a root hub: not a device to share
+	// a device borrowed over USB over IP sits under vhci_hcd (sysfs links it from bus/usb/devices)
+	vh := filepath.Join(root, "devices", "platform", "vhci_hcd.0", "usb3", "3-1")
+	w(filepath.Join(vh, "idVendor"), "046d")
+	w(filepath.Join(vh, "idProduct"), "0826")
+	w(filepath.Join(vh, "product"), "HD Webcam C615")
+	if err := os.Symlink(vh, filepath.Join(base, "3-1")); err != nil {
+		t.Fatal(err)
+	}
 	l := usbScanSysfs(root)
 	got := map[string]string{}
 	order := []string{}
@@ -281,6 +296,15 @@ func TestUsbScanSysfsClassifies(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s: got %q, want %q", k, got[k], v)
 		}
+	}
+	if got["1-8"] == "gamepad/lowlag" {
+		t.Error("an RGB/LED controller was taken for a game controller")
+	}
+	if _, ok := got["3-1"]; ok {
+		t.Error("a device borrowed over USB over IP was offered again")
+	}
+	if _, ok := got["1-9"]; ok {
+		t.Error("the Synology boot flash was listed")
 	}
 	if _, ok := got["2-1"]; ok {
 		t.Error("a hub was listed")
@@ -423,5 +447,27 @@ func TestUsbGuardRefusesHID(t *testing.T) {
 	}
 	if why, err := run(0xFF); err != nil || why != "" {
 		t.Fatalf("a vendor-specific device was refused: %q %v", why, err)
+	}
+}
+
+// a share asked through another device (signed in there) carries that device's assertion for
+// the one call to the target; it is accepted only for that person, target and call
+func TestUsbForwardedAssert(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	mk := func(u, n, m, p string, e int64) string {
+		return signAssertion(priv, assertion{U: u, N: n, E: e, M: m, P: p})
+	}
+	soon := time.Now().Add(time.Minute).Unix()
+	c := &Ctx{Name: "six", Proxied: true}
+	c.Grant = mk("six", "pi", "GET", "/api/usb/import", soon)
+	if g, err := usbForwardedAssert(c, "pi", "/api/usb/import"); err != nil || g != c.Grant {
+		t.Fatalf("refused a good one: %v", err)
+	}
+	for _, g := range []string{mk("other", "pi", "GET", "/api/usb/import", soon), mk("six", "megaserver", "GET", "/api/usb/import", soon),
+		mk("six", "pi", "POST", "/api/usb/import", soon), mk("six", "pi", "GET", "/api/fs/list", soon), mk("six", "pi", "GET", "/api/usb/import", time.Now().Add(-time.Minute).Unix()), "junk"} {
+		c.Grant = g
+		if _, err := usbForwardedAssert(c, "pi", "/api/usb/import"); err == nil {
+			t.Errorf("accepted %s", g)
+		}
 	}
 }

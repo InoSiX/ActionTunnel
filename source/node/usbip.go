@@ -36,9 +36,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -248,7 +251,10 @@ func usbClassify(d *usbLocalDev) usbCat {
 	switch {
 	case hid("fido") || word("security key", "fido", "yubikey", "u2f", "passkey"):
 		return usbCatByID("securitykey")
-	case hid("gamepad") || win("XnaComposite") || win("XboxComposite") || word("controller", "gamepad", "joystick", "xbox", "dualshock", "dualsense", "joy-con") ||
+	// "controller" alone also names RGB/LED, fan, hub and host controllers (ASUS "AURA LED
+	// Controller" on a motherboard): those are not game controllers
+	case hid("gamepad") || win("XnaComposite") || win("XboxComposite") || word("gamepad", "joystick", "xbox", "dualshock", "dualsense", "joy-con") ||
+		word("controller") && !word("led", "rgb", "aura", "light", "fan", "pump", "cooler", "commander", "hub", "host", "usb controller", "bluetooth", "raid", "sata", "nvme", "storage", "power", "ups") ||
 		(has(0xFF) && len(d.Ifaces) > 0 && d.Ifaces[0][1] == 0x5D) || (has(0x58) && d.VID == 0x045e):
 		return usbCatByID("gamepad")
 	case has(0x0B) || win("SmartCardReader"):
@@ -439,6 +445,15 @@ func usbScanSysfs(root string) []usbLocalDev {
 		p := filepath.Join(base, id)
 		cls := uint8(sysHex(filepath.Join(p, "bDeviceClass")))
 		if cls == 0x09 { // hubs
+			continue
+		}
+		// a device borrowed from another node (vhci_hcd, USB over IP) is not this node's to share
+		if l, err := os.Readlink(p); err == nil && strings.Contains(l, "vhci_hcd") {
+			continue
+		}
+		// a Synology NAS's own boot flash (f400:f400 "DiskStation" / synoboot): never offered
+		if v, pr := sysHex(filepath.Join(p, "idVendor")), sysHex(filepath.Join(p, "idProduct")); v == 0xf400 && pr == 0xf400 ||
+			strings.EqualFold(sysRead(filepath.Join(p, "product")), "DiskStation") || strings.Contains(strings.ToLower(sysRead(filepath.Join(p, "product"))), "synoboot") {
 			continue
 		}
 		d := usbLocalDev{BusID: id, VID: uint16(sysHex(filepath.Join(p, "idVendor"))), PID: uint16(sysHex(filepath.Join(p, "idProduct"))),
@@ -763,9 +778,58 @@ func (a *App) hUsbImport(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.auditLog(c, "usb over ip", "using "+s.Name+" from "+s.PeerName, true)
 }
 
+// forwardUsbAssert: on the device that holds the session's key, while passing a POST
+// /api/usb/share on to the device the USB device is plugged in to, the person's assertion for
+// the one call that device then makes to the target (GET /api/usb/import), so the share works
+// when the device, the target and the device signed in to are three different ones. Found on
+// a real phone signed in through SiX-NAS: "this session cannot act on other Cluster Nodes".
+func (a *App) forwardUsbAssert(c *Ctx, r *http.Request, req *http.Request) string {
+	if c.Sess == nil || (c.Sess.Priv == nil && c.Sess.DPriv == nil) || r.ContentLength > 64<<10 {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return ""
+	}
+	req.Body = io.NopCloser(bytes.NewReader(b))
+	req.ContentLength = int64(len(b))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+	var in struct{ Target string }
+	if json.Unmarshal(b, &in) != nil || in.Target == "" {
+		return ""
+	}
+	as, err := a.userAssert(c, in.Target, "GET", "/api/usb/import")
+	if err != nil {
+		return ""
+	}
+	return as
+}
+
+// usbForwardedAssert accepts the forwarded assertion only for this person, this target and this
+// call, while it is fresh; the target checks its signature as for any other.
+func usbForwardedAssert(c *Ctx, target, path string) (string, error) {
+	i := strings.IndexByte(c.Grant, '.')
+	if i < 0 {
+		return "", errors.New("bad forwarded USB grant")
+	}
+	pb, err := base64.RawURLEncoding.DecodeString(c.Grant[:i])
+	var as assertion
+	if err != nil || json.Unmarshal(pb, &as) != nil {
+		return "", errors.New("bad forwarded USB grant")
+	}
+	if !strings.EqualFold(as.U, c.Name) || as.N != target || as.M != "GET" || as.P != path || as.E < time.Now().Unix() {
+		return "", errors.New("the forwarded USB grant is not for this device; try again")
+	}
+	return c.Grant, nil
+}
+
 // usbOpen opens an at-tunnel to path on target for the signed-in user, its socket tuned for mode.
 func (a *App) usbOpen(c *Ctx, target, path string, q url.Values, mode string) (io.ReadWriteCloser, error) {
 	as, err := a.userAssert(c, target, "GET", path)
+	if err != nil && c.Proxied && c.Grant != "" {
+		// signed in through another device, which signed this for us (forwardUsbAssert)
+		as, err = usbForwardedAssert(c, target, path)
+	}
 	if err != nil {
 		return nil, err
 	}
