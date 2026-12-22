@@ -643,6 +643,7 @@ function setupScreen(a,st,step,pre){
  clearInterval(S.siteScan);
  if(!step){
   a.innerHTML=`<div class="card"><div class="row">${MARK}<div><h2>Set up ${esc(st.name)}</h2><p class="muted small">Action Tunnel ${esc(st.version)}</p></div></div>
+  ${st.former?'<div class="setup-hero col" id="rejoinbox" style="gap:8px"></div>':""}
   <div class="setup-hero col" style="gap:8px"><b>Add this device to your existing cluster</b><span class="small muted">Already using Action Tunnel on another PC or NAS? Join it here. Sign in with your account on that cluster.</span>
    <div id="sitelist" class="col" style="gap:6px"><p class="small muted">Looking for clusters on this network…</p></div>
    <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a Cluster Node">${svg("qr",16)}QR code</button></form>
@@ -655,6 +656,7 @@ function setupScreen(a,st,step,pre){
    // only redraw on change, so a click on Join is never lost to the 3-second refresh
    if(l.dataset.h!==h){l.dataset.h=h;l.innerHTML=h}}catch(e){}};
   scan();S.siteScan=setInterval(scan,3000);
+  if(st.former)rejoinSetup(a,st);
   a.querySelector("#fmanual").onsubmit=e=>{e.preventDefault();setupScreen(a,st,"join",formValues(e.target).address)};return}
  if(step==="join"){joinScreen(a,st,typeof pre==="string"?{addrs:[pre]}:pre);return}
  if(step==="restore"){restoreScreen(a,st);return}
@@ -709,7 +711,7 @@ function shell(){
   ${sitesNav()}
   <div class="me"><div class="row nowrap" style="gap:10px"><span class="av" aria-hidden="true">${avatarInner(S.me.user,S.me.avatar)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(S.me.user)}</b><span class="xs muted">${S.me.master?"Master":cap(S.me.role||"")}</span></div>
    <button class="btn icon ghost sm" data-act="go" data-arg="settings/account" title="Your account" aria-label="Your account">${svg("settings",16)}</button><button class="btn icon ghost sm" data-act="logout" title="Sign out" aria-label="Sign out">${svg("power",16)}</button></div></div>`;
- updateReach();updateBadges();renderPending();renderRelay();renderConflicts();if(!POP){renderShortcuts();restoreAddonWindows()}
+ updateReach();updateBadges();renderPending();renderRelay();renderConflicts();renderRejoin();if(!POP){renderShortcuts();restoreAddonWindows()}
  if(window.gsMount)gsMount(); // 0.9.2: search in the title bar
  clearInterval(clusTimer);if(CLUS_OPEN){clusRefresh(true);clusTimer=setInterval(()=>clusRefresh(),15000)}
  // in DSM's window: a link to the full web interface in its own tab (0.6.8)
@@ -818,7 +820,7 @@ ACT.siteAdd=async()=>{await dialog({title:"Add cluster",ok:"Save",body:`<p class
 function updateReach(){const self=S.site.nodes.find(n=>n.self),relay=S.site.nodes.find(n=>n.relay);
  $("#reach").textContent=(self?"via "+self.name:"")+(relay&&!relay.self?" · relay "+relay.name:"")}
 function updateBadges(){const b=$("#adminBadge");if(!b)return;api("/api/users").then(r=>{const n=r.users.filter(u=>u.status==="pending").length;b.textContent=n;b.classList.toggle("hide",!n)}).catch(()=>b.classList.add("hide"))}
-async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts();clusDraw()}catch(e){}}
+async function refreshSite(){try{S.site=await api("/api/site");updateReach();renderPending();renderRelay();renderUpd();renderConflicts();renderRejoin();clusDraw()}catch(e){}}
 // the update button in the title bar (0.6.3): only while a device is behind the newest release
 function verNewer(a,b){const x=(a||"").split(".").map(Number),y=(b||"").split(".").map(Number);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false}
 // 0.8.0: the newest version is also the newest any device of the cluster runs, so a device left
@@ -853,6 +855,32 @@ function renderConflicts(){const b=$("#conflictbar"),l=(S.site&&S.site.conflicts
 ACT.cfHide=()=>{try{sessionStorage.setItem("at_cf",((S.site&&S.site.conflicts)||[]).map(c=>c.text).join("|"))}catch(e){}renderConflicts()};
 ACT.hbHide=a=>{try{sessionStorage.setItem("at_hb",a)}catch(e){}renderRelay()};
 ACT.relaySeen=a=>{try{localStorage.setItem("at_relay_seen",a)}catch(e){}renderRelay()};
+// Rejoin (rejoin.go): a removed device says so and asks to be let back in; anyone who may
+// pair devices answers the request, on whichever device they are using
+let rejoinTimer=0;
+function renderRejoin(){const b=$("#rejoinbar");if(!b||!S.site)return;const st=S.site.stranded,asks=S.site.rejoins||[];let h="";
+ if(st){const j=st.rejoin||{},busy=j.state==="waiting"||j.state==="joining";
+  h+=`<div class="banner crit">${svg("warn",18)}<span class="grow"><b>The other devices of ${esc(S.site.site)} refuse this one.</b> What you see here is an old copy, since ${ago(st.since)}.${st.clock?" This device's clock looks wrong: set the time first.":st.why==="refused"?"":" It was removed from the cluster."}${busy?` Approve the request on any other device, signed in as an administrator. Check that it shows the code <b class="mono">${esc(j.code)}</b>.`:""}${j.message?" "+esc(j.message):""}</span>${busy?'<button class="btn sm ghost" data-act="rejoinCancel">Cancel</button>':st.clock||!can("devices.pair")?"":'<button class="btn sm pri" data-act="rejoinStart">Rejoin</button>'}</div>`;
+  clearTimeout(rejoinTimer);if(busy)rejoinTimer=setTimeout(refreshSite,3000)}
+ h+=asks.map(r=>`<div class="banner warn">${svg("warn",18)}<span class="grow"><b>${esc(r.name)} asks to rejoin</b> (from ${esc(r.ip)}). Approve only if it shows the code <b class="mono">${esc(r.code)}</b>.${r.revoked?" A Master Recovery revoked it: make sure you still have this device.":""}</span><button class="btn sm pri" data-act="rejoinApprove" data-arg="${esc(r.id)}">Approve</button><button class="btn sm ghost" data-act="rejoinDeny" data-arg="${esc(r.id)}">Deny</button></div>`).join("");
+ b.classList.toggle("hide",!h);if(b.dataset.h!==h){b.dataset.h=h;b.innerHTML=h}}
+ACT.rejoinStart=async()=>{try{await api("/api/rejoin/start","POST",{})}catch(e){toast(e.message,7000)}refreshSite()};
+ACT.rejoinCancel=async()=>{try{await api("/api/rejoin/cancel","POST",{})}catch(e){toast(e.message,7000)}refreshSite()};
+async function rejoinAnswer(id,what){const r=(S.site.rejoins||[]).find(x=>x.id===id);if(!r)return;
+ if(what==="approve"&&!await confirmDo(`Let <b>${esc(r.name)}</b> back into the cluster? Its screen must show the code <b class="mono">${esc(r.code)}</b>.`,"Approve"))return;
+ try{await api("/api/rejoin/"+what,"POST",{id,code:r.code});toast(what==="approve"?r.name+" is joining.":"Request denied.",6000)}catch(e){toast(e.message,7000)}refreshSite()}
+ACT.rejoinApprove=id=>rejoinAnswer(id,"approve");
+ACT.rejoinDeny=id=>rejoinAnswer(id,"deny");
+// the setup screen of a device that already dropped its old copy
+async function rejoinSetup(a,st){const box=a.querySelector("#rejoinbox");if(!box)return;
+ const call=async extra=>{const i=box.querySelector("[name=code]");const r=await fetch("/api/setup/rejoin",{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify(Object.assign({code:i?i.value:box.dataset.code||""},extra))});
+  const j=await r.json();if(!r.ok)throw new Error(j.error||"Request failed");if(i)box.dataset.code=i.value;return j};
+ const draw=j=>{const busy=j.state==="waiting"||j.state==="joining";
+  box.innerHTML=`<b>Rejoin ${esc(st.former.site)}</b><span class="small muted">This device was removed from the cluster. Ask to be let back in; its name, shared folders and settings stay.</span>${busy?`<span class="small">Approve the request on any other device, signed in as an administrator. Code <b class="mono">${esc(j.code)}</b></span>`:st.local?"":codeField(st)}${j.message?`<span class="small muted">${esc(j.message)}</span>`:""}<div class="row"><button class="btn ${busy?"ghost":"pri"}" type="button">${busy?"Cancel":"Rejoin"}</button></div><p class="crit small"></p>`;
+  box.querySelector("button").onclick=async()=>{try{draw(await call(busy?{cancel:true}:{}));if(!busy)poll()}catch(e){box.querySelector(".crit").textContent=e.message}}};
+ const poll=()=>{clearTimeout(rejoinTimer);rejoinTimer=setTimeout(async()=>{if(!box.isConnected)return;
+  try{const s=await fetch("/api/status").then(r=>r.json());if(!s.setup)return boot();const j=await call({status:true});draw(j);if(j.state==="waiting"||j.state==="joining")poll()}catch(e){poll()}},3000)};
+ const j=st.former.rejoin||{};draw(j);if(j.state==="waiting"||j.state==="joining")poll()}
 function nodeById(id){return S.site&&S.site.nodes.find(n=>n.id===id)}
 function nodeName(id){const n=nodeById(id);if(n)return n.name;const g=S.site&&S.site.gone;return g&&id&&id in g?(g[id]?g[id]+" (removed)":"Removed device"):id}
 function setNode(id){S.node=id;try{sessionStorage.setItem("at_node",id);localStorage.setItem("at_node",id)}catch(e){}}
@@ -869,8 +897,8 @@ function dtabWatch(){const V=document.getElementById("view");if(!V||V._dtab)retu
 const notAnswering=n=>!n.online&&n.seen&&n.answering===false;
 // 0.7.4: why a device is offline, as it said before leaving; "Status unknown" when it went quiet
 const OFFL={shutdown:"Shut down",sleep:"Asleep",restart:"Restarting",stopped:"Service stopped",unknown:"Status unknown (???)"};
-const offLabel=n=>(n.off&&n.off!=="unknown"&&OFFL[n.off])||(n.wake==="ready"||n.wake==="sleep-only"?"Asleep":OFFL.unknown); // 0.7.6: a quiet PC that can be woken is called asleep
-function nodeState(n){return n.online?"Online":notAnswering(n)?"Seen, but not answering":offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
+const offLabel=n=>n.refused?"Refuses this device":(n.off&&n.off!=="unknown"&&OFFL[n.off])||(n.wake==="ready"||n.wake==="sleep-only"?"Asleep":OFFL.unknown); // 0.7.6: a quiet PC that can be woken is called asleep
+function nodeState(n){return n.refused?"Refuses this device":n.online?"Online":notAnswering(n)?"Seen, but not answering":offLabel(n)+(n.lastSeen?", last seen "+ago(n.lastSeen):"")}
 // explains "not answering", with what to check on the device
 ACT.notAnsweringInfo=a=>{const n=nodeById(a)||{};dialog({title:(n.name||"Device")+" is not answering",cancel:"Close",body:`<p class="small">${esc(n.name)} sends signs of life (last ${ago(n.lastSeen)}), but connections to it fail. Until it answers, it is shown as offline and nothing is sent to it.</p>
  <p class="small"><b>Usual causes</b></p><ul class="small">${n.netWarn?`<li><b>${esc(n.netWarn)}</b></li>`:""}<li>Windows treats the network as <b>Public</b>. Action Tunnel accepts connections on Private and domain networks only. On the PC: Settings › Network &amp; internet › the network › <b>Private</b>.</li><li>It has just woken up and the service is still starting. Wait a minute.</li><li>Another firewall or antivirus blocks TCP port ${esc(n.port||47110)}.</li><li>Its address changed (DHCP) and the old one is still cached. Admin › Devices › its entry › reconnect, or restart the service there.</li></ul>

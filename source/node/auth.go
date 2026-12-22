@@ -87,9 +87,20 @@ func (a *App) ensureCert() (tls.Certificate, error) {
 	if c, err := tls.LoadX509KeyPair(cf, kf); err == nil {
 		return c, nil
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cp, kp, err := a.newCertPEM()
 	if err != nil {
 		return tls.Certificate{}, err
+	}
+	os.WriteFile(cf, cp, 0o644)
+	os.WriteFile(kf, kp, 0o600)
+	return tls.LoadX509KeyPair(cf, kf)
+}
+
+// newCertPEM makes a new key and self-signed certificate for this device.
+func (a *App) newCertPEM() ([]byte, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
 	}
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
 	host, _ := os.Hostname()
@@ -111,12 +122,10 @@ func (a *App) ensureCert() (tls.Certificate, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
-		return tls.Certificate{}, err
+		return nil, nil, err
 	}
 	kb, _ := x509.MarshalECPrivateKey(key)
-	os.WriteFile(cf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
-	os.WriteFile(kf, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
-	return tls.LoadX509KeyPair(cf, kf)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), nil
 }
 
 // ---------- passwords, keys, two-factor ----------
@@ -553,17 +562,22 @@ func (a *App) peer(h http.HandlerFunc) http.HandlerFunc {
 					recs = append(recs, t)
 				}
 				a.mu.Unlock()
+				w.Header().Set(refusedHeader, "revoked")
 				writeJSON(w, 200, map[string]any{"recs": recs})
 				return
 			}
 			if t != nil && t.Del {
 				a.mu.Unlock()
+				w.Header().Set(refusedHeader, "removed")
 				writeJSON(w, 200, map[string]any{"recs": []*Record{t}})
 				return
 			}
 		}
 		a.mu.Unlock()
 		if !ok {
+			a.mu.Lock()
+			w.Header().Set(refusedHeader, a.refusalFor(from))
+			a.mu.Unlock()
 			fail(w, 401, "node authentication failed")
 			return
 		}
@@ -652,6 +666,9 @@ func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"setup": !a.inSite(), "loggedIn": c != nil, "port": a.node.Port, "local": trustedLocal(r), "name": a.node.Name, "node": a.node.NodeID, "kind": a.node.Kind,
 		"site": a.node.SiteName, "siteId": a.node.SiteID, "version": version, "os": osName(), "fp": a.certFP,
 		"dsm": strings.HasPrefix(r.Header.Get("X-AT-Forwarded"), "dsm"), "nas": isDSM()}
+	if f := a.node.Former; f != nil && !a.inSite() {
+		out["former"] = map[string]any{"site": f.SiteName, "rejoin": a.rejoin.view()}
+	}
 	if l := a.lockStatusLocked(); l != nil { // 0.8.5
 		out["lockdown"] = l
 	}
@@ -1860,6 +1877,7 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 	}
 	a.markReach(id, true)
 	a.noteKeyGen(id, resp)
+	a.noteSyncAnswer(id, path, resp)
 	return resp, nil
 }
 

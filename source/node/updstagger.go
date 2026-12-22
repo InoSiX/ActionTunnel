@@ -315,7 +315,8 @@ func (a *App) routerDutyLocked() bool {
 		return false
 	}
 	held, _ := a.routerHoldLocked()
-	return !held
+	_, _, _, cutOff := a.strand.stranded() // refused by the others: the router is not this device's to set
+	return !held && !cutOff
 }
 
 // stagLoop: when the router hold ends with this device still holding the role, it does the
