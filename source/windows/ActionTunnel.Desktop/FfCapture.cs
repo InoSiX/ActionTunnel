@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -167,7 +168,11 @@ namespace ActionTunnel.Desktop
             a.AddRange(new[] { "-init_hw_device", "d3d11va=dda:" + adapter, "-filter_hw_device", "dda" });
             a.AddRange(new[] { "-filter_complex", c.Graph + "[v]", "-map", "[v]", "-fps_mode", "passthrough", "-c:v", encoder });
             if (encArgs != null) a.AddRange(encArgs);
-            a.AddRange(new[] { "-b:v", bitrate.ToString(), "-maxrate", bitrate.ToString(), "-bufsize", Math.Max(bitrate / Math.Max(1, fps) * 2, 100000).ToString(),
+            // the encoder is told the rate ddagrab looks at (twice fps). libvpx and libaom go by each
+            // frame's time; the others give each frame 1/rate of the bit rate, so they get it doubled
+            int k = encoder.StartsWith("libvpx") || encoder.StartsWith("libaom") ? 1 : 2;
+            var br = (bitrate * (long)k).ToString();
+            a.AddRange(new[] { "-b:v", br, "-maxrate", br, "-bufsize", (Math.Max(bitrate / Math.Max(1, fps) * 2, 100000) * (long)k).ToString(),
                 // a key frame every 10 seconds; the viewer asks for one sooner when it lost packets
                 "-g", (fps * 10).ToString(), "-f", "ivf", "-flush_packets", "1", "-" });
             return Join(a);
@@ -186,7 +191,12 @@ namespace ActionTunnel.Desktop
             bool scaled = w != bounds.Width || h != bounds.Height;
             string key = ffmpeg + "|" + encoder + "|" + scaled;
             if (failed.TryGetValue(key, out var until) && DateTime.UtcNow < until) { why = "ffmpeg screen capture did not work here a moment ago"; return null; }
-            var src = $"ddagrab=output_idx={output}:framerate={fps}:draw_mouse={(drawMouse ? 1 : 0)}:dup_frames=0";
+            // after 1.0.3: sampling the screen at the very rate asked for missed frames (gaps of two
+            // frames, so 45-55 a second when 60 were asked): ddagrab looks twice as often and
+            // "select" lets at most fps a second through, whatever the screen's refresh rate
+            string every = (1.0 / fps).ToString("0.000000", CultureInfo.InvariantCulture), early = (0.25 / fps).ToString("0.000000", CultureInfo.InvariantCulture);
+            var src = $"ddagrab=output_idx={output}:framerate={fps * 2}:draw_mouse={(drawMouse ? 1 : 0)}:dup_frames=0," +
+                $"select='if(gte(t,ld(0)-{early}),st(0,max(ld(0),t-{every})+{every})+1,0)'";
             var chains = Chains(encoder, src, w, h, scaled);
             int from = works.TryGetValue(key, out var k) && k < chains.Count ? k : 0;
             var errs = new List<string>();

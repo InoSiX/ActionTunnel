@@ -28,7 +28,7 @@ var rtcEncoders = map[string][]struct {
 		{"av1_nvenc", []string{"-preset", "p1", "-tune", "ull", "-zerolatency", "1", "-rc", "cbr"}},
 		{"av1_qsv", []string{"-preset", "veryfast", "-async_depth", "1", "-look_ahead_depth", "0"}},
 		{"av1_amf", []string{"-usage", "ultralowlatency", "-quality", "speed"}},
-		{"libsvtav1", []string{"-preset", "10", "-svtav1-params", "lookahead=0:pred-struct=1:fast-decode=1:rc=2:enable-overlays=0:scd=0"}},
+		{"libsvtav1", []string{"-preset", "12", "-svtav1-params", "lookahead=0:pred-struct=1:fast-decode=1:rc=2:enable-overlays=0:scd=0"}},
 		{"libaom-av1", []string{"-usage", "realtime", "-cpu-used", "8", "-lag-in-frames", "0", "-row-mt", "1", "-tune-content", "screen"}},
 	},
 	"vp9": {
