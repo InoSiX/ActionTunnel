@@ -367,17 +367,17 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .mgrid .tile .tb2:has(>.tscale){position:relative;overflow:hidden;padding-right:0}.mgrid .tile .tscale{position:absolute;transform-origin:0 0;display:flex;flex-direction:column;gap:4px;overflow:hidden auto;min-height:0}
 /* Wake on LAN tile: a power button (red off, yellow waking, green awake) with its state beside it; a circle with + until a device is picked */
 .wolw{width:100%;height:100%;container-type:size;min-height:0}.wolin{width:100%;height:100%;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:min(7cqw,14px);padding:4px}
-@container (max-aspect-ratio:3/2){.wolin{flex-direction:column;gap:4px}.wolw .wolt{align-items:center;text-align:center;max-width:100%}.wolw .woll{display:none}.wolin .pwrb,.wolin .wolnew{width:min(56cqh,62cqw);height:min(56cqh,62cqw)}}
+@container (max-aspect-ratio:3/2){.wolin{flex-direction:column;gap:4px}.wolw .wolt{align-items:center;text-align:center;max-width:100%}.wolw .woll{display:none}.wolin .wolnew{width:min(56cqh,62cqw);height:min(56cqh,62cqw)}.wolin .pwrb{width:min(68cqh,92cqw);height:min(68cqh,92cqw)}}
 .wolw .wolt{display:flex;flex-direction:column;min-width:0;flex:0 1 auto;line-height:1.2}.wolw .wolt b{font-size:clamp(12px,min(9cqw,24cqh),26px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wolw .woll{font-size:clamp(9px,min(6cqw,14cqh),14px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pwrb,.wolnew{flex:none;width:min(72cqh,44cqw);height:min(72cqh,44cqw);min-width:28px;min-height:28px;border-radius:50%;display:grid;place-items:center;cursor:pointer;padding:0}
-.pwrb{--c:#dc2626;--hi:#f87171;--lo:#7f1d1d;border:1px solid var(--lo);color:#fff;background:radial-gradient(circle at 50% 28%,var(--hi),var(--c) 62%,color-mix(in srgb,var(--c) 70%,#000));
- box-shadow:0 4px 0 var(--lo),0 6px 12px rgb(0 0 0/.35),inset 0 2px 1px rgb(255 255 255/.35);transform:translateY(0);transition:transform .25s cubic-bezier(.3,1.6,.5,1),box-shadow .25s,filter .2s}
-.pwrb svg{width:46%;height:46%;stroke-width:2.6;filter:drop-shadow(0 1px 1px rgb(0 0 0/.35))}
-.pwrb:hover{filter:brightness(1.08)}.pwrb:active{transform:translateY(4px) scale(.97);box-shadow:0 0 0 var(--lo),0 1px 3px rgb(0 0 0/.4),inset 0 3px 6px rgb(0 0 0/.35);transition-duration:.06s}
-.pwrb.waking{--c:#eab308;--hi:#fde68a;--lo:#854d0e;animation:wolpulse 1.3s ease-in-out infinite}.pwrb.on{--c:#16a34a;--hi:#86efac;--lo:#14532d;cursor:default}.pwrb.on:active{transform:none;box-shadow:0 4px 0 var(--lo),0 6px 12px rgb(0 0 0/.35),inset 0 2px 1px rgb(255 255 255/.35)}
-@keyframes wolpulse{0%,100%{box-shadow:0 4px 0 var(--lo),0 0 0 0 rgb(250 204 21/.55),inset 0 2px 1px rgb(255 255 255/.35)}50%{box-shadow:0 4px 0 var(--lo),0 0 0 8px rgb(250 204 21/0),inset 0 2px 1px rgb(255 255 255/.35)}}
+.pwrb,.wolnew{flex:none;width:min(72cqh,44cqw);height:min(72cqh,44cqw);min-width:28px;min-height:28px;display:grid;place-items:center;cursor:pointer;padding:0}
+/* Wake on LAN: the button is the PC itself, a moon while it is off and a sun once it is awake */
+.pwrb{width:min(96cqh,48cqw);height:min(96cqh,48cqw);border:0;background:none;border-radius:12px;transition:transform .2s,filter .2s}.pwrb img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.pwrb:hover{filter:brightness(1.1)}.pwrb:active{transform:scale(.94)}.pwrb.on{cursor:default}.pwrb.on:hover{filter:none}.pwrb.on:active{transform:none}
+.pwrb.waking{animation:wolpulse 1.3s ease-in-out infinite}
+@keyframes wolpulse{0%,100%{filter:drop-shadow(0 0 2px #facc15)}50%{filter:drop-shadow(0 0 9px #facc15)}}
+.wolnew{border-radius:50%}
 .wolnew{border:2px dashed var(--muted);background:transparent;color:var(--muted);transition:transform .2s,color .2s,border-color .2s}.wolnew:hover{color:var(--accent);border-color:var(--accent)}.wolnew:active{transform:scale(.92)}.wolnew svg{width:45%;height:45%}
-@media (prefers-reduced-motion:reduce){.pwrb,.pwrb.waking{animation:none;transition:none}}
+@media (prefers-reduced-motion:reduce){.pwrb{transition:none}.pwrb.waking{animation:none;filter:drop-shadow(0 0 6px #facc15)}}
 /* a number and its unit: one line when it fits, otherwise the unit under the number, both centred */
 .nu{display:inline-flex;flex-wrap:wrap;justify-content:center;align-items:baseline;column-gap:.3em;row-gap:0;text-align:center;line-height:1.1;max-width:100%;vertical-align:baseline}.nu>span{white-space:nowrap}
 .mgrid .tile .li.nuli{flex-wrap:nowrap}.mgrid .tile .li.nuli>:first-child{flex:1 1 0;min-width:2.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mgrid .tile .li.nuli>:last-child{flex:0 1 auto;min-width:0;white-space:normal;margin-left:0}

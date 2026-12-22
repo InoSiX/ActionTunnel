@@ -7,5 +7,5 @@
     <string name="widget_vpn">Action Tunnel VPN</string>
     <string name="widget_vpn_desc">Switches the VPN to your Cluster Master on or off</string>
     <string name="widget_wol">Action Tunnel - WoL</string>
-    <string name="widget_wol_desc">Wakes one of your devices with a power button that shows whether it is off, waking or awake</string>
+    <string name="widget_wol_desc">Wakes one of your devices with a PC button that shows whether it is asleep, waking or awake</string>
 </resources>
