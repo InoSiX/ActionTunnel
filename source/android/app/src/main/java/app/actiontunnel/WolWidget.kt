@@ -56,8 +56,8 @@ class WolWidget : AppWidgetProvider() {
                 setTextViewText(R.id.w_sub, "Tap + to pick what this button wakes")
                 setViewVisibility(R.id.w_btn, View.GONE); setViewVisibility(R.id.w_halo, View.GONE); setViewVisibility(R.id.w_add, View.VISIBLE)
                 val cfg = PendingIntent.getActivity(c, 4700 + id, Intent(c, WolConfigActivity::class.java)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                setOnClickPendingIntent(R.id.w_add, cfg); setOnClickPendingIntent(R.id.w_root, cfg)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).putExtra(EXTRA_FROM_WIDGET, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                setOnClickPendingIntent(R.id.w_root, cfg)
                 return@apply
             }
             val name = AppState.nodeName(dev) ?: AppState.site.a("wakeDevices").objs().find { it.s("id") == dev }?.s("name") ?: pickName(id).ifEmpty { "Device" }
@@ -68,10 +68,10 @@ class WolWidget : AppWidgetProvider() {
             setViewVisibility(R.id.w_add, View.GONE); setViewVisibility(R.id.w_btn, View.VISIBLE)
             setViewVisibility(R.id.w_halo, if (st == "waking") View.VISIBLE else View.GONE)
             setImageViewResource(R.id.w_btn, if (st == "on") R.drawable.wol_btn_awake else R.drawable.wol_btn_asleep)
-            setContentDescription(R.id.w_btn, "Wake $name")
+            setContentDescription(R.id.w_root, "Wake $name")
             val wake = PendingIntent.getBroadcast(c, 4800 + id, Intent(c, WolWakeReceiver::class.java).setAction(ACTION_WAKE)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            setOnClickPendingIntent(R.id.w_btn, wake); setOnClickPendingIntent(R.id.w_root, wake)
+            setOnClickPendingIntent(R.id.w_root, wake)
         }
 
         /** Redraws every WoL widget (after the app refreshes the site, or a wake changes state). */
@@ -131,7 +131,9 @@ class WolWidget : AppWidgetProvider() {
 /** The widget's power button (not exported: only this app's own button can send a wake). */
 class WolWakeReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == WolWidget.ACTION_WAKE) WolWidget.wake(c, i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
+        if (i.action != WolWidget.ACTION_WAKE) return
+        widgetHaptic(c)
+        WolWidget.wake(c, i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
     }
 }
 
@@ -141,6 +143,7 @@ class WolConfigActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        if (b == null && intent.getBooleanExtra(EXTRA_FROM_WIDGET, false)) widgetHaptic(this)
         id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         // Leaving without a choice keeps the widget, unconfigured (the circle with a +)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))

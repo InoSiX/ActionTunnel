@@ -1,7 +1,5 @@
-<!-- Picture button: full size at rest, shrinks a little while pressed -->
+<!-- Power button (yellow): its own picture while pressed -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android" android:exitFadeDuration="200">
-    <item android:state_pressed="true">
-        <layer-list><item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="2dp" android:drawable="@drawable/vpn_pwr_wait" /></layer-list>
-    </item>
+    <item android:state_pressed="true" android:drawable="@drawable/vpn_pwr_wait_pressed" />
     <item android:drawable="@drawable/vpn_pwr_wait" />
 </selector>

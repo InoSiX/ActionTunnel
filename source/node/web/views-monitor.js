@@ -440,7 +440,7 @@ function wakeTileHTML(t){const l=wakeTargets(),d=t.pick&&l.find(x=>x.id===t.pick
 MG.woke=MG.woke||{};
 function wolState(d){const n=d.node;if(n&&n.online){delete MG.woke[d.id];return "on"}
  if((n&&n.waking&&n.waking.state==="waking")||Date.now()-(MG.woke[d.id]||0)<180000)return "waking";return "off"}
-ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;if(d.node&&d.node.online){toast(d.name+" is already awake");return}
+ACT.wakeAsk=async a=>{const d=wakeTargets().find(x=>x.id===a);if(!d)return;if(navigator.vibrate)navigator.vibrate(15);if(d.node&&d.node.online){toast(d.name+" is already awake");return}
  if(!await confirmDo(`Wake <b>${esc(d.name)}</b>? A Wake-on-LAN packet is sent to it from the devices on its network.${d.node&&d.node.wakeAvg?` It usually takes about ${d.node.wakeAvg} seconds to respond.`:""}`,"Wake"))return;
  MG.woke[a]=Date.now();if(S.view==="monitor"&&MG.m)fillTiles();try{await ACT.wake(a)}catch(e){delete MG.woke[a];toast(e.message);if(S.view==="monitor"&&MG.m)fillTiles()}};
 

@@ -59,7 +59,7 @@ object VpnQuick {
     }
 
     fun toggleIntent(c: Context): PendingIntent =
-        PendingIntent.getActivity(c, 47, Intent(c, VpnToggleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.getActivity(c, 47, Intent(c, VpnToggleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_FROM_WIDGET, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
 
@@ -94,21 +94,22 @@ class VpnTileService : TileService() {
 
 class VpnWidget : AppWidgetProvider() {
     companion object {
-        /** A 2x1 power button: red off, yellow connecting, magenta connected. The words are short to fit. */
+        /** A 2x1 power button: red off, yellow connecting, green connected, magenta fault. The words are short to fit. */
         fun views(c: Context): RemoteViews = RemoteViews(c.packageName, R.layout.widget_vpn).apply {
             val on = VpnQuick.on()
             val online = on && Vpn.handshake > 0
-            setTextViewText(R.id.w_state, when { online -> "On"; on -> "Wait…"; Vpn.state == "error" -> "Failed"; else -> "Off" })
+            val fault = !online && Vpn.state == "error"
+            setTextViewText(R.id.w_state, when { online -> "On"; fault -> "Fault"; on -> "Wait…"; else -> "Off" })
             setTextViewText(R.id.w_sub, when {
                 online -> "Tap: off"
+                fault -> if (on) "Tap: off" else "Tap: retry"
                 on -> if (Vpn.state == "connecting") "Tap: cancel" else "No reply yet"
-                Vpn.state == "error" -> "Tap: retry"
                 else -> "Tap: connect"
             })
-            setImageViewResource(R.id.w_btn, if (online) R.drawable.vpn_btn_on else if (on) R.drawable.vpn_btn_wait else R.drawable.vpn_btn_off)
-            setViewVisibility(R.id.w_halo, if (on && !online) android.view.View.VISIBLE else android.view.View.GONE)
-            setContentDescription(R.id.w_btn, if (on) "Switch the VPN off" else "Connect the VPN")
-            setOnClickPendingIntent(R.id.w_btn, VpnQuick.toggleIntent(c))
+            setImageViewResource(R.id.w_btn, when { online -> R.drawable.vpn_btn_on; fault -> R.drawable.vpn_btn_fault; on -> R.drawable.vpn_btn_wait; else -> R.drawable.vpn_btn_off })
+            setViewVisibility(R.id.w_halo, if (on && !online && !fault) android.view.View.VISIBLE else android.view.View.GONE)
+            // the whole widget is the one button, so a press anywhere shows the pressed picture
+            setContentDescription(R.id.w_root, if (on) "Switch the VPN off" else "Connect the VPN")
             setOnClickPendingIntent(R.id.w_root, VpnQuick.toggleIntent(c))
         }
     }
@@ -122,6 +123,7 @@ class VpnWidget : AppWidgetProvider() {
 class VpnToggleActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        if (b == null && intent.getBooleanExtra(EXTRA_FROM_WIDGET, false)) widgetHaptic(this)
         if (VpnQuick.toggle(this)) { finish(); return }
         val ask = VpnService.prepare(this)
         if (ask == null) { VpnQuick.toggle(this); finish() } else startActivityForResult(ask, 1)
