@@ -83,10 +83,11 @@ object ScreenShare {
     fun conn(): SiteConn? = AppState.conn ?: Store.site()?.let { SiteConn(it) }
 
     /** video: what the phone sends ("h264", "h265", or "jpeg"); enc: the encoder, for the viewer's tip. */
-    suspend fun answer(sid: String, node: String, ok: Boolean, why: String = "", w: Int = 0, h: Int = 0, video: String = "", enc: String = "", vwhy: String = "") {
+    /** sound (after 1.0.4): "on" or "off" (swhy: why), "" when not known. */
+    suspend fun answer(sid: String, node: String, ok: Boolean, why: String = "", w: Int = 0, h: Int = 0, video: String = "", enc: String = "", vwhy: String = "", sound: String = "", swhy: String = "") {
         try {
             conn()?.call("POST", "/api/phonertc/answer", jobj("sid" to sid, "ok" to ok, "why" to why, "control" to (ControlService.instance != null), "w" to w, "h" to h,
-                "video" to video, "enc" to enc, "vwhy" to vwhy), node)
+                "video" to video, "enc" to enc, "vwhy" to vwhy, "sound" to sound, "swhy" to swhy), node)
         } catch (_: Exception) {}
     }
 
@@ -230,6 +231,10 @@ class ScreenShareService : Service() {
     @Volatile private var lastPts = 0L
     @Volatile private var waitKey = false
     @Volatile private var target = 0
+    // after 1.0.4: what the phone plays, sent beside the picture as "ATA1" batches of Opus
+    @Volatile private var sound: PhoneSound? = null
+    private val sq = java.util.concurrent.ConcurrentLinkedDeque<ByteArray>()
+    @Volatile private var soundState = ""; @Volatile private var soundWhy = ""
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -265,11 +270,12 @@ class ScreenShareService : Service() {
         projection = mp
         thread = HandlerThread("capture").also { it.start() }
         mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { if (projection === mp) stopAll(true) } }, Handler(thread.looper))
+        startSound(mp)
         var vwhy = ""
         if (vcodec == "h264" || vcodec == "h265") {
             if (startVideo()) {
                 val d = dup!!
-                scope.launch { ScreenShare.answer(sid, node, true, w = d.w, h = d.h, video = vcodec, enc = d.encoderName + (if (d.hardware) "" else " (software)")) }
+                scope.launch { ScreenShare.answer(sid, node, true, w = d.w, h = d.h, video = vcodec, enc = d.encoderName + (if (d.hardware) "" else " (software)"), sound = soundState, swhy = soundWhy) }
                 scope.launch { videoSendLoop() }
                 scope.launch { inputLoop() }
                 return START_NOT_STICKY
@@ -283,7 +289,7 @@ class ScreenShareService : Service() {
             stopAll(false)
             return START_NOT_STICKY
         }
-        scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH, video = "jpeg", vwhy = vwhy) }
+        scope.launch { ScreenShare.answer(sid, node, true, w = capW, h = capH, video = "jpeg", vwhy = vwhy, sound = soundState, swhy = soundWhy) }
         scope.launch { sendLoop() }
         scope.launch { inputLoop() }
         scope.launch { watchRotation() }
@@ -329,6 +335,8 @@ class ScreenShareService : Service() {
     /** Ends the capture in hand without ending the service (a new request replaces it). */
     private fun teardown() {
         scope.cancel()
+        try { sound?.stop() } catch (_: Exception) {}
+        sound = null; sq.clear()
         try { dup?.stop() } catch (_: Exception) {}
         dup = null
         try { display?.release() } catch (_: Exception) {}
@@ -360,7 +368,7 @@ class ScreenShareService : Service() {
             if (key) waitKey = false
             vq.add(VFrame(data, key, dur)); vqBytes += data.size
         }
-        d.onResize = { w, h -> capW = w; capH = h; scope.launch { ScreenShare.answer(sid, node, true, w = w, h = h, video = vcodec, enc = d.encoderName) } }
+        d.onResize = { w, h -> capW = w; capH = h; scope.launch { ScreenShare.answer(sid, node, true, w = w, h = h, video = vcodec, enc = d.encoderName, sound = soundState, swhy = soundWhy) } }
         d.onEnd = { why -> VLog.w("phone screen: $why"); stopAll(true) }
         if (!d.start()) { dupWhy = "Fast capture did not start (${d.lastError}); sending pictures."; return false }
         dup = d; capW = d.w; capH = d.h; target = d.bitrate
@@ -410,6 +418,40 @@ class ScreenShareService : Service() {
                 }
             } catch (_: Exception) { fails++; delay(200) }
             if (fails > 20) { stopAll(true); return }
+        }
+    }
+
+    /** after 1.0.4: the phone's sound; the viewer hears why when there is none. */
+    private fun startSound(mp: MediaProjection) {
+        sq.clear()
+        val ps = PhoneSound { pk -> sq.add(pk); while (sq.size > 25) sq.pollFirst() } // half a second at most
+        val why = ps.start(this, mp)
+        if (why.isNotEmpty()) { soundState = "off"; soundWhy = why; return }
+        sound = ps; soundState = "on"; soundWhy = ""
+        scope.launch { soundSendLoop() }
+    }
+
+    // a batch about every 60 ms: [length 2][Opus] records
+    private suspend fun soundSendLoop() {
+        val conn = ScreenShare.conn() ?: return
+        val bin = "application/octet-stream".toMediaType()
+        var fails = 0
+        while (scope.isActive && !stopping && sound != null) {
+            if (sq.size < 3) { delay(20); continue }
+            val out = ByteArrayOutputStream(1024)
+            out.write("ATA1".toByteArray())
+            var n = 0
+            while (n < 25) { val p = sq.poll() ?: break; out.write(p.size ushr 8); out.write(p.size and 0xFF); out.write(p); n++ }
+            try {
+                conn.rawPut("/api/phonertc/frame?sid=$sid&node=$node", out.toByteArray().toRequestBody(bin)).use { r ->
+                    if (r.code == 410 || r.code == 403) return
+                    val j = try { JSONObject(r.body?.string() ?: "{}") } catch (_: Exception) { JSONObject() }
+                    // the viewer turned sound off, or the device holding the session is older (no "ATA1")
+                    if (r.isSuccessful && !j.optBoolean("sound", false)) { VLog.i("phone screen: the viewer takes no sound"); sound?.stop(); sound = null; sq.clear(); return }
+                    fails = if (r.isSuccessful) 0 else fails + 1
+                }
+            } catch (_: Exception) { fails++; delay(200) }
+            if (fails > 5) { VLog.w("phone screen: sound not accepted, stopped"); sound?.stop(); sound = null; sq.clear(); return }
         }
     }
 
@@ -498,6 +540,8 @@ class ScreenShareService : Service() {
         if (tell) CoroutineScope(Dispatchers.IO).launch { try { ScreenShare.conn()?.call("POST", "/api/phonertc/stop", jobj("sid" to s), n) } catch (_: Exception) {} }
         ScreenShare.active = ""
         ScreenShare.restoreControl(this)
+        try { sound?.stop() } catch (_: Exception) {}
+        sound = null
         try { dup?.stop() } catch (_: Exception) {}
         dup = null
         try { display?.release() } catch (_: Exception) {}

@@ -85,7 +85,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
  Object.assign(w.style,{left:Math.max(8,innerWidth/2-620)+"px",top:"56px",width:Math.min(1240,innerWidth-16)+"px",height:Math.min(820,innerHeight-70)+"px",zIndex:43});
  w.innerHTML=`<header class="awh"><span class="awt">${svg(phone?"phone":"pc",16)}<b>${fixed!=null?"Screen "+(fixed+1):"Screen"} · ${esc(n.name)}</b></span><span class="xs muted rtcst">Connecting…</span>
-  <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span>${phone?"":`<span class="rtcsnd row nowrap" style="gap:2px"><button class="btn sm ghost icon" data-rw="snd" aria-label="PC sound">${svg("speaker",16)}</button><input type="range" class="rtcvol" min="0" max="100" step="1" style="width:76px" aria-label="PC sound volume"></span>`}<span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
+  <span class="row nowrap rtcbtns" style="gap:4px"><span class="rtcscr row nowrap" style="gap:2px"></span><span class="rtcsnd row nowrap" style="gap:2px"><button class="btn sm ghost icon" data-rw="snd" aria-label="${phone?"Phone":"PC"} sound">${svg("speaker",16)}</button><input type="range" class="rtcvol" min="0" max="100" step="1" style="width:76px" aria-label="${phone?"Phone":"PC"} sound volume"></span><span class="rtcsetsrc" style="display:none"><select class="rtcmon" title="Screen" style="min-height:28px;width:auto;font-size:12px;${fixed!=null?"display:none":""}"><option value="0">Screen 1</option></select>
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?"":`<select class="rtccodec" title="Video codec: AV1 and VP9 need fewer bits than H.264. Auto uses H.264 in a browser and Pictures (JPEG) in the Windows app. Changing reconnects." style="min-height:28px;width:auto;font-size:12px">${rtcCodecOptions(cfg,st.codec||"")}</select>`}
@@ -114,12 +114,12 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const dd=phone?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
  // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
  let SND={};try{SND=JSON.parse(localStorage.getItem("at_rtcsnd")||"{}")}catch(e){}
- const sndOn=!phone&&!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;
+ const DW=phone?"phone":"PC",sndOn=!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;
  const sndB=w.querySelector("[data-rw=snd]"),volEl=w.querySelector(".rtcvol");
  const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute;
   volEl.value=String(vol);volEl.title=`Volume ${vol}%`;volEl.disabled=!sndOn;
   sndB.innerHTML=svg(mute||!sndOn?"speakeroff":"speaker",16);sndB.setAttribute("aria-pressed",String(!mute&&sndOn));
-  sndB.title=!sndOn?"The PC's sound is off (turn it on in the gear menu)":R.sndWhy?"No sound from the PC: "+R.sndWhy:R.sndBlocked?"Click to hear the PC's sound (this browser waits for a click before playing sound)":mute?"Unmute the PC's sound":"Mute the PC's sound";
+  sndB.title=!sndOn?`The ${DW}'s sound is off (turn it on in the gear menu)`:R.sndWhy?`No sound from the ${DW}: `+R.sndWhy:R.sndBlocked?`Click to hear the ${DW}'s sound (this browser waits for a click before playing sound)`:mute?`Unmute the ${DW}'s sound`:`Mute the ${DW}'s sound`;
   sndB.classList.toggle("on",!!R.sndBlocked)};
  const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(SND))}catch(e){}};
  if(sndB){sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
@@ -138,8 +138,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
    if(POP){WV.postMessage("win:reopen");return}
    const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut(phone?"phone/"+phone:"screen/"+n.id+"/"+m)};drop.appendChild(l)}
  {const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.innerHTML=svg("window",14)+" Window theme…";b.onclick=()=>{drop.hidden=true;popSettings()};if(POP)drop.appendChild(b)}
- if(!phone){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
-  l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the PC's sound here <span class="xs muted">(reconnects)</span>`;
+ {const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=phone?"What the phone plays (videos, games, music) comes with the picture. Calls, and apps that forbid it, stay silent, as Android decides. Its own speaker keeps playing.":"The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
+  l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the ${DW}'s sound here <span class="xs muted">(reconnects)</span>`;
   l.querySelector("input").onchange=e=>{SND.off=!e.target.checked;sndSave();reopen()};drop.appendChild(l)}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
@@ -209,7 +209,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   if(j.clip!==undefined&&R.wantClip){R.wantClip=false;const c=j.clip;clipWrite(c).then(()=>toast(c?"Copied "+n.name+"'s clipboard here":n.name+"'s clipboard holds no text")).catch(()=>dialog({title:n.name+"'s clipboard",cancel:"Close",body:copyField("Text",c,c)}));return}
   if(j.error){say(esc(j.error),true);stEl.textContent="Stopped";return}
   if(j.dragout){dd&&dd.offered(j.dragout);return}
-  if(j.sound){R.sndWhy=j.sound==="off"?(j.why||"the PC could not capture its sound"):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
+  if(j.sound){R.sndWhy=j.sound==="off"?(j.why||`the ${DW} could not capture its sound`):"";sndShow();if(R.sndWhy)toast("No sound from "+n.name+": "+R.sndWhy,8000);return}
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
@@ -314,7 +314,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
   const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: steady at the asked fps
-  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:""}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
+  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
