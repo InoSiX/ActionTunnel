@@ -1,0 +1,5 @@
+<!-- Power button (magenta): its own picture while pressed -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:exitFadeDuration="200">
+    <item android:state_pressed="true" android:drawable="@drawable/vpn_pwr_fault_pressed" />
+    <item android:drawable="@drawable/vpn_pwr_fault" />
+</selector>

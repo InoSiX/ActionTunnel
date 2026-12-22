@@ -12,10 +12,8 @@
                 <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo" android:contentDescription="@null" />
                 <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo_dim" android:contentDescription="@null" />
             </ViewFlipper>
-            <ImageView android:id="@+id/w_btn" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center" android:src="@drawable/wol_btn_asleep"
-                android:clickable="true" android:focusable="true" android:contentDescription="Power" />
-            <ImageView android:id="@+id/w_add" android:layout_width="38dp" android:layout_height="38dp" android:layout_gravity="center" android:src="@drawable/wol_add"
-                android:clickable="true" android:focusable="true" android:contentDescription="Choose a device" android:visibility="gone" />
+            <ImageView android:id="@+id/w_btn" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center" android:src="@drawable/wol_btn_asleep" android:contentDescription="Power" />
+            <ImageView android:id="@+id/w_add" android:layout_width="38dp" android:layout_height="38dp" android:layout_gravity="center" android:src="@drawable/wol_add" android:contentDescription="Choose a device" android:visibility="gone" />
         </FrameLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
             <TextView android:id="@+id/w_state" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Off"

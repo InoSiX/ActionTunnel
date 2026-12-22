@@ -1,5 +1,5 @@
 <!-- VPN home screen widget, 2x1: the power button (red off, yellow connecting,
-     magenta connected) with a short title and state beside it -->
+     green connected, magenta fault) with a short title and state beside it -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@drawable/widget_bg" android:orientation="horizontal" android:gravity="center_vertical"
@@ -10,12 +10,11 @@
             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo" android:contentDescription="@null" />
             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/pwr_halo_dim" android:contentDescription="@null" />
         </ViewFlipper>
-        <ImageView android:id="@+id/w_btn" android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center" android:src="@drawable/vpn_btn_off"
-            android:clickable="true" android:focusable="true" android:contentDescription="Power" />
+        <ImageView android:id="@+id/w_btn" android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center" android:src="@drawable/vpn_btn_off" android:contentDescription="Power" />
     </FrameLayout>
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="5dp" android:orientation="vertical">
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VPN"
-            android:textColor="#FFC9D3DC" android:textSize="11sp" android:textStyle="bold" android:maxLines="1" />
+        <TextView android:id="@+id/w_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VPN"
+            android:textColor="#FFC9D3DC" android:textSize="11sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" />
         <TextView android:id="@+id/w_state" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Off"
             android:textColor="#FFFFFFFF" android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
         <TextView android:id="@+id/w_sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=""
