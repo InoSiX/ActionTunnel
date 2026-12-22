@@ -595,6 +595,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.turnLoop()
 	go a.reportCrash(crashed)
 	go a.backupLoop()
+	go a.adblockLoop() // EasyList for website backups, refreshed daily
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
 	go a.latestLoop()

@@ -47,11 +47,12 @@ type JobSpec struct {
 	Subs     bool   `json:"subs,omitempty"`
 	Website  string `json:"website,omitempty"` // the saved website's record
 	// 0.9.3: skip the videos found in a page's scripts and JSON; keep every stream quality
-	NoVideos     bool `json:"noVideos,omitempty"`
-	AllQualities bool `json:"allQualities,omitempty"`
-	Direct       bool   `json:"direct,omitempty"` // 0.9.4: not through a hidden browser
-	Assist       bool   `json:"assist,omitempty"` // 1.0.3: the browser opens where the person can see it, and waits for them before saving
-	Client       string `json:"client,omitempty"` // requesting browser window (shows human check to requester)
+	NoVideos     bool   `json:"noVideos,omitempty"`
+	AllQualities bool   `json:"allQualities,omitempty"`
+	Direct       bool   `json:"direct,omitempty"`    // 0.9.4: not through a hidden browser
+	NoAdblock    bool   `json:"noAdblock,omitempty"` // website: keep the ads (adblock.go)
+	Assist       bool   `json:"assist,omitempty"`    // 1.0.3: the browser opens where the person can see it, and waits for them before saving
+	Client       string `json:"client,omitempty"`    // requesting browser window (shows human check to requester)
 }
 
 // JobGate: a website backup met a page that wants something first (1.0.3): a bot check, the
