@@ -1157,10 +1157,21 @@ namespace ActionTunnel.Desktop
         // 0.8.9: userAuth: the server signs in only with a user name and password (a Raspberry
         // Pi's wayvnc: RSA-AES / VeNCrypt). TightVNC Viewer and UltraVNC can't, so only TigerVNC
         // and RealVNC Viewer are tried, before a registered vnc:// handler.
+        // after 1.0.4: VNC servers that sit next to viewers and look like one in a file picker
+        // (SiX-PC had TigerVNC's winvnc4.exe saved as its viewer: Connect started the server,
+        // reported "Opening VNC" and nothing appeared). Never started or saved as the viewer.
+        protected static bool IsVncServerExe(string exe)
+        {
+            var n = Path.GetFileName(exe ?? "").ToLowerInvariant();
+            return n == "winvnc4.exe" || n == "winvnc.exe" || n == "tvnserver.exe" || n == "vncserver.exe" || n == "vncconfig.exe"
+                || n == "x0vncserver.exe" || n == "vncserver-x11.exe" || n.StartsWith("unins");
+        }
+
         protected static bool OpenVnc(string addr, bool userAuth = false)
         {
             var host = addr.Split(':')[0]; var port = addr.Split(':')[1];
             var saved = WinStore.Get("app", "vncviewer");
+            if (!string.IsNullOrEmpty(saved) && IsVncServerExe(saved)) { WinStore.Set("app", "vncviewer", null); saved = ""; }
             if (!string.IsNullOrEmpty(saved) && File.Exists(saved))
             {
                 try { Process.Start(new ProcessStartInfo(saved, VncArgs(saved, host, port)) { UseShellExecute = false }); return true; } catch { }
@@ -1466,6 +1477,12 @@ namespace ActionTunnel.Desktop
                         using (var d = new OpenFileDialog { Title = "Choose a VNC viewer", Filter = "VNC viewers (*.exe)|*.exe", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
                             if (d.ShowDialog(this) == DialogResult.OK && File.Exists(d.FileName))
                             {
+                                if (IsVncServerExe(d.FileName))
+                                {
+                                    MessageBox.Show(this, Path.GetFileName(d.FileName) + " is a VNC server, not a viewer. Choose the viewer instead (for example TightVNC Viewer, tvnviewer.exe, or TigerVNC Viewer, vncviewer.exe).", "Choose a VNC viewer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                    Reply("clip:" + rid + ":none");
+                                    return;
+                                }
                                 WinStore.Set("app", "vncviewer", d.FileName);
                                 try { Process.Start(new ProcessStartInfo(d.FileName, VncArgs(d.FileName, hp[0], hp[1])) { UseShellExecute = false }); ok = true; } catch { }
                             }
