@@ -99,6 +99,9 @@ class VpnWidget : AppWidgetProvider() {
             val on = VpnQuick.on()
             val online = on && Vpn.handshake > 0
             val fault = !online && Vpn.state == "error"
+            // "<cluster name> VPN"; just "VPN" before signing in
+            val cluster = AppState.site.s("site", Store.site()?.name ?: "").trim()
+            setTextViewText(R.id.w_title, "$cluster VPN".trim())
             setTextViewText(R.id.w_state, when { online -> "On"; fault -> "Fault"; on -> "Wait…"; else -> "Off" })
             setTextViewText(R.id.w_sub, when {
                 online -> "Tap: off"

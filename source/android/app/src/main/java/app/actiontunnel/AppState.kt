@@ -290,6 +290,7 @@ object AppState {
             }
             conn?.let { c -> scope.launch { c.failBack() } } // 0.8.6: off a stand-in, back to the Cluster Master
             WolWidget.refreshAll(ctx) // the Wake-on-LAN widgets show who is awake now
+            VpnQuick.refresh(ctx) // and the VPN widget the cluster's current name
         } catch (e: ApiError) {
             if (e.code != 401) toast(e.message ?: "Cannot reach the cluster")
         }
