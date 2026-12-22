@@ -386,7 +386,7 @@ function dcOpen(i,name){const C=DC.cols[i];if(C.cached){toast("The device is asl
  toast("This kind of file has no viewer in Action Tunnel. Right-click it to download it.",5000)}
 async function dcLoad(i){const C=DC.cols[i],loc=C.loc;C.loading=true;C.err="";dcDraw(i);
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(C.loc!==loc)return;
-  C.ents=r.entries.filter(sysOK).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));C.cached=!!r.cached;C.abs=r.abs||"";C.vthumbs=!!r.vthumbs}
+  C.ents=r.entries.filter(sysFilter(locNas(loc))).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));C.cached=!!r.cached;C.abs=r.abs||"";C.vthumbs=!!r.vthumbs}
  catch(e){if(C.loc!==loc)return;C.ents=[];C.err=e.message}
  C.loading=false;dcDraw(i);
  if(loc===C.home){const t=[...document.querySelectorAll(`#dc${i} .xt`)].find(x=>x.dataset.n===C.c.name);if(t){t.scrollIntoView({block:"center",inline:"nearest"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}}}
