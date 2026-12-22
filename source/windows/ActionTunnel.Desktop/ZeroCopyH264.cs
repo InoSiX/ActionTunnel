@@ -755,6 +755,9 @@ namespace ActionTunnel.Desktop
         /// GPU slot with zero copy / zero VideoProcessorBlt so frame pacing stays locked.
         /// Returns 1 when a frame was queued, 0 when nothing changed, -1 when DXGI needs reset.
         /// </summary>
+        /// <summary>The last <see cref="Capture"/> had something new (not a repeat or a keepalive).</summary>
+        public bool Fresh { get; private set; }
+
         public int Capture(bool force, int acquireWaitMs = 0, bool repeatStatic = false)
         {
             if (Failed || stopping || dupl == IntPtr.Zero) return -1;
@@ -769,6 +772,7 @@ namespace ActionTunnel.Desktop
                 var cp = System.Windows.Forms.Cursor.Position;
                 bool moved = DrawCursor && cp != lastCursor;
                 lastCursor = cp;
+                Fresh = force || moved;
                 bool keepalive = HasFrame && (DateTime.UtcNow - lastSubmit).TotalSeconds > 3;
 
                 if (hr == WAIT_TIMEOUT)
@@ -812,6 +816,7 @@ namespace ActionTunnel.Desktop
                     }
                     else
                     {
+                        Fresh = true;
                         var tiid = IID_ID3D11Texture2D;
                         if (Marshal.QueryInterface(res, ref tiid, out var tex) < 0) return -1;
                         try

@@ -67,6 +67,7 @@ namespace ActionTunnel.Desktop
         // after 1.0.3: feel first. Every choice but "eco" repeats the last picture up to the frame rate asked for
         bool zcSmooth = true; // true: locked fps, repeats last NV12 GPU slot (also Auto and older viewers)
         bool zcEco;    // "eco": change-driven and at most 30 fps
+        int zcTail;    // H.264 Eco: repeats still owed after the last change
         readonly RemotePads pads = new RemotePads();
         bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
         bool padTold;
@@ -561,7 +562,10 @@ namespace ActionTunnel.Desktop
             }
 
             bool needForce = force;
-            bool repeatStatic = zcSmooth;
+            // H.265 is sent only when the screen changes: it was as quick that way. H.264 is not: a
+            // picture could sit unshown until the next one (0.5 s and more), so Smooth repeats all
+            // the time and Eco a few times after each change.
+            bool repeatStatic = !hevc && (zcSmooth || zcTail > 0);
             double budget = 1000.0 / Math.Max(1, effFps);
             // Smooth: briefly wait for a fresh frame (2 ms) then repeat last NV12 GPU slot on schedule.
             // Eco: block in AcquireNextFrame up to one frame interval so we wake on DWM present and save data.
@@ -578,7 +582,7 @@ namespace ActionTunnel.Desktop
                 force = true;
                 return false;
             }
-            if (got > 0) force = false;
+            if (got > 0) { force = false; zcTail = z.Fresh ? 4 : Math.Max(0, zcTail - 1); }
             if (!z.HasFrame)
             {
                 double since = (DateTime.UtcNow - zcOpenedAt).TotalMilliseconds;
@@ -630,7 +634,7 @@ namespace ActionTunnel.Desktop
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
-                    { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (repeatStatic ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco") }, { "size", z.W + "x" + z.H },
+                    { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (zcSmooth ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco") }, { "size", z.W + "x" + z.H },
                     { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
                     { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", vcodec }, { "why", "" }
                 } } });
