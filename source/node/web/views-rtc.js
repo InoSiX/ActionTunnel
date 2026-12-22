@@ -97,7 +97,7 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`:`${name}: this app or browser can't show it.`,true)}).join("")
+   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?(localStorage.getItem("at_hwdec")==="1"?`${name}: this PC can't play H.265. It needs HEVC Video Extensions and a graphics card that decodes H.265.`:`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`):`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
