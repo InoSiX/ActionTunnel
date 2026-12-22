@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDevKindNames(t *testing.T) {
 	cases := []struct {
@@ -43,6 +46,9 @@ func TestDevKindNames(t *testing.T) {
 		{"SIX-ENT", "", true, KindComputer},
 		{"Swann communications Pty Ltd", "", false, KindCamera},
 		{"BHiB4jfe4eodDgp", "Espressif", false, KindSmartHome},
+		{"Watch", "", false, KindPhone},
+		{"Google", "Google", false, KindSmartHome},
+		{"dhcpcd-6 8 2 Linux-3 8 13  armv", "Google", false, KindSmartHome},
 		{"wlan0", "", false, KindDevice},
 		{"Family Room", "Sonos", false, KindSpeaker},
 	}
@@ -65,5 +71,33 @@ func TestOUIVendor(t *testing.T) {
 	}
 	if kindCategory(KindPlug) != "Network.HomeAutomation" || kindCategory(KindDevice) != "Other" {
 		t.Error("categories")
+	}
+}
+
+// Every kind must map to a category File Explorer knows; anything else shows under
+// "Other Devices" there.
+func TestExplorerCategory(t *testing.T) {
+	want := map[string]string{
+		KindComputer: "Computers", KindPhone: "Phones", KindNAS: "Storage", KindPrinter: "Printers", Kind3DPrinter: "Printers",
+		KindRouter: "NetworkInfrastructure", KindTV: "MediaDevices", KindSpeaker: "MediaDevices", KindAV: "MediaDevices",
+		KindConsole: "Gaming", KindCamera: "Cameras", KindSecurity: "HomeSecurity",
+		KindPlug: "HomeAutomation", KindDimmer: "HomeAutomation", KindSwitch: "HomeAutomation", KindFan: "HomeAutomation",
+		KindLights: "HomeAutomation", KindHub: "HomeAutomation", KindThermostat: "HomeAutomation", KindGarage: "HomeAutomation",
+		KindSprinkler: "HomeAutomation", KindEV: "HomeAutomation", KindAppliance: "HomeAutomation", KindSmartHome: "HomeAutomation",
+		KindDevice: "Other",
+	}
+	for k, w := range want {
+		if got := explorerCategory(k); got != w {
+			t.Errorf("explorerCategory(%q) = %q, want %q", k, got, w)
+		}
+	}
+	x := ssdpDescription(&annDev{UUID: "u", Name: "Plug", Kind: KindPlug, Category: explorerCategory(KindPlug)})
+	for _, w := range []string{
+		`pnpx/2005/11">HomeAutomation</pnpx:X_deviceCategory>`,
+		`devicefoundation">Network.HomeAutomation</df:X_deviceCategory>`,
+	} {
+		if !strings.Contains(x, w) {
+			t.Errorf("description lacks %s:\n%s", w, x)
+		}
 	}
 }
