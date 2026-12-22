@@ -8,10 +8,10 @@ const RTC={};
 // "id" or "id/monitor" (0.6.9): one window per screen of the PC
 // 0.8.0: always in a window of its own (never inside the app's page); one window per screen:
 // asking again for a screen that is open brings its window to the front
-ACT.rtcOpen=async a=>{const [id,m]=String(a).split("/"),n=nodeById(id);if(!n)return;$("#dlg").open&&$("#dlg").close();
+ACT.rtcOpen=async a=>{await rtcDcProbe;const [id,m]=String(a).split("/"),n=nodeById(id);if(!n)return;$("#dlg").open&&$("#dlg").close();
  ACT.popOut("screen/"+id+"/"+(m==null||m===""?0:+m))};
 // a screen in a pop-out of its own (0.6.9): "#/pop/screen/<device>/<monitor>"
-VIEWS.screen=async V=>{const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
+VIEWS.screen=async V=>{await rtcDcProbe;const [id,m]=(POP?POP.arg:S.sub).split("/"),n=nodeById(id);V.innerHTML="";
  if(!POP){ACT.rtcOpen(id+"/"+(+m||0));location.hash="#/remote";return}
  if(!n){V.innerHTML='<p class="empty">This device is not in the cluster.</p>';return}
  let cfg;try{cfg=await api("/api/rtc/config",undefined,undefined,id)}catch(e){V.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
@@ -28,17 +28,49 @@ ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(
  // 0.7.4: the phone answers only while the Action Tunnel app is open on it
  const pn=esc(d.name.split(" (")[0]);
 };
-VIEWS.phone=async V=>{const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
+VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
  if(!d){V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
 // 0.9.3: the picture choices: the video codecs this PC sends (cfg.codecs) that this browser decodes
+// after 1.0.4: H.265 in the Windows app. WebView2's WebRTC receiver crashes on an H.265 track, so
+// the app takes the frames on a data channel, decodes them with WebCodecs and feeds the <video>
+// element a track of its own. Needs the graphics card to decode video (a pop-out's setting).
+let RTC_DC265=false;
+const rtcDcProbe=(async()=>{try{if(!(window.chrome&&window.chrome.webview)||!window.VideoDecoder||!window.MediaStreamTrackGenerator)return;
+ RTC_DC265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(e){}})();
+const RTC_DC265_WHY="turn on “Graphics card decodes video”";
+// the picture size from an H.265 key frame's SPS (WebCodecs shows a 1280x720 crop without it)
+function rtcHevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
+  const d=[];let z=0;for(let j=i+5;j<a.length&&d.length<96;j++){const c=a[j];if(z>=2&&c===3){z=0;continue}z=c?0:z+1;d.push(c)}
+  let p=0;const u=n=>{let v=0;while(n--){v=v*2+((d[p>>3]>>(7-(p&7)))&1);p++}return v},ue=()=>{let n=0;while(n<31&&!u(1))n++;return (2**n)-1+u(n)};
+  u(4);const sub=u(3);u(1);u(96);const has=[];for(let k=0;k<sub;k++)has.push([u(1),u(1)]);if(sub)for(let k=sub;k<8;k++)u(2);has.forEach(([pr,lv])=>{if(pr)u(88);if(lv)u(8)});
+  ue();const chroma=ue();if(chroma===3)u(1);let wd=ue(),ht=ue();
+  if(u(1)){const l=ue(),r=ue(),t=ue(),b=ue(),sx=chroma===1||chroma===2?2:1,sy=chroma===1?2:1;wd-=(l+r)*sx;ht-=(t+b)*sy}
+  return wd>0&&ht>0?{w:wd,h:ht}:null}
+ return null}
+// a whole picture per call (in order); show(stream) once, kf() asks for a key frame, fail() gives up
+function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=true,errs=0,asked=0,done=false;
+ const ask=()=>{need=true;if(Date.now()-asked>1000){asked=Date.now();kf()}};
+ const drop=()=>{try{dec&&dec.close()}catch(e){}dec=null;size=""};
+ const bad=()=>{drop();if(++errs>3){done=true;fail()}else ask()};
+ const out=f=>{if(done){f.close();return}errs=0;if(!gen){gen=new MediaStreamTrackGenerator({kind:"video"});wr=gen.writable.getWriter();show(new MediaStream([gen]))}
+  if(wr.desiredSize>0){R.frames++;wr.write(f).catch(()=>{})}else f.close()};
+ const R={frames:0,feed(a){if(done)return;let key=false;for(let i=0;i+3<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1)continue;const t=(a[i+3]>>1)&63;key=t===32||(t>=16&&t<=23);if(key||t<16)break;i+=3}
+   try{if(key){const s=rtcHevcSize(a);if(s&&(!dec||size!==s.w+"x"+s.h)){drop();dec=new VideoDecoder({output:out,error:bad});
+      dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});size=s.w+"x"+s.h}
+     if(dec)need=false}
+    if(!key&&dec&&dec.decodeQueueSize>8)need=true; // the decoder is behind: start again at a key frame
+    if(need||!dec){ask();return}
+    dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:n++*16667,data:a}))}catch(e){bad()}},
+  close(){done=true;drop();try{wr&&wr.close().catch(()=>{})}catch(e){}try{gen&&gen.stop()}catch(e){}}};
+ return R}
 const RTC_CN={h264:"H.264",h265:"H.265",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG pictures"};
 // after 1.0.3: a phone's screen: Fast capture (the phone's ScreenDup engine, video from its
 // hardware encoder) or the classic JPEG pictures; kept apart from the PC's codec choice
 const RTC_PCAP={vs:["h264","smooth"],ve:["h264","eco"],hs:["h265","smooth"],he:["h265","eco"],p:["jpeg",""]};
 function rtcPhoneCapOptions(cur){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
- const wv=!!(window.chrome&&window.chrome.webview),h265=!wv&&dec.some(m=>/h265|hevc/.test(m)),why=wv?" (not in the Windows app yet: use a browser)":" (this browser has no H.265 video)";
+ const wv=!!(window.chrome&&window.chrome.webview),h265=wv?RTC_DC265:dec.some(m=>/h265|hevc/.test(m)),why=wv?` (${RTC_DC265_WHY})`:" (this browser has no H.265 video)";
  const o=(v,t,ti,dis)=>`<option value="${v}" title="${esc(ti)}" ${cur===v?"selected":""} ${dis?"disabled":""}>${esc(t)}</option>`;
  return o("vs","Fast capture · H.264 Smooth 60","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, held at 60 even on a still screen so it stays sharp.")
   +o("ve","Fast capture · H.264 Eco 30","Up to 30 frames a second, never fewer: less data and battery on the phone.")
@@ -47,7 +79,7 @@ function rtcPhoneCapOptions(cur){let dec=[];try{dec=(RTCRtpReceiver.getCapabilit
   +o("p","Classic · Pictures (JPEG)","JPEG pictures, up to 15 a second, only when the screen changes (the way before 1.0.4). Works with every phone app version.")}
 const RTC_VC={hs:"h265",vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h265:/h265/i,h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
- const has=c=>!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
+ const has=c=>c==="h265"&&window.chrome&&window.chrome.webview?RTC_DC265:!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
  return [["hs","Video (H.265 · Smooth)"],["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["vs","Video (H.264 · Smooth)"],["v","Video (H.264 · Eco)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
 function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
@@ -63,7 +95,7 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,`${name}: this app or browser can't show it.`,true)}).join("")
+   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?`${name}: ${RTC_DC265_WHY} (the gear menu), with HEVC Video Extensions installed.`:`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
@@ -167,7 +199,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
-  clearInterval(R.t);dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+  clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
@@ -279,6 +311,13 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const pc=R.pc=new RTCPeerConnection({iceServers:ice});
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
+  // after 1.0.4: H.265 in the Windows app comes on a data channel (see rtcDc265). The video
+  // transceiver below stays, for a PC or phone that sends H.264 or an older version there
+  const useDc=RTC_DC265&&(phone?(RTC_PCAP[localStorage.getItem("at_rtcphone")||"vs"]||RTC_PCAP.vs)[0]:RTC_VC[st.codec])==="h265";
+  if(useDc){const vdc=pc.createDataChannel("video",{ordered:true});vdc.binaryType="arraybuffer";let vparts=[];
+   const d=R.dc=rtcDc265(ms=>{vid.srcObject=ms;vid.play().catch(()=>{})},()=>send({t:"kf"}),()=>{R.video=false;vid.style.display="none";say(`This app could not decode the H.265 picture. Pick another video codec in the gear menu.`,true)});
+   vdc.onmessage=e=>{const a=new Uint8Array(e.data);bytesIn+=a.length;vparts.push(a.subarray(1));if(a[0]===1)return;
+    const all=new Uint8Array(vparts.reduce((s,p)=>s+p.length,0));let o=0;vparts.forEach(p=>{all.set(p,o);o+=p.length});vparts=[];d.feed(all)}}
   if(!phone){R.pad=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});R.pad.binaryType="arraybuffer";R.pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===82&&d.length>=4)rtcRumble(d[1],d[2],d[3])}}
   // 0.7.6: the picture as H.264 video when the PC can encode it (JPEG pictures stay as the fallback)
   // 0.7.9: video only when chosen, or by default outside the Windows app (WebView2 froze on
@@ -297,7 +336,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   // 1.0.2: the PC's sound on its own track (any codec, JPEG pictures too)
   if(sndOn&&pc.addTransceiver){try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(e){}}
   pc.ontrack=e=>{if(e.track.kind==="audio"){aud.srcObject=new MediaStream([e.track]);sndShow();aud.play().then(()=>{R.sndBlocked=false;sndShow()}).catch(()=>{R.sndBlocked=true;sndShow()});return}
-   vid.srcObject=new MediaStream([e.track]);vid.play().catch(()=>{})};
+   if(R.dcOn)return;vid.srcObject=new MediaStream([e.track]);vid.play().catch(()=>{})};
   // 0.7.8: a connection that does not come up in 25 s is given up, and the keyboard and mouse
   // are given back to the app (it looked frozen while WebRTC kept trying)
   const giveUp=why=>{if(R.up||closed)return;R.active=false;try{if(locked())document.exitPointerLock()}catch(_){}try{navigator.keyboard&&navigator.keyboard.unlock&&navigator.keyboard.unlock()}catch(_){}
@@ -314,8 +353,8 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
   const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: steady at the asked fps
-  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
-  const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
+  const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
+  const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;R.dcOn=!!a.dc265;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
   if(phone)setTimeout(()=>{if(!closed)send(Object.assign({t:"q"},QF()))},1500);
   await pc.setRemoteDescription({type:"answer",sdp:a.sdp});
@@ -329,7 +368,8 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    if(R.stallTold&&R.lastPic&&Date.now()-R.lastPic<3000){R.stallTold=false;msg.style.display="none"}const dt=(Date.now()-lastT)/1000;lastT=Date.now();let via="";
    try{const s=await pc.getStats();s.forEach(r=>{if(r.type==="candidate-pair"&&r.state==="succeeded"&&r.nominated){const l=s.get(r.localCandidateId);via=l&&l.candidateType==="relay"?"through the Cluster Master":"direct"}})}catch(e){}
    let vfps=null,vb=0;if(R.video){try{const s2=await pc.getStats();s2.forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video"){vfps=r.framesPerSecond||0;vb=r.bytesReceived||0}})}catch(e){}}
-   if(vfps!=null){const d=vb-(R.vb||0);R.vb=vb;bytesIn+=Math.max(0,d)}
+   if(R.dcOn&&R.video){vfps=(R.dc.frames-(R.dcf||0))/dt;R.dcf=R.dc.frames;vb=null}
+   if(vfps!=null&&vb!=null){const d=vb-(R.vb||0);R.vb=vb;bytesIn+=Math.max(0,d)}
    const shown=Math.round(vfps!=null?vfps:frames/dt);
    if(pc.connectionState==="connected"){const P=R.perf;let tip="",lim="";
     // 0.8.0: where the frames are lost: the PC (capture, encoding), the path, or this device

@@ -230,9 +230,8 @@ namespace ActionTunnel.Desktop
                 {
                     var folder = hw ? "WebView2-hw" : "WebView2";
                     var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ActionTunnel", folder);
-                    // H.265 over WebRTC stays off: WebView2 159 has it behind --enable-features=WebRtcAllowH265Receive,
-                    // and with it on its page process crashed (access violation) on the first H.265 frames
-                    // from a phone (tested 2026-12-21, S26 Ultra)
+                    // Leave WebRtcAllowH265Receive off: WebView2 159's page process crashes (access violation) on an
+                    // H.265 video track. The remote screen takes H.265 on a data channel instead (rtcDc265 in the web app)
                     var args = hw ? "" : "--disable-accelerated-video-decode";
                     var opts = new CoreWebView2EnvironmentOptions(args);
                     WebViewDiag.Log($"creating environment {folder} (hardware video decoding {(hw ? "on" : "off")})");

@@ -1,5 +1,6 @@
 # Action Tunnel (next)
 
+- H.265 now works in the Windows app for a PC's screen and a phone's screen: turn on **Graphics card decodes video** in the remote screen's gear menu, then pick an H.265 choice. The app's browser crashes on H.265 sent the usual way, so the picture comes over a data connection and the app decodes it itself. Both ends need this version.
 - Play Together moved from Tools to **Activities › Play Together**, next to Watch Together. It has a picker when the cluster has more than one Windows PC, and it remembers the last one. Old Tools links open the new place.
 - USB over IP: webcams in the USB list now say they may only work at low resolution, and point to Camera in Voice.
 

@@ -62,6 +62,7 @@ type rtcSession struct {
 	stopAgt func() // ends the SYSTEM agent (0.7.0); nil when the tray app serves it
 	// 0.7.6: the picture as H.264 video, when the viewer takes it and the PC can encode it
 	video *webrtc.TrackLocalStaticSample
+	vdc   *dcVideo // after 1.0.4: H.265 on a data channel instead of the track (nil: not used)
 	lastV time.Time
 	// 1.0.2: the PC's sound (Opus, 20 ms a packet) when the viewer asked for it
 	audio *webrtc.TrackLocalStaticSample
@@ -244,6 +245,7 @@ type rtcOfferIn struct {
 	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
+	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -295,6 +297,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.screen = dc
 			s.mu.Unlock()
 			dc.SetBufferedAmountLowThreshold(512 << 10)
+		case "video":
+			if s.vdc != nil {
+				s.vdc.open(dc, askKeyFrame(s.input))
+			}
 		case "pad":
 			s.mu.Lock()
 			s.padDC = dc
@@ -346,8 +352,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	// PC); the JPEG frames on the "screen" channel stay as the fallback
 	// 0.9.3: or AV1, VP9, VP8 through ffmpeg on the PC, when the viewer asks and both have it
 	have, encs := a.rtcCodecs()
-	vcodec := rtcPickCodec(strings.ToLower(in.Codec), in.SDP, have)
-	if capab, ok := rtcCodecMime(vcodec); ok {
+	vcodec := rtcPickCodec(strings.ToLower(in.Codec), dcOfferSDP(in.SDP, in.DC265), have)
+	if in.DC265 && vcodec == "h265" {
+		s.vdc = &dcVideo{}
+	} else if capab, ok := rtcCodecMime(vcodec); ok {
 		tr, err := webrtc.NewTrackLocalStaticSample(capab, "video", "screen")
 		if err == nil {
 			if snd, err := pc.AddTrack(tr); err == nil {
@@ -402,7 +410,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" {
 		ov["play"] = true
 	}
-	if s.video != nil {
+	if s.video != nil || s.vdc != nil {
 		ov["codec"] = vcodec
 		if (vcodec == "h264" || vcodec == "h265") && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
 			ov["h264Mode"] = in.H264Mode
@@ -484,7 +492,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.close("the tray app did not answer")
 		}
 	}()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id}, 0, ""
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil}, 0, ""
 }
 
 func rtcNoticeName(who, play string) string {
@@ -662,6 +670,14 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			var msg []byte
 			if err := websocket.Message.Receive(ws, &msg); err != nil {
 				break
+			}
+			// after 1.0.4: H.265 for a viewer that decodes it itself
+			if len(msg) > 1 && msg[0] == 'H' && s.vdc != nil {
+				if s.vdc.send(msg[1:], askKeyFrame(s.input)) {
+					s.frames.Add(1)
+					s.bytes.Add(int64(len(msg)))
+				}
+				continue
 			}
 			// 0.7.6: H.264 (Annex B, one frame per message, after an "H") goes on the video track
 			if len(msg) > 1 && msg[0] == 'H' && s.video != nil {

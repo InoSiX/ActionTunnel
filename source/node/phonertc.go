@@ -53,6 +53,7 @@ type phoneRTC struct {
 	frames              atomic.Int64
 	bytes               atomic.Int64
 	video               *webrtc.TrackLocalStaticSample // after 1.0.3: Fast capture (nil: JPEG only)
+	vdc                 *dcVideo                       // after 1.0.4: H.265 on a data channel instead of the track
 	codec, mode         string                         // what the viewer was given: "h264"/"h265", "smooth"/"eco"
 	loss                atomic.Int32                   // the viewer's last fraction lost (0…255)
 	audio               *webrtc.TrackLocalStaticSample // after 1.0.4: what the phone plays (nil: the viewer did not ask)
@@ -152,6 +153,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Codec string `json:"codec"` // after 1.0.3: "h264", "h265", or "jpeg"
 		Mode  string `json:"mode"`  // "smooth" or "eco"
 		Audio bool   `json:"audio"` // after 1.0.4: the viewer takes the phone's sound
+		DC265 bool   `json:"dc265"` // after 1.0.4: the viewer decodes H.265 from a data channel
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -179,6 +181,10 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.screen = dc
 			s.mu.Unlock()
 			dc.OnOpen(func() { s.note(map[string]any{"asking": true, "phone": d.Name}) })
+		case "video":
+			if s.vdc != nil {
+				s.vdc.open(dc, askKeyFrame(s.input))
+			}
 		case "input":
 			dc.OnMessage(func(m webrtc.DataChannelMessage) {
 				if !m.IsString || len(m.Data) > 4096 {
@@ -205,9 +211,13 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, "the viewer's offer was not understood: "+err.Error())
 		return
 	}
-	if vc := phonePickCodec(strings.ToLower(in.Codec), in.SDP, phoneCaptureCaps(in.Dev)); vc != "" {
-		s.addVideo(pc, vc)
-		if s.video != nil {
+	if vc := phonePickCodec(strings.ToLower(in.Codec), dcOfferSDP(in.SDP, in.DC265), phoneCaptureCaps(in.Dev)); vc != "" {
+		if in.DC265 && vc == "h265" {
+			s.vdc = &dcVideo{}
+		} else {
+			s.addVideo(pc, vc)
+		}
+		if s.video != nil || s.vdc != nil {
 			s.codec = vc
 			s.mode = "smooth"
 			if in.Mode == "eco" {
@@ -267,7 +277,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			s.close("not accepted in time")
 		}
 	}()
-	writeJSON(w, 200, map[string]any{"sdp": ld.SDP, "id": s.id})
+	writeJSON(w, 200, map[string]any{"sdp": ld.SDP, "id": s.id, "dc265": s.vdc != nil})
 }
 
 func (a *App) hPeerPhoneScreen(w http.ResponseWriter, r *http.Request) {
@@ -350,9 +360,10 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		s.close("declined")
 	} else {
 		s.note(map[string]any{"screen": map[string]any{"monitors": 1, "monitor": 0, "w": in.W, "h": in.H, "phone": true, "control": in.Control}})
-		if s.video != nil && (in.Video == "h264" || in.Video == "h265") {
+		hasVideo := s.video != nil || s.vdc != nil
+		if hasVideo && (in.Video == "h264" || in.Video == "h265") {
 			s.note(map[string]any{"video": in.Video, "encoder": in.Enc})
-		} else if s.video != nil {
+		} else if hasVideo {
 			why := in.VWhy
 			if why == "" {
 				why = "The phone sends pictures (JPEG): update its Action Tunnel app for Fast capture."
@@ -532,7 +543,7 @@ func (a *App) phoneVideoFrames(w http.ResponseWriter, s *phoneRTC, b []byte) {
 		fail(w, 410, "the viewer closed the screen")
 		return
 	}
-	if s.video == nil {
+	if s.video == nil && s.vdc == nil {
 		fail(w, 400, "this screen was not asked for as video")
 		return
 	}
@@ -546,7 +557,13 @@ func (a *App) phoneVideoFrames(w http.ResponseWriter, s *phoneRTC, b []byte) {
 		if dur <= 0 || dur > time.Second {
 			dur = 16 * time.Millisecond
 		}
-		if s.video.WriteSample(media.Sample{Data: b[9 : 9+l], Duration: dur}) == nil {
+		ok := false
+		if s.vdc != nil {
+			ok = s.vdc.send(b[9:9+l], askKeyFrame(s.input))
+		} else {
+			ok = s.video.WriteSample(media.Sample{Data: b[9 : 9+l], Duration: dur}) == nil
+		}
+		if ok {
 			s.frames.Add(1)
 			s.bytes.Add(int64(l))
 		}
