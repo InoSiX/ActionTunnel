@@ -539,7 +539,7 @@ ACT.wolDiagLoad=async()=>{const o=$("#owol");if(o===NOWHERE)return;const nd=S.no
     <dt>Available sleep states</dt><dd>${(bios.sleepStates||[]).length?bios.sleepStates.map(esc).join(", "):"Unknown"}</dd>
     ${(bios.unavailable||[]).length?`<dt>Unavailable sleep states</dt><dd class="muted">${bios.unavailable.map(esc).join(", ")}</dd>`:""}
    </dl>${bios.note?`<p class="xs muted" style="margin-top:8px">${esc(bios.note)}</p>`:""}</section>
-   <section class="card"><div class="row between"><div><h3>Services &amp; tasks that can wake this PC</h3><p class="xs muted">Global wake timers: <b>${esc(wtTxt)}</b></p></div>
+   <section class="card" id="wakesrc"><div class="row between"><div><h3>Services &amp; tasks that can wake this PC</h3><p class="xs muted">Global wake timers: <b>${esc(wtTxt)}</b></p></div>
     ${cfg&&rd.wakeTimers&&rd.wakeTimers!=="off"&&rd.wakeTimers!=="n/a"?`<button class="btn sm danger" data-act="wolWakeDisable" data-arg="global:waketimers" data-kind="global" data-mode="timers_off" data-name="All wake timers">Disable wake timers</button>`:""}</div>
     ${ws.length?ws.map((w,i)=>`<div class="col trow" style="gap:6px">
      <div class="row between"><div class="grow"><b>${esc(w.name)}</b> <span class="pill">${esc(w.kind)}</span> <span class="pill ${/ready|active|running/i.test(w.state||"")?"warn":""}">${esc(w.state||"")}</span></div>
@@ -555,7 +555,9 @@ ACT.wolDiagLoad=async()=>{const o=$("#owol");if(o===NOWHERE)return;const nd=S.no
      </dl></details>
     </div>`).join(""):'<p class="small muted" style="margin-top:8px">No scheduled tasks, timers or services with wake permission were found.</p>'}
    </section>
-  </div>`}
+  </div>`;
+  // opened from a "woke by itself" link: go straight to what can be changed
+  if(/[?&]at=wake(&|$)/.test(location.hash))$("#wakesrc").scrollIntoView({block:"start"})}
  catch(e){o.innerHTML=`<div class="banner crit">${esc(e.message)}</div>`}};
 ACT.wolWakeDisable=async(id,b)=>{const kind=b.dataset.kind||"",mode=b.dataset.mode||"wake",nm=b.dataset.name||id;
  const msg=kind==="global"?"Disable all OS wake timers on this device? Scheduled tasks will no longer wake it from sleep (Wake-on-LAN still works).":mode==="disable"?`Disable the scheduled task <b>${esc(nm)}</b> completely?`:`Stop <b>${esc(nm)}</b> from waking the PC from sleep? (It will still run normally while the PC is awake.)`;

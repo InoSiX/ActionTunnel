@@ -922,7 +922,7 @@ function route(){
  S.view=h[0]||"home";S.sub=h.slice(1).join("/");
  if(!POP&&qPart){const qn=new URLSearchParams(qPart).get("node");if(qn&&nodeById(qn)){S.node=qn;try{sessionStorage.setItem("at_node",qn)}catch(e){}}}
  // 0.7.4: opening a tab starts on an online device: this one if it is up, else the first one up
- if(!POP&&S.view!==S.lastView&&S.site&&S.site.nodes){const cur=nodeById(S.node);if(!cur||!cur.online){const me=nodeById(S.me&&S.me.node),on=me&&me.online?me:S.site.nodes.find(n=>n.online);if(on)S.node=on.id}}
+ if(!POP&&!/(^|&)at=/.test(qPart)&&S.view!==S.lastView&&S.site&&S.site.nodes){const cur=nodeById(S.node);if(!cur||!cur.online){const me=nodeById(S.me&&S.me.node),on=me&&me.online?me:S.site.nodes.find(n=>n.online);if(on)S.node=on.id}}
  S.lastView=S.view;
  document.body.classList.toggle("vwide",WIDE_VIEWS.includes(S.view)); // 0.9.3: tabs with lists and grids use the whole window
  S.timers.forEach(clearInterval);S.timers=[];S.gen++;
@@ -966,7 +966,7 @@ ACT.mobileBarEdit=async()=>{const cur=mobileTabs(),opts=NAV.filter(n=>navVisible
 // Critical events (0.6.5): an administrator sees each one as a popup on whichever device they
 // use. It stays until it is dismissed, then fades away. Dismissed ones are remembered.
 function noteAction(n){const nd=(S.site&&S.site.nodes||[]).find(x=>x.name===n.node||x.id===n.node),nq=nd?"?node="+encodeURIComponent(nd.id):"";
- switch(n.type){case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"website_human":return ["Open Backups › Websites","backups/websites"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
+ switch(n.type){case"unexpected_wake":return nd&&wakeByTask(n.body)?["Change or disable wake tasks",wakePath(nd.id)]:null;case"memory":return ["Open Task Manager","tasks"+nq];case"temp":case"cpu":case"fan":case"disk_free":return ["Open Monitor","monitor"+nq];case"transfer":return ["Open Transfers","transfers"];case"website_human":return ["Open Backups › Websites","backups/websites"];case"offline":case"online":return ["Network map","map"];case"crash":return ["Open Logs","tools/logs"+nq];default:return null}}
 function critPopups(notes){if(!S.me||!(S.me.master||S.me.role==="admin"||can("users.manage","*")))return;
  let seen=[];try{seen=JSON.parse(localStorage.getItem("at_crit")||"[]")}catch(e){}
  const fresh=(notes||[]).filter(n=>n.level==="critical"&&!seen.includes(n.id)&&Date.now()/1000-n.t<7*86400);if(!fresh.length)return;
@@ -1006,7 +1006,7 @@ document.addEventListener("click",async e=>{
  const b=e.target.closest("[data-act]");if(!b)return;const act=b.dataset.act,arg=b.dataset.arg;
  if(b.tagName==="A")e.preventDefault();
  try{
-  if(act==="go")go(arg);
+  if(act==="go"){const dg=b.closest("#dlg");if(dg&&dg.open)dg.close();go(arg)}
   else if(act==="logout"){await api("/api/logout","POST",{});S.me=null;boot()}
   else if(act==="pwreset")resetScreen($("#auth"),S.status);
   else if(act==="tologin")loginScreen($("#auth"),S.status);
@@ -1085,12 +1085,16 @@ setInterval(ppPoll,3000);setInterval(ppPaint,1000);
 function offPill(n){if(n.online||(n.waking&&(n.waking.state==="waking"||n.waking.state==="failed")))return"";const t=notAnswering(n)?"Not answering":offLabel(n);
  return `<span class="pill ${t==="Asleep"||t==="Restarting"?"warn":"crit"} xs" title="${esc(nodeState(n))}">${esc(t)}</span>`}
 // ---------- wake-ups nobody asked for, and the power history ----------
-function wokeBanners(){const seen=(S.prefs&&S.prefs.wakeSeen)||{};return (S.site.nodes||[]).filter(n=>n.woke&&!(seen[n.id]>=n.woke.t)).map(n=>`<div class="banner warn" style="flex-wrap:wrap"><span>${svg("warn",18)}</span><div class="grow" style="flex:1 1 220px"><b>${esc(n.name)} woke up by itself</b><div class="small">${esc(n.woke.msg||"")} <span class="muted">${esc(ago(n.woke.t))}</span></div></div><button class="btn sm" data-act="powerHistory" data-arg="${esc(n.id)}">History</button><button class="btn sm ghost" data-act="wokeSeen" data-arg="${esc(n.id)}">Dismiss</button></div>`).join("")}
+// a wake-up by a scheduled task or wake timer links to where it is changed or disabled
+const wakeByTask=m=>/scheduled task|wake timer/i.test(m||"");
+const wakePath=id=>"tools/wol?node="+encodeURIComponent(id)+"&at=wake";
+const wakeLink=(id,m)=>wakeByTask(m)&&can("metrics.view",id)?`<a href="#/${esc(wakePath(id))}" data-act="go" data-arg="${esc(wakePath(id))}">Change or disable wake tasks</a>`:"";
+function wokeBanners(){const seen=(S.prefs&&S.prefs.wakeSeen)||{};return (S.site.nodes||[]).filter(n=>n.woke&&!(seen[n.id]>=n.woke.t)).map(n=>`<div class="banner warn" style="flex-wrap:wrap"><span>${svg("warn",18)}</span><div class="grow" style="flex:1 1 220px"><b>${esc(n.name)} woke up by itself</b><div class="small">${esc(n.woke.msg||"")} <span class="muted">${esc(ago(n.woke.t))}</span></div><div class="small">${wakeLink(n.id,n.woke.msg)}</div></div><button class="btn sm" data-act="powerHistory" data-arg="${esc(n.id)}">History</button><button class="btn sm ghost" data-act="wokeSeen" data-arg="${esc(n.id)}">Dismiss</button></div>`).join("")}
 ACT.wokeSeen=async a=>{const n=nodeById(a);if(!n||!n.woke)return;S.prefs.wakeSeen=Object.assign({},S.prefs.wakeSeen,{[a]:n.woke.t});await savePrefs();route()};
 const PL_RESULT={blocked:"Blocked",ignored:"Did not happen",cancelled:"Cancelled",failed:"Failed",woke:"Woke by itself"};
 ACT.powerHistory=async id=>{const r=await api("/api/power/history?node="+encodeURIComponent(id));const n=nodeById(id),es=r.entries||[];
  const d=$("#dlg");if(d!==NOWHERE&&d.open)d.close();
- await dialog({title:"Power history · "+(n?n.name:id),cancel:"Close",wide:true,body:es.length?`<div class="col" style="gap:0">${es.map(e=>`<div class="trow"><div class="row between nowrap" style="gap:8px"><b class="small">${esc(e.action==="wake"?"Wake":PW_ACT[e.action]||e.action)} <span class="pill ${e.result==="failed"?"crit":"warn"} xs">${esc(PL_RESULT[e.result]||e.result)}</span></b><span class="xs muted" style="white-space:nowrap">${esc(when(e.t))}</span></div>${e.holders&&e.holders.length?`<ul class="small" style="margin:4px 0 0 18px">${e.holders.map(h=>`<li><b>${esc(h.name)}</b>${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<div class="small">${esc(e.msg||"")}</div>`}${e.by?`<div class="xs muted">Asked by ${esc(e.by)}</div>`:""}</div>`).join("")}</div>`:'<p class="small muted">Nothing yet: every request has been followed, and every wake-up was asked for.</p>'})};
+ await dialog({title:"Power history · "+(n?n.name:id),cancel:"Close",wide:true,body:es.length?`<div class="col" style="gap:0">${es.map(e=>`<div class="trow"><div class="row between nowrap" style="gap:8px"><b class="small">${esc(e.action==="wake"?"Wake":PW_ACT[e.action]||e.action)} <span class="pill ${e.result==="failed"?"crit":"warn"} xs">${esc(PL_RESULT[e.result]||e.result)}</span></b><span class="xs muted" style="white-space:nowrap">${esc(when(e.t))}</span></div>${e.holders&&e.holders.length?`<ul class="small" style="margin:4px 0 0 18px">${e.holders.map(h=>`<li><b>${esc(h.name)}</b>${h.reason?` <span class="muted">(${esc(h.reason)})</span>`:""}</li>`).join("")}</ul>`:`<div class="small">${esc(e.msg||"")}</div>${e.result==="woke"?`<div class="small">${wakeLink(id,e.msg)}</div>`:""}`}${e.by?`<div class="xs muted">Asked by ${esc(e.by)}</div>`:""}</div>`).join("")}</div>`:'<p class="small muted">Nothing yet: every request has been followed, and every wake-up was asked for.</p>'})};
 ACT.cancelpower=async a=>{await api("/api/power","POST",{action:"cancel"},a);toast("Pending action cancelled");pwWatch(a)};
 // ---------- power status (0.7.0) ----------
 // Every power action sent from here is followed in a small panel in the corner: the delay,
