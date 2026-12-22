@@ -148,7 +148,6 @@ namespace ActionTunnel.Desktop
                 Active.TryRemove(sid, out _);
                 { var e0 = enc264; enc264 = null; if (e0 != null) try { await Task.Run(() => e0.Dispose()); } catch { } }
                 { var f0 = ffc; ffc = null; if (f0 != null) try { await Task.Run(() => f0.Dispose()); } catch { } }
-                CloseOwn();
                 desk.Post(() => pads.Dispose());
                 desk.Post(() => { var z0 = zc; zc = null; try { z0?.Dispose(); } catch { } });
                 desk.Post(() => dx.Dispose());
@@ -228,7 +227,6 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
-                    if (await OwnStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await ZcStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs; continue; }
                     // after 1.0.3: H.265 comes only from the graphics card (there is no software H.265 here):
@@ -373,113 +371,11 @@ namespace ActionTunnel.Desktop
                 var m = new byte[fr.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr, 0, m, 1, fr.Length);
                 await SendFrame(m);
                 sentFrames++;
-                meter.FrameSent();
             }
             if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
-                double sent = Math.Round(sentFrames / secs, 1);
-                string stats = meter.Report("ffmpeg capture " + vcodec + " " + f.W + "x" + f.H + " want " + fps, sent, f.ProcessIds);
-                await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", "ffmpeg" }, { "path", f.Via + " · " + stats }, { "size", f.W + "x" + f.H }, { "cap", 0 }, { "enc", 0 }, { "sent", sent }, { "want", fps }, { "codec", vcodec }, { "why", "" } } } });
-                sentFrames = 0;
-            }
-            return true;
-        }
-
-        // after 1.0.3: our own capture feeding ffmpeg's encoder (null when not in use)
-        ZeroCopyH264 own;
-        PipeEncoder pipe;
-        bool ownOff, ownWorked, ownNudged; DateTime ownOpenedAt; DateTime ownRetry = DateTime.MinValue;
-        double ownNextMs, ownFedMs;
-        readonly RtcMeter meter = new RtcMeter();
-
-        void CloseOwn()
-        {
-            var p = pipe; var c = own; pipe = null; own = null;
-            if (p != null) _ = Task.Run(() => p.Dispose());
-            if (c != null) desk.Post(() => c.Dispose());
-        }
-
-        /// <summary>
-        /// One turn of the capture loop for AV1/VP9/VP8 with our own capture: Desktop
-        /// Duplication, scaled to NV12 on the graphics chip, read back, encoded by ffmpeg.
-        /// False when not in use: ffmpeg captures (FfStep), then the older paths.
-        /// </summary>
-        async Task<bool> OwnStep(DateTime perfAt, Queue<Task<byte[]>> encq, System.Diagnostics.Stopwatch clock)
-        {
-            if (!h264 || vcodec == "h264" || vcodec == "h265" || ownOff || RtcMeter.OldCapture) { if (own != null) CloseOwn(); return false; }
-            var b = bounds;
-            double k = Math.Min(1.0, (double)width / Math.Max(1, b.Width));
-            int w = Math.Max(2, (int)(b.Width * k) & ~1), h = Math.Max(2, (int)(b.Height * k) & ~1);
-            if (own != null && (reinit || own.Monitor != monitor || own.Bounds != b || own.DrawCursor != drawCursor || own.Failed || pipe.Ended))
-            {
-                if (own.Failed || pipe.Ended) ownRetry = DateTime.UtcNow.AddSeconds(2);
-                reinit = false; CloseOwn(); force = true;
-            }
-            if (own == null)
-            {
-                if (monitor < 0 || DateTime.UtcNow < ownRetry) return false;
-                while (encq.Count > 0) { var prev = await encq.Dequeue(); if (prev != null) await SendFrame(prev); }
-                // ffmpeg capturing and our older duplication let go first
-                { var f0 = ffc; ffc = null; if (f0 != null) await Task.Run(() => f0.Dispose()); }
-                { var e0 = enc264; enc264 = null; if (e0 != null) await Task.Run(() => { try { e0.Dispose(); } catch { } }); }
-                await desk.Run(() => { dx.Dispose(); return 0; });
-                double bpp = 0.04 + quality / 100.0 * 0.20;
-                int rate = (int)Math.Max(300_000, Math.Min(40_000_000, w * h * (double)fps * bpp));
-                if (vcodec != "vp8") rate = rate * 2 / 3;
-                string why = ""; int fp = fps, mon = monitor; bool dm = drawCursor;
-                var nz = await desk.Run(() => ZeroCopyH264.OpenRaw(b, mon, w, h, fp, dm, out why));
-                if (nz == null) { ffWhy = "own capture: " + why; if (!ownWorked) ownOff = true; else ownRetry = DateTime.UtcNow.AddSeconds(3); return false; }
-                try { pipe = new PipeEncoder(ffmpeg, ffEncoder, ffArgs, w, h, fp, rate, clock); }
-                catch (Exception e) { desk.Post(() => nz.Dispose()); ffWhy = e.Message; ownOff = true; return false; }
-                own = nz; ownOpenedAt = DateTime.UtcNow; ownNudged = false; reinit = false; force = true; ownNextMs = clock.Elapsed.TotalMilliseconds; capVia = "own";
-                if (!videoTold) { videoTold = true; await Note(new Dictionary<string, object> { { "video", vcodec }, { "encoder", ffEncoder } }); }
-            }
-
-            var z = own;
-            double budget = 1000.0 / Math.Max(1, fps), now = clock.Elapsed.TotalMilliseconds;
-            // Desktop Duplication waits for the next change; the schedule caps the rate asked for
-            if (now >= ownNextMs - 1)
-            {
-                bool nf = force;
-                int got = await desk.Run(() => z.Capture(nf, (int)Math.Max(1, Math.Min(budget, 16))));
-                if (got < 0) { ffWhy = "own capture: " + z.Error; ownRetry = DateTime.UtcNow.AddSeconds(1); CloseOwn(); force = true; return false; }
-                if (got > 0)
-                {
-                    force = false;
-                    var pic = z.TakeRaw();
-                    if (pic != null)
-                    {
-                        double at = clock.Elapsed.TotalMilliseconds;
-                        ownFedMs = at;
-                        pipe.Feed(pic, at);
-                        ownNextMs = Math.Max(ownNextMs, at - budget) + budget;
-                    }
-                }
-                else if (clock.Elapsed.TotalMilliseconds - ownFedMs > 50) pipe.Nudge();
-            }
-            if (!z.HasFrame)
-            {
-                // a still screen presents nothing: have it repaint once, then leave it to the older paths
-                double since = (DateTime.UtcNow - ownOpenedAt).TotalMilliseconds;
-                if (!ownNudged && since > 300) { ownNudged = true; await desk.Run(() => { RedrawWindow(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100); return 0; }); }
-                if (since > 2500) { ffWhy = "own capture: no picture"; ownRetry = DateTime.UtcNow.AddSeconds(5); CloseOwn(); force = true; return false; }
-            }
-            else ownWorked = true;
-            int wait = (int)Math.Max(1, Math.Min(ownNextMs - clock.Elapsed.TotalMilliseconds, budget));
-            foreach (var fr in await pipe.TakeAsync(wait))
-            {
-                var m = new byte[fr.Item1.Length + 1]; m[0] = (byte)'H'; Buffer.BlockCopy(fr.Item1, 0, m, 1, fr.Item1.Length);
-                await SendFrame(m);
-                sentFrames++;
-                meter.FrameSent(fr.Item2);
-            }
-            if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2)
-            {
-                double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
-                double sent = Math.Round(sentFrames / secs, 1);
-                string stats = meter.Report("own capture " + vcodec + " " + z.W + "x" + z.H + " want " + fps, sent, pipe.ProcessIds);
-                await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", "own" }, { "path", "own capture · " + stats }, { "size", z.W + "x" + z.H }, { "cap", Math.Round(z.CapMs, 1) }, { "enc", 0 }, { "sent", sent }, { "want", fps }, { "codec", vcodec }, { "why", "" } } } });
+                await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> { { "via", "ffmpeg" }, { "path", f.Via }, { "size", f.W + "x" + f.H }, { "cap", 0 }, { "enc", 0 }, { "sent", Math.Round(sentFrames / secs, 1) }, { "want", fps }, { "codec", vcodec }, { "why", "" } } } });
                 sentFrames = 0;
             }
             return true;
@@ -789,15 +685,14 @@ namespace ActionTunnel.Desktop
                 case "u":
                     if (D(m, "rel") == 0) Move(D(m, "x"), D(m, "y")); // 0.7.6: with the pointer locked (games) the click stays where the game put it
                     int b = (int)D(m, "b"); bool down = Str(m, "t") == "d";
-                    if (down) meter.Command();
                     Mouse(b == 2 ? (down ? 0x0008u : 0x0010u) : b == 1 ? (down ? 0x0020u : 0x0040u) : (down ? 0x0002u : 0x0004u), 0);
                     break;
                 case "w": Mouse(0x0800, (int)(-D(m, "dy"))); if (D(m, "dx") != 0) Mouse(0x01000, (int)D(m, "dx")); break;
-                case "k": if (Str(m, "down") == "True") meter.Command(); Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
+                case "k": Key(Str(m, "code"), Str(m, "key"), Str(m, "down") == "True"); break;
                 case "mon": monitor = (int)D(m, "i"); force = true; ffRetry = DateTime.MinValue; zcRetry = DateTime.MinValue; break;
                 // 0.7.6: a fresh key frame (the viewer lost packets), relative mouse moves (games
                 // with the pointer locked), and game controllers
-                case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); pipe?.KeyFrame(); force = true; break;
+                case "kf": enc264?.KeyFrame(); ffc?.KeyFrame(); zc?.KeyFrame(); force = true; break;
                 case "r":
                     {
                         var i = new INPUT { type = 0 };

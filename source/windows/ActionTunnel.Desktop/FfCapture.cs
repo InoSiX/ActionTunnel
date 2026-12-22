@@ -222,7 +222,6 @@ namespace ActionTunnel.Desktop
 
         static string Short(string s) => s.Length > 160 ? s.Substring(0, 160) + "…" : s;
 
-        public int[] ProcessIds { get { try { var r = cur; return r == null ? new int[0] : new[] { r.P.Id }; } catch { return new int[0]; } } }
         /// <summary>The reason ffmpeg stopped, when it did.</summary>
         public string Error { get { var r = cur; return r == null ? "" : r.Err; } }
         /// <summary>True once ffmpeg stopped and no other is starting (the screen changed size, the desktop switched).</summary>
