@@ -510,7 +510,10 @@ func (m *mumbleConn) reader() error {
 			m.mu.Unlock()
 			gone := map[string]any{"t": "userGone", "session": sess}
 			if by != "" {
-				gone["by"], gone["reason"] = by, reason
+				gone["by"] = by
+			}
+			if reason != "" { // also without "by": the guest link ended
+				gone["reason"] = reason
 			}
 			m.out(gone)
 		case mTextMessage:

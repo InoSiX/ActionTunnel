@@ -33,3 +33,6 @@
 - **Manufacturer webpage** links to the maker's site (the device's own link, or a built-in list; nothing is looked up online). **Model webpage** and **Model number** are filled only when the device names them; without a model number Windows shows the IP address there, as before.
 - Web pages are also found on ports 8080, 8123, 8000, 8443, 5000, 5001, 81, 8888, 9000 and 3000.
 - **Edit details** on a device corrects its manufacturer, model or web page. The device list shows them too.
+
+## Voice: removing someone is shown to everyone
+- Removing someone from voice now tells everyone who was removed, by whom and the reason. Before, the Windows, Linux, DSM and web apps only said they "left", and Android put the line in the Chat tab without any sign. The removed person is told too, and is no longer brought back by a Watch Together room. Guests who leave because their link ended are shown that reason.

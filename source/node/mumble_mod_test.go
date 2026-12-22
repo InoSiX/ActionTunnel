@@ -142,6 +142,9 @@ func TestMumbleServerModeration(t *testing.T) {
 	if !wait(has(gb, func(m map[string]any) bool { return m["t"] == "userGone" && m["reason"] == "too loud" && m["by"] != "" })) {
 		t.Fatal("bob was not told why")
 	}
+	if !wait(has(gs, func(m map[string]any) bool { return m["t"] == "userGone" && m["reason"] == "too loud" && m["by"] != nil })) {
+		t.Fatal("the others were not told why")
+	}
 	if !wait(func() bool { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.sess[bob.session.Load()] == nil }) {
 		t.Fatal("bob still connected")
 	}

@@ -319,13 +319,18 @@ object NativeVoice {
             }
             "userGone" -> {
                 val s = m.optLong("session")
-                if (s == me && m.s("by").isNotEmpty()) {
+                val removed = m.s("by").isNotEmpty() || m.s("reason").isNotEmpty()
+                val how = (if (m.s("by").isNotEmpty()) " by ${m.s("by")}" else "") + (if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else "")
+                if (s == me && removed) {
                     // removed from voice by a moderator: say why, and do not reconnect
-                    val why = "${m.s("by")} removed you from voice" + if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else ""
-                    stop(); err = why; note(why); return
+                    val why = "You were removed from voice$how"
+                    stop(); err = why; note(why); popUp(why); return
                 }
                 users[s]?.let {
-                    note("${it.s("name")} " + if (m.s("by").isNotEmpty()) "was removed by ${m.s("by")}" + (if (m.s("reason").isNotEmpty()) ": ${m.s("reason")}" else "") else "left")
+                    val line = "${it.s("name")} " + if (removed) "was removed from voice$how" else "left"
+                    note(line)
+                    // a removal is shown to everyone, also away from the Chat tab
+                    if (removed) { unread++; popUp(line) }
                     if (it.optLong("channel") == myChannel()) Sounds.leave()
                 }
                 users.remove(s); talking.remove(s); hiddenShares.remove(s)
@@ -397,6 +402,8 @@ object NativeVoice {
         if (connected) send(jobj("t" to "vkey", "session" to session))
     }
 
+    /** Over whatever is open, also the watch room's own window. */
+    private fun popUp(t: String) = android.widget.Toast.makeText(AppState.ctx, t, android.widget.Toast.LENGTH_LONG).show()
     private fun note(t: String) { log.add(VoiceMsg("", t, sys = true)); trim() }
     private fun trim() { while (log.size > 300) log.removeAt(0) }
     /** Mumble text is HTML: shown as plain text. */
