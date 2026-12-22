@@ -575,7 +575,7 @@ body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;disp
 .xdev{display:inline-flex;color:#8fc1ff}.xdev.off{opacity:.45}
 .xbody.list{display:flex;flex-direction:column;gap:0;padding:4px 6px}
 .xpane{container-type:inline-size}.xrow{display:grid;grid-template-columns:26px minmax(0,1fr) 56px 72px 96px;align-items:center;gap:8px;height:30px;padding:0 6px;border-radius:5px;border:1px solid transparent;font-size:12.5px}
-.xrow:hover:not(.xhead){background:var(--xhov)}.xrow.xhead{color:var(--xmuted);font-size:11.5px;height:26px;border-bottom:1px solid var(--xline);border-radius:0;position:sticky;top:-4px;background:var(--xpane);z-index:1}.xrow .r{text-align:right}.xrow .xic{justify-content:center}
+.xrow.xhead{color:var(--xmuted);font-size:11.5px;height:26px;border-bottom:1px solid var(--xline);border-radius:0;position:sticky;top:-4px;background:var(--xpane);z-index:1}.xrow .r{text-align:right}.xrow .xic{justify-content:center}
 .xrow .xpage b{display:none}
 @container (max-width:340px){.xrow{grid-template-columns:26px minmax(0,1fr) 72px}.xrow>:nth-child(3),.xrow>:nth-child(5){display:none}}
 .xinfo{background:var(--xinfo);overflow:auto;padding:12px 14px;border-left:1px solid var(--xline)}

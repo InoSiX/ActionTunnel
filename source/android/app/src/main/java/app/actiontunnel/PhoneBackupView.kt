@@ -350,7 +350,7 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
                 }
             }
             else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(l.size) { i -> ItemRow(dst, kind, l[i], thread != null, onThread); HorizontalDivider() }
+                items(l.size) { i -> Box(Modifier.fillMaxWidth().tableRow(i)) { ItemRow(dst, kind, l[i], thread != null, onThread) } }
                 if (total > l.size) item { Text("Showing ${l.size} of $total. Search to find the rest.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(8.dp)) }
             }
         }

@@ -2,6 +2,18 @@
 
 package app.actiontunnel
 
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -127,10 +139,83 @@ fun warnC() = Status.warn(Theme.dark)
 fun crit() = Status.crit(Theme.dark)
 
 @Composable
-fun Card(modifier: Modifier = Modifier, padding: Int = 16, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+fun Card(modifier: Modifier = Modifier, padding: Int = 16, row: Int = -1, content: @Composable ColumnScope.() -> Unit) {
+    // [row]: this card is that row of a list, so every other one is tinted and a mouse lights it up
+    val src = remember { MutableInteractionSource() }
+    val hover by src.collectIsHoveredAsState()
+    val base = MaterialTheme.colorScheme.surface
+    val color = when {
+        row >= 0 && hover -> MaterialTheme.colorScheme.primary.copy(alpha = GLOW).compositeOver(base)
+        row % 2 == 1 -> MaterialTheme.colorScheme.onSurface.copy(alpha = STRIPE).compositeOver(base)
+        else -> base
+    }
+    Surface(modifier.fillMaxWidth().then(if (row >= 0) Modifier.hoverable(src) else Modifier), shape = RoundedCornerShape(16.dp), color = color,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (row >= 0 && hover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
         Column(Modifier.padding(padding.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+private const val STRIPE = 0.06f
+private const val GLOW = 0.17f
+
+/** Row [i] of a lazy list: every other row is tinted, and the row under a mouse glows. */
+@Composable
+fun Modifier.tableRow(i: Int): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val hover by src.collectIsHoveredAsState()
+    val accent = MaterialTheme.colorScheme.primary
+    val fill = when {
+        hover -> accent.copy(alpha = GLOW)
+        i % 2 == 1 -> MaterialTheme.colorScheme.onSurface.copy(alpha = STRIPE)
+        else -> Color.Transparent
+    }
+    return hoverable(src).background(fill).then(if (hover) Modifier.border(1.dp, accent.copy(alpha = 0.75f)) else Modifier)
+}
+
+/**
+ * A table of rows: a frame, a line between rows, every other row tinted and the row under a
+ * mouse glowing. Each thing [content] emits is one row, so a row of two parts goes in a Column.
+ */
+@Composable
+fun Rows(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val stripe = MaterialTheme.colorScheme.onSurface.copy(alpha = STRIPE)
+    val accent = MaterialTheme.colorScheme.primary
+    val line = MaterialTheme.colorScheme.outline
+    val shape = RoundedCornerShape(10.dp)
+    // top and bottom of each row, filled in by the layout and read when drawing
+    val bounds = remember { ArrayList<IntRange>() }
+    var pointer by remember { mutableFloatStateOf(-1f) }
+    Layout(content, modifier.fillMaxWidth().clip(shape).border(1.dp, line, shape)
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent()
+                    val c = e.changes.first()
+                    pointer = if (e.type == PointerEventType.Exit || c.type != PointerType.Mouse) -1f else c.position.y
+                }
+            }
+        }
+        .drawBehind {
+            bounds.forEachIndexed { i, r ->
+                val top = Offset(0f, r.first.toFloat())
+                val area = Size(size.width, (r.last - r.first).toFloat())
+                if (i % 2 == 1) drawRect(stripe, top, area)
+                if (i > 0) drawLine(line.copy(alpha = 0.6f), top, Offset(size.width, top.y), 1.dp.toPx())
+                if (pointer >= r.first && pointer < r.last) {
+                    drawRect(accent.copy(alpha = GLOW), top, area)
+                    drawRect(accent.copy(alpha = 0.75f), top, area, style = Stroke(1.5.dp.toPx()))
+                }
+            }
+        }) { measurables, constraints ->
+        val side = 10.dp.roundToPx()
+        val pad = 6.dp.roundToPx()
+        val width = constraints.maxWidth
+        val inner = (width - 2 * side).coerceAtLeast(0)
+        val placed = measurables.map { it.measure(Constraints(minWidth = inner, maxWidth = inner)) }.filter { it.height > 0 }
+        bounds.clear()
+        var y = 0
+        placed.forEach { bounds.add(y..(y + it.height + 2 * pad)); y += it.height + 2 * pad }
+        layout(width, y) { placed.forEachIndexed { i, p -> p.place(side, bounds[i].first + pad) } }
     }
 }
 

@@ -472,10 +472,12 @@ fun VpnScreen() {
                 }
                 if (Vpn.state == "on") {
                     Spacer(Modifier.size(8.dp))
-                    KV("Address", Vpn.info.s("address"))
-                    KV("Server", Vpn.endpoint)
-                    KV("Traffic", "↓ ${bytes(Vpn.rx)}   ↑ ${bytes(Vpn.tx)}")
-                    KV("Last handshake", if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "none yet", if (Vpn.handshake > 0) good() else warnC())
+                    Rows {
+                        KV("Address", Vpn.info.s("address"))
+                        KV("Server", Vpn.endpoint)
+                        KV("Traffic", "↓ ${bytes(Vpn.rx)}   ↑ ${bytes(Vpn.tx)}")
+                        KV("Last handshake", if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "none yet", if (Vpn.handshake > 0) good() else warnC())
+                    }
                 }
             }
         }

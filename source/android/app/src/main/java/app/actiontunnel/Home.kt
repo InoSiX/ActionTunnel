@@ -408,10 +408,12 @@ fun DeviceInfo(n: JSONObject) {
     val m = Metrics.cache[n.s("id")]
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (n.s("desc").isNotEmpty()) Text(n.s("desc"), fontSize = 14.sp)
-        KV("Status", if (n.b("online")) "Online" else "Asleep · seen ${ago(n.l("lastSeen"))}")
-        n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
-        if (m != null) KV("Up for", dur(m.l("uptime")))
-        KV("System", n.s("os"))
+        Rows {
+            KV("Status", if (n.b("online")) "Online" else "Asleep · seen ${ago(n.l("lastSeen"))}")
+            n.a("nets").objs().firstOrNull()?.let { KV("Address", it.s("ip")) }
+            if (m != null) KV("Up for", dur(m.l("uptime")))
+            KV("System", n.s("os"))
+        }
         var upd by remember { mutableStateOf(false) }
         KV("Action Tunnel", n.s("version")) {
             TextButton({ upd = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 0.dp)) { Text("Update…") }
@@ -420,9 +422,11 @@ fun DeviceInfo(n: JSONObject) {
         var history by remember { mutableStateOf(false) }
         if (canSeePower(n.s("id"))) TextButton({ history = true }, contentPadding = PaddingValues(0.dp)) { Text("Power history") }
         if (history) PowerHistoryDialog(n) { history = false }
-        KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
-        if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
-        if (n.b("relay")) KV("Role", "Cluster Master (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
+        Rows {
+            KV("Wake-on-LAN", if (n.b("noWake")) "Turned off on this device" else wakeLabel(n.s("wake")))
+            if (n.s("staleOf").isNotEmpty()) Text("This looks like an old entry of ${AppState.nodeName(n.s("staleOf"))}, left when it was set up again. Remove it in More › Admin › Devices.", color = warnC(), fontSize = 13.sp)
+            if (n.b("relay")) KV("Role", "Cluster Master (reaches the others for you)") else if (n.s("kind") == "agent") KV("Role", "Always-on agent")
+        }
         Row {
             if (n.s("webUi").isNotEmpty()) TextButton({ openWebUI(n) }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Web interface") }
             if (AppState.can("devices.config", n.s("id"))) TextButton({ openDeviceSettings(n.s("id")) }) { Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Settings") }
@@ -581,18 +585,20 @@ fun TileDetail(id: String, kind: String, onDismiss: () -> Unit) {
                 "temp", "tempGraph" -> {
                     Spark(h.map { it.temp }, 100.0, 70)
                     Metrics.sensors(m, "temp").filter { it.d("value") in 1.0..149.0 }.groupBy { tempGroup(it) }.forEach { (g, l) ->
-                        SmallTitle(g); l.forEach { s -> KV(s.s("name"), temp(s.d("value")), tempColor(s.d("value"))) }
+                        SmallTitle(g); Rows { l.forEach { s -> KV(s.s("name"), temp(s.d("value")), tempColor(s.d("value"))) } }
                     }
                 }
-                "fan" -> Metrics.sensors(m, "fan").forEach { KV(fanName(id, it.s("name")), "${it.d("value").toInt()} rpm") }
-                "disk" -> m.a("disks").objs().forEach { d ->
+                "fan" -> Rows { Metrics.sensors(m, "fan").forEach { KV(fanName(id, it.s("name")), "${it.d("value").toInt()} rpm") } }
+                "disk" -> Rows { m.a("disks").objs().forEach { d -> Column {
                     KV("${d.s("name")} ${d.s("label")}", "${bytes(d.d("total") - d.d("free"))} of ${bytes(d.d("total"))}")
                     Bar(if (d.d("total") > 0) (d.d("total") - d.d("free")) / d.d("total") else 0.0)
-                }
+                } } }
                 "net", "netGraph" -> {
                     Text("↓ ${rate(m.d("rx"))}  ↑ ${rate(m.d("tx"))}", fontWeight = FontWeight.SemiBold)
                     Spark(h.map { it.net }, (h.maxOfOrNull { it.net } ?: 1.0).coerceAtLeast(1.0), 70)
-                    m.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name"), "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                    Rows {
+                        m.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name"), "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                    }
                 }
             }
         }
@@ -707,8 +713,10 @@ fun MonitorScreen() {
                 Fold("mem", "Memory", "${bytes(x.d("memUsed"))} / ${bytes(x.d("memTotal"))}") {
                     Bar(Metrics.memPct(x) / 100)
                     val e = x.o("mem")
-                    KV("Available", bytes(e.d("available")))
-                    if (e.has("commitLimit")) KV("Committed", "${bytes(e.d("commitUsed"))} of ${bytes(e.d("commitLimit"))}")
+                    Rows {
+                        KV("Available", bytes(e.d("available")))
+                        if (e.has("commitLimit")) KV("Committed", "${bytes(e.d("commitUsed"))} of ${bytes(e.d("commitLimit"))}")
+                    }
                 }
             }
         }
@@ -729,14 +737,16 @@ fun MonitorScreen() {
                     Fold("temps", "Temperatures", temps.maxOf { it.d("value") }.let { "max " + temp(it) }) {
                         temps.groupBy { tempGroup(it) }.toSortedMap(compareBy { listOf("CPU", "GPU", "Disks", "Motherboard", "Other").indexOf(it) }).forEach { (g, l) ->
                             Fold("temps.$g", g, temp(l.maxOf { it.d("value") }), sub = true) {
-                                l.forEach { s -> KV(tempName(node, s.s("name")).ifEmpty { s.s("hw") }, temp(s.d("value")), tempColor(s.d("value"))) }
+                                Rows {
+                                    l.forEach { s -> KV(tempName(node, s.s("name")).ifEmpty { s.s("hw") }, temp(s.d("value")), tempColor(s.d("value"))) }
+                                }
                             }
                         }
                     }
                 }
             }
             if (sec("fans") && fans.isNotEmpty()) item {
-                Card(padding = 12) { Fold("fans", "Fans") { fans.forEach { KV(fanName(node, it.s("name")), "${it.d("value").toInt()} rpm") } } }
+                Card(padding = 12) { Fold("fans", "Fans") { Rows { fans.forEach { KV(fanName(node, it.s("name")), "${it.d("value").toInt()} rpm") } } } }
             }
         }
         val gpu = x.a("sensors").objs().filter { Regex("gpu|nvidia|radeon", RegexOption.IGNORE_CASE).containsMatchIn(it.s("hw")) }
@@ -744,19 +754,23 @@ fun MonitorScreen() {
             Card(padding = 12) {
                 Fold("gpu", "GPU", gpu.firstOrNull { it.s("kind") == "load" }?.let { pct(it.d("value")) } ?: "") {
                     Text(gpu.first().s("hw"), color = muted(), fontSize = 12.sp)
-                    gpu.filter { it.s("kind") == "load" }.take(3).forEach { KV(it.s("name"), pct(it.d("value"))) }
-                    gpu.filter { it.s("kind") == "temp" }.forEach { KV(it.s("name"), temp(it.d("value")), tempColor(it.d("value"))) }
+                    Rows {
+                        gpu.filter { it.s("kind") == "load" }.take(3).forEach { KV(it.s("name"), pct(it.d("value"))) }
+                        gpu.filter { it.s("kind") == "temp" }.forEach { KV(it.s("name"), temp(it.d("value")), tempColor(it.d("value"))) }
+                    }
                 }
             }
         }
         if (sec("disks")) item {
             Card(padding = 12) {
                 Fold("disks", "Disks") {
-                    x.a("disks").objs().forEach { d ->
+                    Rows { x.a("disks").objs().forEach { d ->
                         val u = if (d.d("total") > 0) (d.d("total") - d.d("free")) / d.d("total") else 0.0
+                        Column {
                         KV("${d.s("name")} ${d.s("label")}", "${bytes(d.d("total") - d.d("free"))} of ${bytes(d.d("total"))}")
                         Bar(u)
-                    }
+                        }
+                    } }
                     x.a("physDisks").objs().forEach { p ->
                         // SMART status sits beside the drive name
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -773,19 +787,23 @@ fun MonitorScreen() {
         if (sec("net")) item {
             Card(padding = 12) {
                 Fold("net", "Network", "↓ ${rate(x.d("rx"))}  ↑ ${rate(x.d("tx"))}") {
-                    x.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name") + if (a.l("speed") > 0) " · ${a.l("speed") / 1_000_000} Mb" else "", "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                    Rows {
+                        x.a("adapters").objs().filter { it.b("up") }.forEach { a -> KV(a.s("name") + if (a.l("speed") > 0) " · ${a.l("speed") / 1_000_000} Mb" else "", "↓ ${rate(a.d("rx"))} ↑ ${rate(a.d("tx"))}") }
+                    }
                 }
             }
         }
         if (sec("sys")) item {
             Card(padding = 12) {
                 Fold("sys", "System") {
-                    KV("System", "${x.s("os")} · ${x.s("arch")}"); KV("Up for", dur(x.l("uptime")))
-                    if (x.o("sys").has("rebootPending")) KV("Restart pending", if (x.o("sys").b("rebootPending")) "Yes" else "No", if (x.o("sys").b("rebootPending")) warnC() else Color.Unspecified)
-                    val users = x.o("sys").a("users")
-                    if (users.length() > 0) KV("Signed in", (0 until users.length()).joinToString { i -> users.optJSONObject(i)?.s("user") ?: users.optString(i) })
-                    val w = AppState.nodeObj()?.s("wake") ?: x.s("wake")
-                    KV("Wake-on-LAN", wakeLabel(w))
+                    Rows {
+                        KV("System", "${x.s("os")} · ${x.s("arch")}"); KV("Up for", dur(x.l("uptime")))
+                        if (x.o("sys").has("rebootPending")) KV("Restart pending", if (x.o("sys").b("rebootPending")) "Yes" else "No", if (x.o("sys").b("rebootPending")) warnC() else Color.Unspecified)
+                        val users = x.o("sys").a("users")
+                        if (users.length() > 0) KV("Signed in", (0 until users.length()).joinToString { i -> users.optJSONObject(i)?.s("user") ?: users.optString(i) })
+                        val w = AppState.nodeObj()?.s("wake") ?: x.s("wake")
+                        KV("Wake-on-LAN", wakeLabel(w))
+                    }
                 }
             }
         }
@@ -908,19 +926,21 @@ fun PhoneCard() {
             Text("${p.s("model")} · Android ${p.s("android")} · app ${p.s("app")}", color = muted(), fontSize = 12.sp)
             if (b.i("percent", -1) >= 0) {
                 Bar(b.i("percent") / 100.0, warnAt = 2.0) // a full battery is good: never red
-                KV("Battery", "${b.i("percent")}%" + (if (b.b("charging")) ", charging" + (if (b.s("plug").isNotEmpty()) " (${b.s("plug")})" else "") else "") + " · " + temp(b.d("temp")),
-                    if (b.i("percent") < 15 && !b.b("charging")) crit() else Color.Unspecified)
-                KV("Battery health", cap(b.s("health")), if (b.s("health") != "good") warnC() else Color.Unspecified)
-            }
-            if (st.d("total") > 0) { KV("Storage", "${Math.round(100 * (st.d("total") - st.d("free")) / st.d("total"))}% used · ${bytes(st.d("total") - st.d("free"))} of ${bytes(st.d("total"))}"); Bar((st.d("total") - st.d("free")) / st.d("total")) }
-            if (mem.d("total") > 0) KV("Memory", "${bytes(mem.d("total") - mem.d("available"))} of ${bytes(mem.d("total"))}" + if (mem.b("low")) " (low)" else "", if (mem.b("low")) warnC() else Color.Unspecified)
-            KV("Network", net.s("type") + (if (net.has("rssi")) " · ${net.i("rssi")} dBm · ${net.i("linkMbps")} Mb/s" + (if (net.s("ghz").isNotEmpty()) " · ${net.s("ghz")} GHz" else "") else "") + if (net.b("metered")) " · metered" else "")
-            if (net.has("rx")) KV("Traffic now", "↓ ${rate(net.d("rx"))}  ↑ ${rate(net.d("tx"))}")
-            KV("Action Tunnel used", "↓ ${bytes(net.d("appRx"))}  ↑ ${bytes(net.d("appTx"))}")
-            KV("Reaches the cluster", (when (site.s("path")) { "LAN" -> "home network"; "relay" -> "through the Cluster Master"; "" -> "—"; else -> site.s("path") }) + if (site.s("via").isNotEmpty()) " · ${site.s("via")}" else "")
-            KV("VPN", cap(site.s("vpn")))
-            KV("Power", listOfNotNull(if (p.b("powerSave")) "battery saver on" else null, "heat ${p.s("thermal")}").joinToString(" · "), if (p.s("thermal") in listOf("severe", "critical", "shutdown")) crit() else Color.Unspecified)
-            KV("Up for", dur(p.l("uptime")))
+                Rows {
+                    KV("Battery", "${b.i("percent")}%" + (if (b.b("charging")) ", charging" + (if (b.s("plug").isNotEmpty()) " (${b.s("plug")})" else "") else "") + " · " + temp(b.d("temp")),
+                        if (b.i("percent") < 15 && !b.b("charging")) crit() else Color.Unspecified)
+                    KV("Battery health", cap(b.s("health")), if (b.s("health") != "good") warnC() else Color.Unspecified)
+                }
+                if (st.d("total") > 0) { KV("Storage", "${Math.round(100 * (st.d("total") - st.d("free")) / st.d("total"))}% used · ${bytes(st.d("total") - st.d("free"))} of ${bytes(st.d("total"))}"); Bar((st.d("total") - st.d("free")) / st.d("total")) }
+                if (mem.d("total") > 0) KV("Memory", "${bytes(mem.d("total") - mem.d("available"))} of ${bytes(mem.d("total"))}" + if (mem.b("low")) " (low)" else "", if (mem.b("low")) warnC() else Color.Unspecified)
+                KV("Network", net.s("type") + (if (net.has("rssi")) " · ${net.i("rssi")} dBm · ${net.i("linkMbps")} Mb/s" + (if (net.s("ghz").isNotEmpty()) " · ${net.s("ghz")} GHz" else "") else "") + if (net.b("metered")) " · metered" else "")
+                if (net.has("rx")) KV("Traffic now", "↓ ${rate(net.d("rx"))}  ↑ ${rate(net.d("tx"))}")
+                KV("Action Tunnel used", "↓ ${bytes(net.d("appRx"))}  ↑ ${bytes(net.d("appTx"))}")
+                KV("Reaches the cluster", (when (site.s("path")) { "LAN" -> "home network"; "relay" -> "through the Cluster Master"; "" -> "—"; else -> site.s("path") }) + if (site.s("via").isNotEmpty()) " · ${site.s("via")}" else "")
+                KV("VPN", cap(site.s("vpn")))
+                KV("Power", listOfNotNull(if (p.b("powerSave")) "battery saver on" else null, "heat ${p.s("thermal")}").joinToString(" · "), if (p.s("thermal") in listOf("severe", "critical", "shutdown")) crit() else Color.Unspecified)
+                KV("Up for", dur(p.l("uptime")))
+                }
         }
     }
 }

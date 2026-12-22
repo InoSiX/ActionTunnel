@@ -214,14 +214,16 @@ fun NetMapScreen() {
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 val v = d.optJSONObject("vpn") ?: JSONObject()
-                KV("Cluster address", d.s("entry").ifEmpty { "none" }, if (d.s("entry").isEmpty()) bad else Color.Unspecified)
-                KV("Cluster Master", d.s("holderName"))
-                KV("VPN", when {
-                    v.b("off") -> "Turned off for the cluster"
-                    v.b("running") -> "Running on ${d.s("holderName")}: hands out ${v.s("net")} (${v.i("clients", 0)} registered)"
-                    v.b("known") -> "Not running" + if (v.s("err").isNotEmpty()) ": ${v.s("err")}" else ""
-                    else -> "Unknown"
-                }, if (v.b("running")) good else if (v.b("off")) Color.Unspecified else warn)
+                Rows {
+                    KV("Cluster address", d.s("entry").ifEmpty { "none" }, if (d.s("entry").isEmpty()) bad else Color.Unspecified)
+                    KV("Cluster Master", d.s("holderName"))
+                    KV("VPN", when {
+                        v.b("off") -> "Turned off for the cluster"
+                        v.b("running") -> "Running on ${d.s("holderName")}: hands out ${v.s("net")} (${v.i("clients", 0)} registered)"
+                        v.b("known") -> "Not running" + if (v.s("err").isNotEmpty()) ": ${v.s("err")}" else ""
+                        else -> "Unknown"
+                    }, if (v.b("running")) good else if (v.b("off")) Color.Unspecified else warn)
+                }
             }
         }
         val cf = d?.a("conflicts")?.objs() ?: emptyList()

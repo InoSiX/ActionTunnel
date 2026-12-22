@@ -636,8 +636,10 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
     AppDialog(onDismissRequest = onDismiss, title = { Text("Update ${n.s("name")}") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // both versions in one column, so they line up
-            KV("Installed", n.s("version"), if (avail) warnC() else if (latest.isNotEmpty()) good() else androidx.compose.ui.graphics.Color.Unspecified)
-            KV("Latest", if (u == null && err.isEmpty()) "checking…" else latest.ifEmpty { "–" }, if (avail) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)
+            Rows {
+                KV("Installed", n.s("version"), if (avail) warnC() else if (latest.isNotEmpty()) good() else androidx.compose.ui.graphics.Color.Unspecified)
+                KV("Latest", if (u == null && err.isEmpty()) "checking…" else latest.ifEmpty { "–" }, if (avail) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 when {
                     e.isNotEmpty() -> Pill("Couldn't check", crit())
