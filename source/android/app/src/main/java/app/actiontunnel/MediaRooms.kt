@@ -219,7 +219,8 @@ fun MediaPicker(title: String, ok: String, allowNone: Boolean, askName: Boolean,
         entries = null
         entries = try {
             val e = AppState.api("GET", "/api/fs/list?loc=" + enc(here)).a("entries").objs()
-            e.filter { it.b("dir") && SysDirs.ok(it) }.sortedBy { it.s("name").lowercase() } + e.filter { !it.b("dir") && Rooms.media(it.s("name")) }.sortedBy { it.s("name").lowercase() }
+            val nas = SysDirs.isNasLoc(here)
+            e.filter { it.b("dir") && SysDirs.ok(it, nas) }.sortedBy { it.s("name").lowercase() } + e.filter { !it.b("dir") && Rooms.media(it.s("name")) }.sortedBy { it.s("name").lowercase() }
         } catch (x: Exception) { lerr = x.message ?: ""; emptyList() }
     }
     AppDialog(onDismissRequest = onDismiss, title = { Text(title) },

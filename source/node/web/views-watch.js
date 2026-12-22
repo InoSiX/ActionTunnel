@@ -170,7 +170,7 @@ async function wtPick(title,ok,allowNone,askName){
      const res=await api("/api/fs/list?loc="+encodeURIComponent(myLoc));
      if(my!==gen||loc!==myLoc)return;
      loading=false;cached=!!res.cached;vthumbs=!!res.vthumbs;
-     const all=(res.entries||[]).filter(sysOK);
+     const all=(res.entries||[]).filter(sysFilter(locNas(myLoc)));
      const ds=all.filter(x=>x.dir).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));
      const fs=all.filter(x=>!x.dir&&wtMedia(x.name)).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));
      ents=ds.concat(fs);

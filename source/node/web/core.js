@@ -125,11 +125,14 @@ document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest
 // are hidden in every place that browses folders, unless the "Hide NAS system folders" box is cleared.
 // One setting for all of them (kept in this browser), on by default.
 const SYSDIRS=new Set(["#recycle","#snapshot",".@__thumb",".@__qini",".@upload_cache","$RECYCLE.BIN","System Volume Information","lost+found",".TemporaryItems",".AppleDouble",".Trashes",".fseventsd",".Spotlight-V100",".streams"]);
-function isSysDir(n){return !!n&&(n[0]==="@"||SYSDIRS.has(n))}
+// after 1.0.5: "@…" folders are a NAS's own, so they are only hidden there, and the box only shows
+// while a NAS (the device, or storage on the network) is what is being browsed
+function locNas(loc){const p=(loc||"").split("/");if(p[0]==="s"){const s=((S.site||{}).storage||[]).find(x=>x.id===p[1]);return !s||s.type!=="cloud"}return p[0]==="n"&&!!isNas(nodeById(p[1]))}
+function isSysDir(n,nas){return !!n&&((nas&&n[0]==="@")||SYSDIRS.has(n))}
 function sysHide(){try{return localStorage.getItem("at_hide_sys")!=="0"}catch(e){return true}}
 function sysSet(on){try{localStorage.setItem("at_hide_sys",on?"1":"0")}catch(e){}}
-// keeps an entry (a name, or {name, dir|isDir}) unless it is a hidden system folder
-function sysOK(e){if(!sysHide())return true;if(typeof e==="string")return !isSysDir(e);return !(e&&(e.dir||e.isDir)&&isSysDir(e.name))}
+// a filter that keeps an entry (a name, or {name, dir|isDir}) unless it is a hidden system folder
+function sysFilter(nas){return e=>{if(!sysHide())return true;if(typeof e==="string")return !isSysDir(e,nas);return !(e&&(e.dir||e.isDir)&&isSysDir(e.name,nas))}}
 function sysChkHTML(id){return `<label class="chk xs" title="Hides @eaDir, @tmp, #recycle, #snapshot and other folders the NAS keeps for itself"><input type="checkbox" data-sysdirs ${id?`id="${id}"`:""} ${sysHide()?"checked":""}><span>Hide NAS system folders</span></label>`}
 // wires every "Hide NAS system folders" box under root; redraw runs after a change
 function sysChkWire(root,redraw){root.querySelectorAll("[data-sysdirs]").forEach(c=>c.onchange=()=>{sysSet(c.checked);document.querySelectorAll("[data-sysdirs]").forEach(o=>o.checked=c.checked);redraw&&redraw()})}
@@ -145,12 +148,12 @@ async function folderPick(inp,cfg){const base=cfg.loc||(cfg.base?((document.getE
  const d=document.createElement("dialog");d.className="fpick";document.body.appendChild(d);
  let cur=cfg.abs?(inp.value||"").trim():(inp.value||"").replace(/^[\\/]+|[\\/]+$/g,""),sep="/",tries=0,last=null;
  const close=()=>{d.close();d.remove();if(cfg.onClose)cfg.onClose()};
- const draw=()=>{const {dirs:all,roots,err}=last;const dirs=roots?all:all.filter(sysOK);const hid=all.length-dirs.length;
+ const draw=()=>{const {dirs:all,roots,err}=last;const nas=cfg.abs?!!isNas(nodeById(cfg.node||(S.me||{}).node)):locNas(base),dirs=roots?all:all.filter(sysFilter(nas));const hid=all.length-dirs.length;
   const where=cfg.abs?(cur||"This device's drives"):((typeof locLabel==="function"?locLabel(base):base)+(cur?" › "+cur.split("/").join(" › "):""));
   d.innerHTML=`<div class="dh"><h3>${esc(cfg.title||"Choose a folder")}</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
    <div class="db">${cfg.intro?`<p class="small muted" style="margin-top:0">${esc(cfg.intro)}</p>`:""}<div class="row nowrap" style="gap:6px"><button class="btn sm ghost" data-up ${(!cur)?"disabled":""} title="Up">${svg("up",14)}</button><b class="small ell grow" title="${esc(where)}">${esc(where)}</b><button class="btn sm ghost" data-mk ${cfg.abs&&!cur?"disabled":""} title="New folder in here">${svg("folderplus",14)} New folder</button></div>
    ${err?`<p class="crit small">${esc(err)}</p>`:""}<div class="col fplist" style="gap:2px">${dirs.length?dirs.map(x=>`<button type="button" class="btn ghost" style="justify-content:flex-start" data-d="${esc(x)}">${svg(roots?"disk":"folder",16)}<span class="ell">${esc(x)}</span></button>`).join(""):'<p class="empty small">No folders in here.</p>'}</div>
-   <div class="row" style="justify-content:space-between;margin-top:6px">${sysChkHTML()}${hid?`<span class="xs muted">${hid} system folder${hid===1?"":"s"} hidden</span>`:""}</div></div>
+   ${nas?`<div class="row" style="justify-content:space-between;margin-top:6px">${sysChkHTML()}${hid?`<span class="xs muted">${hid} system folder${hid===1?"":"s"} hidden</span>`:""}</div>`:""}</div>
    <div class="df">${cfg.noCancel?"":`<button class="btn" data-x>Cancel</button>`}<button class="btn pri" data-ok ${cfg.abs&&!cur?"disabled":""}>Use ${cur?"this folder":"the top"}</button></div>`;
   d.querySelectorAll("[data-x]").forEach(b=>b.onclick=close);
   sysChkWire(d,draw);

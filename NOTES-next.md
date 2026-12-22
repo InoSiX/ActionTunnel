@@ -18,3 +18,6 @@
 - **Startup apps** on a Raspberry Pi or other Linux device is no longer empty: services, desktop autostart entries, desktop session lines, crontab `@reboot` lines and `/etc/rc.local` (shown only). **Show Raspberry Pi OS services** (off) adds what came with the system.
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
+
+## Files
+- **Hide NAS system folders** is only shown while a NAS (a Synology or network storage) is being browsed: the source or the destination. Folders starting with "@" are only hidden on a NAS, so on a PC or a phone they are always listed.
