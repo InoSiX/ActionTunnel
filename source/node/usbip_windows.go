@@ -8,6 +8,7 @@ package main
 // device's Programs list.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,51 +284,15 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 	if exe == "" {
 		return nil, errors.New("usbip-win2 is not installed on this PC")
 	}
-	try := func(host string, port int, args ...string) (net.Conn, string, error) {
-		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err != nil {
-			return nil, "", err
-		}
-		defer ln.Close()
-		got := make(chan net.Conn, 1)
-		go func() {
-			if c, err := ln.Accept(); err == nil {
-				got <- c
-			}
-		}()
-		c := exec.Command(exe, append([]string{"attach", "-r", host}, append(args, "-b", busid)...)...)
+	conn, out, err := usbAttachVia(stream, mode, 30*time.Second, func(ctx context.Context, host string, port int) ([]byte, error) {
+		c := exec.CommandContext(ctx, exe, usbipWin2Args(host, port, busid)...)
+		c.WaitDelay = 2 * time.Second
 		hideWindow(c)
-		out, err := c.CombinedOutput()
-		select {
-		case conn := <-got:
-			if err != nil {
-				conn.Close()
-				return nil, "", fmt.Errorf("usbip-win2: %s", strings.TrimSpace(string(out)))
-			}
-			return conn, string(out), nil
-		case <-time.After(2 * time.Second):
-		}
-		if err == nil {
-			err = errors.New("usbip-win2 did not connect")
-		}
-		return nil, "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
-	}
-	// usbip.exe's --tcp-port where it has one; else the standard port on a spare loopback address
-	var conn net.Conn
-	out, err := "", errors.New("no free local port")
-	if ln, e := net.Listen("tcp", "127.0.0.1:0"); e == nil {
-		port := ln.Addr().(*net.TCPAddr).Port
-		ln.Close()
-		conn, out, err = try("127.0.0.1", port, "--tcp-port", strconv.Itoa(port))
-	}
-	for i := 2; conn == nil && i < 6; i++ {
-		conn, out, err = try(fmt.Sprintf("127.0.0.%d", i), 3240)
-	}
-	if conn == nil {
+		return c.CombinedOutput()
+	})
+	if err != nil {
 		return nil, err
 	}
-	usbTune(conn, mode)
-	go pipe(conn, conn, stream)
 	port := ""
 	if m := usbipAttachedPort.FindStringSubmatch(out); m != nil {
 		port = m[1]
