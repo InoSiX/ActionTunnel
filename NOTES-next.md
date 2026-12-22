@@ -4,3 +4,6 @@
 
 ## Phone screen sound
 - Opening a phone's screen from a PC or a browser now plays what the phone plays (videos, games, music), with the same speaker button, volume and "Play the phone's sound here" switch as a PC's screen. Calls, and apps that forbid it, stay silent, as Android decides; Action Tunnel's own sound is never sent. Needs the microphone allowed for Action Tunnel on the phone (Android asks it for sound capture), and both the phone app and the device holding the session updated.
+
+- Action Tunnel VNC: after **Connect** the Windows app used to say only "Opening VNC to …" (it knows it started a viewer, not whether it connected). Now the page asks the Pi: **VNC connected to …** once the viewer has the screen, the reason when it got there and failed (for example the Pi can't see its screen), or, after 15 seconds with nothing arriving, the address to use in another viewer and **Choose VNC viewer…**. The Pi also logs each viewer that arrives.
+- Windows app: a VNC server program (TigerVNC's winvnc4.exe, TightVNC's tvnserver.exe …) is never used as the VNC viewer. If one was saved with **Choose VNC viewer…**, it is forgotten and the installed viewer opens instead; choosing one now says it is a server. Before, Connect started the server, said "Opening VNC to …" and nothing appeared.

@@ -1150,6 +1150,7 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
  if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the cluster.</p>`,cancel:"Close"});return}
+ let t0=0;if(r.port==="5900"&&n.vnc&&n.vnc.builtin){try{t0=((await api("/api/vnc/builtin",undefined,undefined,id)).state.last||{}).at||0}catch(e){}}
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port,mode:r.port==="5900"&&n.vnc&&n.vnc.builtin&&typeof vncMode==="function"?vncMode(n):""});
  const wv=window.chrome&&window.chrome.webview;
  if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}
@@ -1158,13 +1159,23 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
  // RSA-AES or VeNCrypt) is opened in TigerVNC or RealVNC Viewer: TightVNC Viewer can't sign in
  const uo=r.port==="5900"&&!!(n.vnc&&n.vnc.auth==="user");
  if(wv&&o.port&&r.port==="5900"){const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("vnc:"+rid+":"+o.address+(uo?":u":""));setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},6000)});
-  if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);return}}
+  if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);if(n.vnc&&n.vnc.builtin)vncWatch(n,o.address,t0);return}}
  const url=URL.createObjectURL(new Blob([o.rdp],{type:"application/x-rdp"}));
  try{await dialog({title:"Remote desktop · "+n.name,cancel:"Done",body:`<p class="small">${r.port==="3389"?`Open the connection file, or start Remote Desktop Connection (mstsc) and connect to:`:`Point your VNC viewer at:`}</p>${copyField("Address",o.address,o.address)}
   ${r.port==="3389"?`<a class="btn pri" id="rdpdl" download="${esc(n.name)}.rdp" href="${esc(safeUrl(url))}" style="align-self:flex-start">Download the connection file</a>`:`${wv?`<button class="btn pri" type="button" id="vncpick" style="align-self:flex-start">Choose VNC viewer…</button>`:`<a class="btn pri" href="vnc://${esc(o.address)}" style="align-self:flex-start">Open in my VNC viewer</a>`}${uo?`<p class="xs muted">${esc(n.name)} signs in with its user name and password (${esc((n.vnc&&n.vnc.server)||"VNC")}), which TightVNC Viewer and UltraVNC can't do. Install <a href="https://github.com/TigerVNC/tigervnc/releases" target="_blank" rel="noopener noreferrer">TigerVNC Viewer</a> (not TigerVNC Server) or <a href="https://www.realvnc.com/en/connect/download/viewer/" target="_blank" rel="noopener noreferrer">RealVNC Viewer</a>; they open by themselves once installed.</p>`:`<p class="xs muted">No VNC viewer was found on this PC. TightVNC Viewer, TigerVNC Viewer, RealVNC Viewer and UltraVNC open by themselves once installed.</p>`}`}<p class="xs muted">The address works on this PC only, while Action Tunnel runs. It closes after 15 minutes without a connection.</p>`,
   init:d=>{const a=d.querySelector("#rdpdl");if(a)a.addEventListener("click",()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true});
    const vp=d.querySelector("#vncpick");if(vp&&wv)vp.onclick=async()=>{const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("win:pickvnc:"+rid+":"+o.address);setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},60000)});if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);const dlg=$("#dlg");if(dlg!==NOWHERE&&dlg.open)dlg.close()}}}})}
  finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}};
+// after 1.0.4: the Windows app only knows it started a VNC viewer. Action Tunnel VNC on the
+// device says when a viewer arrived and got the screen, or why not; without either in 15 s
+// the viewer never connected (closed, waiting behind this window, or asking something)
+async function vncWatch(n,addr,prev){const wv=window.chrome&&window.chrome.webview;
+ for(let i=0;i<10;i++){await new Promise(ok=>setTimeout(ok,1500));let b;try{b=(await api("/api/vnc/builtin",undefined,undefined,n.id)).state}catch(e){continue}
+  const l=b&&b.last;if(!l||l.at===prev)continue;
+  if(l.shown){toast("VNC connected to "+n.name,4000);return}
+  if(l.error){await dialog({title:"VNC to "+n.name,cancel:"Close",body:`<p class="small crit">${esc(l.error)}</p>`});return}}
+ await dialog({title:"VNC to "+n.name,cancel:"Close",body:`<p class="small">A VNC viewer was started on this PC, but nothing reached ${esc(n.name)} in 15 seconds. Look for its window (it may be behind this one, or asking a question), or open another viewer at this address:</p>${copyField("Address",addr,addr)}${wv?`<button class="btn pri" type="button" id="vncpick2" style="align-self:flex-start">Choose VNC viewer…</button>`:""}<p class="xs muted">No password is needed. Any viewer works: TigerVNC, RealVNC Viewer, TightVNC, UltraVNC.</p>`,
+  init:d=>{const vp=d.querySelector("#vncpick2");if(vp&&wv)vp.onclick=async()=>{const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("win:pickvnc:"+rid+":"+addr);setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},60000)});if(got==="ok"){const dlg=$("#dlg");if(dlg!==NOWHERE&&dlg.open)dlg.close();vncWatch(n,addr,prev)}}}})}
 ACT.rdpEnable=async id=>{const r=await api("/api/rdp/enable","POST",{},id);toast(r.message,8000)};
 
 // a device's own web interface (DSM), 0.6.3: at home its home address; away, the site's internet
