@@ -480,6 +480,7 @@ func (a *App) applyRecoveryLocked() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if a.inSite() {
+				a.rememberFormerLocked()
 				a.leaveLocked()
 			}
 		}()

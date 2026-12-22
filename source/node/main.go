@@ -112,16 +112,17 @@ func cleanExcludes(in []string) ([]string, error) {
 }
 
 type NodeConf struct {
-	NodeID   string   `json:"nodeId"`
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Port     int      `json:"port"`
-	SiteID   string   `json:"siteId"`
-	SiteName string   `json:"siteName"`
-	SiteKey  []byte   `json:"siteKey"`
-	SiteRoot string   `json:"siteRoot"`
-	KeyGen   int      `json:"keyGen"`
-	PrevKeys [][]byte `json:"prevKeys,omitempty"`
+	Former   *formerSite `json:"former,omitempty"` // the cluster that removed this device (rejoin.go)
+	NodeID   string      `json:"nodeId"`
+	Name     string      `json:"name"`
+	Kind     string      `json:"kind"`
+	Port     int         `json:"port"`
+	SiteID   string      `json:"siteId"`
+	SiteName string      `json:"siteName"`
+	SiteKey  []byte      `json:"siteKey"`
+	SiteRoot string      `json:"siteRoot"`
+	KeyGen   int         `json:"keyGen"`
+	PrevKeys [][]byte    `json:"prevKeys,omitempty"`
 	// Epoch (0.8.4): the last Master Recovery this device applied (recovery.go)
 	Epoch int `json:"epoch,omitempty"`
 	// CardSeen (0.8.5): when this device first saw each request to replace a lost recovery
@@ -248,6 +249,9 @@ type App struct {
 	beat        beatState    // heartbeat: Primary/Secondary heartbeat (heartbeat.go)
 	stag        staggerState // one Cluster Master updates at a time (updstagger.go)
 	rc          *recovState  // 0.8.4: the recovery chain, read from the database (recovery.go)
+	strand      strandState  // devices that refuse this one (rejoin.go)
+	rejoin      rejoinRun    // this device asking to be let back in
+	rejoins     rejoinList   // removed devices asking this cluster
 	lockApplied int          // 0.8.5: epoch+1 of the Lockdown this device has applied (lockdown.go)
 	cardGen     int          // 0.8.5: changes when a card replacement record is stored (cardreplace.go)
 }
@@ -737,6 +741,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/setup/probe", a.hSetupProbe)
 	m.HandleFunc("POST /api/setup/restore", a.hSetupRestore)
 	m.HandleFunc("POST /api/site/admit", a.unlessLocked(a.hAdmit))
+	m.HandleFunc("POST /api/site/rejoin", a.unlessLocked(a.hRejoinAsk))
+	m.HandleFunc("POST /api/setup/rejoin", a.hSetupRejoin)
 	m.HandleFunc("POST /api/join", a.hJoin)
 	m.HandleFunc("POST /api/login", a.unlessLocked(a.hLogin))
 	m.HandleFunc("POST /api/login/device", a.unlessLocked(a.hLoginDevice))
@@ -919,6 +925,10 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/wakedev", site("devices.config", a.hWakeDevDel))
 	m.HandleFunc("POST /api/nodes/remove", site("devices.pair", a.hNodeRemove))
 	m.HandleFunc("POST /api/nodes/adopt", site("devices.pair", a.hNodeAdopt))
+	m.HandleFunc("POST /api/rejoin/start", site("devices.pair", a.hRejoinStart))
+	m.HandleFunc("POST /api/rejoin/cancel", site("devices.pair", a.hRejoinCancel))
+	m.HandleFunc("POST /api/rejoin/approve", site("devices.pair", a.hRejoinDecide))
+	m.HandleFunc("POST /api/rejoin/deny", site("devices.pair", a.hRejoinDecide))
 	m.HandleFunc("POST /api/wake", site("", a.hWake))
 	m.HandleFunc("GET /api/notifications", site("", a.hNotes))
 	m.HandleFunc("POST /api/notifications/read", site("", a.hNotesRead))
