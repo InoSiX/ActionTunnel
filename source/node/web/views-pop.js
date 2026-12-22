@@ -50,6 +50,7 @@ const popFgT=()=>POP?Math.max(0,Math.min(90,POP.cfg.fgT!=null?+POP.cfg.fgT:Math.
 function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.classList.add("popwin");if(POP&&(POP.kind==="monitor"||POP.kind==="tile"))document.body.classList.add("popmon");
  const t=popTitle();document.title=t+" · Action Tunnel";
  if(b.dataset.t===t)return;b.dataset.t=t;const K=POPKINDS[POP.kind]||["","window"];
+ popUnroll(b);
  b.innerHTML=`<span class="pbicon" style="color:var(--accent);display:flex">${svg(K[1],16)}</span><b>${esc(t)}</b>
   <span id="pbtools" class="pbtools"></span>
   ${WV&&!popPlain()?`${popTiles()?`<label class="pslide" title="Window background and title bar transparency">${svg("window",14)}<input type="range" data-pws="bgT" min="0" max="100" step="5" value="${popBgT()}" aria-label="Window and title bar transparency"></label>
@@ -60,7 +61,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   ${WV?`<button data-pw="min" title="Minimise" aria-label="Minimise"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor"/></svg></button>`:""}
   ${WV?`<button data-pw="max" title="Maximise" aria-label="Maximise"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>`:""}
   <button data-pw="close" class="x" title="Close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor"/></svg></button>`;
- if(!b.dataset.wired){b.dataset.wired="1";
+ if(!b.dataset.wired){b.dataset.wired="1";popRollWire(b);
   b.addEventListener("click",e=>{const x=e.target.closest("[data-pw]");if(!x)return;const k=x.dataset.pw;
    if(k==="close"){if(WV)WV.postMessage("win:close");else window.close()}
    else if(k==="min")WV&&WV.postMessage("win:min");
@@ -69,7 +70,7 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
    else if(k==="gear")popSettings()});
   // the sliders show their effect while they move, even with the mouse over the window
   b.addEventListener("input",e=>{const x=e.target.closest("[data-pws]");if(!x)return;POP.cfg[x.dataset.pws]=+x.value;delete POP.cfg.opacity;PW.preview=Date.now();popApply();clearTimeout(PW.pt);PW.pt=setTimeout(()=>{popSave()},1600)});
-  b.addEventListener("dblclick",e=>{if(!e.target.closest("button,input")&&WV)WV.postMessage("win:max")});
+  b.addEventListener("dblclick",e=>{if(!e.target.closest("button,input,.pbmenu")&&WV)WV.postMessage("win:max")});
   // 0.7.2: in the Windows app the window reports the pointer from its bounds ("win:hover:1/0");
   // the page's own enter/leave fire over see-through (click-through) pixels and made it blink
   const de=document.documentElement,setH=h=>{if(PW.hover===h)return;PW.hover=h;popApply()};
@@ -84,6 +85,57 @@ function popShell(){const b=$("#popbar");if(b===NOWHERE)return;document.body.cla
   de.addEventListener("mouseleave",e=>{if(PW.native)return;if(e.clientX>0&&e.clientY>0&&e.clientX<innerWidth-1&&e.clientY<innerHeight-1)return;setH(false)});
   popApply()}}
 
+// A narrow window (after 1.0.2): Close is always on the bar. Whatever else does not fit beside it
+// moves into a drop-down behind an arrow, stacked, and comes back when there is room. The items
+// themselves move (not copies), so their values and handlers keep working. A comment holds each
+// one's place on the bar.
+const PR_NOTUNIT=".pbicon,b,input.wtren,.pbmenu,.pbmore,[data-pw=close]";
+function popUnits(b){const out=[],walk=p=>{for(const n of p.childNodes){
+  if(n.nodeType===8){if(n._u)out.push(n._u);continue}
+  if(n.nodeType!==1||n.matches(PR_NOTUNIT))continue;
+  // the remote screen's controls roll up one by one, not as one block
+  if(n.matches(".rtcbtns"))walk(n);else out.push(n)}};
+ walk(b);return out}
+// the lowest number rolls up first
+const popRank=u=>u.matches(".rtcst")?0:u.matches(".pslide")?1:u.matches("[data-pw=top]")?3:u.matches("[data-pw=gear],[data-pw=rename]")?4:u.matches(".pbtools")?5:u.matches("[data-pw=min]")?6:u.matches("[data-pw=max]")?7:2;
+function popUnroll(b){popUnits(b).forEach(u=>{if(u._home){u._home.replaceWith(u);u._home=null}});
+ b.querySelectorAll(":scope>.pbmenu,:scope>.pbmore").forEach(x=>x.remove())}
+function popRollOpen(b,on){const m=b.querySelector(":scope>.pbmenu"),a=b.querySelector(":scope>.pbmore");if(!m||!a)return;
+ m.hidden=!on;a.setAttribute("aria-expanded",on)}
+function popRoll(b){const close=b.querySelector(":scope>[data-pw=close]"),title=b.querySelector(":scope>b"),icon=b.querySelector(":scope>.pbicon");
+ if(!close||!b.clientWidth)return;
+ let more=b.querySelector(":scope>.pbmore"),menu=b.querySelector(":scope>.pbmenu");
+ if(!more){more=document.createElement("button");more.type="button";more.className="pbmore";more.hidden=true;more.title="More";more.setAttribute("aria-label","More");more.setAttribute("aria-expanded","false");
+  more.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+  menu=document.createElement("div");menu.className="pbmenu";menu.hidden=true;close.before(more,menu)}
+ const units=popUnits(b),gap=6;
+ // an item in the drop-down keeps the width it had on the bar; the status text keeps its widest
+ units.forEach(u=>{if(u._home)return;const w=u.offsetWidth;u._w=w&&u.matches(".rtcst")?Math.max(w,u._w||0):w});
+ const width=u=>u._w?u._w+gap:0;
+ let room=b.clientWidth-16-(icon?icon.offsetWidth+gap:0)-Math.min(90,title&&title.offsetWidth?title.scrollWidth:90)-gap-close.offsetWidth;
+ let need=units.reduce((s,u)=>s+width(u),0);const roll=new Set();
+ if(need>room){room-=36+gap;
+  units.map((u,i)=>[popRank(u),-i,u]).sort((a,c)=>a[0]-c[0]||a[1]-c[1]).forEach(([,,u])=>{if(need>room&&u._w){roll.add(u);need-=width(u)}})}
+ units.forEach(u=>{if(roll.has(u)&&!u._home){const h=document.createComment("rolled");h._u=u;u.before(h);u._home=h;menu.append(u)}
+  else if(!roll.has(u)&&u._home){u._home.replaceWith(u);u._home=null}});
+ // the drop-down lists them in the bar's order (moved only when that changed: a slider may be in use)
+ units.filter(u=>u._home).forEach((u,i)=>{if(menu.children[i]!==u)menu.insertBefore(u,menu.children[i]||null)});
+ // icon-only buttons and the sliders get their names in the drop-down
+ menu.querySelectorAll("button,label.pslide").forEach(x=>{const n=x.matches("label")?x.querySelector("input"):x,t=n&&(n.getAttribute("aria-label")||n.getAttribute("title"));
+  if(t&&!x.textContent.trim()&&x.dataset.lbl!==t)x.dataset.lbl=t});
+ more.hidden=!roll.size;if(!roll.size)popRollOpen(b,false)}
+function popRollWire(b){let raf=0;const opts={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["style","class","hidden"]};
+ const mo=new MutationObserver(()=>later());
+ const later=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;popRoll(b);mo.takeRecords()})};
+ mo.observe(b,opts);new ResizeObserver(later).observe(b);
+ b.addEventListener("click",e=>{const a=e.target.closest(".pbmore");if(a)popRollOpen(b,a.getAttribute("aria-expanded")!=="true")});
+ // a press anywhere else closes the drop-down; its own items, and what they open, leave it open
+ document.addEventListener("pointerdown",e=>{if(!e.target.closest(".pbmenu,.pbmore,.rtcdrop,.ctxmenu,dialog,#toast"))popRollOpen(b,false)},true);
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")popRollOpen(b,false)});
+ // a press inside a frame (PDF, saved website) never reaches this page: it takes the focus instead
+ addEventListener("blur",()=>setTimeout(()=>{if(document.activeElement&&document.activeElement.tagName==="IFRAME")popRollOpen(b,false)}));
+ later()}
+
 function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP.cfg))}catch(e){}popApply()}
 // the page's own background colours with the chosen transparency
 // 0.9.2: the Windows app's window composes per pixel with the desktop ("glass"), so the content
@@ -93,6 +145,7 @@ function popSave(){try{localStorage.setItem("at_pop_"+POP.key,JSON.stringify(POP
 const popPixel=()=>WV&&!(window.webkit&&window.webkit.messageHandlers);
 function popGlass(){if(!POP)return;const solid=popSolid(),a=solid?1:1-popBgT()/100,ta=solid?1:1-popTileT()/100,fa=solid||!popPixel()?1:1-popFgT()/100,r=document.documentElement;
  r.dataset.popfocus=PW.focus?"1":"0";
+ const sp=PAL.find(x=>x[0]===theme.pal)||PAL[0];r.style.setProperty("--popsolid",vars(sp,isDark()).surface);
  if(fa<1)r.style.setProperty("--popfade",fa.toFixed(2));else r.style.removeProperty("--popfade");
  if(a<1)r.style.setProperty("--popbar-fg",a.toFixed(2));else r.style.removeProperty("--popbar-fg");
  if(a>=1&&ta>=1&&fa>=1){r.style.removeProperty("--popborder");if(r.dataset.glass){delete r.dataset.glass;r.style.removeProperty("--popbar");applyTheme()}return}
