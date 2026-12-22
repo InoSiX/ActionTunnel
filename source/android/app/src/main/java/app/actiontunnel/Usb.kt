@@ -107,6 +107,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                                 Text(x.s("name"), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(listOf(x.s("catName"), x.s("maker"), if (x.has("vid")) "%04x:%04x".format(x.i("vid"), x.i("pid")) else "", if (imp != null || exp != null) "plugged in to $tname" else x.s("inUse").let { if (it.isNotEmpty()) "in use on $it" else "" })
                                     .filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 11.sp, color = muted(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (x.s("category") == "camera") Text("Webcams may only work at low resolution over USB. For a better picture, use Camera in Voice.", fontSize = 11.sp, color = muted())
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
