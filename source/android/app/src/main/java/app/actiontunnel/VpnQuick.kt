@@ -94,19 +94,18 @@ class VpnTileService : TileService() {
 
 class VpnWidget : AppWidgetProvider() {
     companion object {
-        /** Same power button as the Wake-on-LAN widget: red off, yellow connecting, green online. */
-        fun views(c: Context): RemoteViews = RemoteViews(c.packageName, R.layout.widget_power).apply {
+        /** A 2x1 power button: red off, yellow connecting, magenta connected. The words are short to fit. */
+        fun views(c: Context): RemoteViews = RemoteViews(c.packageName, R.layout.widget_vpn).apply {
             val on = VpnQuick.on()
             val online = on && Vpn.handshake > 0
-            setTextViewText(R.id.w_title, "Action Tunnel - VPN")
-            setTextViewText(R.id.w_state, when { online -> "Online"; on -> "Connecting…"; Vpn.state == "error" -> "Not connected"; else -> "Off" })
+            setTextViewText(R.id.w_state, when { online -> "On"; on -> "Wait…"; Vpn.state == "error" -> "Failed"; else -> "Off" })
             setTextViewText(R.id.w_sub, when {
-                online -> "Tap to switch off"
-                on -> VpnQuick.label().takeIf { it != "Connecting…" } ?: "Tap to cancel"
-                Vpn.state == "error" -> Vpn.detail.ifEmpty { "Tap to try again" }
-                else -> "Tap to connect"
+                online -> "Tap: off"
+                on -> if (Vpn.state == "connecting") "Tap: cancel" else "No reply yet"
+                Vpn.state == "error" -> "Tap: retry"
+                else -> "Tap: connect"
             })
-            setImageViewResource(R.id.w_btn, if (online) R.drawable.pwr_on else if (on) R.drawable.pwr_wait else R.drawable.pwr_off)
+            setImageViewResource(R.id.w_btn, if (online) R.drawable.vpn_btn_on else if (on) R.drawable.vpn_btn_wait else R.drawable.vpn_btn_off)
             setViewVisibility(R.id.w_halo, if (on && !online) android.view.View.VISIBLE else android.view.View.GONE)
             setContentDescription(R.id.w_btn, if (on) "Switch the VPN off" else "Connect the VPN")
             setOnClickPendingIntent(R.id.w_btn, VpnQuick.toggleIntent(c))

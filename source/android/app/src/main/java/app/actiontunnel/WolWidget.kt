@@ -19,8 +19,8 @@ import kotlinx.coroutines.launch
 /**
  * Wake-on-LAN home screen widget (2x1). Unconfigured it shows a circle with a + that picks
  * a device set up for Wake-on-LAN (a Cluster Node or a saved wake device). Configured, the
- * device's name is the title and a power button shows its state: red off, yellow waking,
- * green awake. Pressing it sends the wake like the app does and follows the device until
+ * device's name is the title and a PC button shows its state: a moon while off (with a
+ * yellow halo while waking), a sun once awake. Pressing it sends the wake like the app does and follows the device until
  * it answers (3 minutes at most).
  */
 class WolWidget : AppWidgetProvider() {
@@ -67,7 +67,7 @@ class WolWidget : AppWidgetProvider() {
             setTextViewText(R.id.w_sub, when (st) { "on" -> "$name is online"; "waking" -> "Waiting for it to answer"; else -> "Tap to wake" })
             setViewVisibility(R.id.w_add, View.GONE); setViewVisibility(R.id.w_btn, View.VISIBLE)
             setViewVisibility(R.id.w_halo, if (st == "waking") View.VISIBLE else View.GONE)
-            setImageViewResource(R.id.w_btn, when (st) { "on" -> R.drawable.pwr_on; "waking" -> R.drawable.pwr_wait; else -> R.drawable.pwr_off })
+            setImageViewResource(R.id.w_btn, if (st == "on") R.drawable.wol_btn_awake else R.drawable.wol_btn_asleep)
             setContentDescription(R.id.w_btn, "Wake $name")
             val wake = PendingIntent.getBroadcast(c, 4800 + id, Intent(c, WolWakeReceiver::class.java).setAction(ACTION_WAKE)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -101,7 +101,7 @@ class WolWidget : AppWidgetProvider() {
                 val msg = try { "Wake sent by " + AppState.wake(dev) } catch (e: Exception) { Store.putLong("wolw.at.$dev", 0); e.message ?: "Could not send the wake" }
                 Toast.makeText(c.applicationContext, msg, Toast.LENGTH_LONG).show(); refreshAll(c)
             }
-            // follow it: every 5 s until it answers or 3 minutes pass, then the button turns green or back to red
+            // follow it: every 5 s until it answers or 3 minutes pass, then the button shows awake or asleep
             follow?.cancel()
             follow = AppState.scope.launch {
                 val t0 = System.currentTimeMillis()
