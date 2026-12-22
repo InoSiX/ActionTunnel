@@ -4,7 +4,7 @@ package main
 //
 // A Windows PC of the cluster shares its screen with friends over the internet and takes their
 // game controllers, so they play on it as if they sat next to it. Someone signed in makes a
-// link on that PC (Tools › Play Together); a friend opens it in a web browser, types a name,
+// link on that PC (Activities › Play Together); a friend opens it in a web browser, types a name,
 // plugs in a controller, and sees the screen. Each of their controllers appears on the PC as an
 // Xbox controller (ViGEmBus), next to the PC's own.
 //
