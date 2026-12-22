@@ -130,7 +130,7 @@ fun UsageDialog(root: String, title: String, onDismiss: () -> Unit) {
                         Donut(top.mapIndexed { i, it -> it.l("size").toDouble() to PIE_COLORS[i % PIE_COLORS.size] } + if (other > 0) listOf(other to Color.Gray) else emptyList(), 96.dp, mb(d.l("total").toDouble()))
                         Column(Modifier.weight(1f)) {
                             top.forEachIndexed { i, it ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().tableRow(i).padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(PIE_COLORS[i % PIE_COLORS.size])); Spacer(Modifier.width(6.dp))
                                     Text(it.s("name"), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); Text(mb(it.l("size").toDouble()), fontSize = 12.sp, color = muted())
                                 }
@@ -181,11 +181,13 @@ fun UsageDialog(root: String, title: String, onDismiss: () -> Unit) {
     props?.let { p ->
         AppDialog(onDismissRequest = { props = null }, title = { Text(p.s("name")) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                KV("Type", if (p.b("dir")) "Folder" else "File"); KV("Where", title + stack.joinToString("") { " / $it" })
-                KV("Size", "${mb(p.l("size").toDouble())} · ${"%,d".format(p.l("size"))} bytes")
-                if (p.b("dir")) KV("Contains", "${p.l("files")} files")
-                data?.l("total")?.takeIf { it > 0 }?.let { KV("Share of this folder", "%.1f%%".format(100.0 * p.l("size") / it)) }
-                if (p.l("mod") > 0) KV("Modified", whenStr(p.l("mod")))
+                Rows {
+                    KV("Type", if (p.b("dir")) "Folder" else "File"); KV("Where", title + stack.joinToString("") { " / $it" })
+                    KV("Size", "${mb(p.l("size").toDouble())} · ${"%,d".format(p.l("size"))} bytes")
+                    if (p.b("dir")) KV("Contains", "${p.l("files")} files")
+                    data?.l("total")?.takeIf { it > 0 }?.let { KV("Share of this folder", "%.1f%%".format(100.0 * p.l("size") / it)) }
+                    if (p.l("mod") > 0) KV("Modified", whenStr(p.l("mod")))
+                }
             }
         }, confirmButton = { TextButton({ props = null }) { Text("Close") } })
     }

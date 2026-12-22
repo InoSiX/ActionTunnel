@@ -3,6 +3,7 @@
 package app.actiontunnel
 
 import android.content.Intent
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -181,8 +182,8 @@ fun AdminScreen() {
                     item { Banner("${u.s("name")} asked for an account ${ago(u.l("created"))}${if (u.s("note").isNotEmpty()) ": “${u.s("note")}”" else ""}", MaterialTheme.colorScheme.primary) {
                         if (AppState.canAny("users.approve")) TextButton({ approve = u }) { Text("Review") } } }
                 }
-                items(l.filter { it.s("status") != "pending" }) { u ->
-                    Card(padding = 12) {
+                itemsIndexed(l.filter { it.s("status") != "pending" }) { i, u ->
+                    Card(padding = 12, row = i) {
                         KV(u.s("name"), if (u.b("master")) "Master" else cap(u.s("role", "custom")))
                         Text("${if (u.b("totp")) "Two-factor on" else "Two-factor off"} · ${if (u.s("status") == "active") "Active" else "Disabled"}", color = muted(), fontSize = 12.sp)
                     }
@@ -190,7 +191,7 @@ fun AdminScreen() {
                 item { Text("Edit permissions one by one in the Windows app or web interface.", color = muted(), fontSize = 12.sp) }
             }
             "devices" -> {
-                items(AppState.nodes()) { n -> Card(padding = 10) { Row(verticalAlignment = Alignment.CenterVertically) {
+                itemsIndexed(AppState.nodes()) { i, n -> Card(padding = 10, row = i) { Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Icon(devIcon(n.s("os"), n.s("kind")), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(n.s("name"), fontWeight = FontWeight.SemiBold); Text("${n.s("os")} · ${n.s("version")}${if (n.b("relay")) " · Cluster Master" else ""}", color = muted(), fontSize = 12.sp) }
                     Dot(n.b("online")) } } }
@@ -203,8 +204,8 @@ fun AdminScreen() {
                             val r = AppState.api("POST", "/api/devices/prune", JSONObject()); AppState.toast("Removed ${r.i("removed")}"); AppState.refresh() } } }) { Text("Remove old copies") }
                     }
                 }
-                items(AppState.site.a("devices").objs()) { d ->
-                    Card(padding = 12) {
+                itemsIndexed(AppState.site.a("devices").objs()) { i, d ->
+                    Card(padding = 12, row = i) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // an icon and the app version for phones too (0.6.6)
                             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.PhoneAndroid, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -223,17 +224,17 @@ fun AdminScreen() {
                     }
                 }
             }
-            "schedules" -> items(sched) { s ->
+            "schedules" -> itemsIndexed(sched) { i, s ->
                 val x = s.o("sched")
-                Card(padding = 12) {
+                Card(padding = 12, row = i) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text(x.s("name"), fontWeight = FontWeight.SemiBold); Text("Next ${if (s.l("next") > 0) whenStr(s.l("next")) else "–"} · on ${AppState.nodeName(x.s("exec"))}", color = muted(), fontSize = 12.sp) }
                         if (AppState.canAny("sched.edit")) TextButton({ AppState.scope.launchSafe { AppState.api("POST", "/api/schedules/run", jobj("id" to s.s("id"))); AppState.toast("Started") } }) { Text("Run now") }
                     }
                 }
             }
-            "alerts" -> items(alerts) { a -> val r = a.o("rule"); Card(padding = 12) { KV(r.s("name"), if (r.b("enabled")) "On" else "Off"); Text("${r.s("type")} ${if (r.d("threshold") != 0.0) r.d("threshold").toString() else ""} · notify ${r.a("users").strs().joinToString()}", color = muted(), fontSize = 12.sp) } }
-            "audit" -> items(audit.take(200)) { e -> Card(padding = 10) { Text("${e.s("user")} · ${e.s("action")}", fontWeight = FontWeight.SemiBold, color = if (e.b("ok")) androidx.compose.ui.graphics.Color.Unspecified else crit()); Text("${e.s("detail")} · ${e.s("node")} · ${whenStr(e.l("t"))}", color = muted(), fontSize = 12.sp) } }
+            "alerts" -> itemsIndexed(alerts) { i, a -> val r = a.o("rule"); Card(padding = 12, row = i) { KV(r.s("name"), if (r.b("enabled")) "On" else "Off"); Text("${r.s("type")} ${if (r.d("threshold") != 0.0) r.d("threshold").toString() else ""} · notify ${r.a("users").strs().joinToString()}", color = muted(), fontSize = 12.sp) } }
+            "audit" -> itemsIndexed(audit.take(200)) { i, e -> Card(padding = 10, row = i) { Text("${e.s("user")} · ${e.s("action")}", fontWeight = FontWeight.SemiBold, color = if (e.b("ok")) androidx.compose.ui.graphics.Color.Unspecified else crit()); Text("${e.s("detail")} · ${e.s("node")} · ${whenStr(e.l("t"))}", color = muted(), fontSize = 12.sp) } }
         }
     }
     approve?.let { u ->
@@ -309,8 +310,10 @@ fun SettingsScreen() {
         }
         item {
             Card(padding = 12) {
-                KV("Cluster", Store.site()?.name ?: ""); KV("Connection", AppState.path.ifEmpty { "not connected" }); KV("Entry point", AppState.nodeName(AppState.conn?.nodeId ?: ""))
-                KV("This phone", phoneName()); KV("App version", BuildConfigVersion)
+                Rows {
+                    KV("Cluster", Store.site()?.name ?: ""); KV("Connection", AppState.path.ifEmpty { "not connected" }); KV("Entry point", AppState.nodeName(AppState.conn?.nodeId ?: ""))
+                    KV("This phone", phoneName()); KV("App version", BuildConfigVersion)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton({ pw = true }) { Text("Change password", fontSize = 13.sp) }
                     TextButton({ AppState.scope.launchSafe { AppState.logout() } }) { Text("Sign out", fontSize = 13.sp) }

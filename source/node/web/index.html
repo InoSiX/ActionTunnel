@@ -90,8 +90,30 @@ th[data-sort]{cursor:pointer}
 /* 0.7.7: table headers stay in view while the list scrolls (file panes, archives, tasks) */
 .filelist thead th,.tmt thead th,.scroll thead th,.qblist thead th{position:sticky;top:0;z-index:2;background:var(--surface);box-shadow:inset 0 -1px 0 var(--line)}
 td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:middle}
-tr.sel td{background:var(--raised)}
+tr.sel td{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 td.r,th.r{text-align:right}
+/* Rows of information read as tables: a frame, a header band, staggered rows and a glow under the mouse.
+   Colours come from the theme's text and accent, so light, dark and skins all follow. */
+:root{--stripe:color-mix(in srgb,var(--text) 6%,transparent);--rowglow:color-mix(in srgb,var(--accent) 17%,transparent);--glowline:color-mix(in srgb,var(--accent) 75%,transparent)}
+table{border:1px solid var(--line)}
+thead th{background-image:linear-gradient(var(--stripe),var(--stripe));border-bottom:1px solid var(--line)}
+th+th,td+td{border-left:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+tbody tr:nth-child(even){background:var(--stripe)}
+tbody tr:hover>td{background-color:var(--rowglow);box-shadow:inset 0 1px 0 var(--glowline),inset 0 -1px 0 var(--glowline),inset 0 9px 9px -9px var(--glowline),inset 0 -9px 9px -9px var(--glowline)}
+.filelist table{border:0}
+.trow{border:1px solid var(--line);padding:8px 10px}
+.trow+.trow{border-top:0}
+.trow:not(.trow+.trow){border-radius:10px 10px 0 0}
+.trow:not(:has(+.trow)){border-radius:0 0 10px 10px}
+.trow:not(.trow+.trow):not(:has(+.trow)){border-radius:10px}
+/* rows touch each other: take back the gap of the box they are in */
+.card>.trow+.trow,.col>.trow+.trow,.db>.trow+.trow{margin-top:-10px}
+.col[style*="gap:2px"]>.trow+.trow{margin-top:-2px}.col[style*="gap:4px"]>.trow+.trow{margin-top:-4px}.col[style*="gap:6px"]>.trow+.trow{margin-top:-6px}.col[style*="gap:8px"]>.trow+.trow{margin-top:-8px}.col[style*="gap:0"]>.trow+.trow{margin-top:0}
+button.trow{background:none;color:inherit;font:inherit;text-align:left;width:100%}
+.trow:nth-child(even),.li:nth-child(even),.pblist>div:nth-child(even),.crow:nth-child(even),.xrow:nth-child(even):not(.xhead):not(.sel),.dr:nth-child(even):not(.keep):not(.rm),.toprow:nth-child(even),#nav .cluspanel .crow:nth-child(even){background-color:var(--stripe)}
+.trow.sel{background-color:var(--rowglow)}
+.trow:hover,.li:hover,.pblist>div:hover,.xrow:hover:not(.xhead):not(.sel),.toprow:hover,#nav .cluspanel .crow:hover{background-color:var(--rowglow);box-shadow:inset 0 0 0 1px var(--glowline),inset 0 0 14px var(--rowglow)}
+.li:not(.trow),.toprow{border-radius:4px;margin-inline:-4px;padding-inline:4px}
 .scroll{overflow-x:auto}
 .vscroll{overflow-y:auto;max-height:60vh}
 pre{margin:0;padding:12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto}
@@ -295,7 +317,6 @@ main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0;m
 .filelist{border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:56vh}
 .filelist table td{border-top-color:var(--line)}
 .filelist tr{cursor:default}
-.filelist tr:hover td{background:var(--raised)}
 .fname{display:flex;gap:10px;align-items:center;min-width:0}
 .fname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .spark{width:100%;height:56px;display:block}

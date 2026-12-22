@@ -415,51 +415,53 @@ private fun TorrentTab(tab: String, data: Any?, err: String, can: Boolean, prio:
     val arr = data as? org.json.JSONArray
     val obj = data as? JSONObject
     fun ts(v: Long) = if (v > 0) whenStr(v) else "–"
-    when (tab) {
-        "general" -> obj?.let { g ->
-            KV("Time active", dur(g.l("time_elapsed"))); KV("ETA", eta(g.l("eta"))); KV("Connections", "${g.i("nb_connections")} (${g.i("nb_connections_limit")} max)")
-            KV("Downloaded", "${bytes(g.l("total_downloaded"))} (${bytes(g.l("total_downloaded_session"))} this session)")
-            KV("Uploaded", "${bytes(g.l("total_uploaded"))} (${bytes(g.l("total_uploaded_session"))} this session)")
-            KV("Seeds", "${g.i("seeds")} (${g.i("seeds_total")} total)"); KV("Peers", "${g.i("peers")} (${g.i("peers_total")} total)")
-            KV("Wasted", bytes(g.l("total_wasted"))); KV("Share ratio", "%.2f".format(g.d("share_ratio"))); KV("Reannounce in", dur(g.l("reannounce")))
-            KV("Last seen complete", ts(g.l("last_seen"))); KV("Download speed", "${rate(g.d("dl_speed"))} (${rate(g.d("dl_speed_avg"))} average)")
-            KV("Upload speed", "${rate(g.d("up_speed"))} (${rate(g.d("up_speed_avg"))} average)"); KV("Total size", bytes(g.l("total_size")))
-            KV("Pieces", "${g.i("pieces_num")} × ${bytes(g.l("piece_size"))} (have ${g.i("pieces_have")})"); KV("Added on", ts(g.l("addition_date")))
-            KV("Completed on", ts(g.l("completion_date"))); KV("Created by", g.s("created_by")); KV("Created on", ts(g.l("creation_date")))
-            KV("Save path", g.s("save_path")); if (g.s("comment").isNotEmpty()) KV("Comment", g.s("comment"))
-        }
-        "trackers" -> arr?.objs()?.forEach { x ->
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text(x.s("url"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(listOf(listOf("Disabled", "Not contacted", "Working", "Updating", "Not working").getOrElse(x.i("status")) { "?" },
-                    if (x.i("num_peers") >= 0) "peers ${x.i("num_peers")} · seeds ${x.i("num_seeds")} · leeches ${x.i("num_leeches")}" else "", x.s("msg")).filter { it.isNotEmpty() }.joinToString(" · "),
-                    fontSize = 12.sp, color = if (x.i("status") == 2) good() else if (x.i("status") == 4) crit() else muted())
+    Rows {
+        when (tab) {
+            "general" -> obj?.let { g ->
+                KV("Time active", dur(g.l("time_elapsed"))); KV("ETA", eta(g.l("eta"))); KV("Connections", "${g.i("nb_connections")} (${g.i("nb_connections_limit")} max)")
+                KV("Downloaded", "${bytes(g.l("total_downloaded"))} (${bytes(g.l("total_downloaded_session"))} this session)")
+                KV("Uploaded", "${bytes(g.l("total_uploaded"))} (${bytes(g.l("total_uploaded_session"))} this session)")
+                KV("Seeds", "${g.i("seeds")} (${g.i("seeds_total")} total)"); KV("Peers", "${g.i("peers")} (${g.i("peers_total")} total)")
+                KV("Wasted", bytes(g.l("total_wasted"))); KV("Share ratio", "%.2f".format(g.d("share_ratio"))); KV("Reannounce in", dur(g.l("reannounce")))
+                KV("Last seen complete", ts(g.l("last_seen"))); KV("Download speed", "${rate(g.d("dl_speed"))} (${rate(g.d("dl_speed_avg"))} average)")
+                KV("Upload speed", "${rate(g.d("up_speed"))} (${rate(g.d("up_speed_avg"))} average)"); KV("Total size", bytes(g.l("total_size")))
+                KV("Pieces", "${g.i("pieces_num")} × ${bytes(g.l("piece_size"))} (have ${g.i("pieces_have")})"); KV("Added on", ts(g.l("addition_date")))
+                KV("Completed on", ts(g.l("completion_date"))); KV("Created by", g.s("created_by")); KV("Created on", ts(g.l("creation_date")))
+                KV("Save path", g.s("save_path")); if (g.s("comment").isNotEmpty()) KV("Comment", g.s("comment"))
             }
-        }
-        "peers" -> if (arr == null || arr.length() == 0) Text("No peers connected right now.", color = muted(), fontSize = 13.sp) else arr.objs().forEach { p ->
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text("${p.s("addr")} · ${p.s("country")}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("${p.s("client")} · ${p.s("connection")} · ${"%.0f".format(p.d("progress") * 100)}% · ↓ ${rate(p.d("dl_speed"))} ↑ ${rate(p.d("up_speed"))}", fontSize = 12.sp, color = muted())
+            "trackers" -> arr?.objs()?.forEach { x ->
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text(x.s("url"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(listOf(listOf("Disabled", "Not contacted", "Working", "Updating", "Not working").getOrElse(x.i("status")) { "?" },
+                        if (x.i("num_peers") >= 0) "peers ${x.i("num_peers")} · seeds ${x.i("num_seeds")} · leeches ${x.i("num_leeches")}" else "", x.s("msg")).filter { it.isNotEmpty() }.joinToString(" · "),
+                        fontSize = 12.sp, color = if (x.i("status") == 2) good() else if (x.i("status") == 4) crit() else muted())
+                }
             }
-        }
-        "content" -> arr?.objs()?.forEachIndexed { i, f ->
-            var open by remember { mutableStateOf(false) }
-            val names = mapOf(0 to "Do not download", 1 to "Normal", 6 to "High", 7 to "Maximum")
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text(f.s("name"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Bar(f.d("progress"))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${bytes(f.l("size"))} · ${"%.1f".format(f.d("progress") * 100)}%", fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f))
-                    Box {
-                        Text(names[f.i("priority")] ?: "${f.i("priority")}", fontSize = 12.sp, color = if (can) MaterialTheme.colorScheme.primary else muted(),
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = can) { open = true }.padding(4.dp))
-                        DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
-                            names.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; prio(if (f.has("index")) f.i("index").toString() else i.toString(), k.toString()) }) }
+            "peers" -> if (arr == null || arr.length() == 0) Text("No peers connected right now.", color = muted(), fontSize = 13.sp) else arr.objs().forEach { p ->
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("${p.s("addr")} · ${p.s("country")}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${p.s("client")} · ${p.s("connection")} · ${"%.0f".format(p.d("progress") * 100)}% · ↓ ${rate(p.d("dl_speed"))} ↑ ${rate(p.d("up_speed"))}", fontSize = 12.sp, color = muted())
+                }
+            }
+            "content" -> arr?.objs()?.forEachIndexed { i, f ->
+                var open by remember { mutableStateOf(false) }
+                val names = mapOf(0 to "Do not download", 1 to "Normal", 6 to "High", 7 to "Maximum")
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text(f.s("name"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Bar(f.d("progress"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${bytes(f.l("size"))} · ${"%.1f".format(f.d("progress") * 100)}%", fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f))
+                        Box {
+                            Text(names[f.i("priority")] ?: "${f.i("priority")}", fontSize = 12.sp, color = if (can) MaterialTheme.colorScheme.primary else muted(),
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = can) { open = true }.padding(4.dp))
+                            DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
+                                names.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; prio(if (f.has("index")) f.i("index").toString() else i.toString(), k.toString()) }) }
+                            }
                         }
                     }
                 }
             }
+            "http" -> if (arr == null || arr.length() == 0) Text("No HTTP sources (web seeds).", color = muted(), fontSize = 13.sp) else arr.objs().forEach { Text(it.s("url"), fontSize = 12.sp) }
         }
-        "http" -> if (arr == null || arr.length() == 0) Text("No HTTP sources (web seeds).", color = muted(), fontSize = 13.sp) else arr.objs().forEach { Text(it.s("url"), fontSize = 12.sp) }
     }
 }
