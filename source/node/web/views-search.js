@@ -44,7 +44,7 @@ function gsSubTabs(){const cv=()=>S.me.master||canAny("users.manage")||canAny("d
  ["backups","pcs","Windows PCs"],["backups","phones","Phone backups"],["backups","websites","Websites"],["backups","sync","Folder sync"],
  ["transfers","active","Active transfers",1],["transfers","scheduled","Saved and scheduled",1],["transfers","backups","PC backups",1],["transfers","done","Done transfers",1],
  ["tools","network","Diagnostics"],["tools","lan","Local Network Discovery"],["tools","adapters","Adapters and connections"],["tools","wol","Wake-on-LAN"],["tools","usage","Disk usage"],["tools","dupes","Duplicate files",canAny("files.read")],["tools","usb","USB over IP",canAny("remote.desktop")],["tools","dnsfix","DNS troubleshooter"],["tools","shell","Shell"],["tools","scripts","Scripts"],["tools","logs","Logs and updates"],
- ["activities","chat","Chat"],["activities","voice","Voice (Mumble)"],["activities","media","Watch Together",canAny("files.read")],
+ ["activities","chat","Chat"],["activities","voice","Voice (Mumble)"],["activities","media","Watch Together",canAny("files.read")],["activities","play","Play Together",canAny("remote.desktop")],
  ["admin","users","Users",canAny("users.manage")||canAny("users.approve")||cv()],["admin","devices","Devices",canAny("devices.pair")||canAny("devices.config")],["admin","storage","Storage",canAny("nas.edit")],
  ["admin","schedules","Schedules",canAny("sched.view")],["admin","alerts","Alert rules",canAny("sched.view")],["admin","audit","Audit log",canAny("logs.audit")]]
  .filter(x=>(x[0]==="transfers"||navVisible(x[0]))&&x[3]!==false&&x[3]!==0)}
