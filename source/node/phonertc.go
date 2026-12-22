@@ -87,6 +87,21 @@ func phoneCaptureCaps(dev string) map[string]any {
 	return c
 }
 
+// GET /api/phonertc/caps?dev=: whether the phone has an H.265 encoder, from its last report
+// (null: not known on this device), so viewers can grey the choice.
+func (a *App) hPhoneRTCCaps(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	dev := r.URL.Query().Get("dev")
+	if d, ok := a.phoneVisible(c, dev); !ok && (d == nil || !(d.Owner == c.Name || c.U.can("remote.desktop", a.node.NodeID))) {
+		fail(w, 403, "you may not see this phone's screen")
+		return
+	}
+	var h265 any
+	if caps := phoneCaptureCaps(dev); caps != nil {
+		h265, _ = caps["h265"].(bool)
+	}
+	writeJSON(w, 200, map[string]any{"h265": h265})
+}
+
 // phonePickCodec: the codec for a viewer that asked for want ("h264", "h265", or "" / "jpeg"
 // for pictures), given the phone's encoders and what the viewer's offer can decode.
 func phonePickCodec(want, sdp string, caps map[string]any) string {

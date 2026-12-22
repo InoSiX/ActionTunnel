@@ -31,6 +31,7 @@ ACT.phoneScreen=async dev=>{const d=(S.site.devices||[]).find(x=>x.id===dev);if(
 VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.devices||[]).find(x=>x.id===dev);V.innerHTML="";
  if(!d){V.innerHTML='<p class="empty">This phone is not in the cluster.</p>';return}if(RTC["p:"+dev+"/x"])return;
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
+ try{cfg.phoneH265=(await api("/api/phonertc/caps?dev="+encodeURIComponent(dev))).h265}catch(e){}
  rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
 // 0.9.3: the picture choices: the video codecs this PC sends (cfg.codecs) that this browser decodes
 // after 1.0.4: H.265 in the Windows app. WebView2's WebRTC receiver crashes on an H.265 track, so
@@ -69,25 +70,26 @@ const RTC_CN={h264:"H.264",h265:"H.265",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG
 // after 1.0.3: a phone's screen: Fast capture (the phone's ScreenDup engine, video from its
 // hardware encoder) or the classic JPEG pictures; kept apart from the PC's codec choice
 const RTC_PCAP={vs:["h264","smooth"],ve:["h264","eco"],hs:["h265","smooth"],he:["h265","eco"],p:["jpeg",""]};
-function rtcPhoneCapOptions(cur){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
- const wv=!!(window.chrome&&window.chrome.webview),h265=wv?RTC_DC265:dec.some(m=>/h265|hevc/.test(m)),why=wv?` (${RTC_DC265_WHY})`:" (this browser has no H.265 video)";
+function rtcPhoneCapOptions(cur,enc265){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
+ const wv=!!(window.chrome&&window.chrome.webview),h265=wv?RTC_DC265:dec.some(m=>/h265|hevc/.test(m)),why=enc265===false?" (the phone has no H.265 encoder)":wv?` (${RTC_DC265_WHY})`:" (this browser has no H.265 video)",off=!h265||enc265===false;
+ if(off&&(cur==="hs"||cur==="he"))cur="vs";
  const o=(v,t,ti,dis)=>`<option value="${v}" title="${esc(ti)}" ${cur===v?"selected":""} ${dis?"disabled":""}>${esc(t)}</option>`;
  return o("vs","Fast capture · H.264 Smooth 60","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, held at 60 even on a still screen so it stays sharp.")
   +o("ve","Fast capture · H.264 Eco 30","Up to 30 frames a second, never fewer: less data and battery on the phone.")
-  +o("hs","Fast capture · H.265 Smooth 60"+(h265?"":why),"H.265 needs fewer bits for the same picture. Needs a hardware H.265 encoder on the phone (else H.264 is sent) and H.265 video here.",!h265)
-  +o("he","Fast capture · H.265 Eco 30"+(h265?"":why),"H.265 at up to 30 frames a second, never fewer.",!h265)
+  +o("hs","Fast capture · H.265 Smooth 60"+(off?why:""),"H.265 needs fewer bits for the same picture. Needs a hardware H.265 encoder on the phone (else H.264 is sent) and H.265 video here.",off)
+  +o("he","Fast capture · H.265 Eco 30"+(off?why:""),"H.265 at up to 30 frames a second, never fewer.",off)
   +o("p","Classic · Pictures (JPEG)","JPEG pictures, up to 15 a second, only when the screen changes (the way before 1.0.4). Works with every phone app version.")}
-const RTC_VC={hs:"h265",vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h265:/h265/i,h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
+const RTC_VC={hs:"h265",he:"h265",vs:"h264",v:"h264",h264:"h264",av1:"av1",vp9:"vp9",vp8:"vp8"},RTC_MIME={h265:/h265/i,h264:/h264/i,av1:/av1/i,vp9:/vp9/i,vp8:/vp8/i};
 function rtcVideoCodecs(cfg){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
  const has=c=>c==="h265"&&window.chrome&&window.chrome.webview?RTC_DC265:!dec.length?c==="h264":dec.some(m=>RTC_MIME[c].test(m)),pc=(cfg&&cfg.codecs)||["h264"];
- return [["hs","Video (H.265 · Smooth)"],["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["vs","Video (H.264 · Smooth)"],["v","Video (H.264 · Eco)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
+ return [["hs","Video (H.265 · Smooth)"],["he","Video (H.265 · Eco)"],["av1","Video (AV1)"],["vp9","Video (VP9)"],["vp8","Video (VP8)"],["vs","Video (H.264 · Smooth)"],["v","Video (H.264 · Eco)"]].filter(x=>has(RTC_VC[x[0]])&&pc.includes(RTC_VC[x[0]]))}
 // 0.9.4+: video codec dropdown; unavailable codecs stay listed (disabled with reason) plus an inline note
 function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  if(cur&&cur!=="p"&&!ok.includes(cur))cur="vs"; // a saved codec this PC or app lacks: H.264 Smooth is what is sent
  const opt=(k,l,t,off)=>`<option value="${k}" ${cur===k?"selected":""} ${off?"disabled":""}${t?` title="${esc(t)}"`:""}>${esc(l)}</option>`;
  const inApp=!!(window.chrome&&window.chrome.webview);
  return opt("",inApp?"Auto (JPEG here)":"Auto (H.264)","Auto: video (H.264) in a browser; pictures (JPEG) in the Windows app, where some graphics drivers stall on video. Pick a video codec to use video in the Windows app.")
-  +[["hs","H.265 · Smooth","the graphics card's HEVC encoder at a constant frame rate, about half the bits of H.264"],["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","constant 60 fps on the GPU, prioritizes smooth pacing over data saving"],["v","H.264 · Eco","up to 30 fps, skips unchanged frames to save data"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
+  +[["hs","H.265 · Smooth","the graphics card's HEVC encoder at a constant frame rate, about half the bits of H.264"],["he","H.265 · Eco","up to 30 fps, skips unchanged frames to save data"],["av1","AV1","needs the fewest bits for the same picture"],["vp9","VP9","fewer bits than H.264 for the same picture"],["vp8","VP8","works almost everywhere"],["vs","H.264 · Smooth","constant 60 fps on the GPU, prioritizes smooth pacing over data saving"],["v","H.264 · Eco","up to 30 fps, skips unchanged frames to save data"]].map(([k,l,why])=>{const c=RTC_VC[k],name="Video ("+l+")";
    if(ok.includes(k))return opt(k,name,name+": "+why+".");
    if(!pc.includes(c)){
     const reason=cwhy[c]||"";
@@ -121,7 +123,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   <select class="rtcq" title="Picture quality" style="min-height:28px;width:auto;font-size:12px"><option value="l">Low (slow connection)</option><option value="m">Medium</option><option value="h">High</option></select>
   <select class="rtcfps" title="Frames per second (most 60)" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto fps</option>${[5,10,15,20,30,45,60].map(f=>`<option value="${f}">${f} fps</option>`).join("")}</select>
   ${phone?"":`<select class="rtccodec" title="Video codec: AV1 and VP9 need fewer bits than H.264. Auto uses H.264 in a browser and Pictures (JPEG) in the Windows app. Changing reconnects." style="min-height:28px;width:auto;font-size:12px">${rtcCodecOptions(cfg,st.codec||"")}</select>`}
-  ${phone?`<select class="rtcpcap" title="How the phone captures and sends its screen. Changing reconnects (the phone asks again)." style="min-height:28px;width:auto;font-size:12px">${rtcPhoneCapOptions(localStorage.getItem("at_rtcphone")||"vs")}</select>`:""}
+  ${phone?`<select class="rtcpcap" title="How the phone captures and sends its screen. Changing reconnects (the phone asks again)." style="min-height:28px;width:auto;font-size:12px">${rtcPhoneCapOptions(localStorage.getItem("at_rtcphone")||"vs",cfg.phoneH265)}</select>`:""}
   ${phone?"":`<select class="rtcpath" title="Path: Auto uses the Cluster Master's relay only when no direct path is found; Direct only never does" style="min-height:28px;width:auto;font-size:12px"><option value="">Auto path</option><option value="d" ${st.direct?"selected":""}>Direct only</option></select>`}</span>
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
    :`<button class="btn sm ghost" data-rw="game" aria-label="Game mode" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" aria-label="Send keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button><button class="btn sm ghost icon" data-rw="usb" title="USB devices: plug a controller, key, drive or other USB device from this computer (or any device of the cluster) in to this PC" aria-label="USB devices" aria-expanded="false">${svg("usb",16)}</button>`}
@@ -138,7 +140,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const cv=w.querySelector("canvas"),ctx=cv.getContext("2d"),stEl=w.querySelector(".rtcst"),msg=w.querySelector(".rtcmsg"),mon=w.querySelector(".rtcmon"),qs=w.querySelector(".rtcq"),fp=w.querySelector(".rtcfps");qs.value=q.q;fp.value=q.fps?String(q.fps):"";
  // the frame rate chosen on its own (0.7.0) wins over the quality preset's
  const QF=()=>{const o=Object.assign({},Q[qs.value],fp.value?{fps:Math.min(60,+fp.value)}:{});
-  if(!fp.value&&st.codec==="vs")o.fps=60;else if(!fp.value&&st.codec==="v")o.fps=Math.min(o.fps,30);
+  if(!fp.value&&(st.codec==="vs"||st.codec==="hs"))o.fps=60;else if(!fp.value&&(st.codec==="v"||st.codec==="he"))o.fps=Math.min(o.fps,30);
   if(phone)o.fpsAsk=fp.value?+fp.value:0; // after 1.0.3: Fast capture keeps its own 60/30 unless a rate is picked
   return o};
  const R=RTC[rkey]={w,pc:null,inp:null};
@@ -352,7 +354,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   if(closed){try{pc.close()}catch(_){}return}
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
-  const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: steady at the asked fps
+  const h264Mode=vwant==="h265"?(st.codec==="he"?"eco":"smooth"):vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: steady at the asked fps
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;R.dcOn=!!a.dc265;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
