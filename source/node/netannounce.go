@@ -10,8 +10,8 @@ package main
 //     file sharing) is announced as a computer (pub:Computer NAME/Workgroup:WG), the way
 //     wsdd does for Samba. Opening it in Explorer opens \\NAME.
 //   - SSDP / UPnP (UDP 1900): every other named device (phones, TVs, printers without
-//     WSD) is announced as a UPnP basic device under "Other Devices", opening its web
-//     page when it has one.
+//     WSD) is announced as a UPnP basic device with a category (devkind.go: Phones, Home
+//     Automation, Network Infrastructure...), opening its web page when it has one.
 // Devices that already answer WS-Discovery are left alone (Windows lists them itself),
 // and so are devices without a NetBIOS name that already answer SSDP (routers, TVs).
 // The descriptions Windows asks for are served over plain HTTP on the device's port
@@ -68,7 +68,7 @@ type annDev struct {
 	Computer string // pub:Computer value, NAME/Workgroup:WG
 	URL      string // the device's own web page, for SSDP presentationURL
 	Kind     string // devkind.go: what it is, for people
-	Category string // PnP-X device category, for Windows' grouping
+	Category string // Explorer's category (explorerCategory), what Network groups by
 	Vendor   string // the maker, "" not known
 }
 
@@ -437,12 +437,12 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 			// Explorer; a chosen name is its friendly name (description)
 			d := &annDev{UUID: annUUID("wsd", r.Key), IP: r.IP, Name: r.Announced, WSD: true,
 				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg),
-				Kind:     r.Kind, Category: kindCategory(r.Kind), Vendor: r.Vendor}
+				Kind:     r.Kind, Category: explorerCategory(r.Kind), Vendor: r.Vendor}
 			out[d.UUID] = d
 			continue
 		}
 		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web,
-			Kind: r.Kind, Category: kindCategory(r.Kind), Vendor: r.Vendor}
+			Kind: r.Kind, Category: explorerCategory(r.Kind), Vendor: r.Vendor}
 		out[d.UUID] = d
 	}
 	return out
@@ -1018,10 +1018,11 @@ func ssdpDescription(d *annDev) string {
 	fmt.Fprintf(&b, `<deviceType>%s</deviceType><friendlyName>%s</friendlyName><manufacturer>%s</manufacturer>`, annBasicDev, xesc(d.Name), xesc(annMaker(d)))
 	fmt.Fprintf(&b, `<modelDescription>%s</modelDescription><modelName>%s</modelName><modelNumber>%s</modelNumber><UDN>uuid:%s</UDN>`,
 		xesc("Found by Action Tunnel's master browser at "+d.IP), xesc(annModel(d)), xesc(d.IP), d.UUID)
-	// PnP-X extension: the category File Explorer › Network groups the device under
+	// PnP-X extension: pnpx is the category File Explorer › Network groups the device
+	// under, df the dotted one for Devices and Printers
 	if d.Category != "" {
 		fmt.Fprintf(&b, `<pnpx:X_deviceCategory xmlns:pnpx="http://schemas.microsoft.com/windows/pnpx/2005/11">%s</pnpx:X_deviceCategory>`, xesc(d.Category))
-		fmt.Fprintf(&b, `<df:X_deviceCategory xmlns:df="http://schemas.microsoft.com/windows/2008/09/devicefoundation">%s</df:X_deviceCategory>`, xesc(d.Category))
+		fmt.Fprintf(&b, `<df:X_deviceCategory xmlns:df="http://schemas.microsoft.com/windows/2008/09/devicefoundation">%s</df:X_deviceCategory>`, xesc(kindCategory(d.Kind)))
 	}
 	if d.URL != "" {
 		fmt.Fprintf(&b, `<presentationURL>%s</presentationURL>`, xesc(d.URL))

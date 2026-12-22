@@ -5,6 +5,8 @@ package main
 // registry (ouidata/oui.tsv.gz, built by ouidata/gen.py) or the router's client list.
 // The kind is shown on Local Network Discovery and sent to Windows as the PnP-X
 // device category, so File Explorer › Network can group devices by Category.
+// Explorer knows a fixed list of category names (explorerCategory); anything else,
+// also Microsoft's newer dotted names (kindCategory), lands under "Other Devices".
 
 import (
 	"bufio"
@@ -102,8 +104,41 @@ const (
 	KindDevice     = "Device" // nothing to go on
 )
 
-// kindCategory: the PnP-X device category (Microsoft's device category list) Windows
-// groups a kind under.
+// explorerCategory: the category File Explorer › Network groups a kind under
+// (pnpx:X_deviceCategory). Explorer only knows these exact names, checked on Windows
+// 10 22H2: Computers, Input, Printers, Scanners, FAX, MFP, Cameras, Storage,
+// NetworkInfrastructure, Displays, MediaDevices, Gaming, Phones, HomeAutomation,
+// HomeSecurity, Other. It shows them as "Home Automation", "Network Infrastructure"
+// and so on; no other group can be made. One name only: a list is not split.
+func explorerCategory(kind string) string {
+	switch kind {
+	case KindComputer:
+		return "Computers"
+	case KindPhone:
+		return "Phones"
+	case KindNAS:
+		return "Storage"
+	case KindPrinter, Kind3DPrinter:
+		return "Printers"
+	case KindRouter:
+		return "NetworkInfrastructure"
+	case KindTV, KindSpeaker, KindAV:
+		return "MediaDevices"
+	case KindConsole:
+		return "Gaming"
+	case KindCamera:
+		return "Cameras"
+	case KindSecurity:
+		return "HomeSecurity"
+	case KindPlug, KindDimmer, KindSwitch, KindFan, KindLights, KindHub, KindThermostat,
+		KindGarage, KindSprinkler, KindEV, KindAppliance, KindSmartHome:
+		return "HomeAutomation"
+	}
+	return "Other"
+}
+
+// kindCategory: the same in Microsoft's dotted device category list (Device Foundation,
+// df:X_deviceCategory), which Devices and Printers reads. Explorer › Network does not.
 func kindCategory(kind string) string {
 	switch kind {
 	case KindComputer:
@@ -166,7 +201,8 @@ var nameKinds = []kindRule{
 	kr(`ice.?maker|fridge|refrigerator|freezer|washer|dryer|dishwasher|oven|\brange\b|microwave|whirlpool|ge_|roomba|vacuum|roborock|ecovacs|dreame|miele|purifier|humidifier|kettle|coffee|water.?heater`, KindAppliance),
 	kr(`diskstation|\bds\d{3,4}|\brs\d{3,4}|synology|qnap|truenas|unraid|\bnas\b|-nas\b|nas-|\bnas\d`, KindNAS),
 	kr(`router|\brt-|\bgt-|\btuf-|\bzen.?wifi|\bax\d{3,5}|netgear|orbi|eero|\bdeco\b|unifi|ubnt|\buap\b|access.?point|mesh|archer|linksys|velop|openwrt|pfsense|opnsense|modem|gateway|extender|repeater`, KindRouter),
-	kr(`iphone|ipad|galaxy|pixel|oneplus|android|phone|tablet|\bs\d\d(-|\b|$)|-s\d\d|fold\d|flip\d|z-?fold|z-?flip|\bmoto|redmi|xiaomi-?\d`, KindPhone),
+	kr(`iphone|ipad|\bwatch\b|galaxy|pixel|oneplus|android|phone|tablet|\bs\d\d(-|\b|$)|-s\d\d|fold\d|flip\d|z-?fold|z-?flip|\bmoto|redmi|xiaomi-?\d`, KindPhone),
+	kr(`^dhcpcd-.*\barm`, KindSmartHome), // a gadget that sends no name, only its DHCP client's
 	kr(`\bpc\b|-pc\b|pc\d*$|desktop|laptop|notebook|server|workstation|imac|macbook|mac-?mini|mac-?pro|raspberry|rpi|-pi\b|\bpi\d?\b|thinkpad|surface|\bnuc\b|\brog\b|gaming|ubuntu|debian|linux|win-|windows`, KindComputer),
 	kr(`^esp[_-]|esp32|esp8266|tasmota|shelly|sonoff|tuya|smartlife|broadlink|meross|\bwiz\b|sengled|tplink|tp-link|govee|switchbot|aqara`, KindSmartHome),
 }
@@ -178,6 +214,7 @@ var vendorKinds = []struct{ prefix, kind string }{
 	{"lifx", KindLights}, {"nanoleaf", KindLights}, {"govee", KindLights}, {"sengled", KindLights}, {"wiz connected", KindLights},
 	{"belkin", KindPlug}, {"allterco", KindPlug}, {"shelly", KindPlug}, {"meross", KindPlug}, {"itead", KindPlug},
 	{"tuya", KindSmartHome}, {"espressif", KindSmartHome}, {"broadlink", KindSmartHome}, {"hangzhou broadlink", KindSmartHome},
+	{"google", KindSmartHome}, {"nest labs", KindSmartHome}, // Pixel phones use random MACs
 	{"switchbot", KindSmartHome}, {"lumi united", KindSmartHome}, {"universal electronics", KindSmartHome},
 	{"ecobee", KindThermostat}, {"resideo", KindThermostat}, {"ademco", KindThermostat}, {"mysa", KindThermostat},
 	{"vivint", KindSecurity}, {"alarm.com", KindSecurity}, {"2gig", KindSecurity}, {"adt", KindSecurity}, {"simplisafe", KindSecurity}, {"qolsys", KindSecurity},
