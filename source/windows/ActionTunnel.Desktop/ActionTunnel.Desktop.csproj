@@ -42,5 +42,7 @@
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.Management" />
     <EmbeddedResource Include="icon.ico" />
+    <EmbeddedResource Include="dropsave.html" />
+    <EmbeddedResource Include="droptarget.html" />
   </ItemGroup>
 </Project>
