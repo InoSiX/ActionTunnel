@@ -38,8 +38,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -60,9 +60,11 @@ type WebsiteRec struct {
 	NoVideos     bool `json:"noVideos,omitempty"`
 	AllQualities bool `json:"allQualities,omitempty"`
 	// 0.9.4: download directly instead of through a hidden browser
-	Direct  bool   `json:"direct,omitempty"`
-	Owner   string `json:"owner"`
-	Created int64  `json:"created"`
+	Direct bool `json:"direct,omitempty"`
+	// ads and trackers on EasyList are left out, unless NoAdblock (adblock.go)
+	NoAdblock bool   `json:"noAdblock,omitempty"`
+	Owner     string `json:"owner"`
+	Created   int64  `json:"created"`
 }
 
 // deviceMirrorUA builds the direct-download User-Agent using the downloading device's
@@ -126,7 +128,12 @@ type mirror struct {
 	moved    map[string]string     // redirected URL -> final signed URL seen by the browser
 	mains    map[string]string     // page -> the video its own player plays (1.0.3)
 	xfer     xferStats
-	doms     map[string][]byte     // page -> the page after its scripts ran
+	doms     map[string][]byte // page -> the page after its scripts ran
+	// EasyList (nil: not blocking), what it blocked, and the copy's shared hiding rules
+	ab       *adblock
+	ads      map[string]bool
+	cssOnce  sync.Once
+	cssSaved bool
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -306,6 +313,18 @@ func (m *mirror) rewriteCSS(css string, base *url.URL, self string, depth int, a
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return s
 		}
+		typ := abImage // url(…) is a picture or a font
+		if imp {
+			typ = abStylesheet
+		} else if p := strings.ToLower(u.Path); strings.Contains(p, ".woff") || strings.HasSuffix(p, ".ttf") || strings.HasSuffix(p, ".otf") {
+			typ = abFont
+		}
+		if m.adBlocked(u, base, typ) {
+			if imp {
+				return `@import "data:text/css,"`
+			}
+			return `url("data:,")`
+		}
 		add(u, depth, false)
 		l := rel(self, m.localPath(u, ""))
 		if imp {
@@ -327,7 +346,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		return body
 	}
 	add = m.withRef(add, base)
-	link := func(ref string, page bool) (string, bool) {
+	link := func(ref string, page bool, typ int) (string, bool) {
 		ref = strings.TrimSpace(ref)
 		if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "mailto:") || strings.HasPrefix(ref, "tel:") {
 			return "", false
@@ -361,6 +380,11 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 			page = false
 			m.noteVideo(u, base, vk)
 		}
+		// an ad is neither saved nor left pointing at the ad server (a link a person would
+		// click stays as it is)
+		if !page && m.adBlocked(u, base, typ) {
+			return "data:,", true
+		}
 		if page {
 			if !m.inScope(u) || depth >= m.depth {
 				// outside what is saved: keep a full link to the live site
@@ -376,19 +400,23 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		}
 		return l, true
 	}
-	srcset := func(v string) string {
+	srcset := func(v string, typ int) string {
 		parts := strings.Split(v, ",")
-		for i, p := range parts {
+		kept := parts[:0]
+		for _, p := range parts {
 			f := strings.Fields(strings.TrimSpace(p))
 			if len(f) == 0 {
 				continue
 			}
-			if l, ok := link(f[0], false); ok {
+			if l, ok := link(f[0], false, typ); ok {
+				if l == "data:," { // an ad: left out of the list
+					continue
+				}
 				f[0] = l
 			}
-			parts[i] = strings.Join(f, " ")
+			kept = append(kept, strings.Join(f, " "))
 		}
-		return strings.Join(parts, ", ")
+		return strings.Join(kept, ", ")
 	}
 	placed := map[*html.Node]*url.URL{}
 	m.mu.Lock()
@@ -418,7 +446,10 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 				case k == "integrity": // the saved copy may differ (links changed), so the check would fail
 					n.Attr[i].Val = ""
 				case tag == "a" && k == "href", tag == "area" && k == "href", (tag == "iframe" || tag == "frame") && k == "src":
-					if l, ok := link(at.Val, true); ok {
+					frame := tag == "iframe" || tag == "frame"
+					if u, err := base.Parse(strings.TrimSpace(at.Val)); frame && err == nil && m.adBlocked(u, base, abSubdocument) {
+						n.Attr[i].Val = "about:blank"
+					} else if l, ok := link(at.Val, true, abSubdocument); ok {
 						n.Attr[i].Val = l
 						if tag != "iframe" && tag != "frame" {
 							orig(n, "data-at-orig", at.Val)
@@ -434,7 +465,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 					if !linkRels.MatchString(relv) || strings.Contains(relv, "alternate") {
 						continue // another page (next, prev, amphtml, canonical...): left as a live link
 					}
-					if l, ok := link(at.Val, false); ok {
+					if l, ok := link(at.Val, false, assetType(n, k)); ok {
 						n.Attr[i].Val = l
 					}
 				case tag == "meta" && k == "content":
@@ -448,10 +479,10 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 								}
 							}
 							if strings.Contains(k, "srcset") {
-								n.Attr[i].Val = srcset(at.Val)
-							} else if l, ok := link(at.Val, false); ok {
+								n.Attr[i].Val = srcset(at.Val, assetType(n, k))
+							} else if l, ok := link(at.Val, false, assetType(n, k)); ok {
 								n.Attr[i].Val = l
-								if k == "src" && (tag == "img" || tag == "video" || tag == "source") {
+								if k == "src" && l != "data:," && (tag == "img" || tag == "video" || tag == "source") {
 									orig(n, "data-at-src", at.Val)
 								}
 							}
@@ -492,6 +523,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 		}
 	}
 	walk(doc)
+	m.hideAds(doc, base, self)
 	var out bytes.Buffer
 	html.Render(&out, doc)
 	return out.Bytes()
@@ -582,6 +614,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 				return nil
 			}},
 		local: map[string]string{}, queued: map[string]bool{}}
+	if !j.NoAdblock && q.a != nil {
+		m.openAdblock(q.a)
+	}
 	folder := unsafeName.ReplaceAllString(root.Hostname(), "_") + " " + time.Now().Format("2006-01-02 1504")
 	if m.base != "" {
 		m.base += "/"
@@ -794,11 +829,14 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		return
 	}
 	m.mu.Lock()
-	pages, failed, lastErr, total := m.pages, m.failed, m.lastErr, m.bytes
+	pages, failed, lastErr, total, nAds := m.pages, m.failed, m.lastErr, m.bytes, len(m.ads)
 	m.mu.Unlock()
 	q.set(j, func() {
 		j.Total, j.Done, j.TotalEst, j.Speed, j.Phase = total, total, false, 0, ""
 		j.logf("%d pages, %s", pages, humanBytes(total))
+		if nAds > 0 {
+			j.logf("%d ad and tracker addresses blocked", nAds)
+		}
 		if nVideos > 0 {
 			j.logf("%d videos (listed on Videos.html in the copy)", nVideos)
 		}
@@ -1169,14 +1207,14 @@ func (a *App) hWebsiteDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 // WebCopy is one finished website backup: where its files are and the page that opens it.
 type WebCopy struct {
-	Website string `json:"website"`
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Loc     string `json:"loc"`   // the copy's folder (a location)
-	Start   string `json:"start"` // the first page, relative to Loc
-	Saved   int64  `json:"saved"`
-	Files   int    `json:"files"`
-	Bytes   int64  `json:"bytes"`
+	Website        string              `json:"website"`
+	Title          string              `json:"title"`
+	URL            string              `json:"url"`
+	Loc            string              `json:"loc"`   // the copy's folder (a location)
+	Start          string              `json:"start"` // the first page, relative to Loc
+	Saved          int64               `json:"saved"`
+	Files          int                 `json:"files"`
+	Bytes          int64               `json:"bytes"`
 	Node           string              `json:"node"`                     // the device that downloaded it
 	Videos         int                 `json:"videos,omitempty"`         // videos found and saved (0.9.3), listed on Videos.html
 	Hidden         map[string][]string `json:"hidden,omitempty"`         // saved CSS selectors removed by the user, keyed by page path

@@ -45,6 +45,8 @@ type netName struct {
 	DHCP      string `json:"dhcp,omitempty"` // dnsmasq leases or the router's client list
 	DNS       string `json:"dns,omitempty"`  // the gateway's (or this device's) DNS
 	Seen      int64  `json:"seen"`
+	// what the device says about itself (devinfo.go), filled in when the table is sent
+	Info *devInfo `json:"info,omitempty"`
 }
 
 // best: a name a person gave (router nickname, DHCP host name) first, then mDNS, which
@@ -61,8 +63,8 @@ func (n *netName) best() string {
 var nameBrowser = struct {
 	sync.Mutex
 	m       map[string]*netName // by IP
-	at      time.Time // the last browse that changed the table
-	fullAt  time.Time // the last browse of every address
+	at      time.Time           // the last browse that changed the table
+	fullAt  time.Time           // the last browse of every address
 	running chan struct{}
 }{m: map[string]*netName{}}
 
@@ -525,6 +527,13 @@ func (a *App) nameBrowseLoop() {
 			} else if ips := newAddresses(); len(ips) > 0 {
 				refreshNamesOf(ips)
 			}
+			// ask new devices about themselves, also with announcing off
+			names, _ := nameTable()
+			self := map[string]bool{}
+			for _, n := range localNets() {
+				self[n.IP] = true
+			}
+			devFacts(namedDevices(names, self, annNets()))
 		}
 		time.Sleep(nameNewEvery)
 	}
@@ -552,7 +561,13 @@ func (a *App) localNamesView(refresh bool) namesView {
 	a.mu.Lock()
 	self := a.node.NodeID
 	off := a.settings().NetAnnounceOff
+	prefs := a.settings().NetAnnounceDevs
 	a.mu.Unlock()
+	for i, e := range l {
+		facts, _ := devFactsCached(e.IP, e.MAC)
+		info, _ := devDescribe(facts, e.MAC, prefs[annKey(e)])
+		l[i].Info = &info
+	}
 	st := annStatusNow(off)
 	return namesView{Names: l, At: at.Unix(), By: self, Announce: &st}
 }
