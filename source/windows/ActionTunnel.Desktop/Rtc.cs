@@ -60,7 +60,7 @@ namespace ActionTunnel.Desktop
         string ffWhy = ""; bool ffOff, ffWorked; DateTime ffRetry = DateTime.MinValue; bool videoTold;
         // native zero-copy D3D11 DXGI -> ID3D11VideoProcessor -> Hardware H.264 MFT (null when not in use)
         volatile ZeroCopyH264 zc;
-        string zcWhy = ""; bool zcOff, zcWorked; DateTime zcRetry = DateTime.MinValue;
+        string zcWhy = ""; bool zcOff, zcWorked, hevcAll; DateTime zcRetry = DateTime.MinValue;
         double zcNextMs;
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
@@ -231,6 +231,17 @@ namespace ActionTunnel.Desktop
                     if (co != null) await Note(new Dictionary<string, object> { { "clip", co.Length > 60000 ? co.Substring(0, 60000) : co } });
                     var pn = Interlocked.Exchange(ref padNote, null);
                     if (pn != null) await Note(new Dictionary<string, object> { { "padError", pn } });
+                    // after 1.0.4: the H.265 encoder takes one screen at a time: pictures while all are shown
+                    if (hevcAll && monitor >= 0)
+                    {
+                        hevcAll = false; h264 = true; force = true;
+                        await Note(new Dictionary<string, object> { { "video", "h265" }, { "encoder", zc?.EncoderName ?? "" } });
+                    }
+                    else if (h264 && vcodec == "h265" && monitor < 0)
+                    {
+                        hevcAll = true; h264 = false; force = true;
+                        await Note(new Dictionary<string, object> { { "video", "jpeg" }, { "why", "H.265 cannot show all screens at once; sending pictures instead." } });
+                    }
                     if (await FfStep(perfAt, encq)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs = clock.Elapsed.TotalMilliseconds; continue; }
                     if (await ZcStep(perfAt, encq, clock)) { if ((DateTime.UtcNow - perfAt).TotalSeconds >= 2) perfAt = DateTime.UtcNow; next = zcNextMs; continue; }
                     // after 1.0.3: H.265 comes only from the graphics card (there is no software H.265 here):
