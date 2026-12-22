@@ -39,6 +39,16 @@ type VNCBuiltin struct {
 	Viewers int    `json:"viewers"`
 	LAN     bool   `json:"lan,omitempty"`
 	Other   string `json:"other,omitempty"` // a VNC server installed besides (wayvnc ...)
+	// after 1.0.4: the last viewer that came through the tunnel, so the page that opened the
+	// viewer can say whether it arrived (the Windows app only knows it started a viewer)
+	Last *VNCLast `json:"last,omitempty"`
+}
+
+type VNCLast struct {
+	At     int64  `json:"at"`     // unix ms when it arrived
+	Shown  bool   `json:"shown"`  // it got the screen
+	Error  string `json:"error,omitempty"`
+	Viewer string `json:"viewer,omitempty"` // the viewer's RFB version (3.3, 3.7, 3.8)
 }
 
 var vncB struct {
@@ -51,6 +61,7 @@ var vncB struct {
 	probe   string
 	probeE  string
 	lan     net.Listener
+	last    *VNCLast
 }
 
 func vncConfPath() string { return filepath.Join(vncB.dir, "vnc-builtin.json") }
@@ -95,6 +106,12 @@ func vncBuiltinState() *VNCBuiltin {
 	}
 	c := vncConf()
 	st := &VNCBuiltin{On: !c.Off, Mode: c.Mode, LAN: c.LAN && c.Password != ""}
+	vncB.Lock()
+	if vncB.last != nil {
+		l := *vncB.last
+		st.Last = &l
+	}
+	vncB.Unlock()
 	fb := vncEngine()
 	st.Viewers = fb.viewers()
 	if st.Viewers > 0 {
@@ -170,6 +187,11 @@ func (b bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 // off or can't see the screen (the tunnel then goes to whatever listens on 5900).
 func (a *App) vncServeTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) bool {
 	if !vncBuiltinUsable() {
+		if st := vncBuiltinState(); st != nil && st.On { // said so to the page that opened the viewer
+			vncB.Lock()
+			vncB.last = &VNCLast{At: time.Now().UnixMilli(), Error: "Action Tunnel VNC can't see the screen: " + st.Error}
+			vncB.Unlock()
+		}
 		return false
 	}
 	mode := r.URL.Query().Get("mode")
@@ -188,9 +210,34 @@ func (a *App) vncServeTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) boo
 	}
 	go a.auditLog(c, "remote.desktop", fmt.Sprintf("Action Tunnel VNC (%s) from %s", mode, c.IP), true)
 	cl := newVNCClient(bufConn{conn, rw.Reader}, vncEngine(), in, mode, "Action Tunnel · "+vncHostName(), true)
-	if err := cl.serve(""); err != nil && !strings.Contains(err.Error(), "closed") && err.Error() != "EOF" {
+	last := &VNCLast{At: time.Now().UnixMilli()}
+	cl.onShown = func(minor int) {
+		vncB.Lock()
+		last.Shown, last.Viewer = true, fmt.Sprintf("3.%d", minor)
+		vncB.last = last
+		vncB.Unlock()
+	}
+	vncB.Lock()
+	vncB.last = last
+	vncB.Unlock()
+	logf("VNC: viewer from %s (%s)", c.IP, mode)
+	err = cl.serve("")
+	if err != nil && !strings.Contains(err.Error(), "closed") && err.Error() != "EOF" {
 		logf("VNC: viewer from %s: %v", c.IP, err)
 	}
+	vncB.Lock()
+	if !last.Shown {
+		e := "the viewer hung up before the screen was shown"
+		switch {
+		case err == nil || err.Error() == "EOF" || strings.Contains(err.Error(), "reset by peer"):
+		case strings.Contains(err.Error(), "timeout"):
+			e = "the viewer connected but stopped answering before the screen was shown (is it waiting on a question?)"
+		default:
+			e = err.Error()
+		}
+		last.Error = e
+	}
+	vncB.Unlock()
 	return true
 }
 
