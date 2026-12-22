@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -164,17 +165,21 @@ fun TasksScreen() {
     var data by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var err by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    // the operating system's own services are left out until asked for, on each tab
+    var showOS by remember { mutableStateOf(emptySet<String>()) }
+    var osName by remember { mutableStateOf("Windows") }
     Every(if (tab == "processes") 3000 else 20000, AppState.node to tab) {
         try {
             data = when (tab) {
                 "processes" -> AppState.nodeApi("GET", "/api/processes").a("procs").objs()
                 "services" -> AppState.nodeApi("GET", "/api/services").a("services").objs()
-                else -> AppState.nodeApi("GET", "/api/startup").a("items").objs()
+                else -> AppState.nodeApi("GET", "/api/startup?all=1").let { osName = it.s("os").ifEmpty { "Windows" }; it.a("items").objs() }
             }; err = ""
         } catch (e: Exception) { err = e.message ?: "" }
     }
     val pins = AppState.prefs.o("pins").a(AppState.node).strs()
-    val list = data.filter { q.isEmpty() || it.toString().contains(q, true) }.let { l -> if (tab == "services") l.sortedByDescending { it.s("name") in pins } else l }
+    val own = { it: JSONObject -> tab != "processes" && it.b("os") && tab !in showOS && !(tab == "services" && it.s("name") in pins) }
+    val list = data.filterNot(own).filter { q.isEmpty() || it.toString().contains(q, true) }.let { l -> if (tab == "services") l.sortedByDescending { it.s("name") in pins } else l }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { NodeChips { (AppState.can("procs.view", it.s("id")) || AppState.can("services.view", it.s("id"))) && "processes" in it.a("caps").strs() } }
         val caps = AppState.nodeObj()?.a("caps")?.strs() ?: emptyList()
@@ -182,6 +187,13 @@ fun TasksScreen() {
         item { OutlinedTextField(q, { q = it }, label = { Text("Filter by name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, "Clear") } }) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
+        if (tab != "processes" && data.any { it.b("os") }) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(tab in showOS, { on -> showOS = if (on) showOS + tab else showOS - tab })
+                Text("Show $osName services", Modifier.weight(1f))
+                data.count(own).let { if (it > 0) Text("$it hidden", color = muted(), fontSize = 12.sp) }
+            }
+        }
         if (tab == "processes") item { Text("${data.size} processes · by CPU", color = muted(), fontSize = 13.sp) }
         itemsIndexed(list.take(300), key = { i, it -> "$tab/$i/" + it.s("pid") + it.s("name") + it.s("id") }) { i, p ->
             when (tab) {
@@ -203,8 +215,10 @@ fun TasksScreen() {
                 else -> Card(padding = 12, row = i) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text(p.s("name"), fontWeight = FontWeight.SemiBold); Text("${p.s("source")} · ${p.s("scope")}", color = muted(), fontSize = 12.sp) }
-                        Switch(p.b("enabled"), { on -> AppState.scope.launchSafe { AppState.nodeApi("POST", "/api/startup/action", jobj("id" to p.s("id"), "enable" to on)); AppState.toast(if (on) "Enabled" else "Disabled") } },
-                            enabled = AppState.can("services.control"))
+                        Switch(p.b("enabled"), { on -> AppState.scope.launchSafe {
+                            if (!on && p.b("os") && !AppState.confirmBiometric("Turn off ${p.s("name")}, part of $osName")) return@launchSafe
+                            AppState.nodeApi("POST", "/api/startup/action", jobj("id" to p.s("id"), "enable" to on)); AppState.toast(if (on) "Enabled" else "Disabled") } },
+                            enabled = AppState.can("services.control") && !p.b("locked"))
                     }
                 }
             }
