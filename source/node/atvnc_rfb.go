@@ -51,6 +51,7 @@ type vncClient struct {
 	enc      *vncEncoder // the writer's own
 	lastSend time.Time
 	bytesOut int64
+	onShown  func(minor int) // the first picture went out (atvnc.go records it)
 }
 
 func newVNCClient(conn net.Conn, fb *vncFB, in vncInput, mode, name string, trust bool) *vncClient {
@@ -94,7 +95,6 @@ func (c *vncClient) serve(password string) error {
 	if err != nil {
 		return err
 	}
-	_ = minor
 	// ClientInit: the shared flag (every Action Tunnel viewer shares the screen)
 	if _, err := c.r.ReadByte(); err != nil {
 		return err
@@ -120,6 +120,9 @@ func (c *vncClient) serve(password string) error {
 		return err
 	}
 	c.conn.SetDeadline(time.Time{})
+	if c.onShown != nil {
+		c.onShown(minor)
+	}
 	done := make(chan struct{})
 	go c.writer(done)
 	err = c.reader()
