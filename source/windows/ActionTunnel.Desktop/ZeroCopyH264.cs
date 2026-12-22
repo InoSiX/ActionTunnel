@@ -28,7 +28,7 @@ namespace ActionTunnel.Desktop
     ///   - Any failure sets Error and returns false/-1 so RtcStreamer can fall back cleanly
     ///     to DxgiCapture/GDI + software H264Encoder.
     /// </summary>
-    internal sealed class ZeroCopyH264 : IDisposable
+    internal sealed partial class ZeroCopyH264 : IDisposable
     {
         const int PoolSize = 6;
         const int MaxInFlight = PoolSize - 2; // leave room for capture + static-frame re-encode
@@ -343,7 +343,9 @@ namespace ActionTunnel.Desktop
             texH = screen.Height;
             InitVideoProcessor(texW, texH, W, H);
 
-            // 3. Open hardware H.264 MFT bound to this exact ID3D11Device
+            // 3. Open hardware H.264 MFT bound to this exact ID3D11Device (raw mode: the
+            //    pictures are read back for a software or ffmpeg encoder instead)
+            if (Raw) { InitStaging(); if (timeBeginPeriod(1) == 0) timerRaised = true; return; }
             InitHardwareMft();
 
             // 1 ms timer resolution while streaming so Windows' default 15.6 ms tick doesn't halve 60 fps
@@ -877,6 +879,7 @@ namespace ActionTunnel.Desktop
 
         int QueueExistingSlot(int slot)
         {
+            if (Raw) { FlushRaw(); if (lastRaw == null) return -1; rawFresh = true; lastSubmit = DateTime.UtcNow; return slot; }
             bool submitNow = false;
             lock (poolLock)
             {
@@ -930,6 +933,15 @@ namespace ActionTunnel.Desktop
                 finally
                 {
                     if (inView != IntPtr.Zero) Marshal.Release(inView);
+                }
+
+                if (Raw)
+                {
+                    ReadBack(nv12Pool[slot]);
+                    lock (poolLock) { lastReadySlot = slot; slotRefs[slot] = 0; }
+                    lastSubmit = DateTime.UtcNow;
+                    submitted = true;
+                    return slot;
                 }
 
                 bool submitNow = false;
@@ -1210,6 +1222,9 @@ namespace ActionTunnel.Desktop
             RelArr(ref vpOutViews);
             RelArr(ref nv12Pool);
             Rel(ref bgraCursor);
+            Rel(ref staging);
+            Rel(ref staging2);
+            FreeBuf(ref mapBuf);
             Rel(ref bgraClean);
             Rel(ref vp);
             Rel(ref vpEnum);
