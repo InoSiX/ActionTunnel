@@ -958,6 +958,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/fs/play", site("", a.hFsPlay))
 	m.HandleFunc("GET /api/fs/thumb", site("", a.hFsThumb))
 	m.HandleFunc("GET /api/fs/thumbs", site("", a.hFsThumbs))
+	m.HandleFunc("GET /api/fs/props", site("", a.hFsProps))
 	m.HandleFunc("GET /api/fs/hash", site("", a.hFsHash))
 	m.HandleFunc("GET /api/foldersync", node("", a.hFolderSyncs))
 	m.HandleFunc("POST /api/foldersync", site("files.transfer", a.hFolderSyncSave))
