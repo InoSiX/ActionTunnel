@@ -560,6 +560,20 @@ func rtcOfferHasAudio(sdp string) bool {
 	return strings.Contains(low, "m=audio ") && strings.Contains(low, "opus/48000")
 }
 
+// writeVideoFrame sends one frame stamped with when it came, gap after the one before.
+// WriteSample stamps a frame with the time so far and adds Duration afterwards, so passing
+// the gap as Duration stamped every frame one gap late: after a still screen the next
+// picture looked very late to the viewer, which then buffered more (a sluggish feel). An
+// empty sample moves the clock alone (no packet, no sequence number).
+func writeVideoFrame(t *webrtc.TrackLocalStaticSample, frame []byte, gap time.Duration) error {
+	if gap > 0 {
+		if err := t.WriteSample(media.Sample{Duration: gap}); err != nil {
+			return err
+		}
+	}
+	return t.WriteSample(media.Sample{Data: frame})
+}
+
 // iceDirectOnly drops the relay (TURN) servers: the picture goes straight between the two
 // devices or not at all (0.7.1).
 func iceDirectOnly(l []map[string]any) []map[string]any {
@@ -652,12 +666,12 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			// 0.7.6: H.264 (Annex B, one frame per message, after an "H") goes on the video track
 			if len(msg) > 1 && msg[0] == 'H' && s.video != nil {
 				now := time.Now()
-				d := now.Sub(s.lastV)
-				if s.lastV.IsZero() || d > time.Second {
-					d = 33 * time.Millisecond
+				var gap time.Duration
+				if !s.lastV.IsZero() {
+					gap = now.Sub(s.lastV)
 				}
 				s.lastV = now
-				if s.video.WriteSample(media.Sample{Data: msg[1:], Duration: d}) == nil {
+				if writeVideoFrame(s.video, msg[1:], gap) == nil {
 					s.frames.Add(1)
 					s.bytes.Add(int64(len(msg)))
 				}
