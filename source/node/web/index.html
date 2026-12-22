@@ -476,7 +476,7 @@ body.popwin #app{grid-template-columns:minmax(0,1fr)!important;grid-template-row
 html[data-popfocus="0"] body.popwin.popmon #app{border-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar{background:transparent;border-bottom-color:transparent}
 html[data-popfocus="0"] body.popwin.popmon #popbar>:not([data-pw=close],.pbmenu){opacity:0;pointer-events:none}
-body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
+body.popwin .tb,body.popwin #nav,body.popwin #shortcuts,body.popwin #pendbar,body.popwin #relaybar,body.popwin #conflictbar,body.popwin #rejoinbar,body.popwin #winbar,body.popwin #adocks,body.popwin .awin{display:none!important}
 body.popwin #popbar{display:flex;align-items:center;gap:6px;padding:0 4px 0 12px;background:var(--popbar,var(--surface));border-bottom:1px solid var(--line);user-select:none;min-width:0;position:relative;z-index:65}
 body.popwin #popbar>:not([data-pw=close],.pbmenu){opacity:var(--popbar-fg,1);transition:opacity .12s}
 html[data-glass] body.popwin #popbar>button.x,html[data-popfocus="0"] body.popwin.popmon #popbar>button.x{background:var(--popsolid,var(--surface))}
@@ -858,7 +858,7 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
   <button class="av" data-act="go" data-arg="settings/account" id="avatar" aria-label="Account"></button>
  </header>
  <nav id="nav" aria-label="Main"></nav>
- <div class="mainwrap"><div id="pendbar" class="hide" role="status" aria-live="polite"></div><div id="relaybar" class="banner warn hide" role="alert"></div><div id="conflictbar" class="banner warn hide" role="alert"></div>
+ <div class="mainwrap"><div id="pendbar" class="hide" role="status" aria-live="polite"></div><div id="relaybar" class="banner warn hide" role="alert"></div><div id="conflictbar" class="banner warn hide" role="alert"></div><div id="rejoinbar" class="hide" role="alert"></div>
  <main id="view"></main></div>
  <aside id="shortcuts" class="hide" aria-label="Shortcuts"></aside>
 </div>

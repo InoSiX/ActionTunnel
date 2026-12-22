@@ -83,6 +83,25 @@ fun NotAnsweringDialog(n: JSONObject, onDismiss: () -> Unit) {
     }, confirmButton = { TextButton(onDismiss) { Text("OK") } })
 }
 
+// ---------- removed devices asking to rejoin ----------
+
+/** A device that was removed from the cluster asks to be let back in; the server lists these only for those who may pair devices. */
+@Composable
+fun RejoinBanner() {
+    AppState.site.a("rejoins").objs().forEach { r ->
+        fun answer(what: String) = AppState.scope.launchSafe {
+            if (what == "approve" && !AppState.confirmBiometric("Let ${r.s("name")} rejoin, code ${r.s("code")}")) return@launchSafe
+            AppState.api("POST", "/api/rejoin/$what", jobj("id" to r.s("id"), "code" to r.s("code")))
+            AppState.refresh()
+        }
+        Banner("${r.s("name")} asks to rejoin (from ${r.s("ip")}). Approve only if it shows the code ${r.s("code")}." +
+            (if (r.b("revoked")) " A Master Recovery revoked it: make sure you still have this device." else ""), warnC()) {
+            TextButton({ answer("approve") }) { Text("Approve") }
+            TextButton({ answer("deny") }) { Text("Deny") }
+        }
+    }
+}
+
 // ---------- relay holder changes ----------
 
 @Composable

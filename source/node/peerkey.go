@@ -251,8 +251,11 @@ func (a *App) hPeerSiteKeyFetch(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	n := decode[NodeRec](a.recGet("node", from))
+	// however many key changes it missed: a device still listed, not revoked, that signs
+	// with its own key (only that device holds it) may fetch the current cluster key
+	t, terr := strconv.ParseInt(r.Header.Get("X-AT-TS"), 10, 64)
 	if n == nil || n.PubKey == "" || a.nodeRevoked(from) || a.nodeRecRevoked(a.recGet("node", from)) ||
-		a.macOKAny(from, r.Header.Get("X-AT-TS"), r.Header.Get("X-AT-MAC"), r.Method, r.URL.Path) < 0 || !a.peerSigOK(from, r) {
+		terr != nil || time.Since(time.Unix(t, 0)).Abs() > 5*time.Minute || !a.peerSigOK(from, r) {
 		fail(w, 401, "node authentication failed")
 		return
 	}

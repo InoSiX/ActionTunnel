@@ -102,6 +102,7 @@ func (a *App) installNetLocked(upnp *bool) {
 }
 
 func (a *App) finishSetupLocked() {
+	a.node.Former = nil
 	a.publishSelfLocked()
 	a.saveNode()
 	a.setupCode = ""
