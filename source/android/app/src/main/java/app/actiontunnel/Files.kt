@@ -455,7 +455,7 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                     // names are not unique everywhere (Google Drive allows two files of the same name in
                     // one folder), so the position is part of the key
                     val shown = p.shown()
-                    items(shown, key = { (i, e) -> "$i/" + e.s("name") }) { (_, e) -> EntryRow(p, e, source, onUp) }
+                    itemsIndexed(shown, key = { _, (i, e) -> "$i/" + e.s("name") }) { row, (_, e) -> Box(Modifier.tableRow(row)) { EntryRow(p, e, source, onUp) } }
                     if (p.entries.isEmpty() && p.err.isEmpty() && !p.loading) item { Text("Empty", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
                     else if (shown.none { !it.value.b("dir") } && p.entries.any { !it.b("dir") } && p.filter.isNotBlank()) item {
                         Text("No files match \"${p.filter.trim()}\" here (${p.entries.count { !it.b("dir") }} hidden)", color = muted(), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
@@ -954,11 +954,15 @@ fun RemoteOpenDialog(r: JSONObject, onDone: () -> Unit) {
     var closing by remember { mutableStateOf(false) }
     AppDialog(onDismissRequest = onDone, title = { Text("Opened on $pc") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            KV("File", r.s("file"))
+            Rows {
+                KV("File", r.s("file"))
+            }
             if (pid > 0) {
-                KV("App", app)
-                if (r.s("title").isNotEmpty()) KV("Window", r.s("title"))
-                KV("Process ID", pid.toString())
+                Rows {
+                    KV("App", app)
+                    if (r.s("title").isNotEmpty()) KV("Window", r.s("title"))
+                    KV("Process ID", pid.toString())
+                }
                 if (!r.b("new")) Text("$app was already running, so the file opened in it. Closing it closes everything open in $app.", color = warnC(), fontSize = 12.sp)
                 if (r.b("exited")) Text("It has already finished.", color = muted(), fontSize = 12.sp)
             } else Text("Windows didn't say which app opened it. Close it from More › Tasks if you need to.", color = muted(), fontSize = 13.sp)

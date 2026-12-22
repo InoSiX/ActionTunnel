@@ -102,7 +102,9 @@ fun DeviceSettingsScreen() {
         if (pending.isNotEmpty()) item {
             Card(padding = 12) {
                 Text("Waiting for a restart", fontWeight = FontWeight.SemiBold)
-                pending.forEach { p -> KV(p.s("label"), "${p.s("before")} → ${p.s("now")}") }
+                Rows {
+                    pending.forEach { p -> KV(p.s("label"), "${p.s("before")} → ${p.s("now")}") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ AppState.scope.launchSafe { val r = AppState.api("POST", "/api/node/apply", JSONObject(), id); AppState.toast(r.s("message", "Restarting")); kotlinx.coroutines.delay(8000); ver++ } }) { Text("Restart now") }
                     TextButton({ AppState.scope.launchSafe { AppState.api("POST", "/api/node/apply", jobj("discard" to true), id); ver++ } }) { Text("Discard") }
@@ -378,11 +380,13 @@ private fun ReachCard(id: String, n: JSONObject) {
         Text("Reachability", fontWeight = FontWeight.SemiBold)
         r?.let { x ->
             if (x.s("netWarning").isNotEmpty()) Banner(x.s("netWarning"), warnC())
-            KV("Public address", x.s("publicIp").ifEmpty { x.s("routerIp").ifEmpty { "unknown" } })
-            KV("Router port mapping", when { x.b("mapped") -> "Open on port ${x.i("port", 0)}"; x.b("upnp") -> "Not mapped: ${x.s("mapError").ifEmpty { x.s("routerError") }}"; else -> "Off" },
-                if (x.b("mapped")) good() else if (x.b("upnp")) warnC() else Color.Unspecified)
-            if (x.s("ddns").isNotEmpty()) KV("Dynamic DNS", x.s("ddns") + if (x.s("ddnsError").isNotEmpty()) " · ${x.s("ddnsError")}" else "", if (x.s("ddnsError").isNotEmpty()) crit() else Color.Unspecified)
-            KV("Cluster Master", AppState.nodeName(x.s("relayHolder")))
+            Rows {
+                KV("Public address", x.s("publicIp").ifEmpty { x.s("routerIp").ifEmpty { "unknown" } })
+                KV("Router port mapping", when { x.b("mapped") -> "Open on port ${x.i("port", 0)}"; x.b("upnp") -> "Not mapped: ${x.s("mapError").ifEmpty { x.s("routerError") }}"; else -> "Off" },
+                    if (x.b("mapped")) good() else if (x.b("upnp")) warnC() else Color.Unspecified)
+                if (x.s("ddns").isNotEmpty()) KV("Dynamic DNS", x.s("ddns") + if (x.s("ddnsError").isNotEmpty()) " · ${x.s("ddnsError")}" else "", if (x.s("ddnsError").isNotEmpty()) crit() else Color.Unspecified)
+                KV("Cluster Master", AppState.nodeName(x.s("relayHolder")))
+            }
         }
         if (err.isNotEmpty()) Text(err, color = crit(), fontSize = 12.sp)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -468,10 +472,12 @@ fun NodeDiagDialog(id: String, onDone: () -> Unit) {
                             Text(p.s("result"), fontSize = 12.sp, color = if (p.b("ok")) good() else warnC())
                         }
                     }
-                    KV("Connection", "${x.s("mode")}, port ${x.i("port", 0)}" + if (x.i("outsidePort", 0) != x.i("port", 0)) " (outside ${x.i("outsidePort", 0)})" else "")
-                    KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") })
-                    KV("Internet name", x.s("ddns").ifEmpty { "none" })
-                    KV("Signs of life", if (x.b("seen")) "Seen just now" else "Not seen")
+                    Rows {
+                        KV("Connection", "${x.s("mode")}, port ${x.i("port", 0)}" + if (x.i("outsidePort", 0) != x.i("port", 0)) " (outside ${x.i("outsidePort", 0)})" else "")
+                        KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") })
+                        KV("Internet name", x.s("ddns").ifEmpty { "none" })
+                        KV("Signs of life", if (x.b("seen")) "Seen just now" else "Not seen")
+                    }
                 }
             }
         }
@@ -521,9 +527,11 @@ fun SiteDiagDialog(id: String, onDone: () -> Unit) {
                             }
                         }
                     }
-                    KV("Public IP", x.s("publicIp").ifEmpty { "unknown" } + if (x.i("outsidePort", 0) != 0) " · outside ${x.i("outsidePort", 0)}" else "")
-                    KV("Internet name", x.s("ddns").ifEmpty { "none" } + if (x.s("ddnsResolved").isNotEmpty()) " → ${x.s("ddnsResolved")}" + (if (x.b("ddnsStale")) " (stale)" else " (matches)") else "")
-                    KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") } + if (x.b("doubleNat")) " · double NAT" else "")
+                    Rows {
+                        KV("Public IP", x.s("publicIp").ifEmpty { "unknown" } + if (x.i("outsidePort", 0) != 0) " · outside ${x.i("outsidePort", 0)}" else "")
+                        KV("Internet name", x.s("ddns").ifEmpty { "none" } + if (x.s("ddnsResolved").isNotEmpty()) " → ${x.s("ddnsResolved")}" + (if (x.b("ddnsStale")) " (stale)" else " (matches)") else "")
+                        KV("Port mapping", when (x.s("upnp")) { "ok" -> "Mapped"; "" -> "Not used"; else -> x.s("upnp") } + if (x.b("doubleNat")) " · double NAT" else "")
+                    }
                 }
             }
         }

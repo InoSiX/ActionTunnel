@@ -183,9 +183,9 @@ fun TasksScreen() {
             trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, "Clear") } }) }
         if (err.isNotEmpty()) item { Banner(err, crit()) }
         if (tab == "processes") item { Text("${data.size} processes · by CPU", color = muted(), fontSize = 13.sp) }
-        itemsIndexed(list.take(300), key = { i, it -> "$tab/$i/" + it.s("pid") + it.s("name") + it.s("id") }) { _, p ->
+        itemsIndexed(list.take(300), key = { i, it -> "$tab/$i/" + it.s("pid") + it.s("name") + it.s("id") }) { i, p ->
             when (tab) {
-                "processes" -> Card(Modifier.clickable { if (!p.b("protected") && AppState.can("procs.control")) target = "proc" to p }, padding = 12) {
+                "processes" -> Card(Modifier.clickable { if (!p.b("protected") && AppState.can("procs.control")) target = "proc" to p }, padding = 12, row = i) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(p.s("name"), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -194,13 +194,13 @@ fun TasksScreen() {
                         Column(horizontalAlignment = Alignment.End) { Text("%.1f%%".format(p.d("cpu")), fontWeight = FontWeight.SemiBold, color = if (p.d("cpu") > 50) warnC() else androidx.compose.ui.graphics.Color.Unspecified); Text(bytes(p.d("mem")), color = muted(), fontSize = 12.sp) }
                     }
                 }
-                "services" -> Card(Modifier.clickable { if (AppState.can("services.control")) target = "svc" to p }, padding = 12) {
+                "services" -> Card(Modifier.clickable { if (AppState.can("services.control")) target = "svc" to p }, padding = 12, row = i) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text((if (p.s("name") in pins) "★ " else "") + p.s("display"), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${p.s("name")} · ${p.s("start")}", color = muted(), fontSize = 12.sp) }
                         Pill(cap(p.s("state")), if (p.s("state") == "running") good() else androidx.compose.ui.graphics.Color.Unspecified)
                     }
                 }
-                else -> Card(padding = 12) {
+                else -> Card(padding = 12, row = i) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text(p.s("name"), fontWeight = FontWeight.SemiBold); Text("${p.s("source")} · ${p.s("scope")}", color = muted(), fontSize = 12.sp) }
                         Switch(p.b("enabled"), { on -> AppState.scope.launchSafe { AppState.nodeApi("POST", "/api/startup/action", jobj("id" to p.s("id"), "enable" to on)); AppState.toast(if (on) "Enabled" else "Disabled") } },
@@ -275,16 +275,16 @@ fun ToolsScreen() {
             }
             "lan" -> {
                 item { Button({ AppState.scope.launchSafe { out = "Scanning… about 10 seconds"; lan = AppState.nodeApi("POST", "/api/tools/lanscan").a("devices").objs(); out = "" } }) { Text("Scan the network") } }
-                items(lan) { d -> Card(padding = 12) { KV(d.s("label").ifEmpty { d.s("name").ifEmpty { "Unknown device" } }, d.s("ip")); Text("${d.s("mac")} ${d.s("vendor")} ${d.s("kind")}", color = muted(), fontSize = 12.sp)
+                itemsIndexed(lan) { i, d -> Card(padding = 12, row = i) { KV(d.s("label").ifEmpty { d.s("name").ifEmpty { "Unknown device" } }, d.s("ip")); Text("${d.s("mac")} ${d.s("vendor")} ${d.s("kind")}", color = muted(), fontSize = 12.sp)
                     // 0.9.3: what NetBIOS, mDNS and the router's DHCP/DNS (dnsmasq) call it
                     val src = listOf("dhcp" to "DHCP", "mdns" to "mDNS", "netbios" to "NetBIOS", "dns" to "DNS").filter { d.s(it.first).isNotEmpty() }.joinToString(" · ") { "${it.second} ${d.s(it.first)}" }
                     if (src.isNotEmpty()) Text(src, color = muted(), fontSize = 11.sp) } }
             }
             "scripts" -> {
                 item { Button({ AppState.scope.launchSafe { scripts = AppState.api("GET", "/api/scripts").a("scripts").objs() } }) { Text("Load saved scripts") } }
-                items(scripts) { s ->
+                itemsIndexed(scripts) { i, s ->
                     val sc = s.o("script")
-                    Card(padding = 12) {
+                    Card(padding = 12, row = i) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) { Text(sc.s("name"), fontWeight = FontWeight.SemiBold); Text("Runs as ${if (sc.s("runAs") == "user") "the signed-in user" else "the system"}", color = muted(), fontSize = 12.sp) }
                             if (AppState.can("scripts.run")) TextButton({ run = s }) { Text("Run") }
@@ -308,7 +308,7 @@ fun ToolsScreen() {
                         }
                     }
                 }
-                items(events) { e -> Card(padding = 12) {
+                itemsIndexed(events) { i, e -> Card(padding = 12, row = i) {
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${e.s("level")} · ${e.s("source")}", fontWeight = FontWeight.SemiBold, color = if (e.s("level").contains("rror") || e.s("level").contains("ritical")) crit() else warnC(), modifier = Modifier.weight(1f))

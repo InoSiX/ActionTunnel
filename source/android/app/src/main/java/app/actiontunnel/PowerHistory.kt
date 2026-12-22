@@ -1,5 +1,6 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -111,8 +112,7 @@ fun PowerHistoryDialog(n: JSONObject, onDismiss: () -> Unit) {
             else if (l.isEmpty()) Text("Nothing yet: every request has been followed, and every wake-up was asked for.", color = muted(), fontSize = 14.sp)
             else LazyColumn(Modifier.heightIn(max = 460.dp)) {
                 itemsIndexed(l) { i, e ->
-                    if (i > 0) HorizontalDivider()
-                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(Modifier.fillMaxWidth().tableRow(i).padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(actionWord[e.s("action")] ?: e.s("action"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Spacer(Modifier.width(8.dp))

@@ -375,7 +375,7 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
   if(!list.length){toast("No hidden elements on this page");return}
   await dialog({title:"Hidden elements on this page",cancel:"Close",
    extra:`<button class="btn danger" type="button" id="hcclear">Restore all</button>`,
-   body:`<p class="small muted">These elements are hidden whenever you open this page.</p><div class="col" style="gap:6px;margin-top:8px">${list.map((s,i)=>`<div class="row between nowrap" style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:6px"><code class="xs ell grow" title="${esc(s)}">${esc(s)}</code><button class="btn sm ghost" type="button" data-unhide="${i}">Restore</button></div>`).join("")}</div>`,
+   body:`<p class="small muted">These elements are hidden whenever you open this page.</p><div class="col" style="gap:6px;margin-top:8px">${list.map((s,i)=>`<div class="row between nowrap trow" style="gap:8px"><code class="xs ell grow" title="${esc(s)}">${esc(s)}</code><button class="btn sm ghost" type="button" data-unhide="${i}">Restore</button></div>`).join("")}</div>`,
    init:d=>{d.querySelectorAll("[data-unhide]").forEach(b=>b.onclick=async()=>{const sel=list[+b.dataset.unhide];
      const r=await api("/api/webcopies/hide","POST",{id,page:curPage,selector:sel,action:"remove"});
      hidden[curPage]=r.list||[];if(!hidden[curPage].length)delete hidden[curPage];
