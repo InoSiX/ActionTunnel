@@ -1,5 +1,6 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
@@ -74,6 +76,62 @@ private fun dismissWoke(id: String, t: Long) {
     AppState.savePrefs()
 }
 
+/** A wake-up by a scheduled task or wake timer: it can be changed or disabled. */
+fun wakeByTask(msg: String) = Regex("scheduled task|wake timer", RegexOption.IGNORE_CASE).containsMatchIn(msg)
+
+/** "Change or disable wake tasks", under the message about such a wake-up. */
+@Composable
+fun WakeTasksLink(n: JSONObject, msg: String) {
+    if (!wakeByTask(msg) || !AppState.can("metrics.view", n.s("id"))) return
+    var open by remember { mutableStateOf(false) }
+    Text("Change or disable wake tasks", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline,
+        modifier = Modifier.clickable { open = true }.padding(vertical = 4.dp))
+    if (open) WakeTasksDialog(n) { open = false }
+}
+
+/** The services and tasks that can wake a PC, as under Tools › Wake-on-LAN. */
+@Composable
+fun WakeTasksDialog(n: JSONObject, onDismiss: () -> Unit) {
+    val id = n.s("id")
+    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var error by remember { mutableStateOf("") }
+    var ask by remember { mutableStateOf<Pair<JSONObject, String>?>(null) } // source to mode
+    var again by remember { mutableStateOf(0) }
+    LaunchedEffect(id, again) {
+        try { list = AppState.api("GET", "/api/tools/wol", null, id).a("wakeSources").objs(); error = "" }
+        catch (e: Exception) { error = e.message ?: "Could not load" }
+    }
+    AppDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text("Close") } },
+        title = { Text("Can wake ${n.s("name")}") }, text = {
+            val l = list
+            if (l == null || error.isNotEmpty()) Text(error.ifEmpty { "Loading…" }, color = muted())
+            else if (l.isEmpty()) Text("No scheduled tasks, timers or services with wake permission were found.", color = muted(), fontSize = 14.sp)
+            else LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                itemsIndexed(l) { i, w ->
+                    Column(Modifier.fillMaxWidth().tableRow(i).padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(w.s("name"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(listOf(w.s("kind"), w.s("state"), w.s("nextRun").let { if (it.isEmpty()) "" else "next run $it" }).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 11.sp, color = muted())
+                        if (w.s("description").isNotEmpty()) Text(w.s("description"), fontSize = 13.sp)
+                        if (w.b("canDisable") && AppState.can("devices.config", id)) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton({ ask = w to "wake" }) { Text("Disable wake") }
+                            if (w.s("kind") == "task") TextButton({ ask = w to "disable" }) { Text("Disable task") }
+                        }
+                    }
+                }
+            }
+        })
+    ask?.let { (w, mode) ->
+        ConfirmDialog(if (mode == "disable") "Disable task" else "Disable wake",
+            if (mode == "disable") "Disable the scheduled task ${w.s("name")} completely?"
+            else "Stop ${w.s("name")} from waking the PC from sleep? (It will still run normally while the PC is awake.)",
+            "Disable", danger = true, onDismiss = { ask = null }) {
+            AppState.api("POST", "/api/tools/wol/wake-disable", jobj("id" to w.s("id"), "kind" to w.s("kind"), "mode" to mode), id)
+            AppState.toast("Disabled")
+            again++
+        }
+    }
+}
+
 @Composable
 fun WokeCard(n: JSONObject, w: JSONObject) {
     var history by remember { mutableStateOf(false) }
@@ -84,6 +142,7 @@ fun WokeCard(n: JSONObject, w: JSONObject) {
         }
         Text(w.s("msg"), fontSize = 13.sp)
         Text(ago(w.l("t")), fontSize = 11.sp, color = muted())
+        WakeTasksLink(n, w.s("msg"))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton({ history = true }) { Text("History") }
             TextButton({ dismissWoke(n.s("id"), w.l("t")) }) { Text("Dismiss") }
@@ -122,6 +181,7 @@ fun PowerHistoryDialog(n: JSONObject, onDismiss: () -> Unit) {
                         val hs = e.a("holders").objs()
                         if (hs.isEmpty()) Text(e.s("msg"), fontSize = 13.sp)
                         else hs.forEach { h -> Text("• ${h.s("name")}${if (h.s("reason").isNotEmpty()) " (${h.s("reason")})" else ""}", fontSize = 13.sp) }
+                        if (e.s("result") == "woke") WakeTasksLink(n, e.s("msg"))
                         if (e.s("by").isNotEmpty()) Text("Asked by ${e.s("by")}", fontSize = 11.sp, color = muted())
                     }
                 }

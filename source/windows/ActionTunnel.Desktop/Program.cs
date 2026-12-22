@@ -316,6 +316,12 @@ namespace ActionTunnel.Desktop
             menu.Items.Add(new ToolStripMenuItem("Close the tray app", null, (o, e) => Quit()));
             icon = new NotifyIcon { Icon = AppIcon, Text = "Action Tunnel", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += (o, e) => ShowWindow();
+            icon.BalloonTipClicked += (o, e) =>
+            {
+                if (toastPage == "") return;
+                ShowWindow();
+                form?.OpenPage(toastPage);
+            };
             // The marshalling control must get its window handle here, on the UI thread.
             // Created lazily from the helper thread, it belonged to a thread without a
             // message loop: the power countdown opened there and showed "Not Responding".
@@ -454,8 +460,11 @@ namespace ActionTunnel.Desktop
             });
         }
 
-        public void Toast(string title, string text, ToolTipIcon kind = ToolTipIcon.Info) =>
-            Ui(() => icon.ShowBalloonTip(6000, title, text, kind));
+        /// <summary>The app page the notification on screen opens when clicked ("" for none).</summary>
+        string toastPage = "";
+
+        public void Toast(string title, string text, ToolTipIcon kind = ToolTipIcon.Info, string page = "") =>
+            Ui(() => { toastPage = page; icon.ShowBalloonTip(6000, title, text, kind); });
 
         public void ShowWindow()
         {
@@ -1579,6 +1588,18 @@ namespace ActionTunnel.Desktop
             showingExplain && string.Equals(source, "about:blank", StringComparison.OrdinalIgnoreCase) &&
             (msg == "win:min" || msg == "win:close" || msg == "install" || msg == "start" || msg == "retry");
 
+        string pendingPage = ""; // asked for before the app's page was there
+
+        // OpenPage goes to a page of the app, e.g. "tools/wol?node=…" (only our own routes).
+        public void OpenPage(string page)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(page, @"^[A-Za-z0-9/?=&%._-]+$")) return;
+            var core = web.IsDisposed ? null : web.CoreWebView2;
+            if (core != null && core.Source.StartsWith($"https://localhost:{Program.Port}/", StringComparison.OrdinalIgnoreCase))
+                _ = core.ExecuteScriptAsync($"location.hash='#/{page}'");
+            else pendingPage = page;
+        }
+
         // ShowPage swaps the splash for the browser once the first page has drawn.
         void ShowPage()
         {
@@ -1675,7 +1696,9 @@ namespace ActionTunnel.Desktop
                 showingExplain = false;
                 try { web.CoreWebView2.NavigateToString(Busy("Opening Action Tunnel…")); } catch { }
                 if (string.IsNullOrEmpty(Program.Fingerprint)) Program.Fingerprint = Program.PinnedFingerprint();
-                try { web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/"); } catch { }
+                var at = pendingPage == "" ? "" : "#/" + pendingPage;
+                pendingPage = "";
+                try { web.CoreWebView2.Navigate($"https://localhost:{Program.Port}/{at}"); } catch { }
                 return;
             }
             if (IsDisposed || web.IsDisposed || web.CoreWebView2 == null) return;
@@ -2211,7 +2234,7 @@ namespace ActionTunnel.Desktop
                     tray.Ui(() => ClipWindow.Current?.Apply(Str(c, "text")));
                     return;
                 case "toast":
-                    tray.Toast("Action Tunnel", Str(c, "text"));
+                    tray.Toast("Action Tunnel", Str(c, "text"), page: Str(c, "action"));
                     break;
                 case "warn":
                     int secs = int.TryParse(Str(c, "seconds"), out var x) ? x : 30;

@@ -12,6 +12,7 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -158,9 +159,17 @@ func (a *App) noteWake(gap time.Duration) {
 	name := a.node.Name
 	a.mu.Unlock()
 	a.raise("unexpected_wake", "", name+" woke up by itself", why, "warning")
-	// whoever sits down at it finds the message in Windows' notification list
+	// whoever sits down at it finds the message in Windows' notification list; clicking it
+	// after a scheduled task opens where that task is changed or disabled
 	if a.helper.connected() {
-		a.helper.add(HelperCmd{Type: "toast", Text: "This PC woke up by itself. " + why})
+		text, page := "This PC woke up by itself. "+why, ""
+		if lw.Kind == "timer" {
+			a.mu.Lock()
+			page = "tools/wol?node=" + url.QueryEscape(a.node.NodeID) + "&at=wake"
+			a.mu.Unlock()
+			text = cut(text, 190) + " Click to change or disable it."
+		}
+		a.helper.add(HelperCmd{Type: "toast", Text: text, Action: page})
 	}
 }
 
