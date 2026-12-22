@@ -531,8 +531,8 @@ func (a *App) asusRouter(connID string) (*asusConn, error) {
 }
 
 // asusFetchCert copies the router's HTTPS certificate and key: the file its web page's
-// Export button downloads (cert_key.tar, holding cert.pem and key.pem). The router keeps
-// it renewed with Let's Encrypt for its ASUS DDNS name.
+// Export button downloads (cert_key.tar, holding cert.pem and key.pem): whichever
+// certificate the router uses (its Let's Encrypt one, an imported one or its own).
 func (a *App) asusFetchCert(connID string) ([]byte, []byte, error) {
 	r, err := a.asusRouter(connID)
 	if err != nil {
@@ -569,7 +569,7 @@ func certFromTar(b []byte) ([]byte, []byte, error) {
 		}
 		if err != nil {
 			if bytes.Contains(b, []byte("<html")) || bytes.Contains(b, []byte("<HTML")) {
-				return nil, nil, errors.New("the router answered with a web page instead of the certificate: on the router, open WAN › DDNS and check that HTTPS/SSL Certificate is set to Let's Encrypt (Free Certificate)")
+				return nil, nil, errors.New("the router answered with a web page instead of the certificate: on the router, open WAN › DDNS and check that HTTPS/SSL Certificate is set to Let's Encrypt (Free Certificate) or to your imported certificate")
 			}
 			return nil, nil, errors.New("the router's certificate download could not be read: " + err.Error())
 		}
@@ -584,7 +584,7 @@ func certFromTar(b []byte) ([]byte, []byte, error) {
 		}
 	}
 	if cert == nil || key == nil {
-		return nil, nil, errors.New("the router's download held no certificate: on the router, open WAN › DDNS and turn on HTTPS/SSL Certificate › Let's Encrypt for the ASUS DDNS name")
+		return nil, nil, errors.New("the router's download held no certificate: on the router, open WAN › DDNS and set HTTPS/SSL Certificate to Let's Encrypt or import your own certificate")
 	}
 	return cert, key, nil
 }
