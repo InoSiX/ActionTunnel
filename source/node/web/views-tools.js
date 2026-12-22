@@ -1,8 +1,8 @@
 "use strict";
 // Tools, Connectors
 
-VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}
- const tl=[["network","Diagnostics"],["lan","Local Network Discovery"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["play","Play Together"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
+VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}
+ const tl=[["network","Diagnostics"],["lan","Local Network Discovery"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
  V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
  ({network:toolsNet,lan:toolsLan,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,usb:toolsUsb,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
@@ -554,6 +554,14 @@ ACT.wolWakeDisable=async(id,b)=>{const kind=b.dataset.kind||"",mode=b.dataset.mo
 // after 1.0.2: Play Together: this PC shares its screen (H.264 Smooth) with friends on the internet
 // and takes their game controllers, each one an Xbox controller here (play.go)
 const PLAY_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 days"]];
+// Activities › Play Together: pick which Windows PC shares (remembered), then that PC's links
+function actPlay(el){const pcs=S.site.nodes.filter(x=>x.os==="windows"&&can("remote.desktop",x.id));
+ if(!pcs.length){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen with friends and takes their game controllers. No Windows PC of this cluster is one you may share.</p></section>`;return}
+ let pick="";try{pick=localStorage.getItem("at_playpc")||""}catch(e){}
+ const n=pcs.find(x=>x.id===pick)||pcs.find(x=>x.id===S.node)||pcs.find(x=>x.online)||pcs[0];
+ el.innerHTML=`${pcs.length>1?`<div class="row" style="margin-bottom:12px"><label class="f">PC to play on<select id="plpc">${pcs.map(x=>`<option value="${esc(x.id)}"${x.id===n.id?" selected":""}>${esc(x.name)}${x.online?"":" (asleep)"}</option>`).join("")}</select></label></div>`:""}<div id="plv" class="col" style="gap:16px"></div>`;
+ const sel=el.querySelector("#plpc");if(sel)sel.onchange=()=>{try{localStorage.setItem("at_playpc",sel.value)}catch(e){}actPlay(el)};
+ const v=el.querySelector("#plv");if(!n.online){v.innerHTML=`<section class="card"><p class="empty">${esc(n.name)} is asleep.</p></section>`;return}toolsPlay(v,n)}
 function toolsPlay(el,n){el.innerHTML='<section class="card"><p class="small muted"><span class="spin"></span> Loading…</p></section>';playDraw(el,n)}
 async function playDraw(el,n,err){if(!el.isConnected)return;if(n.os!=="windows"){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen and takes your friends' game controllers. Choose a Windows PC above.</p></section>`;return}
  let r;try{r=await api("/api/play",undefined,undefined,n.id)}catch(e){el.innerHTML=`<section class="card"><p class="small crit">${esc(e.message)}</p></section>`;return}
