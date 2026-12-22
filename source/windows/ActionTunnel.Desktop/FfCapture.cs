@@ -18,8 +18,9 @@ namespace ActionTunnel.Desktop
     /// (libvpx, SVT-AV1; a PC without a graphics card of its own) ffmpeg reads the picture
     /// back once and scales it with its own threads.
     ///
-    /// Frames come out of ffmpeg in an IVF stream. ddagrab only makes a frame when the screen
-    /// or the pointer changed. A viewer that lost packets asks for a key frame: an ffmpeg
+    /// Frames come out of ffmpeg in an IVF stream. ddagrab repeats the last picture up to the
+    /// frame rate asked for (after 1.0.3: a steady stream feels more responsive; the frame rate
+    /// is the setting that saves processor time). A viewer that lost packets asks for a key frame: an ffmpeg
     /// encoder cannot be asked for one while it runs, so a second ffmpeg is started; its first
     /// frame is a key frame, and the picture switches to it then (no gap while it starts).
     ///
@@ -186,7 +187,7 @@ namespace ActionTunnel.Desktop
             bool scaled = w != bounds.Width || h != bounds.Height;
             string key = ffmpeg + "|" + encoder + "|" + scaled;
             if (failed.TryGetValue(key, out var until) && DateTime.UtcNow < until) { why = "ffmpeg screen capture did not work here a moment ago"; return null; }
-            var src = $"ddagrab=output_idx={output}:framerate={fps}:draw_mouse={(drawMouse ? 1 : 0)}:dup_frames=0";
+            var src = $"ddagrab=output_idx={output}:framerate={fps}:draw_mouse={(drawMouse ? 1 : 0)}:dup_frames=1";
             var chains = Chains(encoder, src, w, h, scaled);
             int from = works.TryGetValue(key, out var k) && k < chains.Count ? k : 0;
             var errs = new List<string>();

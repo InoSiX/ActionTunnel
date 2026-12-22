@@ -310,7 +310,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   if(closed){try{pc.close()}catch(_){}return}
   await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
   if(closed){try{pc.close()}catch(_){}return}
-  const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: change-driven at the asked fps
+  const h264Mode=vwant==="h265"?"smooth":vwant==="h264"?(st.codec==="vs"?"smooth":st.codec==="v"?"eco":""):""; // Auto: steady at the asked fps
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:""}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
   const a=await Promise.race([offer,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${n.name} did not answer the screen request within 20 seconds.`)),20000))]);R.id=a.id;
   if(closed){try{pc.close()}catch(_){}if(!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});return}
