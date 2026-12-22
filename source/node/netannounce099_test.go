@@ -93,7 +93,7 @@ func TestWSDMessagesWellFormed(t *testing.T) {
 		wsdHello(d, "http://1.2.3.4:47117/wsd/"+d.UUID, annSeq{1, 1}),
 		wsdBye(d, annSeq{1, 2}),
 		wsdProbeMatch(d, "http://1.2.3.4:47117/wsd/"+d.UUID, "urn:uuid:x", annSeq{1, 3}),
-		wsdGetResponse(d, "urn:uuid:x"),
+		wsdGetResponse(d, "urn:uuid:x", "http://1.2.3.4:47117/info/"+d.UUID),
 		ssdpDescription(&annDev{UUID: "u", Name: "<Phone>", IP: "1.2.3.4", URL: "http://1.2.3.4/"}),
 	} {
 		dec := xml.NewDecoder(strings.NewReader(s))
@@ -107,7 +107,7 @@ func TestWSDMessagesWellFormed(t *testing.T) {
 			}
 		}
 	}
-	if g := wsdGetResponse(d, "urn:uuid:x"); !strings.Contains(g, "<pub:Computer>A&amp;B/Workgroup:WORKGROUP</pub:Computer>") || !strings.Contains(g, "<wsa:RelatesTo>urn:uuid:x</wsa:RelatesTo>") {
+	if g := wsdGetResponse(d, "urn:uuid:x", ""); !strings.Contains(g, "<pub:Computer>A&amp;B/Workgroup:WORKGROUP</pub:Computer>") || !strings.Contains(g, "<wsa:RelatesTo>urn:uuid:x</wsa:RelatesTo>") {
 		t.Fatal(g)
 	}
 }

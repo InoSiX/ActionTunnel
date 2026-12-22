@@ -12,6 +12,8 @@ package main
 //   - SSDP / UPnP (UDP 1900): every other named device (phones, TVs, printers without
 //     WSD) is announced as a UPnP basic device with a category (devkind.go: Phones, Home
 //     Automation, Network Infrastructure...), opening its web page when it has one.
+// Windows shows the Cluster Master's MAC and IP for them, as it serves the descriptions,
+// so each has a details page here with its own (devinfo.go says maker and model).
 // Devices that already answer WS-Discovery are left alone (Windows lists them itself),
 // and so are devices without a NetBIOS name that already answer SSDP (routers, TVs).
 // The descriptions Windows asks for are served over plain HTTP on the device's port
@@ -66,20 +68,27 @@ type annDev struct {
 	Name     string
 	WSD      bool   // a computer over WS-Discovery; false: a UPnP device over SSDP
 	Computer string // pub:Computer value, NAME/Workgroup:WG
-	URL      string // the device's own web page, for SSDP presentationURL
+	URL      string // the device's own web page, linked from its details page
 	Kind     string // devkind.go: what it is, for people
 	Category string // Explorer's category (explorerCategory), what Network groups by
 	Vendor   string // the maker, "" not known
+	Chip     string // the network chip's maker, when that is all the MAC says
+	MAC      string
+	MakerURL string
+	Model    string // the model the device names, "" not known
+	Number   string // its model number
+	ModelURL string
+	Rev      int64 // when this entry last changed: Windows reads it again
 }
 
 // annStatus: what the Cluster Master announces, for the Network names card.
 type annStatus struct {
-	On        bool   `json:"on"`
-	Off       bool   `json:"off,omitempty"` // turned off in settings
-	Computers int    `json:"computers"`
-	Devices   int    `json:"devices"`
-	Skipped   int    `json:"skipped"` // already show in Windows by themselves
-	Err       string `json:"err,omitempty"`
+	On        bool     `json:"on"`
+	Off       bool     `json:"off,omitempty"` // turned off in settings
+	Computers int      `json:"computers"`
+	Devices   int      `json:"devices"`
+	Skipped   int      `json:"skipped"` // already show in Windows by themselves
+	Err       string   `json:"err,omitempty"`
 	Rows      []annRow `json:"rows,omitempty"`
 }
 
@@ -98,7 +107,7 @@ var announcer struct {
 	closers   []io.Closer
 	senders   map[string]*net.UDPConn // local IP -> socket for that subnet
 	recentIDs []string
-	noWSD     bool // the WS-Discovery port could not be opened: computers go out over SSDP
+	noWSD     bool     // the WS-Discovery port could not be opened: computers go out over SSDP
 	rows      []annRow // every device, for the Local Network Discovery config page
 	prefsSig  string
 }
@@ -335,6 +344,10 @@ func annPlan(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifIn
 type AnnPref struct {
 	Off  *bool  `json:"off,omitempty"`  // nil: the default (see annDefaultOn)
 	Name string `json:"name,omitempty"` // announced name; "": the name found
+	// corrections to what was found out about the device; "": as found
+	Maker string `json:"maker,omitempty"`
+	Model string `json:"model,omitempty"`
+	Web   string `json:"web,omitempty"` // its web page
 }
 
 // annRow: one device Local Network Discovery can announce, for its config page.
@@ -353,7 +366,12 @@ type annRow struct {
 	Chosen    bool   `json:"chosen,omitempty"` // a person chose On
 	Self      bool   `json:"self,omitempty"`   // shows in Windows by itself: never announced
 	Kind      string `json:"kind"`             // devkind.go: smart plug, light dimmer, TV…
-	Vendor    string `json:"vendor,omitempty"` // the maker, from the MAC or the router
+	Vendor    string `json:"vendor,omitempty"` // the maker, from the device or its MAC
+	Chip      string `json:"chip,omitempty"`   // the network chip's maker, when that is all the MAC says
+	MakerURL  string `json:"makerUrl,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Number    string `json:"modelNumber,omitempty"`
+	ModelURL  string `json:"modelUrl,omitempty"`
 	netbios   string
 	workgroup string
 }
@@ -372,19 +390,19 @@ func annKey(e netName) string {
 }
 
 // annRows: every named device on the home subnets, with what it is announced as.
-// web is each address's web page ("" none; nil: not looked at, counted as none for
-// the default only when the name is a UUID).
-func annRows(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifInfo, noWSD bool, web map[string]string, prefs map[string]AnnPref) []annRow {
+// facts is what each address said about itself (devinfo.go); nil: not asked.
+func annRows(names []netName, self, wsdIPs, ssdpIPs map[string]bool, nets []ifInfo, noWSD bool, facts map[string]devInfo, prefs map[string]AnnPref) []annRow {
 	var out []annRow
 	for _, e := range names {
 		if e.Name == "" || self[e.IP] || annLocalFor(nets, e.IP) == "" {
 			continue
 		}
-		r := annRow{Key: annKey(e), IP: e.IP, MAC: e.MAC, Name: e.Name, Web: web[e.IP], UUIDName: uuidRE.MatchString(e.Name),
+		info, chip := devDescribe(facts[e.IP], e.MAC, prefs[annKey(e)])
+		r := annRow{Key: annKey(e), IP: e.IP, MAC: e.MAC, Name: e.Name, Web: info.Web, UUIDName: uuidRE.MatchString(e.Name),
+			Vendor: info.Maker, Chip: chip, MakerURL: info.MakerURL, Model: info.Model, Number: info.ModelNumber, ModelURL: info.ModelURL,
 			netbios: strings.TrimSpace(e.NetBIOS), workgroup: strings.TrimSpace(e.Workgroup)}
 		r.Computer = r.netbios != "" && !noWSD
-		r.Vendor = devVendor(e.MAC)
-		r.Kind = devKind(r.Name, r.Vendor, r.netbios != "")
+		r.Kind = devKindOf(r.Name, e.MAC, info, r.netbios != "")
 		switch {
 		case wsdIPs[e.IP]:
 			r.Self = true
@@ -437,78 +455,47 @@ func annPlanOf(rows []annRow, noWSD bool) map[string]*annDev {
 			// Explorer; a chosen name is its friendly name (description)
 			d := &annDev{UUID: annUUID("wsd", r.Key), IP: r.IP, Name: r.Announced, WSD: true,
 				Computer: strings.ToUpper(r.netbios) + "/Workgroup:" + strings.ToUpper(wg),
-				Kind:     r.Kind, Category: explorerCategory(r.Kind), Vendor: r.Vendor}
+				Kind:     r.Kind, Category: explorerCategory(r.Kind), URL: r.Web}
+			annDetails(d, r)
 			out[d.UUID] = d
 			continue
 		}
 		d := &annDev{UUID: annUUID("ssdp", r.Key), IP: r.IP, Name: r.Announced, URL: r.Web,
-			Kind: r.Kind, Category: explorerCategory(r.Kind), Vendor: r.Vendor}
+			Kind: r.Kind, Category: explorerCategory(r.Kind)}
+		annDetails(d, r)
 		out[d.UUID] = d
 	}
 	return out
 }
 
-// annWebPage: http(s)://ip/ when the device answers on port 80 or 443.
-func annWebPage(ip string) string {
-	for _, p := range []struct {
-		port   int
-		scheme string
-	}{{80, "http"}, {443, "https"}} {
-		c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, fmt.Sprint(p.port)), 500*time.Millisecond)
-		if err == nil {
-			c.Close()
-			return p.scheme + "://" + ip + "/"
-		}
-	}
-	return ""
+// annDetails copies what was found out about a device into its announcement.
+func annDetails(d *annDev, r annRow) {
+	d.MAC, d.Vendor, d.Chip, d.MakerURL = r.MAC, r.Vendor, r.Chip, r.MakerURL
+	d.Model, d.Number, d.ModelURL = r.Model, r.Number, r.ModelURL
 }
 
-// annWebCache: each address's web page, looked at again after six hours (devices
-// rarely gain or lose one).
-var annWebCache = struct {
-	sync.Mutex
-	m map[string]annWebSeen
-}{m: map[string]annWebSeen{}}
-
-type annWebSeen struct {
-	url string
-	at  time.Time
-}
-
-func annWebPages(ips []string) map[string]string {
-	out := map[string]string{}
-	var todo []string
-	annWebCache.Lock()
-	for _, ip := range ips {
-		if c, ok := annWebCache.m[ip]; ok && time.Since(c.at) < 6*time.Hour {
-			out[ip] = c.url
-		} else {
-			todo = append(todo, ip)
+// annChanges: the entries to take back (gone, or changed) and to announce (new, or
+// changed), stamping each plan entry with when it last changed.
+func annChanges(old, plan map[string]*annDev, now int64) (gone, added []*annDev) {
+	for id, d := range old {
+		if plan[id] == nil {
+			gone = append(gone, d)
 		}
 	}
-	annWebCache.Unlock()
-	sem := make(chan struct{}, 16)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, ip := range todo {
-		wg.Add(1)
-		go func(ip string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			u := annWebPage(ip)
-			<-sem
-			mu.Lock()
-			out[ip] = u
-			mu.Unlock()
-		}(ip)
+	for id, d := range plan {
+		if o := old[id]; o != nil {
+			d.Rev = o.Rev
+			if *o == *d {
+				continue
+			}
+			if !d.WSD {
+				gone = append(gone, o) // SSDP has no version: leave, then come back
+			}
+		}
+		d.Rev = now
+		added = append(added, d)
 	}
-	wg.Wait()
-	annWebCache.Lock()
-	for _, ip := range todo {
-		annWebCache.m[ip] = annWebSeen{out[ip], time.Now()}
-	}
-	annWebCache.Unlock()
-	return out
+	return gone, added
 }
 
 func annPrefsSig(p map[string]AnnPref) string {
@@ -548,31 +535,15 @@ func annUpdate(prefs map[string]AnnPref) {
 		noWSD := announcer.noWSD
 		announcer.Unlock()
 		nets := annNets()
-		var ips []string
-		for _, e := range names {
-			if e.Name != "" && !self[e.IP] && annLocalFor(nets, e.IP) != "" {
-				ips = append(ips, e.IP)
-			}
-		}
-		rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, annWebPages(ips), prefs)
+		facts := devFacts(namedDevices(names, self, nets))
+		rows := annRows(names, self, wsdIPs, ssdpIPs, nets, noWSD, facts, prefs)
 		plan, skipped := annPlanOf(rows, noWSD), annSkipped(rows)
 		announcer.Lock()
 		if !announcer.on {
 			announcer.Unlock()
 			return
 		}
-		old := announcer.devs
-		var gone, added []*annDev
-		for id, d := range old {
-			if plan[id] == nil {
-				gone = append(gone, d)
-			}
-		}
-		for id, d := range plan {
-			if o := old[id]; o == nil || *o != *d {
-				added = append(added, d)
-			}
-		}
+		gone, added := annChanges(announcer.devs, plan, time.Now().Unix())
 		announcer.devs, announcer.skipped, announcer.rows = plan, skipped, rows
 		announcer.tableAt, announcer.probedAt, announcer.prefsSig = at, time.Now(), sig
 		announcer.Unlock()
@@ -600,6 +571,17 @@ func annUpdate(prefs map[string]AnnPref) {
 			ssdpNotify(d, true)
 		}
 	}
+}
+
+// namedDevices: the other devices on the home subnets that have a name, IP -> MAC.
+func namedDevices(names []netName, self map[string]bool, nets []ifInfo) map[string]string {
+	out := map[string]string{}
+	for _, e := range names {
+		if e.Name != "" && !self[e.IP] && annLocalFor(nets, e.IP) != "" {
+			out[e.IP] = e.MAC
+		}
+	}
+	return out
 }
 
 // ---------- sending ----------
@@ -739,7 +721,7 @@ func wsdEPR(d *annDev) string {
 }
 
 func wsdMatchBody(d *annDev, xaddr string) string {
-	return wsdEPR(d) + `<wsd:Types>wsdp:Device pub:Computer</wsd:Types><wsd:XAddrs>` + xesc(xaddr) + `</wsd:XAddrs><wsd:MetadataVersion>1</wsd:MetadataVersion>`
+	return wsdEPR(d) + `<wsd:Types>wsdp:Device pub:Computer</wsd:Types><wsd:XAddrs>` + xesc(xaddr) + `</wsd:XAddrs><wsd:MetadataVersion>` + fmt.Sprint(max(d.Rev, 1)) + `</wsd:MetadataVersion>`
 }
 
 func wsdHello(d *annDev, xaddr string, seq annSeq) string {
@@ -758,10 +740,20 @@ func wsdResolveMatch(d *annDev, xaddr, relatesTo string, seq annSeq) string {
 	return wsdEnvelope(nsWSD+"/ResolveMatches", wsaAnonymous, relatesTo, &seq, `<wsd:ResolveMatches><wsd:ResolveMatch>`+wsdMatchBody(d, xaddr)+`</wsd:ResolveMatch></wsd:ResolveMatches>`)
 }
 
-func wsdGetResponse(d *annDev, relatesTo string) string {
+// wsdGetResponse: info is the address of the device's details page. The elements of
+// ThisModel and ThisDevice are in the order the Devices Profile gives them.
+func wsdGetResponse(d *annDev, relatesTo, info string) string {
+	el := func(name, v string) string {
+		if v == "" {
+			return ""
+		}
+		return `<wsdp:` + name + `>` + xesc(v) + `</wsdp:` + name + `>`
+	}
 	body := `<wsx:Metadata>` +
-		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisDevice"><wsdp:ThisDevice><wsdp:FriendlyName>` + xesc(d.Name) + `</wsdp:FriendlyName><wsdp:FirmwareVersion>` + version + `</wsdp:FirmwareVersion><wsdp:SerialNumber>` + d.UUID + `</wsdp:SerialNumber></wsdp:ThisDevice></wsx:MetadataSection>` +
-		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisModel"><wsdp:ThisModel><wsdp:Manufacturer>` + xesc(annMaker(d)) + `</wsdp:Manufacturer><wsdp:ModelName>` + xesc(annModel(d)) + `</wsdp:ModelName><pnpx:DeviceCategory>` + xesc(wsdCategory(d)) + `</pnpx:DeviceCategory></wsdp:ThisModel></wsx:MetadataSection>` +
+		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisDevice"><wsdp:ThisDevice>` + el("FriendlyName", d.Name) + el("SerialNumber", annSerial(d)) + `</wsdp:ThisDevice></wsx:MetadataSection>` +
+		`<wsx:MetadataSection Dialect="` + nsWSDP + `/ThisModel"><wsdp:ThisModel>` + el("Manufacturer", annMaker(d)) + el("ManufacturerUrl", d.MakerURL) +
+		el("ModelName", annModel(d)) + el("ModelNumber", annNumber(d)) + el("ModelUrl", d.ModelURL) + el("PresentationUrl", info) +
+		`<pnpx:DeviceCategory>` + xesc(wsdCategory(d)) + `</pnpx:DeviceCategory></wsdp:ThisModel></wsx:MetadataSection>` +
 		`<wsx:MetadataSection Dialect="` + nsWSDP + `/Relationship"><wsdp:Relationship Type="` + nsWSDP + `/host"><wsdp:Host>` + wsdEPR(d) +
 		`<wsdp:Types>pub:Computer</wsdp:Types><wsdp:ServiceId>urn:uuid:` + d.UUID + `</wsdp:ServiceId><pub:Computer>` + xesc(d.Computer) + `</pub:Computer></wsdp:Host></wsdp:Relationship></wsx:MetadataSection>` +
 		`</wsx:Metadata>`
@@ -987,19 +979,89 @@ func ssdpHandle(b []byte, from *net.UDPAddr) {
 	}
 }
 
-// annMaker / annModel: the maker and model Windows shows in a device's properties.
+// annMaker, annModel, annNumber, annSerial: what Windows shows in a device's
+// properties. It takes "MAC address" and "IP address" from whoever serves the
+// description (the Cluster Master), so the device's own go in Serial number and, when
+// it names no model number, Model number.
 func annMaker(d *annDev) string {
-	if d.Vendor != "" {
+	switch {
+	case d.Vendor != "":
 		return d.Vendor
+	case d.Chip != "":
+		return "Unknown (" + d.Chip + " chip)"
 	}
-	return "Action Tunnel"
+	return "Unknown"
 }
 
 func annModel(d *annDev) string {
-	if d.Kind != "" && d.Kind != KindDevice {
+	switch {
+	case d.Model != "":
+		return d.Model
+	case d.Kind != "" && d.Kind != KindDevice:
 		return d.Kind
 	}
 	return "Seen on the network"
+}
+
+func annNumber(d *annDev) string {
+	if d.Number != "" {
+		return d.Number
+	}
+	return d.IP
+}
+
+func annSerial(d *annDev) string { return strings.ToUpper(d.MAC) }
+
+func annInfoPath(d *annDev) string { return "/info/" + d.UUID }
+
+// annInfoURL: the details page as an address on the device's subnet, "" when none.
+func annInfoURL(d *annDev) string {
+	local := annLocalFor(annNets(), d.IP)
+	if local == "" {
+		return ""
+	}
+	announcer.Lock()
+	port := announcer.port
+	announcer.Unlock()
+	return fmt.Sprintf("http://%s:%d%s", local, port, annInfoPath(d))
+}
+
+// annInfoPage: what Windows' "Device webpage" opens: the device's own details, which
+// Windows' properties cannot all hold.
+func annInfoPage(d *annDev) string {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + xesc(d.Name) + `</title>` +
+		`<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1rem}` +
+		`h1{font-size:1.3rem;overflow-wrap:anywhere}dt{opacity:.65;font-size:.85rem;margin-top:.7rem}dd{margin:0;overflow-wrap:anywhere}` +
+		`.open{display:inline-block;margin-top:1.4rem;padding:.5rem 1rem;border:1px solid;border-radius:6px;text-decoration:none}</style></head><body>`)
+	b.WriteString(`<h1>` + xesc(d.Name) + `</h1><dl>`)
+	row := func(label, v, link string) {
+		if v == "" {
+			return
+		}
+		h := xesc(v)
+		if link = devLink(link); link != "" {
+			h = `<a href="` + xesc(link) + `" rel="noreferrer">` + h + `</a>`
+		}
+		b.WriteString(`<dt>` + label + `</dt><dd>` + h + `</dd>`)
+	}
+	kind := d.Kind
+	if kind == KindDevice {
+		kind = ""
+	}
+	row("Type", kind, "")
+	row("Manufacturer", d.Vendor, d.MakerURL)
+	row("Network chip", d.Chip, "")
+	row("Model", d.Model, d.ModelURL)
+	row("Model number", d.Number, "")
+	row("IP address", d.IP, "")
+	row("MAC address", annSerial(d), "")
+	b.WriteString(`</dl>`)
+	if u := devLink(d.URL); u != "" {
+		b.WriteString(`<a class="open" href="` + xesc(u) + `" rel="noreferrer">Open the device's web page</a>`)
+	}
+	b.WriteString(`</body></html>`)
+	return b.String()
 }
 
 // wsdCategory: computers keep "Computers", as Windows' own publication sends; a NAS or
@@ -1015,18 +1077,29 @@ func ssdpDescription(d *annDev) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
 	b.WriteString(`<root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major><minor>0</minor></specVersion><device>`)
-	fmt.Fprintf(&b, `<deviceType>%s</deviceType><friendlyName>%s</friendlyName><manufacturer>%s</manufacturer>`, annBasicDev, xesc(d.Name), xesc(annMaker(d)))
-	fmt.Fprintf(&b, `<modelDescription>%s</modelDescription><modelName>%s</modelName><modelNumber>%s</modelNumber><UDN>uuid:%s</UDN>`,
-		xesc("Found by Action Tunnel's master browser at "+d.IP), xesc(annModel(d)), xesc(d.IP), d.UUID)
+	el := func(name, v string) {
+		if v != "" {
+			b.WriteString(`<` + name + `>` + xesc(v) + `</` + name + `>`)
+		}
+	}
+	el("deviceType", annBasicDev)
+	el("friendlyName", d.Name)
+	el("manufacturer", annMaker(d))
+	el("manufacturerURL", d.MakerURL)
+	el("modelDescription", "Found by Action Tunnel's master browser at "+d.IP)
+	el("modelName", annModel(d))
+	el("modelNumber", annNumber(d))
+	el("modelURL", d.ModelURL)
+	el("serialNumber", annSerial(d))
+	el("UDN", "uuid:"+d.UUID)
 	// PnP-X extension: pnpx is the category File Explorer › Network groups the device
 	// under, df the dotted one for Devices and Printers
 	if d.Category != "" {
 		fmt.Fprintf(&b, `<pnpx:X_deviceCategory xmlns:pnpx="http://schemas.microsoft.com/windows/pnpx/2005/11">%s</pnpx:X_deviceCategory>`, xesc(d.Category))
 		fmt.Fprintf(&b, `<df:X_deviceCategory xmlns:df="http://schemas.microsoft.com/windows/2008/09/devicefoundation">%s</df:X_deviceCategory>`, xesc(kindCategory(d.Kind)))
 	}
-	if d.URL != "" {
-		fmt.Fprintf(&b, `<presentationURL>%s</presentationURL>`, xesc(d.URL))
-	}
+	// relative to the description's own address
+	el("presentationURL", annInfoPath(d))
 	b.WriteString(`</device></root>`)
 	return b.String()
 }
@@ -1040,6 +1113,15 @@ func annHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(r.URL.Path, "/info/") && r.Method == http.MethodGet:
+		d := annDev1(strings.TrimPrefix(r.URL.Path, "/info/"))
+		if d == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		io.WriteString(w, annInfoPage(d))
 	case strings.HasPrefix(r.URL.Path, "/ssdp/") && strings.HasSuffix(r.URL.Path, ".xml") && r.Method == http.MethodGet:
 		d := annDev1(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/ssdp/"), ".xml"))
 		if d == nil || d.WSD {
@@ -1061,7 +1143,7 @@ func annHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/soap+xml")
-		io.WriteString(w, wsdGetResponse(d, m.MessageID))
+		io.WriteString(w, wsdGetResponse(d, m.MessageID, annInfoURL(d)))
 	default:
 		http.NotFound(w, r)
 	}

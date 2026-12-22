@@ -238,6 +238,22 @@ var vendorKinds = []struct{ prefix, kind string }{
 	{"oneplus", KindPhone}, {"motorola mobility", KindPhone}, {"beijing xiaomi mobile", KindPhone}, {"htc", KindPhone},
 }
 
+// devKindOf: devKind by name and maker, then, when that says little, by the model the
+// device named.
+func devKindOf(name, mac string, info devInfo, computer bool) string {
+	vendor := devVendor(mac)
+	if vendor == "" || isChipMaker(vendor) && info.Maker != "" {
+		vendor = info.Maker
+	}
+	k := devKind(name, vendor, computer)
+	if (k == KindDevice || k == KindSmartHome) && info.Model != "" {
+		if m := devKind(info.Model, "", computer); m != KindDevice {
+			return m
+		}
+	}
+	return k
+}
+
 // devKind: the best guess at what a device is. name is the name found (router
 // nickname, DHCP, mDNS, NetBIOS, DNS), vendor the maker, computer whether it answers
 // NetBIOS (Windows file sharing, Samba).
