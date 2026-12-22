@@ -11,7 +11,7 @@ func TestAnnRowsDefaultsAndPrefs(t *testing.T) {
 		{IP: "192.168.24.22", MAC: "aa:aa:aa:aa:aa:07", Name: "Printer"},
 		{IP: "192.168.24.1", MAC: "aa:aa:aa:aa:aa:04", Name: "RT-AX88U"}, // answers SSDP itself
 	}
-	web := map[string]string{"192.168.24.21": "http://192.168.24.21/"}
+	web := map[string]devInfo{"192.168.24.21": {Web: "http://192.168.24.21/"}}
 	rows := annRows(names, nil, nil, map[string]bool{"192.168.24.1": true}, nets, false, web, nil)
 	on := map[string]bool{}
 	for _, r := range rows {

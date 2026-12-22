@@ -213,6 +213,7 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	md := mdnsQuery(1500 * time.Millisecond)
 	known := <-nmCh
 	a.mu.Lock()
+	prefs := a.settings().NetAnnounceDevs
 	labels := map[string]string{}
 	for _, rr := range a.recList("label") {
 		var l string
@@ -244,7 +245,10 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Kind   string `json:"kind"`
 		Label  string `json:"label"`
 		Vendor string `json:"vendor"`
-		Type   string `json:"type"` // devkind.go: what it is (smart plug, TV…); Kind is its role here
+		Type   string `json:"type"`           // devkind.go: what it is (smart plug, TV…); Kind is its role here
+		Chip   string `json:"chip,omitempty"` // the network chip's maker, when that is all the MAC says
+		Model  string `json:"model,omitempty"`
+		Web    string `json:"web,omitempty"` // its web page
 		// 0.9.3: what each way of asking called it
 		NetBIOS   string `json:"netbios,omitempty"`
 		Workgroup string `json:"workgroup,omitempty"`
@@ -259,9 +263,13 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		wg.Add(1)
 		go func(ip, mac string) {
 			defer wg.Done()
-			d := dev{IP: ip, MAC: mac, Label: labels[mac], Vendor: devVendor(mac)}
+			d := dev{IP: ip, MAC: mac, Label: labels[mac]}
+			var facts devInfo
 			if k, ok := known[ip]; ok && (k.MAC == "" || k.MAC == mac) {
 				d.Name, d.NetBIOS, d.Workgroup, d.MDNS, d.DHCP, d.DNS = k.Name, k.NetBIOS, k.Workgroup, k.MDNS, k.DHCP, k.DNS
+				if k.Info != nil {
+					facts = *k.Info
+				}
 			}
 			if f := md[ip]; f != nil && d.Name == "" {
 				d.Name = f.Name
@@ -277,7 +285,9 @@ func (a *App) hLanScan(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if nm == "" {
 				nm = d.Name
 			}
-			d.Type = devKind(nm, d.Vendor, d.NetBIOS != "")
+			info, chip := devDescribe(facts, mac, prefs[annKey(netName{IP: ip, MAC: mac})])
+			d.Vendor, d.Chip, d.Model, d.Web = info.Maker, chip, info.Model, info.Web
+			d.Type = devKindOf(nm, mac, info, d.NetBIOS != "")
 			switch {
 			case ip == gw:
 				d.Kind = "Gateway"
