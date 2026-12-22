@@ -20,6 +20,9 @@
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
 
+## Files
+- **Hide NAS system folders** is only shown while a NAS (a Synology or network storage) is being browsed: the source or the destination. Folders starting with "@" are only hidden on a NAS, so on a PC or a phone they are always listed.
+
 ## Local Network Discovery
 - Devices shown in Windows' Network view: **Device webpage** now opens a details page with the device's own IP and MAC address, maker, model and a link to its web page. Windows' properties take **MAC address** and **IP address** from the Cluster Master, which serves the entry; an announcement can't change that. **Serial number** now holds the device's real MAC (computers showed a made-up ID, and Action Tunnel's version as firmware).
 - The Cluster Master asks each device who made it and which model it is (UPnP, mDNS, its web page, the Shelly, WLED and Roku status addresses). A chip maker such as Espressif is shown as the chip, not as the manufacturer. An unknown maker says **Unknown**, no longer "Action Tunnel".
