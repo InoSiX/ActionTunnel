@@ -567,7 +567,7 @@ VK.diagWire=(root,getExtra)=>{
 .vkmenu button:hover,.vkmenu button:focus{background:var(--raised);outline:none}.vkmenu button.crit{color:var(--crit,#ef4444)}
 .vkmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px;width:auto}.vkmenu .vksub{font-size:11px;color:var(--muted);padding:4px 10px}
 .vkvol{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:13px}.vkvol input{flex:1;min-width:0}.vkvol b{width:40px;text-align:right;font-variant-numeric:tabular-nums}
-.vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:0 1 auto;flex-wrap:wrap;align-content:stretch;height:clamp(160px,44%,42vh);min-height:150px;max-height:70vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
+.vkshares{display:none;gap:8px;padding:8px;border-bottom:1px solid var(--line);flex:0 1 auto;flex-wrap:wrap;align-content:stretch;height:clamp(160px,44%,42vh);min-height:min(150px,25vh);max-height:70vh;overflow:hidden;resize:vertical}.vkshares.on{display:flex}
 .vkv{position:relative;flex:1 1 220px;min-width:160px;min-height:0;background:#000;border-radius:10px;overflow:hidden}
 .vkv.vkmax{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;z-index:9999;border-radius:0;min-width:0;margin:0;padding:0}.vkv.vkmax canvas{width:100%;height:100%;object-fit:contain}
 .vkv canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}.vkv:fullscreen,.vkv:-webkit-full-screen{border-radius:0;width:100%;height:100%}
