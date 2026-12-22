@@ -889,7 +889,7 @@ function setNode(id){S.node=id;try{sessionStorage.setItem("at_node",id);localSto
 function nodeChips(filter){const ns=S.site.nodes.filter(n=>!filter||filter(n));
  return `<div class="chips${ns.length>1?" dtabs":""}" role="group" aria-label="Device">${ns.map(n=>`<button class="chip" data-act="pick" data-arg="${esc(n.id)}" aria-pressed="${n.id===S.node}" title="${esc(nodeState(n))}"><span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}"></span>${esc(n.name)}${S.view==="monitor"&&n.pawnio==="missing"?`<span class="warn" aria-label="No PawnIO">${svg("warn",14)}</span>`:""}</button>`).join("")}</div>`}
 // a device that sends signs of life but does not accept connections
-function dtabWrap(V){const k=[...V.children],i=k.findIndex(c=>c.classList.contains("dtabs"));if(i<0)return;
+function dtabWrap(V){{const d=V.querySelector(".dtabs"),p=d&&d.querySelector('[aria-pressed="true"]');if(p&&d.scrollWidth>d.clientWidth)d.scrollLeft=p.offsetLeft-d.offsetLeft-8}const k=[...V.children],i=k.findIndex(c=>c.classList.contains("dtabs"));if(i<0)return;
  const rest=k.slice(i+1);if(!rest.length||rest.length===1&&rest[0].classList.contains("dpanel"))return;
  let p=rest.find(c=>c.classList.contains("dpanel"));if(!p){p=document.createElement("div");p.className="dpanel";k[i].after(p)}
  rest.forEach(c=>{if(c!==p)p.appendChild(c)})}

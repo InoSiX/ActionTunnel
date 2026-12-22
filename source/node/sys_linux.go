@@ -403,7 +403,7 @@ func procList() []Proc {
 		th, _ := strconv.Atoi(f[17])
 		nice, _ := strconv.Atoi(f[16])
 		rss, _ := strconv.ParseUint(f[21], 10, 64)
-		p := Proc{PID: pid, PPID: ppid, Name: s[l+1 : r], Mem: rss * page, CPUSec: (ut + st) / 100, Threads: th, Prio: strconv.Itoa(nice)}
+		p := Proc{PID: pid, PPID: ppid, Name: s[l+1 : r], Mem: rss * page, CPUSec: (ut + st) / 100, Threads: th, Prio: niceName(nice)}
 		if io, err := os.ReadFile("/proc/" + e.Name() + "/io"); err == nil {
 			for _, ln := range strings.Split(string(io), "\n") {
 				if k, v, ok := strings.Cut(ln, ": "); ok && (k == "read_bytes" || k == "write_bytes") {
@@ -497,6 +497,22 @@ func startDetached(exe, cmd string) error {
 	c := exec.Command(exe, args[1:]...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return c.Start()
+}
+
+// niceName words a nice value the way the priority picker does; the list only
+// marks processes that are not "normal".
+func niceName(n int) string {
+	switch {
+	case n >= 15:
+		return "idle"
+	case n > 0:
+		return "below"
+	case n == 0:
+		return "normal"
+	case n > -10:
+		return "above"
+	}
+	return "high"
 }
 
 func setPriority(pid int, level string) error {

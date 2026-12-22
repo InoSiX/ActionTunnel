@@ -51,8 +51,8 @@ const NO_METRICS=new Set(["power","wake","remote","web","topCpu","topGpu","topNe
 function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);if(!def)return"";const span=def[2]===2?" span2":"";
  const lbl=`<span class="lbl">${esc(def[1])}</span>`;
  switch(k){
-  case"wake":return n.online?`<div class="htile">${lbl}<b class="good" style="font-size:16px">${svg("bolt",16)} Online</b></div>`
-   :n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
+  // online is said by the line in the device's header, so the tile only shows while it is away
+  case"wake":return n.online?"":n.noWake?`<div class="htile"><span class="lbl">${esc(offLabel(n))} · ${ago(n.lastSeen)}</span><b class="muted" style="font-size:14px">Wake-on-LAN off</b></div>`
    :`<button class="htile act" data-act="wake" data-arg="${esc(n.id)}" ${can("power.wake",n.id)?"":"disabled"}><span class="lbl">Asleep · ${ago(n.lastSeen)}</span><b class="acc" style="font-size:16px">${svg("bolt",16)} Wake</b></button>`;
   case"power":return `<div class="htile span2"><div class="row between nowrap"><span class="lbl">Power</span><button class="btn sm ghost icon" data-act="power" data-arg="${esc(n.id)}" title="More power options (delay, when transfers finish)">${svg("more",16)}</button></div>
    <div class="prow">${powerActs(n).map(a=>`<button class="btn icon${a[4]?" warnb":""}" data-act="pwr" data-arg="${esc(n.id)}" data-a="${a[0]}" title="${a[1]}" aria-label="${a[1]}">${svg(a[3],18)}</button>`).join("")}</div></div>`;
@@ -72,6 +72,17 @@ function homeTile(n,k){const m=S.metrics[n.id],def=TILE_KINDS.find(t=>t[0]===k);
    return `<button class="htile act" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="${k}">${lbl}<b class="fitn${hot?" crit":""}">${v.toString().split(" · ").map((x,i,l)=>`<span class="nb">${x}${i<l.length-1?" ·":""}</span>`).join("")}${k==="fan"&&v!=="–"?'<span class="xs muted u">rpm</span>':""}</b></button>`}}}
 
 const homeHidden=()=>{try{const h=JSON.parse(localStorage.getItem("at_home_hide")||"[]");return Array.isArray(h)?h:[]}catch(e){return[]}};
+// CPU and its graph are one wide tile when both are chosen, with the temperature in it too
+function hgridHTML(n,ks){const one=ks.includes("cpu")&&ks.includes("cpuGraph");
+ return ks.map(k=>one&&k==="cpu"?cpuTile(n,ks.includes("temp")):one&&(k==="cpuGraph"||k==="temp")?"":homeTile(n,k)).join("")}
+function cpuTile(n,withTemp){const m=S.metrics[n.id],h=S.hist[n.id]||[],t=m?cpuTemp(m):null;
+ return `<button class="htile act span2" data-act="tileInfo" data-arg="${esc(n.id)}" data-k="cpu"><span class="lbl">CPU</span><span class="cpuv"><b class="${m&&m.cpu>90?"crit":""}">${tileVal("cpu",m)}</b>${withTemp?`<span class="num ${t>85?"crit":"muted"}" title="CPU temperature">${tileVal("temp",m)}</span>`:""}</span>${sparkSVG(m&&m.cpuHist&&m.cpuHist.length>1?m.cpuHist:h.map(x=>x.cpu),100,"hspark")}</button>`}
+// the line between a device's name and its buttons: solid while it is online, dashed while it is not
+function stateLine(n){const m=S.metrics[n.id],w=n.waking&&n.waking.state;
+ const d=m&&m.uptime?Math.floor(m.uptime/86400):0;
+ const t=n.online?(m&&m.uptime?"Up "+(d>1?d+" days":dur(m.uptime)):"Online"):w==="waking"?"Waking":notAnswering(n)?"Not answering":offLabel(n);
+ return `<span class="grow hline${n.online?"":" off"}" title="${esc(nodeState(n))}"><span class="ell">${esc(t)}</span></span>`}
+
 VIEWS.home=V=>{
  const draw=()=>{
   const ns=S.site.nodes,on=ns.filter(n=>n.online).length,en=homeTiles(),hid=homeHidden();
@@ -79,10 +90,10 @@ VIEWS.home=V=>{
   const groups=ns.filter(n=>!hid.includes("node:"+n.id)).map(n=>{const mine=en.filter(x=>x.startsWith(n.id+":"));
    // a device the saved tile list does not know yet (added, or set up again with a new ID) gets the default tiles (0.6.6)
    const ks=homeKinds(n,en);
-   return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.version?`<span class="xs muted" title="Action Tunnel version">v${esc(n.version)}</span>`:""}${n.staleOf?`<span class="pill warn xs" title="An old entry of a device that was set up again">old entry</span>`:""}${n.relay?`<span class="muted" title="Cluster Master: reaches the other Cluster Nodes for you">${svg("hub",14)}</span>`:""}<span class="dot ${n.online?"on":notAnswering(n)?"warn":"off"}" title="${esc(nodeState(n))}"></span>${offPill(n)}${promptPill(n.id)}${n.waking&&n.waking.state==="waking"?wakePill(n):n.waking&&n.waking.state==="failed"?`<span class="pill crit xs" title="Did not come online within 2 minutes">Didn't wake</span>`:""}${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${esc(n.id)}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${esc(n.id)}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
-    <span class="grow"></span>${n.online&&n.webUi?`<button class="btn sm ghost icon" data-act="dsmWindow" data-arg="${esc(n.id)}" title="${isNas(n)?"DSM":"Its web interface"} in an Action Tunnel window">${svg("window",16)}</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${esc(n.id)}" title="Open ${isNas(n)?"DSM":"its web interface"} in a browser tab">${svg("link",16)}</a>`:""}${devInfoBtn(n)}<button class="btn sm ghost icon" data-act="homeLayout" data-arg="${esc(n.id)}" title="Choose ${esc(n.name)}'s tiles" aria-label="Edit ${esc(n.name)}'s tiles">${svg("edit",16)}</button></div>
+   return `<section class="hdev"><div class="dhead"><span class="ico">${svg(devIcon(n),18)}</span><b class="ell">${esc(n.name)}</b>${n.version?`<span class="xs muted" title="Action Tunnel version">v${esc(n.version)}</span>`:""}${n.staleOf?`<span class="pill warn xs" title="An old entry of a device that was set up again">old entry</span>`:""}${n.relay?`<span class="muted" title="Cluster Master: reaches the other Cluster Nodes for you">${svg("hub",14)}</span>`:""}${promptPill(n.id)}${n.waking&&n.waking.state==="waking"?wakePill(n):n.waking&&n.waking.state==="failed"?`<span class="pill crit xs" title="Did not come online within 2 minutes">Didn't wake</span>`:""}${notAnswering(n)?`<button class="ib warn" data-act="notAnsweringInfo" data-arg="${esc(n.id)}" title="Seen, but not answering" aria-label="Why is it not answering">i</button>`:""}${n.pawnio==="missing"&&n.online?`<button class="ib" style="opacity:.7" data-act="pawnInfo" data-arg="${esc(n.id)}" title="No PawnIO: temperatures and fans are missing" aria-label="No PawnIO">i</button>`:""}
+    ${stateLine(n)}${n.online&&n.webUi?`<button class="btn sm ghost icon" data-act="dsmWindow" data-arg="${esc(n.id)}" title="${isNas(n)?"DSM":"Its web interface"} in an Action Tunnel window">${svg("window",16)}</button><a class="btn sm ghost icon" href="#" data-act="openWebUi" data-arg="${esc(n.id)}" title="Open ${isNas(n)?"DSM":"its web interface"} in a browser tab">${svg("link",16)}</a>`:""}${devInfoBtn(n)}<button class="btn sm ghost icon" data-act="homeLayout" data-arg="${esc(n.id)}" title="Choose ${esc(n.name)}'s tiles" aria-label="Edit ${esc(n.name)}'s tiles">${svg("edit",16)}</button></div>
     ${n.online&&S.metricsErr[n.id]&&!S.metrics[n.id]?`<div class="banner warn small"><span class="grow">No metrics from ${esc(n.name)}: ${esc(S.metricsErr[n.id])}</span><button class="btn sm" data-act="metricsCheck" data-arg="${esc(n.id)}">Check metrics</button></div>`:""}
-    ${ks.length?`<div class="hgrid">${ks.map(k=>homeTile(n,k)).join("")}</div>`:""}</section>`}).join("");
+    ${ks.length?`<div class="hgrid">${hgridHTML(n,ks)}</div>`:""}</section>`}).join("");
   const wake=(S.site.wakeDevices||[]).filter(d=>en.includes("wake:"+d.id));
   // phones of the site (0.6.3)
   const ph=hid.includes("phones")?[]:(S.site.devices||[]).filter(d=>d.kind==="android"&&!d.staleOf);

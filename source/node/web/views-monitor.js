@@ -145,7 +145,11 @@ const sensorVal=s=>({temp:()=>temp(s.value),load:()=>pct(s.value),fan:()=>Math.r
 const gauge=(v,l)=>{const p=Math.max(0,Math.min(100,v||0)),a=p/100*270-135;return `<div class="center"><svg viewBox="0 0 100 80" style="width:100%;max-height:80%"><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><path d="M15 70 A40 40 0 1 1 85 70" fill="none" stroke="${p>90?"var(--crit)":p>75?"var(--warn)":"var(--accent)"}" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${p*0.75*1.333} 200"/><text x="50" y="58" text-anchor="middle" fill="currentColor" font-size="20" font-weight="700">${Math.round(p)}%</text></svg><span class="xs muted">${l}</span></div>`};
 
 const MG={tiles:[],cols:6,m:null,drag:null,edit:false};
-const DEFAULT_LAYOUT=[["cpu",0,0],["mem",3,0],["cpuGauge",5,0],["memGauge",5,1],["temps",0,2],["fans",2,2],["net",4,2],["disks",0,5],["sys",3,5],["gpu",6,0]];
+// the default: whole rows at designed sizes, for the columns there are (10 or more, 9, or fewer: pairs)
+function defaultLayout(cols){const at=cols>=10?[["cpu",0,0,3,2],["mem",3,0,2,2],["gpu",5,0,2,2],["net",7,0,3,2],["temps",0,2,3,3],["disks",3,2,3,3],["fans",6,2,2,3],["sys",8,2,2,3]]
+  :cols===9?[["cpu",0,0,3,2],["mem",3,0,3,2],["gpu",6,0,3,2],["net",0,2,3,3],["temps",3,2,3,3],["disks",6,2,3,3],["fans",0,5,3,2],["sys",3,5,3,2]]
+  :[["cpu",0,0,3,2],["mem",3,0,3,2],["gpu",0,2,3,2],["net",3,2,3,2],["temps",0,4,3,3],["disks",3,4,3,3],["fans",0,7,3,3],["sys",3,7,3,3]];
+ return at.map(([type,x,y,w,h],i)=>({id:"t"+i,type,x,y,w,h,hide:{}}))}
 const PHONE_LAYOUT=[["pbattery",0,0],["pstorage",2,0],["pmemory",4,0],["pnetwork",0,2],["psite",3,2],["ppower",0,4],["pdevice",2,4],["pbatGauge",5,4]];
 function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._phone):(pm[S.node]||pm._default);
  if(S.phone&&!(L&&L.length))return PHONE_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}));
@@ -153,7 +157,7 @@ function monLayout(){const pm=S.prefs.mon||{},L=S.phone?(pm["p:"+S.phone]||pm._p
  const ok=t=>t&&TILES[t.type]&&Number.isFinite(+t.x)&&Number.isFinite(+t.y)&&+t.w>0&&+t.h>0;
  if(L&&L.length&&L.some(ok))return L.filter(t=>t&&TILES[t.type]).map((t,i)=>{const T=TILES[t.type],c=Object.assign({hide:{}},t);c.id=c.id||"t"+i;
   if(!(+c.w>0&&+c.h>0)){c.w=T.sizes[0][0];c.h=T.sizes[0][1]}c.x=Math.max(0,+c.x||0);c.y=Math.max(0,+c.y||0);c.w=+c.w;c.h=+c.h;return c});
- return DEFAULT_LAYOUT.map(([type,x,y],i)=>({id:"t"+i,type,x,y,w:TILES[type].sizes[0][0],h:TILES[type].sizes[0][1],hide:{}}))}
+ return defaultLayout($("#mgrid")===NOWHERE?10:gridCols())}
 let saveT;function saveLayout(){S.prefs.mon=S.prefs.mon||{};const pick=({id,type,x,y,w,h,hide,pick:pk,text,title,todo,todoTitle,fontSize})=>({id,type,x,y,w,h,hide,pick:pk,text,title,todo,todoTitle,fontSize});
  let l;if(MG.single&&MG.tiles[0]){const full=monLayout();const i=full.findIndex(x=>x.id===MG.single);if(i>=0)full[i]=MG.tiles[0];l=full.map(pick)}else l=MG.tiles.map(pick);
  S.prefs.mon[monKey()]=l;S.prefs.mon[S.phone?"_phone":"_default"]=l;clearTimeout(saveT);saveT=setTimeout(savePrefs,800)}
@@ -172,7 +176,7 @@ function packTiles(tiles,cols,anchor){
 
 VIEWS.monitor=V=>{MG.single=null;if(S.phone&&(S.site.devices||[]).some(d=>d.id===S.phone))return phoneMonitor(V);S.phone=null;const n=nodeById(S.node);
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
-  :`<button class="btn ghost" data-act="sysInfo" data-arg="${esc(S.node)}" title="System information: OS, model, firmware, processor, graphics, disks">${svg("info",16)}System info</button><button class="btn ghost" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own">${svg("popout",18)}Pop out</button>`}`;
+  :`<button class="btn ghost monx" data-act="sysInfo" data-arg="${esc(S.node)}" title="System information: OS, model, firmware, processor, graphics, disks">${svg("info",16)}System info</button><button class="btn ghost monx" data-act="metricsCheck" data-arg="${esc(S.node)}" title="Check every source of metrics on this device">Check metrics</button><button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles" aria-label="Edit">${svg("edit",16)}<span class="monl">Edit</span></button><button class="btn icon" data-act="monOpts" title="Options" aria-label="Options">${svg("settings",18)}</button>${POP?"":`<button class="btn" data-act="popOut" data-arg="monitor/${esc(S.node)}" title="Pop out: this device's Monitor in a window of its own" aria-label="Pop out">${svg("popout",18)}<span class="monl">Pop out</span></button>`}`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize. Tiles slide out of the way.":`Live · every ${Math.max(1,+S.prefs.refresh||2)} s`,tools)+pawnBanner()+monChips()+`<div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;
  if(!n||!n.online){$("#mgrid").outerHTML=n&&notAnswering(n)?`<div class="card"><p class="muted">${esc(n.name)} is seen on the network but does not answer. <button class="ib" data-act="notAnsweringInfo" data-arg="${esc(n.id)}" aria-label="Why">i</button></p></div>`:`<div class="card"><p class="muted">${esc(n?n.name:"This device")} is asleep or offline.</p>${n&&can("power.wake",n.id)?`<button class="btn pri" data-act="wake" data-arg="${esc(n.id)}">Wake</button>`:""}</div>`;return}
  MG.tiles=monLayout().filter(t=>TILES[t.type]&&(!TILES[t.type].perm||can(TILES[t.type].perm,S.node)));MG.m=null;MG.err="";MG.hist=null;MG.procs=null;
@@ -190,12 +194,19 @@ function buildGrid(){const g=$("#mgrid");if(g===NOWHERE)return;MG.cols=gridCols(
  g.innerHTML=MG.tiles.map(t=>{const T=TILES[t.type];return `<section class="tile card${T.widget?" wdg":""}${T.fit?" fit":""}" data-tile="${esc(t.id)}"><header class="th" data-grip="${esc(t.id)}">${MG.edit?'<span class="grip" aria-hidden="true">⠿</span>':""}<h3>${esc(tileTitle(t,T))}</h3>
   ${MG.edit?`${T.sizes.length>1?`<button class="btn icon ghost sm" data-act="monSize" data-arg="${esc(t.id)}" title="Next size" aria-label="Next size">${svg("restart",14)}</button>`:""}<button class="btn icon ghost sm" data-act="monRemove" data-arg="${esc(t.id)}" title="Remove" aria-label="Remove tile">${svg("x",14)}</button>`:""}
   <button class="btn icon ghost sm" data-act="monTile" data-arg="${esc(t.id)}" aria-label="Tile options">${svg("more",16)}</button></header><div class="tb2"></div>${MG.edit?`<span class="rz" data-rz="${esc(t.id)}" title="Drag to resize" aria-hidden="true"></span>`:""}</section>`}).join("");
- placeAll();fillTiles()}
+ placeAll();fillTiles();requestAnimationFrame(()=>{if(narrowMon()&&$("#mgrid")!==NOWHERE)placeAll()})}
 const tileTitle=(t,T)=>t.title||(T.title?T.title(t):T.name);
 // 0.9.2: tiles take any size. A size the tile was not drawn for shows the drawing of its
 // nearest designed shape, scaled up or down to fill it with its proportions kept.
 const MAXH=24;
-function baseSize(T,t){if(!t||MG.single||T.noScale||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return null;const r=Math.log(t.w/t.h),a=t.w*t.h;
+// On a phone the tiles stack full width, in reading order; small widgets still sit side by side.
+// Only what is drawn changes: the saved layout is left alone, and Edit shows the real grid.
+const narrowMon=()=>!MG.edit&&!MG.single&&!POP&&matchMedia("(max-width:700px)").matches;
+function stackRects(){const W=$("#mgrid").clientWidth||320,out={};let x=0,y=0,row=0;
+ MG.tiles.slice().sort((a,b)=>a.y-b.y||a.x-b.x).forEach(t=>{const p=px(t),w=TILES[t.type].widget?Math.min(p.width,W):W;
+  if(x&&x+w>W+1){y+=row+GAP;x=0;row=0}out[t.id]={left:x,top:y,width:w,height:p.height};x+=w+GAP;row=Math.max(row,p.height)});
+ return out}
+function baseSize(T,t){if(!t||MG.single||narrowMon()&&!T.widget||T.noScale||T.sizes.some(s=>s[0]===t.w&&s[1]===t.h))return null;const r=Math.log(t.w/t.h),a=t.w*t.h;
  return T.sizes.slice().sort((x,y)=>Math.abs(Math.log(x[0]/x[1])-r)-Math.abs(Math.log(y[0]/y[1])-r)||((x[0]*x[1]<=a)===(y[0]*y[1]<=a)?(x[0]*x[1]<=a?y[0]*y[1]-x[0]*x[1]:x[0]*x[1]-y[0]*y[1]):(x[0]*x[1]<=a?-1:1)))[0]}
 // sizes come from the layout, not the screen, so a tile still sliding to its new size scales right
 function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const tile=el.closest(".tile");if(!tile)return;
@@ -204,9 +215,9 @@ function tileScale(el,t){const w=el.querySelector(".tscale");if(!w)return;const 
 // 0.9.3: the Top apps widgets show what they measure ("Top CPU"), or the tile's own title
 function topHead(t,def){return `<div class="toph ell">${esc(t&&t.title||def)}</div>`}
 function px(t){return {left:t.x*(CELL+GAP),top:t.y*(CELL+GAP),width:t.w*CELL+(t.w-1)*GAP,height:t.h*CELL+(t.h-1)*GAP}}
-function placeAll(skip){const g=$("#mgrid");if(MG.single){g.style.height="";return}let rows=0;
- MG.tiles.forEach(t=>{rows=Math.max(rows,t.y+t.h);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;const p=px(t);Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
- g.style.height=(rows*(CELL+GAP))+"px"}
+function placeAll(skip){const g=$("#mgrid");if(MG.single){g.style.height="";return}let bottom=0;const st=narrowMon()?stackRects():null;
+ MG.tiles.forEach(t=>{const p=st?st[t.id]:px(t);bottom=Math.max(bottom,p.top+p.height+GAP);if(t===skip)return;const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"]`);if(!el)return;Object.assign(el.style,{transform:`translate(${p.left}px,${p.top}px)`,width:p.width+"px",height:p.height+"px"})});
+ g.style.height=bottom+"px"}
 function fillTiles(){const m=MG.m,g=$("#mgrid");phoneWait();
  // a phone with no report yet: every tile shows it is loading, the reason (or error) is said once above them
  if(!m&&S.phone){MG.tiles.forEach(t=>{const el=g.querySelector(`[data-tile="${CSS.escape(t.id)}"] .tb2`);if(el&&!el.querySelector(".tload"))el.innerHTML='<div class="tload" aria-label="Loading"><i></i><i></i><i></i></div>'});return}
@@ -235,7 +246,8 @@ function unitWrap(root){root.querySelectorAll(".num,.big,.fitv,dd,.fanv b,.mbar 
  root.querySelectorAll(".fitv").forEach(v=>{const nu=v.querySelector(".nu");v.style.fontSize="";if(!nu||nu.children.length<2)return;
   if(nu.lastElementChild.offsetTop<=nu.firstElementChild.offsetTop+2)return;const box=v.closest(".fitbox")||v.parentElement;
   let fs=parseFloat(getComputedStyle(v).fontSize);for(let i=0;i<12&&fs>10&&(v.scrollHeight>v.clientHeight+1||box.scrollHeight>box.clientHeight+1);i++){fs*=0.88;v.style.fontSize=fs+"px"}})}
-addEventListener("resize",()=>{if(S.view==="monitor"&&$("#mgrid")!==NOWHERE&&gridCols()!==MG.cols){MG.cols=gridCols();packTiles(MG.tiles,MG.cols);placeAll()}});
+let monStacked=false;
+addEventListener("resize",()=>{if(S.view!=="monitor"||$("#mgrid")===NOWHERE)return;const n=narrowMon(),c=gridCols();if(c!==MG.cols){MG.cols=c;packTiles(MG.tiles,MG.cols);placeAll()}else if(n||monStacked)placeAll();if(n!==monStacked){monStacked=n;fillTiles()}});
 
 // ---- drag and drop (mouse, pen and touch) ----
 document.addEventListener("pointerdown",e=>{if(!MG.edit||S.view!=="monitor"||e.button>0||e.target.closest("button,a,input,select,textarea"))return;
@@ -323,7 +335,7 @@ ACT.monAdd=async()=>{const list=Object.entries(TILES).filter(tileOK).sort((a,b)=
  for(let y=0;y<=bottom;y++){let done=false;for(let x=0;x+nt.w<=MG.cols;x++){if(!MG.tiles.some(o=>x<o.x+o.w&&o.x<x+nt.w&&y<o.y+o.h&&o.y<y+nt.h)){nt.x=x;nt.y=y;done=true;break}}if(done)break}
  MG.tiles.push(nt);saveLayout();route();toast(T.name+" added")};
 ACT.monOpts=async()=>{const r=await dialog({title:"Monitor options",fields:[{key:"refresh",label:"Refresh every (seconds)",type:"number",value:S.prefs.refresh||2,min:1,max:60},{key:"units_temp",label:"Temperature unit",type:"select",value:S.prefs.units_temp||"C",options:[["C","°C"],["F","°F"]]},
-  {key:"units",label:"Network speed",type:"select",value:S.prefs.units||"bits",options:[["bits","bits per second"],["bytes","bytes per second"]]},{key:"reset",label:"Reset this device's layout to the default",type:"check"}],ok:"Save"});
+  {key:"units",label:"Network speed",type:"select",value:S.prefs.units||"bits",options:[["bits","bits per second"],["bytes","bytes per second"]]},{key:"reset",label:"Reset this device's layout to the default",type:"check"}],ok:"Save",extra:matchMedia("(max-width:700px)").matches&&!S.phone?`<button class="btn" type="button" data-act="sysInfo" data-arg="${esc(S.node)}">${svg("info",16)}System info</button><button class="btn" type="button" data-act="metricsCheck" data-arg="${esc(S.node)}">Check metrics</button>`:""});
  if(!r)return;S.prefs.refresh=Math.max(1,+r.refresh||2);S.prefs.units_temp=r.units_temp;S.prefs.units=r.units;if(r.reset&&S.prefs.mon){delete S.prefs.mon[S.node];delete S.prefs.mon._default}await savePrefs();route()};
 
 // ---------- phones on Monitor (0.6.9) ----------
@@ -340,7 +352,7 @@ function phoneTimer(){const st=PH.st,el=$("#ptimer");if(!st||el===NOWHERE)return
  el.innerHTML=st.waiting?`<span class="spin"></span> Asking the phone…${st.at?` · last ${mmss(now-st.at)} ago`:""}`:st.at?`Updated <b class="num">${mmss(now-st.at)}</b> ago · next in <b class="num">${mmss(Math.max(0,st.at+st.every-now))}</b>`:"No report yet"}
 async function phoneMonitor(V){const d=(S.site.devices||[]).find(x=>x.id===S.phone);PH.dev=d;PH.st=null;
  const tools=MG.edit?`<button class="btn" data-act="monAdd">${svg("plus",16)}Add tile</button><button class="btn" data-act="monLayout">Choose tiles…</button><button class="btn ghost" data-act="monReset">Reset</button><button class="btn pri" data-act="monEdit">${svg("check",16)}Done</button>`
-  :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles">${svg("edit",16)}Edit</button>`;
+  :`<button class="btn" data-act="monEdit" title="Move, resize, add and remove tiles" aria-label="Edit">${svg("edit",16)}<span class="monl">Edit</span></button>`;
  V.innerHTML=head("Monitor",MG.edit?"Editing: drag tiles to move them, drag the corner to resize.":"Phones report every 10 minutes while someone looks at them here, to spare their battery.",tools)+monChips()+
   `<div class="row" style="gap:10px"><span class="ico">${svg("phone",18)}</span><b style="font-size:16px">${esc(d.name.split(" (")[0])}</b><span class="small muted" id="ptimer" aria-live="polite">…</span><button class="btn sm" data-act="phoneNow">${svg("refresh",14)}Update now</button><span class="xs muted">${esc(d.owner)}${d.appVersion?" · app "+esc(d.appVersion):""}</span></div>`+
   `<div class="banner hide" id="pwait" aria-live="polite"></div><div id="mgrid" class="mgrid${MG.edit?" editing":""}"></div>`;

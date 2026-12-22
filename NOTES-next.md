@@ -1,5 +1,12 @@
 # Action Tunnel (next)
 
+- **Design pass** (web and the Windows, Linux and DSM apps):
+  - Phone browsers: Task Manager keeps process names on one line, with End task and Restart under ⋯. Monitor tiles stack across the whole width (saved layouts are untouched), System info and Check metrics are under the gear, and device tabs stay on one scrolling row.
+  - Home: the line beside each device's name is solid with its uptime while online and dashed while not. CPU, CPU temperature and the CPU graph show as one tile when chosen together. The "Online" tile is gone; a sleeping device keeps its Wake tile.
+  - Monitor: a new default layout in full rows, without the extra CPU and memory rings. Layouts you changed stay as they are.
+  - Side menu: shorter rows and sentence-case group names; the title bar no longer repeats Deployment on wide windows.
+  - Empty screens in Files, Transfers, Addons and Wake on LAN offer the next step as a button.
+  - Linux and Synology: Task Manager words process priority as Windows does, instead of a number (usually "0") on every row.
 - **Rejoin**: a device that was removed from the cluster (by hand or by a Master Recovery) while it was off no longer carries on with an old copy as if nothing happened. It says the other devices refuse it and offers **Rejoin**; anyone who may pair devices approves it on any device (web, Windows, Linux, DSM or the Android app) after comparing a six-digit code. The device gets a new identity and keeps its name, shared folders and settings.
 - A device that was only away through several cluster key changes now fetches the current key and catches up by itself. Devices that refuse this one no longer show as online.
 
