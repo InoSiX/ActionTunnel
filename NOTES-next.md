@@ -18,3 +18,10 @@
 - **Startup apps** on a Raspberry Pi or other Linux device is no longer empty: services, desktop autostart entries, desktop session lines, crontab `@reboot` lines and `/etc/rc.local` (shown only). **Show Raspberry Pi OS services** (off) adds what came with the system.
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
+
+## Local Network Discovery
+- Devices shown in Windows' Network view: **Device webpage** now opens a details page with the device's own IP and MAC address, maker, model and a link to its web page. Windows' properties take **MAC address** and **IP address** from the Cluster Master, which serves the entry; an announcement can't change that. **Serial number** now holds the device's real MAC (computers showed a made-up ID, and Action Tunnel's version as firmware).
+- The Cluster Master asks each device who made it and which model it is (UPnP, mDNS, its web page, the Shelly, WLED and Roku status addresses). A chip maker such as Espressif is shown as the chip, not as the manufacturer. An unknown maker says **Unknown**, no longer "Action Tunnel".
+- **Manufacturer webpage** links to the maker's site (the device's own link, or a built-in list; nothing is looked up online). **Model webpage** and **Model number** are filled only when the device names them; without a model number Windows shows the IP address there, as before.
+- Web pages are also found on ports 8080, 8123, 8000, 8443, 5000, 5001, 81, 8888, 9000 and 3000.
+- **Edit details** on a device corrects its manufacturer, model or web page. The device list shows them too.
