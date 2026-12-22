@@ -64,8 +64,9 @@ namespace ActionTunnel.Desktop
         double zcNextMs;
         // after 1.0.3: a duplication that gives no first picture (a still sign-in screen): repaint, then GDI
         DateTime zcOpenedAt; bool zcNudged; int zcNoPic; string zcNoPicDesk = "";
-        bool zcSmooth; // true: "smooth" (locked fps, repeats last NV12 GPU slot); false: change-driven
-        bool zcEco;    // "eco": change-driven and at most 30 fps; neither set (Auto or an older viewer): change-driven at the asked fps
+        // after 1.0.3: feel first. Every choice but "eco" repeats the last picture up to the frame rate asked for
+        bool zcSmooth = true; // true: locked fps, repeats last NV12 GPU slot (also Auto and older viewers)
+        bool zcEco;    // "eco": change-driven and at most 30 fps
         readonly RemotePads pads = new RemotePads();
         bool play; // after 1.0.2: a Play Together guest (screen and controllers only)
         bool padTold;
@@ -98,7 +99,7 @@ namespace ActionTunnel.Desktop
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
             h264 = cvs == "h264" || cvs == "h265" || cvs == "av1" || cvs == "vp9" || cvs == "vp8";
             if (h264) vcodec = cvs;
-            if (o.TryGetValue("h264Mode", out var hm)) { zcSmooth = string.Equals(hm?.ToString(), "smooth", StringComparison.OrdinalIgnoreCase); zcEco = string.Equals(hm?.ToString(), "eco", StringComparison.OrdinalIgnoreCase); }
+            if (o.TryGetValue("h264Mode", out var hm)) { zcEco = string.Equals(hm?.ToString(), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
             if (o.TryGetValue("ffmpeg", out var fv)) ffmpeg = fv?.ToString() ?? "";
             if (o.TryGetValue("encoder", out var ev)) ffEncoder = ev?.ToString() ?? "";
             if (o.TryGetValue("encArgs", out var av) && av is System.Collections.IEnumerable al && !(av is string)) foreach (var x in al) ffArgs.Add(x?.ToString() ?? "");
@@ -500,7 +501,7 @@ namespace ActionTunnel.Desktop
             {
                 double secs = (DateTime.UtcNow - perfAt).TotalSeconds;
                 await Note(new Dictionary<string, object> { { "perf", new Dictionary<string, object> {
-                    { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (repeatStatic ? "zero-copy D3D11 · Smooth" : zcEco ? "zero-copy D3D11 · Eco" : "zero-copy D3D11") }, { "size", z.W + "x" + z.H },
+                    { "via", "d3d11-mft" }, { "path", (hevc ? "H.265 " : "") + (repeatStatic ? "zero-copy D3D11 · Smooth" : "zero-copy D3D11 · Eco") }, { "size", z.W + "x" + z.H },
                     { "cap", Math.Round(z.CapMs, 1) }, { "enc", Math.Round(z.EncMs, 1) },
                     { "sent", Math.Round(sentFrames / secs, 1) }, { "want", effFps }, { "codec", vcodec }, { "why", "" }
                 } } });
@@ -714,7 +715,7 @@ namespace ActionTunnel.Desktop
                     if (D(m, "width") > 0) width = Math.Max(640, Math.Min(3840, (int)D(m, "width")));
                     if (D(m, "quality") > 0) quality = Math.Max(20, Math.Min(95, (int)D(m, "quality")));
                     // after 1.0.3: the frame rate mode can change without reconnecting (steady or on change)
-                    if (m.ContainsKey("h264Mode")) { var hm2 = Str(m, "h264Mode"); zcSmooth = string.Equals(hm2, "smooth", StringComparison.OrdinalIgnoreCase); zcEco = string.Equals(hm2, "eco", StringComparison.OrdinalIgnoreCase); }
+                    if (m.ContainsKey("h264Mode")) { zcEco = string.Equals(Str(m, "h264Mode"), "eco", StringComparison.OrdinalIgnoreCase); zcSmooth = !zcEco; }
                     force = true; reinit = true; break;
                 // 0.7.4: the viewer's clipboard: text to put here, or a request for what is here
                 case "clip": try { var t = Str(m, "text"); if (t.Length > 0) Clipboard.SetText(t); else Clipboard.Clear(); } catch { } break;
