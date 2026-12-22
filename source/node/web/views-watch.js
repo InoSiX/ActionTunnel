@@ -244,7 +244,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position" disabled><span class="small muted wtdur">0:00</span>
     <span class="xs muted wtcodec" hidden></span>
     <select class="wtrate hide" aria-label="Speed" title="Speed, for everyone">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
-    <button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)">
+    <span class="row nowrap" style="gap:6px"><button class="btn sm ghost icon" data-wt="mute" aria-label="Mute" title="Mute, only for you (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="100" aria-label="Your volume" title="Your volume, only for you (↑ ↓)"></span>
     <button class="btn sm ghost icon wtbm" data-wt="marks" aria-label="Bookmarks" title="Bookmarks">${WT_BM}</button>
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
     <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("userplus",16)}</button>
@@ -588,7 +588,7 @@ function wtSolo(host,o){
    <span class="small wtpos muted">0:00</span><input type="range" class="wtseek grow" min="0" max="1000" value="0" aria-label="Position"><span class="small muted wtdur">0:00</span>
    <span class="xs muted wtcodec" hidden></span>
    <select class="wtrate" aria-label="Speed" title="Speed">${[0.5,0.75,1,1.25,1.5,2].map(x=>`<option value="${x}" ${x===1?"selected":""}>${x}×</option>`).join("")}</select>
-   <button class="btn sm ghost icon" data-ws="mute" aria-label="Mute" title="Mute (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Volume" title="Volume (↑ ↓)">
+   <span class="row nowrap" style="gap:6px"><button class="btn sm ghost icon" data-ws="mute" aria-label="Mute" title="Mute (M)">${svg("speaker",16)}</button><input type="range" class="wtvol" min="0" max="100" value="${wtVol()}" aria-label="Volume" title="Volume (↑ ↓)"></span>
    ${o.loc&&o.loc.startsWith("n/")?`<button class="btn sm ghost icon wtbm" data-ws="marks" aria-label="Bookmarks" title="Bookmarks (B adds one here)">${WT_BM}</button>`:""}
    ${o.audio?"":`<button class="btn sm ghost icon" data-ws="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>`}
    ${WV?`<button class="btn sm ghost icon" data-ws="set" aria-label="Player settings" title="Player settings">${svg("settings",16)}</button>`:""}

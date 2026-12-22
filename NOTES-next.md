@@ -18,3 +18,7 @@
 - **Startup apps** on a Raspberry Pi or other Linux device is no longer empty: services, desktop autostart entries, desktop session lines, crontab `@reboot` lines and `/etc/rc.local` (shown only). **Show Raspberry Pi OS services** (off) adds what came with the system.
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
+
+## Buttons that ran off the window
+- **Voice** in its own window: buttons now move to a second line in a narrow window instead of being cut off.
+- **Watch Together**: the player bar does the same, so Invite, Settings and Full screen stay on screen.
