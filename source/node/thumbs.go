@@ -851,7 +851,9 @@ func encodeThumb(src image.Image) ([]byte, error) {
 func ffmpegFrame(ff, p, ss string) ([]byte, error) {
 	var out, errb bytes.Buffer
 	// -f mjpeg (after 1.0.1): builds without the image2 muxer (DSM's) refused -f image2
-	cmd := exec.Command(ff, "-v", "error", "-ss", ss, "-i", p, "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-f", "mjpeg", "-c:v", "mjpeg", "-")
+	// The JPEG encoder refuses limited-range YUV ("Non full-range YUV is non-standard") with
+	// some ffmpeg builds and videos, so convert to full range and allow it.
+	cmd := exec.Command(ff, "-v", "error", "-ss", ss, "-i", p, "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "scale='min(320,iw)':-2:out_range=pc,format=yuvj420p", "-strict", "unofficial", "-f", "mjpeg", "-c:v", "mjpeg", "-")
 	hideWindow(cmd)
 	cmd.Stdout = &out
 	cmd.Stderr = &limitedBuf{b: &errb, max: 4 << 10}
