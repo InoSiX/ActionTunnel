@@ -3,6 +3,7 @@
 // another, as if plugged in there (usbip.go); or someone shares a controller or USB device from a
 // web browser through a link (usbip_guest.go).
 
+const USB_CAM_NOTE="Webcams may only work at low resolution over USB. For a better picture, use Camera in Voice.";
 const USB_ICON={securitykey:"🔑",gamepad:"🎮",storage:"💾",smartcard:"🪪",serial:"🔌",dongle:"🔐",printer:"🖨️",keyboard:"⌨️",audio:"🎧",camera:"📷",input:"🕹️",network:"📶",phone:"📱",other:"🔧"};
 const USB={data:null,err:"",mode:{},target:{}};
 const usbModeName=(m,d)=>((d&&d.modes||[]).find(x=>x.id===m)||{name:m==="lossless"?"Lossless":"Low Lag"}).name;
@@ -19,7 +20,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
  const devs=d.devices||[],likely=devs.filter(x=>x.likely),rest=devs.filter(x=>!x.likely);
  const row=x=>{const m=USB.mode[x.busid]||x.mode;return`<div class="li usbrow" style="gap:6px 12px;align-items:center;padding:10px 0"><span style="font-size:22px;width:30px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
   <div class="col grow" style="min-width:0;gap:2px"><span class="usbn"><b>${esc(x.name)}</b> <span class="tag${x.likely?" pri":""}">${esc(x.catName)}</span></span>
-  <span class="xs muted">${[x.maker,usbHex(x.vid)+":"+usbHex(x.pid),x.noBusId?"":"bus "+x.busid,x.inUse?"in use on "+x.inUse:"",x.shared&&!x.inUse?"bound for sharing":""].filter(Boolean).map(esc).join(" · ")}</span></div>
+  <span class="xs muted">${[x.maker,usbHex(x.vid)+":"+usbHex(x.pid),x.noBusId?"":"bus "+x.busid,x.inUse?"in use on "+x.inUse:"",x.shared&&!x.inUse?"bound for sharing":""].filter(Boolean).map(esc).join(" · ")}</span>${x.category==="camera"?`<span class="xs warn">${USB_CAM_NOTE}</span>`:""}</div>
   ${x.inUse?"":sup.canShare&&!x.noBusId&&others.length?`<div class="usbctl">${modeSel(x.busid,m)}${tgtSel(x.busid)}<button class="btn sm pri" data-act="usbShare" data-arg="${esc(x.busid)}">Use there</button></div>`:""}</div>`};
  const sess=d.sessions||[],pads=d.pads||[];
  box.innerHTML=`<section class="card"><div class="row between"><h3>USB devices on ${esc(n.name)}</h3><button class="btn sm" data-act="usbRefresh">${svg("refresh",14)}Refresh</button></div>
@@ -106,7 +107,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   else if(x.noBusId||!ss.canShare)right=`<span class="xs muted" title="${esc(x.noBusId?"usbipd-win is needed on "+s.n.name:ss.shareWhy||"")}">${x.noBusId?"needs usbipd-win":"can't share"}</span>`;
   else right=`${modeSel(k,m)}<button class="btn sm pri" data-upp="${esc(k)}" ${sup.canUse?"":"disabled"}>Plug in</button>`;
   return`<div class="li upkrow" style="gap:10px;align-items:center;padding:7px 0"><span style="font-size:19px;width:26px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
-   <div class="col grow upkn" style="min-width:0;gap:1px"><span class="small"><b>${esc(x.name)}</b></span><span class="xs muted">${esc([x.catName,x.maker,x.vid!=null?usbHex(x.vid)+":"+usbHex(x.pid):""].filter(Boolean).join(" · "))}</span></div>
+   <div class="col grow upkn" style="min-width:0;gap:1px"><span class="small"><b>${esc(x.name)}</b></span><span class="xs muted">${esc([x.catName,x.maker,x.vid!=null?usbHex(x.vid)+":"+usbHex(x.pid):""].filter(Boolean).join(" · "))}</span>${x.category==="camera"?`<span class="xs warn">${USB_CAM_NOTE}</span>`:""}</div>
    <span class="row nowrap" style="gap:6px">${right}</span></div>`};
  const group=s=>{const d=s.d||{},devs=(d.devices||[]).slice();
   // a device being shared can drop out of its node's list for a few seconds (usbipd-win): keep its row

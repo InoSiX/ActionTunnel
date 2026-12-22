@@ -1,6 +1,7 @@
 # Action Tunnel (next)
 
 - Play Together moved from Tools to **Activities › Play Together**, next to Watch Together. It has a picker when the cluster has more than one Windows PC, and it remembers the last one. Old Tools links open the new place.
+- USB over IP: webcams in the USB list now say they may only work at low resolution, and point to Camera in Voice.
 
 - Action Tunnel VNC: after **Connect** the Windows app used to say only "Opening VNC to …" (it knows it started a viewer, not whether it connected). Now the page asks the Pi: **VNC connected to …** once the viewer has the screen, the reason when it got there and failed (for example the Pi can't see its screen), or, after 15 seconds with nothing arriving, the address to use in another viewer and **Choose VNC viewer…**. The Pi also logs each viewer that arrives.
 - Windows app: a VNC server program (TigerVNC's winvnc4.exe, TightVNC's tvnserver.exe …) is never used as the VNC viewer. If one was saved with **Choose VNC viewer…**, it is forgotten and the installed viewer opens instead; choosing one now says it is a server. Before, Connect started the server, said "Opening VNC to …" and nothing appeared.
