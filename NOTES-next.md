@@ -11,3 +11,10 @@
 
 ## Phone screen sound
 - Opening a phone's screen from a PC or a browser now plays what the phone plays (videos, games, music), with the same speaker button, volume and "Play the phone's sound here" switch as a PC's screen. Calls, and apps that forbid it, stay silent, as Android decides; Action Tunnel's own sound is never sent. Needs the microphone allowed for Action Tunnel on the phone (Android asks it for sound capture), and both the phone app and the device holding the session updated.
+
+## Task Manager, Startup apps and Services
+- On a wide window each process has **Restart**, **End task**, **End tree** and **Priority** buttons and no ⋯ menu. Narrower screens keep the menu.
+- Process rows are all the same height; a long name ends in "…" (hover to see it).
+- **Startup apps** on a Raspberry Pi or other Linux device is no longer empty: services, desktop autostart entries, desktop session lines, crontab `@reboot` lines and `/etc/rc.local` (shown only). **Show Raspberry Pi OS services** (off) adds what came with the system.
+- **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
+- Fixed: a switched-off Startup folder entry showed as On after reloading.

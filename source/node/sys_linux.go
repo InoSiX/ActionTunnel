@@ -594,9 +594,6 @@ func serviceAction(name, action, startType string) error {
 	return nil
 }
 
-func listStartup() []StartupItem             { return []StartupItem{} }
-func startupAction(id string, on bool) error { return errors.New("startup apps are a Windows feature") }
-
 func powerAction(a string, warn int, force bool) error {
 	if dsmPowerOnly() {
 		return app.dsmPower(a)

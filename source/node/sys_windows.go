@@ -659,7 +659,8 @@ func listServices() ([]Svc, error) {
 		if start == "auto" && cfg.DelayedAutoStart {
 			start = "delayed"
 		}
-		out = append(out, Svc{Name: n, Display: cfg.DisplayName, State: svcStates[uint32(st.State)], Start: start, PID: int(st.ProcessId), Desc: cfg.Description})
+		out = append(out, Svc{Name: n, Display: cfg.DisplayName, State: svcStates[uint32(st.State)], Start: start, PID: int(st.ProcessId), Desc: cfg.Description,
+			Path: cfg.BinaryPathName, OS: isWindowsOwn(cfg.BinaryPathName)})
 		s.Close()
 	}
 	return out, nil
@@ -725,7 +726,98 @@ func serviceAction(name, action, startType string) error {
 	return errors.New("unknown action")
 }
 
+// serviceExe is the program file in a service's command line.
+func serviceExe(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if strings.HasPrefix(cmd, `"`) {
+		p, _, _ := strings.Cut(cmd[1:], `"`)
+		cmd = p
+	} else if i := strings.Index(strings.ToLower(cmd), ".exe"); i >= 0 {
+		cmd = cmd[:i+4]
+	}
+	cmd = strings.TrimPrefix(cmd, `\??\`)
+	if low := strings.ToLower(cmd); strings.HasPrefix(low, `\systemroot\`) {
+		cmd = os.Getenv("SystemRoot") + cmd[len(`\SystemRoot`):]
+	}
+	if s, err := registry.ExpandString(cmd); err == nil {
+		cmd = s
+	}
+	return cmd
+}
+
+var windowsOwn sync.Map // program path -> bool
+
+// isWindowsOwn tells Microsoft's services from added ones by the program's company name, as
+// System Configuration's "Hide all Microsoft services" does.
+func isWindowsOwn(cmd string) bool {
+	exe := serviceExe(cmd)
+	if v, ok := windowsOwn.Load(exe); ok {
+		return v.(bool)
+	}
+	company := fileCompany(exe)
+	own := strings.Contains(company, "Microsoft")
+	if company == "" { // no version information: go by where it lives
+		own = strings.HasPrefix(strings.ToLower(exe), strings.ToLower(os.Getenv("SystemRoot")+`\`))
+	}
+	windowsOwn.Store(exe, own)
+	return own
+}
+
+func fileCompany(path string) string {
+	size, err := windows.GetFileVersionInfoSize(path, nil)
+	if err != nil || size == 0 {
+		return ""
+	}
+	buf := make([]byte, size)
+	if windows.GetFileVersionInfo(path, 0, size, unsafe.Pointer(&buf[0])) != nil {
+		return ""
+	}
+	var p unsafe.Pointer
+	var n uint32
+	if windows.VerQueryValue(unsafe.Pointer(&buf[0]), `\VarFileInfo\Translation`, unsafe.Pointer(&p), &n) != nil || n < 4 {
+		return ""
+	}
+	lang := (*[2]uint16)(p)
+	key := fmt.Sprintf(`\StringFileInfo\%04x%04x\CompanyName`, lang[0], lang[1])
+	if windows.VerQueryValue(unsafe.Pointer(&buf[0]), key, unsafe.Pointer(&p), &n) != nil || n == 0 {
+		return ""
+	}
+	return windows.UTF16PtrToString((*uint16)(p))
+}
+
 // ---------- startup apps ----------
+
+func startupOSName() string { return "Windows" }
+
+// startupServices lists services as startup entries: every one set to start by itself, and
+// added ones that are switched off, so they can be switched back on.
+func startupServices() []StartupItem {
+	l, err := listServices()
+	if err != nil {
+		return nil
+	}
+	out := []StartupItem{}
+	for _, s := range l {
+		on := s.Start == "auto" || s.Start == "delayed"
+		if !on && (s.OS || (s.Start != "manual" && s.Start != "disabled")) {
+			continue
+		}
+		out = append(out, StartupItem{ID: "svc|" + s.Name, Name: s.Display, Command: s.Path, Source: "Service", Scope: "All users",
+			Enabled: on, OS: s.OS, Locked: strings.EqualFold(s.Name, "ActionTunnel")})
+	}
+	return out
+}
+
+// startupFolders maps each Startup folder to its user ("" for all users).
+func startupFolders() map[string]string {
+	folders := map[string]string{filepath.Join(os.Getenv("ProgramData"), `Microsoft\Windows\Start Menu\Programs\StartUp`): ""}
+	if users, err := filepath.Glob(filepath.Join(os.Getenv("SystemDrive")+`\`, "Users", "*")); err == nil {
+		for _, u := range users {
+			folders[filepath.Join(u, `AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup`)] = filepath.Base(u)
+		}
+	}
+	return folders
+}
 
 var runKeys = []struct{ path, approved string }{
 	{`SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, `SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`},
@@ -789,13 +881,7 @@ func listStartup() []StartupItem {
 		}
 	}
 	// Startup folders
-	folders := map[string]string{filepath.Join(os.Getenv("ProgramData"), `Microsoft\Windows\Start Menu\Programs\StartUp`): ""}
-	if users, err := filepath.Glob(filepath.Join(os.Getenv("SystemDrive")+`\`, "Users", "*")); err == nil {
-		for _, u := range users {
-			folders[filepath.Join(u, `AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup`)] = filepath.Base(u)
-		}
-	}
-	for dir, user := range folders {
+	for dir, user := range startupFolders() {
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
 			if strings.EqualFold(e.Name(), "desktop.ini") {
@@ -805,8 +891,10 @@ func listStartup() []StartupItem {
 			if user != "" {
 				scope = user
 			}
-			out = append(out, StartupItem{ID: "folder|" + filepath.Join(dir, e.Name()), Name: strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())),
-				Command: filepath.Join(dir, e.Name()), Source: "Startup folder", Scope: scope, Enabled: true})
+			// a switched-off entry keeps its file, renamed to *.disabled
+			name, off := strings.CutSuffix(e.Name(), ".disabled")
+			out = append(out, StartupItem{ID: "folder|" + filepath.Join(dir, e.Name()), Name: strings.TrimSuffix(name, filepath.Ext(name)),
+				Command: filepath.Join(dir, e.Name()), Source: "Startup folder", Scope: scope, Enabled: !off})
 		}
 	}
 	// scheduled tasks that run at sign-in
@@ -827,6 +915,29 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 func startupAction(id string, enable bool) error {
 	parts := strings.Split(id, "|")
 	switch parts[0] {
+	case "svc":
+		if len(parts) != 2 || strings.EqualFold(parts[1], "ActionTunnel") {
+			return errors.New("this service cannot be switched here")
+		}
+		m, err := mgr.Connect()
+		if err != nil {
+			return err
+		}
+		defer m.Disconnect()
+		s, err := m.OpenService(parts[1])
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		cfg, err := s.Config()
+		if err != nil {
+			return err
+		}
+		cfg.StartType = 3 // manual; the delayed-start mark is kept for switching it back
+		if enable {
+			cfg.StartType = 2
+		}
+		return s.UpdateConfig(cfg)
 	case "reg":
 		if len(parts) != 4 {
 			return errors.New("bad id")
@@ -848,9 +959,16 @@ func startupAction(id string, enable bool) error {
 		}
 		return k.SetBinaryValue(parts[3], v)
 	case "folder":
-		p := parts[1]
+		p := filepath.Clean(parts[1])
+		in := false
+		for dir := range startupFolders() {
+			in = in || strings.EqualFold(filepath.Dir(p), dir)
+		}
+		if !in {
+			return errors.New("bad id")
+		}
 		if !enable {
-			return os.Rename(p, p+".disabled")
+			return os.Rename(p, strings.TrimSuffix(p, ".disabled")+".disabled")
 		}
 		return os.Rename(p, strings.TrimSuffix(p, ".disabled"))
 	case "task":

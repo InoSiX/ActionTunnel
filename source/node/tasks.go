@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,15 +35,19 @@ type Svc struct {
 	Start   string `json:"start"` // auto, delayed, manual, disabled, boot, system
 	PID     int    `json:"pid"`
 	Desc    string `json:"desc,omitempty"`
+	OS      bool   `json:"os,omitempty"` // part of Windows itself
+	Path    string `json:"-"`            // the program's command line
 }
 
 type StartupItem struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Command string `json:"command"`
-	Source  string `json:"source"` // registry, folder, task
+	Source  string `json:"source"` // Registry, Startup folder, Scheduled task, Service, Desktop autostart …
 	Scope   string `json:"scope"`  // all users, a user name
 	Enabled bool   `json:"enabled"`
+	OS      bool   `json:"os,omitempty"`     // part of the operating system
+	Locked  bool   `json:"locked,omitempty"` // listed, but cannot be switched here
 }
 
 var protectedNames = map[string]bool{"system": true, "registry": true, "smss.exe": true, "csrss.exe": true, "wininit.exe": true, "winlogon.exe": true,
@@ -207,7 +212,17 @@ func (a *App) hServiceAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hStartup(w http.ResponseWriter, r *http.Request, c *Ctx) {
-	writeJSON(w, 200, map[string]any{"items": listStartup()})
+	// all=1 (1.0.5) also gives the operating system's own entries and the services that start
+	// with Windows; an older screen asks without it and gets neither
+	all := r.URL.Query().Get("all") == "1"
+	items := listStartup()
+	if all {
+		items = append(items, startupServices()...)
+	} else {
+		items = slices.DeleteFunc(items, func(i StartupItem) bool { return i.OS })
+	}
+	sort.SliceStable(items, func(i, j int) bool { return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name) })
+	writeJSON(w, 200, map[string]any{"items": items, "os": startupOSName()})
 }
 
 func (a *App) hStartupAction(w http.ResponseWriter, r *http.Request, c *Ctx) {

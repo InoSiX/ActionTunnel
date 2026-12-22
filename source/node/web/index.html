@@ -636,6 +636,12 @@ body.mediapop .mainwrap:has(.mpop,.wtpop,.chatpop){overflow:hidden}
 .tmt th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
 .tmt th.sortable:hover{color:var(--accent)}
 .tmt th .sarr{font-size:9px;margin-left:4px;color:var(--accent)}
+.tmbar{padding:8px 10px;gap:10px;align-items:center}
+/* every process row is as tall as one with buttons, also "Protected" and "This app" */
+.tmt.tmp td{height:43px}
+.tmt.tmp td:first-child{width:100%;max-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tmt.tmp td:first-child>b{overflow-wrap:normal}.tmt.tmp td.muted.small{max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.tmp .tmwide{display:none}
+@container (min-width:900px){.tmp .tmwide{display:inline-block}.tmp .tmmore{display:none}}
 
 /* 0.7.1 chat: files, pop-out */
 .chfile{display:inline-flex;align-items:center;gap:10px;margin-top:4px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised);max-width:100%;text-decoration:none;color:var(--text)}
