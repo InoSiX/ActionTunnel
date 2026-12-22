@@ -595,6 +595,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.turnLoop()
 	go a.reportCrash(crashed)
 	go a.backupLoop()
+	go a.adblockLoop() // filter lists for website backups, refreshed daily
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
 	go a.latestLoop()
@@ -813,6 +814,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/websites", site("", a.hWebsites))
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
+	m.HandleFunc("GET /api/websites/filters", site("", a.hWebFilters))
+	m.HandleFunc("POST /api/websites/filters", site("files.transfer", a.hWebFiltersSave))
 	m.HandleFunc("GET /api/websites/human", node("", a.hWebHumanState))
 	m.HandleFunc("POST /api/websites/human", node("", a.hWebHumanAct))
 	m.HandleFunc("POST /api/chat", node("", a.hChatSend))

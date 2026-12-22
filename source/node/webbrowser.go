@@ -501,6 +501,9 @@ type cdpTab struct {
 	onGate  func(g *pageGate, u *url.URL) // the page is there, with a question over it (1.0.3)
 	assist  bool                          // the person asked to see the first page before it is saved (1.0.3)
 	jobCtx  context.Context               // job-level context (survives the per-page load timeout)
+	// ad blocking: asked about every request of the page at pageURL
+	block   func(u, page *url.URL, typ int) bool
+	pageURL *url.URL
 }
 
 type netReq struct {
@@ -553,6 +556,10 @@ func (b *cdpBrowser) newTab(ctx context.Context) (*cdpTab, error) {
 }
 
 func (t *cdpTab) event(method string, p json.RawMessage) {
+	if method == "Fetch.requestPaused" { // the answer is a call, which the reader must not wait for
+		go t.paused(p)
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch method {
@@ -659,6 +666,7 @@ type browserPage struct {
 func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek bool) (*browserPage, error) {
 	t.mu.Lock()
 	t.reqs, t.order, t.inflight, t.docID, t.frame = map[string]*netReq{}, nil, 0, "", ""
+	t.pageURL = u
 	loaded := make(chan struct{})
 	t.loaded = loaded
 	t.mu.Unlock()
@@ -1043,6 +1051,10 @@ func (m *mirror) openBrowser() (string, error) {
 		mb.page.onGate = m.noteGate
 		mb.page.assist = m.j.Assist
 		mb.page.jobCtx = ctx
+		if m.ab != nil { // ads are not loaded at all
+			mb.page.block = m.adBlocked
+			err = b.call(ctx, mb.page.session, "Fetch.enable", map[string]any{"patterns": []map[string]any{{"urlPattern": "http*"}}}, nil)
+		}
 	}
 	if err != nil {
 		cancel()
