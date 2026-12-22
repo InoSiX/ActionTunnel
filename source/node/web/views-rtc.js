@@ -66,6 +66,19 @@ function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=t
     dec.decode(new EncodedVideoChunk({type:key?"key":"delta",timestamp:n++*16667,data:a}))}catch(e){bad()}},
   close(){done=true;drop();try{wr&&wr.close().catch(()=>{})}catch(e){}try{gen&&gen.stop()}catch(e){}}};
  return R}
+// the (?) beside a greyed H.265 choice in the Windows app: what it gains and how to turn it on
+async function rtcHevcHelp(turnOnDecode){let has=null;try{has=await wvAsk("hevc")==="1"}catch(e){}
+ const hw=localStorage.getItem("at_hwdec")==="1";
+ const r=await dialog({title:"H.265 in the Windows app",cancel:"Close",ok:has===false?"Open Microsoft Store":!hw?"Turn on graphics card decoding":"",
+  body:`<p class="small">H.265 (HEVC) gives the same picture with less data than H.264, often with less delay, and the PC or phone being viewed encodes it on its graphics chip.</p>
+   <p class="small">To watch it here, this PC needs:</p>
+   <ul class="small"><li>Microsoft's <b>HEVC Video Extensions</b>${has===true?" (installed)":has===false?" (not installed). It costs about $1 in the Microsoft Store; the free \"from Device Manufacturer\" edition installs only on some PCs":""}.</li>
+   <li><b>Graphics card decodes video</b> turned on${hw?" (on)":" (off)"}.</li>
+   <li>A graphics card that can decode H.265.</li></ul>
+   ${has===false?'<p class="xs muted">After installing it, restart Action Tunnel.</p>':""}`,
+  extra:has===false?'<button class="btn ghost" type="button" id="hevcfree">Free edition</button>':"",
+  init:d=>{const b=d.querySelector("#hevcfree");if(b)b.onclick=e=>{e.preventDefault();WV.postMessage("win:hevcstore")}}});
+ if(!r)return;if(has===false)WV.postMessage("win:hevcstore:paid");else if(!hw)turnOnDecode()}
 const RTC_CN={h264:"H.264",h265:"H.265",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG pictures"};
 // after 1.0.3: a phone's screen: Fast capture (the phone's ScreenDup engine, video from its
 // hardware encoder) or the classic JPEG pictures; kept apart from the PC's codec choice
@@ -167,7 +180,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const pcap=w.querySelector(".rtcpcap");if(pcap){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Phone capture <span class="xs muted">(reconnects)</span></span>';pcap.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(pcap);drop.appendChild(l);
   pcap.onchange=()=>{try{localStorage.setItem("at_rtcphone",pcap.value)}catch(e){}reopen()}}
  if(WV){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
-  l.innerHTML=`<input type="checkbox" ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
+  l.innerHTML=`<input type="checkbox" data-hwdec ${localStorage.getItem("at_hwdec")==="1"?"checked":""}> Graphics card decodes video <span class="xs muted">(${POP?"reopens window":"opens pop-out"})</span>`;
   l.querySelector("input").onchange=e=>{const on=e.target.checked;try{localStorage.setItem("at_hwdec",on?"1":"0")}catch(_){}WV.postMessage("win:hwdecode:"+(on?1:0));
    if(POP){WV.postMessage("win:reopen");return}
    const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut(phone?"phone/"+phone:"screen/"+n.id+"/"+m)};drop.appendChild(l)}
@@ -175,6 +188,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  {const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title=phone?"What the phone plays (videos, games, music) comes with the picture. Calls, and apps that forbid it, stay silent, as Android decides. Its own speaker keeps playing.":"The PC's sound (what its speakers play) comes with the picture. Its own speakers keep playing.";
   l.innerHTML=`<input type="checkbox" ${sndOn?"checked":""}> Play the ${DW}'s sound here <span class="xs muted">(reconnects)</span>`;
   l.querySelector("input").onchange=e=>{SND.off=!e.target.checked;sndSave();reopen()};drop.appendChild(l)}
+ if(WV&&!RTC_DC265&&(phone?cfg.phoneH265!==false:(cfg.codecs||[]).includes("h265"))){const sel=phone?pcap:cdc;if(sel&&sel.parentNode){const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.textContent="(?) Why is H.265 greyed out?";b.title="What H.265 gains and how to turn it on";
+  b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
  const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};

@@ -404,10 +404,11 @@ namespace ActionTunnel.Desktop
         PipeEncoder pipe;
         bool ownOff, ownWorked, ownNudged, ownSent; DateTime ownOpenedAt; DateTime ownRetry = DateTime.MinValue;
         double ownNextMs, ownFedMs;
+        byte[] ownLast; // repeated up to the frame rate cap on a still screen, as ffmpeg's capture does
 
         void CloseOwn()
         {
-            var p = pipe; var c = own; pipe = null; own = null;
+            var p = pipe; var c = own; pipe = null; own = null; ownLast = null;
             if (p != null) _ = Task.Run(() => p.Dispose());
             if (c != null) desk.Post(() => c.Dispose());
         }
@@ -468,6 +469,7 @@ namespace ActionTunnel.Desktop
                     {
                         double at = clock.Elapsed.TotalMilliseconds;
                         ownFedMs = at;
+                        ownLast = pic;
                         pipe.Feed(pic);
                         ownNextMs = Math.Max(ownNextMs, at - budget) + budget;
                     }
@@ -475,8 +477,13 @@ namespace ActionTunnel.Desktop
                 else
                 {
                     var held = await desk.Run(() => { z.FlushRaw(); return z.TakeRaw(); });
-                    if (held != null) { ownFedMs = clock.Elapsed.TotalMilliseconds; pipe.Feed(held); }
-                    else if (clock.Elapsed.TotalMilliseconds - ownFedMs > 50) pipe.Nudge();
+                    if (held != null) { ownFedMs = clock.Elapsed.TotalMilliseconds; ownLast = held; pipe.Feed(held); }
+                    else if (ownLast != null && clock.Elapsed.TotalMilliseconds - ownFedMs >= budget - 1)
+                    {
+                        ownFedMs = clock.Elapsed.TotalMilliseconds;
+                        pipe.Feed(ownLast);
+                        ownNextMs = Math.Max(ownNextMs, ownFedMs - budget) + budget;
+                    }
                 }
             }
             if (!z.HasFrame)
