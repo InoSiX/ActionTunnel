@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1860899010,
+  "expires": 1860995169,
   "files": {
     "linux-amd64": {
-      "sha256": "eecbb4c6d4faf0d045069d476e6db8f789f28a7361fafc9451345eef4855d5c7",
-      "size": "33153184",
+      "sha256": "9dd5ab6b1c2e2c5b88c987cc7f0ae48da8737715cbb0c5fbfcf94657409e1697",
+      "size": "33706144",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "f14df2463c97083c6302eb580a01220b632d19dc70024f7e1a0a2c15429173db",
-      "size": "31129760",
+      "sha256": "ad6353bb45d3917a45a75e97e27d1ab17139410c1a7e5540e2bff4175e354b3d",
+      "size": "31588512",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "5f67c7d6c68447288966227b0dfe3cdd9c8d3c63e44006890c193a2e27a0403d",
-      "size": "34441211",
-      "url": "android/ActionTunnel-1.0.3.apk"
+      "sha256": "45ed538cddcdddd81cb25a1c4c27aa78cbbf4a877723f1ec865f104db2cad8aa",
+      "size": "34836444",
+      "url": "android/ActionTunnel-1.0.4.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "1f22fc528e9d5d1a42904bd3688361c2c481cadeaeb59e1f176ba186126a75d4",
-      "size": "11480672",
-      "url": "linux-x64/actiontunnel_1.0.3_amd64.deb"
+      "sha256": "e9a1bf5e633fead41915fbc5aadbef4761bdfe5cb86142e8c5ac4729ed7f4b3f",
+      "size": "11721708",
+      "url": "linux-x64/actiontunnel_1.0.4_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "be991994f585ccb0bb873fb4a201fbc8460f40fd785a5422e5c24d04955ee20c",
-      "size": "10470186",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.3_arm64.deb"
+      "sha256": "f5d8dc2cb50e5e9ca778876774f1e6c1d455e028ecf8ed259578b80703104db4",
+      "size": "10693298",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.4_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "93295217626bfa0de28b1f870c11e21c32ec966988ccc6ce1f683a23ec3dd97c",
-      "size": "13680640",
-      "url": "synology/ActionTunnel-1.0.3-x86_64.spk"
+      "sha256": "c6078e2b9e0d67ac756c53561d2d980cbafb5e118b7f64c14487c76a76e72b24",
+      "size": "13967360",
+      "url": "synology/ActionTunnel-1.0.4-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b68ef7dc675a8c44ddd40c6ab9da0008570f0c6591bc8fd2fe980a73b134c6b4",
-      "size": "12723872",
-      "url": "windows/ActionTunnel-1.0.3-Setup.exe"
+      "sha256": "e924e8722550aca1b79994b2e938fed57c58a42f9f13941141ce32db81f21769",
+      "size": "12963610",
+      "url": "windows/ActionTunnel-1.0.4-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b68ef7dc675a8c44ddd40c6ab9da0008570f0c6591bc8fd2fe980a73b134c6b4",
-      "size": "12723872",
-      "url": "windows/ActionTunnel-1.0.3-Setup.exe"
+      "sha256": "e924e8722550aca1b79994b2e938fed57c58a42f9f13941141ce32db81f21769",
+      "size": "12963610",
+      "url": "windows/ActionTunnel-1.0.4-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "1cfab8c8f67efd6bca9ab474fe740c4b0f429be6c9bcee7749cb8b18e63356d3",
-      "size": "34020352",
+      "sha256": "33de380b6ebb36f56bb4fbc8c931f3b28dbd8d0442adcad802baa1fc940f8ade",
+      "size": "34544128",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "0677bda0a1494dc2089560deff4f3fe2361f07f910d4cc381830ed8f35a311a8",
-      "size": "631296",
+      "sha256": "871816c7c7a579b221a57972612890e9126b0376ea30df4652679a8f18cbe3bd",
+      "size": "697344",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "fbdf1250d57dc544ab4c9dcc3b3240630b31cc57de3b7f118f48ddec2ba95825",
+      "sha256": "4b7e862ab89c194627da2fcd35e9d101ab7f253f81aa8ce690a90c4d94e6440f",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "H.264 Smooth/Eco remote screen, staggered Cluster Master updates, static route info, ASUS GT-AX6000 fix, Voice camera, Play Together, USB over IP",
-  "sig": "56jl0gX80lLzri88Ecvwqlp4J8TNNbe9jBj6lPL3NXtiZd/U7cKWchpiG/TCq+48qIC8xa2w3ujEnqvipHkdDQ==",
-  "version": "1.0.3"
+  "notes": "USB devices from remote connections, drag and drop on the remote screen, Rejoin for removed devices, faster Android screen capture, built-in VNC server for Pi/Linux, H.265 on the remote screen, design refresh and fixes.",
+  "sig": "/xGSaZBE4OdxPEzRByzy1yw6Qvv0d1aaYONy+L8r+rlZONCOI+9ggquLX5/a9RbPj7Zu0MPpDxCwPSjZEilgBA==",
+  "version": "1.0.4"
 }
