@@ -1,5 +1,8 @@
 # Action Tunnel (next)
 
+## Voice: removing someone is shown to everyone
+- Removing someone from voice now tells everyone who was removed, by whom and the reason. Before, the Windows, Linux, DSM and web apps only said they "left", and Android put the line in the Chat tab without any sign. The removed person is told too, and is no longer brought back by a Watch Together room. Guests who leave because their link ended are shown that reason.
+
 - Remote screen: **VP9, VP8 and AV1** encoded on the PC's processor now cost it less, and VP9 at 60 answers much sooner; **VP9 at 30** (up to 1920x1080) uses about a quarter less.
 - H.265 now works in the Windows app for a PC's screen and a phone's screen: turn on **Graphics card decodes video** in the remote screen's gear menu, then pick **H.265 · Smooth** (60) or **H.265 · Eco** (30). H.265 sends a picture only when the screen changes; **H.264 Eco** now repeats it a few times after a change, so a key press no longer waits half a second to show. H.265 is greyed out, with the reason, wherever it can't run (including a phone with no H.265 encoder); in the Windows app a **(?)** button says what H.265 gains and how to turn it on. The app's browser crashes on H.265 sent the usual way, so the picture comes over a data connection and the app decodes it itself. Both ends need this version. **All screens** shows pictures (JPEG) when H.265 is picked.
 - Play Together moved from Tools to **Activities › Play Together**, next to Watch Together. It has a picker when the cluster has more than one Windows PC, and it remembers the last one. Old Tools links open the new place.

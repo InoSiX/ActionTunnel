@@ -664,7 +664,7 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
     var kicking by remember { mutableStateOf(false) }
     if (moving) { MovePicker(session, ch) { moving = false }; return }
     if (kicking) {
-        FormDialog("Remove $name from voice?", listOf(Field("why", "Reason (they see it)")), "Remove", danger = true, onDismiss = { kicking = false; close() }) { f ->
+        FormDialog("Remove $name from voice?", listOf(Field("why", "Reason (everyone sees it; optional)")), "Remove", danger = true, onDismiss = { kicking = false; close() }) { f ->
             v.kick(session, f["why"].orEmpty())
         }
         return

@@ -526,7 +526,8 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    if(hand){const hh=hand;hand=null;if(hh.channel)setTimeout(()=>mbSend({t:"join",channel:hh.channel}),150);if(hh.deaf){MB.deaf=true;MB.muted=true;mbSend({t:"deaf",on:true})}else if(hh.muted){MB.muted=true;mbSend({t:"mute",on:true})}if(hh.open&&!MB.muted){MB.open=true;mbTalk(true,"open")}}if(m.fp){MB.cfg.pins=MB.cfg.pins||{};MB.cfg.pins[MB.cfg.server]=m.fp;delete MB.cfg.password;try{localStorage.setItem("at_mumble",JSON.stringify(MB.cfg))}catch(_){}}break;
    case"state":m.users.forEach(u=>MB.users[u.session]=u);m.channels.forEach(c=>MB.chans[c.id]=c);break;
    case"user":{const old=MB.users[m.session];if(MB.me&&!old)MB.log.push({sys:1,text:m.name+" connected"});else if(old&&MB.me&&old.channel!==m.channel&&m.session!==MB.me&&(m.channel===(MB.users[MB.me]||{}).channel))MB.log.push({sys:1,text:m.name+" joined the channel"});MB.users[m.session]=Object.assign(old||{},m);break}
-   case"userGone":{const u=MB.users[m.session];if(u)MB.log.push({sys:1,text:u.name+" left"});delete MB.users[m.session];break}
+   case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");break}
+    if(u){const why=VK.gone(m,u.name);MB.log.push({sys:1,text:why||u.name+" left"});if(why)toast(why,8000)}delete MB.users[m.session];break}
    case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
    case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome});break;
    case"notice":toast(m.text,5000);break;
@@ -540,6 +541,10 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    MB.err=MB.resume?"The connection dropped. Reconnecting…":"The connection closed.";MB.me=0;
    if(MB.resume&&(MB.tries=(MB.tries||0)+1)<=8)setTimeout(mbResume,Math.min(30000,1500*MB.tries))}MB.noRetry=false;mbMicOff();mbGlobalPtt(false);VK.reset();mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
  const el=$("#mberr");if(el!==NOWHERE)el.innerHTML='<span class="spin"></span> Connecting…'}
+// a moderator removed this person: say why, and do not join again by itself
+function mbRemoved(why){mbIdleStop();MB.wantChan="";MB.noRetry=true;MB.resume=null;if(typeof WT!=="undefined"&&WT.w){WT.w.voiceOn=false;WT.w.voiceLeft=true}
+ try{MB.ws.close()}catch(e){}MB.ws=null;MB.me=0;mbMicOff();mbGlobalPtt(false);VK.reset();MB.err=why;MB.log.push({sys:1,text:why});toast(why,10000);
+ if(typeof WT!=="undefined"&&WT.w&&typeof wtPeople==="function")wtPeople(WT.w,true)}
 // voice in: [session 4 bytes][last 1 byte][opus]
 function mbVoice(b){if(b.length>=6)mbSoundNow();if(MB.deaf||!MB.ctx||typeof AudioDecoder==="undefined")return;const dv=new DataView(b.buffer,b.byteOffset),s=dv.getUint32(0);
  MB.talk[s]=Date.now()+350;clearTimeout(MB.talkT);MB.talkT=setTimeout(()=>mbDraw(),400);if(!MB.talkDrawn||Date.now()-MB.talkDrawn>300){MB.talkDrawn=Date.now();mbDraw()}
