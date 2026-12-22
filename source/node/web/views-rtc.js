@@ -40,7 +40,7 @@ VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.dev
 let RTC_DC265=false;
 const rtcDcProbe=(async()=>{try{if(!(window.chrome&&window.chrome.webview)||!window.VideoDecoder||!window.MediaStreamTrackGenerator)return;
  RTC_DC265=!!(await VideoDecoder.isConfigSupported({codec:"hev1.1.6.L153.B0",codedWidth:1920,codedHeight:1080,hardwareAcceleration:"prefer-hardware"})).supported}catch(e){}})();
-const RTC_DC265_WHY="turn on “Graphics card decodes video”";
+const RTC_DC265_WHY="needs “Graphics card decodes video” and HEVC Video Extensions";
 // the picture size from an H.265 key frame's SPS (WebCodecs shows a 1280x720 crop without it)
 function rtcHevcSize(a){for(let i=0;i+5<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1||((a[i+3]>>1)&63)!==33)continue;
   const d=[];let z=0;for(let j=i+5;j<a.length&&d.length<96;j++){const c=a[j];if(z>=2&&c===3){z=0;continue}z=c?0:z+1;d.push(c)}
@@ -97,7 +97,7 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?`${name}: ${RTC_DC265_WHY} (the gear menu), with HEVC Video Extensions installed.`:`${name}: this app or browser can't show it.`,true)}).join("")
+   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`:`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
