@@ -278,12 +278,12 @@ body.has-sc #app{grid-template-columns:232px 1fr 76px}
 .tb #avatar{width:34px;padding:0}
 .tb .gsin{height:34px}.tb .gsin input{height:32px}
 .tb h1{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:1;min-width:0}
-#nav{background:var(--surface);border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto}
-#nav button{min-height:38px;border:0;background:transparent;border-radius:10px;padding:0 12px;display:flex;align-items:center;gap:12px;color:var(--muted);text-align:left;font-weight:500;position:relative}
+#nav{background:var(--surface);border-right:1px solid var(--line);padding:8px 12px;display:flex;flex-direction:column;gap:1px;min-height:0;overflow-y:auto}
+#nav button{min-height:30px;flex:none;border:0;background:transparent;border-radius:10px;padding:0 12px;display:flex;align-items:center;gap:12px;color:var(--muted);text-align:left;font-weight:500;position:relative}
 #nav button[aria-current=page]{background:var(--raised);color:var(--text);font-weight:600}
 #nav button[aria-current=page] svg{color:var(--accent)}
-#nav .navgrp{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--muted);padding:10px 12px 2px;text-transform:uppercase;user-select:none}
-#nav .navgrp:first-child{padding-top:2px}
+#nav .navgrp{font-size:12px;font-weight:600;color:var(--muted);padding:5px 12px 1px;margin-top:4px;border-top:1px solid var(--line);user-select:none}
+#nav .navgrp:first-child{padding-top:2px;margin-top:0;border-top:0}
 #nav .badge{margin-left:auto;background:var(--accent);color:var(--on);border-radius:999px;font-size:11px;padding:1px 7px;font-weight:700}
 #nav .me{margin-top:6px;padding:8px 8px 8px 10px;border-radius:12px;background:var(--raised);display:flex;flex-direction:column;gap:4px}
 #nav .me .av{width:30px;height:30px;font-size:13px}#nav .me .btn{color:var(--muted)}#nav .me .btn:hover{color:var(--text)}
@@ -444,7 +444,7 @@ body.framed #winbar{app-region:no-drag;-webkit-app-region:no-drag}body.framed #a
 .lbl{color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.04em}
 .hcols{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start}
 .hdev{display:flex;flex-direction:column;gap:8px;min-width:0}
-.dhead{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px}.dhead b{font-size:15px}.dhead .ico{width:28px;height:28px;color:var(--accent)}
+.dhead{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px}.dhead .ico{width:28px;height:28px;color:var(--accent)}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));grid-auto-rows:minmax(84px,auto);gap:8px}
 /* 0.7.4: each device's tiles sit in a frame; the title and its icons cut through the top line */
@@ -469,6 +469,8 @@ details.fold>summary .chev{margin-left:auto;color:var(--muted);transition:transf
 .actb{border-color:var(--accent);color:var(--accent);gap:6px;min-height:34px}.actb svg{animation:atpulse 2s ease-in-out infinite}@keyframes atpulse{50%{opacity:.45}}
 @media (min-width:821px){#actbtn{display:none}}#navact{margin-top:auto;color:var(--accent)!important}#navact svg{animation:atpulse 2s ease-in-out infinite}
 .hdeploy{gap:6px;min-height:34px}@media (max-width:820px){.hdeploy span{display:none}}
+/* the side menu already lists Deployment; the button stays for narrow windows, where the menu is hidden */
+@media (min-width:821px){.tb .hdeploy{display:none}}
 @media (max-width:820px){.hcols{grid-template-columns:1fr}.hgrid{grid-template-columns:repeat(2,1fr)}}
 /* pop-out windows (0.6.8): one part of Action Tunnel in a window of its own */
 #popbar{display:none}
@@ -727,6 +729,8 @@ body.vwide main{max-width:none}
 .dtabs .chip:hover{color:var(--text);background:var(--raised)}
 .dtabs .chip[aria-pressed=true]{background:var(--surface);color:var(--text);border-color:var(--line);box-shadow:inset 0 2px 0 var(--accent);margin-bottom:-1px;padding-bottom:9px}
 @media (max-width:700px){.chips.dtabs{gap:6px;margin-bottom:8px;padding:0}.dtabs .chip,.dtabs .chip[aria-pressed=true]{border:1px solid var(--line);border-radius:10px;margin-bottom:0;padding:6px 12px}}
+/* phones: device tabs keep to one row that scrolls, names whole */
+@media (max-width:700px){.chips.dtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.dtabs .chip{flex:none;white-space:nowrap}}
 .dpanel{display:flex;flex-direction:column;gap:12px;min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px 14px}
 .dpanel>.tabs:first-child{margin-top:-4px}
 body.popwin .dpanel{border:0;border-radius:0;background:none;padding:0}
@@ -836,6 +840,19 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 @media (max-width:560px){.upkrow{flex-wrap:wrap}.upkrow>.upkn{flex:1 1 calc(100% - 60px)}.upkrow>.row{margin-left:auto}}
 .wtbar .wtpos,.wtbar .wtdur{white-space:nowrap;flex:none}
 .tmt td>b,.htile .lbl{overflow-wrap:anywhere}.tmt th:last-child{white-space:normal}
+/* narrow Task Manager: names stay on one line, End task and Restart move into the ⋯ menu */
+@container (max-width:520px){.tmt.tmp{table-layout:fixed}.tmp th:nth-child(4){width:62px}.tmp th:nth-child(5){width:80px}.tmp th:nth-child(6),.tmp td:nth-child(6){display:none}.tmp th:last-child{width:46px}.tmp td:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tmt.tmp td:first-child>b{overflow-wrap:normal}.tmp .tmbig{display:none}}
+/* Home: the device state line, and the one CPU tile */
+.dhead b{font-size:18px}
+.dhead .hline{display:flex;align-items:center;gap:8px;margin:0 6px}
+.hline::before,.hline::after{content:"";flex:1;min-width:0;height:3px;border-radius:3px;background:var(--accent)}
+.hline>span{font-size:12px;color:var(--muted);min-width:0;white-space:nowrap;background:var(--bg);padding:0 4px}
+@media (max-width:700px){.dhead>[title="Action Tunnel version"]{display:none}}
+.hline.off::before,.hline.off::after{background:repeating-linear-gradient(90deg,var(--warn) 0 6px,transparent 6px 11px)}
+.cpuv{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%}
+.btn.xshare{margin-top:8px}
+/* Monitor on a phone */
+@media (max-width:700px){.ph .btn.monx{display:none}.ph .btn .monl{display:none}}
 </style>
 </head>
 <body>
