@@ -604,7 +604,7 @@ fun DdnsFields(prov: String, setProv: (String) -> Unit, user: String, setUser: (
                key: String?, setKey: (String) -> Unit, keySaved: Boolean, url: String, setUrl: (String) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val saved = { l: String, set: Boolean -> if (set) "$l (saved; type to replace)" else l }
-    SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service") + DDNS_PROVS.map { it.id to "Action Tunnel, ${it.name}" } + listOf("url" to "Action Tunnel, update address")) { setProv(it) }
+    SelectField("Kept up to date by", prov, listOf("" to "My router (e.g. ASUS) or another service") + DDNS_PROVS.map { it.id to it.name } + listOf("url" to "Custom update address")) { setProv(it) }
     val p = DDNS_PROVS.find { it.id == prov }
     if (p != null) {
         if (p.user != null) OutlinedTextField(user, { setUser(it.trim()) }, label = { Text(p.user) }, singleLine = true, modifier = Modifier.fillMaxWidth())
