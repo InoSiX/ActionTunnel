@@ -16,17 +16,22 @@ import (
 
 const adblockCSS = "_adblock.css"
 
-// openAdblock loads EasyList for this backup. Without it the backup goes on, and says so.
-func (m *mirror) openAdblock(dir string) {
-	ab, warn, err := loadAdblock(context.Background(), dir)
+// openAdblock loads the filter lists for this backup, unless filters are off. Without them the
+// backup goes on, and says so.
+func (m *mirror) openAdblock(a *App) {
+	cfg, lists := a.webFilters()
+	if cfg.Off {
+		return
+	}
+	ab, warn, err := loadAdblock(context.Background(), a.dir, cfg.Refresh, lists)
 	m.q.set(m.j, func() {
 		switch {
 		case err != nil:
-			m.j.logf("ads are not blocked: EasyList could not be fetched: %v", err)
+			m.j.logf("ads are not blocked: the filter lists could not be fetched: %v", err)
 		case warn != nil:
-			m.j.logf("blocking ads with an older EasyList: %v", warn)
+			m.j.logf("blocking ads, but not every list is up to date: %v", warn)
 		default:
-			m.j.logf("blocking ads with EasyList")
+			m.j.logf("blocking ads with EasyList and %d added lists", len(lists))
 		}
 	})
 	m.ab = ab

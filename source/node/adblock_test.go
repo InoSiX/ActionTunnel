@@ -125,16 +125,16 @@ func TestEasyListDownload(t *testing.T) {
 	defer func() { easyListURL = old }()
 	dir, ctx := t.TempDir(), context.Background()
 	path := filepath.Join(dir, easyListFile)
-	ab, warn, err := loadAdblock(ctx, dir)
+	ab, warn, err := loadAdblock(ctx, dir, 0, nil)
 	if err != nil || warn != nil || len(ab.hideAll) == 0 {
 		t.Fatal(warn, err)
 	}
-	if refreshEasyList(ctx, dir); hits != 1 {
+	if refreshList(ctx, http.DefaultClient, easyListURL, path, 0); hits != 1 {
 		t.Fatal("a fresh list was asked for again")
 	}
 	past := time.Now().Add(-48 * time.Hour)
 	os.Chtimes(path, past, past)
-	if err := refreshEasyList(ctx, dir); err != nil || hits != 2 {
+	if err := refreshList(ctx, http.DefaultClient, easyListURL, path, 0); err != nil || hits != 2 {
 		t.Fatal(err, hits)
 	}
 	if st, _ := os.Stat(path); time.Since(st.ModTime()) > time.Hour {
@@ -144,7 +144,7 @@ func TestEasyListDownload(t *testing.T) {
 	body = "<html>sign in</html>"
 	os.Remove(path + ".etag")
 	os.Chtimes(path, past, past)
-	if ab, warn, err := loadAdblock(ctx, dir); err != nil || warn == nil || ab == nil {
+	if ab, warn, err := loadAdblock(ctx, dir, 0, nil); err != nil || warn == nil || ab == nil {
 		t.Fatal(warn, err)
 	}
 }
@@ -181,5 +181,31 @@ func TestAdblockInBrowser(t *testing.T) {
 	defer mu.Unlock()
 	if hits["/"] != 1 || hits["/ok.js"] != 1 || hits["/banner-ad/1.png"] != 0 || hits["/banner-ad/f.js"] != 0 || len(m.ads) != 2 {
 		t.Fatalf("loaded %v, blocked %v", hits, m.ads)
+	}
+}
+
+func TestCheckFilterList(t *testing.T) {
+	for _, good := range []string{testList, "||ads.example^\n", "\ufeff! mine\r\n# a note\r\n##.ad\r\n||x.test^$csp=script-src 'none'\r\n||y.test^\r\n"} {
+		if n, _, err := checkFilterList([]byte(good)); err != nil || n == 0 {
+			t.Errorf("%.30q refused: %d %v", good, n, err)
+		}
+	}
+	for in, want := range map[string]string{"": "empty", "<html></html>": "web page", `{"a":1}`: "not an Adblock", "0.0.0.0 ads.test\n0.0.0.0 b.test\n": "hosts file",
+		"Dear diary,\ntoday was fine\n": "line 1", "||a.test^\nshopping list: eggs\n": "line 2", "! only a comment\n": "no rule", "a\x00b": "not a text"} {
+		if _, _, err := checkFilterList([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}
+
+// An added list counts beside EasyList, also when EasyList cannot be had.
+func TestAdblockOwnList(t *testing.T) {
+	old := easyListURL
+	easyListURL = "http://127.0.0.1:1/none"
+	defer func() { easyListURL = old }()
+	ab, warn, err := loadAdblock(context.Background(), t.TempDir(), 0, []filterList{{"fl-1", WebFilterRec{Name: "mine", Text: "||mine.test^"}}})
+	u, _ := url.Parse("https://mine.test/a.js")
+	if err != nil || warn == nil || !ab.blocked(u, u, abScript) {
+		t.Fatal(warn, err)
 	}
 }

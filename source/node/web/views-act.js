@@ -106,13 +106,16 @@ async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/
 // shows the download rate and why items were skipped, and the saved copies can be opened
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
- try{[r,jobs,copies]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[])])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ let flt=null;
+ try{[r,jobs,copies,flt]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const busy=jobs.some(j=>j.mode==="website"&&!j.finished),wasOpen=(el.querySelector("details.wsrc")||{}).open;
  let gc=el.querySelector("#wcsec-host"),wc=el.querySelector("#wsrc-host");
- if(!gc||!wc){el.innerHTML=`<div id="wcsec-host"></div><div id="wsrc-host"></div>`;gc=el.querySelector("#wcsec-host");wc=el.querySelector("#wsrc-host")}
+ if(!gc||!wc){el.innerHTML=`<div id="wflt-host"></div><div id="wcsec-host"></div><div id="wsrc-host"></div>`;gc=el.querySelector("#wcsec-host");wc=el.querySelector("#wsrc-host")}
+ S.webFilters=flt;const fh=el.querySelector("#wflt-host"),fsig=JSON.stringify(flt);
+ if(fh&&fh.dataset.sig!==fsig){fh.dataset.sig=fsig;fh.innerHTML=flt?webFiltersHTML(flt):""}
  // Update the saved-copies gallery in place so existing thumbnail iframes are never detached
  // (re-inserting an iframe reloads it from scratch, flashing white every refresh).
  const galSig=copies.map(c=>`${c.id}:${c.copy.saved}:${c.copy.files}:${c.copy.bytes}:${c.copy.videos||0}`).sort().join("|");
@@ -142,6 +145,23 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  const mw=document.querySelector(".mainwrap");if(mw&&again)mw.scrollTop=scroll;
  // follow running ones
  if(jobs.some(j=>j.mode==="website"&&!j.finished)){clearTimeout(S.webT);S.webT=setTimeout(()=>{if(S.view==="backups"&&S.sub==="websites")websitesView(el)},3000)}}
+// the ad filters, at the top of the page: on/off, update, and your own lists
+function webFiltersHTML(f){const edit=canAny("files.transfer"),on=f.on;
+ return `<section class="card" style="padding:12px"><div class="row between"><div><b>Ad filters</b> <span class="pill${on?" acc":""}">${on?"On":"Off"}</span><div class="xs muted">${on?"Backups leave out ads and trackers.":"Backups keep ads and trackers."}</div></div>
+  ${edit?`<div class="row" style="gap:6px"><button class="btn sm${on?"":" pri"}" data-act="webFilterOn" data-arg="${on?"off":"on"}" aria-pressed="${on}">${svg("power",14)}${on?"Turn filters off":"Turn filters on"}</button><button class="btn sm" data-act="webFilterUpdate">${svg("refresh",14)}Update lists</button><button class="btn sm" data-act="webFilterAdd">${svg("plus",14)}Add filter list</button></div>`:""}</div>
+  <div class="col" style="gap:4px;margin-top:8px">${f.lists.map(l=>`<div class="row between nowrap" style="gap:8px"><span class="small ell" title="${esc(l.url||"")}">${esc(l.name)} <span class="xs muted">${l.url?(l.updated?"updated on this device "+esc(when(l.updated)):"downloads at the next backup"):"your own text"}${l.rules?" · "+l.rules+" rules":""}</span></span>${edit&&!l.builtin?`<button class="btn sm icon ghost danger" data-act="webFilterDel" data-arg="${esc(l.id)}" aria-label="Remove list" title="Remove list">${svg("trash",14)}</button>`:""}</div>`).join("")}</div></section>`}
+const webFilterPost=b=>api("/api/websites/filters","POST",b);
+ACT.webFilterOn=async a=>{try{await webFilterPost({action:a})}catch(e){toast(e.message,6000)}route()};
+ACT.webFilterUpdate=async()=>{toast("Updating the lists…");try{const x=await webFilterPost({action:"update"});toast(x.failed&&x.failed.length?"Not updated: "+x.failed.join("; "):"Filter lists are up to date",x.failed&&x.failed.length?8000:3000)}catch(e){toast(e.message,6000)}route()};
+ACT.webFilterDel=async a=>{const l=((S.webFilters||{}).lists||[]).find(x=>x.id===a);if(!l||!await confirmDo(`Remove the filter list <b>${esc(l.name)}</b>?`,"Remove",true))return;try{await webFilterPost({action:"remove",id:a})}catch(e){toast(e.message,6000)}route()};
+ACT.webFilterAdd=async()=>{const r=await dialog({title:"Add a filter list",ok:"Check and add",
+  body:`<p class="small muted">A list in Adblock Plus format, like EasyList. Give its address (it is then updated daily), or choose a file or paste the rules.</p>`,
+  fields:[{key:"name",label:"Name (optional)",value:""},{key:"url",label:"List address",value:"",placeholder:"https://example.com/list.txt",wide:true},
+   {type:"html",key:"file",html:`<label class="f">Or a file<input type="file" data-flfile accept=".txt,text/plain"></label>`},{key:"text",label:"Or the rules",type:"textarea",mono:true,value:"",placeholder:"||ads.example.com^",wide:true}],
+  init:d=>{const inp=d.querySelector("[data-flfile]");inp.onchange=async()=>{const f=inp.files[0];if(!f)return;if(f.size>524288){toast("A file is 512 KB at most; give the list's address instead",6000);inp.value="";return}d.querySelector('[name="text"]').value=await f.text();const n=d.querySelector('[name="name"]');if(!n.value)n.value=f.name.replace(/\.txt$/i,"")}},
+  onOk:async v=>{const url=v.url.trim(),text=(v.text||"").trim();if(!url&&!text)throw new Error("Give the list's address, a file, or its rules");
+   const x=await webFilterPost({action:"add",name:v.name,url,text:url?"":text});toast(`Added: ${x.rules} rules${x.skipped?`, ${x.skipped} lines of a kind that is not used`:""}`,6000);return x}});
+ if(r)route()};
 ACT.webOpen=a=>{const loc=String(a||"").split("/").filter(Boolean).join("/");F.panes[0].loc=loc;F.single=true;if(typeof XF!=="undefined")XF.pending={loc,single:true};go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};
 // the wizard: the address, where to keep it, then (optionally) how much of it
@@ -157,7 +177,7 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
    {key:"depth",label:"Links to follow from the first page (0 = only that page)",type:"number",value:x.depth??0,min:0,max:20},{key:"maxPages",label:"Pages at most",type:"number",value:x.maxPages||500,min:1,max:20000},
    {key:"maxMb",label:"Size at most (MB)",type:"number",value:x.maxMb||4096,min:10,max:200000},{key:"subs",label:"Also pages on its subdomains (blog.example.com…)",type:"check",value:!!x.subs},
    {key:"browser",label:"Download through a hidden browser (Edge or Chrome), so the site sees an ordinary visitor and its players reveal their video links",type:"check",value:!x.direct},
-   {key:"ads",label:"Block ads and trackers (EasyList, updated daily)",type:"check",value:!x.noAdblock},
+   {key:"ads",label:"Block ads and trackers on this website (with the ad filters above the list)",type:"check",value:!x.noAdblock},
    {key:"vids",label:"Save the videos on its pages, also ones its player loads from other servers (CDNs)",type:"check",value:!x.noVideos},{key:"allq",label:"Every quality of streamed videos (otherwise only the best)",type:"check",value:!!x.allQualities}],
   init:d=>{d.querySelector('[name="root"]').innerHTML=rootOptions(rootOf(defRoot)||"")},
   onOk:async v=>{let u=v.url.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;const dst=[v.root,v.sub.trim().replace(/^\/+|\/+$/g,"")].filter(Boolean).join("/");

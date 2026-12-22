@@ -615,7 +615,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 			}},
 		local: map[string]string{}, queued: map[string]bool{}}
 	if !j.NoAdblock && q.a != nil {
-		m.openAdblock(q.a.dir)
+		m.openAdblock(q.a)
 	}
 	folder := unsafeName.ReplaceAllString(root.Hostname(), "_") + " " + time.Now().Format("2006-01-02 1504")
 	if m.base != "" {
@@ -835,7 +835,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		j.Total, j.Done, j.TotalEst, j.Speed, j.Phase = total, total, false, 0, ""
 		j.logf("%d pages, %s", pages, humanBytes(total))
 		if nAds > 0 {
-			j.logf("%d ad and tracker addresses blocked (EasyList)", nAds)
+			j.logf("%d ad and tracker addresses blocked", nAds)
 		}
 		if nVideos > 0 {
 			j.logf("%d videos (listed on Videos.html in the copy)", nVideos)

@@ -1,25 +1,15 @@
 package main
 
-// Ad blocking for website backups, with EasyList (https://easylist.to). The list is fetched the
-// first time a backup needs it, kept in the data folder and refreshed once a day; it is not
-// shipped with Action Tunnel. This file reads the list's Adblock Plus rules: which requests
+// Ad blocking for website backups, with EasyList (https://easylist.to) and lists a person adds
+// (adblocklists.go). No list is shipped with Action Tunnel. This file reads Adblock Plus rules: which requests
 // are blocked (also inside the backup's browser) and which parts of a saved page are hidden.
 
 import (
 	"bufio"
-	"bytes"
-	"context"
-	"errors"
-	"fmt"
 	"io"
-	"log"
-	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/net/publicsuffix"
 )
@@ -27,97 +17,11 @@ import (
 var easyListURL = "https://easylist.to/easylist/easylist.txt"
 
 const (
-	easyListFile   = "easylist.txt"
-	easyListMaxAge = 24 * time.Hour
-	easyListMax    = 30 << 20
+	easyListFile = "easylist.txt"
+	easyListMax  = 30 << 20
 )
 
 var easyListMu sync.Mutex // one download at a time
-
-// ---------- the list on disk ----------
-
-// fetchEasyList downloads the list when it changed since the copy at path. The copy's time
-// stamp is when it was last checked; etag is kept beside it.
-func fetchEasyList(ctx context.Context, path string) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", easyListURL, nil)
-	if err != nil {
-		return err
-	}
-	_, serr := os.Stat(path)
-	if serr == nil {
-		if tag, err := os.ReadFile(path + ".etag"); err == nil && len(tag) > 0 {
-			req.Header.Set("If-None-Match", string(tag))
-		}
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && serr == nil {
-		now := time.Now()
-		return os.Chtimes(path, now, now)
-	}
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("the EasyList server answered %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, easyListMax+1))
-	if err != nil {
-		return err
-	}
-	// a sign-in page or a half download must not replace a good list
-	if len(b) > easyListMax || !bytes.HasPrefix(bytes.TrimLeft(b, "\ufeff \r\n"), []byte("[Adblock")) || !bytes.Contains(b, []byte("\n||")) {
-		return errors.New("what came back is not EasyList")
-	}
-	if err := os.WriteFile(path+".new", b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(path+".new", path); err != nil {
-		return err
-	}
-	return os.WriteFile(path+".etag", []byte(resp.Header.Get("ETag")), 0o600)
-}
-
-// refreshEasyList checks for a newer list when the copy is missing or a day old.
-func refreshEasyList(ctx context.Context, dir string) error {
-	easyListMu.Lock()
-	defer easyListMu.Unlock()
-	path := filepath.Join(dir, easyListFile)
-	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < easyListMaxAge {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	return fetchEasyList(ctx, path)
-}
-
-// loadAdblock: the rules, fresh when the list server can be reached, else the copy kept from
-// before. warn says why the copy may be old.
-func loadAdblock(ctx context.Context, dir string) (ab *adblock, warn error, err error) {
-	warn = refreshEasyList(ctx, dir)
-	f, err := os.Open(filepath.Join(dir, easyListFile))
-	if err != nil {
-		if warn != nil {
-			err = warn
-		}
-		return nil, nil, err
-	}
-	defer f.Close()
-	ab, err = parseAdblock(f)
-	return ab, warn, err
-}
-
-// adblockLoop keeps the list up to date on a device that has run a website backup.
-func (a *App) adblockLoop() {
-	for {
-		if _, err := os.Stat(filepath.Join(a.dir, easyListFile)); err == nil {
-			if err := refreshEasyList(context.Background(), a.dir); err != nil {
-				log.Printf("EasyList update: %v", err)
-			}
-		}
-		time.Sleep(time.Hour)
-	}
-}
 
 // ---------- the rules ----------
 
@@ -161,30 +65,38 @@ type adblock struct {
 	notFor       map[string]map[string]bool // a generic selector's excluded domains
 }
 
+func newAdblock() *adblock {
+	return &adblock{block: abIndex{}, allow: abIndex{}, hideFor: map[string][]string{}, showFor: map[string]map[string]bool{}, notFor: map[string]map[string]bool{}}
+}
+
 func parseAdblock(r io.Reader) (*adblock, error) {
-	ab := &adblock{block: abIndex{}, allow: abIndex{}, hideFor: map[string][]string{}, showFor: map[string]map[string]bool{}, notFor: map[string]map[string]bool{}}
+	ab := newAdblock()
+	return ab, ab.read(r)
+}
+
+// read adds a list's rules to the ones already there.
+func (ab *adblock) read(r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		ab.add(strings.TrimSpace(sc.Text()))
+		ab.add(strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff")))
 	}
-	return ab, sc.Err()
+	return sc.Err()
 }
 
-func (ab *adblock) add(line string) {
+func (ab *adblock) add(line string) bool {
 	if line == "" || line[0] == '!' || line[0] == '[' {
-		return
+		return false
 	}
 	if i := strings.IndexByte(line, '#'); i >= 0 {
 		rest := line[i:]
 		for _, sep := range []string{"##", "#@#"} {
 			if strings.HasPrefix(rest, sep) {
-				ab.addHide(line[:i], rest[len(sep):], sep == "#@#")
-				return
+				return ab.addHide(line[:i], rest[len(sep):], sep == "#@#")
 			}
 		}
 		if strings.HasPrefix(rest, "#?#") || strings.HasPrefix(rest, "#$#") {
-			return
+			return false
 		}
 	}
 	exc := strings.HasPrefix(line, "@@")
@@ -196,7 +108,7 @@ func (ab *adblock) add(line string) {
 		line, opts = line[:i], line[i+1:]
 	}
 	if len(line) > 1 && line[0] == '/' && line[len(line)-1] == '/' { // regular expressions: not read
-		return
+		return false
 	}
 	ru := &abRule{}
 	yes, no := 0, 0
@@ -233,7 +145,7 @@ func (ab *adblock) add(line string) {
 				generichide = true
 			case o == "popup": // windows that open by themselves: nothing to save
 			default: // csp, rewrite, redirect…: a rule that does something else than block
-				return
+				return false
 			}
 		}
 	}
@@ -248,7 +160,7 @@ func (ab *adblock) add(line string) {
 		ru.types = abAllTypes
 	}
 	if ru.types == 0 && !document && !elemhide && !generichide {
-		return
+		return false
 	}
 	if strings.HasPrefix(line, "||") {
 		ru.domain, line = true, line[2:]
@@ -263,7 +175,7 @@ func (ab *adblock) add(line string) {
 	}
 	// a rule for everything, limited by nothing, would block whole sites
 	if strings.Trim(line, "*^|") == "" && len(ru.inDomains) == 0 {
-		return
+		return false
 	}
 	ru.parts = strings.Split(line, "*")
 	if document {
@@ -276,7 +188,7 @@ func (ab *adblock) add(line string) {
 		ab.noGeneric = append(ab.noGeneric, ru)
 	}
 	if ru.types == 0 {
-		return
+		return true
 	}
 	idx := ab.block
 	if exc {
@@ -284,6 +196,7 @@ func (ab *adblock) add(line string) {
 	}
 	w := ruleWord(line, ru)
 	idx[w] = append(idx[w], ru)
+	return true
 }
 
 func isWordByte(c byte) bool {
@@ -477,12 +390,12 @@ func (ab *adblock) blocked(u, page *url.URL, typ int) bool {
 
 // addHide takes a "hide this" rule. The list comes from outside and ends up inside saved
 // pages, so only a plain selector is taken: nothing that could close the style block.
-func (ab *adblock) addHide(domains, sel string, show bool) {
+func (ab *adblock) addHide(domains, sel string, show bool) bool {
 	sel = strings.TrimSpace(sel)
 	if sel == "" || strings.ContainsAny(sel, "{}<\\@") || strings.Contains(sel, "/*") || strings.HasPrefix(sel, "+js") || strings.HasPrefix(sel, "^") ||
 		strings.Contains(sel, ":-abp-") || strings.Contains(sel, ":has-text") || strings.Contains(sel, ":contains(") || strings.Contains(sel, ":xpath(") || strings.Contains(sel, ":style(") ||
 		strings.Count(sel, `"`)%2 != 0 || strings.Count(sel, "'")%2 != 0 || strings.Count(sel, "(") != strings.Count(sel, ")") || strings.Count(sel, "[") != strings.Count(sel, "]") {
-		return
+		return false
 	}
 	var in, not []string
 	for _, d := range strings.Split(domains, ",") {
@@ -517,6 +430,7 @@ func (ab *adblock) addHide(domains, sel string, show bool) {
 			ab.hideFor[d] = append(ab.hideFor[d], sel)
 		}
 	}
+	return true
 }
 
 func domainChain(host string) []string {
