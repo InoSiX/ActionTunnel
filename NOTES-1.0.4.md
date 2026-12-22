@@ -1,4 +1,4 @@
-# Action Tunnel (next)
+# Action Tunnel 1.0.4
 
 - **Design pass** (web and the Windows, Linux and DSM apps):
   - Phone browsers: Task Manager keeps process names on one line, with End task and Restart under ⋯. Monitor tiles stack across the whole width (saved layouts are untouched), System info and Check metrics are under the gear, and device tabs stay on one scrolling row.
