@@ -278,7 +278,7 @@ namespace ActionTunnel.Desktop
         public static TrayContext Current;
         ToolStripMenuItem stopShare;
         /// <summary>Shows "Stop screen sharing" while someone sees this screen.</summary>
-        public void RtcChanged() => Ui(() => { var n = RtcStreamer.Count; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; });
+        public void RtcChanged() => Ui(() => { var n = RtcStreamer.Count; stopShare.Visible = n > 0; stopShare.Text = n > 1 ? $"Stop screen sharing ({n} viewers)" : "Stop screen sharing"; RtcDrop.Viewers(RtcStreamer.Controllers()); });
         public static bool Quitting;
         readonly Dictionary<string, PopForm> pops = new Dictionary<string, PopForm>();
         readonly Dictionary<string, DsmForm> dsms = new Dictionary<string, DsmForm>();
@@ -2099,6 +2099,7 @@ namespace ActionTunnel.Desktop
                 UseProxy = false
             };
             http = new HttpClient(h) { Timeout = TimeSpan.FromSeconds(40) };
+            RtcDrop.Init(t, http, () => Base);
         }
 
         public void Start() => new Thread(Loop) { IsBackground = true, Name = "helper" }.Start();
@@ -2238,6 +2239,9 @@ namespace ActionTunnel.Desktop
                         var st = new RtcStreamer(Str(c, "text"), int.TryParse(Str(c, "action"), out var rp) ? rp : Program.Port, Str(c, "cmd"), Str(c, "body"));
                         Task.Run(() => st.RunAsync(tray));
                     }
+                    break;
+                case "rtc-drop": // drag and drop on the remote screen: ask where the files go
+                    RtcDrop.Ask(Str(c, "text"), Str(c, "body"));
                     break;
                 case "rtc-notice": // 0.7.0: the service's agent shows this screen; the tray only tells the person and offers Stop
                     {

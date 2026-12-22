@@ -794,6 +794,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/local/clip", a.hLocalClip)
 	m.HandleFunc("POST /api/local/helper", a.hHelperResult)
 	m.HandleFunc("GET /api/local/rtc", a.hRTCHelper)
+	m.HandleFunc("POST /api/local/rtcdrop", a.hRTCDropTray)
+	m.HandleFunc("POST /api/local/rtcdrop/next", a.hRTCDropNext)
 
 	site := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, false, h) }
 	node := func(perm string, h ctxHandler) http.HandlerFunc { return a.api(perm, true, h) }
@@ -1080,6 +1082,12 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/rtc/config", node("remote.desktop", a.hRTCConfig))
 	m.HandleFunc("POST /api/rtc/offer", node("remote.desktop", a.hRTCOffer))
 	m.HandleFunc("POST /api/rtc/close", node("remote.desktop", a.hRTCClose))
+	m.HandleFunc("POST /api/rtc/drop", node("remote.desktop", a.hRTCDrop))
+	m.HandleFunc("GET /api/rtc/drop", node("remote.desktop", a.hRTCDropState))
+	m.HandleFunc("PUT /api/rtc/drop/file", node("remote.desktop", a.hRTCDropPut))
+	m.HandleFunc("GET /api/rtc/drop/out", node("remote.desktop", a.hRTCDropOut))
+	m.HandleFunc("GET /api/rtc/drop/list", node("remote.desktop", a.hRTCDropList))
+	m.HandleFunc("POST /api/rtc/drop/end", node("remote.desktop", a.hRTCDropEnd))
 	m.HandleFunc("GET /api/play", node("remote.desktop", a.hPlay)) // after 1.0.2: Play Together links on this PC
 	m.HandleFunc("POST /api/play", node("remote.desktop", a.hPlay))
 	m.HandleFunc("DELETE /api/play", node("remote.desktop", a.hPlay))

@@ -109,6 +109,9 @@ namespace ActionTunnel.Desktop
         /// <summary>Sessions shown by the service's agent (0.7.0), by ID: the viewer's name.</summary>
         public static readonly ConcurrentDictionary<string, string> AgentSessions = new ConcurrentDictionary<string, string>();
         public static int Count => Active.Count + AgentSessions.Count;
+        /// <summary>Who can control this screen now (Play Together guests only watch and play).</summary>
+        public static string Controllers() => string.Join(", ", Active.Values.Where(s => !s.play).Select(s => s.viewer)
+            .Concat(AgentSessions.Values.Where(n => !n.EndsWith(" (Play Together)"))).Distinct());
         public static void StopAll() { foreach (var s in Active.Values.ToList()) s.Stop(); }
         /// <summary>0.8.8: stops screen sharing served by this app and waits (at most ms) until each has let go of its capture device.</summary>
         public static async Task StopAllAsync(int ms)
