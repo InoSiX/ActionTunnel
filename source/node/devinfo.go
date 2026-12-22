@@ -151,14 +151,14 @@ func makerSite(maker string) string {
 	m := strings.ToLower(strings.TrimSpace(maker))
 	best, site := 0, ""
 	for k, u := range makerSites {
-		if len(k) > best && strings.HasPrefix(m, k) && (len(m) == len(k) || !isWordByte(m[len(k)])) {
+		if len(k) > best && strings.HasPrefix(m, k) && (len(m) == len(k) || !isModelByte(m[len(k)])) {
 			best, site = len(k), u
 		}
 	}
 	return site
 }
 
-func isWordByte(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+func isModelByte(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
 
 // devMakerFor: the product's maker and website, from what the device said and its MAC.
 // chip is the network chip's maker when that is all the MAC says.

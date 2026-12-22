@@ -20,6 +20,10 @@
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
 
+## Buttons that ran off the window
+- **Voice** in its own window: buttons now move to a second line in a narrow window instead of being cut off.
+- **Watch Together**: the player bar does the same, so Invite, Settings and Full screen stay on screen.
+
 ## Files
 - **Hide NAS system folders** is only shown while a NAS (a Synology or network storage) is being browsed: the source or the destination. Folders starting with "@" are only hidden on a NAS, so on a PC or a phone they are always listed.
 
