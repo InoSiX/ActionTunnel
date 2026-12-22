@@ -893,6 +893,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/phonertc/answer", node("", a.hPhoneRTCAnswer))
 	m.HandleFunc("PUT /api/phonertc/frame", node("", a.hPhoneRTCFrame))
 	m.HandleFunc("GET /api/phonertc/want", node("", a.hPhoneRTCWant))
+	m.HandleFunc("GET /api/phonertc/caps", site("", a.hPhoneRTCCaps))
 	m.HandleFunc("GET /api/phonertc/input", node("", a.hPhoneRTCInput))
 	m.HandleFunc("POST /api/phonertc/stop", node("", a.hPhoneRTCStop))
 	m.HandleFunc("POST /api/peer/phonescreen", a.peer(a.hPeerPhoneScreen))

@@ -125,7 +125,16 @@ namespace ActionTunnel.Desktop
 
         void Signal() { try { sig.Release(); } catch { } }
 
-        static bool IsHw(string e) => e.EndsWith("_nvenc") || e.EndsWith("_qsv") || e.EndsWith("_amf");
+        internal static bool IsHw(string e) => e.EndsWith("_nvenc") || e.EndsWith("_qsv") || e.EndsWith("_amf");
+
+        /// <summary>
+        /// VP9 on the processor at 30 frames a second or less, up to 1920x1080: two encoder threads
+        /// and no adaptive quantisation (on an i5-7500T, about 75% of the processor down to 57%
+        /// with the same frame rate). Two threads cannot keep up with 60 a second.
+        /// </summary>
+        internal static string[] Lighter(string encoder, int w, int h, int fps) =>
+            encoder == "libvpx-vp9" && fps <= 30 && (long)w * h <= 1920L * 1200
+                ? new[] { "-aq-mode", "0", "-threads", "2", "-tile-columns", "0" } : new string[0];
 
         static List<Chain> Chains(string encoder, string src, int w, int h, bool scaled)
         {
@@ -161,13 +170,14 @@ namespace ActionTunnel.Desktop
             return string.Join(" ", parts);
         }
 
-        static string Args(Chain c, int adapter, string encoder, IEnumerable<string> encArgs, int fps, int bitrate)
+        static string Args(Chain c, int adapter, string encoder, IEnumerable<string> encArgs, int w, int h, int fps, int bitrate)
         {
             var a = new List<string> { "-hide_banner", "-loglevel", "error", "-nostats" };
             // ddagrab captures on the filter's device: the graphics card that shows the screen
             a.AddRange(new[] { "-init_hw_device", "d3d11va=dda:" + adapter, "-filter_hw_device", "dda" });
             a.AddRange(new[] { "-filter_complex", c.Graph + "[v]", "-map", "[v]", "-fps_mode", "passthrough", "-c:v", encoder });
             if (encArgs != null) a.AddRange(encArgs);
+            a.AddRange(Lighter(encoder, w, h, fps));
             a.AddRange(new[] { "-b:v", bitrate.ToString(), "-maxrate", bitrate.ToString(), "-bufsize", Math.Max(bitrate / Math.Max(1, fps) * 2, 100000).ToString(),
                 // a key frame every 10 seconds; the viewer asks for one sooner when it lost packets
                 "-g", (fps * 10).ToString(), "-f", "ivf", "-flush_packets", "1", "-" });
@@ -194,7 +204,7 @@ namespace ActionTunnel.Desktop
             for (int i = from; i < chains.Count; i++)
             {
                 var c = chains[i];
-                var args = Args(c, adapter, encoder, encArgs, fps, bitrate);
+                var args = Args(c, adapter, encoder, encArgs, w, h, fps, bitrate);
                 FfCapture fc = null;
                 Run run = null;
                 try

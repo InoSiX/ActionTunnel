@@ -28,7 +28,7 @@ namespace ActionTunnel.Desktop
     ///   - Any failure sets Error and returns false/-1 so RtcStreamer can fall back cleanly
     ///     to DxgiCapture/GDI + software H264Encoder.
     /// </summary>
-    internal sealed class ZeroCopyH264 : IDisposable
+    internal sealed partial class ZeroCopyH264 : IDisposable
     {
         const int PoolSize = 6;
         const int MaxInFlight = PoolSize - 2; // leave room for capture + static-frame re-encode
@@ -343,7 +343,9 @@ namespace ActionTunnel.Desktop
             texH = screen.Height;
             InitVideoProcessor(texW, texH, W, H);
 
-            // 3. Open hardware H.264 MFT bound to this exact ID3D11Device
+            // 3. Open hardware H.264 MFT bound to this exact ID3D11Device (raw mode: the
+            //    pictures are read back for a software or ffmpeg encoder instead)
+            if (Raw) { InitStaging(); if (timeBeginPeriod(1) == 0) timerRaised = true; return; }
             InitHardwareMft();
 
             // 1 ms timer resolution while streaming so Windows' default 15.6 ms tick doesn't halve 60 fps
@@ -753,6 +755,9 @@ namespace ActionTunnel.Desktop
         /// GPU slot with zero copy / zero VideoProcessorBlt so frame pacing stays locked.
         /// Returns 1 when a frame was queued, 0 when nothing changed, -1 when DXGI needs reset.
         /// </summary>
+        /// <summary>The last <see cref="Capture"/> had something new (not a repeat or a keepalive).</summary>
+        public bool Fresh { get; private set; }
+
         public int Capture(bool force, int acquireWaitMs = 0, bool repeatStatic = false)
         {
             if (Failed || stopping || dupl == IntPtr.Zero) return -1;
@@ -767,6 +772,7 @@ namespace ActionTunnel.Desktop
                 var cp = System.Windows.Forms.Cursor.Position;
                 bool moved = DrawCursor && cp != lastCursor;
                 lastCursor = cp;
+                Fresh = force || moved;
                 bool keepalive = HasFrame && (DateTime.UtcNow - lastSubmit).TotalSeconds > 3;
 
                 if (hr == WAIT_TIMEOUT)
@@ -810,6 +816,7 @@ namespace ActionTunnel.Desktop
                     }
                     else
                     {
+                        Fresh = true;
                         var tiid = IID_ID3D11Texture2D;
                         if (Marshal.QueryInterface(res, ref tiid, out var tex) < 0) return -1;
                         try
@@ -877,6 +884,7 @@ namespace ActionTunnel.Desktop
 
         int QueueExistingSlot(int slot)
         {
+            if (Raw) { FlushRaw(); if (lastRaw == null) return -1; rawFresh = true; lastSubmit = DateTime.UtcNow; return slot; }
             bool submitNow = false;
             lock (poolLock)
             {
@@ -930,6 +938,15 @@ namespace ActionTunnel.Desktop
                 finally
                 {
                     if (inView != IntPtr.Zero) Marshal.Release(inView);
+                }
+
+                if (Raw)
+                {
+                    ReadBack(nv12Pool[slot]);
+                    lock (poolLock) { lastReadySlot = slot; slotRefs[slot] = 0; }
+                    lastSubmit = DateTime.UtcNow;
+                    submitted = true;
+                    return slot;
                 }
 
                 bool submitNow = false;
@@ -1210,6 +1227,9 @@ namespace ActionTunnel.Desktop
             RelArr(ref vpOutViews);
             RelArr(ref nv12Pool);
             Rel(ref bgraCursor);
+            Rel(ref staging);
+            Rel(ref staging2);
+            FreeBuf(ref mapBuf);
             Rel(ref bgraClean);
             Rel(ref vp);
             Rel(ref vpEnum);
