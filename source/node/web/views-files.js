@@ -69,7 +69,7 @@ const filesClassic=()=>{try{return localStorage.getItem("at_files_view")==="clas
 ACT.filesView=a=>{try{localStorage.setItem("at_files_view",a)}catch(e){}route()};
 VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  const single=!!F.single;F.single=false;
- V.innerHTML=head("Files",single?"Browse saved files or download to this computer":"Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span>${sysChkHTML()}<button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button>${xfCanPublish()?`<button class="btn" data-act="filesPublish" title="Publish a folder on a device">${svg("pubfolder",16)}Publish a folder</button>`:""}${single?"":`<button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`}`)+
+ V.innerHTML=head("Files",single?"Browse saved files or download to this computer":"Copy between devices and storage, or download to this computer",`<span id="selinfo" class="small muted"></span><span id="fsys" class="hide">${sysChkHTML()}</span><button class="btn" data-act="filesView" data-arg="explorer" title="Switch to the explorer view: large icons, a sidebar, an Info pane, drag and drop">${svg("grid",16)}Explorer view</button><button class="btn" data-act="xferOpen" title="The explorer view in a window of its own">${svg("popout",16)}Pop out</button>${xfCanPublish()?`<button class="btn" data-act="filesPublish" title="Publish a folder on a device">${svg("pubfolder",16)}Publish a folder</button>`:""}${single?"":`<button class="btn" data-act="savejob">Save as job</button><button class="btn pri" data-act="copyto" id="copybtn" disabled>Copy</button>`}`)+
  (single?`<section class="card pane" id="pane0"></section>`:`<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div>`)+`<div id="fqueue"></div>`;
  const ps=single?[0]:[0,1];
  sysChkWire(V,()=>ps.forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
@@ -91,6 +91,7 @@ const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
  const root=cur.split("/").slice(0,cur.startsWith("n/")?3:2).join("/");return o.map(x=>`<option value="${esc(x[0])}" ${x[0]===root?"selected":""}>${esc(x[1])}</option>`).join("")}
 async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWHERE)return;const gen=++P.gen,loc=P.loc;P.sel=new Set();P.info=null;
+ {const b=$("#fsys");if(b.isConnected)b.classList.toggle("hide",!F.panes.some((p,k)=>$("#pane"+k).isConnected&&locNas(p.loc)))}
  if(loc.startsWith("p/"))return phonePane(i);
  {const p=loc.split("/");if(p[0]==="n"&&p.length===2){const n=F.roots.nodes.find(x=>x.id===p[1])||{name:"This device"};
   el.innerHTML=paneHead(i)+`<div class="empty col" style="gap:10px;align-items:center"><p>${esc(n.name)} has no shared folders yet${p[1]===F.roots.self?" (this is the device you are using)":""}. Share a folder on it to copy files to or from it.</p>${can("devices.config",p[1])?`<button class="btn pri" data-act="paneShareOn" data-arg="${esc(p[1])}">${svg("folder",16)}Share a folder on ${esc(n.name)}</button>`:'<p class="xs muted">An administrator can share one in Settings › Shared folders.</p>'}</div>`;return}}
@@ -99,7 +100,7 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  // screen until the new one is ready: it used to blank to "Loading…" every few seconds
  if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
-  P.ents=r.entries.filter(sysOK);P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
+  P.ents=r.entries.filter(sysFilter(locNas(loc)));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
   if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
  catch(e){if(quiet||P.gen!==gen||P.loc!==loc)return;const fl=el.querySelector(".filelist");if(fl)fl.innerHTML=`<p class="empty">${esc(e.message)}</p>`}}

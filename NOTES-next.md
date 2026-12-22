@@ -1,8 +1,6 @@
 # Action Tunnel (next)
 
-## Voice: removing someone is shown to everyone
-- Removing someone from voice now tells everyone who was removed, by whom and the reason. Before, the Windows, Linux, DSM and web apps only said they "left", and Android put the line in the Chat tab without any sign. The removed person is told too, and is no longer brought back by a Watch Together room. Guests who leave because their link ended are shown that reason.
-
+- Website backups now **block ads and trackers** with [EasyList](https://easylist.to): they are not downloaded, the backup's browser does not load them, and saved pages hide the empty ad boxes. The device doing the backup fetches the list the first time and checks for a newer one every day. At the top of **Website backup**: turn filters off or on (on to start with), **Update lists**, and **Add filter list** for your own list (an address, a file or pasted rules; it is checked to be in Adblock Plus format). Each website also has its own **Block ads and trackers** box.
 - Remote screen: **VP9, VP8 and AV1** encoded on the PC's processor now cost it less, and VP9 at 60 answers much sooner; **VP9 at 30** (up to 1920x1080) uses about a quarter less.
 - H.265 now works in the Windows app for a PC's screen and a phone's screen: turn on **Graphics card decodes video** in the remote screen's gear menu, then pick **H.265 · Smooth** (60) or **H.265 · Eco** (30). H.265 sends a picture only when the screen changes; **H.264 Eco** now repeats it a few times after a change, so a key press no longer waits half a second to show. H.265 is greyed out, with the reason, wherever it can't run (including a phone with no H.265 encoder); in the Windows app a **(?)** button says what H.265 gains and how to turn it on. The app's browser crashes on H.265 sent the usual way, so the picture comes over a data connection and the app decodes it itself. Both ends need this version. **All screens** shows pictures (JPEG) when H.265 is picked.
 - Play Together moved from Tools to **Activities › Play Together**, next to Watch Together. It has a picker when the cluster has more than one Windows PC, and it remembers the last one. Old Tools links open the new place.
@@ -22,9 +20,15 @@
 - **Show Windows services** (off) on Startup apps and on Services adds Windows' own (Microsoft) services. Added services are always shown, on Startup apps too.
 - Fixed: a switched-off Startup folder entry showed as On after reloading.
 
+## Files
+- **Hide NAS system folders** is only shown while a NAS (a Synology or network storage) is being browsed: the source or the destination. Folders starting with "@" are only hidden on a NAS, so on a PC or a phone they are always listed.
+
 ## Local Network Discovery
 - Devices shown in Windows' Network view: **Device webpage** now opens a details page with the device's own IP and MAC address, maker, model and a link to its web page. Windows' properties take **MAC address** and **IP address** from the Cluster Master, which serves the entry; an announcement can't change that. **Serial number** now holds the device's real MAC (computers showed a made-up ID, and Action Tunnel's version as firmware).
 - The Cluster Master asks each device who made it and which model it is (UPnP, mDNS, its web page, the Shelly, WLED and Roku status addresses). A chip maker such as Espressif is shown as the chip, not as the manufacturer. An unknown maker says **Unknown**, no longer "Action Tunnel".
 - **Manufacturer webpage** links to the maker's site (the device's own link, or a built-in list; nothing is looked up online). **Model webpage** and **Model number** are filled only when the device names them; without a model number Windows shows the IP address there, as before.
 - Web pages are also found on ports 8080, 8123, 8000, 8443, 5000, 5001, 81, 8888, 9000 and 3000.
 - **Edit details** on a device corrects its manufacturer, model or web page. The device list shows them too.
+
+## Voice: removing someone is shown to everyone
+- Removing someone from voice now tells everyone who was removed, by whom and the reason. Before, the Windows, Linux, DSM and web apps only said they "left", and Android put the line in the Chat tab without any sign. The removed person is told too, and is no longer brought back by a Watch Together room. Guests who leave because their link ended are shown that reason.

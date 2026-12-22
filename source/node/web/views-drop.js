@@ -488,7 +488,7 @@ VIEWS.drop = function (V) {
           <div id="shList" class="col fplist" style="gap:2px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:6px;background:var(--bg)">
             <p class="empty small">Loading Cluster Master files…</p>
           </div>
-          <div class="row" style="justify-content:space-between">${sysChkHTML()}<span class="xs muted" id="shHid"></span></div>
+          <div class="row${isNas(nodeById(cfg.masterNodeId || (S.me || {}).node)) ? "" : " hide"}" style="justify-content:space-between">${sysChkHTML()}<span class="xs muted" id="shHid"></span></div>
         </div>
         <div id="shSelBar" class="row hide" style="gap:6px;flex-wrap:wrap"></div>
         <div class="row" style="gap:10px;flex-wrap:wrap">
@@ -581,7 +581,8 @@ VIEWS.drop = function (V) {
     function renderList() {
       const list = d.querySelector("#shList");
       const all = (browseData && browseData.entries) || [];
-      const entries = browseData && browseData.roots ? all : all.filter(sysOK);
+      const nas = !!isNas(nodeById(cfg.masterNodeId || (S.me || {}).node));
+      const entries = browseData && browseData.roots ? all : all.filter(sysFilter(nas));
       const hid = all.length - entries.length;
       d.querySelector("#shHid").textContent = hid ? `${hid} system folder${hid === 1 ? "" : "s"} hidden` : "";
       d.querySelector("#shWhere").textContent = curPath || "Cluster Master Drives & Folders";
@@ -957,7 +958,7 @@ VIEWS.drop = function (V) {
           try {
             const res = await api("/api/fs/list?loc=" + encodeURIComponent(myLoc));
             if (my !== gen) return;
-            ents = (res.entries || []).filter(x => x.dir).filter(sysOK)
+            ents = (res.entries || []).filter(x => x.dir).filter(sysFilter(locNas(myLoc)))
               .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
               .map(x => ({ name: x.name, loc: joinLoc(myLoc, x.name) }));
           } catch (x) { if (my !== gen) return; err = x.message || "Could not open the folder"; ents = []; }
