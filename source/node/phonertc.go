@@ -55,6 +55,8 @@ type phoneRTC struct {
 	video               *webrtc.TrackLocalStaticSample // after 1.0.3: Fast capture (nil: JPEG only)
 	codec, mode         string                         // what the viewer was given: "h264"/"h265", "smooth"/"eco"
 	loss                atomic.Int32                   // the viewer's last fraction lost (0…255)
+	audio               *webrtc.TrackLocalStaticSample // after 1.0.4: what the phone plays (nil: the viewer did not ask)
+	soundSaid           atomic.Bool                    // the viewer was told about the sound (answers repeat on rotation)
 }
 
 var phoneRTCs sync.Map // session id -> *phoneRTC
@@ -149,6 +151,7 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		SDP   string `json:"sdp"`
 		Codec string `json:"codec"` // after 1.0.3: "h264", "h265", or "jpeg"
 		Mode  string `json:"mode"`  // "smooth" or "eco"
+		Audio bool   `json:"audio"` // after 1.0.4: the viewer takes the phone's sound
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -210,6 +213,12 @@ func (a *App) hPhoneRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if in.Mode == "eco" {
 				s.mode = "eco"
 			}
+		}
+	}
+	// after 1.0.4: the phone's sound on an audio track; the phone PUTs it as "ATA1" batches
+	if in.Audio && rtcOfferHasAudio(in.SDP) {
+		if tr, err := rtcAddAudio(pc); err == nil {
+			s.audio = tr
 		}
 	}
 	ans, err := pc.CreateAnswer(nil)
@@ -314,6 +323,8 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Video   string `json:"video"` // after 1.0.3: what the phone sends: "h264", "h265", "jpeg" ("" older apps)
 		Enc     string `json:"enc"`   // its encoder
 		VWhy    string `json:"vwhy"`  // why pictures, when video was asked for
+		Sound   string `json:"sound"` // after 1.0.4: "on" or "off" ("" older apps)
+		SWhy    string `json:"swhy"`  // why no sound
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -348,6 +359,21 @@ func (a *App) hPhoneRTCAnswer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			}
 			s.note(map[string]any{"video": "jpeg", "why": why})
 		}
+		if s.audio != nil && (in.Sound != "" || !s.soundSaid.Swap(true)) {
+			s.soundSaid.Store(true)
+			switch {
+			case in.Sound == "on":
+				s.note(map[string]any{"sound": "on"})
+			case in.Sound == "off":
+				why := in.SWhy
+				if why == "" {
+					why = "the phone could not capture its sound"
+				}
+				s.note(map[string]any{"sound": "off", "why": why})
+			default:
+				s.note(map[string]any{"sound": "off", "why": "update the phone's Action Tunnel app to hear it"})
+			}
+		}
 	}
 	okJSON(w)
 }
@@ -372,6 +398,10 @@ func (a *App) hPhoneRTCFrame(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	if err == nil && len(b) > 4 && string(b[:4]) == "ATV1" {
 		a.phoneVideoFrames(w, s, b[4:])
+		return
+	}
+	if err == nil && len(b) > 4 && string(b[:4]) == "ATA1" {
+		phoneSound(w, s, b[4:])
 		return
 	}
 	if err != nil || len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
@@ -528,4 +558,30 @@ func (a *App) phoneVideoFrames(w http.ResponseWriter, s *phoneRTC, b []byte) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "loss": s.loss.Load()})
+}
+
+// phoneSound (after 1.0.4): one batch of the phone's sound: records of [length 2][Opus, 20 ms
+// stereo], played in order on the audio track. Without a track (the viewer turned sound off)
+// the batch is dropped and the phone is told, so it stops sending.
+func phoneSound(w http.ResponseWriter, s *phoneRTC, b []byte) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		fail(w, 410, "the viewer closed the screen")
+		return
+	}
+	if s.audio == nil {
+		writeJSON(w, 200, map[string]any{"ok": true, "sound": false})
+		return
+	}
+	for len(b) >= 2 {
+		l := int(binary.BigEndian.Uint16(b))
+		if l <= 0 || l > len(b)-2 {
+			break
+		}
+		_ = s.audio.WriteSample(media.Sample{Data: b[2 : 2+l], Duration: 20 * time.Millisecond})
+		b = b[2+l:]
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "sound": true})
 }
