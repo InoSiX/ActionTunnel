@@ -113,12 +113,13 @@ function draw(){const el=$("#app");
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
- const cant=m=>{W.lastErr=m;note("cannot play: "+m+" "+vstate(v));const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
+ cant=m=>{W.lastErr=m;note("cannot play: "+m+" "+vstate(v));const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
  // 0.9.5b: only when the browser gives up on the file does the device that has it convert it as it plays
- v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;note("video error: "+vstate(v));
-  if(!W.mse&&MSC){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
-   const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},{onInfo:i=>codecShow(i,W.room&&W.room.name)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
-  cant(MSC?v.error&&v.error.message:"it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)")});
+ v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;const why=v.error?"error "+v.error.code+" "+(v.error.message||""):"error";
+  if(W.mse){broke(why);return}
+  note("video error: "+why+" "+vstate(v));
+  if(MSC){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';convert({});return}
+  cant("it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)")});
  // Chrome, Edge and Safari open MP4/MKV with Dolby or DTS sound and play the picture alone,
  // with no error: when nothing of the sound was decoded after a moment, convert the sound (if it has one).
  // 1.0.1: the same for a picture nothing decodes (HEVC where the phone or browser has no decoder:
@@ -131,8 +132,7 @@ function draw(){const el=$("#app");
    const audio=isAudio(W.room&&W.room.name),wk="webkitAudioDecodedByteCount" in v;
    const noPic=!audio&&(wk?v.webkitVideoDecodedByteCount===0&&v.webkitAudioDecodedByteCount>0:v.videoWidth===0);
    const silent=!noPic&&(wk?v.webkitAudioDecodedByteCount===0&&v.webkitVideoDecodedByteCount>0:"mozHasAudio" in v?!v.mozHasAudio&&v.videoWidth>0:v.audioTracks?v.audioTracks.length===0:false);
-   if(noPic||silent){const loc=W.loc;
-    W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},noPic?{picture:true,start:v.currentTime,onInfo:i=>codecShow(i,W.room&&W.room.name)}:{sound:true,start:v.currentTime,onInfo:i=>codecShow(i,W.room&&W.room.name)})}})}
+   if(noPic||silent)convert(noPic?{picture:true,start:v.currentTime}:{sound:true,start:v.currentTime})})}
  $("#bye").onclick=async()=>{W.userLeft=true;try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.",true)};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)tryRejoin(x.message,x)})};
  // the tap is what lets a phone play with sound: play() inside it, then the room's timeline is followed
@@ -184,7 +184,20 @@ function codecShow(info,name){const el=$("#wtcodec");if(!el)return;
   if(!p.video)label=`Audio · ${info.am==="c"?"Copy":acOut.toUpperCase()}`}
  if(info.type)lines.push("Stream: "+info.type);
  el.hidden=!label;el.textContent=label;el.title=lines.join("\n")}
-function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;W.jumpAt=0;W.led="";if(W.mse){W.mse.stop();W.mse=null}codecShow(undefined);const art=st.querySelector(".art");if(art)art.remove();
+// the file converted as it plays, by the device that has it
+let cant=()=>{};
+function convert(opt){const v=$("video"),loc=W.loc;
+ v.addEventListener("loadedmetadata",()=>{if(W.loc===loc&&!W.dead)$("#cover").style.display="none"},{once:true});
+ W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc!==loc)return;if(e.playback)broke(e.message);else cant(e.message)},Object.assign({onInfo:i=>codecShow(i,W.room&&W.room.name)},opt))}
+// 1.0.7: a browser can give up on a converted stream part way (its video decoder fails, or it lets
+// the media source go). The stream is started again where the room is now; if it breaks again and
+// the picture was being copied as it is, the picture is converted to H.264 too
+function broke(why){const r=W.room,v=$("video");if(!W.mse||W.dead||!r||!v)return;note("stream broke: "+why+" "+vstate(v));
+ const now=Date.now();W.breaks=(W.breaks||[]).filter(t=>now-t<60000);W.breaks.push(now);
+ const info=W.mse.info,picture=W.mse.opt.picture||(W.breaks.length>1&&!!info&&info.vm==="c");W.mse.stop();
+ if(W.breaks.length>3){W.dead=true;cant(why);return}
+ convert({picture,start:Math.max(0,r.pos+(r.playing?Math.max(0,(now+(W.off||0)-r.at)/1000)*(r.rate||1):0))})}
+function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;W.jumpAt=0;W.led="";W.breaks=[];W.dead=false;if(W.mse){W.mse.stop();W.mse=null}codecShow(undefined);const art=st.querySelector(".art");if(art)art.remove();
  if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
  v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);W.loadAt=Date.now();W.nudged=false;
  if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
@@ -224,7 +237,7 @@ async function chatLoop(){const log=$("#log"),gen=W.gen;
 // unchanged. A seek outside what has arrived starts the stream again from there.
 function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=false,sb=null,ms=null,vm="",am="",ac="",want=-1,stallT=0,maxEnd=0;
  const sleep=t=>new Promise(ok=>setTimeout(ok,t));
- const ctl={stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
+ const ctl={opt,stop(){stopped=true;gen++;if(ctrl)ctrl.abort();vid.removeEventListener("seeking",onSeek);vid.removeEventListener("waiting",onStall);if(url)URL.revokeObjectURL(url)}};
  const wait=async()=>{while(sb&&sb.updating)await new Promise(ok=>sb.addEventListener("updateend",ok,{once:true}))};
  const has=t=>{if(!sb)return false;const b=sb.buffered;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.3&&t<b.end(i)-0.3)return true;return false};
  const ahead=()=>{const b=sb.buffered,t=vid.currentTime;for(let i=0;i<b.length;i++)if(t>=b.start(i)-0.5&&t<=b.end(i))return b.end(i)-t;return 0};
@@ -246,7 +259,7 @@ function mse(vid,base,fail,opt){opt=opt||{};let gen=0,ctrl=null,url="",stopped=f
      try{sb.appendBuffer(value);break}catch(e){if(e.name!=="QuotaExceededError")throw e;const ct=vid.currentTime,b=sb.buffered;if(b.length&&ct-b.start(0)>15){sb.remove(0,ct-10);continue}await sleep(500)}}
     const b=sb.buffered;if(b.length)maxEnd=Math.max(maxEnd,b.end(b.length-1));if(b.length&&vid.currentTime-b.start(0)>180){await wait();if(my===gen)try{sb.remove(0,vid.currentTime-60)}catch(_){}}}
    await wait();if(my===gen&&ms.readyState==="open")try{ms.endOfStream()}catch(_){}
-  }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError")fail(e)}}
+  }catch(e){if(my===gen&&!stopped&&e.name!=="AbortError"){e.playback=true;fail(e)}}}
  (async()=>{let p;try{const r=await fetch(base+"&probe=1",{cache:"no-store"});if(!r.ok)throw await err(r);p=await r.json()}catch(e){fail(e);return}
   if(stopped)return;
   if((opt.sound&&!p.audio)||(opt.picture&&!p.video)){ctl.stop();return}
