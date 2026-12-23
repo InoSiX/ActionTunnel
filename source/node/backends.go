@@ -411,7 +411,7 @@ func openWebDAV(r *StorageRec) (Store, error) {
 		if pu, err := url.Parse(u); err == nil {
 			h = pu.Hostname()
 		}
-		c.SetTransport(&http.Transport{TLSClientConfig: storageTLS(r, h), Proxy: http.ProxyFromEnvironment})
+		c.SetTransport(&http.Transport{TLSClientConfig: storageTLS(r, h), Proxy: http.ProxyFromEnvironment, IdleConnTimeout: 90 * time.Second})
 	}
 	if err := c.Connect(); err != nil {
 		return nil, fmt.Errorf("WebDAV sign-in failed: %v", err)

@@ -1,5 +1,14 @@
 # Action Tunnel (next)
 
+## Fixes from the Cluster Master's logs
+- An update that installs but starts the old version again is no longer retried every few minutes; automatic updates try it again the next day. "Update now" is unchanged.
+- A port you forwarded by hand on the router, leading to the device itself, is used as it is instead of mapping another outside port.
+- A port mapping the router keeps refusing is logged once, not every 20 minutes.
+- Some connections were kept open for good (a cause of "too many open files"). They are closed now, and Linux, Pi and Synology devices log what is open well before the limit.
+- The web interface relay no longer logs internet scanners' failed connections.
+- The note that Package Center lists an older version is added only to the first update after installing the package by hand.
+- The "too many folders to watch" log line says that the index is still updated.
+
 ## Remote screen
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
 - **Sleep** and **Shut down** in the title bar: hold for 1 second.
