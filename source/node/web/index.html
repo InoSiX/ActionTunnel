@@ -528,6 +528,10 @@ body.popwin .awin.popfill .awh{cursor:default}
 .awin.rtcfull>.rtcfs{display:flex}.awin.rtcfull .rtclock{top:30px!important}
 body.popwin .awin.rtcw>#clipwin{display:flex!important}
 .rtcw>#clipwin [data-aw=min],.rtcw>#clipwin [data-aw=pop]{display:none}
+.rtcfs.picking>.rtcfsd{width:min(420px,95vw)}
+.monic{display:block}
+.rtcpw{position:relative;overflow:hidden;touch-action:none;user-select:none}
+.rtcpw::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--crit)}.rtcpw.holding::after{width:100%;transition:width 1s linear}
 .rtcfstab{width:48px;height:16px;padding:0;border:0;border-radius:0 0 10px 10px;background:rgba(0,0,0,.55);color:#fff;opacity:.3;cursor:pointer;display:grid;place-items:center;transition:opacity .15s}
 .rtcfstab:hover,.rtcfstab:focus-visible,.rtcfs.open>.rtcfstab{opacity:.95}.rtcfs.open>.rtcfstab svg{transform:rotate(180deg)}
 .rtcfsd{display:flex;flex-direction:column;gap:10px;width:min(320px,90vw);max-height:80vh;overflow:auto;padding:12px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}.rtcfsd[hidden]{display:none}.rtcfsd>*,.rtcfsd>label.f{flex:none}

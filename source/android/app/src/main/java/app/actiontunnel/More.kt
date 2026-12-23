@@ -46,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
@@ -168,13 +169,18 @@ fun TasksScreen() {
     // the operating system's own services are left out until asked for, on each tab
     var showOS by remember { mutableStateOf(emptySet<String>()) }
     var osName by remember { mutableStateOf("Windows") }
+    var paused by remember { mutableStateOf(false) }
+    LaunchedEffect(AppState.node, tab) { paused = false }
     Every(if (tab == "processes") 3000 else 20000, AppState.node to tab) {
+        if (paused && tab == "processes") return@Every
         try {
-            data = when (tab) {
+            val fresh = when (tab) {
                 "processes" -> AppState.nodeApi("GET", "/api/processes").a("procs").objs()
                 "services" -> AppState.nodeApi("GET", "/api/services").a("services").objs()
                 else -> AppState.nodeApi("GET", "/api/startup?all=1").let { osName = it.s("os").ifEmpty { "Windows" }; it.a("items").objs() }
-            }; err = ""
+            }
+            if (!(paused && tab == "processes")) data = fresh
+            err = ""
         } catch (e: Exception) { err = e.message ?: "" }
     }
     val pins = AppState.prefs.o("pins").a(AppState.node).strs()
@@ -194,7 +200,12 @@ fun TasksScreen() {
                 data.count(own).let { if (it > 0) Text("$it hidden", color = muted(), fontSize = 12.sp) }
             }
         }
-        if (tab == "processes") item { Text("${data.size} processes · by CPU", color = muted(), fontSize = 13.sp) }
+        if (tab == "processes") item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${data.size} processes · by CPU${if (paused) " · paused" else ""}", Modifier.weight(1f), color = muted(), fontSize = 13.sp)
+                TextButton({ paused = !paused }) { Text(if (paused) "Resume" else "Pause") }
+            }
+        }
         itemsIndexed(list.take(300), key = { i, it -> "$tab/$i/" + it.s("pid") + it.s("name") + it.s("id") }) { i, p ->
             when (tab) {
                 "processes" -> Card(Modifier.clickable { if (!p.b("protected") && AppState.can("procs.control")) target = "proc" to p }, padding = 12, row = i) {
