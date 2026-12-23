@@ -179,6 +179,9 @@ type NodeConf struct {
 	WakeTimersOff bool                     `json:"wakeTimersOff,omitempty"` // disable OS wake timers on this device
 	VPN           VPNConf                  `json:"vpn,omitempty"`
 	PresetSites   []string                 `json:"-"`
+
+	// VPNRelay: this PC connects to the VPN over TCP (vpn_tcp.go)
+	VPNRelay *VPNRelayConf `json:"vpnRelay,omitempty"`
 }
 
 type failRec struct {
@@ -612,6 +615,11 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.frontDoorHandoffLoop()                                 // the Secondary takes the front door when the Primary is down
 	go firewallAtStart(a)
 	go a.vpnLoop()
+	if a.node.VPNRelay != nil {
+		if err := a.startVPNRelay(); err != nil {
+			logf("VPN: the local port for TCP is taken: %v", err)
+		}
+	}
 	go a.relaunchTray()
 	go a.seenLoop()
 	go a.memoryWatchLoop()

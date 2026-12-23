@@ -924,7 +924,7 @@ func upnpAdd(port int, proto, desc string) error {
 // A Cluster Master with two network adapters (a NAS with LAN 1 and LAN 2) can pick the
 // adapter for each function under Settings › Connection: "internet" (what the router
 // forwards from outside: the device's port, the front door, relayed web pages, the remote
-// screen relay), "vpn" (UDP 47112), "voice" (TCP 64738) and "home" (the address the
+// screen relay), "vpn" (47112, UDP and TCP), "voice" (TCP 64738) and "home" (the address the
 // cluster's devices try first). Unset: the adapter the router is reached through.
 
 var nicPick = struct {
@@ -997,7 +997,7 @@ func upnpRole(desc string) string {
 
 func upnpRoleOfPort(port int, proto string) string {
 	switch {
-	case port == vpnPort && proto == "UDP":
+	case port == vpnPort:
 		return "vpn"
 	case port == mumblePort && proto == "TCP":
 		return "voice"

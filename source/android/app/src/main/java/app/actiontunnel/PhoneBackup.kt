@@ -493,13 +493,13 @@ fun PhoneBackupScreen() {
                         if (k == BackupKind.VIDEOS || (k == BackupKind.PHOTOS && !BackupKind.VIDEOS.on(c))) {
                             Text("Which photos and videos", fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                androidx.compose.material3.FilterChip(c.s("which") != "dcim", { save("which" to "all") }, { Text("All on the phone", fontSize = 12.sp) })
-                                androidx.compose.material3.FilterChip(c.s("which") == "dcim", { save("which" to "dcim") }, { Text("Camera folder (DCIM)", fontSize = 12.sp) })
+                                FilterChip(c.s("which") != "dcim", { save("which" to "all") }, { Text("All on the phone", fontSize = 12.sp) })
+                                FilterChip(c.s("which") == "dcim", { save("which" to "dcim") }, { Text("Camera folder (DCIM)", fontSize = 12.sp) })
                             }
                             Text("Folders in the backup", fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                androidx.compose.material3.FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
-                                androidx.compose.material3.FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone", fontSize = 12.sp) })
+                                FilterChip(c.s("layout") != "phone", { save("layout" to "date") }, { Text("Year and month", fontSize = 12.sp) })
+                                FilterChip(c.s("layout") == "phone", { save("layout" to "phone") }, { Text("Same as the phone", fontSize = 12.sp) })
                             }
                             Text("A change applies to files backed up from now on; files already sent stay where they are.", color = muted(), fontSize = 12.sp)
                         }
@@ -522,7 +522,7 @@ fun PhoneBackupScreen() {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Keep the newest", fontSize = 13.sp)
                 listOf(0 to "none", 30 to "30 days", 90 to "90 days").forEach { (d, l) ->
-                    androidx.compose.material3.FilterChip(keep == d, { keep = d; PhoneBackup.update("keepDays" to d) }, { Text(l, fontSize = 12.sp) })
+                    FilterChip(keep == d, { keep = d; PhoneBackup.update("keepDays" to d) }, { Text(l, fontSize = 12.sp) })
                 }
             }
             if (checking.isNotEmpty()) Text(checking, color = muted(), fontSize = 12.sp)

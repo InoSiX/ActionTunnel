@@ -128,8 +128,8 @@ func (a *App) hNetMap(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 	// ---- where apps away from home come in: the site address, forwarded to the holder
 	entry := mapNode{ID: "entry", Name: "Cluster address", Kind: "entry", Group: "entry", Online: entryAddr != "", Addr: entryAddr}
-	el := mapLink{From: "entry", To: holder, Kind: "entry", State: "ok", Label: "TCP " + strconv.Itoa(hport) + " · UDP " + strconv.Itoa(vpnPort),
-		Text: "The router passes the cluster's ports to " + hname + ": TCP " + strconv.Itoa(hport) + " for commands (TLS, pinned certificate) and UDP " + strconv.Itoa(vpnPort) + " for the VPN (WireGuard)."}
+	el := mapLink{From: "entry", To: holder, Kind: "entry", State: "ok", Label: "TCP " + strconv.Itoa(hport) + " · VPN " + strconv.Itoa(vpnPort),
+		Text: "The router passes the cluster's ports to " + hname + ": TCP " + strconv.Itoa(hport) + " for commands (TLS, pinned certificate) and " + strconv.Itoa(vpnPort) + " (UDP and TCP) for the VPN (WireGuard)."}
 	switch {
 	case entryAddr == "":
 		el.State, el.Issue, el.Fix = "bad", "The cluster has no internet address yet, so apps away from home cannot find it.", "Set the cluster's internet name in Settings › Cluster › Connection, or let "+hname+" find its public address (UPnP on the router)."

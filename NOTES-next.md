@@ -79,3 +79,11 @@
 - Only the buttons that fit the printer's state are shown (for example no Home or Preheat while the printer is not connected, no Connect while it is).
 - The file list shows the 10 newest, with **Show all**.
 - The webcam shows when it is set up and answering, and is hidden when it is not.
+
+## VPN over TCP
+- The VPN connects over UDP (default, faster) or TCP, for networks that block UDP. Android: **VPN › Connect over**. A PC running Action Tunnel: tick **Connect over TCP** when adding it on the VPN page, then import the file into WireGuard.
+- The Cluster Master listens on TCP 47112 beside UDP 47112 (the router has to forward both).
+- The VPN page no longer says it is UDP only. Its HTTPS certificate card, and Certificates on Android, start rolled up.
+
+## Android
+- Selected pills are outlined and glow, on every screen.

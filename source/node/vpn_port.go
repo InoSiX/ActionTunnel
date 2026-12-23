@@ -78,12 +78,23 @@ func (a *App) hVPNPortCheck(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	vpnSrv.mu.Lock()
-	listening, verr := vpnSrv.dev != nil, vpnSrv.err
+	listening, verr, bind := vpnSrv.dev != nil, vpnSrv.err, vpnSrv.bind
 	vpnSrv.mu.Unlock()
 	if listening {
 		steps = append(steps, step{"Listening", "ok", "WireGuard listens on UDP " + strconv.Itoa(vpnPort) + " on this device."})
 	} else {
 		steps = append(steps, step{"Listening", "bad", "The VPN is not running here" + map[bool]string{true: ": " + verr, false: "."}[verr != ""]})
+	}
+	if listening && bind != nil {
+		if ok, terr := bind.status(); ok {
+			d := "Also listens on TCP " + strconv.Itoa(vpnPort) + ", for networks that block UDP."
+			if m := upnpEntry(vpnPort, "TCP"); m == nil || m["error"] != "" {
+				d += " The router reports no UPnP forwarding for TCP " + strconv.Itoa(vpnPort) + "; a forward set by hand does not show here."
+			}
+			steps = append(steps, step{"TCP", "ok", d})
+		} else {
+			steps = append(steps, step{"TCP", "warn", "Only UDP works, TCP " + strconv.Itoa(vpnPort) + " could not be opened: " + terr})
+		}
 	}
 	// the router's mapping
 	lanIP := ""
@@ -229,7 +240,7 @@ func (a *App) hVPNRepair(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 409, "this device is not the Cluster Master")
 		return
 	case !upnpOn:
-		writeJSON(w, 200, map[string]any{"ok": false, "remapped": false, "text": "UPnP is off on this device, so the router has to forward UDP " + strconv.Itoa(vpnPort) + " by hand."})
+		writeJSON(w, 200, map[string]any{"ok": false, "remapped": false, "text": "UPnP is off on this device, so the router has to forward " + strconv.Itoa(vpnPort) + " (UDP, and TCP to connect that way) by hand."})
 		return
 	}
 	vpnRepairAt.Lock()
@@ -240,6 +251,11 @@ func (a *App) hVPNRepair(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	vpnRepairAt.t = time.Now()
 	vpnRepairAt.Unlock()
+	if tcp, err := upnpEnsure(vpnPort, "TCP", "Action Tunnel VPN"); err == nil && tcp {
+		vpnSrv.mu.Lock()
+		vpnSrv.upnpTCP = true
+		vpnSrv.mu.Unlock()
+	}
 	remapped, err := upnpEnsure(vpnPort, "UDP", "Action Tunnel VPN")
 	if err != nil {
 		logf("VPN: %s could not connect and the router refused to open UDP %d again: %v", c.Name, vpnPort, err)
