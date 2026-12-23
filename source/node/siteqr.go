@@ -82,6 +82,8 @@ func (a *App) hSiteQR(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	addrs := a.siteAddrs()
 	site := a.node.SiteName
 	a.mu.Unlock()
+	trusted := a.trustedSiteLink()
+	addrs = firstAddr(trusted, addrs)
 	pick := strings.TrimSpace(r.URL.Query().Get("addr"))
 	if pick != "" && !siteQRAddrOK(pick) {
 		fail(w, 400, "not a web address")
@@ -90,7 +92,7 @@ func (a *App) hSiteQR(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if pick == "" && len(addrs) > 0 {
 		pick = addrs[0]
 	}
-	out := map[string]any{"addrs": addrs, "site": site, "addr": pick}
+	out := map[string]any{"addrs": addrs, "site": site, "addr": pick, "trusted": trusted}
 	if pick != "" {
 		out["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(pick, 320))
 	}

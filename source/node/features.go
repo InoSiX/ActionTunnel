@@ -836,6 +836,8 @@ func (a *App) hDeployLink(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		invites.Unlock()
 		go a.auditLog(c, "deploy.invite", "sign-in link for "+u.Name, true)
 	}
+	trusted := a.trustedSelfLink()
+	addrs = firstAddr(trusted, addrs)
 	links := []string{}
 	for _, b := range addrs {
 		if inv != "" {
@@ -844,7 +846,7 @@ func (a *App) hDeployLink(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			links = append(links, b+"/api/deploy/dl?"+q.Encode())
 		}
 	}
-	out := map[string]any{"links": links, "expires": exp, "query": "/api/deploy/dl?" + q.Encode(), "signin": as}
+	out := map[string]any{"links": links, "expires": exp, "query": "/api/deploy/dl?" + q.Encode(), "signin": as, "trusted": trusted}
 	if len(links) > 0 {
 		out["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(links[0], 300))
 	}
