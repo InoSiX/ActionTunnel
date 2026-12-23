@@ -448,6 +448,7 @@ document.addEventListener("contextmenu",e=>{const tr=e.target.closest(".filelist
  if(!P.cached&&canAny("files.transfer")&&F.panes[1-i].loc)add("transfers",(i?"← Copy to left":"Copy to right →"),()=>{F.panes[1-i].sel=new Set();ACT.copyto()});
  if(!P.cached&&canAny("files.transfer"))add("archive",sel.length>1?`Create compressed archive of ${sel.length} items…`:"Create compressed archive…",()=>packDialog(i));
  if(files.length&&!P.cached&&canAny("files.download"))add("down","Download",()=>ACT.paneDownload(String(i)));
+ if(!P.cached&&navVisible("drop")&&sel.length&&sel.every(x=>/^n\/[^/]+\/./.test(joinLoc(P.loc,x.name))))add("link","Create Send Link",()=>dropSendItems(sel.map(x=>({path:joinLoc(P.loc,x.name),name:x.name,isDir:!!x.dir,size:x.dir?(x.tree||0):x.size}))));
  if(sel.length===1&&!P.cached){it.push(null);add("edit","Rename",()=>ACT.paneRename(String(i)))}
  if(!P.cached)add("trash","Delete",()=>ACT.paneDelete(String(i)),"crit");
  const m=document.createElement("div");m.id="fctx";m.className="ctxmenu";m.setAttribute("role","menu");
