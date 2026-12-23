@@ -106,16 +106,15 @@ func markMissingLinks(body []byte, pageRel string, has func(rel string) bool) []
 		}
 	}
 	walk(doc)
+	if marked == 0 {
+		return body
+	}
 	st := &html.Node{Type: html.ElementNode, Data: "style", Attr: []html.Attribute{{Key: "id", Val: "at-missing-style"}}}
 	st.AppendChild(&html.Node{Type: html.TextNode, Data: missingStyle})
-	sc := &html.Node{Type: html.ElementNode, Data: "script"}
-	sc.AppendChild(&html.Node{Type: html.TextNode, Data: missingScript})
-	sc.Attr = []html.Attribute{{Key: "id", Val: "at-missing-script"}}
 	if head != nil {
-		head.InsertBefore(sc, head.FirstChild)
-		if marked > 0 {
-			head.AppendChild(st)
-		}
+		head.AppendChild(st)
+	} else if bodyEl != nil {
+		bodyEl.AppendChild(st)
 	}
 	var out bytes.Buffer
 	if html.Render(&out, doc) != nil {
@@ -1148,6 +1147,12 @@ func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel st
 		} else if bodyEl != nil {
 			bodyEl.AppendChild(st)
 		}
+	}
+	// first in the head, so it hears a click before any script of the page does
+	guard := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-missing-script"}}}
+	guard.AppendChild(&html.Node{Type: html.TextNode, Data: missingScript})
+	if head != nil {
+		head.InsertBefore(guard, head.FirstChild)
 	}
 	sjson, _ := json.Marshal(scripts)
 	// Escape </script inside JSON so inline previews cannot break out of the script element.
