@@ -200,7 +200,7 @@ fun ChatScreen() {
                         .border(1.dp, if (m.s("nick") == me) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Text("${m.s("nick")}${if (m.s("nick") == me) " (you)" else ""}  ·  $time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (m.s("nick") == me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        Text((if (m.s("kind") == "action") "* ${m.s("nick")} " else "") + m.s("text"), fontSize = 15.sp)
+                        Text(linked((if (m.s("kind") == "action") "* ${m.s("nick")} " else "") + m.s("text")), fontSize = 15.sp)
                     }
                 }
             }

@@ -192,9 +192,9 @@ function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)re
 
 async function chatLoop(){const log=$("#log"),gen=W.gen;
  while(!W.ended&&gen===W.gen){let r;try{r=await call("chat","GET",null,`since=${W.seq}&wait=${W.seq?1:0}`)}catch(e){if(e.status===410){if(await tryRejoin(e.message,e))continue;return}await new Promise(ok=>setTimeout(ok,3000));continue}
-  W.seq=r.seq;if(!r.msgs.length)continue;W.msgs=W.msgs.concat(r.msgs).slice(-300);const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
-  log.innerHTML=W.msgs.filter(m=>m.kind!=="delete").map(m=>{const who=esc(m.nick.split("@")[0]);
-   return m.kind==="msg"?`<p><b>${who}</b>: ${esc(m.text)}</p>`:m.kind==="action"?`<p><i>* ${who} ${esc(m.text)}</i></p>`:`<p class="muted xs">${who} ${esc(m.text)}</p>`}).join("");
+  W.seq=r.seq;if(!r.msgs.length)continue;const gone=new Set(r.msgs.filter(m=>m.kind==="delete").map(m=>+m.text));W.msgs=W.msgs.concat(r.msgs).filter(m=>m.kind!=="delete"&&!gone.has(m.seq)).slice(-300);const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+  log.innerHTML=W.msgs.map(m=>{const who=esc(m.nick.split("@")[0]);
+   return m.kind==="msg"?`<p><b>${who}</b>: ${VK.links(m.text)}</p>`:m.kind==="action"?`<p><i>* ${who} ${VK.links(m.text)}</i></p>`:`<p class="muted xs">${who} ${esc(m.text)}</p>`}).join("");
   if(end)log.scrollTop=log.scrollHeight}}
 
 // the file as MP4 through Media Source (as wtMse in views-watch.js): ffmpeg copies what the browser

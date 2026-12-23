@@ -181,17 +181,17 @@ function draw(){const el=$("#app");
   ${Object.values(G.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${talking(u)?" talk":""}" data-sess="${u.session}" style="padding-left:${18+d*12}px" title="${esc(u.name)}${u.session===G.me?"":" · right-click or hold for volume"}"><span class="dot"></span><span class="grow nm">${esc(u.name)}${u.session===G.me?" (you)":""}</span>${VK.marks(u.session===G.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${u.session!==G.me&&VK.lmute(u.name)?'<span class="xs muted">silenced</span>':""}${u.selfDeaf||u.deaf?'<span class="xs muted">deafened</span>':u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
   ${kids(c.id).map(k=>tree(k,d+1)).join("")}`;
  const root=G.chans[0]||{id:0,name:"Voice"};
- const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${esc(l.text)}</p>`).join("");
- if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
+ const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${l.sys&&!l.welcome?esc(l.text):VK.links(l.text)}</p>`).join("");
+ if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");const stamp=G.log.length+":"+(G.logV||0);if(lg.dataset.n!==stamp){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=stamp;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
  el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</div></div><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><div id="ban">${ban}</div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
- <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
+ <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}:${G.logV||0}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
   <div class="row bar" id="ctl"></div></div></div><p class="crit small" id="err"></p>`;
  $("#log").scrollTop=1e9;
  $("#bye").onclick=()=>{G.joined=false;G.stay=null;G.ticketOverride="";LOGIN_CRED=null;clearTimeout(G.retryT);send({t:"bye"});const w=G.ws;G.ws=null;try{w.close()}catch(_){}G.me=0;micOff();VK.reset();draw()};
  $("#set").onclick=settings;
- $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";send({t:"text",text:esc(t),channel:cur});G.log.push({from:me.name,text:t});draw()};
+ $("#tf").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";const ref=G.ref=(G.ref||0)+1;send({t:"text",text:esc(t),channel:cur,ref});G.log.push({from:me.name,text:t,ref});draw()};
  $("#tree").onclick=e=>{const b=e.target.closest("[data-join]");if(b)send({t:"join",channel:+b.dataset.join})};
  $("#tree").oncontextmenu=e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();const u=G.users[+r.dataset.sess];if(!u)return;
   if(u.session===G.me){VK.menu(e.clientX,e.clientY,u.name+" (you)",[{sub:(VK.myLat()?`Latency ${VK.myLat()} ms · `:"")+(G.open?"Open microphone":"Push to talk: "+keyName(GC.ptt))},{label:"Settings…",fn:settings}]);return}
@@ -288,7 +288,9 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
    case"user":{const old=G.users[m.session];if(G.me&&!old)G.log.push({sys:1,text:m.name+" connected"});G.users[m.session]=Object.assign(old||{},m);break}
    case"userGone":{const u=G.users[m.session];if(m.session===G.me){G.err=VK.gone(m,"",true)||"You were removed from voice";G.joined=false;G.stay=null;G.me=0;micOff();VK.reset();break}if(u)G.log.push({sys:1,text:VK.gone(m,u.name)||u.name+" left"});delete G.users[m.session];break}
    case"channel":G.chans[m.id]=Object.assign(G.chans[m.id]||{},m);break;case"channelGone":delete G.chans[m.id];break;
-   case"text":if(m.welcome&&G.log.some(l=>l.welcome))break;G.log.push({from:m.welcome?"":m.from,text:plain(m.text),sys:m.welcome,welcome:m.welcome});break;
+   case"text":if(m.welcome&&G.log.some(l=>l.welcome))break;G.log.push({from:m.welcome?"":m.from,text:plain(m.text),sys:m.welcome,welcome:m.welcome,id:m.id});break;
+   case"textid":{const l=G.log.find(x=>x.ref===m.ref&&!x.id);if(l)l.id=m.id;break}
+   case"textdel":G.log=G.log.filter(x=>x.id!==m.id);G.logV=(G.logV||0)+1;break;
    case"notice":G.log.push({sys:1,text:m.text});break;
    case"error":G.err=m.text;G.me=0;G.joined=false;G.stay=null;try{ws.close()}catch(_){}G.ws=null;break;
    case"closed":if(G.me)G.err=m.text;dropped();break}

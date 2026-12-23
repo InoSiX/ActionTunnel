@@ -19,3 +19,9 @@
 - Xbox controllers plugged in to a Windows PC: "Use there" in the Windows app sends them as a virtual Xbox 360 controller (read with XInput, so they work with the window in the background; "Keep sending when not focused" switch). The remote screen no longer sends the same controller a second time.
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
+
+## Voice and Watch Together chat
+
+- Web addresses in chat are links that open in your browser: IRC chat, voice chat and Watch Together, in the apps, on the web and on the guest pages.
+- The master and accounts that manage users can delete a message in voice chat and in a Watch Together room's chat (the bin next to it; on Android, hold the message). It goes from everyone's screen, guests included.
+- Watch Together: your own name now lights up in "In the room" while you talk.

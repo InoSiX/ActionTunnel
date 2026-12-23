@@ -60,7 +60,7 @@ function chatDraw(scroll){if($("#chlog")===NOWHERE)return;
   return `<div class="chmsg${same?" cont":""}${mine?" mine":""}">${same?'<span class="chav"></span>':`<span class="chav">${avatarHTML(x.user,CH.avatars[x.user],32)}</span>`}<div class="grow" style="min-width:0">${same?"":`<div class="row nowrap" style="gap:8px"><b class="small">${esc(x.nick)}</b><span class="xs muted">${time}</span></div>`}
    <div class="chtext${x.kind==="action"?" act":""}">${x.kind==="action"?"* "+esc(x.nick)+" ":""}${chatLinks(x.text)}${del}</div></div></div>`}).join(""):`<p class="empty">No messages in ${esc(CH.cur)} yet. Say hello.</p>`;
  if(scroll===undefined||atEnd||scroll===true&&atEnd)log.scrollTop=log.scrollHeight}
-const chatLinks=t=>esc(t).replace(/https?:\/\/[^\s<]+/g,u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g,"<br>");
+const chatLinks=t=>VK.links(t).replace(/\n/g,"<br>");
 // 0.7.7: the master (or an account that manages users) can delete any message
 const chatCanDelete=()=>!!(S.me.master||can("users.manage","*"));
 ACT.chatDel=async a=>{const m=CH.msgs.find(x=>x.seq===+a);if(!m)return;
@@ -432,20 +432,20 @@ function mbDraw(){mbDock();const el=$("#mbc");if(el===NOWHERE)return;
   ${Object.values(MB.users).filter(u=>(u.channel||0)===c.id).sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<div class="mbu${mbTalking(u)?" talk":""}" data-sess="${u.session}" ${MB.mod&&u.session!==MB.me?'draggable="true"':""} style="padding-left:${18+d*12}px" title="${esc(u.name)} · right-click for more"><span class="dot"></span><span class="ell grow">${esc(u.name)}${u.session===MB.me?" (you)":""}</span>${VK.marks(u.session===MB.me?Object.assign({},u,{latency:VK.myLat()||u.latency}):u)}${VK.lmute(u.name)&&u.session!==MB.me?'<span class="xs muted" title="Muted for you">silenced</span>':""}${u.selfDeaf||u.deaf?svg("x",12):u.selfMute||u.mute?'<span class="xs muted">muted</span>':""}</div>`).join("")}
   ${kids(c.id).map(k=>tree(k,d+1)).join("")}`;
  const root=MB.chans[0]||{id:0,name:"Root"};
- const logHTML=()=>MB.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${l.html?mbSafe(l.text):esc(l.text)}</p>`).join("");
+ const logHTML=()=>MB.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${l.html?mbSafe(l.text):l.sys?esc(l.text):VK.links(l.text)}${MB.mod&&l.id?` <button type="button" class="chdel" data-act="mbDelText" data-arg="${l.id}" title="Delete this message for everyone" aria-label="Delete message">${svg("trash",13)}</button>`:""}</p>`).join("");
  // already showing: only the tree and the messages change (the text box keeps what is typed)
- if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");if(+lg.dataset.n!==MB.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=MB.log.length;if(end)lg.scrollTop=lg.scrollHeight}
+ if($("#mbtree")!==NOWHERE){$("#mbtree").innerHTML=tree(root,0);const lg=$("#mblog");const stamp=MB.log.length+":"+(MB.logV||0)+":"+MB.mod;if(lg.dataset.n!==stamp){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML();lg.dataset.n=stamp;if(end)lg.scrollTop=lg.scrollHeight}
   const ci=$("#mbin");if(ci!==NOWHERE)ci.placeholder="Message to "+((MB.chans[cur]||root).name||"the channel");
   [["mbMute",MB.muted,"Unmute","Mute"],["mbDeaf",MB.deaf,"Undeafen","Deafen"]].forEach(([k,on,a,b])=>{const x=document.querySelector(`[data-act="${k}"]`);if(x){x.textContent=on?a:b;x.className="btn sm "+(on?"pri":"ghost");x.setAttribute("aria-pressed",on)}});mbPtt();mbExtras(cur);return}
  el.innerHTML=`<div class="mbl"><div class="col" style="gap:6px;margin-bottom:4px"><b class="small ell">${esc(MB.cfg.server||"Cluster voice · "+nodeName(roleId("voice")))}</b><div class="row" style="gap:6px">${MB.cfg.server?"":`<button class="btn sm" style="flex:1" data-act="mbInvite" title="Invite guests: a link friends open in a web browser to join voice">${svg("user",14)}Invite</button>`}<button class="btn sm danger" style="flex:1" data-act="mbBye">${svg("x",14)}Leave</button></div></div><div class="col" id="mbtree" style="gap:1px;margin-top:6px;overflow:auto">${tree(root,0)}</div></div>
-  <div class="mbm"><div id="mbshares" class="vkshares" aria-label="Shared screens"></div><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}">${logHTML()}</div>
+  <div class="mbm"><div id="mbshares" class="vkshares" aria-label="Shared screens"></div><div id="mblog" class="chlog" role="log" aria-live="polite" data-n="${MB.log.length}:${MB.logV||0}:${MB.mod}">${logHTML()}</div>
    <form id="mbt" class="row nowrap" style="gap:6px;padding:8px;border-top:1px solid var(--line)" autocomplete="off"><input id="mbin" placeholder="Message to ${esc((MB.chans[cur]||root).name||"the channel")}" maxlength="2000"><button class="btn">Send</button></form>
    <div class="row mbctl" style="gap:6px;padding:8px;border-top:1px solid var(--line)"><button class="btn pri mbptt${MB.tx?" on":""}" id="mbptt" title="Hold to talk (or hold ${esc(keyName(MBDEV.ptt))})">${svg("mic",16)}${MB.tx?"Talking…":"Hold to talk"}</button>
    <label class="swl" title="Sends whenever you speak louder than the voice activation level (Audio settings)"><span class="sw"><input type="checkbox" data-change="mbOpen" ${MB.open?"checked":""} role="switch"><i></i></span><span class="small">Open microphone</span></label>
    <button class="btn sm ghost" data-act="mbKey" title="The key or mouse button to hold while talking">${svg("keyboard",14)}<span id="mbkey">${esc(keyName(MBDEV.ptt))}</span></button>${VK.showShare()&&!mbInWatch()?`<button class="btn sm ghost" data-act="mbShare" id="mbshare" title="Share your screen (or a window) with those in your channel">${svg("pc",14)}<span>${VK.share&&!VK.share.cam?"Stop sharing":"Share"}</span></button>`:""}${VK.canCam()&&!mbInWatch()?`<button class="btn sm ghost" data-act="mbCam" id="mbcam" title="Share your camera with those in your channel">${svg("camera",14)}<span>${VK.share&&VK.share.cam?"Stop camera":"Camera"}</span></button>`:""}<span class="mbend"><span id="mblat" class="xs muted" title="Latency: this page to the voice server and back"></span>
    <button class="btn sm ghost icon" data-act="mbAudio" title="Microphone, speakers and push-to-talk key" aria-label="Audio settings">${svg("settings",16)}</button><button class="btn sm ${MB.muted?"pri":"ghost"}" data-act="mbMute" aria-pressed="${MB.muted}">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm ${MB.deaf?"pri":"ghost"}" data-act="mbDeaf" aria-pressed="${MB.deaf}">${MB.deaf?"Undeafen":"Deafen"}</button>${POP?"":`<button class="btn sm ghost icon" data-act="mbPop" title="Pop out: voice moves to a window of its own" aria-label="Pop out">${svg("popout",16)}</button>`}</span></div></div>`;
  const lg=$("#mblog");lg.scrollTop=lg.scrollHeight;mbExtras(cur);mbTreeWire();
- $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";mbSend({t:"text",text:esc(t),channel:cur});MB.log.push({from:me.name,text:t});mbDraw();$("#mbin").focus()};
+ $("#mbt").onsubmit=e=>{e.preventDefault();const i=$("#mbin"),t=i.value.trim();if(!t)return;i.value="";const ref=MB.ref=(MB.ref||0)+1;mbSend({t:"text",text:esc(t),channel:cur,ref});MB.log.push({from:me.name,text:t,ref});mbDraw();$("#mbin").focus()};
  pttBind($("#mbptt"),()=>mbTalk(true),()=>mbTalk(false))}
 // ---- 0.9.5: own light, shared screens, latency, right-click menu, drag to move ----
 const mbInWatch=()=>{if(MB.wantChan)return true;const me=MB.me&&MB.users[MB.me],ch=me&&MB.chans[me.channel||0];return !!(ch&&String(ch.name||"").startsWith("Watch: "))};
@@ -463,7 +463,7 @@ function mbTreeWire(){const t=$("#mbtree");if(t===NOWHERE||t.dataset.w)return;t.
   const u=MB.users[s],ch=+c.dataset.arg;if(u&&(u.channel||0)!==ch)mbSend({t:"move",session:s,channel:ch})})}
 function mbMenu(s,x,y){const u=MB.users[s];if(!u)return;const redraw=()=>{mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw();if(typeof wtVoicePeople==="function")wtVoicePeople()},me=MB.users[MB.me]||{},cur=me.channel||0;
  if(s===MB.me){const ms=VK.myLat();VK.menu(x,y,u.name+" (you)",[{sub:(ms?`Latency ${ms} ms · `:"")+(MB.open?"Open microphone":"Push to talk: "+keyName(MBDEV.ptt))},...(VK.share&&!mbInWatch()?[{label:"Show the preview of my screen",fn:()=>VK.previewShow()}]:[]),{label:"Voice settings…",fn:()=>ACT.mbAudio()}]);return}
- const it=VK.personItems(u,redraw).filter(z=>!mbInWatch()||!z||!z.label||!/screen/i.test(z.label));it.push(null,{label:"Send a private message…",fn:async()=>{const r=await dialog({title:"Private message to "+u.name,fields:[{key:"t",label:"Message",required:true}],ok:"Send"});if(r&&r.t.trim()){mbSend({t:"text",text:esc(r.t.trim()),session:s});MB.log.push({from:"To "+u.name,text:r.t.trim()});mbDraw()}}});
+ const it=VK.personItems(u,redraw).filter(z=>!mbInWatch()||!z||!z.label||!/screen/i.test(z.label));it.push(null,{label:"Send a private message…",fn:async()=>{const r=await dialog({title:"Private message to "+u.name,fields:[{key:"t",label:"Message",required:true}],ok:"Send"});if(r&&r.t.trim()){const ref=MB.ref=(MB.ref||0)+1;mbSend({t:"text",text:esc(r.t.trim()),session:s,ref});MB.log.push({from:"To "+u.name,text:r.t.trim(),ref});mbDraw()}}});
  const mine=!!(u.guestBy&&S.me&&String(u.guestBy).toLowerCase()===String(S.me.user||"").toLowerCase());
  if(MB.mod){it.push(null);Object.values(MB.chans).filter(c=>c.id!==(u.channel||0)).sort((a,b)=>(a.position-b.position)||String(a.name).localeCompare(b.name)).slice(0,15).forEach(c=>it.push({label:"Move to "+(c.name||"Root"),fn:()=>mbSend({t:"move",session:s,channel:c.id})}));
   if((u.channel||0)!==cur)it.push({label:"Move to my channel",fn:()=>mbSend({t:"move",session:s,channel:cur})});
@@ -523,13 +523,15 @@ async function mbgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+(m
 // (an <img> with a data: URL, as Mumla on Android and Mumble send them) show; before, only
 // the text was kept, so a picture from a phone arrived as an empty line.
 const mbSafe=h=>{const d=new DOMParser().parseFromString(h,"text/html");let out="";
- const walk=n=>{for(const c of n.childNodes){if(c.nodeType===3){out+=esc(c.textContent);continue}if(c.nodeType!==1)continue;const t=c.tagName;
+ const walk=(n,inA)=>{for(const c of n.childNodes){if(c.nodeType===3){out+=inA?esc(c.textContent):VK.links(c.textContent);continue}if(c.nodeType!==1)continue;const t=c.tagName;
   if(t==="BR"){out+="<br>";continue}
   if(t==="IMG"){const src=c.getAttribute("src")||"";if(/^data:image\/(png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(src))out+=`<img class="mbimg" src="${esc(src.replace(/\s+/g,""))}" alt="Picture" data-act="mbImg" title="Open the picture">`;else out+="[picture]";continue}
-  if(t==="A"){const href=c.getAttribute("href")||"";if(/^https?:\/\//i.test(href)){out+=`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">`;walk(c);out+="</a>"}else walk(c);continue}
+  if(t==="A"){const href=c.getAttribute("href")||"";if(/^https?:\/\//i.test(href)){out+=`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">`;walk(c,true);out+="</a>"}else walk(c,inA);continue}
   if(/^(P|DIV|LI|TR)$/.test(t)&&out&&!out.endsWith("<br>"))out+="<br>";
-  if(/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|SVG|MATH)$/.test(t))continue;walk(c)}};
+  if(/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|SVG|MATH)$/.test(t))continue;walk(c,inA)}};
  walk(d.body);return out.replace(/^(<br>)+|(<br>)+$/g,"")};
+ACT.mbDelText=async a=>{const l=MB.log.find(x=>x.id===+a);if(!l)return;
+ if(!await confirmDo(`Delete ${esc(l.from||"this")}'s message for everyone?`,"Delete",true))return;mbSend({t:"textdel",id:+a})};
 // a picture in the messages opens bigger
 ACT.mbImg=(a,b)=>{const src=safeUrl(b.getAttribute("src"));if(!src||src==="#")return;dialog({title:"Picture",wide:true,cancel:"Close",body:`<img src="${esc(src)}" alt="Picture" style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:8px">`,
  extra:`<a class="btn" href="${esc(src)}" download="mumble-picture.${(/^data:image\/(\w+)/.exec(src)||[,"png"])[1].replace("jpeg","jpg")}">${svg("download",16)}Save</a>`})};
@@ -550,7 +552,9 @@ function mbConnect(v,hand){if(MB.ws)try{MB.ws.close()}catch(e){}MB.err="";MB.use
    case"userGone":{const u=MB.users[m.session];if(m.session===MB.me){mbRemoved(VK.gone(m,"",true)||"You were removed from voice");break}
     if(u){const why=VK.gone(m,u.name);MB.log.push({sys:1,text:why||u.name+" left"});if(why)toast(why,8000)}delete MB.users[m.session];break}
    case"channel":MB.chans[m.id]=Object.assign(MB.chans[m.id]||{},m);break;case"channelGone":delete MB.chans[m.id];break;
-   case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome});break;
+   case"text":MB.log.push({from:m.welcome?"":m.from,text:m.text,html:1,sys:m.welcome,id:m.id});break;
+   case"textid":{const l=MB.log.find(x=>x.ref===m.ref&&!x.id);if(l){l.id=m.id;MB.logV=(MB.logV||0)+1}break}
+   case"textdel":MB.log=MB.log.filter(x=>x.id!==m.id);MB.logV=(MB.logV||0)+1;break;
    case"notice":toast(m.text,5000);break;
    case"error":MB.err=m.text;MB.me=0;MB.noRetry=true;mbIdleStop();break;case"closed":if(MB.me)toast(m.text,5000);MB.me=0;mbIdleStop();mbMicOff();mbGlobalPtt(false);VK.reset();break}
   if(MB.log.length>500)MB.log=MB.log.slice(-500);mbDraw();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
@@ -595,7 +599,7 @@ async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}
 const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
 // 0.9.5: your own name lights up too while you are heard
 function mbSelfLight(){const r=document.querySelector(`#mbtree .mbu[data-sess="${MB.me}"]`);if(r)r.classList.toggle("talk",mbTalking(MB.users[MB.me]||{session:MB.me}))}
-function mbPtt(){mbSelfLight();mbDock();const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("mic",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
+function mbPtt(){mbSelfLight();mbDock();if(typeof WT!=="undefined"&&WT.w&&!WT.w.closed){wtVoicePeople();wtPeople(WT.w)}const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("mic",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
  const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("mic",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
 ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();mbSend({t:"ptt",on:!MB.open});MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false}mbPtt();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
 // 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls

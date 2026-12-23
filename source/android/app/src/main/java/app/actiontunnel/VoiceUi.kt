@@ -761,10 +761,15 @@ private fun VoiceChat(modifier: Modifier) {
     var text by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     LaunchedEffect(v.log.size) { if (v.log.isNotEmpty()) list.scrollToItem(v.log.size - 1) }
+    var delMsg by remember { mutableStateOf<VoiceMsg?>(null) }
+    delMsg?.let { d ->
+        ConfirmDialog("Delete ${d.from}'s message for everyone?", d.text.take(140), "Delete", danger = true, onDismiss = { delMsg = null }) { v.deleteText(d.id); delMsg = null }
+    }
+    val link = MaterialTheme.colorScheme.primary
     Column(modifier) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(v.log.toList()) { m ->
-                if (m.sys) Text(m.text, fontSize = 13.sp, color = muted())
+                if (m.sys) Text(linked(m.text), fontSize = 13.sp, color = muted())
                 else Text(androidx.compose.ui.text.buildAnnotatedString {
                     val who = m.from.ifEmpty { "Server" }
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold))
@@ -774,9 +779,12 @@ private fun VoiceChat(modifier: Modifier) {
                         m.to.isNotEmpty() -> "$who → ${m.to}"
                         else -> who
                     })
-                    pop(); append(": "); append(m.text)
-                }, fontSize = 13.sp, modifier = Modifier.clickable(enabled = !m.mine && m.from.isNotEmpty()) {
-                    v.users.entries.firstOrNull { it.value.s("name") == m.from }?.let { (s, u) -> v.target = VoiceTarget(session = s, name = u.s("name").substringBefore("@")) }
+                    pop(); append(": "); appendLinked(m.text, link)
+                }, fontSize = 13.sp, modifier = Modifier.combinedClickable(
+                    enabled = (!m.mine && m.from.isNotEmpty()) || (v.moderator && m.id != 0L),
+                    onLongClick = if (v.moderator && m.id != 0L) ({ delMsg = m }) else null,
+                ) {
+                    if (!m.mine) v.users.entries.firstOrNull { it.value.s("name") == m.from }?.let { (s, u) -> v.target = VoiceTarget(session = s, name = u.s("name").substringBefore("@")) }
                 })
             }
         }

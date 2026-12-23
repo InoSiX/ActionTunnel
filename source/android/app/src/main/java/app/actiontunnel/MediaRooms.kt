@@ -1,5 +1,6 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.combinedClickable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -425,10 +426,17 @@ class RoomSession(val id: String) {
                 AppState.api("GET", "/api/chat?since=$seq&wait=${if (seq > 0) 1 else 0}&chans=${enc(chan)}", null, hub)
             } catch (e: Exception) { if (closed) return; delay(3000); continue }
             if (closed) return
-            val add = r.a("msgs").objs().filter { it.l("seq") > seq && it.s("chan") == chan && it.s("kind") != "delete" }
+            val new = r.a("msgs").objs().filter { it.l("seq") > seq && it.s("chan") == chan }
+            // a "delete" line takes the one it names out of the view
+            val gone = new.filter { it.s("kind") == "delete" }.mapNotNull { it.s("text").toLongOrNull() }.toSet()
+            if (gone.isNotEmpty()) msgs.removeAll { it.l("seq") in gone }
             seq = max(seq, r.l("seq"))
-            msgs.addAll(add); while (msgs.size > 300) msgs.removeAt(0)
+            msgs.addAll(new.filter { it.s("kind") != "delete" && it.l("seq") !in gone }); while (msgs.size > 300) msgs.removeAt(0)
         }
+    }
+
+    fun delete(seqNo: Long) = scope.launch {
+        try { AppState.api("DELETE", "/api/chat?seq=$seqNo", null, hub); msgs.removeAll { it.l("seq") == seqNo } } catch (e: Exception) { RtcNotice.say(e.message ?: "Not deleted") }
     }
 
     fun say(t: String) = scope.launch {
@@ -752,8 +760,15 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun RoomChat(s: RoomSession, r: JSONObject) {
+    // the master (or an account that manages users) deletes a message with a long press
+    val canDelete = AppState.me.b("master") || AppState.can("users.manage", "*")
+    var delMsg by remember { mutableStateOf<JSONObject?>(null) }
+    delMsg?.let { d ->
+        ConfirmDialog("Delete ${Rooms.who(d.s("nick"))}'s message for everyone?", d.s("text").take(140), "Delete", danger = true, onDismiss = { delMsg = null }) { s.delete(d.l("seq")); delMsg = null }
+    }
     var text by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     val shown = s.msgs.filter { it.s("kind") !in listOf("join", "part") }
@@ -762,8 +777,9 @@ private fun RoomChat(s: RoomSession, r: JSONObject) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (shown.isEmpty()) item { Text("Messages here go to everyone in the room (${r.s("chan")}).", fontSize = 13.sp, color = muted()) }
             items(shown, key = { it.l("seq") }) { m ->
-                if (m.s("kind") == "topic") Text(m.s("text"), fontSize = 12.sp, color = muted())
-                else Text(buildString { append(Rooms.who(m.s("nick"))); append(if (m.s("kind") == "action") " " else ": "); append(m.s("text")) }, fontSize = 14.sp,
+                if (m.s("kind") == "topic") Text(linked(m.s("text")), fontSize = 12.sp, color = muted())
+                else Text(linked(Rooms.who(m.s("nick")) + (if (m.s("kind") == "action") " " else ": ") + m.s("text")), fontSize = 14.sp,
+                    modifier = if (canDelete) Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { delMsg = m }) else Modifier,
                     color = if (m.s("nick") == r.s("me")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
             }
         }

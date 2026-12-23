@@ -2,6 +2,13 @@
 
 package app.actiontunnel
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -131,6 +138,31 @@ fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 @Composable
 fun muted() = MaterialTheme.colorScheme.onSurfaceVariant
+
+private val webAddress = Regex("(https?://|\\bwww\\.)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+
+/** Chat text with its web addresses as links that open in the browser (as VK.links on the web):
+ *  punctuation that only ends the sentence, or closes a bracket around the address, stays outside. */
+fun AnnotatedString.Builder.appendLinked(t: String, link: Color) {
+    var last = 0
+    for (m in webAddress.findAll(t)) {
+        var u = m.value
+        while (u.isNotEmpty() && (u.last() in ".,;:!?'*" || (u.endsWith(")") && u.count { it == ')' } > u.count { it == '(' }) ||
+                    (u.endsWith("]") && u.count { it == ']' } > u.count { it == '[' }))) u = u.dropLast(1)
+        if (u.lowercase() in listOf("http://", "https://", "www.")) continue
+        append(t.substring(last, m.range.first))
+        val url = if (u.startsWith("www.", true)) "https://$u" else u.substringBefore("://").lowercase() + "://" + u.substringAfter("://")
+        withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline)))) { append(u) }
+        last = m.range.first + u.length
+    }
+    append(t.substring(last))
+}
+
+@Composable
+fun linked(t: String): AnnotatedString {
+    val c = MaterialTheme.colorScheme.primary
+    return buildAnnotatedString { appendLinked(t, c) }
+}
 @Composable
 fun good() = Status.good(Theme.dark)
 @Composable
