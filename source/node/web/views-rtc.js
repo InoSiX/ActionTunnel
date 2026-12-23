@@ -84,7 +84,7 @@ const RTC_CN={h264:"H.264",h265:"H.265",av1:"AV1",vp9:"VP9",vp8:"VP8",jpeg:"JPEG
 // hardware encoder) or the classic JPEG pictures; kept apart from the PC's codec choice
 const RTC_PCAP={vs:["h264","smooth"],ve:["h264","eco"],hs:["h265","smooth"],he:["h265","eco"],p:["jpeg",""]};
 function rtcPhoneCapOptions(cur,enc265){let dec=[];try{dec=(RTCRtpReceiver.getCapabilities("video")||{codecs:[]}).codecs.map(c=>c.mimeType.toLowerCase())}catch(e){}
- const wv=!!(window.chrome&&window.chrome.webview),h265=wv?RTC_DC265:dec.some(m=>/h265|hevc/.test(m)),why=enc265===false?" (the phone has no H.265 encoder)":wv?` (${RTC_DC265_WHY})`:" (this browser has no H.265 video)",off=!h265||enc265===false;
+ const wv=!!(window.chrome&&window.chrome.webview),h265=wv?RTC_DC265:dec.some(m=>/h265|hevc/.test(m)),why=enc265===false?" (the phone has no H.265 encoder)":wv?` (${RTC_DC265_WHY})`:RTC_FF?" (not in Firefox)":" (this browser has no H.265 video)",off=!h265||enc265===false;
  if(off&&(cur==="hs"||cur==="he"))cur="vs";
  const o=(v,t,ti,dis)=>`<option value="${v}" title="${esc(ti)}" ${cur===v?"selected":""} ${dis?"disabled":""}>${esc(t)}</option>`;
  return o("vs","Fast capture · H.264 Smooth 60","The phone's screen goes straight to its hardware video encoder: up to 60 frames a second, held at 60 even on a still screen so it stays sharp.")
@@ -110,8 +110,45 @@ function rtcCodecOptions(cfg,cur){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVid
     const short=hasFF&&reason?"encoder unavailable":"needs ffmpeg on PC";
     const t=hasFF&&reason?`${name}: ffmpeg is installed on this PC, but ${l} failed its check (${reason}).`:`${name}: this PC can't send it yet. It needs ffmpeg there (Deployment › Programs, or the player's Install ffmpeg); right after ffmpeg is installed the PC takes a few seconds to check it, so open the screen again.`;
     return opt(k,`${name} — ${short}`,t,true)}
-   return opt(k,`${name} — unsupported here`,c==="h265"&&inApp?(localStorage.getItem("at_hwdec")==="1"?`${name}: this PC can't play H.265. It needs HEVC Video Extensions and a graphics card that decodes H.265.`:`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`):`${name}: this app or browser can't show it.`,true)}).join("")
+   return opt(k,`${name} — unsupported here`,c==="h265"&&RTC_FF?`${name}: ${RTC_FF_H265}`:c==="h265"&&inApp?(localStorage.getItem("at_hwdec")==="1"?`${name}: this PC can't play H.265. It needs HEVC Video Extensions and a graphics card that decodes H.265.`:`${name}: ${RTC_DC265_WHY} (the gear menu turns decoding on).`):`${name}: this app or browser can't show it.`,true)}).join("")
   +opt("p","Pictures (JPEG)","Pictures (JPEG): work everywhere, need more bits.")}
+// Firefox has no H.265 in WebRTC (or WebCodecs), whatever codec add-on the computer has
+const RTC_FF=/Firefox\//.test(navigator.userAgent);
+const RTC_FF_H265="Firefox cannot receive H.265 in a remote screen, even with HEVC Video Extensions installed (that add-on is for video files). Use the Windows app, Chrome or Edge for H.265, or stay on H.264 Smooth here.";
+// how the picture fills the window; scaled here, nothing changes on the other end
+const RTC_FITS=[["","Original size (shrinks only)"],["fit","Fit the window"],["stretch","Stretch to fill"],["fill","Zoom to fill (crops the edges)"]];
+const rtcFitGet=()=>{const v=localStorage.getItem("at_rtcfit")||"";return RTC_FITS.some(x=>x[0]===v)?v:""};
+const rtcFitOptions=()=>RTC_FITS.map(([k,l])=>`<option value="${k}" ${rtcFitGet()===k?"selected":""}>${esc(l)}</option>`).join("");
+// the element takes the picture's exact shown size, so pointer positions stay 0…1 of the picture
+function rtcFitApply(box,el,pw,ph){const mode=rtcFitGet(),st=el.style,bw=box.clientWidth,bh=box.clientHeight;
+ if(!mode||!pw||!ph||!bw||!bh){st.width=st.height=st.flex=st.objectFit="";st.maxWidth=st.maxHeight="100%";return}
+ const k=(mode==="fill"?Math.max:Math.min)(bw/pw,bh/ph),w=mode==="stretch"?bw:pw*k,h=mode==="stretch"?bh:ph*k;
+ st.maxWidth=st.maxHeight="none";st.flex="none";st.objectFit="fill";st.width=Math.round(w)+"px";st.height=Math.round(h)+"px"}
+// full screen: a small tab at the top centre opens a drawer to leave full screen, size the picture
+// and unplug the USB over IP devices in use on the PC. It replaces the faint side button.
+function rtcFsDrawer(w,n,R,phone,onFit,focus){
+ const el=document.createElement("div");el.className="rtcfs";
+ el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
+  <label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>
+  ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>`}</div>
+  <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
+ const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
+ const draw=async()=>{if(!box)return;let r;try{r=await api("/api/usb",undefined,undefined,n.id)}catch(e){box.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`;return}
+  const l=(r.sessions||[]).filter(s=>s.role!=="export");
+  box.innerHTML=l.length?l.map(s=>`<div class="row nowrap" style="gap:8px;padding:4px 0"><span>${USB_ICON[s.category]||"🔌"}</span><span class="col grow" style="min-width:0;gap:0"><span class="small ell">${esc(s.name||s.busid)}</span><span class="xs muted ell">from ${esc(s.peerName||"a browser")}</span></span><button type="button" class="btn sm ghost crit" data-id="${esc(s.id)}">Disconnect</button></div>`).join(""):'<p class="xs muted">None.</p>';
+  box.querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{b.disabled=true;const s=l.find(x=>x.id===b.dataset.id);
+   try{await api("/api/usb/share?id="+encodeURIComponent(s.id),"DELETE",undefined,n.id)}catch(e){toast(e.message,6000);b.disabled=false;return}
+   // as the USB picker's Unplug: not plugged in again next time
+   usbAutoPut(n.id,a=>a.filter(x=>!(x.src===s.peer&&x.name===s.name)));if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
+   draw();setTimeout(draw,2500)})};
+ const open=on=>{d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
+  if(on){sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
+ tab.onclick=()=>open(d.hidden);sel.onchange=()=>onFit(sel.value);
+ el.querySelector("[data-fs=exit]").onclick=()=>{open(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})};
+ el.addEventListener("pointerdown",e=>e.stopPropagation());
+ w.addEventListener("pointerdown",e=>{if(!d.hidden&&!el.contains(e.target))open(false)},true);
+ document.addEventListener("fullscreenchange",()=>{if(document.fullscreenElement!==w&&!d.hidden)open(false)});
+ w.appendChild(el)}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
  [["hs","H.265"],["av1","AV1"],["vp9","VP9"],["vp8","VP8"],["vs","H.264"]].forEach(([k,l])=>{if(ok.includes(k))return;
@@ -121,6 +158,7 @@ function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodec
  const parts=[];
  if(noFF.length)parts.push(`${noFF.join(", ")} unavailable: this PC needs ffmpeg (Deployment › Programs, or the player's Install ffmpeg); after installing, wait a few seconds and reopen the screen.`);
  if(noEnc.length)parts.push(`ffmpeg is installed, but ${noEnc.join("; ")}.`);
+ if(RTC_FF&&noApp.includes("H.265")){noApp.splice(noApp.indexOf("H.265"),1);parts.push(RTC_FF_H265)}
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
 // 1.0.2: ask for stereo Opus on the audio line (adds stereo=1 to its fmtp)
@@ -176,7 +214,8 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const setBtn=w.querySelector("[data-rw=set]"),setSrc=w.querySelector(".rtcsetsrc"),drop=document.createElement("div");drop.className="rtcdrop";drop.hidden=true;drop.setAttribute("role","dialog");drop.setAttribute("aria-label","Connection settings");
  const lab=(t,el)=>{if(!el)return"";const l=document.createElement("label");l.className="f";l.textContent=t;el.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(el);drop.appendChild(l)};
  const cdc=w.querySelector(".rtccodec"),pth=w.querySelector(".rtcpath"); // 0.9.9: kept here; they move into the drop-down, outside w
- lab("Quality",qs);lab("Frames per second",fp);{const cc=cdc;if(cc){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';cc.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(cc);const cn=rtcCodecNote(cfg);if(cn){const s=document.createElement("span");s.className="xs muted";s.textContent=cn;l.appendChild(s)}drop.appendChild(l)}}lab("Path",pth);
+ const fitSel=document.createElement("select");fitSel.innerHTML=rtcFitOptions();fitSel.title="How the picture fills the window. Scaled on this device.";
+ lab("Picture size",fitSel);lab("Quality",qs);lab("Frames per second",fp);{const cc=cdc;if(cc){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Video codec <span class="xs muted">(reconnects)</span></span>';cc.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(cc);const cn=rtcCodecNote(cfg);if(cn){const s=document.createElement("span");s.className="xs muted";s.textContent=cn;l.appendChild(s)}drop.appendChild(l)}}lab("Path",pth);
  const pcap=w.querySelector(".rtcpcap");if(pcap){const l=document.createElement("label");l.className="f";l.innerHTML='<span>Phone capture <span class="xs muted">(reconnects)</span></span>';pcap.style.cssText="width:100%;min-height:32px;font-size:13px";l.appendChild(pcap);drop.appendChild(l);
   pcap.onchange=()=>{try{localStorage.setItem("at_rtcphone",pcap.value)}catch(e){}reopen()}}
  if(WV){const l=document.createElement("label");l.className="row small";l.style.gap="8px";l.title="Off: the processor decodes the PC's video (steady with every graphics driver). On: the graphics card does, which some drivers hang on. Applies in pop-out windows without restarting the app.";
@@ -192,6 +231,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   b.onclick=()=>{drop.hidden=true;rtcHevcHelp(()=>{const c=drop.querySelector('input[type=checkbox][data-hwdec]');if(c){c.checked=true;c.onchange({target:c})}})};sel.parentNode.insertAdjacentElement("afterend",b)}}
  const perfEl=document.createElement("p");perfEl.className="xs muted";perfEl.style.margin="0";drop.appendChild(perfEl);
  document.body.appendChild(drop);
+ fitSel.addEventListener("pointerdown",()=>{fitSel.value=rtcFitGet()});
  const dropAt=()=>{const r=setBtn.getBoundingClientRect();drop.style.top=(r.bottom+4)+"px";drop.style.right=Math.max(8,innerWidth-r.right)+"px"};
  setBtn.onclick=e=>{e.stopPropagation();drop.hidden=!drop.hidden;setBtn.setAttribute("aria-expanded",!drop.hidden);if(!drop.hidden)dropAt()};
  const dropOff=e=>{if(!drop.hidden&&!drop.contains(e.target)&&e.target!==setBtn&&!setBtn.contains(e.target)){drop.hidden=true;setBtn.setAttribute("aria-expanded","false")}};document.addEventListener("pointerdown",dropOff,true);
@@ -229,7 +269,12 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=43});
  const cb=w.querySelector("[data-rw=close]");if(cb)cb.onclick=close;
  const pb=w.querySelector("[data-rw=pop]");if(pb)pb.onclick=()=>{const m=fixed!=null?fixed:Math.max(0,+mon.value);close();ACT.popOut("screen/"+n.id+"/"+m)};
- const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);fsExitBtn(w);
+ const fs=()=>{w.classList.toggle("rtcfull",document.fullscreenElement===w)};document.addEventListener("fullscreenchange",fs);
+ const awb=w.querySelector(".awb");
+ const fit=()=>{const v=w.querySelector("video");rtcFitApply(awb,cv,cv.width,cv.height);rtcFitApply(awb,v,v.videoWidth,v.videoHeight)};
+ const setFit=v=>{try{localStorage.setItem("at_rtcfit",v)}catch(e){}fitSel.value=v;fit()};fitSel.onchange=()=>setFit(fitSel.value);
+ const fitObs=new ResizeObserver(fit);fitObs.observe(awb);
+ rtcFsDrawer(w,n,R,phone,setFit,()=>{const v=w.querySelector("video");(v.style.display!=="none"?v:cv).focus()});
  w.querySelector("[data-rw=full]").onclick=()=>{document.fullscreenElement?document.exitFullscreen():w.requestFullscreen&&w.requestFullscreen().then(()=>cv.focus()).catch(()=>{})};
  qs.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};if(cdc)cdc.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.codec=st.codec=cdc.value;localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}
   reopen()};if(pth)pth.onchange=()=>{try{const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");v.direct=st.direct=pth.value==="d";localStorage.setItem("at_rtc",JSON.stringify(v))}catch(e){}toast("The path applies the next time you open this screen.")};fp.onchange=()=>{send(Object.assign({t:"q"},QF()));save()};mon.onchange=()=>{send({t:"mon",i:+mon.value});save()};
@@ -248,7 +293,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   hd.remove();w.classList.add("nohead");place();R.place=place}
  // the picture: frames come in pieces of up to 60 KB (first byte 1 = more follows)
  const draw=async b=>{if(drawing){pending=b;return}drawing=true;
-  try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();R.lastPic=Date.now();
+  try{const bmp=await createImageBitmap(new Blob([b],{type:"image/jpeg"}));if(cv.width!==bmp.width||cv.height!==bmp.height){cv.width=bmp.width;cv.height=bmp.height;fit()}ctx.drawImage(bmp,0,0);bmp.close&&bmp.close();R.lastPic=Date.now();
    if(cv.style.display==="none"&&!R.video){cv.style.display="";msg.style.display="none";cv.focus()}}catch(e){}
   drawing=false;if(pending){const p=pending;pending=null;draw(p)}};
  const onData=e=>{if(typeof e.data==="string"){note(e.data);return}const a=new Uint8Array(e.data);bytesIn+=a.length;parts.push(a.subarray(1));if(a[0]===1)return;
@@ -316,10 +361,10 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const padGone=i=>{const f=padFast[i];if(f&&R.pad&&R.pad.readyState==="open"){try{R.pad.send(rtcPadPacket(i,++f.seq,null))}catch(_){}}else send({t:"pad",i,gone:true});delete padFast[i]};
  const onPadDisc=e=>{if(e&&e.gamepad&&padSeen.has(e.gamepad.index)){padSeen.delete(e.gamepad.index);delete padLast[e.gamepad.index];padGone(e.gamepad.index)}if(!hasPad())padStop()};
  if(!phone){addEventListener("gamepadconnected",onPadConn);addEventListener("gamepaddisconnected",onPadDisc);padStart()}
- R.cleanup=()=>{padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
+ R.cleanup=()=>{fitObs.disconnect();padStop();removeEventListener("gamepadconnected",onPadConn);removeEventListener("gamepaddisconnected",onPadDisc);document.removeEventListener("keydown",kd,true);document.removeEventListener("keyup",ku,true);document.removeEventListener("pointerdown",actOff,true);removeEventListener("blur",releaseAll);document.removeEventListener("pointerlockchange",plc);document.removeEventListener("fullscreenchange",kl);if(locked())document.exitPointerLock()};
  // the H.264 picture
  vid.addEventListener("timeupdate",()=>{R.lastPic=Date.now()});
- vid.addEventListener("resize",()=>{if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});
+ vid.addEventListener("resize",()=>{fit();if(R.video&&vid.videoWidth){vid.style.display="";cv.style.display="none";msg.style.display="none"}});
  // connect
  (async()=>{try{
   if(closed)return;
