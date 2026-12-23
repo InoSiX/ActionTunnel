@@ -14,6 +14,10 @@
 - The wizard says when the helper task is already set up, and does not ask for a second one.
 - Synology: Pi-hole is installed by the Action Tunnel helper task (Task Scheduler). Before, the package could not do it and reported port 53 as in use.
 
+## Diagnostics and Watch Together
+- **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
+- Watch Together guest links: when the browser gives up on a converted video part way ("... SourceBuffer has been removed ..."), the player now starts the stream again where the room is, and converts the picture too if it keeps breaking, instead of stopping on the error.
+
 ## Files of a sleeping device
 - A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
 
@@ -35,9 +39,6 @@
 - A backup now asks you when a page has an age or "are you human" question over it, or sends you to a sign-in page, instead of saving it that way.
 - The download browser closes its tabs before it closes, as soon as the pages are captured.
 
-- **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
-
-- Watch Together guest links: when the browser gives up on a converted video part way ("... SourceBuffer has been removed ..."), the player now starts the stream again where the room is, and converts the picture too if it keeps breaking, instead of stopping on the error.
 ## Remote screen
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
 - **Sleep** and **Shut down** in the title bar: hold for 1 second.
@@ -54,8 +55,6 @@
 - A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
 - The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video. It opens small and see-through, one line a bookmark, and can be dragged by its title. **+** expands it to add, edit and delete; who made a bookmark and when shows under Edit.
 - Android has the end times and Loop boxes; its list stays a normal dialog.
-
-## Play Together
 
 ## File Drop
 - Send Files now picks from a one-pane file browser like the Files tab, with the chosen files listed beside it (thumbnail, name, where it is). Selections are kept from folder to folder.
