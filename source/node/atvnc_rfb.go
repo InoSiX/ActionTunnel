@@ -48,6 +48,7 @@ type vncClient struct {
 	wake     chan struct{}
 	cursorOK bool
 	sentCur  bool
+	tellScrn bool        // the viewer picked a monitor: say which there are
 	enc      *vncEncoder // the writer's own
 	lastSend time.Time
 	bytesOut int64
@@ -284,10 +285,21 @@ func (c *vncClient) reader() error {
 				return err
 			}
 			if c.in != nil {
-				c.fb.mu.RLock()
-				w, h := c.fb.w, c.fb.h
-				c.fb.mu.RUnlock()
-				c.in.Pointer(int(binary.BigEndian.Uint16(buf[1:])), int(binary.BigEndian.Uint16(buf[3:])), buf[0], w, h)
+				x, y, w, h := c.fb.pointer(int(binary.BigEndian.Uint16(buf[1:])), int(binary.BigEndian.Uint16(buf[3:])))
+				c.in.Pointer(x, y, buf[0], w, h)
+			}
+		case vncMsgScreen:
+			i, err := c.r.ReadByte()
+			if err != nil {
+				return err
+			}
+			if s := c.fb.screenCapturer(); s != nil {
+				s.Show(int(int8(i)))
+				c.mu.Lock()
+				c.tellScrn = true
+				c.mu.Unlock()
+				c.poke()
+				c.fb.kick()
 			}
 		case 6: // ClientCutText: the viewer's clipboard (not passed on yet)
 			if _, err := io.ReadFull(c.r, buf[:7]); err != nil {
@@ -345,7 +357,7 @@ func (c *vncClient) writer(done chan struct{}) {
 		w, h := c.fb.w, c.fb.h
 		c.fb.mu.RUnlock()
 		c.mu.Lock()
-		if !c.req || (!c.dirty.any && !c.resized) {
+		if !c.req || (!c.dirty.any && !c.resized && !c.tellScrn) {
 			c.mu.Unlock()
 			continue
 		}
@@ -376,6 +388,8 @@ func (c *vncClient) writer(done chan struct{}) {
 		c.enc.pf, c.enc.qual, c.enc.zlevel = c.pf, c.qual, c.zlevel
 		enc := c.pick()
 		cursor := c.cursorOK && !c.sentCur
+		tell := c.tellScrn && c.has(-307)
+		c.tellScrn = false
 		c.sentCur = c.sentCur || cursor
 		c.lastSend = time.Now()
 		c.mu.Unlock()
@@ -391,6 +405,15 @@ func (c *vncClient) writer(done chan struct{}) {
 		}
 		msg, err := c.update(rs, w, h, enc, sendSize, cursor)
 		c.fb.mu.RUnlock()
+		if err == nil && tell {
+			if s := c.fb.screenCapturer(); s != nil {
+				var b bytes.Buffer
+				count, shown := s.Screens()
+				vncScreenName(&b, count, shown)
+				binary.BigEndian.PutUint16(msg[2:], binary.BigEndian.Uint16(msg[2:])+1)
+				msg = append(msg, b.Bytes()...)
+			}
+		}
 		if err != nil {
 			logf("VNC: %v", err)
 			c.conn.Close()
