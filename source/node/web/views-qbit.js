@@ -100,7 +100,7 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
  const w=document.createElement("div");w.className="awin";w.setAttribute("role","dialog");w.setAttribute("aria-label",awTitle(c));
  const pos=clampWin(st.x!=null?st.x:Math.max(16,innerWidth/2-450),st.y!=null?st.y:80,st.w||900,st.h||Math.min(640,innerHeight-120));
  Object.assign(w.style,{left:pos.x+"px",top:pos.y+"px",width:pos.w+"px",height:pos.h+"px"});
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,18)}<b class="ell">${esc(awTitle(c))}</b></span><span class="awctl">${awBtns(true)}</span></header><div class="awb"><p class="empty">Loading…</p></div>`;
+ w.innerHTML=`<header class="awh"><button class="awbtn awback" data-aw="back" title="Back" aria-label="Back">${svg("back",20)}</button><span class="awt">${addonIcon(c,18)}<b class="ell">${esc(awTitle(c))}</b></span><span class="awctl">${awBtns(true)}</span></header><div class="awb"><p class="empty">Loading…</p></div>`;
  if(st.max)w.classList.add("awmax");
  document.body.appendChild(w);const rec=AW[c.id]={w,c,mode:"win",t:0};
  const save=()=>{try{{const m=w.classList.contains("awmax"),o=m?(JSON.parse(localStorage.getItem("at_aw_"+c.id)||"{}")):{x:w.offsetLeft,y:w.offsetTop,w:w.offsetWidth,h:w.offsetHeight};o.max=m;localStorage.setItem("at_aw_"+c.id,JSON.stringify(o))}}catch(e){}};
@@ -115,7 +115,7 @@ function openAddonWindow(c,mode){closeAddonWindow(c.id,true);let st={};try{st=JS
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=41});
  const max=()=>{w.classList.toggle("awmax");save()};
  hd.addEventListener("dblclick",e=>{if(!e.target.closest("button"))max()});
- w.querySelector("[data-aw=close]").onclick=()=>closeAddonWindow(c.id);
+ w.querySelector("[data-aw=close]").onclick=w.querySelector("[data-aw=back]").onclick=()=>closeAddonWindow(c.id);
  w.querySelector("[data-aw=min]").onclick=()=>openAddonDock(c);
  w.querySelector("[data-aw=max]").onclick=max;
  w.querySelector("[data-aw=pop]").onclick=()=>{closeAddonWindow(c.id);ACT.popOut("addon/"+c.id)};

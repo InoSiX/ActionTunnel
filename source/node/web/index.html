@@ -161,6 +161,9 @@ body.framed .awin.awmax{top:40px!important;height:calc(100vh - 40px)!important}
 .awctl{display:flex;align-items:center;gap:0;flex:none}
 .awbtn{width:34px;height:28px;border:0;background:none;color:var(--text);display:grid;place-items:center;border-radius:6px;cursor:pointer}
 .awbtn:hover{background:var(--line)}.awbtn.x:hover{background:#c42b1c;color:#fff}
+/* an addon filling the screen (maximised, or a narrow one): "<" at the left of its title bar leaves it, in place of the close button */
+.awback{display:none;flex:none}.awin.awmax .awback{display:grid}.awin.awmax .awh:has(.awback){padding-left:4px}.awin.awmax .awh:has(.awback) [data-aw=close]{display:none}
+@media (max-width:820px){.awin .awback{display:grid}.awin .awh:has(.awback){padding-left:4px}.awin .awh:has(.awback) [data-aw=close]{display:none}}
 #fthumb.fhelp{padding:10px;pointer-events:auto}
 .cliplist{display:flex;flex-direction:column;gap:6px}.clipit{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
 .clipit .ctext{display:block;flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:6.2em;overflow:hidden;font-size:13px}.clipit.open .ctext{max-height:none}
