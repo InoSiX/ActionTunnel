@@ -217,12 +217,14 @@ dialog.wtpick-dlg{max-width:min(94vw,980px);width:min(94vw,940px)}.wtpick-xw{hei
 .wtg.wtc.open .wttab{right:min(320px,86%)}
 .wtfwd svg{transform:scaleX(-1)}.wtrate{width:auto;height:30px;min-height:30px;padding:0 6px;font-size:12px;flex:none}
 .wtbm{opacity:.45;transition:opacity .15s}.wtbm:hover,.wtbm:focus-visible{opacity:1}.wtbm.looping{opacity:1;color:var(--accent)}
-/* the bookmarks panel: floats over the page, dragged by its title, see-through without the pointer */
-.wtbmp{position:fixed;left:0;top:0;z-index:2147483000;width:min(400px,calc(100vw - 8px));max-height:min(72vh,560px);display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 12px 32px rgba(0,0,0,.35);text-align:left;transition:opacity .2s}
-@media (hover:hover){.wtbmp:not(:hover):not(.drag):not(:has(textarea:focus,.wtbmend:focus)){opacity:.45}}
-.wtbmh{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:move;touch-action:none;user-select:none}
-.wtbmb{display:flex;flex-direction:column;gap:8px;padding:10px;min-height:0}.wtbml{display:flex;flex-direction:column;overflow:auto;min-height:40px}
-.wtmkt{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}.wtmka{display:flex;align-items:center;gap:10px;margin-top:4px;white-space:normal}.wtmka .chk{gap:6px}.wtbmend{flex:1;min-width:0}
+/* the bookmarks panel: floats over the page, dragged by its title. Small it is faint like the other
+   floating panels; expanded (.full) it is solid and has what adds, edits and deletes */
+.wtbmp{position:fixed;left:0;top:0;z-index:2147483000;width:min(320px,calc(100vw - 8px));max-height:min(60vh,420px);display:flex;flex-direction:column;background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(6px);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);text-align:left;opacity:.3;transition:opacity .2s}
+.wtbmp:hover,.wtbmp:focus-within,.wtbmp.drag{opacity:1}.wtg.wtfs.wtidle .wtbmp:not(.full){opacity:0;pointer-events:none}
+.wtbmp.full{width:min(440px,calc(100vw - 8px));max-height:min(72vh,560px);background:var(--surface);opacity:1}.wtbmp:not(.full) .wtbmfull{display:none}
+.wtbmh{display:flex;align-items:center;gap:4px;padding:2px 4px 2px 10px;border-bottom:1px solid var(--line);cursor:move;touch-action:none;user-select:none;font-size:13px}
+.wtbmb{display:flex;flex-direction:column;gap:6px;padding:4px 8px;min-height:0}.wtbmp.full .wtbmb{padding:8px 10px}.wtbml{display:flex;flex-direction:column;overflow:auto;min-height:36px}.wtbml>.wtmk{align-items:center;gap:6px;padding:4px 0;flex:none}
+.wtmkt{min-width:0;max-height:2.9em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.wtmkt:has(textarea){max-height:none}.wtmka{display:flex;flex:none}.wtmka .chk{gap:5px}.wtbmend{flex:1;min-width:0}.wtbmp textarea{min-height:52px}
 .wtppl{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px 0;background:var(--surface)}.wtppl:empty{display:none}
 .wtp{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;font-size:12px;max-width:200px;transition:box-shadow .12s,border-color .12s}
 .wtp .wtmic{display:flex;color:var(--muted)}.wtp .wtmic.off{opacity:.4}.wtp.talk{border-color:var(--good);box-shadow:0 0 0 2px color-mix(in srgb,var(--good) 45%,transparent)}.wtp.talk .wtmic{color:var(--good)}
