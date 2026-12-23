@@ -182,6 +182,31 @@ func (q *JobQueue) active() int {
 	return n
 }
 
+// jobKeepDone: finished transfers leave the list on their own after this long, oldest first.
+const jobKeepDone = 30 * 24 * time.Hour
+
+// dropFinished removes the finished jobs match says yes to and reports how many.
+func (q *JobQueue) dropFinished(match func(*Job) bool) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	kept := []*Job{}
+	for _, j := range q.jobs {
+		if !j.isFinished() || !match(j) {
+			kept = append(kept, j)
+		}
+	}
+	n := len(q.jobs) - len(kept)
+	q.jobs = kept
+	return n
+}
+
+func (q *JobQueue) expire(now time.Time) {
+	old := now.Add(-jobKeepDone).Unix()
+	if q.dropFinished(func(j *Job) bool { return j.Finished < old }) > 0 {
+		q.saveNow()
+	}
+}
+
 func (q *JobQueue) add(j *Job) {
 	q.mu.Lock()
 	j.Order = time.Now().UnixNano()
@@ -230,6 +255,7 @@ func (q *JobQueue) run() {
 		case <-q.wake:
 		case <-tick.C:
 		}
+		q.expire(time.Now())
 		q.mu.Lock()
 		cands := []*Job{}
 		for _, j := range q.jobs {
@@ -1730,6 +1756,18 @@ func (a *App) hJobAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(w, resp.Body)
+		return
+	}
+	// "clear": every finished transfer on this device that this user may see
+	if in.Action == "clear" {
+		n := a.jobs.dropFinished(func(j *Job) bool {
+			return j.Owner == c.Name || c.U.Master || c.U.can("users.manage", "*")
+		})
+		if n > 0 {
+			a.jobs.saveNow()
+			a.auditLog(c, "transfer.clear", fmt.Sprintf("%d finished", n), true)
+		}
+		okJSON(w)
 		return
 	}
 	j := a.jobs.get(in.ID)

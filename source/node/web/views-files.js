@@ -2,18 +2,22 @@
 // Task Manager, Files, Transfers
 
 // ---------- Task Manager ----------
-const TM={procs:[],svcs:[],start:[],startOS:"Windows",showOS:{services:false,startup:false},q:"",sort:"cpu",self:0,dir:{}};
+const TM={paused:"",procs:[],svcs:[],start:[],startOS:"Windows",showOS:{services:false,startup:false},q:"",sort:"cpu",self:0,dir:{}};
 // 0.7.1: every column can be sorted; a second click reverses it
 const TMS={processes:{k:"cpu",d:-1},services:{k:"display",d:1},startup:{k:"name",d:1}};
 function tmSort(tab,l,get){const s=TMS[tab];return l.sort((a,b)=>{const x=get(a,s.k),y=get(b,s.k);return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:"base"}))*s.d})}
 function tmTh(tab,k,label,cls){const s=TMS[tab],on=s.k===k;return `<th class="sortable ${cls||""}" data-act="tmsort" data-arg="${tab}:${k}" aria-sort="${on?(s.d>0?"ascending":"descending"):"none"}" tabindex="0">${label}<span class="sarr">${on?(s.d>0?"▲":"▼"):""}</span></th>`}
 VIEWS.tasks=V=>{
  const t=S.sub||"processes",n=nodeById(S.node);
- V.innerHTML=head("Task Manager","Processes, services and startup apps",`<input type="search" placeholder="Filter" aria-label="Filter" data-input="tmq" value="${esc(TM.q)}" style="width:220px">`)+
+ // Pause holds the list of the device it was pressed on; another device or tab runs live again
+ if(TM.paused!==S.node||t!=="processes")TM.paused="";
+ V.innerHTML=head("Task Manager","Processes, services and startup apps",(t==="processes"?`<button class="btn ${TM.paused?"on":""}" data-act="tmpause" aria-pressed="${!!TM.paused}">${tmPauseLabel()}</button>`:"")+`<input type="search" placeholder="Filter" aria-label="Filter" data-input="tmq" value="${esc(TM.q)}" style="width:220px">`)+
   nodeChips(x=>can("procs.view",x.id)||can("services.view",x.id))+tabs([["processes","Processes"],["services","Services"],["startup","Startup apps"]],t)+`<section class="card tight"><div class="scroll" id="tm"><p class="empty">Loading…</p></div></section>`;
  if(!n||!n.online){$("#tm").innerHTML=`<p class="empty">${esc(n?n.name:"")} is asleep or offline.</p>`;return}
- if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}every(3000,async()=>{try{const r=await nodeApi("/api/processes");TM.procs=r.procs;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
+ if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}if(TM.paused)drawProcs();every(3000,async()=>{if(TM.paused)return;try{const r=await nodeApi("/api/processes");if(TM.paused)return;TM.procs=r.procs;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
  else if(t==="services")loadSvcs();else loadStartup()};
+function tmPauseLabel(){return TM.paused?svg("play",16)+"Resume":svg("pause",16)+"Pause"}
+ACT.tmpause=(a,b)=>{TM.paused=TM.paused?"":S.node;b.innerHTML=tmPauseLabel();b.classList.toggle("on",!!TM.paused);b.setAttribute("aria-pressed",String(!!TM.paused))};
 ACT.tmq=v=>{TM.q=v.toLowerCase();const t=S.sub||"processes";t==="processes"?drawProcs():t==="services"?drawSvcs():drawStartup()};
 ACT.tmsort=a=>{const [tab,k]=a.split(":"),s=TMS[tab];if(s.k===k)s.d=-s.d;else{s.k=k;s.d=/^(cpu|mem|disk|enabled)$/.test(k)?-1:1}tab==="processes"?drawProcs():tab==="services"?drawSvcs():drawStartup()};
 function drawProcs(){const q=TM.q,ctl=can("procs.control");
@@ -261,10 +265,15 @@ VIEWS.transfers=V=>{const t=S.sub||"active";
  if(t==="scheduled")return drawSaved();
  if(t==="backups")return drawBackups();
  every(3000,async()=>{try{const r=await api("/api/jobs");S.jobs=r.jobs;if(S.view!=="transfers")return;const l=r.jobs.filter(j=>t==="done"?!!j.finished:!j.finished);
-  const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":`Nothing running. Start a copy from Files.<br><button class="btn pri sm" data-act="go" data-arg="files" style="margin-top:10px">Open Files</button>`}</p>`);if(window.marquee)marquee($("#jl"))}catch(e){}})};
+  const att=l.filter(j=>j.status==="attention").length;$("#jl").innerHTML=(t==="done"&&l.length?`<div class="row between"><span class="small muted">Finished transfers are removed after 30 days, oldest first.</span><button class="btn sm ghost danger" data-act="jobsclear">${svg("trash",14)}Clear</button></div>`:"")+(t==="active"&&att?`<p class="small warn">${att} need${att===1?"s":""} attention</p>`:"")+(l.length?l.map(jobRow).join(""):`<p class="empty">${t==="done"?"No finished transfers yet.":`Nothing running. Start a copy from Files.<br><button class="btn pri sm" data-act="go" data-arg="files" style="margin-top:10px">Open Files</button>`}</p>`);if(window.marquee)marquee($("#jl"))}catch(e){}})};
 ACT.jobact=async(a,b)=>{if(a==="cancel"&&!await confirmDo("Cancel this transfer? Files already copied stay where they are.","Cancel transfer",true))return;await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a});toast("Done");drawQueue()};
 ACT.jobans=async(a,b)=>{let path="";if(a==="choose"){const r=await dialog({title:"Choose the new path",body:`<p class="small">The item <span class="mono">${esc(b.dataset.item)}</span> is missing. Enter its new location (same folder or storage, a path inside it).</p>`,fields:[{key:"path",label:"New location",value:b.dataset.item,wide:true}],ok:"Use this path"});if(!r)return;path=r.path}
  await api("/api/jobs/action","POST",{id:b.dataset.id,node:b.dataset.node,action:a,path});toast("Sent")};
+// each device keeps its own jobs, so each one holding finished transfers is asked to clear them
+ACT.jobsclear=async()=>{if(!await confirmDo("Clear all finished transfers from the list? Copied files are not touched.","Clear",true))return;
+ const nodes=[...new Set((S.jobs||[]).filter(j=>j.finished).map(j=>j.node))];
+ const r=await Promise.allSettled(nodes.map(node=>api("/api/jobs/action","POST",{node,action:"clear"})));
+ const bad=r.findIndex(x=>x.status==="rejected");toast(bad<0?"Cleared":nodeName(nodes[bad])+": "+r[bad].reason.message,6000);route()};
 ACT.joblog=a=>{const j=(S.jobs||[]).find(x=>x.id===a);if(!j)return;dialog({title:j.name,wide:true,cancel:"Close",body:`<dl class="kv"><dt>From</dt><dd>${(j.src||[]).map(x=>esc(locLabel(x))).join("<br>")}</dd><dt>To</dt><dd>${esc(locLabel(j.dst))}</dd><dt>Runs on</dt><dd>${esc(j.nodeName)}</dd><dt>Started by</dt><dd>${esc(j.owner)} (${esc(j.source||"user")})</dd><dt>Mode</dt><dd>${esc(j.mode)} · if exists: ${esc(j.conflict)} · hash check ${j.verify?"on":"off"}</dd></dl><pre>${esc((j.log||[]).join("\n"))||"No log yet"}</pre>`})};
 async function drawSaved(){try{const [s,sc]=await Promise.all([api("/api/savedjobs"),canAny("sched.view")?api("/api/schedules"):Promise.resolve({schedules:[]})]);
  $("#jl").innerHTML=`<h3>Saved jobs</h3>${s.jobs.length?s.jobs.map(x=>`<div class="row between trow"><div class="grow"><b>${esc(x.spec.name)}</b><p class="small muted">${esc((x.spec.src||[]).map(locLabel).join(", "))} → ${esc(locLabel(x.spec.dst))} · ${esc(x.spec.mode)}</p></div><button class="btn sm" data-act="runsaved" data-arg="${esc(x.id)}">${svg("play",14)}Run now</button><button class="btn sm ghost danger" data-act="delsaved" data-arg="${esc(x.id)}">Delete</button></div>`).join(""):'<p class="small muted">None yet. In Files, select items and choose Save as job.</p>'}
