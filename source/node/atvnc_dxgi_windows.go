@@ -60,7 +60,10 @@ type dxgiOutput struct {
 	staging               *comObj
 }
 
-type vncDXGI struct{ outs []*dxgiOutput }
+type vncDXGI struct {
+	outs []*dxgiOutput
+	only image.Rectangle // empty: every monitor
+}
 
 func (d *vncDXGI) close() {
 	if d == nil {
@@ -75,9 +78,9 @@ func (d *vncDXGI) close() {
 	d.outs = nil
 }
 
-// openVNCDXGI duplicates every monitor of the desktop, or fails: a picture with a monitor
-// missing is worse than a slow one.
-func openVNCDXGI() (*vncDXGI, error) {
+// openVNCDXGI duplicates every monitor of the desktop (or, with only, just that one), or
+// fails: a picture with a monitor missing is worse than a slow one.
+func openVNCDXGI(only image.Rectangle) (*vncDXGI, error) {
 	if err := pCreateDXGIFactory1.Find(); err != nil {
 		return nil, err
 	}
@@ -86,7 +89,7 @@ func openVNCDXGI() (*vncDXGI, error) {
 		return nil, fmt.Errorf("DXGI factory 0x%08X", uint32(hr))
 	}
 	defer factory.release()
-	d := &vncDXGI{}
+	d := &vncDXGI{only: only}
 	for a := 0; ; a++ {
 		var adapter *comObj
 		if int32(factory.call(12, uintptr(a), uintptr(unsafe.Pointer(&adapter)))) < 0 { // EnumAdapters1
@@ -100,6 +103,9 @@ func openVNCDXGI() (*vncDXGI, error) {
 		}
 	}
 	monitors, _, _ := pGetMetrics.Call(80) // SM_CMONITORS
+	if !only.Empty() {
+		monitors = 1
+	}
 	if len(d.outs) == 0 || len(d.outs) != int(monitors) {
 		n := len(d.outs)
 		d.close()
@@ -132,10 +138,14 @@ func (d *vncDXGI) addOutput(adapter, output *comObj) error {
 	if int32(output.call(7, uintptr(unsafe.Pointer(&desc)))) < 0 || desc.attached == 0 { // GetDesc
 		return nil
 	}
+	at := image.Rect(int(desc.left), int(desc.top), int(desc.right), int(desc.bottom))
+	if !d.only.Empty() && at != d.only {
+		return nil
+	}
 	if desc.rotation > 1 {
 		return errors.New("a screen is rotated")
 	}
-	o := &dxgiOutput{at: image.Rect(int(desc.left), int(desc.top), int(desc.right), int(desc.bottom))}
+	o := &dxgiOutput{at: at}
 	d.outs = append(d.outs, o) // closed with the rest if what follows fails
 	// D3D_DRIVER_TYPE_UNKNOWN with this adapter; BGRA support; SDK 7
 	if hr, _, _ := pD3D11CreateDevice.Call(uintptr(unsafe.Pointer(adapter)), 0, 0, 0x20, 0, 0, 7,

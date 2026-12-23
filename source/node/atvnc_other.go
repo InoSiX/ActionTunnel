@@ -25,3 +25,5 @@ func vncServeConn(conn net.Conn, mode, password string, trust bool, onShown func
 }
 
 func vncRunHelper(string) {}
+
+const vncPickScreens = false
