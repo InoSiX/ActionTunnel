@@ -435,13 +435,20 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 404, "not a file")
 		return
 	}
-	if rg := r.Header.Get("Range"); strings.HasPrefix(rg, "bytes=") && strings.HasSuffix(rg, "-") {
-		roff, rerr := parseOff(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
-		if rerr != nil {
-			fail(w, 400, "invalid range")
-			return
+	// "bytes=N-" and "bytes=N-M": an iPhone asks for "bytes=0-1" first and plays nothing without a 206
+	end := int64(-1)
+	if rg, ok := strings.CutPrefix(r.Header.Get("Range"), "bytes="); ok {
+		if from, to, ok := strings.Cut(rg, "-"); ok && from != "" && !strings.Contains(rg, ",") {
+			roff, rerr := parseOff(from)
+			if rerr == nil && to != "" {
+				end, rerr = parseOff(to)
+			}
+			if rerr != nil || (to != "" && end < roff) {
+				fail(w, 400, "invalid range")
+				return
+			}
+			off = roff
 		}
-		off = roff
 	}
 	if off > e.Size || (r.Header.Get("Range") != "" && e.Size > 0 && off >= e.Size) {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", e.Size))
@@ -464,10 +471,14 @@ func (a *App) hFsRead(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	defer rd.Close()
 	setDownloadHeaders(w, r, name)
 	w.Header().Set("Accept-Ranges", "bytes")
-	n := lim - off
+	last := lim - 1
+	if end >= 0 && end < last {
+		last = end
+	}
+	n := last + 1 - off
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
-	if off > 0 && r.Header.Get("Range") != "" {
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, lim-1, lim))
+	if (off > 0 || end >= 0) && r.Header.Get("Range") != "" {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, last, lim))
 		w.WriteHeader(206)
 	}
 	io.CopyBuffer(w, io.LimitReader(rd, n), make([]byte, 512<<10))
