@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,10 @@ type octo struct {
 	snapURL   string
 	streamURL string
 	camFixed  string // the stream address set in the addon's settings (wins over OctoPrint's)
+	camAt     time.Time
+	// whether the camera answered when last asked (checked every 15 seconds at most)
+	liveAt           time.Time
+	liveStr, livePic bool
 	// the connection to use for "Connect printer" (0.7.0): OctoPrint does not always find the
 	// serial port again after an update, so it can be fixed here
 	port, baud, profile string
@@ -97,27 +102,70 @@ func (o *octo) local(su string) string {
 	return u.String()
 }
 
-// cams fetches the webcam addresses from OctoPrint's settings (once; again after a failure).
+// cams fetches the webcam addresses from OctoPrint's settings (again after a minute, so a
+// webcam set up or switched off since is noticed). A webcam switched off there has none.
 func (o *octo) cams() (snap, stream string) {
 	o.mu.Lock()
 	snap, stream = o.snapURL, o.streamURL
+	fresh := time.Since(o.camAt) < time.Minute
 	o.mu.Unlock()
-	if snap != "" || stream != "" {
+	if fresh && (snap != "" || stream != "") {
 		return
 	}
 	var st struct {
 		Webcam struct {
 			Snapshot string `json:"snapshotUrl"`
 			Stream   string `json:"streamUrl"`
-			Enabled  bool   `json:"webcamEnabled"`
+			Enabled  *bool  `json:"webcamEnabled"`
 		} `json:"webcam"`
 	}
 	if o.do("GET", "/api/settings", nil, &st) == nil {
-		snap, stream = o.local(st.Webcam.Snapshot), o.local(st.Webcam.Stream)
+		snap, stream = "", ""
+		if st.Webcam.Enabled == nil || *st.Webcam.Enabled {
+			snap, stream = o.local(st.Webcam.Snapshot), o.local(st.Webcam.Stream)
+		}
 		o.mu.Lock()
-		o.snapURL, o.streamURL = snap, stream
+		o.snapURL, o.streamURL, o.camAt = snap, stream, time.Now()
 		o.mu.Unlock()
 	}
+	return
+}
+
+// camLive asks the configured webcam whether it is there: a camera that is unplugged or
+// whose server is stopped is not shown.
+func (o *octo) camLive(snap, stream string) (strOK, picOK bool) {
+	o.mu.Lock()
+	if time.Since(o.liveAt) < 15*time.Second {
+		strOK, picOK = o.liveStr, o.livePic
+		o.mu.Unlock()
+		return
+	}
+	o.mu.Unlock()
+	answers := func(u string) bool {
+		if u == "" {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			return false
+		}
+		resp, err := o.stream.Do(req)
+		if err != nil {
+			return false
+		}
+		resp.Body.Close() // only the headers are wanted: a stream never ends
+		_, ok := safeOctoStreamCT(resp.Header.Get("Content-Type"))
+		return resp.StatusCode == 200 && ok
+	}
+	strOK = answers(stream)
+	if !strOK {
+		picOK = answers(snap)
+	}
+	o.mu.Lock()
+	o.liveStr, o.livePic, o.liveAt = strOK, picOK, time.Now()
+	o.mu.Unlock()
 	return
 }
 
@@ -261,6 +309,7 @@ func (o *octo) View() (*ConnView, error) {
 	if o.camFixed != "" {
 		streamU = o.local(o.camFixed)
 	}
+	camStream, camPic := o.camLive(snapU, streamU)
 	psu := o.psuState()
 	state := job.State
 	if prErr != nil || state == "" {
@@ -321,7 +370,6 @@ func (o *octo) View() (*ConnView, error) {
 	if job.Job.File.Name != "" {
 		tiles = append(tiles, map[string]any{"label": "Progress", "value": fmt.Sprintf("%.0f%%", pct)}, map[string]any{"label": "Time left", "value": humanDur(left)})
 	}
-	snap := snapU != "" || streamU != ""
 	profiles := []map[string]string{}
 	for _, p := range conn.Options.Profiles {
 		profiles = append(profiles, map[string]string{"id": fmt.Sprint(p["id"]), "name": fmt.Sprint(p["name"])})
@@ -352,7 +400,7 @@ func (o *octo) View() (*ConnView, error) {
 	}
 	return &ConnView{Status: "connected", Version: "OctoPrint " + ver.Server, Tiles: tiles,
 		Raw: map[string]any{"kind": "octoprint", "state": state, "flags": pr.State.Flags, "temps": temps, "file": job.Job.File.Name, "filePath": job.Job.File.Path,
-			"progress": pct, "left": left, "elapsed": elapsed, "estimated": job.Job.Estimated, "port": conn.Current.Port, "free": fl.Free, "total": fl.Total, "webcam": snap, "stream": streamU != "",
+			"progress": pct, "left": left, "elapsed": elapsed, "estimated": job.Job.Estimated, "port": conn.Current.Port, "free": fl.Free, "total": fl.Total, "webcam": camStream || camPic, "stream": camStream,
 			"printerError": errStr(prErr), "psu": psu,
 			"conn": map[string]any{"ports": conn.Options.Ports, "bauds": conn.Options.Bauds, "profiles": profiles, "auto": conn.Options.Auto,
 				"port": firstNE(o.port, conn.Options.PortPref), "baud": firstNE(o.baud, strconv.Itoa(conn.Options.BaudPref)), "profile": firstNE(o.profile, conn.Options.ProfPref)}},
