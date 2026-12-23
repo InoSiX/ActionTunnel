@@ -683,7 +683,8 @@ func (a *App) runLineTunnelCmd(ctx context.Context, st *dropTunnelState, bin str
 			tailLines = append(tailLines, line)
 			tailMu.Unlock()
 
-			if m := re.FindStringSubmatch(line); len(m) > 0 {
+			// cloudflared names its own API in its errors: that is not the tunnel's address
+			if m := re.FindStringSubmatch(line); len(m) > 0 && m[0] != "https://api.trycloudflare.com" {
 				found := m[0]
 				if fmtSubmatch != "" && len(m) > 1 {
 					found = fmt.Sprintf(fmtSubmatch, m[1])

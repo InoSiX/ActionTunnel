@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Watch Together · Action Tunnel</title>
+<title>Watch Together</title>
 <link rel="icon" href="/assets/icon-64.png">
 <style>
 /* 0.9.5: the page a Watch Together guest link opens: watch a room along from a browser */
@@ -86,7 +86,7 @@ function draw(){const el=$("#app");
  if(!TOKEN&&!W.sid){el.innerHTML=`<h1>Watch Together</h1><p class="muted">This link is incomplete. Ask for a new one.</p>`;return}
  if(!W.room){if(W.sid&&!W.joining){resume();el.innerHTML='<p class="small"><span class="spin"></span> Joining the room…</p>';return}
   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Watch together</h1>
-  <p class="muted small">You were invited to watch along in an Action Tunnel room. Nothing to install: type your name and join. Whoever hosts the room plays and pauses for everyone; you can chat and talk.</p>
+  <p class="muted small">You were invited to watch along in a Watch Together room. Nothing to install: type your name and join. Whoever hosts the room plays and pauses for everyone; you can chat and talk.</p>
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(W.name)}" required autofocus><button class="btn pri" ${W.joining?"disabled":""}>${W.joining?"Joining…":"Join"}</button></form>
   <p class="crit small">${esc(W.err)}</p></div>`;
   $("#jf").onsubmit=e=>{e.preventDefault();W.name=$("#nm").value.trim();if(!W.name)return;try{localStorage.setItem("at_guest_name",W.name)}catch(_){}join()};return}

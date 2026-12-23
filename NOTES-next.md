@@ -19,3 +19,11 @@
 - Xbox controllers plugged in to a Windows PC: "Use there" in the Windows app sends them as a virtual Xbox 360 controller (read with XInput, so they work with the window in the background; "Keep sending when not focused" switch). The remote screen no longer sends the same controller a second time.
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
+
+## Guest links and pages
+- Invite dialogs (voice, chat, Watch Together) start at the cluster's zero-account tunnel setting; before, "Off" in the dialog overrode it.
+- A voice link made with a tunnel no longer dies after a minute when the setting is off; unlimited voice links can create accounts and sign in through the tunnel.
+- cloudflared is downloaded before the 25 s tunnel wait, and api.trycloudflare.com in its errors is not taken for the tunnel's address.
+- A tunnel that does not start is said plainly above the direct link.
+- Pages opened from sent links show the activity name, not Action Tunnel; the top voice room is "Lobby".
+- Voice guest page fits phone screens.

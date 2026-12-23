@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Voice chat · Action Tunnel</title>
+<title>Voice chat</title>
 <link rel="icon" href="/assets/icon-64.png">
 <style>
 /* 0.8.7: the page a voice guest link opens: join the cluster's voice from a browser */
@@ -32,7 +32,8 @@ input[type=checkbox]{width:14px;height:14px;margin:0;accent-color:var(--accent);
 .bar{border-top:1px solid var(--line);padding:8px;flex-wrap:wrap;gap:6px}
 #ctl .btn{height:32px;padding:0 10px;font-size:13px}
 #tf input{height:36px;padding:0 10px}#tf .btn{height:36px;padding:0 14px;flex:none}
-@media (max-width:640px){.mbc{grid-template-columns:1fr;height:auto}.mbl{border-right:0;border-bottom:1px solid var(--line);max-height:220px}.log{min-height:140px;max-height:40vh}}
+.hd{flex-wrap:wrap}.hd h1{margin:0;white-space:nowrap}.hdsub{margin:4px 0 10px}
+@media (max-width:640px){.mbc{grid-template-columns:minmax(0,1fr);height:auto}.mbl{border-right:0;border-bottom:1px solid var(--line);max-height:220px}.log{min-height:140px;max-height:40vh}}
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:100;padding:12px}
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:480px;width:100%;max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
 .fld,.vkf{display:flex;flex-direction:column;gap:4px;font-size:13px}.fld>span,.vkf>span{color:var(--muted)}
@@ -105,7 +106,7 @@ function draw(){const el=$("#app");
     <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
     <button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Signing in…":"Sign in to voice"}</button></form>
    <p class="crit small" id="err">${esc(G.err)}</p>
-   <p class="xs muted" style="margin-top:8px">Have an invite link? Open it directly. Have a full Action Tunnel account? <a href="/#/voice">Open Action Tunnel</a>.</p></div>`;
+   <p class="xs muted" style="margin-top:8px">Have an invite link? Open it directly. Have an account? <a href="/#/voice">Sign in</a>.</p></div>`;
   $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;G.err="";
    try{const r=await fetch("/api/guest/voice/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:u,password:p})});const j=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
@@ -114,7 +115,7 @@ function draw(){const el=$("#app");
  if(!G.me&&!G.joined){
   if(LINK_META&&LINK_META.unlimited&&!LINK_META.claimed&&!G.ticketOverride){
    el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Create your voice account</h1>
-    <p class="muted small">This unlimited invite link lets you create a login for <b>Voice chat only</b> (not a full Action Tunnel account). After creating it, you can return anytime without a link.</p>
+    <p class="muted small">This unlimited invite link lets you create a login for <b>Voice chat only</b> (not a full account). After creating it, you can return anytime without a link.</p>
     ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
     <form id="cf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
      <label class="fld"><span>Username</span><input type="text" id="cu" maxlength="32" autocomplete="username" placeholder="Pick a username" required autofocus></label>
@@ -146,7 +147,7 @@ function draw(){const el=$("#app");
     catch(x){G.err=x.message;draw()}};return}
   if(ROOMV){el.innerHTML=`<div class="rvcard"><div class="rvlist"><p class="small muted">${esc(G.err||"Connecting to room voice…")}</p></div></div>`;return}
   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join voice chat</h1>
-  <p class="muted small">You were invited to talk in an Action Tunnel voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
+  <p class="muted small">You were invited to a voice chat. Nothing to install: type your name and join. Your browser will ask to use the microphone.</p>
   ${can?"":`<p class="crit small">This browser cannot send or play voice. Use a recent Chrome, Edge or Safari.</p>`}
   <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(G.name)}" required autofocus><button class="btn pri" ${G.ws?"disabled":""}>${G.ws?"Joining…":"Join"}</button></form>
   <p class="crit small" id="err">${esc(G.err)}</p></div>`;
@@ -183,7 +184,7 @@ function draw(){const el=$("#app");
  const root=G.chans[0]||{id:0,name:"Voice"};
  const logHTML=G.log.map(l=>`<p class="small"${l.sys?' style="color:var(--muted)"':""}>${l.from?`<b>${esc(l.from)}</b>: `:""}${esc(l.text)}</p>`).join("");
  if($("#tree")){$("#tree").innerHTML=tree(root,0);$("#ban").innerHTML=ban;const lg=$("#log");if(+lg.dataset.n!==G.log.length){const end=lg.scrollHeight-lg.scrollTop-lg.clientHeight<60;lg.innerHTML=logHTML;lg.dataset.n=G.log.length;if(end)lg.scrollTop=lg.scrollHeight}ctl();extras(cur);return}
- el.innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><h1>${esc(root.name||"Voice chat")}</h1><div class="xs muted">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</div></div><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><div id="ban">${ban}</div>
+ el.innerHTML=`<div class="row hd"><h1 class="grow">Voice chat</h1><span id="lat" class="xs muted"></span><button class="btn sm" id="set" title="Push-to-talk key, microphone, noise removal">⚙ Settings</button><button class="btn sm" id="bye">Leave</button></div><p class="xs muted hdsub">You are a guest. Tap a room to move there; right-click (or hold) a name for their volume.</p><div id="ban">${ban}</div>
  <div class="card mbc"><div class="mbl" id="tree">${tree(root,0)}</div>
  <div class="mbm"><div id="shares" class="vkshares"></div><div class="log" id="log" data-n="${G.log.length}">${logHTML}</div>
   <form id="tf" class="row bar" autocomplete="off"><input type="text" id="tin" maxlength="2000" placeholder="Message"><button class="btn">Send</button></form>
