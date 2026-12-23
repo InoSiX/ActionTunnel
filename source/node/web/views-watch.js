@@ -340,7 +340,7 @@ const wtVol=()=>100;
 function wtFsWire(g,vid,closed,changed){let t=0;
  const idle=()=>{g.classList.remove("wtidle");clearTimeout(t);if(!g.classList.contains("wtfs"))return;
   t=setTimeout(()=>{if(closed()||!g.isConnected||!g.classList.contains("wtfs")||vid.paused)return;
-   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
+   const a=document.activeElement;if(g.querySelector(".wtbar:hover,.wtpeople:hover,.wtbmp:hover,.wtchat:hover,.wtvoice:hover,.wtovtab:hover,.wtchat:focus-within,.wtpeople:focus-within")||(a&&a.matches&&a.matches("select")))return idle();
    g.classList.add("wtidle")},3000)};
  const fs=()=>{if(!g.isConnected){document.removeEventListener("fullscreenchange",fs);document.removeEventListener("webkitfullscreenchange",fs);return}const on=(document.fullscreenElement||document.webkitFullscreenElement)===g;g.classList.toggle("wtfs",on);g.querySelectorAll("[data-wt=full],[data-ws=full]").forEach(b=>{b.innerHTML=on?WT_FSX:WT_FS;b.setAttribute("aria-label",on?"Leave full screen":"Full screen");b.title=on?"Leave full screen (F or Esc)":"Full screen (F)"});if(changed)changed();idle()};
  document.addEventListener("fullscreenchange",fs);document.addEventListener("webkitfullscreenchange",fs);fsExitBtn(g);
@@ -607,7 +607,7 @@ function wtSolo(host,o){
  seek.addEventListener("input",()=>{drag=true});seek.addEventListener("change",()=>{drag=false;if(vid.duration)vid.currentTime=vid.duration*seek.value/1000});
  rate.onchange=()=>{vid.playbackRate=+rate.value};
  // bookmarks: the room's dialog, with this player standing in for the room
- const W={room:{loc:o.loc,name:o.name,amHost:true},vid,ctl:(op,x)=>{if(op==="seek")vid.currentTime=x.pos;return Promise.resolve()}};
+ const W={room:{loc:o.loc,name:o.name,amHost:true},solo:true,vid,ctl:(op,x)=>{if(op==="seek")vid.currentTime=x.pos;return Promise.resolve()}};
  const act={pp:()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()},back:()=>{vid.currentTime=Math.max(0,vid.currentTime-10)},fwd:()=>{vid.currentTime=Math.min(vid.duration||1e9,vid.currentTime+10)},
   mute:()=>{vid.muted=!vid.muted;g.querySelector("[data-ws=mute]").style.opacity=vid.muted?.45:1},full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
@@ -655,7 +655,7 @@ async function wtClock(W){
   await new Promise(ok=>setTimeout(ok,W.synced?30000:5000))}}
 function wtEnded(W,why){wtMseStop(W);const c=W.box.querySelector(".wtcover");if(c){c.style.display="";c.innerHTML=`<p class="small">The room has closed for you.</p><p class="xs muted">${esc(why)}</p>`}try{W.vid.pause()}catch(e){}W.closed=true;clearInterval(W.t);clearInterval(W.tt);clearInterval(W.ts);clearTimeout(W.startT)}
 // what plays (again when the host changes it); with nothing chosen, what everyone waits for
-function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;wtMseStop(W);wtCodecShow(W.codecEl,undefined);
+function wtLoad(W){const r=W.room,st=W.box.querySelector(".wtstage"),cover=W.box.querySelector(".wtcover");W.loc=r.loc;W.marks=null;wtLoopStop(W);wtMseStop(W);wtCodecShow(W.codecEl,undefined);
  st.classList.remove("wtaud");const art=st.querySelector(".wtart");if(art)art.remove();const nv=st.querySelector(".wtnovid");if(nv)nv.remove();
  if(!r.loc){try{W.progAt=Date.now();W.vid.pause()}catch(e){}W.vid.removeAttribute("src");W.vid.load();cover.style.display="";
   cover.innerHTML=r.amHost?`<p>${svg("folder",40)}</p><p class="small">Nothing is playing yet. Choose a video or music file from a published folder; everyone in the room sees it at once.</p><button class="btn pri" data-wt="media">${svg("folder",16)}Choose what to play</button>`
@@ -812,22 +812,102 @@ function wtVoiceHeal(W){if(!W.voiceOn||W.closed||!W.room)return;
  if(!ch||ch.name!==W.room.voice){if(Date.now()-(W.healAt||0)>4000){W.healAt=Date.now();MB.wantChan=W.room.voice;mbSend({t:"mkchan",name:W.room.voice})}}}
 
 // ---------- bookmarks: a time and a note, kept next to the video ----------
+// A bookmark may also have an end: it is then a loop, with a tick box. The ticked loops play one
+// after the other, earliest first, and start over after the last. The list is a panel of its own,
+// not a modal dialog: the video stays usable under it, it can be dragged by its title, and it is
+// see-through while the pointer is elsewhere. In a room only the host moves the playback, so only
+// the host's ticks loop.
 async function wtMarks(W,addNow){const r=W.room;if(!r||!r.loc){toast("Nothing is playing yet");return}
- const t0=W.vid.currentTime||0;
- if(addNow){const v=await dialog({title:"Add a bookmark at "+wtFmt(t0),ok:"Add",fields:[{key:"note",label:"Note (for later)",type:"textarea",placeholder:"What happens here, why it matters…"}]});if(!v)return;
-  try{W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"add",t:t0,note:v.note||""});toast("Bookmark added at "+wtFmt(t0))}catch(e){toast(e.message,6000)}return}
- let m;try{m=W.marks||(W.marks=await api("/api/watch/marks?loc="+encodeURIComponent(r.loc)))}catch(e){toast(e.message,6000);return}
- const list=()=>m.marks.length?m.marks.map(x=>`<div class="wtmk"><button type="button" class="btn sm ${r.amHost?"pri":"ghost"}" data-mkgo="${x.t}" title="${r.amHost?"Go there, for everyone":"Only the host moves the playback"}">${wtFmt(x.t)}</button><span class="grow small" style="min-width:0;white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.note)||'<span class="muted">No note</span>'}<br><span class="xs muted">${esc(x.by)}${x.at?" · "+ago(x.at):""}</span></span><button type="button" class="btn sm ghost icon" data-mked="${esc(x.id)}" aria-label="Edit the note" title="Edit the note">${svg("edit",14)}</button><button type="button" class="btn sm ghost icon" data-mkdel="${esc(x.id)}" aria-label="Delete" title="Delete">${svg("trash",14)}</button></div>`).join(""):'<p class="small muted">No bookmarks yet.</p>';
- await dialog({title:"Bookmarks · "+(r.name||""),cancel:"Close",body:`<div class="col" style="gap:8px"><div class="row nowrap" style="gap:8px;align-items:flex-start"><textarea id="mknote" rows="2" placeholder="A note for the new bookmark (optional)" style="flex:1"></textarea><button type="button" class="btn pri" id="mkadd">${svg("plus",14)}Add at ${wtFmt(t0)}</button></div>
-  <div id="mklist" class="col" style="gap:4px;max-height:50vh;overflow:auto">${list()}</div><p class="xs muted">Kept in a hidden file next to the video, so everyone who can open it sees the same bookmarks.</p></div>`,
-  init:d=>{const L=d.querySelector("#mklist"),re=()=>{L.innerHTML=list()};
-   d.querySelector("#mkadd").onclick=async e=>{e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"add",t:t0,note:d.querySelector("#mknote").value});d.querySelector("#mknote").value="";re()}catch(x){toast(x.message,6000)}};
-   L.onclick=async e=>{const go=e.target.closest("[data-mkgo]"),ed=e.target.closest("[data-mked]"),del=e.target.closest("[data-mkdel]");
-    if(go){e.preventDefault();if(!W.room.amHost){toast("Only the host moves the playback for everyone");return}W.ctl("seek",{pos:+go.dataset.mkgo});d.close();return}
-    if(ed){e.preventDefault();const x=m.marks.find(y=>y.id===ed.dataset.mked);const row=ed.closest(".wtmk"),sp=row.querySelector(".grow");
-     sp.innerHTML=`<textarea rows="2" style="width:100%">${esc(x.note)}</textarea><button type="button" class="btn sm pri" data-mksave="${esc(x.id)}">Save</button>`;sp.querySelector("textarea").focus();return}
-    const sv=e.target.closest("[data-mksave]");if(sv){e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"edit",id:sv.dataset.mksave,note:sv.previousElementSibling.value});re()}catch(x){toast(x.message)}return}
-    if(del){e.preventDefault();try{m=W.marks=await api("/api/watch/marks","POST",{loc:r.loc,op:"del",id:del.dataset.mkdel});re()}catch(x){toast(x.message)}}}}})}
+ const loc=r.loc,t0=W.vid.currentTime||0;
+ if(addNow){const v=await dialog({title:"Add a bookmark at "+wtFmt(t0),ok:"Add",fields:[{key:"note",label:"Note (for later)",type:"textarea",placeholder:"What happens here, why it matters…"}]});if(!v||!W.room||W.room.loc!==loc)return;
+  try{W.marks=await api("/api/watch/marks","POST",{loc,op:"add",t:t0,note:v.note||""});toast("Bookmark added at "+wtFmt(t0));if(WTBM.W===W)WTBM.re()}catch(e){toast(e.message,6000)}return}
+ if(WTBM.el){const same=WTBM.W===W;WTBM.close();if(same)return}
+ // asked afresh each time: others add and change bookmarks too
+ try{const got=await api("/api/watch/marks?loc="+encodeURIComponent(loc));if(!W.room||W.room.loc!==loc||!W.vid.isConnected)return;W.marks=got}catch(e){toast(e.message,6000);return}
+ if(WTBM.el)WTBM.close();wtMarksPanel(W,loc)}
+
+const WTBM={el:null,W:null,close(){},re(){}};
+// "1:02:03", "2:05" or "95" in seconds; NaN when it is none of these
+const wtSecs=s=>/^\s*(\d+:){0,2}\d+(\.\d+)?\s*$/.test(s)?s.trim().split(":").reduce((n,x)=>n*60+ +x,0):NaN;
+function wtMarksPanel(W,loc){const el=document.createElement("div");el.className="wtbmp";el.setAttribute("role","dialog");el.setAttribute("aria-label","Bookmarks");
+ el.innerHTML=`<div class="wtbmh"><b class="ell grow">Bookmarks · ${esc(W.room.name||"")}</b><button type="button" class="btn sm ghost icon" data-mkx aria-label="Close" title="Close">${svg("x",14)}</button></div>
+  <div class="wtbmb"><div class="row nowrap" style="gap:8px;align-items:flex-start"><textarea class="wtbmnote" rows="2" placeholder="A note for the new bookmark (optional)" style="flex:1;min-width:0"></textarea><button type="button" class="btn pri" data-mkadd></button></div>
+  <div class="wtbml"></div><p class="xs muted">Set an end to loop a part; ticked loops play in order, then start over. Kept next to the video for everyone who can open it.</p></div>`;
+ const L=el.querySelector(".wtbml"),note=el.querySelector(".wtbmnote"),add=el.querySelector("[data-mkadd]");
+ let host=!!W.room.amHost,noteAt=null; // the new bookmark's time: where the video was when the note was begun
+ const row=x=>{const loop=x.end>x.t,on=!!(W.loop&&W.loop.on.has(x.id));return `<div class="wtmk" data-id="${esc(x.id)}"><button type="button" class="btn sm ${host?"pri":"ghost"}" data-mkgo title="${host?"Go there":"Only the host moves the playback"}">${wtFmt(x.t)}${loop?" – "+wtFmt(x.end):""}</button><span class="grow small wtmkt">${esc(x.note)||'<span class="muted">No note</span>'}<br><span class="xs muted">${esc(x.by)}${x.at?" · "+ago(x.at):""}</span><span class="wtmka">${loop?`<label class="chk" title="${host?"Loop between the start and the end":"Only the host moves the playback"}"><input type="checkbox" data-mkloop ${on?"checked":""} ${host?"":"disabled"}> Loop</label>`:""}<button type="button" class="btn sm ghost" data-mkend disabled title="End the loop where the video is now (after ${wtFmt(x.t)})">Set end</button></span></span><button type="button" class="btn sm ghost icon" data-mked aria-label="Edit" title="Edit the note and the end">${svg("edit",14)}</button><button type="button" class="btn sm ghost icon" data-mkdel aria-label="Delete" title="Delete">${svg("trash",14)}</button></div>`};
+ const tick=()=>{if(!W.vid.isConnected||W.closed||!W.room||W.room.loc!==loc){close();return}
+  if(!!W.room.amHost!==host&&!L.querySelector("textarea")){host=!!W.room.amHost;re()}
+  const pos=W.vid.currentTime||0;if(!note.value)noteAt=null;const label=svg("plus",14)+"Add at "+wtFmt(noteAt==null?pos:noteAt);if(add.dataset.l!==label)add.innerHTML=add.dataset.l=label;
+  L.querySelectorAll(".wtmk").forEach(n=>{const x=W.marks&&W.marks.marks.find(y=>y.id===n.dataset.id),b=n.querySelector("[data-mkend]");if(x&&b)b.disabled=!(pos>x.t)})};
+ const re=()=>{const m=W.marks;if(!m)return;const top=L.scrollTop;L.innerHTML=m.marks.length?m.marks.map(row).join(""):'<p class="small muted">No bookmarks yet.</p>';L.scrollTop=top;tick()};
+ const post=async o=>{try{const got=await api("/api/watch/marks","POST",Object.assign({loc},o));if(!W.room||W.room.loc!==loc)return false;W.marks=got;wtLoopSync(W);re();return got}catch(x){toast(x.message,6000);return false}};
+ // a device on an older version saves the bookmark but drops the end
+ const setEnd=async(id,end,more)=>{const got=await post(Object.assign({op:"edit",id,end},more||{}));if(got&&end&&!(got.marks.find(y=>y.id===id)||{}).end)toast("The device that has this video needs an update to keep loop ends",6000);return got};
+ note.addEventListener("input",()=>{if(noteAt==null&&note.value)noteAt=W.vid.currentTime||0;tick()});
+ el.addEventListener("click",async e=>{if(e.target.closest("[data-mkx]")){close();return}
+  if(e.target.closest("[data-mkadd]")){const t=noteAt==null?W.vid.currentTime||0:noteAt,n=note.value;if(await post({op:"add",t,note:n})){note.value="";noteAt=null;tick()}return}
+  const n=e.target.closest(".wtmk");if(!n)return;const id=n.dataset.id,x=W.marks.marks.find(y=>y.id===id);if(!x)return;
+  if(e.target.closest("[data-mkgo]")){if(!W.room.amHost){toast("Only the host moves the playback for everyone");return}
+   if(W.loop&&W.loop.on.has(id))W.loop.cur={id,t:x.t,end:x.end};if(W.loop)W.loop.last=null;W.ctl("seek",{pos:x.t})}
+  else if(e.target.closest("[data-mkend]")){const pos=W.vid.currentTime||0;if(pos>x.t)setEnd(id,pos)}
+  else if(e.target.closest("[data-mked]")){const sp=n.querySelector(".wtmkt");
+   sp.innerHTML=`<textarea rows="2" style="width:100%">${esc(x.note)}</textarea><span class="row nowrap" style="gap:6px"><input class="wtbmend" value="${x.end?wtFmt(x.end):""}" data-was="${x.end?wtFmt(x.end):""}" placeholder="End, e.g. 1:25 (optional)" aria-label="End time"><button type="button" class="btn sm pri" data-mksave>Save</button></span>`;sp.querySelector("textarea").focus()}
+  else if(e.target.closest("[data-mksave]")){const i=n.querySelector(".wtbmend"),text=n.querySelector("textarea").value;
+   if(i.value===i.dataset.was){post({op:"edit",id,note:text});return}
+   const end=i.value.trim()?wtSecs(i.value):0;if(Number.isNaN(end)){toast("Type the end as minutes:seconds, such as 1:25");return}
+   setEnd(id,end,{note:text})}
+  else if(e.target.closest("[data-mkdel]"))post({op:"del",id})});
+ el.addEventListener("change",e=>{const c=e.target.closest("[data-mkloop]");if(c)wtLoopTickBox(W,c.closest(".wtmk").dataset.id,c.checked)});
+ el.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close()}});
+ // in full screen only the player and what is in it shows
+ const place=()=>{const fs=document.fullscreenElement||document.webkitFullscreenElement,to=fs||document.body;if(el.parentNode!==to)to.appendChild(el);clamp()};
+ const clamp=(x,y)=>{const b=el.getBoundingClientRect();el.style.left=Math.max(4,Math.min(innerWidth-b.width-4,x==null?b.left:x))+"px";el.style.top=Math.max(4,Math.min(innerHeight-b.height-4,y==null?b.top:y))+"px"};
+ const head=el.querySelector(".wtbmh");let grab=null;
+ head.addEventListener("pointerdown",e=>{if(e.button!==0||e.target.closest("button"))return;const b=el.getBoundingClientRect();grab={x:e.clientX-b.left,y:e.clientY-b.top};head.setPointerCapture(e.pointerId);el.classList.add("drag");e.preventDefault()});
+ head.addEventListener("pointermove",e=>{if(grab){WTBM.at=[e.clientX-grab.x,e.clientY-grab.y];clamp(...WTBM.at)}});
+ ["pointerup","pointercancel"].forEach(k=>head.addEventListener(k,()=>{grab=null;el.classList.remove("drag")}));
+ const grew=new ResizeObserver(()=>clamp()),timer=setInterval(tick,250);
+ function close(){clearInterval(timer);grew.disconnect();removeEventListener("resize",place);document.removeEventListener("fullscreenchange",place);document.removeEventListener("webkitfullscreenchange",place);el.remove();if(WTBM.el===el){WTBM.el=WTBM.W=null}}
+ Object.assign(WTBM,{el,W,close,re});
+ document.body.appendChild(el);re();
+ // first at the top right of the picture, later where it was left
+ const v=W.vid.getBoundingClientRect(),at=WTBM.at||[v.right-el.offsetWidth-10,v.top+10];el.style.left=at[0]+"px";el.style.top=at[1]+"px";place();
+ addEventListener("resize",place);document.addEventListener("fullscreenchange",place);document.addEventListener("webkitfullscreenchange",place);grew.observe(el)}
+
+// ---------- loops over bookmarks ----------
+// W.loop: {on: the ticked bookmarks' ids, cur: the loop being played, last: where the last look was,
+// jump: a jump on its way}. A loop unticked while it plays still finishes that pass.
+const wtLoops=W=>W.loop&&W.marks?W.marks.marks.filter(x=>x.end>x.t&&W.loop.on.has(x.id)):[];
+const wtLoopOrder=(a,b)=>a.t-b.t||a.end-b.end||(a.id<b.id?-1:a.id>b.id?1:0);
+function wtLoopGo(W,x){const L=W.loop,v=W.vid;L.cur={id:x.id,t:x.t,end:x.end};L.last=null;L.jump={t:x.t,until:Date.now()+4000};
+ const ran=v.ended;W.ctl("seek",{pos:x.t});if(ran&&W.solo)v.play().catch(()=>{})}
+// ticking the first box starts that loop; ticking another only puts it in the queue
+function wtLoopTickBox(W,id,on){const L=W.loop||(W.loop={on:new Set(),cur:null,last:null,jump:null,timer:0});
+ const idle=!wtLoops(W).length&&!L.cur;if(on)L.on.add(id);else L.on.delete(id);
+ const x=W.marks.marks.find(y=>y.id===id);
+ if(on&&idle&&x){const pos=W.vid.currentTime;L.cur={id,t:x.t,end:x.end};L.last=null;if(pos<x.t||pos>=x.end)wtLoopGo(W,x)}
+ wtLoopSync(W)}
+// after a tick or a change to the bookmarks: drop what is gone, and start or stop watching
+function wtLoopSync(W){const L=W.loop;if(!L||!W.marks)return;
+ for(const id of [...L.on])if(!W.marks.marks.some(x=>x.id===id&&x.end>x.t))L.on.delete(id);
+ if(L.cur){const x=W.marks.marks.find(y=>y.id===L.cur.id);if(x&&x.end>x.t)Object.assign(L.cur,{t:x.t,end:x.end});else L.cur=null}
+ if(!L.on.size)L.cur=null;
+ if(L.on.size&&!L.timer)L.timer=setInterval(()=>wtLoopLook(W),100);else if(!L.on.size&&L.timer){clearInterval(L.timer);L.timer=0}
+ const b=W.vid.closest(".wtg");if(b)b.querySelectorAll(".wtbm").forEach(x=>x.classList.toggle("looping",L.on.size>0))}
+function wtLoopStop(W){const L=W.loop;if(!L)return;clearInterval(L.timer);W.loop=null;const b=W.vid.closest(".wtg");if(b)b.querySelectorAll(".wtbm").forEach(x=>x.classList.remove("looping"))}
+function wtLoopLook(W){const L=W.loop,v=W.vid;if(!L)return;if(!v.isConnected||W.closed){wtLoopStop(W);return}
+ if(!W.room||!W.room.amHost||v.seeking||(v.paused&&!v.ended))return;
+ const pos=v.currentTime;
+ if(L.jump){if(Math.abs(pos-L.jump.t)>1.5&&Date.now()<L.jump.until)return;L.jump=null;L.last=pos;return}
+ const last=L.last;L.last=pos;if(last==null)return;
+ const step=pos-last;if(step<=0||step>3)return; // only playing on counts, not a jump by hand
+ const stop=x=>v.duration?Math.min(x.end,v.duration-0.3):x.end,passed=x=>last<stop(x)&&pos>=stop(x);
+ const all=wtLoops(W).sort(wtLoopOrder),c=L.cur;
+ // inside the loop being played only its own end counts; elsewhere the end of any ticked loop
+ const done=c&&pos>=c.t-0.5&&last<stop(c)?(passed(c)?c:null):all.find(passed);
+ if(!done)return;
+ const next=all.find(x=>wtLoopOrder(x,done)>0)||all[0];if(next)wtLoopGo(W,next)}
 
 // "#/pop/watch/<room>": the room's window
 VIEWS.watch=V=>{const id=POP?POP.arg:S.sub;if(!POP&&!wtPhone()&&!wtTouchWeb()){ACT.popOut("watch/"+id);go("activities/media");return}

@@ -168,14 +168,19 @@ ACT.usageDisk=(a,b)=>usageOpen({kind:"disk",node:b.dataset.node||S.node,path:a})
 // ticked for removal (red), a preview and comparison panel, and a footer that removes every
 // ticked copy at once. "Open file" opens the file transfer window with the kept copy in the
 // source pane and the compared copy in the destination pane, both already selected.
-const DUP={id:"",t:0,data:null,opt:{scope:"",match:"name",min:10485760},kind:"all",smart:"oldest",cur:null,busy:false};
+const DUP={id:"",t:0,data:null,scope:"",kept:{},glow:false,opt:{match:"name",min:10485760},kind:"all",smart:"oldest",cur:null,busy:false};
 const DUPK=[["all","All"],["image","Images"],["video","Videos"],["audio","Audio"],["doc","Documents"],["archive","Archives"],["other","Other"]];
 const dupKind=n=>{const k=fkind(n);return k==="sheet"?"doc":k==="disk"?"archive":DUPK.some(x=>x[0]===k)?k:"other"};
-function toolsDupes(el,n){const nodes=S.site.nodes.filter(x=>can("files.read",x.id)),o=DUP.opt,sc=o.scope||n.id;
+// n: the device checked (Tools), or null for the whole cluster (Cluster)
+function toolsDupes(el,n){const o=DUP.opt,sc=n?n.id:"*";
+ // each place keeps its own results, so one device's list never shows under another
+ if(sc!==DUP.scope){clearTimeout(DUP.t);DUP.kept[DUP.scope]={id:DUP.id,data:DUP.data,cur:DUP.cur,smart:DUP.smart,kind:DUP.kind};Object.assign(DUP,{id:"",data:null,cur:null,smart:"oldest",kind:"all"},DUP.kept[sc],{scope:sc})}
+ const glow=!n&&DUP.glow;DUP.glow=false;
  const opt=(v,lab,sel)=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(lab)}</option>`;
  const mt=[["name","File name and size","Same name (case ignored) and the same size. Instant, from the folder indexes, so sleeping devices are included. Files that only share a name, such as many 1.jpg or index.html of different sizes, are not matched unless you allow it below."],["quick","Content: first 1 MB","Same size and the same first 1 MB (initial binary). Fast; reads only files that share their size."],["exact","Content: whole file","Same size, same first 1 MB, then the same SHA-256 checksum of the whole file. Exact, but reads every candidate in full."]];
- el.innerHTML=`<section class="card dupw"><div class="row between"><h3>Duplicate files</h3><span class="xs muted">Only published folders your account may open are searched.</span></div>
- <form class="row end duptb" id="fdup" onsubmit="return false"><label class="f">Target<select name="scope">${opt("*","Whole cluster (every device)",sc)}${nodes.map(x=>opt(x.id,x.name+" only"+(x.online?"":" (asleep)"),sc)).join("")}</select></label>
+ el.innerHTML=`<section class="card dupw${glow?" dupglow":""}"><div class="row between"><h3>Duplicate files${n?" on "+esc(n.name):" across the cluster"}</h3><span class="xs muted">Only published folders your account may open are searched.</span></div>
+ ${n?`<p class="small muted">Only files on ${esc(n.name)}${n.online?"":" (asleep)"} are compared with each other. To compare every device, use <a href="#/cluster/dupes" data-act="dupCluster">Duplicate files for the whole cluster</a>.</p>`:""}
+ <form class="row end duptb" id="fdup" onsubmit="return false">
   <label class="f">Match by<select name="match" data-change="dupMatchHint">${mt.map(m=>opt(m[0],m[1],o.match)).join("")}</select></label>
   <label class="f">Ignore files smaller than<select name="min">${[[0,"Nothing ignored"],[1024,"1 KB"],[1048576,"1 MB"],[10485760,"10 MB"],[104857600,"100 MB"],[1073741824,"1 GB"]].map(([v,l])=>opt(String(v),l,String(o.min))).join("")}</select></label>
   <label class="chk" id="dupany" title="Also group files that only share a name, even when their sizes differ (they are usually different files)" ${o.match==="name"?"":'style="display:none"'}><input type="checkbox" name="any" ${o.any?"checked":""}><span class="small">Also same name, different size</span></label>
@@ -184,14 +189,15 @@ function toolsDupes(el,n){const nodes=S.site.nodes.filter(x=>can("files.read",x.
  DUP.hints=Object.fromEntries(mt.map(m=>[m[0],m[2]]));
  if(DUP.data)dupDraw();if(DUP.id&&DUP.data&&DUP.data.state==="running")dupPoll()}
 ACT.dupMatchHint=v=>{const h=$("#dupmh");if(h.isConnected)h.textContent=(DUP.hints||{})[v]||"";const a=$("#dupany");if(a.isConnected)a.style.display=v==="name"?"":"none"};
-ACT.dupGo=async()=>{const f=formValues($("#fdup")),m=f.match||"name";
- DUP.opt={scope:f.scope,match:m,min:+f.min||0,any:!!f.any};clearTimeout(DUP.t);
- const body={scope:f.scope==="*"?"cluster":"local",node:f.scope==="*"?"":f.scope,match:m,minSize:+f.min||0,anySize:m==="name"&&!!f.any};
+ACT.dupCluster=(a,b,e)=>{if(e)e.preventDefault();DUP.glow=true;go("cluster/dupes")};
+ACT.dupGo=async()=>{const f=formValues($("#fdup")),m=f.match||"name",sc=DUP.scope;
+ DUP.opt={match:m,min:+f.min||0,any:!!f.any};clearTimeout(DUP.t);
+ const body={scope:sc==="*"?"cluster":"local",node:sc==="*"?"":sc,match:m,minSize:+f.min||0,anySize:m==="name"&&!!f.any};
  let r;try{r=await api("/api/dupes/scan","POST",body)}catch(e){toast(e.message,6000);return}
- DUP.id=r.id;DUP.cur=null;DUP.data={state:"running",phase:"Starting",groups:[]};dupDraw();dupPoll()};
+ if(sc!==DUP.scope)return;DUP.id=r.id;DUP.cur=null;DUP.data={state:"running",phase:"Starting",groups:[]};dupDraw();dupPoll()};
 ACT.dupStop=async()=>{if(!DUP.id)return;try{await api("/api/dupes/scan?id="+DUP.id,"DELETE")}catch(e){}clearTimeout(DUP.t);if(DUP.data)DUP.data.state="stopped";dupDraw()};
 async function dupPoll(){clearTimeout(DUP.t);if(!$("#dupout").isConnected)return;const id=DUP.id;
- try{const r=await api("/api/dupes/scan?id="+id);if(id!==DUP.id)return;DUP.data=r}catch(e){if(DUP.data){DUP.data.state="failed";DUP.data.error=e.message}}
+ try{const r=await api("/api/dupes/scan?id="+id);if(id!==DUP.id)return;DUP.data=r}catch(e){if(id!==DUP.id)return;if(DUP.data){DUP.data.state="failed";DUP.data.error=e.message}}
  dupDraw();if(DUP.data&&DUP.data.state==="running")DUP.t=setTimeout(dupPoll,1000)}
 const dupLoc=f=>`n/${f.node}/${f.folder}${f.path}`;
 const dupFull=f=>f.device+" › "+f.folder+f.path;
@@ -284,13 +290,14 @@ ACT.dupRemove=async()=>{if(DUP.busy)return;const list=[];dupShown().forEach(G=>G
  for(let i=0;i<list.length;i++){const[G,f]=list[i];DUP.busy=`Removing ${i+1} of ${list.length}: ${f.name}`;dupFoot();
   try{await api("/api/fs/op","POST",{op:"delete",loc:dupLoc(f)});ok++;freed+=f.size;G.files.splice(G.files.indexOf(f),1);G.rm.delete(f);G.waste=Math.max(0,G.waste-f.size);D.waste=Math.max(0,(D.waste||0)-f.size)}
   catch(e){bad.push(f.device+" › "+f.folder+f.path+": "+e.message)}}
- DUP.busy=false;D.groups=D.groups.filter(G=>G.files.length>1);if(DUP.cur&&!D.groups.includes(DUP.cur.G))DUP.cur=null;
+ DUP.busy=false;D.groups=D.groups.filter(G=>G.files.length>1);if(D!==DUP.data){dupFoot()}else{if(DUP.cur&&!D.groups.includes(DUP.cur.G))DUP.cur=null;
  if(DUP.cur&&!DUP.cur.G.files.includes(DUP.cur.f))DUP.cur.f=DUP.cur.G.files.find(f=>f!==DUP.cur.G.keep)||DUP.cur.G.keep;
- dupDraw();toast(`${ok.toLocaleString()} duplicate${ok===1?"":"s"} removed, ${bytes(freed)} freed`+(bad.length?`; ${bad.length} not removed`:""),6000);
+ dupDraw()}toast(`${ok.toLocaleString()} duplicate${ok===1?"":"s"} removed, ${bytes(freed)} freed`+(bad.length?`; ${bad.length} not removed`:""),6000);
  if(bad.length)dialog({title:"Some copies were not removed",cancel:"Close",body:`<ul class="small">${bad.slice(0,30).map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${bad.length>30?`<p class="xs muted">and ${bad.length-30} more</p>`:""}`})};
 
 (()=>{const st=document.createElement("style");st.textContent=`
 .duptb{flex-wrap:wrap;gap:10px}
+.dupglow{animation:dupglow 5s ease}@keyframes dupglow{0%,80%{box-shadow:0 0 0 2px var(--accent),0 0 18px 4px var(--accent)}100%{box-shadow:0 0 0 2px transparent,0 0 18px 4px transparent}}
 .dupres{gap:8px}.duphd p{margin:0}.dupnote{margin:0;display:flex;gap:6px;align-items:center}
 .duptools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.duptools>label{margin-left:auto}
 .dupseg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex-wrap:wrap}
@@ -336,11 +343,11 @@ function dupCmpAsk(G,focus){const D=DUP.data;if(!G||!D)return;
  if(IN_DSM){const a=G.keep,b=focus&&focus!==a?focus:G.files.find(f=>f!==a);xfFocusAsk([a,b].filter(Boolean).map(f=>({loc:dupDir(f),name:f.name})));return}
  try{localStorage.setItem("at_dupes_cmp",JSON.stringify(d))}catch(e){toast(e.message);return}
  ACT.popOut("dupes")}
-VIEWS.dupes=V=>{if(!POP){go("tools/dupes");return}
+VIEWS.dupes=V=>{if(!POP){go("cluster/dupes");return}
  document.body.classList.add("mediapop","xferpop");
  if(!DC.ev){DC.ev=1;window.addEventListener("storage",e=>{if(e.key==="at_dupes_cmp"&&e.newValue){route();try{window.focus()}catch(err){}}})}
  let d=null;try{d=JSON.parse(localStorage.getItem("at_dupes_cmp")||"null")}catch(e){}
- if(!d||!Array.isArray(d.copies)||!d.copies.length){V.innerHTML=`<div class="xw"><p class="empty" style="padding:24px">Open a set from Tools › Duplicate files to see its copies here.</p></div>`;return}
+ if(!d||!Array.isArray(d.copies)||!d.copies.length){V.innerHTML=`<div class="xw"><p class="empty" style="padding:24px">Open a set from Duplicate files to see its copies here.</p></div>`;return}
  DC.d=d;popShell();
  DC.cols=d.copies.map(c=>{const cut=c.path.lastIndexOf("/");const home=`n/${c.node}/${c.folder}${cut>0?c.path.slice(0,cut):""}`;return {c,home,loc:home,ents:[],sel:c.name,err:"",loading:true,cached:false}});
  const how=d.match==="exact"?"same SHA-256 checksum":d.match==="quick"?"same size and first 1 MB":d.same?"same name and size":"same name only, sizes differ";
