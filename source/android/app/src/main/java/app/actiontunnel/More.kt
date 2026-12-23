@@ -365,11 +365,16 @@ fun ToolsScreen() {
 
 object Notes {
     var list by mutableStateOf<List<JSONObject>>(emptyList())
-    suspend fun poll() {
+    /** The alerts in a server answer that were not dismissed on this phone, newest first. */
+    fun visible(r: JSONObject): List<JSONObject> {
         val hidden = Store.str("notes.hidden", "").split(',').filter { it.isNotEmpty() }.toSet()
         val before = Store.long("notes.before")
+        return r.a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before && it.s("key") !in ackedNow }
+    }
+    suspend fun poll() {
         val r = AppState.api("GET", "/api/notifications")
-        list = r.a("notes").objs().filter { it.s("id") !in hidden && it.l("t") > before && it.s("key") !in ackedNow }
+        list = visible(r)
+        PushService.show(AppState.ctx, list)
         acked = r.a("acked").objs()
         ackedNow = emptySet()
         val seen = Store.long("notes.seen")
@@ -389,6 +394,7 @@ object Notes {
         val k = n.s("key"); if (k.isEmpty()) return
         ackedNow = ackedNow + k
         list = list.filter { it.s("key") != k }
+        PushService.show(AppState.ctx, list)
         AppState.notesUnseen = 0
         try {
             AppState.api("POST", "/api/notifications/ack", jobj("key" to k, "type" to n.s("type"), "node" to n.s("node"), "title" to n.s("title"), "body" to n.s("body"), "level" to n.s("level")))
@@ -410,6 +416,7 @@ object Notes {
             Store.putStr("notes.hidden", (Store.str("notes.hidden", "").split(',').filter { it.isNotEmpty() } + id).takeLast(300).joinToString(","))
             list = list.filter { it.s("id") != id }
         }
+        PushService.show(AppState.ctx, list)
         AppState.notesUnseen = 0
         try { AppState.api("POST", "/api/notifications/read", if (id == null) jobj("all" to true) else jobj("ids" to org.json.JSONArray(listOf(id)))) } catch (_: Exception) {}
     }
