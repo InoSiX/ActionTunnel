@@ -232,6 +232,7 @@ fun VoiceScreen() {
                 session = fsSess,
                 name = u.s("name").substringBefore("@"),
                 codec = codec,
+                what = if (u.b("cam")) "webcam" else "screen",
                 onDismiss = { fullscreenSession = null },
             )
         }
@@ -394,6 +395,7 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
             val s = u.optLong("session")
             val codec = u.s("share")
             val name = u.s("name").substringBefore("@")
+            val what = if (u.b("cam")) "webcam" else "screen"
             val st = ScreenViewer.state(s, codec)
             Box(Modifier.fillMaxWidth().heightIn(max = 210.dp).aspectRatio(st.aspect.coerceIn(0.5f, 3f), matchHeightConstraintsFirst = false)
                 .clip(RoundedCornerShape(10.dp)).background(Color.Black).clickable { onFullscreen(s) }) {
@@ -405,7 +407,7 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
                 }
                 Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("$name's screen", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text("$name's $what", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                     IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                 }
@@ -449,7 +451,7 @@ private fun Context.findActivity(): Activity? {
 }
 
 @Composable
-private fun FullscreenShareDialog(session: Long, name: String, codec: String, onDismiss: () -> Unit) {
+private fun FullscreenShareDialog(session: Long, name: String, codec: String, what: String, onDismiss: () -> Unit) {
     val st = ScreenViewer.state(session, codec)
     val ctx = LocalContext.current
     var landscape by remember { mutableStateOf(false) }
@@ -515,7 +517,7 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, on
             }
             Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("$name's screen", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$name's $what", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton({ landscape = !landscape }) {
                     Icon(Icons.Outlined.ScreenRotation, if (landscape) "Portrait" else "Landscape", tint = Color.White)
                 }
@@ -593,7 +595,7 @@ private fun UserLine(u: JSONObject, depth: Int, now: Long, onTap: () -> Unit) {
         Text(u.s("name") + if (s == v.me) " (you)" else "", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         // 0.9.5: push to talk, sharing the screen, latency
         if (u.b("ptt")) VPill("PTT")
-        if (u.s("share").isNotEmpty()) VPill("Screen", MaterialTheme.colorScheme.primary)
+        if (u.s("share").isNotEmpty()) VPill(if (u.b("cam")) "Webcam" else "Screen", MaterialTheme.colorScheme.primary)
         val lat = if (s == v.me) v.myLat.takeIf { it > 0 } ?: u.optLong("latency") else u.optLong("latency")
         if (lat > 0) Text("$lat ms ", fontSize = 11.sp, color = when { lat < 100 -> TALK; lat < 250 -> warnC(); else -> crit() })
         if (p.mute) Icon(Icons.AutoMirrored.Outlined.VolumeOff, "Muted on this phone", Modifier.size(14.dp), tint = muted())
@@ -688,12 +690,13 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
             if (marks.isNotEmpty()) Text(marks.joinToString(" · "), fontSize = 13.sp, color = muted())
             val comment = u.s("comment").let { if (it.isNotEmpty()) androidx.core.text.HtmlCompat.fromHtml(it, 0).toString().trim() else "" }
             if (u.s("share").isNotEmpty()) {
-                Text("Sharing their screen.", fontSize = 13.sp, color = muted())
+                val what = if (u.b("cam")) "webcam" else "screen"
+                Text("Sharing their $what.", fontSize = 13.sp, color = muted())
                 if (!self && ch == v.myChannel()) {
                     val hidden = v.isShareHidden(session)
-                    MenuItem(if (hidden) "Show their screen" else "Hide their screen") { v.setShareHidden(session, !hidden); close() }
+                    MenuItem(if (hidden) "Show their $what" else "Hide their $what") { v.setShareHidden(session, !hidden); close() }
                     val soundOn = session !in v.shareSoundOff
-                    MenuItem(if (soundOn) "Turn off their screen's sound" else "Turn on their screen's sound") { v.setShareSound(session, !soundOn); close() }
+                    if (!u.b("cam")) MenuItem(if (soundOn) "Turn off their screen's sound" else "Turn on their screen's sound") { v.setShareSound(session, !soundOn); close() }
                 }
             }
             if (comment.isNotEmpty()) Text(comment, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))

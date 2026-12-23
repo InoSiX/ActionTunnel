@@ -24,7 +24,7 @@ function popTitle(){if(!POP)return"";const k=POPKINDS[POP.kind]||[cap(POP.kind),
  if(POP.kind==="xfer")return "File transfer";
  if(POP.kind==="folder")return "Files";
  if(POP.kind==="dupes")return "Copies"+(DC.d?" · "+DC.d.name:"");
- if(POP.kind==="share")return String(VK.unhex(POP.arg)).split("@")[0]+"'s screen";
+ if(POP.kind==="share")return String(VK.unhex(POP.arg)).split("@")[0]+(VK.popCam?"'s webcam":"'s screen");
  if(POP.kind==="watch")return WT.w&&WT.w.room?wtTitle(WT.w.room):"Watch Together";
  if(POP.kind==="addon"){const c=((S.conns2||{}).connectors||[]).find(x=>x.id===POP.arg);return c?c.name:"Addon"}
  if(POP.kind==="phone"){const d=(S.site.devices||[]).find(x=>x.id===POP.arg);return "Screen · "+(d?d.name.split(" (")[0]:"phone")}

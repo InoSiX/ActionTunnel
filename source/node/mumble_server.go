@@ -63,6 +63,7 @@ const (
 	usLatency = 102
 	usShare   = 103
 	usGuestBy = 104
+	usCam     = 105 // after 1.0.5: what is shared is a webcam, not the screen
 )
 
 // what everyone may do: traverse, enter, speak, whisper, text, make temporary channels
@@ -95,6 +96,7 @@ type mumbleSess struct {
 	ptt        bool                 // 0.9.5: talks by push to talk
 	lat        uint32               // 0.9.5: latency they last reported (ms)
 	share      string               // 0.9.5: the codec of the screen they share, "" when not sharing
+	cam        bool                 // the picture shared is a webcam, not the screen
 	video      bool                 // 0.9.5: shows screen shares
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
@@ -206,7 +208,7 @@ func (ms *mumbleServer) askKeyLocked(viewer, sharer *mumbleSess) {
 
 func (ms *mumbleServer) userState(s *mumbleSess) []byte {
 	b := pbuf{}.uint(1, uint64(s.id)).str(3, s.name).uint(5, uint64(s.ch)).boolean(6, s.mute).boolean(7, s.deaf).boolean(9, s.selfMute).boolean(10, s.selfDeaf)
-	b = b.boolean(usPTT, s.ptt).uint(usLatency, uint64(s.lat)).str(usShare, s.share)
+	b = b.boolean(usPTT, s.ptt).uint(usLatency, uint64(s.lat)).str(usShare, s.share).boolean(usCam, s.cam && s.share != "")
 	if s.guest != "" {
 		b = b.str(usGuestBy, s.guestBy)
 	}
@@ -799,6 +801,8 @@ func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 			}
 		case usPTT:
 			s.ptt = f.v != 0
+		case usCam:
+			s.cam = f.v != 0
 		case usShare:
 			if len(f.b) <= 40 {
 				if len(f.b) > 0 && ms.isWatchSessLocked(s) {
