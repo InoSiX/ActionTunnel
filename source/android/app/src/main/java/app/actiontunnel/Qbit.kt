@@ -1,10 +1,19 @@
 package app.actiontunnel
 
 import android.util.Base64
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -36,12 +43,14 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +94,7 @@ private val SORTS = listOf("progress" to "Progress", "name" to "Name", "added" t
 
 fun eta(sec: Long): String = if (sec <= 0 || sec >= 8640000) "∞" else dur(sec)
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
     val host = c.s("host")
@@ -133,57 +142,34 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
         if (desc) l.sortedWith(cmp.reversed()) else l.sortedWith(cmp)
     }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // status bar, as at the bottom of qBittorrent's window
+    var volumes by remember(host) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    Every(30000, host) { try { volumes = volumesOf(AppState.api("GET", "/api/metrics", null, host).a("disks").objs()) } catch (_: Exception) { } }
+    // the volume of each downloading torrent's save folder
+    val savingTo = all.filter { it.s("state") == "Downloading" }.mapNotNull { volumeFor(it.o("raw").s("savePath"), volumes) }.toSet()
+
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // every volume of the device that runs the addon; the ones being written to are highlighted
             item {
-                Card(padding = 12) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp), tint = good()); Gap(4)
-                        Text(rate(raw.d("dl")), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        if (raw.l("dlLimit") > 0) Text(" / ${bytes(raw.l("dlLimit"))}/s", color = muted(), fontSize = 12.sp)
-                        Gap(14)
-                        Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary); Gap(4)
-                        Text(rate(raw.d("ul")), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        if (raw.l("ulLimit") > 0) Text(" / ${bytes(raw.l("ulLimit"))}/s", color = muted(), fontSize = 12.sp)
-                        Spacer(Modifier.weight(1f))
-                        if (can) IconButton({ act("altSpeed", done = if (raw.b("altSpeed")) "Normal speed" else "Alternative speed on") }) {
-                            Icon(Icons.Outlined.Speed, "Alternative speed limits", tint = if (raw.b("altSpeed")) warnC() else muted())
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val tot = raw.l("diskTotal"); val free = raw.l("free")
-                        // free space as a donut (0.6.6); the disk size is known when qBittorrent runs on the device that hosts the addon
-                        Donut(if (tot > free) listOf((tot - free).toDouble() to MaterialTheme.colorScheme.primary, free.toDouble() to Color.Transparent) else listOf(1.0 to MaterialTheme.colorScheme.primary), 52.dp, if (tot > free) "${100 * free / tot}%" else "")
-                        Gap(8)
-                        Text("Free ${bytes(free)}" + (if (tot > free) " of ${bytes(tot)}" else "") + " · ${all.size} torrent${if (all.size == 1) "" else "s"}", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        if (can) Text("Limits", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).combinedClickable(onClick = { limits = true }).padding(horizontal = 4.dp))
-                    }
+                if (volumes.isEmpty()) Text("${bytes(raw.l("free"))} free", color = muted(), fontSize = 12.sp)
+                else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
+                    volumes.forEach { v -> VolumeChip(v, v.s("name") in savingTo, Modifier.weight(1f)) }
                 }
             }
-            // filters
+            // filters, on one line
             item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    STATE_FILTERS.forEach { (k, l) ->
-                        val n = when (k) { "all" -> all.size; "Completed" -> all.count { it.o("raw").d("progress") >= 1.0 }
-                            "Active" -> all.count { it.o("raw").l("dl") > 0 || it.o("raw").l("ul") > 0 }; else -> all.count { it.s("state") == k } }
-                        FilterChip(filter == k, { filter = k }, { Text("$l ($n)", fontSize = 12.sp) })
-                    }
-                }
-            }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fun count(k: String) = when (k) { "all" -> all.size; "Completed" -> all.count { it.o("raw").d("progress") >= 1.0 }
+                        "Active" -> all.count { it.o("raw").l("dl") > 0 || it.o("raw").l("ul") > 0 }; else -> all.count { it.s("state") == k } }
+                    Drop("${STATE_FILTERS.first { it.first == filter }.second} (${count(filter)})",
+                        STATE_FILTERS.map { (k, l) -> k to "$l (${count(k)})" }, Modifier.weight(1f, fill = false)) { filter = it ?: "all" }
                     val cats = raw.a("categories").strs()
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (cats.isNotEmpty()) {
-                            FilterChip(cat == null, { cat = null }, { Text("Any category", fontSize = 12.sp) })
-                            FilterChip(cat == "", { cat = "" }, { Text("None", fontSize = 12.sp) })
-                            cats.forEach { k -> FilterChip(cat == k, { cat = k }, { Text(k, fontSize = 12.sp) }) }
-                        }
-                    }
-                    IconButton({ searching = !searching; if (!searching) q = "" }) { Icon(Icons.Outlined.Search, "Search") }
+                    if (cats.isNotEmpty()) Drop(cat?.ifEmpty { "None" } ?: "Any category",
+                        listOf<Pair<String?, String>>(null to "Any category", "" to "None") + cats.map { it to it }, Modifier.weight(1f, fill = false)) { cat = it }
+                    Spacer(Modifier.weight(0.01f))
+                    IconButton({ searching = !searching; if (!searching) q = "" }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Search, "Search") }
                     Box {
-                        IconButton({ sortMenu = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
+                        IconButton({ sortMenu = true }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
                         DropdownMenu(sortMenu, { sortMenu = false }, Modifier.menuBorder()) {
                             SORTS.forEach { (k, l) -> DropdownMenuItem(text = { Text(if (k == sort) "$l ${if (desc) "↓" else "↑"}" else l) }, onClick = {
                                 if (k == sort) desc = !desc else { sort = k; desc = k in listOf("added", "size", "dl", "ul", "ratio") }
@@ -212,36 +198,48 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
             items(list, key = { it.s("id") }) { t ->
                 val r = t.o("raw"); val id = t.s("id"); val st = t.s("state"); val picked = id in sel
                 val color = when (st) { "Downloading" -> good(); "Seeding" -> MaterialTheme.colorScheme.primary; "Error" -> crit(); "Paused" -> muted(); else -> warnC() }
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface)
                     .combinedClickable(onClick = { if (sel.isNotEmpty()) { if (picked) sel.remove(id) else sel.add(id) } else detail = id },
                         onLongClick = { if (can) { if (picked) sel.remove(id) else sel.add(id) } })
-                    .padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (picked) { Icon(Icons.Outlined.CheckCircle, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary); Gap(6) }
-                        Text(t.o("cells").s("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                        if (can && sel.isEmpty()) IconButton({ act(if (st == "Paused") "resume" else "pause", listOf(id)) }, Modifier.size(36.dp)) {
-                            Icon(if (st == "Paused") Icons.Outlined.PlayArrow else Icons.Outlined.Pause, if (st == "Paused") "Resume" else "Pause", tint = muted())
+                    .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // progress ring; tapping it pauses or resumes
+                    val track = MaterialTheme.colorScheme.outlineVariant
+                    Box(Modifier.size(40.dp).clip(CircleShape).then(if (can && sel.isEmpty()) Modifier.clickable { act(if (st == "Paused") "resume" else "pause", listOf(id)) } else Modifier),
+                        contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.size(36.dp)) {
+                            val w = 3.5.dp.toPx(); val o = Offset(w / 2, w / 2); val s = Size(size.width - w, size.height - w)
+                            drawArc(track, 0f, 360f, false, o, s, style = Stroke(w))
+                            drawArc(color, -90f, (360 * r.d("progress").coerceIn(0.0, 1.0)).toFloat(), false, o, s, style = Stroke(w))
                         }
+                        Icon(if (picked) Icons.Outlined.CheckCircle else if (st == "Paused") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            if (st == "Paused") "Resume" else "Pause", Modifier.size(18.dp), tint = if (picked) MaterialTheme.colorScheme.primary else muted())
                     }
-                    Bar(r.d("progress"), 2.0)
-                    Row {
-                        Text("${st} · ${(r.d("progress") * 100).let { if (it >= 100) "100" else "%.1f".format(it) }}%", color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.weight(1f))
-                        Text(bytes(r.l("size")), color = muted(), fontSize = 12.sp)
-                    }
-                    Row {
-                        if (r.l("dl") > 0) Text("↓ ${rate(r.d("dl"))}  ", fontSize = 12.sp, color = good())
-                        if (r.l("ul") > 0) Text("↑ ${rate(r.d("ul"))}  ", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                        if (st == "Downloading") Text("${eta(r.l("eta"))} left", fontSize = 12.sp, color = muted())
-                        Spacer(Modifier.weight(1f))
-                        Text("Ratio ${"%.2f".format(r.d("ratio"))}${if (r.s("category").isNotEmpty()) " · " + r.s("category") else ""}", fontSize = 12.sp, color = muted(), maxLines = 1)
+                    Column(Modifier.weight(1f)) {
+                        Text(t.o("cells").s("name"), Modifier.basicMarquee(Int.MAX_VALUE), fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 14.sp)
+                        val pc = r.d("progress") * 100
+                        val parts = listOfNotNull(
+                            if (pc >= 100) st else "$st ${"%.1f".format(pc)}%",
+                            if (r.l("dl") > 0) "↓ ${rate(r.d("dl"))}" else null,
+                            if (r.l("ul") > 0) "↑ ${rate(r.d("ul"))}" else null,
+                            if (st == "Downloading") "${eta(r.l("eta"))} left" else null,
+                            bytes(r.l("size")), "Ratio ${"%.2f".format(r.d("ratio"))}", r.s("category").ifEmpty { null })
+                        Text(parts.joinToString(" · "), Modifier.basicMarquee(Int.MAX_VALUE), color = color, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
         }
-        if (can) FloatingActionButton({ add = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp), containerColor = MaterialTheme.colorScheme.primary) {
-            Icon(Icons.Outlined.Add, "Add a torrent")
+        if (can) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ToolButton(Icons.Outlined.PlayArrow, "Resume all") { act("resumeAll", done = "Resumed all") }
+            ToolButton(Icons.Outlined.Pause, "Pause all") { act("pauseAll", done = "Paused all") }
+            // a ring in the text colour, so the button stands out
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                FloatingActionButton({ add = true }, Modifier.size(50.dp).border(2.dp, MaterialTheme.colorScheme.onSurface, FloatingActionButtonDefaults.shape),
+                    containerColor = MaterialTheme.colorScheme.primary) { Icon(Icons.Outlined.Add, "Add a torrent") }
+            }
+            ToolButton(Icons.Outlined.Speed, "Alt speed", if (raw.b("altSpeed")) warnC() else MaterialTheme.colorScheme.onSurface) {
+                act("altSpeed", done = if (raw.b("altSpeed")) "Normal speed" else "Alternative speed on") }
+            ToolButton(Icons.Outlined.Tune, "Limits") { limits = true }
         }
     }
 
@@ -265,6 +263,74 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
         }, dismissButton = { TextButton({ remove = null }) { Text("Cancel") } })
     }
 }
+
+/** Download and upload speed, for the far right of the screen's title row. */
+@Composable
+fun QbitRates(raw: JSONObject) = Column(Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End) {
+    Text("↓ ${rate(raw.d("dl"))}", color = good(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Text("↑ ${rate(raw.d("ul"))}", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+}
+
+// as on the desktop screen: where the host has /volumeN folders (a Synology NAS, with its USB
+// and eSATA volumes) only those count; boot partitions never do
+private fun volumesOf(disks: List<JSONObject>): List<JSONObject> {
+    val d = disks.filter { it.d("total") > 0 && !Regex("^/boot(/|$)").containsMatchIn(it.s("name")) }
+    return d.filter { Regex("^/volume(USB|SATA)?\\d").containsMatchIn(it.s("name")) }.ifEmpty { d }.sortedBy { it.s("name") }
+}
+
+/** The name of the volume a folder is on: the longest mount that holds it. */
+private fun volumeFor(path: String, volumes: List<JSONObject>): String? {
+    fun norm(p: String) = p.replace('\\', '/').trimEnd('/').let { if (Regex("^[A-Za-z]:").containsMatchIn(it)) it.lowercase() else it }
+    val p = norm(path) + "/"
+    return volumes.filter { p.startsWith(norm(it.s("name")) + "/") }.maxByOrNull { norm(it.s("name")).length }?.s("name")
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VolumeChip(v: JSONObject, saving: Boolean, modifier: Modifier) {
+    val total = v.d("total"); val used = total - v.d("free"); val p = used / total
+    val name = v.s("name").let { n -> if (n.startsWith("/volume")) n.drop(1).substringBefore('/') else n.trimEnd('\\').ifEmpty { "/" } }
+    val arc = if (p > 0.95) crit() else if (p > 0.85) warnC() else MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val shape = RoundedCornerShape(12.dp)
+    Row(modifier.clip(shape).background(if (saving) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface)
+        .then(if (saving) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(24.dp)) {
+            val w = 4.dp.toPx(); val o = Offset(w / 2, w / 2); val s = Size(size.width - w, size.height - w)
+            drawArc(track, 0f, 360f, false, o, s, style = Stroke(w))
+            drawArc(arc, -90f, (360 * p).toFloat(), false, o, s, style = Stroke(w))
+        }
+        Gap(8)
+        Column {
+            Text(if (saving) "$name · saving" else name, Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("${bytes(used)} of ${bytes(total)}", Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 11.sp, color = muted(), maxLines = 1)
+        }
+    }
+}
+
+/** A button that shows the current choice and opens the list of choices. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun <T> Drop(shown: String, options: List<Pair<T, String>>, modifier: Modifier, pick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton({ open = true }, contentPadding = PaddingValues(horizontal = 10.dp), shape = RoundedCornerShape(8.dp)) {
+            Text("$shown ▾", Modifier.basicMarquee(Int.MAX_VALUE), fontSize = 12.sp, maxLines = 1)
+        }
+        DropdownMenu(open, { open = false }, Modifier.menuBorder()) {
+            options.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { open = false; pick(k) }) }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) =
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(22.dp), tint = tint)
+        Text(label, fontSize = 10.sp, color = muted(), maxLines = 1)
+    }
 
 @Composable
 private fun TorrentDialog(t: JSONObject, cid: String, host: String, cats: List<String>, can: Boolean, onDismiss: () -> Unit, act: (String, JSONObject) -> Unit, onRemove: () -> Unit) {

@@ -78,7 +78,11 @@ fun ConnectorsScreen() {
         val qhost = AppState.nodeObj(c.s("host"))
         val stale = qhost != null && !qhost.b("online")
         Column(Modifier.fillMaxSize()) {
-            if (list.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+            // the screen's title row: the addons on the left, qBittorrent's transfer rates at the far right
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Tabs(list.map { it.s("id") to it.s("name") }, cur) { cur = it } }
+                QbitRates(view.o("raw"))
+            }
             // 0.7.5: the host is offline, so this is the last picture, not live numbers: say so plainly
             if (stale) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Banner("${offLabel(qhost!!).uppercase()} · ${qhost!!.s("name")} is ${offLabel(qhost!!).lowercase()}. These are the last numbers, from ${ago(at)}; nothing here changes until it is back.", crit()) {
