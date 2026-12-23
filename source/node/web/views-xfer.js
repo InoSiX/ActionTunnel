@@ -644,9 +644,9 @@ body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;disp
 .xcrumbs{display:flex;align-items:center;min-width:0;flex:1;overflow:hidden;white-space:nowrap}.xcs{color:var(--xmuted);display:inline-flex;flex:none}
 .xcrumb{border:0;background:none;color:var(--xtext);padding:3px 6px;border-radius:5px;display:inline-flex;align-items:center;gap:6px;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.xcrumb:hover,.xcrumb.xover{background:var(--xhov)}.xcrumb{flex:0 1000 auto;white-space:nowrap}.xcrumb:last-child{font-weight:600;flex:0 1 auto}.xcs{flex:none}
 .xnote{font-size:12px;color:var(--warn);overflow-wrap:anywhere;background:rgba(243,198,107,.08);padding:6px 12px;border-bottom:1px solid var(--xline)}
-.xbody{flex:1;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--z) + 36px),1fr));align-content:start;gap:4px;outline:0}
+.xbody{flex:1;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--z) + 36px),1fr));align-content:start;gap:22px 28px;outline:0}
 .xbody>.empty{grid-column:1/-1;color:var(--xmuted)}
-.xtile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 4px 6px;border-radius:6px;border:1px solid transparent;text-align:center;min-width:0;cursor:default}
+.xtile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 4px 6px;border-radius:6px;border:1px solid transparent;text-align:center;min-width:0;cursor:default;justify-self:center;width:100%;max-width:calc(var(--z) + 24px)}
 .xtile:hover{background:var(--xhov)}.xt.sel{background:var(--xsel);border-color:var(--xselb)}.xt.xflash{animation:xflash .8s ease-in-out 3}@keyframes xflash{50%{box-shadow:0 0 0 3px var(--accent)}}.xt.xover{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
 .xic{display:flex;align-items:center;justify-content:center;width:100%}
 .xnm{font-size:12.5px;line-height:1.3;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}.xsub{font-size:11px;color:var(--xmuted);margin-top:-4px}
@@ -655,7 +655,7 @@ body.popwin #popbar .pbtools button.pbpub{width:auto;padding:0 12px;gap:6px;disp
 .xpage::before{content:"";position:absolute;right:0;top:0;width:24%;height:18%;background:linear-gradient(225deg,transparent 50%,#b9c1cc 50%);border-radius:0 0 0 3px}
 .xpage b{font-size:9px;font-weight:700;color:#fff;background:var(--k);padding:1px 4px;border-radius:3px;max-width:90%;overflow:hidden}.xpk{display:inline-flex}
 .xdev{display:inline-flex;color:#8fc1ff}.xdev.off{opacity:.45}
-.xbody.list{display:flex;flex-direction:column;gap:0;padding:4px 6px}
+.xbody.list{display:flex;flex-direction:column;gap:0;padding:4px 28px 4px 6px}.xbody.list .xrow:not(.xhead){flex:none;margin-top:8px}
 .xpane{container-type:inline-size}.xrow{display:grid;grid-template-columns:26px minmax(0,1fr) 56px 72px 96px;align-items:center;gap:8px;height:30px;padding:0 6px;border-radius:5px;border:1px solid transparent;font-size:12.5px}
 .xrow.xhead{color:var(--xmuted);font-size:11.5px;height:26px;border-bottom:1px solid var(--xline);border-radius:0;position:sticky;top:-4px;background:var(--xpane);z-index:1}.xrow .r{text-align:right}.xrow .xic{justify-content:center}
 .xrow .xpage b{display:none}
