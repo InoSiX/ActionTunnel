@@ -59,6 +59,9 @@ var depCatalog = []depSpec{
 	// after 1.0.2: Windows cannot add a game controller without a driver; ViGEmBus is the one game
 	// streaming tools use (its project is retired; 1.22.0 is its last, signed release)
 	{ID: "vigembus", Name: "ViGEmBus", Adds: "Game controllers of Remote screen viewers and Play Together guests appear on this PC as Xbox controllers", Lic: "BSD-3-Clause", URL: "https://github.com/nefarius/ViGEmBus/releases", OS: []string{"windows"}, Optional: true},
+	// Remote screen sound while the PC's TV is off (VirtualSpeaker.cs). Its licence does not let
+	// another program's installer run its setup, so it is installed by hand.
+	{ID: "vbcable", Name: "VB-CABLE", Adds: "Remote screen sound while this PC's TV or speakers are off (a virtual speaker)", Lic: "Donationware", URL: "https://vb-audio.com/Cable/", OS: []string{"windows"}, Optional: true},
 	{ID: "avnc", Name: "AVNC", Adds: "VNC remote desktop on the phone", Lic: "GPL", URL: "https://play.google.com/store/apps/details?id=com.gaurav.avnc", OS: []string{"android"}},
 }
 
@@ -316,6 +319,9 @@ func (a *App) depState(d *depSpec) (installed bool, detail string, canInstall bo
 	case "usbipwin2":
 		installed = usbipWin2Installed()
 		canInstall = runtime.GOOS == "windows"
+	case "vbcable":
+		installed = vbCableInstalled()
+		why = "Download it from vb-audio.com, run VBCABLE_Setup_x64.exe as administrator, restart the PC, then check that your usual speaker and microphone are still the defaults"
 	case "vigembus":
 		installed = vigemInstalled()
 		canInstall = runtime.GOOS == "windows"

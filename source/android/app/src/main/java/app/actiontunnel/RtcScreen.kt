@@ -182,9 +182,11 @@ object RtcLib {
             .createPeerConnectionFactory().also { f = it }
     }
 
+    // factory() first: before WebRTC is initialised the list cannot be read. No H.265: the phone has a
+    // decoder, but this WebRTC build assembles no H.265 pictures from the network (a black screen).
     /** 0.9.3: the video codecs this phone decodes ("h264", "vp8", "vp9", "av1"). */
     val decodes: Set<String> by lazy {
-        try { DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() } catch (_: Throwable) { setOf("h264") }
+        try { factory(AppState.ctx); DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() - "h265" } catch (_: Throwable) { setOf("h264") }
     }
 }
 
@@ -214,6 +216,9 @@ object RtcPrefs {
     var sound: Boolean get() = p.getBoolean("sound", true); set(v) { p.edit().putBoolean("sound", v).apply() }
     var mute: Boolean get() = p.getBoolean("mute", false); set(v) { p.edit().putBoolean("mute", v).apply() }
     var vol: Int get() = p.getInt("vol", 80); set(v) { p.edit().putInt("vol", v).apply() }
+
+    /** How the picture fills the phone's screen, scaled here: "fit" (default), "stretch" or "fill" (crops). */
+    var fit: String get() = p.getString("fit", "fit") ?: "fit"; set(v) { p.edit().putString("fit", v).apply() }
 
     fun preset(o: JSONObject): JSONObject {
         val (f, w, q) = when (q) { "l" -> Triple(10, 1280, 45); "h" -> Triple(30, 2560, 75); "x" -> Triple(30, 3840, 90); else -> Triple(24, 1600, 60) }
@@ -251,6 +256,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     var pcCodecs by mutableStateOf(listOf("h264"))
     /** 1.0.2: the PC's sound */
     val soundOn = RtcPrefs.sound
+    var fit by mutableStateOf(RtcPrefs.fit)
     var muted by mutableStateOf(RtcPrefs.mute)
     var vol by mutableIntStateOf(RtcPrefs.vol)
     var soundWhy by mutableStateOf("")
@@ -733,11 +739,14 @@ private fun RtcPicture(s: RtcSession) {
     var pan by remember { mutableStateOf(Offset.Zero) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    fun fit(): Rect {
+    /** Where the picture shows; [keep]: in its own shape, whatever the choice. */
+    fun fit(keep: Boolean = false): Rect {
         val bw = box.width.toFloat(); val bh = box.height.toFloat()
         if (s.picW <= 0 || s.picH <= 0 || bw <= 0f) return Rect(0f, 0f, bw, bh)
-        val sc = min(bw / s.picW, bh / s.picH)
-        val fw = s.picW * sc; val fh = s.picH * sc
+        val sx = bw / s.picW; val sy = bh / s.picH
+        val mode = if (keep) "fit" else s.fit
+        val fw = s.picW * when (mode) { "stretch" -> sx; "fill" -> maxOf(sx, sy); else -> min(sx, sy) }
+        val fh = s.picH * when (mode) { "stretch" -> sy; "fill" -> maxOf(sx, sy); else -> min(sx, sy) }
         return Rect((bw - fw) / 2, (bh - fh) / 2, (bw + fw) / 2, (bh + fh) / 2)
     }
     fun norm(p: Offset): Offset {
@@ -809,8 +818,10 @@ private fun RtcPicture(s: RtcSession) {
         }
     }) {
         Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y; transformOrigin = TransformOrigin(0f, 0f) }) {
-            val r = fit()
+            // the view keeps the picture's shape (its renderer crops otherwise) and is scaled to the chosen size
+            val r = fit(keep = true); val shown = fit()
             val pic = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }.size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+                .graphicsLayer { if (r.width > 0f && r.height > 0f) { scaleX = shown.width / r.width; scaleY = shown.height / r.height } }
             val t = s.track
             if (t != null && s.askedVideo) androidx.compose.runtime.key(t) {
                 AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
@@ -888,6 +899,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
     fun why(k: String): String? {
         val c = RtcCodecs.wire(k)
         if (k == "p" || k == "vs") return null
+        if (c == "h265" && c !in RtcLib.decodes) return "this app cannot play H.265 yet (a browser or the Windows app can)"
         if (c !in RtcLib.decodes) return "this phone can't decode ${RtcCodecs.name(c)}"
         if (c !in s.pcCodecs) return s.codecWhy[c]?.takeIf { it.isNotEmpty() }
             ?: if (c == "h265") "the PC's graphics card has no H.265 encoder" else if (!s.pcFfmpeg) "needs ffmpeg on the PC (Deployment › Programs)" else "the PC's encoder check failed"
@@ -901,7 +913,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
                 RtcOpt("av1", "Video · AV1", "Fewest bits for the same picture (ffmpeg on the PC)", why("av1")),
                 RtcOpt("vp9", "Video · VP9", "Fewer bits than H.264 (ffmpeg on the PC)", why("vp9")),
                 RtcOpt("vp8", "Video · VP8", "Works almost everywhere (ffmpeg on the PC)", why("vp8")),
-                RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), codec) { codec = it }
+                RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), if (codec == "hs" && why("hs") != null) "vs" else codec) { codec = it }
             RtcDrop("Frame rate", listOf(
                 RtcOpt("60", "60 fps, steady", "Stays at 60 even when the screen is still (recommended)"),
                 RtcOpt("eco", "Eco · 30 fps, steady", "Never drops below 30; about half the work of 60"),
@@ -909,6 +921,8 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
                 RtcOpt("auto", "By quality · 10 to 30 fps", "Set by the quality below, sent when the screen changes")), rate) { rate = it; RtcPrefs.rate = it; s.quality() }
             RtcDrop("Quality", listOf(
                 RtcOpt("l", "Low (slow connection)"), RtcOpt("m", "Medium"), RtcOpt("h", "High"), RtcOpt("x", "Very high (full size)")), q) { q = it; RtcPrefs.q = it; s.quality() }
+            RtcDrop("Picture size", listOf(RtcOpt("fit", "Fit the screen"), RtcOpt("stretch", "Stretch to fill"), RtcOpt("fill", "Zoom to fill", "Crops the edges")),
+                s.fit) { s.fit = it; RtcPrefs.fit = it }
             // 1.0.2: the PC's sound (what its speakers play; they keep playing)
             RtcDrop("Sound", listOf(RtcOpt("on", "Play the PC's sound"), RtcOpt("off", "Off")), if (sound) "on" else "off") { sound = it == "on" }
             if (sound && s.soundOn) {

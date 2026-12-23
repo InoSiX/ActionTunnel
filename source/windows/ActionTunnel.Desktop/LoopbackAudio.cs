@@ -39,8 +39,11 @@ namespace ActionTunnel.Desktop
         {
             // Keep Concentus types out of this method so a missing/mismatched DLL or JIT failure
             // is caught here instead of terminating ActionTunnel.Desktop.exe on this background thread.
+            // with VB-CABLE installed, the sound goes through it so a TV that is off still gives sound
+            VirtualSpeaker.Acquire();
             try { RunLoop(); }
             catch (Exception e) { Error = "Opus: " + e.Message; }
+            finally { VirtualSpeaker.Release(); }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -117,8 +120,8 @@ namespace ActionTunnel.Desktop
             }
         }
 
-        /// <summary>One opening of the default speakers in loopback, giving 48 kHz stereo floats.</summary>
-        sealed class Capture : IDisposable
+        /// <summary>One opening of the default speakers (or the named output) in loopback, giving 48 kHz stereo floats.</summary>
+        internal sealed class Capture : IDisposable
         {
             readonly IMMDeviceEnumerator en;
             readonly IMMDevice dev;
@@ -132,10 +135,11 @@ namespace ActionTunnel.Desktop
             float[] outBuf = new float[Rate * 2];
             readonly Stopwatch since = Stopwatch.StartNew();
 
-            public Capture()
+            public Capture(string device = null)
             {
                 en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
-                Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out dev));
+                if (device == null) Check(en.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out dev));
+                else Check(en.GetDevice(device, out dev));
                 dev.GetId(out id);
                 var iid = typeof(IAudioClient).GUID;
                 Check(dev.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var o));
@@ -264,26 +268,48 @@ namespace ActionTunnel.Desktop
         // ---------- Core Audio (WASAPI) ----------
 
         [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-        class MMDeviceEnumeratorCo { }
+        internal class MMDeviceEnumeratorCo { }
 
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDeviceEnumerator
+        internal interface IMMDeviceEnumerator
         {
-            [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+            [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
             [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+            [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+        }
+
+        [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IMMDeviceCollection
+        {
+            [PreserveSig] int GetCount(out int count);
+            [PreserveSig] int Item(int index, out IMMDevice device);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct PropertyKey { public Guid fmtid; public int pid; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct PropVariant { public ushort vt, r1, r2, r3; public IntPtr p, p2; }
+
+        [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IPropertyStore
+        {
+            [PreserveSig] int GetCount(out int count);
+            [PreserveSig] int GetAt(int index, out PropertyKey key);
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
         }
 
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IMMDevice
+        internal interface IMMDevice
         {
             [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
-            [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+            [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore store);
             [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
             [PreserveSig] int GetState(out int state);
         }
 
         [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioClient
+        internal interface IAudioClient
         {
             [PreserveSig] int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
             [PreserveSig] int GetBufferSize(out uint frames);
@@ -300,7 +326,7 @@ namespace ActionTunnel.Desktop
         }
 
         [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IAudioCaptureClient
+        internal interface IAudioCaptureClient
         {
             [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devicePosition, out ulong qpcPosition);
             [PreserveSig] int ReleaseBuffer(uint frames);

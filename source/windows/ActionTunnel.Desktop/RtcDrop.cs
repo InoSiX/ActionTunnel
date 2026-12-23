@@ -460,7 +460,7 @@ namespace ActionTunnel.Desktop
             public TargetForm(Screen s)
             {
                 screen = s;
-                Text = "Send to viewer";
+                Text = "Transfer to host";
                 ShowInTaskbar = false;
                 Place(false);
                 Load += async (o, e) =>
@@ -480,7 +480,7 @@ namespace ActionTunnel.Desktop
             {
                 open = show;
                 var k = DeviceDpi / 96.0;
-                var size = show ? new Size((int)(250 * k), (int)(230 * k)) : new Size((int)(26 * k), (int)(96 * k));
+                var size = show ? new Size((int)(250 * k), (int)(230 * k)) : new Size((int)(30 * k), (int)(48 * k));
                 var a = screen.WorkingArea;
                 Bounds = new Rectangle(a.Right - size.Width, a.Y + (a.Height - size.Height) / 2, size.Width, size.Height);
             }

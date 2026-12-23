@@ -63,22 +63,31 @@ const TOKEN=location.hash.slice(1)||sessionStorage.getItem("at_wg_tok")||"";try{
 // persistent per-device id so opening the same link again on this device replaces the old session instead of duplicating it
 function getDevId(){try{let d=localStorage.getItem("at_device_id")||"";if(!/^[a-f0-9]{16,64}$/i.test(d)){const b=new Uint8Array(16);crypto.getRandomValues(b);d=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("at_device_id",d)}return d}catch(_){return""}}
 const DEV_ID=getDevId();
-const W={sid:sessionStorage.getItem("at_wg_sid")||"",name:localStorage.getItem("at_guest_name")||"",room:null,ver:0,off:0,seq:0,msgs:[],loc:null,err:"",ended:"",joining:false,voice:false,voiceLeft:false,userLeft:false,rejoining:false,vLat:0};
+const W={sid:sessionStorage.getItem("at_wg_sid")||"",name:localStorage.getItem("at_guest_name")||"",room:null,ver:0,off:0,seq:0,msgs:[],loc:null,err:"",ended:"",joining:false,voice:false,voiceLeft:false,userLeft:false,rejoinP:null,vLat:0};
 const keyName=c=>({MouseMiddle:"Middle mouse button",Mouse4:"Mouse button 4",Mouse5:"Mouse button 5",Space:"Space bar",ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",AltLeft:"Left Alt",AltRight:"Right Alt",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",CapsLock:"Caps Lock",Backquote:"` (backquote)"})[c]||String(c).replace(/^Key/,"").replace(/^Digit/,"").replace(/^Numpad/,"Numpad ");
 const mouseCode=b=>({1:"MouseMiddle",3:"Mouse4",4:"Mouse5"})[b]||"";
 async function call(op,method,body,q){const h={"Content-Type":"application/json"};if(W.sid)h["X-AT-Guest"]=W.sid;
- const r=await fetch("/api/guest/watch/"+op+(q?"?"+q:""),{method:method||"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
- let j={};try{j=await r.json()}catch(_){}if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.status=r.status;e.data=j;throw e}return j}
+ const sid=W.sid,r=await fetch("/api/guest/watch/"+op+(q?"?"+q:""),{method:method||"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
+ let j={};try{j=await r.json()}catch(_){}if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.status=r.status;e.data=j;e.sid=sid;throw e}return j}
+// what went wrong on this guest's screen goes into the device's log (a phone's console cannot be read)
+function note(m){if(!W.sid||(W.notes=(W.notes||0)+1)>40)return;call("note","POST",{text:String(m).slice(0,300)}).catch(()=>{})}
+const vstate=v=>`ready=${v.readyState} net=${v.networkState} err=${v.error?v.error.code:0} t=${v.currentTime.toFixed(1)} mse=${W.mse?1:0} ${W.room&&W.room.name||""}`;
 function gone(why,permanent){if(W.ended)return;if(W.mse){W.mse.stop();W.mse=null}W.gen=(W.gen||0)+1;clearInterval(W.ts);clearTimeout(W.startT);leaveVoice();W.ended=why||"You are no longer in the room.";W.sid="";W.userLeft=!!permanent;try{sessionStorage.removeItem("at_wg_sid")}catch(_){}
  const v=$("video");if(v){try{v.pause()}catch(_){}v.removeAttribute("src");v.load()}draw()}
-// if mobile OS suspended this tab long enough for the server to prune the session, silently rejoin instead of kicking
-async function tryRejoin(msg,errObj){
- if(W.userLeft||W.ended||W.rejoining||!TOKEN||!W.name)return gone(msg);
+// if mobile OS suspended this tab long enough for the server to prune the session, silently rejoin instead of kicking.
+// The room and chat loops both hear of it: they share one rejoin, and an answer to a request made
+// under an earlier session id says nothing about the present one (1.0.3: either ended the page).
+function tryRejoin(msg,errObj){
+ if(W.rejoinP)return W.rejoinP;
+ if(errObj&&errObj.sid&&W.sid&&errObj.sid!==W.sid)return Promise.resolve(true);
  const data=(errObj&&errObj.data)||{};
- if(data.kicked||data.ended)return gone(msg,true);
- W.rejoining=true;
- try{const j=await call("join","POST",{token:TOKEN,name:W.name,devId:DEV_ID});W.sid=j.sid;W.name=j.name;try{sessionStorage.setItem("at_wg_sid",j.sid)}catch(_){}W.rejoining=false;W.ver=0;apply(j.room);if(!W.voiceLeft&&!W.voice)voiceJoin();return true}
- catch(e){W.rejoining=false;return gone(e.message||msg)}}
+ if(W.userLeft||W.ended||!TOKEN||!W.name||data.kicked||data.ended){gone(msg,!!(data.kicked||data.ended));return Promise.resolve(false)}
+ return W.rejoinP=(async()=>{
+  try{const j=await call("join","POST",{token:TOKEN,name:W.name,devId:DEV_ID});W.sid=j.sid;W.name=j.name;try{sessionStorage.setItem("at_wg_sid",j.sid)}catch(_){}
+   // the picture's and voice's addresses carried the old session id: both start again
+   W.ver=0;W.loc=null;leaveVoice();apply(j.room);if(!W.voiceLeft)voiceJoin();note("rejoined after: "+msg);return true}
+  catch(e){gone(e.message||msg);return false}
+  finally{W.rejoinP=null}})()}
 
 function draw(){const el=$("#app");
  if(W.ended){el.innerHTML=`<div class="card" style="max-width:480px;margin:8vh auto 0;padding:20px"><h1>Watch Together</h1><p>${esc(W.ended)}</p>${TOKEN?`<button class="btn" id="again">Join again</button>`:""}</div>`;
@@ -104,9 +113,9 @@ function draw(){const el=$("#app");
  v.addEventListener("timeupdate",()=>{if(W.ended)return;$("#pos").textContent=fmt(v.currentTime)+(v.duration?" / "+fmt(v.duration):"")});
  v.addEventListener("loadedmetadata",()=>{if(!W.mse)codecShow(null,W.room&&W.room.name);follow(true)});
  v.addEventListener("seeking",()=>{W.seekAt=performance.now()});v.addEventListener("seeked",()=>{if(W.seekAt)W.seekMs=Math.round(performance.now()-W.seekAt);W.seekAt=0});
- const cant=m=>{W.lastErr=m;const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
+ const cant=m=>{W.lastErr=m;note("cannot play: "+m+" "+vstate(v));const c=$("#cover");if(!c)return;c.style.display="";c.innerHTML=`<p class="small">This file cannot be played in this browser${m?": "+esc(m):""}.</p><p class="xs muted">Chat and voice still work.</p>`};
  // 0.9.5b: only when the browser gives up on the file does the device that has it convert it as it plays
- v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;
+ v.addEventListener("error",()=>{if(W.ended||!W.room||!W.room.loc||!v.getAttribute("src"))return;note("video error: "+vstate(v));
   if(!W.mse&&MSC){const c=$("#cover");c.style.display="";c.innerHTML='<p class="small"><span class="spin"></span> Converting this file for your browser…</p>';
    const loc=W.loc;W.mse=mse(v,"/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&play=1&v="+encodeURIComponent(loc),e=>{if(W.loc===loc)cant(e.message)},{onInfo:i=>codecShow(i,W.room&&W.room.name)});v.addEventListener("loadedmetadata",()=>{if(W.loc===loc)c.style.display="none"},{once:true});return}
   cant(MSC?v.error&&v.error.message:"it needs converting, and this browser cannot take a converted stream (on an iPhone, update to iOS 17.1 or later)")});
@@ -127,7 +136,11 @@ function draw(){const el=$("#app");
  $("#bye").onclick=async()=>{W.userLeft=true;try{await call("leave","POST",{})}catch(_){}leaveVoice();gone("You left the room.",true)};
  $("#say").onsubmit=e=>{e.preventDefault();const i=$("#tin"),t=i.value.trim();if(!t)return;i.value="";call("chat","POST",{text:t}).catch(x=>{if(x.status===410)tryRejoin(x.message,x)})};
  // the tap is what lets a phone play with sound: play() inside it, then the room's timeline is followed
- $("#cover").onclick=e=>{if(e.target.closest("#go")){$("#cover").style.display="none";W.tapped=true;const p=v.play();if(p&&p.catch)p.catch(()=>{});follow(true)}};
+ // after the tap a spinner stays until there is a picture, instead of a black box
+ const shown=()=>{if($("#wait"))$("#cover").style.display="none"};v.addEventListener("loadeddata",shown);v.addEventListener("playing",shown);
+ $("#cover").onclick=e=>{if(e.target.closest("#go")){const c=$("#cover");W.tapped=true;const p=v.play();if(p&&p.catch)p.catch(()=>{});
+  if(v.readyState>=2)c.style.display="none";else{c.innerHTML='<p class="small" id="wait"><span class="spin"></span> Loading the video…</p>';const loc=W.loc;setTimeout(()=>{if(W.loc===loc&&$("#wait"))note("still no picture 15 s after the tap: "+vstate(v))},15000)}
+  follow(true)}};
  voiceDraw();load();head();roomLoop();chatLoop();clock();W.ts=setInterval(()=>follow(false),500);
  // Auto-place guests into voice when they join Watch Together
  if(!W.voiceLeft&&!W.voice)voiceJoin()}
@@ -139,7 +152,11 @@ function head(){const r=W.room;if(!r||!$("#ttl"))return;$("#ttl").textContent=(r
 async function join(){W.joining=true;W.userLeft=false;W.err="";draw();
  try{const j=await call("join","POST",{token:TOKEN,name:W.name,devId:DEV_ID});W.sid=j.sid;W.name=j.name;try{sessionStorage.setItem("at_wg_sid",j.sid)}catch(_){}W.joining=false;apply(j.room)}
  catch(e){W.joining=false;W.err=e.message;draw()}}
-async function resume(){W.joining=true;try{const r=await call("room","GET",null,"ver=0&wait=0");W.joining=false;apply(r)}catch(e){W.joining=false;W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}draw()}}
+// after a reload of the tab (iPhones reload pages on their own): back into the room. A network hiccup
+// is waited out; a session the server no longer has is replaced by joining again
+async function resume(){W.joining=true;try{const r=await call("room","GET",null,"ver=0&wait=0");W.joining=false;apply(r);note("page reloaded")}
+ catch(e){if(e.status!==410&&e.status!==403){setTimeout(resume,3000);return}
+  const again=e.status===410&&!(e.data&&e.data.ended)&&TOKEN&&W.name;W.joining=false;W.sid="";try{sessionStorage.removeItem("at_wg_sid")}catch(_){}if(again)join();else{W.err=e.message;draw()}}}
 function apply(r){if(!r||(W.room&&r.ver<W.ver))return;const first=!W.room;W.room=r;W.ver=r.ver;if(first){draw();return}if(r.loc!==W.loc)load();head();follow(true)}
 
 async function roomLoop(){const gen=W.gen;while(!W.ended&&gen===W.gen){let r;
@@ -167,7 +184,7 @@ function codecShow(info,name){const el=$("#wtcodec");if(!el)return;
   if(!p.video)label=`Audio · ${info.am==="c"?"Copy":acOut.toUpperCase()}`}
  if(info.type)lines.push("Stream: "+info.type);
  el.hidden=!label;el.textContent=label;el.title=lines.join("\n")}
-function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;if(W.mse){W.mse.stop();W.mse=null}codecShow(undefined);const art=st.querySelector(".art");if(art)art.remove();
+function load(){const r=W.room,v=$("video"),c=$("#cover"),st=$("#stage");W.loc=r.loc;W.jumpAt=0;W.led="";if(W.mse){W.mse.stop();W.mse=null}codecShow(undefined);const art=st.querySelector(".art");if(art)art.remove();
  if(!r.loc){try{v.pause()}catch(_){}v.removeAttribute("src");v.load();c.style.display="";c.innerHTML=`<p><span class="spin"></span></p><p class="small">Waiting for <b>${esc((r.host||"").split("@")[0])}</b>, who hosts the room, to choose what to play.</p><p class="xs muted">Chat and voice work meanwhile.</p>`;return}
  v.src="/api/guest/watch/media?sid="+encodeURIComponent(W.sid)+"&v="+encodeURIComponent(r.loc);W.loadAt=Date.now();W.nudged=false;
  if(isAudio(r.name))st.insertAdjacentHTML("afterbegin",`<div class="art"><span style="font-size:56px">♪</span><b>${esc(r.name)}</b></div>`);
@@ -181,12 +198,17 @@ function follow(force){const r=W.room,v=$("video");if(!r||!v||W.ended||!r.loc)re
  if(!v.readyState&&!force)return;
  const rt=r.rate||1,now=Date.now()+(W.off||0),wait=r.playing?r.at-now:0,target=r.pos+(r.playing?Math.max(0,(now-r.at)/1000)*rt:0);
  const jump=t=>{if(!v.readyState||v.seeking||(v.duration&&t>=v.duration))return;v.currentTime=t};
- const hold=()=>{if(!v.paused)v.pause()};
+ // (a video with nothing loaded yet is left alone: pausing it stops an iPhone from loading it)
+ const hold=()=>{if(!v.paused&&v.readyState>=2)v.pause()};
  if(r.playing&&wait>25){hold();if(Math.abs(v.currentTime-r.pos)>0.05)jump(r.pos);v.playbackRate=rt;
   if(W.startFor!==r.ver+":"+r.at){W.startFor=r.ver+":"+r.at;clearTimeout(W.startT);W.startT=setTimeout(()=>{if(W.room===r)follow(true)},wait)}return}
  if(!r.playing){hold();if(Math.abs(v.currentTime-target)>0.25)jump(target);if(v.playbackRate!==rt)v.playbackRate=rt;return}
  const diff=target-v.currentTime;if(v.duration&&target>=v.duration){hold();return}
- let want=rt;if(Math.abs(diff)>1)jump(target);else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
+ // 1.0.3: catching up. A seek on a phone can take seconds, after which the room is further on:
+ // seeking straight to "now" again and again left the picture black. So a seek gets time to
+ // finish and load, aims ahead by what the last one took, and waits there if it arrived early
+ const key=r.ver+":"+r.at;if(W.led===key&&diff<-0.04&&diff>-9){hold();return}W.led="";
+ let want=rt;if(Math.abs(diff)>1){const since=Date.now()-(W.jumpAt||0);if(v.readyState&&!v.seeking&&(v.readyState>=3||since>10000)&&since>1500){const lead=diff>0?Math.min(8,(W.seekMs||0)/1000*rt):0;W.jumpAt=Date.now();if(lead>0.3)W.led=key;jump(target+lead)}}else if(Math.abs(diff)>0.04)want=rt*(1+Math.max(-0.08,Math.min(0.08,diff*0.5)));
  if(Math.abs(v.playbackRate-want)>0.001)v.playbackRate=want;
  if(v.paused)v.play().catch(tapGo)}
 

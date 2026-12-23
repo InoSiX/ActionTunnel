@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Send to viewer</title>
+<title>Transfer to host</title>
 <style>
 :root{color-scheme:dark;--bg:hsl(212 18% 7%);--surface:hsl(212 18% 10.5%);--raised:hsl(212 18% 14.5%);--line:hsl(212 18% 21%);--text:hsl(212 15% 92%);--muted:hsl(212 14% 68%);--accent:#55D2F1}
 *{box-sizing:border-box}
@@ -9,7 +9,7 @@ html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--surface);color:var(--text);font:13px/1.4 Inter,system-ui,"Segoe UI",sans-serif;user-select:none;cursor:default}
 button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer}
 svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:18px;height:18px}
-#tab{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--accent);border-left:3px solid var(--accent)}
+#tab{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--accent);border-left:3px solid var(--accent)}
 #panel{display:none;height:100%;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--accent);border-right:0}
 body.open #tab{display:none}body.open #panel{display:flex}
 header{display:flex;align-items:center;gap:6px}header b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -19,12 +19,11 @@ header button{width:26px;height:26px;border-radius:7px;display:flex;align-items:
 body.over #zone{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--bg));color:var(--text)}
 #msg{word-break:break-word}#msg.bad{color:#FF7A7A}
 </style></head><body>
-<button id="tab" title="Send files to the person viewing this screen" aria-label="Send files to the viewer">
- <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+<button id="tab" title="Transfer to host" aria-label="Transfer to host">
  <svg viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 17v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2"/></svg>
 </button>
 <div id="panel">
- <header><b id="who">Send to viewer</b><button id="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></header>
+ <header><b>Transfer to host</b><button id="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></header>
  <div id="zone"><svg viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg><div id="msg">Drop files or folders here</div></div>
 </div>
 <script>
@@ -42,7 +41,7 @@ addEventListener("drop",e=>{e.preventDefault();depth=0;document.body.classList.r
  if(!f.length||!host.postMessageWithAdditionalObjects){say("Only files and folders can be sent.",true);return}
  say("Offering…");host.postMessageWithAdditionalObjects({op:"drop"},f)});
 host.addEventListener("message",e=>{const m=e.data;
- if(m.op==="init"){viewer=m.viewer;$("who").textContent="Send to "+viewer}
+ if(m.op==="init"){viewer=m.viewer}
  else if(m.op==="sent"){clearTimeout(t);if(m.error)say(m.error,true);else{say("Offered “"+m.what+"” to "+viewer+". They choose where to save it.");t=setTimeout(close,6000)}}});
 host.postMessage({op:"ready"});
 </script></body></html>

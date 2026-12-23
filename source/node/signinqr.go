@@ -208,6 +208,7 @@ func (a *App) hSigninQRMake(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
+	addrs = firstAddr(a.trustedSelfLink(), addrs)
 	code := "atsignin:" + id + "." + secret
 	links := []string{}
 	for _, b := range addrs {

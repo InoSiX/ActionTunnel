@@ -1,5 +1,6 @@
 # Action Tunnel (next)
 
+- Watch Together guest links on iPhone and other phones: fixed guests being thrown out of the room after a short drop, the picture staying black after getting back in, and a slow video restarting over and over instead of playing. Videos kept on a NAS share or cloud storage now answer the way iPhones ask for them. The guest page reports playback trouble into the device's log.
 - Tools > Shell: Ctrl+V, Shift+Insert and right-click now paste into the terminal (before, only
   Ctrl+Shift+V did). Right-click copies instead when text is selected.
 - USB over IP: a shared mouse or keyboard shows a see-through bar with Disconnect; Ctrl+Alt+Shift+U (also on the shared keyboard itself) unplugs it on both ends.
@@ -10,6 +11,9 @@
 - VNC from the Windows app: the "VNC to …" window no longer appears after the viewer has connected to a Raspberry Pi still on 1.0.4.
 - VNC in the browser: in the Windows app and any browser, VNC (from the VNC **Connect** button or Remote desktop) now opens a screen inside the page, with nothing to install and no need for the computer's own page. It has Full screen, Ctrl+Alt+Del, a keyboard button for phones, Smooth / Eco for Raspberry Pis, and asks for a password where the VNC server wants one. **My VNC viewer** (in the Windows app and on a computer's own page) opens your installed viewer as before.
 - Windows PCs have Action Tunnel VNC built in too, so TightVNC is not needed. It shows every monitor, follows the sign-in screen and UAC prompts, and takes Ctrl+Alt+Del. Where no VNC server is installed it is on; where TightVNC (or another) is installed, that one keeps answering until you pick **Action Tunnel VNC** from the (i) next to VNC.
+
+- Remote screen: saving a folder the PC sends no longer goes round between choosing a folder and Save. The Windows app uses Windows' own folder window, the folders are recreated as on the PC, and a file this computer will not take is named instead of starting over.
+- Remote screen: the file drop tab on the PC is just the upload icon, and it is headed "Transfer to host".
 
 ## Remote Desktop page and Voice webcam label
 
@@ -57,3 +61,29 @@
 - Web addresses in chat are links that open in your browser: IRC chat, voice chat and Watch Together, in the apps, on the web and on the guest pages.
 - The master and accounts that manage users can delete a message in voice chat and in a Watch Together room's chat (the bin next to it; on Android, hold the message). It goes from everyone's screen, guests included.
 - Watch Together: your own name now lights up in "In the room" while you talk.
+
+## Sharing a phone's screen
+- **Sharper picture** for the same data: the phone now sends H.264 in the High profile (Constrained High) where its encoder has it, in Remote Desktop and in Voice.
+- A **still screen** sends almost nothing: the last picture is repeated a few times so it sharpens, then once a second. Before, it was sent 55 times a second (about 2 Mbit/s).
+- Voice: a new choice, **Fast capture · Full size 60**, shares at the screen's full resolution. In Remote Desktop, the **High** picture quality already does.
+- Remote Desktop: **H.265 · Smooth** is now the picture you start with, for a PC or a phone, where the other end can encode it and yours can play it (browser and Windows app). A choice made before is kept. The Windows app started a PC on JPEG pictures before.
+- Android app: H.265 is greyed out when viewing a PC. It showed a black screen there.
+- Update the phone app and the device that shows the picture together.
+
+## Remote screen viewer
+- **Picture size** choices: fit, stretch or zoom to fill (the browser and Windows app also keep "Original size", still the default). Scaled on the device you watch from. In the gear menu (Android: Connection settings).
+- **Full screen** (browser and Windows app): a small tab at the top centre opens a drawer with **Exit full screen**, **Universal clipboard** (opens on the device you watch from), the picture size, and the USB over IP devices in use on that PC, each with Disconnect.
+- Firefox: H.265 now says why it is greyed. Firefox cannot receive H.265 in a remote screen.
+
+
+## Remote screen sound while the TV is off
+
+- A PC on a TV or AV receiver gave no remote sound while the TV was off. With VB-CABLE (a virtual speaker, from vb-audio.com) installed, Action Tunnel now makes it the default output while someone listens, plays the sound on the old output too, and puts the old default back afterwards.
+- Without VB-CABLE nothing changes. It appears in the device's program list with how to install it.
+- While listening, the PC's own speakers get stereo (no surround or Dolby passthrough).
+
+
+## HTTPS at home
+
+- Typing an `http://` address for an Action Tunnel page now redirects to `https://` instead of showing an error.
+- Browser links and QR codes (site address, sign-in, Deploy On) give your trusted internet name first when it answers from home, so they open without a certificate warning.

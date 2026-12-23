@@ -50,6 +50,7 @@ type watchLink struct {
 
 type watchGuest struct {
 	sid, link, nick, name, devId string
+	notes                        int // lines it has put in the log
 }
 
 // watchGuestGone (set by the App): a guest left their room (removed, link ended, room closed or
@@ -328,7 +329,7 @@ func (a *App) wgForward(w http.ResponseWriter, r *http.Request, target, path, ip
 		fail(w, 502, "cannot pass the request on")
 		return
 	}
-	for _, h := range []string{"Content-Type", "Range", "If-Range", "X-AT-Guest"} {
+	for _, h := range []string{"Content-Type", "Range", "If-Range", "X-AT-Guest", "User-Agent"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}
@@ -413,7 +414,7 @@ func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		}
 		a.wgJoin(w, r, ip)
 		return
-	case "room", "leave", "chat", "media", "voice":
+	case "room", "leave", "chat", "media", "voice", "note":
 	default:
 		fail(w, 404, "not found")
 		return
@@ -451,6 +452,21 @@ func (a *App) wgServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ticket": watchVoiceTicket(key, g.sid, vc, time.Now().Add(12*time.Hour).Unix()), "name": g.name, "chan": vc})
+	case "note":
+		// what the guest's page saw go wrong, for the log: a friend's phone cannot be looked at
+		g.notes++
+		n, nick := g.notes, g.nick
+		watchHub.Unlock()
+		var in struct{ Text string }
+		if r.Method != http.MethodPost || n > 40 || json.NewDecoder(io.LimitReader(r.Body, 2048)).Decode(&in) != nil {
+			fail(w, 400, "bad request")
+			return
+		}
+		if t := []rune(in.Text); len(t) > 300 {
+			in.Text = string(t[:300])
+		}
+		logf("watch: guest %s (%s) reports %q [%q]", nick, ip, in.Text, r.UserAgent())
+		okJSON(w)
 	case "room":
 		a.wgRoom(w, r, rm, g)
 	case "chat":
