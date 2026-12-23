@@ -20,6 +20,11 @@
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
 
+## Android Watch Together
+
+- The room's player controls no longer pile up on a phone held upright (the time was shown one character per line). The time has its own line; the volume slider shows only on wide screens (use the phone's volume keys or Mute).
+- The room has an Invite button: guest links with a QR code, Share and Copy, who is in by each link, Remove and End link, and the zero-account tunnel choice.
+
 ## Guest links and pages
 - Invite dialogs (voice, chat, Watch Together) start at the cluster's zero-account tunnel setting; before, "Off" in the dialog overrode it.
 - A voice link made with a tunnel no longer dies after a minute when the setting is off; unlimited voice links can create accounts and sign in through the tunnel.
