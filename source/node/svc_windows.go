@@ -183,6 +183,7 @@ func ensureFirewall(exe string, port int, privateOnly bool) {
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(discoveryPort), "program="+exe, "profile="+prof, "remoteip=localsubnet")
 	// replies to wake-on-LAN checks and the VPN port
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(vpnPort), "program="+exe, "profile="+prof)
+	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=TCP", "localport="+strconv.Itoa(vpnPort), "program="+exe, "profile="+prof)
 	// remote screen relay (TURN, rtc.go): UDP port + 4
 	fw("add", "rule", "name=Action Tunnel", "dir=in", "action=allow", "protocol=UDP", "localport="+strconv.Itoa(port+4), "program="+exe, "profile="+prof)
 	// the chat (IRC) server of a Cluster Master (0.7.2): home network and VPN only

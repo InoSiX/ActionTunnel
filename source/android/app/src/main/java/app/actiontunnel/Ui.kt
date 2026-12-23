@@ -2,6 +2,8 @@
 
 package app.actiontunnel
 
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -57,7 +59,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -267,6 +268,30 @@ fun Tile(label: String, value: String, modifier: Modifier = Modifier, color: Col
         Text(label, color = muted(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         FitText(value, 22f, color)
     }
+}
+
+/**
+ * Every selectable pill in the app. The selected one is filled and outlined in the accent colour
+ * with a soft glow around it, so it can't be mistaken for the others.
+ */
+@Composable
+fun FilterChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier,
+               enabled: Boolean = true, leadingIcon: (@Composable () -> Unit)? = null) {
+    val accent = MaterialTheme.colorScheme.primary
+    val lit = selected && enabled
+    val glow = if (!lit) Modifier else Modifier.drawBehind {
+        // the chip is 32 dp tall inside a 48 dp touch area
+        val h = minOf(size.height, 32.dp.toPx())
+        val top = (size.height - h) / 2
+        for (i in 5 downTo 1) {
+            val d = i * 1.2f.dp.toPx()
+            drawRoundRect(accent.copy(alpha = 0.09f), Offset(-d, top - d), Size(size.width + 2 * d, h + 2 * d), CornerRadius(8.dp.toPx() + d))
+        }
+    }
+    androidx.compose.material3.FilterChip(selected, onClick, label, modifier.then(glow), enabled = enabled, leadingIcon = leadingIcon,
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.32f).compositeOver(MaterialTheme.colorScheme.surface),
+            selectedLabelColor = MaterialTheme.colorScheme.onSurface),
+        border = FilterChipDefaults.filterChipBorder(enabled, selected, selectedBorderColor = accent, selectedBorderWidth = 2.dp))
 }
 
 @Composable
