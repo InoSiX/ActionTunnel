@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -64,7 +65,7 @@ func vncRunHelper(arg string) {
 	vncDPIAware()
 	if err := vncHelperRun(arg, func(c net.Conn, job vncHelperJob, onShown func(int)) error {
 		return vncServeInProcess(c, job.Mode, job.Password, job.Trust, onShown)
-	}); err != nil {
+	}); err != nil && !errors.Is(err, io.EOF) {
 		logf("VNC helper: %v", err)
 	}
 }
