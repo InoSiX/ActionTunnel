@@ -144,7 +144,10 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   if(opts.audio){opts.audio=false;delete opts.systemAudio;stream=await navigator.mediaDevices.getDisplayMedia(opts);noSnd="No sound: the browser could not capture it ("+(e.message||e.name)+")."}
   else if(e&&(e.name==="TypeError"||e.name==="OverconstrainedError")){stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false})}
   else throw e}}
- const track=stream.getVideoTracks()[0];const S2={cam,camId:cam?((track.getSettings&&track.getSettings().deviceId)||src.cam||""):"",stream,track,key:true,ws,send,onEnd,enc:null,codec:"",w:0,h:0,lastKey:0,lastSent:0,lastTs:0,encErrAt:0,busy:false,scale:1,stopped:false,sound:"",mode:typeof MediaStreamTrackProcessor!=="undefined"?"processor":"video-worker"};VK.share=S2;
+ const track=stream.getVideoTracks()[0];const S2={cam,camId:cam?((track.getSettings&&track.getSettings().deviceId)||src.cam||""):"",stream,track,key:true,ws,send,onEnd,enc:null,codec:"",w:0,h:0,lastKey:0,lastSent:0,lastTs:0,encErrAt:0,busy:false,scale:1,stopped:false,sound:"",mode:typeof MediaStreamTrackProcessor!=="undefined"&&!(cam&&VK.isMobile())?"processor":"video-worker"};
+ // a phone's camera frames can be sideways with the turn only noted beside them (iPhone), which the
+ // encoder drops; a <video> shows them upright, so they are taken from one through a canvas
+ const upright=cam&&VK.isMobile();VK.share=S2;
  if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
  // the WebAssembly encoder (Firefox for Android) runs on the phone's main thread: a smaller picture
  const maxEdge=window.AT_H264ENC_SHIM?640:cam?1280:VK.isMobile()?1280:1920;
@@ -188,17 +191,19 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  S2.unfeed=()=>{const t=S2.track;try{t.onended=t.onunmute=null}catch(e){}try{S2.reader&&S2.reader.cancel()}catch(e){}S2.reader=null;
   if(S2.stopTicker){try{S2.stopTicker()}catch(e){}S2.stopTicker=null}if(S2.vid){try{S2.vid.pause();S2.vid.srcObject=null;S2.vid.remove()}catch(e){}S2.vid=null}};
  S2.feed=async()=>{const track=S2.track,stream=S2.stream;track.onended=()=>{if(S2.track===track)VK.shareStop()};track.onunmute=wake;
- if(typeof MediaStreamTrackProcessor!=="undefined"){const rd=new MediaStreamTrackProcessor({track}).readable.getReader();S2.reader=rd;
+ if(typeof MediaStreamTrackProcessor!=="undefined"&&!upright){const rd=new MediaStreamTrackProcessor({track}).readable.getReader();S2.reader=rd;
   (async()=>{for(;;){const r=await rd.read().catch(()=>({done:true}));if(r.done||S2.stopped||S2.reader!==rd){if(r.value)r.value.close();break}await frame(r.value)}})()}
  else{const v=document.createElement("video");v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=stream;
   // Keep capture <video> attached in DOM (not display:none/detached) so iOS Safari keeps decoding frames across tab switches
   v.style.cssText="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1";
   document.body.appendChild(v);S2.vid=v;await v.play().catch(()=>{});
-  S2.stopTicker=VK.mkTicker(1000/12,()=>{if(S2.stopped)return;if(S2.track.readyState==="ended"){VK.shareStop();return}
+  S2.stopTicker=VK.mkTicker(1000/(upright?15:12),()=>{if(S2.stopped)return;if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(v.paused&&document.visibilityState==="visible")v.play().catch(()=>{});
    if(v.readyState<2||!v.videoWidth||!v.videoHeight||S2.busy)return;
    const ts=Math.max(S2.lastTs+1,Math.round(performance.now()*1000));S2.lastTs=ts;
-   let vf;try{vf=new VideoFrame(v,{timestamp:ts})}catch(e){VK.noteErr("share-vf",(e&&e.message)||e);return}
+   let vf;try{let pic=v;
+    if(upright){pic=S2.camCv||(S2.camCv=document.createElement("canvas"));if(pic.width!==v.videoWidth||pic.height!==v.videoHeight){pic.width=v.videoWidth;pic.height=v.videoHeight}pic.getContext("2d").drawImage(v,0,0,pic.width,pic.height)}
+    vf=new VideoFrame(pic,{timestamp:ts})}catch(e){VK.noteErr("share-vf",(e&&e.message)||e);return}
    frame(vf)})}};
  await S2.feed();
  return S2};
@@ -222,8 +227,12 @@ VK.camSaved=()=>{try{return localStorage.getItem("at_vkcam")||""}catch(e){return
 VK.camSave=id=>{try{if(id)localStorage.setItem("at_vkcam",id)}catch(e){}};
 VK.camList=async()=>{try{return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")}catch(e){return []}};
 VK.camLabel=(d,i)=>d.label||("Camera "+(i+1));
+// phones and tablets: front or back by facingMode, never a list of deviceIds (iPhone lists several
+// lenses only after the first start, and picking from that list did not connect)
+VK.camFace=()=>{try{return localStorage.getItem("at_vkface")==="environment"?"environment":"user"}catch(e){return "user"}};
+VK.camFaceSave=f=>{try{localStorage.setItem("at_vkface",f)}catch(e){}};
 VK.camOpen=async id=>{const base={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30}};
- const v=Object.assign({},base,id?{deviceId:{exact:id}}:{facingMode:"user"});
+ const v=Object.assign({},base,id?{deviceId:{exact:id}}:{facingMode:VK.camFace()});
  try{return await navigator.mediaDevices.getUserMedia({video:v,audio:false})}
  catch(e){if(e&&(e.name==="NotAllowedError"||e.name==="AbortError"||e.name==="SecurityError"))throw e;
   if(e&&(e.name==="OverconstrainedError"||e.name==="NotFoundError"||e.name==="NotReadableError"||e.name==="TypeError")){
@@ -232,7 +241,8 @@ VK.camOpen=async id=>{const base={width:{ideal:1280},height:{ideal:720},frameRat
 VK.camErr=e=>{const n=e&&e.name;const m=n==="NotFoundError"?"No camera was found.":n==="NotReadableError"?"The camera is in use by another app or cannot be opened.":n==="NotAllowedError"?"Camera access was refused.":"The camera cannot be used: "+((e&&e.message)||n);const x=new Error(m);x.name=n==="NotAllowedError"?n:"CamError";return x};
 // which camera: the one picked last; with more than one, a short list near the button (x,y)
 // answers the deviceId ("" = the browser's default, the front camera on a phone), or null when the list was closed
-VK.camPick=async(x,y)=>{let ds=await VK.camList();
+VK.camPick=async(x,y)=>{if(VK.isMobile())return "";// straight to the camera; "Switch camera" changes it
+ let ds=await VK.camList();
  if(ds.length>1&&ds.some(d=>!d.label)){// names come only after camera permission: ask once, then list again
   try{const s=await navigator.mediaDevices.getUserMedia({video:true,audio:false});s.getTracks().forEach(t=>t.stop())}catch(e){if(e&&e.name==="NotAllowedError")throw e}
   ds=await VK.camList()}
@@ -244,15 +254,17 @@ VK.camPick=async(x,y)=>{let ds=await VK.camList();
   const obs=new MutationObserver(()=>{if(!m.isConnected){obs.disconnect();setTimeout(()=>fin(null),0)}});obs.observe(document.body,{childList:true,subtree:false})})};
 // the next camera while one is going out (front <-> back on a phone); no gap for viewers but one keyframe
 VK.camSwitch=async id=>{const S2=VK.share;if(!S2||!S2.cam||S2.stopped)return;
- if(id==null){const ds=await VK.camList();if(ds.length<2)return;const i=ds.findIndex(d=>d.deviceId===S2.camId);id=ds[(i+1)%ds.length].deviceId}
+ const flip=id==null&&VK.isMobile(),face=VK.camFace();
+ if(flip){VK.camFaceSave(face==="user"?"environment":"user");id=""}
+ else if(id==null){const ds=await VK.camList();if(ds.length<2)return;const i=ds.findIndex(d=>d.deviceId===S2.camId);id=ds[(i+1)%ds.length].deviceId}
  const old=S2.track;try{old.stop()}catch(e){}// phones open one camera at a time
- let st;try{st=await VK.camOpen(id)}catch(e){try{st=await VK.camOpen(S2.camId)}catch(_){VK.shareStop();throw e}throw e}
+ let st;try{st=await VK.camOpen(id)}catch(e){if(flip)VK.camFaceSave(face);try{st=await VK.camOpen(flip?"":S2.camId)}catch(_){VK.shareStop();throw e}throw e}
  if(S2.stopped){st.getTracks().forEach(t=>t.stop());return}
  S2.unfeed();S2.stream=st;S2.track=st.getVideoTracks()[0];S2.camId=(S2.track.getSettings&&S2.track.getSettings().deviceId)||id||"";VK.camSave(S2.camId);S2.key=true;
  await S2.feed();if(VK.prev){const v=VK.prev.querySelector("video");if(v){v.srcObject=new MediaStream([S2.track]);v.play().catch(()=>{})}}VK.previewNote(S2)};
 VK.camStart=async(ws,send,onEnd,id)=>{if(VK.share)VK.shareStop();const S2=await VK.shareStart(ws,send,onEnd,{cam:id||""});if(S2&&S2.camId)VK.camSave(S2.camId);
  if(S2&&VK.prev)VK.previewCams(S2);return S2};
-VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelector('[data-p="flip"]');if(!b)return;const ds=await VK.camList();b.hidden=ds.length<2};
+VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelector('[data-p="flip"]');if(!b)return;const ds=await VK.camList();b.hidden=!VK.isMobile()&&ds.length<2};
 
 // ---- the sound of a shared screen (1.0) ----
 // Up: [0x11][Opus 20 ms, stereo]; down: [FF FF FF FE][session 4][Opus]. The voice chat's own sound
@@ -285,7 +297,7 @@ VK.shareSound=async S2=>{const at=S2.stream.getAudioTracks()[0];
  (async()=>{for(;;){const r=await rd.read().catch(()=>({done:true}));if(r.done||S2.stopped){if(r.value)r.value.close();break}const a=r.value;
    try{if(!S2.aenc&&!S2.afail){const ch=Math.min(2,a.numberOfChannels);S2.aenc=await mk(a.sampleRate,ch);if(!S2.aenc){S2.afail=true;S2.sound="This browser cannot code the screen's sound.";VK.previewNote(S2)}}
     if(S2.aenc&&S2.aenc.state==="configured"&&a.numberOfChannels<=2&&S2.aenc.encodeQueueSize<10)S2.aenc.encode(a)}catch(e){console.warn(e)}finally{a.close()}}})()};
-VK.shareEnd=S2=>{if(S2.unfeed)S2.unfeed();if(S2.stopTicker){try{S2.stopTicker()}catch(e){}S2.stopTicker=null}clearInterval(S2.timer);if(S2.onVis){document.removeEventListener("visibilitychange",S2.onVis);S2.onVis=null}if(S2.vid){try{S2.vid.pause();S2.vid.srcObject=null;S2.vid.remove()}catch(e){}S2.vid=null}S2.scaleCv=null;try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.atrack&&S2.atrack.stop()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.aenc=null;VK.previewClose()};
+VK.shareEnd=S2=>{if(S2.unfeed)S2.unfeed();if(S2.stopTicker){try{S2.stopTicker()}catch(e){}S2.stopTicker=null}clearInterval(S2.timer);if(S2.onVis){document.removeEventListener("visibilitychange",S2.onVis);S2.onVis=null}if(S2.vid){try{S2.vid.pause();S2.vid.srcObject=null;S2.vid.remove()}catch(e){}S2.vid=null}S2.scaleCv=S2.camCv=null;try{S2.areader&&S2.areader.cancel()}catch(e){}try{S2.atrack&&S2.atrack.stop()}catch(e){}try{S2.aenc&&S2.aenc.state!=="closed"&&S2.aenc.close()}catch(e){}S2.aenc=null;VK.previewClose()};
 // hearing it: one decoder and play-out queue for each person sharing
 VK.snd={};VK.sndOff={};
 VK.sndCtx=()=>{if(!VK.sctx||VK.sctx.state==="closed"){try{VK.sctx=new AudioContext({latencyHint:"interactive",sampleRate:48000})}catch(e){VK.sctx=new AudioContext()}if(VK.sinkId&&VK.sctx.setSinkId)VK.sctx.setSinkId(VK.sinkId).catch(()=>{})}if(VK.sctx.state==="suspended")VK.sctx.resume().catch(()=>{});return VK.sctx};

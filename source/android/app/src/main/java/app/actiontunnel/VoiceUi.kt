@@ -2,6 +2,8 @@
 
 package app.actiontunnel
 
+import androidx.compose.material.icons.outlined.VideocamOff
+import androidx.compose.material.icons.outlined.Videocam
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -297,6 +299,10 @@ fun VoiceScreen() {
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
+            if (VoiceCamera.active) {
+                VoiceCameraBar()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             // shared screens in this channel (inline above the tabs, with fullscreen & hide)
             if (visibleSharers.isNotEmpty() && fullscreenSession == null) {
                 VoiceScreenShares(visibleSharers, onFullscreen = { fullscreenSession = it }, onHide = { v.setShareHidden(it, true) })
@@ -346,15 +352,58 @@ fun VoiceScreen() {
                     desc = if (VoiceScreenShare.active) "Stop sharing screen" else "Share screen",
                     onClick = { VoiceScreenShare.toggle(AppState.ctx) },
                 )
+                VoiceIconToggle(
+                    on = VoiceCamera.active,
+                    icon = if (VoiceCamera.active) Icons.Outlined.VideocamOff else Icons.Outlined.Videocam,
+                    desc = if (VoiceCamera.active) "Stop camera" else "Share camera",
+                    onClick = { VoiceCamera.toggle(AppState.ctx) },
+                )
                 IconButton({ AppState.go("more", "voice/settings") }, Modifier.size(40.dp)) {
                     Icon(Icons.Outlined.Settings, "Voice settings", Modifier.size(20.dp))
                 }
             }
         }
         if (VoiceScreenShare.err.isNotEmpty()) Text(VoiceScreenShare.err, fontSize = 12.sp, color = crit())
+        if (VoiceCamera.err.isNotEmpty()) Text(VoiceCamera.err, fontSize = 12.sp, color = crit())
         VoiceSharePicker()
         if (v.err.isNotEmpty()) Text(v.err, fontSize = 12.sp, color = crit())
         if (v.lastDrop.isNotEmpty()) Text("Last dropped at ${v.lastDrop}", fontSize = 11.sp, color = muted())
+    }
+}
+
+/** While the camera is shared: what others see, front/back and stop. */
+@Composable
+private fun VoiceCameraBar() {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AndroidView(
+            factory = { c ->
+                TextureView(c).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = VoiceCamera.preview(this@apply, st, w, h)
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = VoiceCamera.preview(this@apply, st, w, h)
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { VoiceCamera.preview(null, null, 0, 0); return true }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+            modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+        )
+        Column(Modifier.weight(1f)) {
+            Text("Sharing your camera with this channel", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("It stops when you leave the app or lock the phone", fontSize = 11.sp, color = muted())
+            Row {
+                TextButton({ VoiceCamera.flip() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (VoiceCamera.front) "Use back camera" else "Use front camera", fontSize = 12.sp)
+                }
+                TextButton({ VoiceCamera.stop() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("Stop", fontSize = 12.sp, color = crit())
+                }
+            }
+        }
     }
 }
 
