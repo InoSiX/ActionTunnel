@@ -1,5 +1,15 @@
 # Action Tunnel (next)
 
+
+## Website backup
+
+- Saved copies: clicking a link to a page that was not saved now does nothing (no white screen, no way out to the live site). The viewer's Back button works again.
+- Saved copies open with the generic HTML5 video player by default, and its buttons can no longer be hidden by the saved site's styles.
+- A page saved as the browser drew it (after a check) no longer shows everything twice: its own scripts are off in the copy.
+- Video links show a picture again: lazy-loaded thumbnails are saved, and a preview without one shows its first frame.
+- A backup now asks you when a page has an age or "are you human" question over it, or sends you to a sign-in page, instead of saving it that way.
+- The download browser closes its tabs before it closes, as soon as the pages are captured.
+
 ## Remote screen
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
 - **Sleep** and **Shut down** in the title bar: hold for 1 second.
@@ -47,3 +57,4 @@
 - New **Cluster** tab (Network & Apps). Local Network Discovery moved there from Tools, with its sections rolled up when you open it.
 - **Cluster › Duplicate files** checks every device of the cluster.
 - **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).
+- Userscripts: add Tampermonkey-style scripts under Backups > Websites. They run by themselves on the pages their @match / @include lines name while a backup downloads through a browser (what they change is saved, and files they GM_download are saved too), and optionally when a saved copy is viewed.

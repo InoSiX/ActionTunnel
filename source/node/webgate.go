@@ -194,6 +194,8 @@ fields:q("input:not([type=hidden]):not([type=checkbox]):not([type=submit]):not([
 // ask: what the person is asked to do, for a page of host.
 func (g *pageGate) ask(host string) string {
 	switch g.Kind {
+	case "signin":
+		return host + " shows a sign-in page instead of the page. Sign in, get the page showing, then press Save this page."
 	case "assist":
 		return host + " is open for you. Get the page to where it should be saved, then press Save this page."
 	case "script":

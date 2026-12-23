@@ -270,7 +270,13 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
  let treeOpen=false,treeData=null,treeLoading=false,treeErr="",treePos=null;
  let curPage="",picking=false,videoCount=0,wantPage=false;
  const h5Key="at_wc_html5_"+id;
- let html5Mode=false;try{html5Mode=localStorage.getItem(h5Key)==="1"}catch(e){}
+ // the generic player unless it was switched off for this copy (1.0.7)
+ let html5Mode=true;try{html5Mode=localStorage.getItem(h5Key)!=="0"}catch(e){}
+ // Back: the pages of the copy seen so far. A sandboxed frame's history cannot be used from
+ // here, and a page that is not ours (nothing says "ready") leaves only this way out.
+ const trail=[];let heard=false,strayed=false;
+ f.addEventListener("load",()=>{strayed=!heard;heard=false});
+ f._atBack=()=>{if(!strayed&&trail.length>1)trail.pop();if(trail.length){curPage=trail[trail.length-1];f.src=reloadUrl()}else f.src=safeUrl(t.url)};
  const relFromPath=p=>{if(!p)return"";const m=/^\/webcopy\/[^/]+\/(.*)$/.exec(p);return m?decodeURIComponent(m[1]):""};
  curPage=relFromPath(t.url);
  const sbAttr=()=>webCopySandbox(allowPopups);
@@ -385,7 +391,7 @@ function webCopyMountViewer({id,t,frame:f,stat,toolsSlot,btnCls}){
      await api("/api/webcopies/hide","POST",{id,page:curPage,action:"clear"});
      delete hidden[curPage];post({at:"setHidden",list:[]});drawTools();toast("Restored all elements on this page");d.close()}}})};
  window._atSiteMsg=async e=>{if(!f.isConnected||e.source!==f.contentWindow)return;const d=e.data;if(!d||typeof d!=="object")return;
-  if(d.at==="ready"){const np=relFromPath(d.path);if(np)curPage=np;if(Array.isArray(d.scripts))pageScripts=d.scripts;if(typeof d.videos==="number")videoCount=d.videos;popupBlocked=0;if(picking)post({at:"pick",on:true});if(html5Mode)post({at:"videoPlayer",mode:"html5"});drawTools();if(jsOpen)drawJSPanel()}
+  if(d.at==="ready"){const np=relFromPath(d.path);if(np){curPage=np;heard=true;if(trail[trail.length-1]!==np)trail.push(np)}if(Array.isArray(d.scripts))pageScripts=d.scripts;if(typeof d.videos==="number")videoCount=d.videos;popupBlocked=0;if(picking)post({at:"pick",on:true});if(html5Mode)post({at:"videoPlayer",mode:"html5"});drawTools();if(jsOpen)drawJSPanel()}
   else if(d.at==="scripts"){if(Array.isArray(d.list))pageScripts=d.list;if(jsOpen)drawJSPanel();drawTools()}
   else if(d.at==="videoState"){if(typeof d.count==="number")videoCount=d.count;drawTools()}
   else if(d.at==="popupBlocked"){popupBlocked++;drawTools();if(jsOpen)drawJSPanel();if(stat)stat.textContent=`Blocked ${popupBlocked} popup attempt${popupBlocked===1?"":"s"} on this page.`}
@@ -412,7 +418,7 @@ VIEWS.site=async V=>{const id=POP?POP.arg:S.sub;V.innerHTML='<p class="empty">Op
   <div class="mpbar"><button class="btn sm ghost" data-sv="back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost" data-sv="home" aria-label="First page" title="First page">${svg("home",16)}</button><span class="ell small grow muted" data-svstat>Saved copy · works without the internet. <b style="color:var(--crit)">✕</b> marks links to pages that are not in the copy.</span></div></div>`;
  const f=V.querySelector("iframe"),stat=V.querySelector("[data-svstat]");
  webCopyMountViewer({id,t,frame:f,stat,toolsSlot:()=>$("#pbtools"),btnCls:""});
- V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else{try{f.contentWindow.history.back()}catch(_){}}}};
+ V.onclick=e=>{const b=e.target.closest("[data-sv]");if(!b)return;if(b.dataset.sv==="home")f.src=safeUrl(t.url);else if(f._atBack)f._atBack()}};
 
 // ---------- 0.9.3: the Monitor's controls in the title bar ----------
 // In a Monitor pop-out everything that is not a tile moves into the title bar as small icon

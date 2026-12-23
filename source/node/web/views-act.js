@@ -106,16 +106,18 @@ async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/
 // shows the download rate and why items were skipped, and the saved copies can be opened
 // in a viewer window that works without the internet.
 async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.innerHTML='<p class="empty">Loading…</p>';el.dataset.wv="1";let r,jobs=[],copies=[];
- let flt=null;
- try{[r,jobs,copies,flt]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
+ let flt=null,uscr=null;
+ try{[r,jobs,copies,flt,uscr]=await Promise.all([api("/api/websites"),api("/api/jobs").then(x=>x.jobs).catch(()=>[]),api("/api/webcopies").then(x=>x.copies).catch(()=>[]),api("/api/websites/filters").catch(()=>null),api("/api/websites/userscripts").catch(()=>null)])}catch(e){if(!again)el.innerHTML=`<p class="empty">${esc(e.message)}</p>`;return}
  if(!el.isConnected)return;S.webcopies=copies;const scroll=document.querySelector(".mainwrap")?document.querySelector(".mainwrap").scrollTop:0;
  S.websites=r.websites;const mn=nodeName(r.master||roleId("websites"));
  const last=id=>jobs.filter(j=>j.mode==="website"&&j.website===id).sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const busy=jobs.some(j=>j.mode==="website"&&!j.finished),wasOpen=(el.querySelector("details.wsrc")||{}).open;
  let gc=el.querySelector("#wcsec-host"),wc=el.querySelector("#wsrc-host");
- if(!gc||!wc){el.innerHTML=`<div id="wflt-host"></div><div id="wcsec-host"></div><div id="wsrc-host"></div>`;gc=el.querySelector("#wcsec-host");wc=el.querySelector("#wsrc-host")}
+ if(!gc||!wc){el.innerHTML=`<div id="wflt-host"></div><div id="wus-host"></div><div id="wcsec-host"></div><div id="wsrc-host"></div>`;gc=el.querySelector("#wcsec-host");wc=el.querySelector("#wsrc-host")}
  S.webFilters=flt;const fh=el.querySelector("#wflt-host"),fsig=JSON.stringify(flt);
  if(fh&&fh.dataset.sig!==fsig){fh.dataset.sig=fsig;fh.innerHTML=flt?webFiltersHTML(flt):""}
+ S.userScripts=uscr;const uh=el.querySelector("#wus-host"),usig=JSON.stringify(uscr);
+ if(uh&&uh.dataset.sig!==usig){uh.dataset.sig=usig;uh.innerHTML=uscr?userScriptsHTML(uscr):""}
  // Update the saved-copies gallery in place so existing thumbnail iframes are never detached
  // (re-inserting an iframe reloads it from scratch, flashing white every refresh).
  const galSig=copies.map(c=>`${c.id}:${c.copy.saved}:${c.copy.files}:${c.copy.bytes}:${c.copy.videos||0}`).sort().join("|");
@@ -161,6 +163,24 @@ ACT.webFilterAdd=async()=>{const r=await dialog({title:"Add a filter list",ok:"C
   init:d=>{const inp=d.querySelector("[data-flfile]");inp.onchange=async()=>{const f=inp.files[0];if(!f)return;if(f.size>524288){toast("A file is 512 KB at most; give the list's address instead",6000);inp.value="";return}d.querySelector('[name="text"]').value=await f.text();const n=d.querySelector('[name="name"]');if(!n.value)n.value=f.name.replace(/\.txt$/i,"")}},
   onOk:async v=>{const url=v.url.trim(),text=(v.text||"").trim();if(!url&&!text)throw new Error("Give the list's address, a file, or its rules");
    const x=await webFilterPost({action:"add",name:v.name,url,text:url?"":text});toast(`Added: ${x.rules} rules${x.skipped?`, ${x.skipped} lines of a kind that is not used`:""}`,6000);return x}});
+ if(r)route()};
+// userscripts (1.0.7): Tampermonkey-style scripts run on the pages they name
+function userScriptsHTML(u){const edit=canAny("scripts.edit");
+ return `<section class="card" style="padding:12px"><div class="row between"><div><b>Userscripts</b> <span class="pill">${u.scripts.length}</span><div class="xs muted">Tampermonkey-style scripts, run on matching pages while a backup downloads through a browser.</div></div>
+  ${edit?`<button class="btn sm" data-act="userScriptEdit">${svg("plus",14)}Add userscript</button>`:""}</div>
+  <div class="col" style="gap:4px;margin-top:8px">${u.scripts.map(s=>`<div class="row between nowrap" style="gap:8px"><span class="small ell" title="${esc(s.match.join("\n"))}">${esc(s.name)} <span class="xs muted">${s.version?esc(s.version)+" · ":""}${esc(s.match.join(", "))}${s.viewer?" · also in saved copies":""}${s.on?"":" · off"}</span></span>${edit?`<span class="row nowrap" style="gap:4px"><button class="btn sm icon ghost" data-act="userScriptOn" data-arg="${esc(s.id)}" aria-pressed="${s.on}" aria-label="${s.on?"Turn off":"Turn on"}" title="${s.on?"Turn off":"Turn on"}"${s.on?' style="color:var(--accent)"':""}>${svg("power",14)}</button><button class="btn sm icon ghost" data-act="userScriptEdit" data-arg="${esc(s.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="userScriptDel" data-arg="${esc(s.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button></span>`:""}</div>`).join("")}</div></section>`}
+const userScriptPost=b=>api("/api/websites/userscripts","POST",b);
+const userScriptByID=id=>((S.userScripts||{}).scripts||[]).find(x=>x.id===id);
+ACT.userScriptOn=async a=>{const s=userScriptByID(a);if(!s)return;try{await userScriptPost({action:s.on?"off":"on",id:a})}catch(e){toast(e.message,6000)}route()};
+ACT.userScriptDel=async a=>{const s=userScriptByID(a);if(!s||!await confirmDo(`Remove the userscript <b>${esc(s.name)}</b>?`,"Remove",true))return;try{await userScriptPost({action:"remove",id:a})}catch(e){toast(e.message,6000)}route()};
+ACT.userScriptEdit=async a=>{const s=a?userScriptByID(a):null;
+ const r=await dialog({title:s?"Edit userscript":"Add a userscript",ok:"Save",
+  body:`<p class="small muted">Paste a Tampermonkey-style script or choose its .user.js file. Its @match and @include lines decide the pages. Add only scripts you trust: they run with the page's sign-ins.</p>`,
+  fields:[{type:"html",key:"file",html:`<label class="f">File<input type="file" data-usfile accept=".js,text/javascript"></label>`},
+   {key:"code",label:"Script",type:"textarea",mono:true,value:s?s.code:"",placeholder:"// ==UserScript==\n// @name  My script\n// @match https://example.com/*\n// ==/UserScript==",wide:true},
+   {key:"viewer",label:"Also run when viewing saved copies",type:"check",value:!!(s&&s.viewer)}],
+  init:d=>{const inp=d.querySelector("[data-usfile]");inp.onchange=async()=>{const f=inp.files[0];if(!f)return;if(f.size>262144){toast("A userscript is 256 KB at most",6000);inp.value="";return}d.querySelector('[name="code"]').value=await f.text()}},
+  onOk:async v=>{if(!v.code.trim())throw new Error("Paste the script or choose its file");return userScriptPost({action:"save",id:a||"",code:v.code,viewer:!!v.viewer})}});
  if(r)route()};
 ACT.webOpen=a=>{const loc=String(a||"").split("/").filter(Boolean).join("/");F.panes[0].loc=loc;F.single=true;if(typeof XF!=="undefined")XF.pending={loc,single:true};go("files")};
 ACT.webDel=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w||!await confirmDo(`Remove <b>${esc(w.site.name)}</b> from the list? Copies already saved stay.`,"Remove",true))return;await api("/api/websites?id="+encodeURIComponent(a),"DELETE");route()};

@@ -513,7 +513,8 @@ func (a *App) settings() *SiteSettings {
 // so a node holding the site key cannot inject scripts, storage, connectors or settings.
 var kindPerm = map[string]string{"script": "scripts.edit", "schedule": "sched.edit", "alert": "sched.edit", "storage": "nas.edit",
 	"connector": "connectors.config", "settings": "devices.config", "savedjob": "files.transfer", "device": "devices.pair",
-	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer", "signinqr": "devices.pair", "foldersync": "files.transfer", "webfilter": "files.transfer"}
+	"wakedev": "devices.config", "label": "net.diag", "vpnpeer": "", "backup": "devices.config", "inbox": "files.transfer", "website": "files.transfer", "signinqr": "devices.pair", "foldersync": "files.transfer", "webfilter": "files.transfer",
+	"userscript": "scripts.edit"}
 
 func canSome(u *UserRec, perm string) bool { return u.Master || len(u.Perms[perm]) > 0 }
 
