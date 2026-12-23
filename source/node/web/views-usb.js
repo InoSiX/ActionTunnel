@@ -5,6 +5,12 @@
 
 const USB_CAM_NOTE="Webcams may only work at low resolution over USB. For a better picture, use Camera in Voice.";
 const USB_ICON={securitykey:"🔑",gamepad:"🎮",storage:"💾",smartcard:"🪪",serial:"🔌",dongle:"🔐",printer:"🖨️",keyboard:"⌨️",audio:"🎧",camera:"📷",input:"🕹️",network:"📶",phone:"📱",other:"🔧"};
+// Shown at once: drives, controllers and other input, security keys, readers and dongles. The rest
+// stays rolled up until asked for.
+const USB_COMMON=["securitykey","gamepad","storage","smartcard","dongle","keyboard","input"];
+const usbCommon=x=>USB_COMMON.includes(x.category),USB_OPEN=new Set();
+const usbMore=(key,rows)=>rows.length?`<details data-usbmore="${esc(key)}" ${USB_OPEN.has(key)?"open":""} style="margin-top:6px"><summary class="small muted" style="cursor:pointer">More devices (${rows.length})</summary><div class="col">${rows.join("")}</div></details>`:"";
+const usbMoreWire=box=>box.querySelectorAll("[data-usbmore]").forEach(d=>d.ontoggle=()=>{d.open?USB_OPEN.add(d.dataset.usbmore):USB_OPEN.delete(d.dataset.usbmore)});
 const USB={data:null,err:"",mode:{},target:{}};
 const usbModeName=(m,d)=>((d&&d.modes||[]).find(x=>x.id===m)||{name:m==="lossless"?"Lossless":"Low Lag"}).name;
 const usbHex=n=>(n||0).toString(16).padStart(4,"0");
@@ -17,9 +23,9 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
  const sup=d.support||{},others=S.site.nodes.filter(x=>x.id!==n.id&&x.online&&can("remote.desktop",x.id));
  const modeSel=(key,cur)=>`<select data-usbmode="${esc(key)}" title="How the device's data travels">${(d.modes||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===cur?"selected":""} title="${esc(m.long)}">${esc(m.name)} · ${esc(m.short)}</option>`).join("")}</select>`;
  const tgtSel=key=>`<select data-usbtgt="${esc(key)}" title="Use it on">${others.map(x=>`<option value="${esc(x.id)}" ${USB.target[key]===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`;
- const devs=d.devices||[],likely=devs.filter(x=>x.likely),rest=devs.filter(x=>!x.likely);
+ const devs=d.devices||[],common=x=>usbCommon(x)||x.inUse||x.shared,likely=devs.filter(common),rest=devs.filter(x=>!common(x));
  const row=x=>{const m=USB.mode[x.busid]||x.mode;return`<div class="li usbrow" style="gap:6px 12px;align-items:center;padding:10px 0"><span style="font-size:22px;width:30px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
-  <div class="col grow" style="min-width:0;gap:2px"><span class="usbn"><b>${esc(x.name)}</b> <span class="tag${x.likely?" pri":""}">${esc(x.catName)}</span></span>
+  <div class="col grow" style="min-width:0;gap:2px"><span class="usbn"><b>${esc(x.name)}</b> <span class="tag${usbCommon(x)?" pri":""}">${esc(x.catName)}</span></span>
   <span class="xs muted">${[x.maker,usbHex(x.vid)+":"+usbHex(x.pid),x.noBusId?"":"bus "+x.busid,x.inUse?"in use on "+x.inUse:"",x.shared&&!x.inUse?"bound for sharing":""].filter(Boolean).map(esc).join(" · ")}</span>${x.category==="camera"?`<span class="xs warn">${USB_CAM_NOTE}</span>`:""}</div>
   ${x.inUse?"":sup.canShare&&!x.noBusId&&others.length?`<div class="usbctl">${modeSel(x.busid,m)}${tgtSel(x.busid)}<button class="btn sm pri" data-act="usbShare" data-arg="${esc(x.busid)}">Use there</button></div>`:""}</div>`};
  const sess=d.sessions||[],pads=d.pads||[];
@@ -27,8 +33,8 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
   ${sup.canShare?"":`<p class="small warn">${esc(sup.shareWhy||"This device cannot share its USB devices.")} ${sup.shareDep?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(n.id)}">Install…</button>`:""}</p>`}
   ${sup.note?`<p class="xs muted">${esc(sup.note)}</p>`:""}
   ${!others.length?`<p class="small muted">No other device you may control is online to use these on.</p>`:""}
-  ${devs.length?`${likely.length?`<h4 class="lbl" style="margin-top:8px">Likely ones</h4><div class="col">${likely.map(row).join("")}</div>`:""}
-   ${rest.length?`<h4 class="lbl" style="margin-top:12px">Everything else</h4><div class="col">${rest.map(row).join("")}</div>`:""}`:`<p class="small muted">${esc(d.why||"No USB devices are plugged in.")}</p>`}
+  ${devs.length?`${likely.length?`<div class="col" style="margin-top:8px">${likely.map(row).join("")}</div>`:""}
+   ${usbMore("tools:"+n.id,rest.map(row))}`:`<p class="small muted">${esc(d.why||"No USB devices are plugged in.")}</p>`}
   <p class="xs muted" style="margin-top:10px"><b>Lossless</b> (every byte, in order) is the default for drives, security keys, smart cards, serial adapters, printers, licence dongles and network adapters. <b>Low Lag</b> (newest input first) for controllers, keyboards, mice, audio, webcams and everything else. Both stay encrypted inside the cluster's own connection: it costs microseconds, not milliseconds.</p>
   ${sup.canUse?"":`<p class="small warn" style="margin-top:6px">Devices from elsewhere cannot be used on ${esc(n.name)}: ${esc(sup.useWhy||"")} ${sup.useDep?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(n.id)}">Install…</button>`:""}</p>`}</section>
  <section class="card"><h3>In use now</h3>${sess.length||pads.length?`<div class="col">${sess.map(s=>`<div class="li trow" style="gap:10px;align-items:center"><span style="font-size:20px">${USB_ICON[s.category]||"🔌"}</span>
@@ -45,6 +51,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
   <label class="chk small" style="margin-top:8px"><input type="checkbox" id="ulusb"><span>Also other USB devices (Chrome or Edge, WebUSB). Off: controllers only. A web page describes its device itself, so only kinds browsers can really share get through (never keyboards, drives, network adapters, audio or video).</span></label>
   <p class="xs muted">Controllers go straight to the device over WebRTC when the networks allow it (lowest lag), else through the link's own connection. The tunnel helps friends who cannot reach your router port, at some extra lag.</p>
   <div id="ulmade"></div><div id="ullist"></div></section>`;
+ usbMoreWire(box);
  box.querySelectorAll("[data-usbmode]").forEach(s=>s.onchange=()=>{USB.mode[s.dataset.usbmode]=s.value});
  box.querySelectorAll("[data-usbtgt]").forEach(s=>{if(!USB.target[s.dataset.usbtgt])USB.target[s.dataset.usbtgt]=s.value;s.onchange=()=>{USB.target[s.dataset.usbtgt]=s.value}});
  usbLinks()}
@@ -118,7 +125,9 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   const head=`<h4 class="lbl" style="margin:10px 0 2px">${svg(devIcon(s.n),13)} ${esc(s.n.name)}${s.here?` <span class="xs muted">(this computer)</span>`:""}</h4>`;
   if(d.err)return head+`<p class="xs muted">${esc(/older version/.test(d.err)?s.n.name+" needs an update for USB over IP.":d.err)}</p>`;
   const sh=d.support||{};
-  return head+(devs.length?`<div class="col">${devs.map(x=>row(s,x)).join("")}</div>`:`<p class="xs muted">${esc(d.why||"Nothing plugged in.")}</p>`)
+  // plugged in there or busy always shows, whatever its kind
+  const common=x=>usbCommon(x)||x.inUse||tsess.some(z=>z.peer===s.n.id&&z.busid===x.busid)||(d.sessions||[]).some(z=>z.role==="export"&&z.busid===x.busid);
+  return head+(devs.length?`<div class="col">${devs.filter(common).map(x=>row(s,x)).join("")}</div>${usbMore("pick:"+s.n.id,devs.filter(x=>!common(x)).map(x=>row(s,x)))}`:`<p class="xs muted">${esc(d.why||"Nothing plugged in.")}</p>`)
    +(sh.canShare?"":`<p class="xs warn">${esc(sh.shareWhy||"")} ${sh.shareDep&&can("devices.config",s.n.id)?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(s.n.id)}">Install…</button>`:""}</p>`)};
  const body=G.srcs.map(group).join("");
  const other=tsess.filter(z=>!known.has(z.id));
@@ -130,6 +139,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   <label class="row small" style="gap:8px"><input type="checkbox" data-upo="again" ${pref.again?"checked":""}> Plug the same ones in next time I open ${esc(t.name)}</label>`:""}
   <p class="xs muted" style="margin-top:6px">The device's data goes from the computer it is plugged in to straight to ${esc(t.name)} over USB over IP, encrypted inside the cluster's own connection, not through ${W?"this screen":"Remote Desktop or VNC"}. <b>Lossless</b> for drives, keys and printers, <b>Low Lag</b> for controllers, keyboards, mice and audio (as in Tools › USB over IP).</p>`;
  const find=k=>{const [nid,bus]=k.split("|"),s=G.srcs.find(z=>z.n.id===nid);return s&&{s,x:((s.d||{}).devices||[]).find(x=>x.busid===bus)}};
+ usbMoreWire(box);
  box.querySelectorAll("[data-upm]").forEach(e=>e.onchange=()=>{if(W)W.mode[e.dataset.upm]=e.value});
  box.querySelectorAll("[data-upp]").forEach(b=>b.onclick=async()=>{const f=find(b.dataset.upp);if(!f||!f.x)return;b.disabled=true;b.textContent="Plugging in…";
   const sel=box.querySelector(`[data-upm="${CSS.escape(b.dataset.upp)}"]`);

@@ -47,6 +47,9 @@ import org.json.JSONObject
 private val USB_EMOJI = mapOf("securitykey" to "🔑", "gamepad" to "🎮", "storage" to "💾", "smartcard" to "🪪", "serial" to "🔌", "dongle" to "🔐",
     "printer" to "🖨️", "keyboard" to "⌨️", "audio" to "🎧", "camera" to "📷", "input" to "🕹️", "network" to "📶", "phone" to "📱", "other" to "🔧")
 
+// shown at once: drives, controllers and other input, security keys, readers and dongles
+private val USB_COMMON = setOf("securitykey", "gamepad", "storage", "smartcard", "dongle", "keyboard", "input")
+
 private class UsbSrc(val node: JSONObject, val data: JSONObject?, val err: String)
 
 @Composable
@@ -62,6 +65,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
     var note by remember { mutableStateOf("") }
     val tell: (String) -> Unit = { note = it; say(it) }
     val mode = remember { mutableStateMapOf<String, String>() }
+    val more = remember { mutableStateMapOf<String, Boolean>() } // the PCs whose other devices are unrolled
     suspend fun load() {
         val others = AppState.nodes().filter { it.s("id") != target && it.b("online") && AppState.can("remote.desktop", it.s("id")) }.sortedBy { it.s("name").lowercase() }
         val t = scope.async { try { AppState.api("GET", "/api/usb", null, target) to "" } catch (e: Exception) { null to (e.message ?: "No answer") } }
@@ -97,7 +101,13 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                         .map { z -> jobj("busid" to z.s("busid"), "name" to z.s("name").ifEmpty { z.s("busid") }, "category" to z.s("category"), "mode" to z.s("mode"), "inUse" to z.s("peerName")) }
                     if (d == null) Text(s.err, fontSize = 12.sp, color = muted())
                     else if (devs.isEmpty()) Text(d.s("why").ifEmpty { "Nothing plugged in." }, fontSize = 12.sp, color = muted())
-                    devs.forEach { x ->
+                    val nid = s.node.s("id")
+                    val (common, rest) = devs.partition { x -> x.s("category") in USB_COMMON || x.s("inUse").isNotEmpty() ||
+                        tsess.any { it.s("peer") == nid && it.s("busid") == x.s("busid") } ||
+                        d?.a("sessions")?.objs()?.any { it.s("role") == "export" && it.s("busid") == x.s("busid") } == true }
+                    val open = more[nid] == true
+                    (if (open) common + rest else common).forEachIndexed { at, x ->
+                        if (rest.isNotEmpty() && at == common.size) TextButton({ more[nid] = false }) { Text("Hide other devices", fontSize = 12.sp) }
                         val key = s.node.s("id") + "|" + x.s("busid")
                         val imp = tsess.find { it.s("peer") == s.node.s("id") && it.s("busid") == x.s("busid") }
                         val exp = if (imp == null) d?.a("sessions")?.objs()?.find { it.s("role") == "export" && it.s("peer") == target && it.s("busid") == x.s("busid") } else null
@@ -134,6 +144,7 @@ fun UsbPicker(target: String, onClose: () -> Unit, say: (String) -> Unit) {
                             }
                         }
                     }
+                    if (rest.isNotEmpty() && !open) TextButton({ more[nid] = true }) { Text("More devices (${rest.size})", fontSize = 12.sp) }
                     HorizontalDivider()
                 }
             }
