@@ -1,5 +1,23 @@
 # Action Tunnel (next)
 
+## Addons
+- A "<" button at the left of an addon's title bar leaves it: Android addon pages (router, Pi-hole, OctoPrint, DSM; also saved websites), and web/Windows addon windows when maximised or on a narrow screen.
+
+## Android notification
+- Alerts no longer arrive as separate notifications. One notification says "All is ok - Listening" on a single line; with problems it shows how many, and expanding it lists them. It also says when the phone is not connected.
+
+## Pi-hole
+
+- Adding Pi-hole now opens a **configuration wizard**: it checks the chosen device first (Docker, port 53 and which program holds it), lets you pick who Pi-hole asks for names, and offers the fix that fits. Run it again any time from the addon page.
+- Port 53 in use: on Linux the wizard can free it from systemd-resolved, or Pi-hole can answer on one home address only (with Docker).
+- Raspberry Pi, Debian and Ubuntu install Pi-hole directly, without Docker, even when Docker is there. The wizard says what will happen on the device you choose.
+- The wizard says when the helper task is already set up, and does not ask for a second one.
+- Synology: Pi-hole is installed by the Action Tunnel helper task (Task Scheduler). Before, the package could not do it and reported port 53 as in use.
+
+## Diagnostics and Watch Together
+- **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
+- Watch Together guest links: when the browser gives up on a converted video part way ("... SourceBuffer has been removed ..."), the player now starts the stream again where the room is, and converts the picture too if it keeps breaking, instead of stopping on the error.
+
 ## Files of a sleeping device
 - A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
 
@@ -37,8 +55,6 @@
 - A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
 - The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video. It opens small and see-through, one line a bookmark, and can be dragged by its title. **+** expands it to add, edit and delete; who made a bookmark and when shows under Edit.
 - Android has the end times and Loop boxes; its list stays a normal dialog.
-
-## Play Together
 
 ## File Drop
 - Send Files now picks from a one-pane file browser like the Files tab, with the chosen files listed beside it (thumbnail, name, where it is). Selections are kept from folder to folder.
@@ -83,3 +99,11 @@
 - Only the buttons that fit the printer's state are shown (for example no Home or Preheat while the printer is not connected, no Connect while it is).
 - The file list shows the 10 newest, with **Show all**.
 - The webcam shows when it is set up and answering, and is hidden when it is not.
+
+## VPN over TCP
+- The VPN connects over UDP (default, faster) or TCP, for networks that block UDP. Android: **VPN › Connect over**. A PC running Action Tunnel: tick **Connect over TCP** when adding it on the VPN page, then import the file into WireGuard.
+- The Cluster Master listens on TCP 47112 beside UDP 47112 (the router has to forward both).
+- The VPN page no longer says it is UDP only. Its HTTPS certificate card, and Certificates on Android, start rolled up.
+
+## Android
+- Selected pills are outlined and glow, on every screen.

@@ -588,7 +588,7 @@ VK.diagText=async extra=>{
  }
 
  if(VK.errs&&VK.errs.length){sec("Recent Errors");VK.errs.forEach(e=>lines.push(e))}
- return lines.join("\n")+"\n";
+ return lines.join("\n")+"\n"+(window.ATD?ATD.section():"");
 };
 VK.diagCopy=async extra=>{
  const txt=await VK.diagText(extra);

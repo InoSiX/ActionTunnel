@@ -1,5 +1,8 @@
 package app.actiontunnel
 
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.foundation.clickable
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +50,8 @@ object VpnPrefs {
     var all: Boolean get() = Store.str("vpnAll", "").isNotEmpty(); set(v) = Store.putStr("vpnAll", if (v) "1" else "")
     var tcp: Boolean get() = Store.bool("vpnTcp", true); set(v) = Store.putBool("vpnTcp", v)
     var udp: Boolean get() = Store.bool("vpnUdp", true); set(v) = Store.putBool("vpnUdp", v)
+    /** connect over TCP instead of UDP, for networks that block UDP */
+    var overTcp: Boolean get() = Store.bool("vpnOverTcp", false); set(v) = Store.putBool("vpnOverTcp", v)
     /** the user wants it on (it comes back after the app restarts) */
     var wanted: Boolean get() = Store.str("vpnOn", "") == "1"; set(v) = Store.putStr("vpnOn", if (v) "1" else "")
 }
@@ -70,6 +74,9 @@ object Vpn {
     private var upAt = 0L
     private var tried = mutableListOf<String>()
     private var priv = ""
+    private var relay: VpnTcpRelay? = null
+    /** "UDP" or "TCP": how the tunnel up now reaches the Cluster Master */
+    private val proto get() = if (relay != null) "TCP" else "UDP"
 
     private val backend by lazy { GoBackend(AppState.ctx) }
     private val tunnel = object : Tunnel {
@@ -178,6 +185,8 @@ object Vpn {
                 "tcp" to VpnPrefs.tcp, "udp" to VpnPrefs.udp))
             if (my != gen || !wanted) return@withLock
             info = r
+            if (VpnPrefs.overTcp && !r.b("tcpTransport"))
+                throw ApiError(0, "Update Action Tunnel on ${r.s("holderName")} to connect over TCP, or choose UDP below.")
             detail = "Finding the best way to ${r.s("holderName").ifEmpty { "the Cluster Master" }}…"
             order = ordered(r)
             if (my != gen || !wanted) return@withLock
@@ -200,15 +209,19 @@ object Vpn {
         // DNS: the holder answers name lookups inside the tunnel (0.6.2). The app itself stays out of
         // the tunnel, so it can always reach the site to reconnect or switch off.
         val dns = r.s("dns").ifEmpty { "100.88.0.1" }
+        relay?.close(); relay = null
+        if (VpnPrefs.overTcp) relay = withContext(Dispatchers.IO) { VpnTcpRelay(ep) }
+        val to = relay?.let { "127.0.0.1:${it.port}" } ?: ep
         val conf = "[Interface]\nPrivateKey = $priv\nAddress = ${r.s("address")}\nDNS = $dns\nMTU = ${r.i("mtu", 1280)}\n" +
             "ExcludedApplications = ${AppState.ctx.packageName}\n\n[Peer]\nPublicKey = ${r.s("serverPub")}\n" +
-            "AllowedIPs = ${r.a("allowed").strs().joinToString(", ")}\nEndpoint = $ep\nPersistentKeepalive = 25\n"
+            "AllowedIPs = ${r.a("allowed").strs().joinToString(", ")}\nEndpoint = $to\nPersistentKeepalive = 25\n"
         val cfg = com.wireguard.config.Config.parse(conf.byteInputStream())
         withContext(Dispatchers.IO) { backend.setState(tunnel, Tunnel.State.UP, cfg) }
         endpoint = ep; tried += ep; upAt = System.currentTimeMillis(); handshake = 0; rx = 0; tx = 0
     }
 
     private suspend fun down() {
+        relay?.close(); relay = null
         try { withContext(Dispatchers.IO) { backend.setState(tunnel, Tunnel.State.DOWN, null) } } catch (_: Exception) {}
         // make sure Android's VPN (the key icon) is gone, even if the library kept its service
         try { AppState.ctx.stopService(Intent(AppState.ctx, GoBackend.VpnService::class.java)) } catch (_: Exception) {}
@@ -306,7 +319,7 @@ object Vpn {
             try {
                 val r = AppState.api("POST", "/api/vpn/repair", null, node = holder.ifEmpty { null })
                 if (r.optBoolean("remapped") && state == "on" && !fresh())
-                    detail = "${info.s("holderName").ifEmpty { "The Cluster Master" }} opened UDP ${info.i("port", 47112)} on the router again. Retrying…"
+                    detail = "${info.s("holderName").ifEmpty { "The Cluster Master" }} opened port ${info.i("port", 47112)} on the router again. Retrying…"
             } catch (_: Exception) {}
         }
     }
@@ -342,9 +355,10 @@ object Vpn {
                 detail = "No answer at $endpoint. Trying $next…"
                 try { up(next) } catch (e: Exception) { detail = e.message ?: "" }
             } else {
-                warning = "$holder isn't answering on UDP $port at any address. Away from home, the router has to pass UDP $port to $holder " +
+                warning = "$holder isn't answering on $proto $port at any address. Away from home, the router has to pass $proto $port to $holder " +
                     "(port forwarding, or UPnP on the router; behind two routers, on both). On a Synology, also allow it in Control Panel › Security › Firewall. " +
-                    "Diagnostics below shows whether anything arrives at $holder."
+                    "Diagnostics below shows whether anything arrives at $holder." +
+                    if (relay == null) " If this network blocks UDP, choose TCP under Connect over." else ""
                 // back to the best address (the internet name away from home) and start over in a minute
                 if (System.currentTimeMillis() - upAt > 60_000) lock.withLock {
                     if (!wanted || !VpnPrefs.wanted || my != gen || state != "on") return@withLock
@@ -385,7 +399,7 @@ suspend fun vpnDiagnostics(): String {
     sb.append("order=").append(Vpn.orderNow()).append('\n')
     sb.append("endpoint=").append(Vpn.endpoint).append(" handshake=").append(if (Vpn.handshake > 0) ago(Vpn.handshake / 1000) else "none")
         .append(" rx=").append(Vpn.rx).append(" tx=").append(Vpn.tx).append('\n')
-    sb.append("allTraffic=").append(VpnPrefs.all).append(" tcp=").append(VpnPrefs.tcp).append(" udp=").append(VpnPrefs.udp).append('\n')
+    sb.append("allTraffic=").append(VpnPrefs.all).append(" tcp=").append(VpnPrefs.tcp).append(" udp=").append(VpnPrefs.udp).append(" overTcp=").append(VpnPrefs.overTcp).append('\n')
     sb.append("onWifi=").append(AppState.onWifi()).append(" path=").append(AppState.path).append(" siteAddr=").append(AppState.conn?.addr ?: "").append('\n')
     try {
         val cm = AppState.ctx.getSystemService(android.net.ConnectivityManager::class.java)
@@ -443,6 +457,8 @@ fun VpnScreen() {
     var all by remember { mutableStateOf(VpnPrefs.all) }
     var tcp by remember { mutableStateOf(VpnPrefs.tcp) }
     var udp by remember { mutableStateOf(VpnPrefs.udp) }
+    var overTcp by remember { mutableStateOf(VpnPrefs.overTcp) }
+    var certs by remember { mutableStateOf(false) } // rolled up on every visit
     var status by remember { mutableStateOf(JSONObject()) }
     var diag by remember { mutableStateOf(false) }
     var up by remember { mutableStateOf(false) }
@@ -484,6 +500,21 @@ fun VpnScreen() {
         if (Vpn.warning.isNotEmpty()) item { Banner(Vpn.warning, warnC()) }
         item {
             Card(padding = 14) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Connect over", fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        fun pick(t: Boolean) { if (t != overTcp) { overTcp = t; VpnPrefs.overTcp = t; apply() } }
+                        FilterChip(!overTcp, { pick(false) }, { Text("UDP") })
+                        FilterChip(overTcp, { pick(true) }, { Text("TCP") })
+                    }
+                    Text(if (overTcp) "TCP: for networks that block UDP. Slower, so go back to UDP when you can."
+                        else "UDP: the faster way. Choose TCP if the VPN won't connect on a network, such as some hotel or work Wi-Fi.",
+                        color = muted(), fontSize = 12.sp)
+                }
+            }
+        }
+        item {
+            Card(padding = 14) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         // what the switch does, in plain words (0.6.6)
@@ -496,8 +527,8 @@ fun VpnScreen() {
                     Switch(all, { all = it; VpnPrefs.all = it; apply() })
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Kinds of traffic the tunnel carries", fontWeight = FontWeight.Medium)
-                    Text("Applies whenever the VPN is connected, with the switch above on or off. Action Tunnel itself always needs TCP.", color = muted(), fontSize = 12.sp)
+                    Text("Traffic allowed inside the tunnel", fontWeight = FontWeight.Medium)
+                    Text("What your apps send, whichever way you connect. Action Tunnel itself always needs TCP.", color = muted(), fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(tcp, { if (udp || !tcp) { tcp = !tcp; VpnPrefs.tcp = tcp; apply() } }, { Text("TCP") })
                         FilterChip(udp, { if (tcp || !udp) { udp = !udp; VpnPrefs.udp = udp; apply() } }, { Text("UDP") })
@@ -520,10 +551,10 @@ fun VpnScreen() {
                 IconLabelButton(Icons.Outlined.Dns, "DNS & certificate", Modifier.weight(1f)) { dnsFix = true }
             }
         }
-        item { CertPolicyCard() }
+        item { CertPolicyCard(certs) { certs = !certs } }
         item {
-            Text("The VPN uses WireGuard to $holder on UDP ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +
-                "If your router doesn't open the port by itself (UPnP), forward UDP ${status.i("port", 47112)} to $holder.", color = muted(), fontSize = 12.sp)
+            Text("The VPN uses WireGuard to $holder on port ${status.i("port", 47112)}, and signs in with your Action Tunnel account. " +
+                "If your router doesn't open the port by itself (UPnP), forward ${status.i("port", 47112)} (UDP and TCP) to $holder.", color = muted(), fontSize = 12.sp)
         }
     }
 }
@@ -535,14 +566,18 @@ fun VpnScreen() {
  * automatically, and those always work).
  */
 @Composable
-fun CertPolicyCard() {
+fun CertPolicyCard(open: Boolean, toggle: () -> Unit) {
     var pub by remember { mutableStateOf(CertPolicy.publicCa) }
     var self by remember { mutableStateOf(CertPolicy.selfSigned) }
     var exp by remember { mutableStateOf(CertPolicy.expired) }
     var any by remember { mutableStateOf(CertPolicy.any) }
     var learned by remember { mutableStateOf(CertPolicy.learned) }
     Card(padding = 16) {
-        Text("Certificates", fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().clickable(onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
+            Text("Certificates", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Roll up" else "Open", tint = muted())
+        }
+        if (!open) return@Card
         Text("Your devices' own certificates are obtained from the cluster automatically and always work. These are for an internet name that ends somewhere else first (a router or a reverse proxy) or a certificate that ran out.", color = muted(), fontSize = 12.sp)
         @Composable fun opt(v: Boolean, label: String, set: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(v, { set(it) }); Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f)) }

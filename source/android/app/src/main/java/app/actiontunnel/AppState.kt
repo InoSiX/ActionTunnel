@@ -105,7 +105,7 @@ object AppState {
         } catch (_: Exception) {}
     }
 
-    fun toast(m: String) { if (!quiet()) message = m }
+    fun toast(m: String) { Diag.log("shown", m); if (!quiet()) message = m }
 
     // ---------- app switching ----------
     // Android freezes the network of an app in the background and closes its sockets.

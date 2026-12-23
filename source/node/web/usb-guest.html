@@ -31,6 +31,7 @@ input[type=text]{width:100%}
 </head>
 <body>
 <main id="app"><p class="muted">Loading…</p></main>
+<script src="/assets/diag.js"></script>
 <script src="/assets/usb-pad.js"></script>
 <script src="/assets/pad-map.js"></script>
 <script>
@@ -191,5 +192,6 @@ navigator.usb&&navigator.usb.addEventListener("disconnect",e=>{const i=G.usb.ind
 if(!TOKEN){G.ended="This page opens from a USB link someone sends you. Ask them for one."}
 draw();
 </script>
+<script>window.ATD&&ATD.foot("USB over IP (guest)")</script>
 </body>
 </html>

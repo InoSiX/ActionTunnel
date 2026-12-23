@@ -14,7 +14,7 @@ dst.ports="47111/udp"
 title="Action Tunnel VPN"
 desc="WireGuard VPN served by the Cluster Master"
 port_forward="yes"
-dst.ports="47112/udp"
+dst.ports="47112/tcp,udp"
 
 [ActionTunnelChat]
 title="Action Tunnel chat and voice"

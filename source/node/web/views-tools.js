@@ -218,7 +218,7 @@ ACT.connHttps=async id=>{const c=(S.cview&&S.cview.c&&S.cview.c.id===id)?S.cview
   await dialog({title:"HTTPS check"+(c?" · "+c.name:""),wide:true,cancel:"Close",body:httpsDiagHTML(d)})}
  catch(e){toast(e.message)}};
 ACT.connRefresh=async a=>{CONN_FRESH=a;toast("Checking…");try{if(CONN_DRAW)await CONN_DRAW()}finally{CONN_FRESH=null}};
-function connButtons(c){return can("connectors.config")?`<div class="row" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><button class="btn sm icon" data-act="connEdit" data-arg="${esc(c.id)}" title="Settings" aria-label="Settings">${svg("settings",16)}</button><button class="btn sm" data-act="connRefresh" data-arg="${esc(c.id)}" title="Check the service's status now (signs in again)">${svg("refresh",16)}Refresh</button><button class="btn sm" data-act="connRules" data-arg="${esc(c.id)}" title="Automation rules">${svg("bolt",16)}Rules</button>${c.type!=="exec"&&c.settings.url?`<button class="btn sm" data-act="connHttps" data-arg="${esc(c.id)}" title="What answers on HTTP and HTTPS, and whether its certificate is right">${svg("lock",16)}Check HTTPS</button>`:""}<span class="grow"></span><button class="btn sm ghost danger icon" data-act="connDel" data-arg="${esc(c.id)}" title="Remove" aria-label="Remove">${svg("trash",16)}</button></div>`:""}
+function connButtons(c){return can("connectors.config")?`<div class="row" style="gap:6px;border-top:1px solid var(--line);padding-top:10px">${c.type==="pihole"&&c.settings.hosted==="1"?`<button class="btn sm" data-act="piWizard" data-arg="${esc(c.id)}">${svg("bolt",16)}Configuration wizard</button>`:""}<button class="btn sm icon" data-act="connEdit" data-arg="${esc(c.id)}" title="Settings" aria-label="Settings">${svg("settings",16)}</button><button class="btn sm" data-act="connRefresh" data-arg="${esc(c.id)}" title="Check the service's status now (signs in again)">${svg("refresh",16)}Refresh</button><button class="btn sm" data-act="connRules" data-arg="${esc(c.id)}" title="Automation rules">${svg("bolt",16)}Rules</button>${c.type!=="exec"&&c.settings.url?`<button class="btn sm" data-act="connHttps" data-arg="${esc(c.id)}" title="What answers on HTTP and HTTPS, and whether its certificate is right">${svg("lock",16)}Check HTTPS</button>`:""}<span class="grow"></span><button class="btn sm ghost danger icon" data-act="connDel" data-arg="${esc(c.id)}" title="Remove" aria-label="Remove">${svg("trash",16)}</button></div>`:""}
 // 1.0: the certificate pill: pinned (trusted by fingerprint), or not verified with a way to pin it
 function connCertPill(c,v){const https=/^https:/i.test(c.settings.url||"");if(!https)return"";
  if(v.cert==="pinned")return `<button class="pill good" data-act="connCert" data-arg="${esc(c.id)}" title="This server's own certificate is trusted by its fingerprint: a different server or certificate is refused. Click for details">${svg("lock",12)}Certificate pinned</button>`;
@@ -367,9 +367,61 @@ ACT.connEdit=async a=>{const c=a?S.conns2.connectors.find(x=>x.id===a):{type:"qb
    const pf=CONN_FIELDS[prev]||{};if(!a&&(!nm.value||nm.value===pf.name))nm.value=f.name;if(!a&&(!url.value||url.value===pf.url))url.value=f.url||"";
    prev=t};
   ts.addEventListener("change",sync);sync()},
- onOk:async v=>{const f=FT(v.type),s=Object.assign({},v.type===c.type?c.settings:{},{insecure:v.insecure&&f.f.includes("insecure")?"1":""});f.f.forEach(k=>{if(k!=="insecure"&&k!=="autologin")s[k]=v[k]||""});if(f.f.includes("autologin"))s.autologin=v.autologin?"1":"0";if(f.hosted)s.hosted="1";delete s.otp;
+ onOk:async v=>{if(!a&&v.type==="pihole"){setTimeout(()=>piWizard({name:v.name,host:v.host,settings:{},rules:[]}));return}
+  const f=FT(v.type),s=Object.assign({},v.type===c.type?c.settings:{},{insecure:v.insecure&&f.f.includes("insecure")?"1":""});f.f.forEach(k=>{if(k!=="insecure"&&k!=="autologin")s[k]=v[k]||""});if(f.f.includes("autologin"))s.autologin=v.autologin?"1":"0";if(f.hosted)s.hosted="1";delete s.otp;
   const r=await api("/api/connectors","POST",{id:a||"",name:v.name,type:v.type,host:v.host,settings:s,rules:c.rules||[]});CONN_NEW[r.id||a]=Date.now();
   toast("Saved · establishing the connection…");if(!a&&r.id)go("connectors/"+r.id);else route()}})};
+// ---------- Pi-hole configuration wizard ----------
+// Looks at the chosen device before anything is installed (Docker, the Synology helper, port 53),
+// offers the fix that fits, and saves the addon once the device is ready.
+const PI_UPSTREAMS=[["","Leave as it is"],["cloudflare","Cloudflare (1.1.1.1)"],["google","Google (8.8.8.8)"],["quad9","Quad9 (9.9.9.9, blocks known malware)"]];
+// what Finish does on the chosen device
+function piPlanHTML(r){if(r.running||!r.how)return"";
+ const t=r.os==="synology"?["In Container Manager (Docker) on the NAS","The Action Tunnel helper task downloads Pi-hole's official image and runs it. You do not have to open Container Manager or type Linux commands after adding the task."]:
+  r.how==="native"?["Directly on the device, no containers","Pi-hole's own installer runs by itself (a few minutes) and Pi-hole starts with the device. No Docker, nothing to type."]:
+  ["In Docker on this device","Action Tunnel downloads Pi-hole's official image and runs it, restarted with the device. A Raspberry Pi or Debian device runs it without Docker."];
+ return `<div class="banner" style="display:block"><b>What happens: ${esc(t[0])}</b><div class="xs muted">${esc(t[1])}</div></div>`}
+function piReportHTML(r,bind){const row=(ok,t,sub)=>`<div class="row nowrap" style="gap:8px;align-items:flex-start"><span class="pill ${ok?"good":"warn"}">${ok?"OK":"Fix"}</span><div><div>${esc(t)}</div>${sub?`<div class="xs muted">${esc(sub)}</div>`:""}</div></div>`;
+ if(r.running)return row(true,"Pi-hole already answers on this device","Finish links it to the addon.");
+ const who=[...new Set(r.listeners.map(l=>(l.name||"a program")+" on "+l.addr))].join(", "),ok53=!r.listeners.length||(bind&&r.binds.includes(bind));
+ let h=row(!r.problem&&!!r.how,!r.how?"Pi-hole cannot run here":r.problem?"Not ready yet":"This device can run Pi-hole",r.problem);
+ h+=row(ok53,ok53?(r.listeners.length?"Port 53: Pi-hole answers on "+bind+" only":"Port 53 (DNS) is free"):"Port 53 (DNS) is in use",r.listeners.length?"Held by "+who:"");
+ if(!ok53)h+=r.advice.map(a=>`<p class="small" style="margin:0">${esc(a)}</p>`).join("");
+ if(r.fix==="resolved")h+=`<button type="button" class="btn sm pri" data-pi="fix" style="align-self:flex-start">Free port 53</button>`;
+ if(r.binds.length)h+=`<label class="f">Answer on<select data-pi="bind"><option value="">Every address (needs port 53 free)</option>${r.binds.map(ip=>`<option value="${esc(ip)}"${ip===bind?" selected":""}>${esc(ip)} only</option>`).join("")}</select></label>`;
+ if(r.helper==="ok")h=row(true,"Helper task is set up","Nothing to add in DSM.")+h;
+ else if(r.command&&r.helper==="missing"){const steps=`<p class="small" style="margin:6px 0">DSM › Control Panel › Task Scheduler › Create › Triggered Task › User-defined script. User <b>root</b>, event <b>Boot-up</b>, and this script. Then select the task and press Run.</p><code style="word-break:break-all">${esc(r.command)}</code><div><button type="button" class="btn sm" data-pi="copy">${svg("copy",14)}Copy</button></div>`;
+  h+=r.added?`<p class="small" style="margin:0">Do not make a new one: in DSM › Control Panel › Task Scheduler, select it, press <b>Run</b>, then Check again.</p><details><summary class="small">The task is gone? Show how to make it</summary>${steps}</details>`:
+  `<p class="small" style="margin:0"><b>Already added it</b>, here or for shared folders? It is the same task: select it in Task Scheduler, press <b>Run</b>, then Check again. Do not make a second one.</p><details open><summary class="small">Not added yet</summary>${steps}</details>`}
+ return piPlanHTML(r)+h}
+async function piWizard(c){const pri=S.site.primary||S.site.relay,sec=S.site.secondary,hosts=[[pri,"Primary Cluster Master · "+nodeName(pri)]].concat(sec?[[sec,"Secondary Cluster Master · "+nodeName(sec)]]:[]);
+ let host=hosts.some(h=>h[0]===c.host)?c.host:pri,bind=c.settings.bind||"",rep=null,old=false,seq=0;
+ await dialog({title:"Pi-hole configuration wizard",wide:true,ok:c.id?"Save":"Finish",
+  body:`<label class="f">1. Device that runs Pi-hole<select data-pi="host">${hosts.map(([v,l])=>`<option value="${esc(v)}"${v===host?" selected":""}>${esc(l)}</option>`).join("")}</select></label>
+  ${sec?"":`<p class="xs muted" style="margin:0">To run it on a Raspberry Pi or other Linux device instead, choose it as Fallback Cluster Master in Settings › Cluster › Cluster Masters.</p>`}
+  <label class="f">2. Where Pi-hole asks for names it does not block<select data-pi="up">${PI_UPSTREAMS.map(([v,l])=>`<option value="${v}"${v===(c.settings.upstream||"")?" selected":""}>${esc(l)}</option>`).join("")}</select></label>
+  <div class="row between"><b>3. Check</b><button type="button" class="btn sm ghost" data-pi="again">${svg("refresh",14)}Check again</button></div>
+  <div class="col" data-pi="report" style="gap:10px"></div>
+  <p class="small muted">After Finish, set this device as the DNS server in your router; the addon page shows the address. VPN clients use it by themselves.</p>
+  ${c.id?"":`<p class="small muted" style="margin:0">Already have a Pi-hole? <a href="#" data-pi="old">Link it by its address instead</a>.</p>`}`,
+  init:(d,sig)=>{const box=d.querySelector('[data-pi="report"]'),ok=d.querySelector("#dok");
+   const show=()=>{box.innerHTML=piReportHTML(rep,bind);ok.disabled=!(rep.running||(!rep.problem&&rep.how&&(!rep.listeners.length||rep.binds.includes(bind))))};
+   const check=async fix=>{const n=++seq;ok.disabled=true;box.innerHTML=`<div class="banner"><span class="spin"></span><span class="grow">Checking ${esc(nodeName(host))}…</span></div>`;
+    try{const r=await api("/api/pihole/setup",fix?"POST":undefined,fix?{fix}:undefined,host);if(n!==seq)return;rep=r;if(!r.binds.includes(bind))bind=r.listeners.length&&r.binds.length?r.binds[0]:"";show()}
+    catch(e){if(n===seq)box.innerHTML=`<div class="banner crit"><span class="grow">${esc(nodeName(host))} could not be checked: ${esc(e.message)}. It must be awake and on this version of Action Tunnel.</span></div>`}};
+   d.addEventListener("click",e=>{const x=e.target.closest("[data-pi]");if(!x||x.tagName==="SELECT")return;const k=x.dataset.pi;
+    if(k==="again")check();else if(k==="fix")check("resolved");else if(k==="copy")copyText(rep.command);else if(k==="old"){e.preventDefault();old=true;d.querySelector("[data-close]").click()}},{signal:sig});
+   d.addEventListener("change",e=>{const k=e.target.dataset.pi;if(k==="host"){host=e.target.value;bind="";check()}else if(k==="bind"){bind=e.target.value;show()}},{signal:sig});
+   check()},
+  onOk:async()=>{const s=Object.assign({},c.settings,{hosted:"1",upstream:d0("up"),bind:rep.running?c.settings.bind||"":bind,setup:String(Date.now())});
+   const r=await api("/api/connectors","POST",{id:c.id||"",name:c.name,type:"pihole",host,settings:s,rules:c.rules||[]});CONN_NEW[r.id||c.id]=Date.now();
+   toast("Saved · setting up Pi-hole…");if(!c.id&&r.id)go("connectors/"+r.id);else route()}});
+ function d0(k){return $("#dlg").querySelector(`[data-pi="${k}"]`).value}
+ if(old)piLink(c,host)}
+// a Pi-hole that runs already: only its address and password
+async function piLink(c,host){await dialog({title:"Link a Pi-hole",ok:"Save",fields:[{key:"url",label:CONN_FIELDS.piholeOld.urlLabel,value:CONN_FIELDS.piholeOld.url,required:true},{key:"pass",label:CONN_FIELDS.piholeOld.passLabel,type:"password"},{key:"apikey",label:CONN_FIELDS.piholeOld.apiLabel,type:"password"}],
+ onOk:async v=>{const r=await api("/api/connectors","POST",{id:"",name:c.name,type:"pihole",host,settings:{url:v.url,pass:v.pass,apikey:v.apikey},rules:[]});CONN_NEW[r.id]=Date.now();toast("Saved · establishing the connection…");go("connectors/"+r.id)}})}
+ACT.piWizard=id=>{const c=((S.conns2||{}).connectors||[]).find(x=>x.id===id);if(c)piWizard(c)};
 // addons saved a moment ago: "not running on this device" only means the host has not started it yet
 const CONN_NEW={},CONN_OK={};
 function connStarting(id){return Date.now()-(CONN_NEW[id]||0)<40000}
@@ -491,7 +543,7 @@ async function openAddonFrame(c,tab){const key="aw_web_"+c.id;let st={};try{st=J
  const pos=clampWin(st.x!=null?st.x:Math.max(16,innerWidth/2-560),st.y!=null?st.y:64,st.w||1120,st.h||Math.min(760,innerHeight-90));
  Object.assign(w.style,{left:pos.x+"px",top:pos.y+"px",width:pos.w+"px",height:pos.h+"px",zIndex:42});
  const sb=c.type==="synology"?"":' sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"';
- w.innerHTML=`<header class="awh"><span class="awt">${addonIcon(c,16)}<b>${esc(c.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="pop" title="Pop out into a window of its own">${svg("popout",16)}</button><a class="btn sm ghost" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</a><button class="btn icon ghost sm" data-dw="close" aria-label="Close">${svg("x",16)}</button></span></header>
+ w.innerHTML=`<header class="awh"><button class="awbtn awback" data-dw="back" title="Back" aria-label="Back">${svg("back",20)}</button><span class="awt">${addonIcon(c,16)}<b>${esc(c.name)}</b></span><span class="row nowrap" style="gap:4px"><button class="btn sm ghost" data-dw="reload" title="Reload">${svg("refresh",16)}</button><button class="btn sm ghost" data-dw="pop" title="Pop out into a window of its own">${svg("popout",16)}</button><a class="btn sm ghost" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer" data-dw="tab" title="Open in a browser tab instead">${svg("link",16)}</a><button class="btn icon ghost sm" data-dw="close" data-aw="close" aria-label="Close">${svg("x",16)}</button></span></header>
   <div class="awb"><iframe class="dsmf" src="${esc(safeUrl(r.url))}" title="${esc(c.name)}" allow="clipboard-write; fullscreen"${sb} referrerpolicy="no-referrer"></iframe></div>
   <p class="xs muted" style="margin:0;padding:4px 10px;border-top:1px solid var(--line)">Shown through ${esc(nodeName(S.me.node))}. If the page stays blank, the browser has not accepted this device's certificate yet: <a href="${esc(safeUrl(r.url.replace(/__at\/open.*$/,"")))}" target="_blank" rel="noopener noreferrer">open it once</a>${c.type==="synology"?", or turn off DSM's Control Panel › Security › <i>Do not allow DSM to be embedded with iFrame</i>":c.type==="octoprint"?", or allow embedding in OctoPrint (Settings › Server › <i>Allow embedding</i>, OctoPrint 1.8 and later)":""}.</p>`;
  document.body.appendChild(w);
@@ -501,7 +553,7 @@ async function openAddonFrame(c,tab){const key="aw_web_"+c.id;let st={};try{st=J
   const up=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);w.classList.remove("moving");fr.style.pointerEvents="";save()};addEventListener("pointermove",mv);addEventListener("pointerup",up)});
  new ResizeObserver(()=>{clearTimeout(w._rs);w._rs=setTimeout(save,400)}).observe(w);
  w.addEventListener("pointerdown",()=>{document.querySelectorAll(".awin").forEach(x=>x.style.zIndex=40);w.style.zIndex=42});
- w.querySelector("[data-dw=close]").onclick=()=>w.remove();
+ w.querySelector("[data-dw=close]").onclick=w.querySelector("[data-dw=back]").onclick=()=>w.remove();
  w.querySelector("[data-dw=tab]").onclick=()=>setTimeout(()=>w.remove(),100);
  // a window of its own; a fresh one-time link, as the frame's was spent
  w.querySelector("[data-dw=pop]").onclick=async()=>{const pw=window.open("about:blank","aw_"+c.id,`popup,width=${w.offsetWidth},height=${w.offsetHeight}`);if(pw)pw.opener=null;
