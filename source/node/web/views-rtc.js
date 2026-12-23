@@ -129,6 +129,7 @@ function rtcFitApply(box,el,pw,ph){const mode=rtcFitGet(),st=el.style,bw=box.cli
 function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const el=document.createElement("div");el.className="rtcfs";
  el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
+  <button type="button" class="btn sm" data-fs="clip">${svg("clipboard",14)} Universal clipboard</button>
   <label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>
   ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>`}</div>
   <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
@@ -144,10 +145,16 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  const open=on=>{d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
   if(on){sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
  tab.onclick=()=>open(d.hidden);sel.onchange=()=>onFit(sel.value);
+ // this device's own clipboard window: only what is inside the full screen element shows, so it
+ // moves in here, and back to the page on leaving full screen or closing the remote screen
+ const clipBack=()=>{const c=w.querySelector("#clipwin");if(!c)return;if(POP)c.querySelector("[data-aw=close]").click();else document.body.appendChild(c)}; // a pop-out shows no windows of its own
+ el.querySelector("[data-fs=clip]").onclick=()=>{open(false);let c=document.getElementById("clipwin");if(!c){ACT.clipOpen();c=document.getElementById("clipwin")}
+  if(!c)return;w.appendChild(c);c.style.zIndex=44;c.style.left=Math.max(8,(innerWidth-c.offsetWidth)/2)+"px";c.style.top="40px";c.style.height=Math.min(620,innerHeight-52)+"px";R.active=false};
  el.querySelector("[data-fs=exit]").onclick=()=>{open(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})};
  el.addEventListener("pointerdown",e=>e.stopPropagation());
  w.addEventListener("pointerdown",e=>{if(!d.hidden&&!el.contains(e.target))open(false)},true);
- document.addEventListener("fullscreenchange",()=>{if(document.fullscreenElement!==w&&!d.hidden)open(false)});
+ document.addEventListener("fullscreenchange",()=>{if(document.fullscreenElement!==w){clipBack();if(!d.hidden)open(false)}});
+ R.clipBack=clipBack;
  w.appendChild(el)}
 function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodecs(cfg).map(x=>x[0]),hasFF=cfg&&cfg.ffmpeg!==false,cwhy=(cfg&&cfg.codecWhy)||{};
  const noFF=[],noEnc=[],noApp=[];
@@ -256,7 +263,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
-  clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+  clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
@@ -329,7 +336,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // only while the picture has the focus; in full screen the browser also gives up its own
  // shortcuts (Keyboard Lock), so Esc, Alt+Tab and the Windows key reach the PC as well
  R.active=true;document.querySelectorAll(".rtcw").forEach(x=>{const o=Object.values(RTC).find(r=>r.w===x);if(o&&o!==R)o.active=false});
- const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
+ const actOff=e=>{if(!w.contains(e.target))R.active=false;else if(e.target.closest("#clipwin"))R.active=false;else if(!e.target.closest(".awh,select,button,input"))R.active=true};document.addEventListener("pointerdown",actOff,true);
  const held=new Set();
  const key=down=>e=>{if(closed||!R.active||!R.up)return; // 0.7.8: only once the screen is connected (keys were swallowed app-wide while it tried)
 if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))return;
