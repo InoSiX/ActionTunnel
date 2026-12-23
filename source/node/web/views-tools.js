@@ -375,20 +375,27 @@ ACT.connEdit=async a=>{const c=a?S.conns2.connectors.find(x=>x.id===a):{type:"qb
 // Looks at the chosen device before anything is installed (Docker, the Synology helper, port 53),
 // offers the fix that fits, and saves the addon once the device is ready.
 const PI_UPSTREAMS=[["","Leave as it is"],["cloudflare","Cloudflare (1.1.1.1)"],["google","Google (8.8.8.8)"],["quad9","Quad9 (9.9.9.9, blocks known malware)"]];
+// what Finish does on the chosen device
+function piPlanHTML(r){if(r.running||!r.how)return"";
+ const t=r.os==="synology"?["In Container Manager (Docker) on the NAS","The Action Tunnel helper task downloads Pi-hole's official image and runs it. You do not have to open Container Manager or type Linux commands after adding the task."]:
+  r.how==="native"?["Directly on the device, no containers","Pi-hole's own installer runs by itself (a few minutes) and Pi-hole starts with the device. No Docker, nothing to type."]:
+  ["In Docker on this device","Action Tunnel downloads Pi-hole's official image and runs it, restarted with the device. A Raspberry Pi or Debian device runs it without Docker."];
+ return `<div class="banner" style="display:block"><b>What happens: ${esc(t[0])}</b><div class="xs muted">${esc(t[1])}</div></div>`}
 function piReportHTML(r,bind){const row=(ok,t,sub)=>`<div class="row nowrap" style="gap:8px;align-items:flex-start"><span class="pill ${ok?"good":"warn"}">${ok?"OK":"Fix"}</span><div><div>${esc(t)}</div>${sub?`<div class="xs muted">${esc(sub)}</div>`:""}</div></div>`;
  if(r.running)return row(true,"Pi-hole already answers on this device","Finish links it to the addon.");
  const who=[...new Set(r.listeners.map(l=>(l.name||"a program")+" on "+l.addr))].join(", "),ok53=!r.listeners.length||(bind&&r.binds.includes(bind));
- let h=row(!r.problem&&!!r.how,r.how==="docker"?"Runs in "+(r.os==="synology"?"Container Manager (Docker)":"Docker"):r.how==="native"?"Installed with Pi-hole's own installer":"Pi-hole cannot run here",r.problem);
+ let h=row(!r.problem&&!!r.how,r.how?"This device can run Pi-hole":"Pi-hole cannot run here",r.problem);
  h+=row(ok53,ok53?(r.listeners.length?"Port 53: Pi-hole answers on "+bind+" only":"Port 53 (DNS) is free"):"Port 53 (DNS) is in use",r.listeners.length?"Held by "+who:"");
  if(!ok53)h+=r.advice.map(a=>`<p class="small" style="margin:0">${esc(a)}</p>`).join("");
  if(r.fix==="resolved")h+=`<button type="button" class="btn sm pri" data-pi="fix" style="align-self:flex-start">Free port 53</button>`;
  if(r.binds.length)h+=`<label class="f">Answer on<select data-pi="bind"><option value="">Every address (needs port 53 free)</option>${r.binds.map(ip=>`<option value="${esc(ip)}"${ip===bind?" selected":""}>${esc(ip)} only</option>`).join("")}</select></label>`;
  if(r.command&&r.helper!=="ok")h+=`<p class="small" style="margin:0">DSM › Control Panel › Task Scheduler › Create › Triggered Task › User-defined script. User <b>root</b>, event <b>Boot-up</b>, and this script. Then select the task and press Run.</p><code style="word-break:break-all">${esc(r.command)}</code><button type="button" class="btn sm" data-pi="copy" style="align-self:flex-start">${svg("copy",14)}Copy</button>`;
- return h}
+ return piPlanHTML(r)+h}
 async function piWizard(c){const pri=S.site.primary||S.site.relay,sec=S.site.secondary,hosts=[[pri,"Primary Cluster Master · "+nodeName(pri)]].concat(sec?[[sec,"Secondary Cluster Master · "+nodeName(sec)]]:[]);
  let host=hosts.some(h=>h[0]===c.host)?c.host:pri,bind=c.settings.bind||"",rep=null,old=false,seq=0;
  await dialog({title:"Pi-hole configuration wizard",wide:true,ok:c.id?"Save":"Finish",
   body:`<label class="f">1. Device that runs Pi-hole<select data-pi="host">${hosts.map(([v,l])=>`<option value="${esc(v)}"${v===host?" selected":""}>${esc(l)}</option>`).join("")}</select></label>
+  ${sec?"":`<p class="xs muted" style="margin:0">To run it on a Raspberry Pi or other Linux device instead, choose it as Fallback Cluster Master in Settings › Cluster › Cluster Masters.</p>`}
   <label class="f">2. Where Pi-hole asks for names it does not block<select data-pi="up">${PI_UPSTREAMS.map(([v,l])=>`<option value="${v}"${v===(c.settings.upstream||"")?" selected":""}>${esc(l)}</option>`).join("")}</select></label>
   <div class="row between"><b>3. Check</b><button type="button" class="btn sm ghost" data-pi="again">${svg("refresh",14)}Check again</button></div>
   <div class="col" data-pi="report" style="gap:10px"></div>

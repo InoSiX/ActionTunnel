@@ -73,3 +73,22 @@ func TestPiDockerArgs(t *testing.T) {
 		t.Fatal("bad password accepted")
 	}
 }
+
+func TestPiMethod(t *testing.T) {
+	none, ours := func() bool { return false }, func() bool { return true }
+	for _, c := range []struct {
+		got, want string
+	}{
+		{piMethod(true, true, true, false, "/usr/bin/docker", none), "native"}, // no containers on a Pi
+		{piMethod(true, true, true, false, "/usr/bin/docker", ours), "docker"}, // one made before stays
+		{piMethod(true, true, true, false, "", none), "native"},
+		{piMethod(true, false, true, false, "/usr/bin/docker", none), "docker"},
+		{piMethod(true, false, false, true, "", none), "helper"},
+		{piMethod(false, false, false, false, "docker.exe", none), "docker"},
+		{piMethod(false, false, false, false, "", none), ""},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}

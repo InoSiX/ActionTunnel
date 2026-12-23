@@ -201,6 +201,34 @@ func port53Error(ls []piListener, bind string) error {
 // needsHelper: the Synology package runs without root, so Docker is out of its reach.
 func needsHelper() bool { return runtime.GOOS == "linux" && isDSM() && os.Geteuid() != 0 }
 
+// piMethod: how Pi-hole is set up here. Raspberry Pi OS, Debian and Ubuntu get Pi-hole's own
+// installer, without containers, also when Docker is there; a container this addon made
+// before stays. "helper": Synology, Docker through the root helper. "": it cannot run here.
+func piMethod(linux, debian, root, synology bool, docker string, ourContainer func() bool) string {
+	switch {
+	case synology:
+		return "helper"
+	case linux && debian && root && (docker == "" || !ourContainer()):
+		return "native"
+	case docker != "":
+		return "docker"
+	case linux && debian:
+		return "native"
+	}
+	return ""
+}
+
+func piMethodHere() (method, docker string) {
+	if needsHelper() {
+		return "helper", ""
+	}
+	docker = dockerPath()
+	return piMethod(runtime.GOOS == "linux", fileExists("/etc/debian_version"), os.Geteuid() == 0, false, docker, func() bool {
+		exists, _, _ := piContainer(docker, piConf{})
+		return exists
+	}), docker
+}
+
 type piCheck struct {
 	OS        string       `json:"os"`
 	How       string       `json:"how"`     // docker, native, or "" (cannot run here)
@@ -271,8 +299,8 @@ func homeAddrs() []string {
 func (a *App) piCheckHere() piCheck {
 	c := piCheck{OS: osName(), Listeners: []piListener{}, Binds: []string{}, Advice: []string{}, Running: piholeAnswers()}
 	root := os.Geteuid() == 0
-	switch {
-	case needsHelper():
+	switch method, docker := piMethodHere(); method {
+	case "helper":
 		c.OS, c.How = "synology", "docker"
 		c.Command = dsmHelperTaskCommand(a.dir)
 		c.Listeners = listenersOn(53)
@@ -289,12 +317,12 @@ func (a *App) piCheckHere() piCheck {
 		default:
 			c.Helper, c.Listeners = "ok", r.Listeners
 		}
-	case dockerPath() != "":
+	case "docker":
 		c.How, c.Listeners = "docker", listenersOn(53)
-		if out, err := runCmd(20*time.Second, dockerPath(), "info", "-f", "{{.ServerVersion}}"); err != nil {
+		if out, err := runCmd(20*time.Second, docker, "info", "-f", "{{.ServerVersion}}"); err != nil {
 			c.Problem = "Docker is installed but does not answer: " + lastLine(out)
 		}
-	case runtime.GOOS == "linux" && fileExists("/etc/debian_version"):
+	case "native":
 		c.How, c.Listeners = "native", listenersOn(53)
 		if fileExists("/usr/local/bin/pihole") || fileExists("/usr/bin/pihole") {
 			// its own DNS holds the port: that is the one to use

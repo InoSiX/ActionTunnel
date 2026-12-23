@@ -6,10 +6,10 @@ package main
 // copy on the device chosen for it, the Primary or the Secondary Cluster Master, for every
 // device of the site to use as its DNS server. On that device the service:
 //
-//   - with Docker (any Linux, Synology Container Manager, Docker Desktop): runs the official
-//     pihole/pihole image as the container "actiontunnel-pihole", restarted with the device;
-//   - without Docker, on Raspberry Pi OS, Debian or Ubuntu: runs Pi-hole's own unattended
-//     installer, with the web interface on port 8053 so it leaves port 80 alone.
+//   - on Raspberry Pi OS, Debian or Ubuntu: runs Pi-hole's own unattended installer (no
+//     containers), with the web interface on port 8053 so it leaves port 80 alone;
+//   - elsewhere with Docker (other Linux, Synology Container Manager, Docker Desktop): runs
+//     the official pihole/pihole image as the container "actiontunnel-pihole".
 //
 // The addon screen then talks to it on http://127.0.0.1:8053 with a password made for it.
 // VPN clients get it as their DNS server by themselves; the screen says which address to give
@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,14 +104,11 @@ func (h *piholeHost) ensure() {
 	h.mu.Unlock()
 	go func() {
 		defer func() { h.mu.Lock(); h.busy = false; h.mu.Unlock() }()
-		d := ""
-		if !needsHelper() {
-			d = dockerPath()
-		}
+		method, d := piMethodHere()
 		if piholeAnswers() {
 			// settings the wizard changed since it was set up are applied first
 			if ph, _ := h.state(); ph != "running" {
-				if err := h.apply(d); err != nil {
+				if err := h.apply(method, d); err != nil {
 					h.set("error", err.Error())
 					return
 				}
@@ -125,8 +121,8 @@ func (h *piholeHost) ensure() {
 			return
 		}
 		var err error
-		switch {
-		case needsHelper():
+		switch method {
+		case "helper":
 			h.how = "docker"
 			h.set("installing", "Installing Pi-hole in Container Manager (a few minutes the first time)…")
 			var r dsmHelperResp
@@ -138,12 +134,12 @@ func (h *piholeHost) ensure() {
 			} else if !r.OK {
 				err = errors.New(orDefault(r.Error, "the helper could not start Pi-hole"))
 			}
-		case d != "":
+		case "docker":
 			h.how = "docker"
 			dir := filepath.Join(hostedDir, "pihole")
 			os.MkdirAll(filepath.Join(dir, "etc"), 0o755)
 			err = piDockerUp(d, h.conf, filepath.Join(dir, "etc"), h.set)
-		case runtime.GOOS == "linux" && fileExists("/etc/debian_version"):
+		case "native":
 			h.how = "native"
 			err = h.native()
 		default:
@@ -166,19 +162,21 @@ func (h *piholeHost) ensure() {
 	}()
 }
 
-// apply brings an answering Pi-hole of ours up to date with the addon's settings (d: Docker).
-func (h *piholeHost) apply(d string) error {
-	switch {
-	case needsHelper():
+// apply brings an answering Pi-hole of ours up to date with the addon's settings.
+func (h *piholeHost) apply(method, d string) error {
+	switch method {
+	case "helper":
 		// does nothing when the container is up to date; without the helper it stays as it is
 		dsmHelperCallFor(hostedDir, h.helperReq(), 20*time.Minute)
-	case d != "":
+	case "docker":
 		if exists, _, stale := piContainer(d, h.conf); exists && stale {
 			h.how = "docker"
 			return piDockerUp(d, h.conf, filepath.Join(hostedDir, "pihole", "etc"), h.set)
 		}
-	case runtime.GOOS == "linux" && h.conf.Upstream != "":
-		h.nativeUpstream()
+	case "native":
+		if h.conf.Upstream != "" {
+			h.nativeUpstream()
+		}
 	}
 	return nil
 }
