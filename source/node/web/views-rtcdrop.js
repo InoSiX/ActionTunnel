@@ -80,30 +80,60 @@ function rtcDropSetup(ctx){const {w,R,n}=ctx,stage=w.querySelector(".rtcb");if(!
   const done=()=>{live.delete(job);c.remove()};
   c.querySelector("[data-dd=x]").onclick=()=>{job.stop=true;job.abort.abort();done()};
   c.querySelector("[data-dd=save]").onclick=async ev=>{const btn=ev.currentTarget;btn.disabled=true;
-   const bar=c.querySelector(".rtcddbar");let got=0;
-   const read=async(f,sink)=>{let off=0;while(off<f.size){if(job.stop||gone)throw new Error("stopped");
-     const r=await fetch(`/api/rtc/drop/out?${q}&i=${f.i}&off=${off}`,{headers:node(),credentials:"same-origin",signal:job.abort.signal});
-     if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"Receiving failed ("+r.status+")")}
-     const b=await r.arrayBuffer();if(!b.byteLength)throw new Error("Nothing arrived");await sink(new Uint8Array(b));off+=b.byteLength;got+=b.byteLength;bar.firstChild.style.width=(100*got/(total||1))+"%"}};
-   const one=files.length===1&&!files[0].dir;
+   const bar=c.querySelector(".rtcddbar"),note=c.querySelector(".xs");let got=0;
+   // errors from the PC or the network are marked: they end the transfer, a file this computer refuses does not
+   const read=async(f,sink)=>{let off=0;while(off<f.size){let b;try{if(job.stop||gone)throw new Error("stopped");
+      const r=await fetch(`/api/rtc/drop/out?${q}&i=${f.i}&off=${off}`,{headers:node(),credentials:"same-origin",signal:job.abort.signal});
+      if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"Receiving failed ("+r.status+")")}
+      b=await r.arrayBuffer();if(!b.byteLength)throw new Error("Nothing arrived")}catch(e){e.remote=true;throw e}
+     await sink(new Uint8Array(b));off+=b.byteLength;got+=b.byteLength;bar.firstChild.style.width=(100*got/(total||1))+"%"}};
+   const write=async(h,f)=>{const wr=await h.createWritable();try{await read(f,b=>wr.write(b));await wr.close()}catch(e){wr.abort().catch(()=>{});throw e}};
+   const one=files.length===1&&!files[0].dir,skipped=[];let target=null,why="";
+   // the place to save is asked first; only closing that window counts as changing one's mind
    try{
-    if(one&&window.showSaveFilePicker){const h=await showSaveFilePicker({suggestedName:files[0].rel});bar.classList.remove("hide");const wr=await h.createWritable();
-     try{await read(real[0],b=>wr.write(b));await wr.close()}catch(e){wr.abort().catch(()=>{});throw e}}
-    else if(!one&&window.showDirectoryPicker){const root=await showDirectoryPicker({mode:"readwrite"});bar.classList.remove("hide");const names={};
+    if(one&&window.showSaveFilePicker)target=await showSaveFilePicker({suggestedName:files[0].rel});
+    else if(!one)target=await rtcDropFolder()}
+   catch(e){if(e.name!=="AbortError")toast(e.message,8000);btn.disabled=false;return}
+   if(job.stop||gone)return;
+   if(target===false){btn.disabled=false;return}
+   try{
+    if(one&&target){bar.classList.remove("hide");await write(target,real[0])}
+    else if(target){const root=target;bar.classList.remove("hide");note.textContent="Saving to "+root.name+"…";const names={};
      // a name already taken there gets a number, so nothing is replaced without asking
      for(const top of tops){const isDir=real.some(f=>f.rel.startsWith(top+"/")||(f.dir&&f.rel===top)),dot=isDir?-1:top.lastIndexOf("."),stem=dot>0?top.slice(0,dot):top,ext=dot>0?top.slice(dot):"";
       let name=top;for(let k=2;await rtcDropExists(root,name);k++)name=`${stem} (${k})${ext}`;names[top]=name}
-     for(const f of real){const seg=f.rel.split("/");seg[0]=names[seg[0]];const leaf=seg.pop();let dir=root;for(const s of seg)dir=await dir.getDirectoryHandle(s,{create:true});
-      if(f.dir){await dir.getDirectoryHandle(leaf,{create:true});continue}
-      const wr=await(await dir.getFileHandle(leaf,{create:true})).createWritable();try{await read(f,b=>wr.write(b));await wr.close()}catch(e){wr.abort().catch(()=>{});throw e}}}
+     // the folders are made as they are on the PC, empty ones too
+     for(const f of real){const seg=f.rel.split("/");seg[0]=names[seg[0]];const leaf=seg.pop();
+      try{let dir=root;for(const s of seg)dir=await dir.getDirectoryHandle(s,{create:true});
+       if(f.dir){await dir.getDirectoryHandle(leaf,{create:true});continue}
+       const h=await dir.getFileHandle(leaf,{create:true});
+       try{await write(h,f)}catch(e){dir.removeEntry(leaf).catch(()=>{});throw e}}
+      catch(e){if(e.remote||job.stop||gone)throw e;skipped.push(f.rel);why=e.message}}
+     if(skipped.length&&skipped.length===real.length)throw new Error("Nothing could be saved there: "+why)}
     else{ // no save dialog in this browser: to Downloads, several as one zip
      if(total>2e9)throw new Error("Too large for this browser to save; use the Windows app, Chrome or Edge");bar.classList.remove("hide");const parts=[];
      for(const f of real){const p=[];if(!f.dir)await read(f,b=>p.push(b));parts.push({name:f.rel+(f.dir?"/":""),data:p})}
      const blob=one?new Blob(parts[0].data):rtcDropZip(parts),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=one?files[0].rel:(tops.length===1?tops[0]:"From "+n.name)+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
-    toast("Saved "+what,5000);done()}
-   catch(e){if(e.name==="AbortError"&&!job.stop){btn.disabled=false;return}if(!job.stop){toast(e.message,8000);btn.disabled=false}}}}
+    // said on the card too: in full screen a toast is not seen
+    note.textContent=skipped.length?`Saved, except ${skipped.length} this computer does not allow: ${skipped.slice(0,3).join(", ")}${skipped.length>3?" …":""}`:"Saved "+what+(target&&!one?" to "+target.name:"");
+    bar.classList.add("hide");btn.remove();c.querySelector("[data-dd=x]").textContent="Close";live.delete(job);
+    if(!skipped.length)setTimeout(done,6000)}
+   catch(e){if(job.stop)return;note.textContent=e.message;bar.classList.add("hide");got=0;bar.firstChild.style.width="0";btn.disabled=false;toast(e.message,8000)}}}
 
  return{offered,close(){gone=true;closePop();unhint();live.forEach(j=>{j.stop=true;j.abort.abort()});stack.remove()}}}
+
+// Where to put a folder or several files: a directory handle, false when the choice was given up,
+// null when this browser cannot write folders. The Windows app shows Windows' own folder window and
+// hands the page that folder: the browser's picker asks twice and refuses folders such as Downloads.
+function rtcDropFolder(){const browser=()=>window.showDirectoryPicker?showDirectoryPicker({mode:"readwrite"}):Promise.resolve(null);
+ if(!WV)return browser();
+ return new Promise((ok,no)=>{const id=String(++WVCLIP.n);let ack=false;
+  const end=()=>{clearTimeout(t);WV.removeEventListener("message",on)};
+  const on=e=>{const d=e.data;if(d==="savedir:"+id){ack=true;clearTimeout(t)}
+   else if(d&&d.savedir===id){end();const h=e.additionalObjects&&e.additionalObjects[0];if(d.error)no(new Error(d.error));else ok(h||false)}};
+  // an app from before this does not answer
+  const t=setTimeout(()=>{if(!ack){end();browser().then(ok,no)}},1500);
+  WV.addEventListener("message",on);WV.postMessage("win:savedir:"+id)})}
 
 async function rtcDropExists(dir,name){try{await dir.getFileHandle(name);return true}catch(e){if(e.name==="TypeMismatchError")return true}
  try{await dir.getDirectoryHandle(name);return true}catch(e){return e.name==="TypeMismatchError"}}
