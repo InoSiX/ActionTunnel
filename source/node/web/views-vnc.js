@@ -1,9 +1,10 @@
 // after 1.0.5: a VNC screen inside the page (noVNC, novnc.js), so a browser needs no viewer and
 // no page on localhost. The device that served the page carries it (/api/vnc/ws, vncweb.go).
-// The Windows app keeps opening the installed viewer; the DSM window's relay has no WebSocket.
+// The Windows app uses it too ("My VNC viewer" opens the installed one); the DSM window's relay
+// has no WebSocket.
 "use strict";
 let VNCW=null;
-const vncCanEmbed=()=>!WV&&!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
+const vncCanEmbed=()=>!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
 function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;try{v.rfb&&v.rfb.disconnect()}catch(e){}
  if(document.fullscreenElement===v.el)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose)}
 async function vncWeb(n){vncWebClose();
