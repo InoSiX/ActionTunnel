@@ -14,7 +14,7 @@
 
 - A bookmark can have an end: press "Set end" at the moment it should end, or type it under Edit.
 - A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
-- The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video: drag it by its title; it is see-through while the pointer is elsewhere.
+- The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video. It opens small and see-through, one line a bookmark, and can be dragged by its title. **+** expands it to add, edit and delete; who made a bookmark and when shows under Edit.
 - Android has the end times and Loop boxes; its list stays a normal dialog.
 
 ## Play Together

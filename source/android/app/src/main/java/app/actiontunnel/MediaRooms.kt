@@ -1,5 +1,7 @@
 package app.actiontunnel
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import android.app.Activity
 import android.content.Context
@@ -931,26 +933,23 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     val loop = m.d("end") > m.d("t")
                                     TextButton({ if (r.b("amHost")) { s.loopFrom(m); s.ctl("seek", "pos" to m.d("t")); onDismiss() } else RtcNotice.say("Only the host moves the playback for everyone") }) { Text(Rooms.fmt(m.d("t")) + if (loop) " – " + Rooms.fmt(m.d("end")) else "") }
-                                    Column(Modifier.weight(1f)) {
+                                    // one line a bookmark; a long note scrolls in its own space
+                                    Box(Modifier.weight(1f).heightIn(max = 44.dp).verticalScroll(rememberScrollState())) {
                                         Text(m.s("note").ifEmpty { "No note" }, fontSize = 14.sp, color = if (m.s("note").isEmpty()) muted() else MaterialTheme.colorScheme.onSurface)
-                                        Text(m.s("by"), fontSize = 11.sp, color = muted())
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (loop) {
-                                                Checkbox(m.s("id") in s.loopOn, { s.tickLoop(m, it) }, enabled = r.b("amHost"))
-                                                Text("Loop", fontSize = 13.sp)
-                                            }
-                                            TextButton({
-                                                val end = s.player.currentPosition / 1000.0
-                                                AppState.scope.launch {
-                                                    try {
-                                                        val got = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "edit", "id" to m.s("id"), "end" to end)).a("marks").objs()
-                                                        s.takeMarks(got)
-                                                        if (got.none { it.s("id") == m.s("id") && it.d("end") > 0 }) err = "The device that has this video needs an update to keep loop ends"
-                                                    } catch (e: Exception) { err = e.message ?: "" }
-                                                }
-                                            }, enabled = now > m.d("t")) { Text("Set end") }
-                                        }
                                     }
+                                    if (loop) {
+                                        Checkbox(m.s("id") in s.loopOn, { s.tickLoop(m, it) }, enabled = r.b("amHost"))
+                                        Text("Loop", fontSize = 13.sp)
+                                    } else TextButton({
+                                        val end = s.player.currentPosition / 1000.0
+                                        AppState.scope.launch {
+                                            try {
+                                                val got = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "edit", "id" to m.s("id"), "end" to end)).a("marks").objs()
+                                                s.takeMarks(got)
+                                                if (got.none { it.s("id") == m.s("id") && it.d("end") > 0 }) err = "The device that has this video needs an update to keep loop ends"
+                                            } catch (e: Exception) { err = e.message ?: "" }
+                                        }
+                                    }, enabled = now > m.d("t")) { Text("Set end") }
                                 }
                             }
                         }
