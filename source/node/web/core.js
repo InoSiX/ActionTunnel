@@ -340,13 +340,13 @@ function loginScreen(a,st,msg){
  <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
  <label class="f hide" id="totpf">Two-factor code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
  <label class="chk small" title="Stays signed in for 30 days after you last use it, and through updates. Turn off on a shared computer: closing the browser then signs out."><input type="checkbox" name="stay" id="stayin" checked>Stay signed in</label>
- <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in with a QR code</button><p class="crit small" id="aerr"></p>
+ <button class="btn pri">Sign in</button><button class="btn" type="button" data-act="qrLogin">${svg("qr",16)}Sign in (QR code)</button><p class="crit small" id="aerr"></p>
  <p class="small muted">No account? Ask an administrator for an invite or a sign-in QR code.<br>Forgot your password? <a href="#" data-act="pwreset">Ask for a new one</a>.<br>Lost a device, or the master password? <a href="#/recover">Use the recovery card</a>.<br>A device was just stolen? <a href="#" data-act="lockNow">Lock the cluster down</a> first.</p></form><div id="pubpk"></div>`;
  pubPackages();
  a.querySelector("form").onsubmit=async e=>{e.preventDefault();const d=formValues(e.target);
   try{await api("/api/login","POST",d);boot()}catch(err){if(err.data&&err.data.totp){$("#totpf").classList.remove("hide");$("#totpf input").focus()}$("#aerr").textContent=err.message}}}
 // 0.7.4: a sign-in QR code made by an administrator: camera, picture or pasted screenshot
-ACT.qrLogin=async()=>{const t=await scanQR("Sign in with a QR code","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
+ACT.qrLogin=async()=>{const t=await scanQR("Sign in (QR code)","Show the sign-in code you were given to the camera, or open a picture of it.");if(!t)return;
  const st=document.getElementById("stayin");
  try{const r=await api("/api/login/qr","POST",{code:t,stay:st?st.checked:true});toast("Signed in as "+r.user+(r.until?". You will be signed out at "+new Date(r.until*1000).toLocaleString()+".":""),r.until?9000:undefined);boot()}catch(e){const x=$("#aerr");if(x!==NOWHERE)x.textContent=e.message;else toast(e.message,7000)}};
 // 0.7.1: Action Tunnel for this device, without signing in (home network only)
@@ -649,7 +649,7 @@ function setupScreen(a,st,step,pre){
   ${st.former?'<div class="setup-hero col" id="rejoinbox" style="gap:8px"></div>':""}
   <div class="setup-hero col" style="gap:8px"><b>Add this device to your existing cluster</b><span class="small muted">Already using Action Tunnel on another PC or NAS? Join it here. Sign in with your account on that cluster.</span>
    <div id="sitelist" class="col" style="gap:6px"><p class="small muted">Looking for clusters on this network…</p></div>
-   <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a Cluster Node">${svg("qr",16)}QR code</button></form>
+   <form class="row end" id="fmanual"><label class="f grow">Or enter an address<input type="text" name="address" placeholder="192.168.1.20 or myhome.duckdns.org:47110" autocomplete="off" required></label><button class="btn">Join</button><button class="btn" type="button" data-act="setupqr" title="Scan the join QR code shown on a Cluster Node">${svg("qr",16)}Join (QR code)</button></form>
    <p class="xs muted">The QR code is under Admin › Devices › <b>Add a PC or agent</b> on any Cluster Node. Scan it with this computer's camera, or open a photo or screenshot of it.</p></div>
   <div class="row between" style="margin-top:4px"><span class="small muted">First Action Tunnel device you set up?</span><button class="btn sm" data-act="setupnew">Create a new cluster</button></div>
   <div class="row between"><span class="small muted">Reinstalled, and the cluster's other Cluster Nodes are gone?</span><button class="btn sm ghost" data-act="setuprestore">Restore from a backup</button></div></div>`;
