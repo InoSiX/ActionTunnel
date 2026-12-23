@@ -182,11 +182,11 @@ object RtcLib {
             .createPeerConnectionFactory().also { f = it }
     }
 
-    // factory() first: before WebRTC is initialised the list cannot be read. No H.265: the phone has a
-    // decoder, but this WebRTC build assembles no H.265 pictures from the network (a black screen).
+    // factory() first: before WebRTC is initialised the list cannot be read. H.265 does not come over
+    // the WebRTC video track (this build of the library puts no H.265 pictures together): see DcVideo.
     /** 0.9.3: the video codecs this phone decodes ("h264", "vp8", "vp9", "av1"). */
     val decodes: Set<String> by lazy {
-        try { factory(AppState.ctx); DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() - "h265" } catch (_: Throwable) { setOf("h264") }
+        try { factory(AppState.ctx); DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() } catch (_: Throwable) { setOf("h264") }
     }
 }
 
@@ -206,7 +206,7 @@ object RtcPrefs {
      * pictures. Until 1.0.3 "codec" held "" for H.264 sent only when the screen changed.
      */
     var vcodec: String
-        get() = p.getString("vcodec", null) ?: when (val old = p.getString("codec", "") ?: "") { "p", "av1", "vp9", "vp8" -> old; else -> "vs" }
+        get() = p.getString("vcodec", null) ?: when (val old = p.getString("codec", "") ?: "") { "p", "av1", "vp9", "vp8" -> old; else -> "hs" }
         set(v) { p.edit().putString("vcodec", v).apply() }
     /** After 1.0.3, the frame rate: "60" steady 60 (default), "eco" steady 30, "saver" only when the screen changes (up to 30), "auto" by quality. */
     var rate: String get() = p.getString("rate", "60") ?: "60"; set(v) { p.edit().putString("rate", v).apply() }
@@ -241,6 +241,8 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
     var up by mutableStateOf(false)
     var track by mutableStateOf<VideoTrack?>(null)
     var videoShown by mutableStateOf(false)
+    /** H.265 from the "video" data channel instead of a track (null: not used). */
+    var dc by mutableStateOf<DcVideo?>(null)
     var frame by mutableStateOf<ImageBitmap?>(null)
     var picW by mutableIntStateOf(0)
     var picH by mutableIntStateOf(0)
@@ -339,7 +341,19 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             }
         })
         inp = p.createDataChannel("input", DataChannel.Init().apply { ordered = true })
+        if (askedVideo && want == "h265") {
+            val v = DcVideo { send(jobj("t" to "kf")) }
+            p.createDataChannel("video", DataChannel.Init().apply { ordered = true }).registerObserver(object : DataChannel.Observer {
+                override fun onBufferedAmountChange(l: Long) {}
+                override fun onStateChange() {}
+                override fun onMessage(b: DataChannel.Buffer) {
+                    try { if (closed) return; val a = ByteArray(b.data.remaining()); b.data.get(a); v.onData(a) } catch (_: Throwable) {}
+                }
+            })
+            dc = v
+        }
         // the picture as H.264 video when the PC can encode it; JPEG pictures stay as the fallback
+        // (also with the "video" channel: the PC picks a codec only when the offer has a video line)
         if (askedVideo) try {
             p.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
         } catch (_: Exception) {}
@@ -354,7 +368,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         }
         set { o -> p.setLocalDescription(o, offer) }
         withTimeoutOrNull(4000) { gathered.await() }
-        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct, "codec" to want, "audio" to soundOn))
+        val body = RtcPrefs.preset(jobj("sdp" to p.localDescription.description, "monitor" to monitor, "direct" to direct, "codec" to want, "audio" to soundOn, "dc265" to (dc != null)))
         val a = withTimeoutOrNull(20_000) { AppState.api("POST", "/api/rtc/offer", body, node) }
             ?: throw Exception("$name did not answer the screen request within 20 seconds.")
         id = a.s("id")
@@ -362,6 +376,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
             return
         }
+        if (dc != null && !a.b("dc265")) { dc?.close(); dc = null }
         set { o -> p.setRemoteDescription(o, SessionDescription(SessionDescription.Type.ANSWER, a.s("sdp"))) }
         stats(p)
     }
@@ -483,6 +498,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
             val now = System.currentTimeMillis()
             val dt = (now - lastT) / 1000.0; lastT = now
             if (decoded > lastDecoded) { lastDecoded = decoded; lastPic = now }
+            dc?.let { v -> val (n, size) = v.take(); vfps = n / dt; bytesIn += size; if (n > 0) lastPic = now }
             val video = videoShown && vfps != null
             if (vb > vbLast) { bytesIn += vb - vbLast; vbLast = vb }
             val shown = if (video) vfps!!.roundToInt() else (frames / dt).roundToInt()
@@ -502,6 +518,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         error = why; status = "Stopped"
         if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
         val p = pc; pc = null; inp = null
+        dc?.close()
         if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
     }
 
@@ -512,6 +529,7 @@ class RtcSession(val node: String, val monitor: Int, val name: String, jpeg: Boo
         main.removeCallbacks(giveUp)
         scope.cancel()
         decoder.shutdown()
+        dc?.close()
         if (id.isNotEmpty()) { val i = id; id = ""; AppState.scope.launch { try { AppState.api("POST", "/api/rtc/close", jobj("id" to i), node) } catch (_: Exception) {} } }
         val p = pc; pc = null; inp = null; track = null; audio = null
         if (p != null) main.postDelayed({ try { p.close(); p.dispose() } catch (_: Exception) {} }, 300)
@@ -823,7 +841,9 @@ private fun RtcPicture(s: RtcSession) {
             val pic = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }.size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
                 .graphicsLayer { if (r.width > 0f && r.height > 0f) { scaleX = shown.width / r.width; scaleY = shown.height / r.height } }
             val t = s.track
-            if (t != null && s.askedVideo) androidx.compose.runtime.key(t) {
+            val v = s.dc
+            val source: Any? = v ?: t
+            if (source != null && s.askedVideo) androidx.compose.runtime.key(source) {
                 AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
                     VideoTextureViewRenderer(ctx).apply {
                         init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
@@ -833,10 +853,10 @@ private fun RtcPicture(s: RtcSession) {
                             }
                         })
                         setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                        t.addSink(this)
+                        if (v != null) v.sink = this else t?.addSink(this)
                     }
-                }, onRelease = { v ->
-                    try { t.removeSink(v) } catch (_: Exception) {}
+                }, onRelease = { view ->
+                    try { t?.removeSink(view); s.dc?.sink = null } catch (_: Exception) {}
                 })
             }
             val f = s.frame
@@ -899,7 +919,6 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
     fun why(k: String): String? {
         val c = RtcCodecs.wire(k)
         if (k == "p" || k == "vs") return null
-        if (c == "h265" && c !in RtcLib.decodes) return "this app cannot play H.265 yet (a browser or the Windows app can)"
         if (c !in RtcLib.decodes) return "this phone can't decode ${RtcCodecs.name(c)}"
         if (c !in s.pcCodecs) return s.codecWhy[c]?.takeIf { it.isNotEmpty() }
             ?: if (c == "h265") "the PC's graphics card has no H.265 encoder" else if (!s.pcFfmpeg) "needs ffmpeg on the PC (Deployment › Programs)" else "the PC's encoder check failed"
