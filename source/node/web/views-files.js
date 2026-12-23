@@ -90,6 +90,12 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
 async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
  try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
   await loadPane(i,true);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
+// a sleeping device's files come from the index the Cluster Master saved, which takes a moment
+function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
+ return `<p class="empty" role="status"><span class="spin"></span> ${n&&!n.online?`${esc(n.name)} is asleep. Getting its saved file list from the Cluster Master…`:"Loading…"}</p>`}
+// a sleeping device's files come from the index the Cluster Master saved, which takes a moment
+function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
+ return `<p class="empty" role="status"><span class="spin"></span> ${n&&!n.online?`${esc(n.name)} is asleep. Getting its saved file list from the Cluster Master…`:"Loading…"}</p>`}
 const isSysRoot=(n,f)=>((n&&n.sysRoots)||[]).includes(f);
 const pickFolder=n=>n.folders.find(f=>!isSysRoot(n,f))||n.folders[0];
 function rootOptions(cur){const o=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>o.push([`n/${n.id}/${f}`,`${n.name} / ${f}${n.online?"":" (asleep)"}`])));F.roots.storage.forEach(s=>o.push([`s/${s.id}`,`${s.name} (${s.type==="cloud"?"cloud":s.type.toUpperCase()})${s.free?" · "+bytes(s.free)+" free":""}`]));
@@ -102,7 +108,7 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  if(!loc){el.innerHTML=`<p class="empty">Nothing to browse yet. Publish a folder in Settings › Shared folders, or add storage in Admin › Storage.</p>`;return}
  // 0.7.8: a refresh because the folder changed (a transfer writing into it) keeps the list on
  // screen until the new one is ready: it used to blank to "Loading…" every few seconds
- if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist"><p class="empty">Loading…</p></div>`;
+ if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist">${loadingLine(loc)}</div>`;
  try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
   P.ents=r.entries.filter(sysFilter(locNas(loc)));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder

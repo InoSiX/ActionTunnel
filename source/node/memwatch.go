@@ -254,6 +254,7 @@ func parseOOMEvents(lines []string) []oomEvent {
 }
 
 func (a *App) memoryWatchLoop() {
+	go fdWatchLoop()
 	lastSelf := time.Time{}
 	lastSys := time.Time{}
 	seenOOM := map[string]bool{}

@@ -1763,7 +1763,7 @@ func (a *App) peerClient(id string, timeout time.Duration) (*http.Client, string
 		// announced itself with a beacon signed with the cluster key. Its certificate is not
 		// known yet, so it is not checked; every record received is checked by its signature.
 		tc := &tls.Config{InsecureSkipVerify: true, ServerName: peerSNI}
-		return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 10 * time.Second}}, addr, nil
+		return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, DisableKeepAlives: true}}, addr, nil
 	}
 	if n == nil {
 		return nil, "", errors.New("unknown node")
