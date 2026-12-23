@@ -17,6 +17,16 @@ function rtcDropStyle(){if(document.getElementById("rtcdropcss"))return;const s=
  document.head.appendChild(s)}
 
 // ctx: {w: the screen window, R, n: the PC, monitor(): the screen shown}
+// "12 MB of 40 MB · 5.1 MB/s · 6 s left", over the last few seconds
+function rtcDropMeter(total){let pts=[[Date.now(),0]];
+ return done=>{const now=Date.now();pts.push([now,done]);while(pts.length>2&&now-pts[0][0]>3000)pts.shift();
+  const dt=(now-pts[0][0])/1000,v=dt>0.3?(done-pts[0][1])/dt:0;let left=v>0?Math.ceil((total-done)/v):0;
+  left=left>=3600?Math.floor(left/3600)+" h "+Math.floor(left%3600/60)+" min":left>=60?Math.floor(left/60)+" min "+left%60+" s":left+" s";
+  return `${rtcDropSize(done)} of ${rtcDropSize(total)}`+(v>0?` · ${rtcDropSize(v)}/s${done<total?` · ${left} left`:""}`:"")}}
+// one piece of a file the Windows app writes itself; answers with the name it was given
+function rtcDropNative(rel,first,bytes){return new Promise((ok,no)=>{const id=String(++WVCLIP.n);let s="";for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
+ const on=e=>{const d=e.data;if(!d||d.dropwrote!==id)return;clearTimeout(t);WV.removeEventListener("message",on);d.error?no(new Error(d.error)):ok(d.rel)},t=setTimeout(()=>{WV.removeEventListener("message",on);no(new Error("the app did not answer"))},30000);
+ WV.addEventListener("message",on);WV.postMessage("win:dropwrite:"+JSON.stringify({id,rel,first,data:btoa(s)}))})}
 function rtcDropSetup(ctx){const {w,R,n}=ctx,stage=w.querySelector(".rtcb");if(!stage)return null;rtcDropStyle();
  const stack=document.createElement("div");stack.className="rtcddstack";stage.appendChild(stack);
  let hint=null,pop=null,depth=0,gone=false;const live=new Set();
@@ -58,12 +68,13 @@ function rtcDropSetup(ctx){const {w,R,n}=ctx,stage=w.querySelector(".rtcb");if(!
    for(;;){if(job.stop||gone)return;st=await api("/api/rtc/drop?"+q,"GET",undefined,n.id);if(st.state!=="asking")break;await new Promise(r=>setTimeout(r,700))}
    if(st.state!=="ready"){if(st.error)toast(st.error,8000);return}
    const total=out.files.reduce((a,x)=>a+x.f.size,0)||1,bar=c.querySelector("i");let done=0;
+   const meter=rtcDropMeter(total),rate=document.createElement("div");rate.className="xs muted";bar.parentNode.after(rate);
    c.querySelector("b").textContent=(mode==="move"?"Moving to ":"Copying to ")+st.folder;
    for(let k=0;k<out.files.length;k++){const f=out.files[k].f,i=out.dirs.length+k;let off=0;c.querySelector(".muted").textContent=`${out.files[k].rel} · ${k+1} of ${out.files.length}`;
     do{if(job.stop||gone)return;const blob=f.slice(off,off+RTCDROP_CHUNK);
      const r=await fetch(`/api/rtc/drop/file?${q}&i=${i}&off=${off}`,{method:"PUT",headers:Object.assign({"X-AT":"1"},node()),body:blob,credentials:"same-origin",signal:job.abort.signal});
      if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"Sending failed ("+r.status+")")}
-     off+=blob.size;done+=blob.size;bar.style.width=(100*done/total)+"%"}while(off<f.size)}
+     off+=blob.size;done+=blob.size;bar.style.width=(100*done/total)+"%";rate.textContent=meter(done)}while(off<f.size)}
    ok=true;
    if(mode==="move"&&paths&&!out.missed){WV.postMessage("win:recycle:"+JSON.stringify(paths));toast("Moved to "+st.folder+"; the originals are in the Recycle Bin",6000)}
    else toast(out.missed?"Copied, but some files could not be read"+(mode==="move"?", so the originals were left where they are":""):"Copied to "+st.folder,6000)}
@@ -81,14 +92,15 @@ function rtcDropSetup(ctx){const {w,R,n}=ctx,stage=w.querySelector(".rtcb");if(!
   c.querySelector("[data-dd=x]").onclick=()=>{job.stop=true;job.abort.abort();done()};
   c.querySelector("[data-dd=save]").onclick=async ev=>{const btn=ev.currentTarget;btn.disabled=true;
    const bar=c.querySelector(".rtcddbar"),note=c.querySelector(".xs");let got=0;
+   const meter=rtcDropMeter(total),rate=document.createElement("div");rate.className="xs muted";bar.after(rate);
    // errors from the PC or the network are marked: they end the transfer, a file this computer refuses does not
    const read=async(f,sink)=>{let off=0;while(off<f.size){let b;try{if(job.stop||gone)throw new Error("stopped");
       const r=await fetch(`/api/rtc/drop/out?${q}&i=${f.i}&off=${off}`,{headers:node(),credentials:"same-origin",signal:job.abort.signal});
       if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error||"Receiving failed ("+r.status+")")}
       b=await r.arrayBuffer();if(!b.byteLength)throw new Error("Nothing arrived")}catch(e){e.remote=true;throw e}
-     await sink(new Uint8Array(b));off+=b.byteLength;got+=b.byteLength;bar.firstChild.style.width=(100*got/(total||1))+"%"}};
+     await sink(new Uint8Array(b));off+=b.byteLength;got+=b.byteLength;bar.firstChild.style.width=(100*got/(total||1))+"%";rate.textContent=meter(got)}};
    const write=async(h,f)=>{const wr=await h.createWritable();try{await read(f,b=>wr.write(b));await wr.close()}catch(e){wr.abort().catch(()=>{});throw e}};
-   const one=files.length===1&&!files[0].dir,skipped=[];let target=null,why="";
+   const one=files.length===1&&!files[0].dir,skipped=[],extra=[];let target=null,why="";
    // the place to save is asked first; only closing that window counts as changing one's mind
    try{
     if(one&&window.showSaveFilePicker)target=await showSaveFilePicker({suggestedName:files[0].rel});
@@ -108,17 +120,24 @@ function rtcDropSetup(ctx){const {w,R,n}=ctx,stage=w.querySelector(".rtcb");if(!
        if(f.dir){await dir.getDirectoryHandle(leaf,{create:true});continue}
        const h=await dir.getFileHandle(leaf,{create:true});
        try{await write(h,f)}catch(e){dir.removeEntry(leaf).catch(()=>{});throw e}}
-      catch(e){if(e.remote||job.stop||gone)throw e;skipped.push(f.rel);why=e.message}}
+      catch(e){if(e.remote||job.stop||gone)throw e;
+       // the browser engine refuses some names (.lnk, desktop.ini): the Windows app writes those
+       // itself; a browser gets them as a zip in Downloads
+       try{if(f.dir)throw e;let rel=seg.concat(leaf).join("/");
+        if(WV){let first=true;await read(f,async b=>{rel=await rtcDropNative(rel,first,b);first=false});if(first)await rtcDropNative(rel,true,new Uint8Array(0))}
+        else{const p=[];await read(f,b=>p.push(b));extra.push({name:rel,data:p})}}
+       catch(x){if(x.remote||job.stop||gone)throw x;skipped.push(f.rel);why=x.message}}}
+     if(extra.length){const a=document.createElement("a");a.href=URL.createObjectURL(rtcDropZip(extra));a.download="From "+n.name+" (rest).zip";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
      if(skipped.length&&skipped.length===real.length)throw new Error("Nothing could be saved there: "+why)}
     else{ // no save dialog in this browser: to Downloads, several as one zip
      if(total>2e9)throw new Error("Too large for this browser to save; use the Windows app, Chrome or Edge");bar.classList.remove("hide");const parts=[];
      for(const f of real){const p=[];if(!f.dir)await read(f,b=>p.push(b));parts.push({name:f.rel+(f.dir?"/":""),data:p})}
      const blob=one?new Blob(parts[0].data):rtcDropZip(parts),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=one?files[0].rel:(tops.length===1?tops[0]:"From "+n.name)+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
     // said on the card too: in full screen a toast is not seen
-    note.textContent=skipped.length?`Saved, except ${skipped.length} this computer does not allow: ${skipped.slice(0,3).join(", ")}${skipped.length>3?" …":""}`:"Saved "+what+(target&&!one?" to "+target.name:"");
+    note.textContent=skipped.length?`Could not save ${skipped.slice(0,3).join(", ")}${skipped.length>3?" …":""}: ${why}`:"Saved "+what+(target&&!one?" to "+target.name:"")+(extra.length?` (${extra.length} in a zip in Downloads)`:"");rate.textContent="";
     bar.classList.add("hide");btn.remove();c.querySelector("[data-dd=x]").textContent="Close";live.delete(job);
     if(!skipped.length)setTimeout(done,6000)}
-   catch(e){if(job.stop)return;note.textContent=e.message;bar.classList.add("hide");got=0;bar.firstChild.style.width="0";btn.disabled=false;toast(e.message,8000)}}}
+   catch(e){if(job.stop)return;note.textContent=e.message;rate.remove();bar.classList.add("hide");got=0;bar.firstChild.style.width="0";btn.disabled=false;toast(e.message,8000)}}}
 
  return{offered,close(){gone=true;closePop();unhint();live.forEach(j=>{j.stop=true;j.abort.abort()});stack.remove()}}}
 

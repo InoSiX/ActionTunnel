@@ -708,6 +708,7 @@ namespace ActionTunnel.Desktop
         /// </summary>
         protected bool Zoomed => IsHandleCreated ? Native.IsZoomed(Handle) : WindowState == FormWindowState.Maximized;
         bool lastZoomed;
+        int zoomedAt = Environment.TickCount - 60000; // when the window last went maximised or back
 
         const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2, HTCLIENT = 1;
 
@@ -915,6 +916,7 @@ namespace ActionTunnel.Desktop
                 // 0.9.5: maximised <-> normal: have Windows work the page area out again with the state now known
                 // (the frame and the page's size were set while the change was half done), then let the page lay out
                 lastZoomed = z;
+                zoomedAt = Environment.TickCount;
                 BeginInvoke((Action)(() =>
                 {
                     if (IsDisposed) return;
@@ -1034,6 +1036,7 @@ namespace ActionTunnel.Desktop
                     }
                     // a folder sent from a remote screen: Windows' folder window, then the page gets that folder
                     if (own && msg.StartsWith("win:savedir:")) { PickSaveDir(msg.Substring(12)); return; }
+                    if (own && msg.StartsWith("win:dropwrite:")) { DropWrite(msg.Substring(14)); return; }
                     // 1.0.3: right-click in a saved website: the original address of the picture under it
                     if (own && msg.StartsWith("win:ctxsrc:")) { ctxSrc = msg.Substring(11); return; }
                     OnPageMessage(msg);
@@ -1085,6 +1088,7 @@ namespace ActionTunnel.Desktop
                 {
                     if (path != null)
                     {
+                        dropRoot = path;
                         handles.Add(web.CoreWebView2.Environment.CreateWebFileSystemDirectoryHandle(path, Microsoft.Web.WebView2.Core.CoreWebView2FileSystemHandlePermission.ReadWrite));
                         WinStore.Set("drop", "saveto", path);
                     }
@@ -1093,6 +1097,46 @@ namespace ActionTunnel.Desktop
                 try { web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new { savedir = id, error }), handles); }
                 catch (Exception x) { WebViewDiag.Log(Describe() + ": save folder: " + x.Message); }
             }));
+        }
+
+        // the folder the person last chose here for files from a remote screen
+        string dropRoot;
+
+        /// <summary>
+        /// A file the browser engine will not create (.lnk, desktop.ini and such), written under the
+        /// folder chosen in PickSaveDir. The page sends a name relative to it, piece by piece; a new
+        /// file never replaces one that is there.
+        /// </summary>
+        void DropWrite(string json)
+        {
+            var id = ""; var rel = ""; var error = "";
+            try
+            {
+                var j = new JavaScriptSerializer { MaxJsonLength = 64 << 20 }.Deserialize<Dictionary<string, object>>(json);
+                id = Convert.ToString(j["id"]);
+                rel = Convert.ToString(j["rel"]);
+                bool first = Convert.ToBoolean(j["first"]);
+                var bytes = Convert.FromBase64String(Convert.ToString(j["data"]));
+                if (dropRoot == null) throw new InvalidOperationException("no folder was chosen");
+                var parts = rel.Split('/');
+                if (parts.Any(x => x == "" || x == "." || x == ".." || x.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0))
+                    throw new InvalidOperationException("that name cannot be used");
+                var full = System.IO.Path.Combine(new[] { dropRoot }.Concat(parts).ToArray());
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full));
+                if (first)
+                {
+                    var stem = System.IO.Path.GetFileNameWithoutExtension(full); var ext = System.IO.Path.GetExtension(full);
+                    var dir = System.IO.Path.GetDirectoryName(full);
+                    for (int k = 2; System.IO.File.Exists(full) || System.IO.Directory.Exists(full); k++)
+                        full = System.IO.Path.Combine(dir, stem + " (" + k + ")" + ext);
+                    parts[parts.Length - 1] = System.IO.Path.GetFileName(full);
+                    rel = string.Join("/", parts);
+                }
+                using (var f = new System.IO.FileStream(full, first ? System.IO.FileMode.CreateNew : System.IO.FileMode.Append))
+                    f.Write(bytes, 0, bytes.Length);
+            }
+            catch (Exception x) { error = x.Message; }
+            try { web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new { dropwrote = id, rel, error })); } catch { }
         }
 
         protected string Describe() => GetType().Name + (Key != "" ? " " + Key : "");
@@ -1427,7 +1471,12 @@ namespace ActionTunnel.Desktop
                 case "win:grab": StartGrab(); return true;
                 case "win:grabend": grabTimer?.Stop(); return true;
                 case "win:min": WindowState = FormWindowState.Minimized; return true;
-                case "win:max": WindowState = Zoomed ? FormWindowState.Normal : FormWindowState.Maximized; return true;
+                case "win:max":
+                    // a double-click can arrive twice (Windows from the title, the page from its bar):
+                    // the second would undo the first
+                    if (Environment.TickCount - zoomedAt >= 0 && Environment.TickCount - zoomedAt < SystemInformation.DoubleClickTime) return true;
+                    zoomedAt = Environment.TickCount;
+                    WindowState = Zoomed ? FormWindowState.Normal : FormWindowState.Maximized; return true;
                 case "win:close": Close(); return true;
                 case "win:quit": // 0.8.8: the same orderly close as the tray's "Close the tray app"
                     if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();

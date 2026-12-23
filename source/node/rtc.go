@@ -391,14 +391,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		pc.Close()
 		return nil, 500, err.Error()
 	}
-	gather := webrtc.GatheringCompletePromise(pc)
+	gathered := rtcGathered(pc)
 	if err := pc.SetLocalDescription(ans); err != nil {
 		pc.Close()
 		return nil, 500, err.Error()
-	}
-	select {
-	case <-gather:
-	case <-time.After(5 * time.Second): // send what was found so far
 	}
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
@@ -492,7 +488,48 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.close("the tray app did not answer")
 		}
 	}()
+	// waited for last: the capture helper above starts while the addresses are still being found
+	gathered()
 	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil}, 0, ""
+}
+
+// rtcGathered waits for enough network addresses to answer with, not for every STUN and TURN
+// server to answer or time out (up to 5 seconds on each connect). Call it before
+// SetLocalDescription; call what it returns when the answer is about to be sent.
+func rtcGathered(pc *webrtc.PeerConnection) func() {
+	done := webrtc.GatheringCompletePromise(pc)
+	found := make(chan bool, 64) // true: an address beyond this PC's own
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			select {
+			case found <- c.Typ != webrtc.ICECandidateTypeHost:
+			default:
+			}
+		}
+	})
+	start := time.Now()
+	return func() {
+		limit := time.After(time.Until(start.Add(3 * time.Second)))
+		var quiet <-chan time.Time
+		outside := false
+		for {
+			select {
+			case <-done:
+				return
+			case <-limit: // send what was found so far
+				return
+			case <-quiet:
+				return
+			case o := <-found:
+				outside = outside || o
+				wait := 1500 * time.Millisecond
+				if outside {
+					wait = 400 * time.Millisecond
+				}
+				quiet = time.After(wait)
+			}
+		}
+	}
 }
 
 func rtcNoticeName(who, play string) string {
