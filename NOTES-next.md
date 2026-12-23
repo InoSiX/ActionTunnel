@@ -6,6 +6,14 @@
 ## Android notification
 - Alerts no longer arrive as separate notifications. One notification says "All is ok - Listening" on a single line; with problems it shows how many, and expanding it lists them. It also says when the phone is not connected.
 
+## Pi-hole
+
+- Adding Pi-hole now opens a **configuration wizard**: it checks the chosen device first (Docker, port 53 and which program holds it), lets you pick who Pi-hole asks for names, and offers the fix that fits. Run it again any time from the addon page.
+- Port 53 in use: on Linux the wizard can free it from systemd-resolved, or Pi-hole can answer on one home address only (with Docker).
+- Raspberry Pi, Debian and Ubuntu install Pi-hole directly, without Docker, even when Docker is there. The wizard says what will happen on the device you choose.
+- The wizard says when the helper task is already set up, and does not ask for a second one.
+- Synology: Pi-hole is installed by the Action Tunnel helper task (Task Scheduler). Before, the package could not do it and reported port 53 as in use.
+
 ## Files of a sleeping device
 - A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
 

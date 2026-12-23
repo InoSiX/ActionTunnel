@@ -1113,6 +1113,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("GET /api/ffmpeg/install", node("", a.hFfmpegStatus))
+	m.HandleFunc("GET /api/pihole/setup", node("connectors.config", a.hPiSetup)) // Pi-hole configuration wizard
+	m.HandleFunc("POST /api/pihole/setup", node("connectors.config", a.hPiSetupFix))
 	m.HandleFunc("GET /api/deps/catalog", site("", a.hDepsCatalog)) // 0.8.8: third-party programs
 	m.HandleFunc("GET /api/deps", node("", a.hDeps))
 	m.HandleFunc("POST /api/deps/install", node("devices.config", a.hDepInstall))
