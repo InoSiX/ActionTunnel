@@ -446,7 +446,7 @@ function xfWire(V){const W=$("#xw");
  W.addEventListener("dblclick",e=>{const T=xfTileAt(e.target);if(T&&T.e)xfOpen(T.i,T.e)});
  W.addEventListener("input",e=>{if(e.target.id==="xq"){const P=XF.panes[XF.act];P.filter=e.target.value;xfPane(XF.act)}else if(e.target.id==="xzoom")xfZoom(+e.target.value)});
  W.addEventListener("wheel",e=>{if(!e.ctrlKey||!e.target.closest(".xbody")||XF.view==="list")return;e.preventDefault();const t=Date.now();if(t-(XF.wt||0)<120)return;XF.wt=t;xfZoom(xfZi(XF.zoom)+(e.deltaY<0?1:-1))},{passive:false});
- document.onkeydown=e=>{if(!W.isConnected||e.target.closest("input,textarea,select")||$("#dlg").open||$("#fctx").isConnected)return;const i=XF.act,P=XF.panes[i];
+ document.onkeydown=e=>{if(!W.isConnected||e.target.closest("input,textarea,select,dialog")||$("#dlg").open||$("#fctx").isConnected)return;const i=XF.act,P=XF.panes[i];
   // type to find: keys pressed over the items (not Ctrl or Alt shortcuts, not the voice talk key)
   const talk=typeof mbHere==="function"&&MB.me&&mbHere()&&mbKeyOk(e),here=e.target===document.body||W.contains(e.target);
   if(here&&!talk&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1&&(e.key!==" "||P.find)){e.preventDefault();xfFindType(i,(P.find||"")+e.key);return}
@@ -550,10 +550,12 @@ function xfContext(e){const tr0=e.target.closest(".xside [data-xgo]");if(tr0){e.
    P.ents.length&&A("check","Select all",()=>{P.sel=new Set(xfVisible(P).map(x=>x.name));xfPane(i)}),null,A("info","Properties",()=>xfProps(i,[]))]);return}
  const n=T.e.name;if(!P.sel.has(n)){P.sel=new Set([n]);P.anchor=n;$$(`#xp${i} .xt`).forEach(x=>x.classList.toggle("sel",P.sel.has(x.dataset.n)));xfInfo();xfStatus()}
  const sel=P.ents.filter(x=>P.sel.has(x.name)),names=sel.map(x=>x.name),one=sel.length===1?sel[0]:null,loc=one?xfEntLoc(P,one):"",k=one&&!one.dir?fkind(one.name):"";
+ // after 1.0.6: a File Drop link for what is selected (published folders only, on a device that is awake)
+ const send=!P.cached&&navVisible("drop")&&sel.length&&sel.every(x=>!x.dev&&!x.store&&/^n\/[^/]+\/./.test(xfEntLoc(P,x)))?A("link","Create Send Link",()=>dropSendItems(sel.map(x=>({path:xfEntLoc(P,x),name:x.name,isDir:!!x.dir,size:x.dir?(x.tree||0):x.size})))):null;
  // devices, storage and shared-folder tiles (Home and a device's page): open, favorites
  if(one&&one.vloc){xfMenu(e,[A("folder","Open",()=>xfOpen(i,one)),!XF.single&&!one.dev&&!one.store&&xfLocRoot(one.vloc)?A("folder","Open in the other pane",()=>{xfActivate(1-i);xfGo(1-i,one.vloc)}):null,
   !one.store?A("ftree","Show in the folder tree",()=>xfTreeReveal(one.vloc)):null,
-  xfLocRoot(one.vloc)?A("star",XF.favs.includes(one.vloc)?"Remove from Favorites":"Add to Favorites",()=>{const x=XF.favs.indexOf(one.vloc);x>=0?XF.favs.splice(x,1):XF.favs.push(one.vloc);xfSave();xfSide()}):null,null,A("info","Properties",()=>xfProps(i,names))]);return}
+  xfLocRoot(one.vloc)?A("star",XF.favs.includes(one.vloc)?"Remove from Favorites":"Add to Favorites",()=>{const x=XF.favs.indexOf(one.vloc);x>=0?XF.favs.splice(x,1):XF.favs.push(one.vloc);xfSave();xfSide()}):null,send,null,A("info","Properties",()=>xfProps(i,names))]);return}
  const files=sel.filter(x=>!x.dir),items=[];
  if(one&&one.dir)items.push(A("folder","Open",()=>xfGo(i,loc)),!XF.single?A("folder","Open in the other pane",()=>{xfActivate(1-i);xfGo(1-i,loc)}):null,!P.cached&&A("ftree","Show in the folder tree",()=>xfTreeReveal(loc)));
  if(one&&!one.dir&&!P.cached){if(poppable(one.name))items.push(A(k==="video"||k==="audio"?"play":"popout",k==="video"||k==="audio"?"Play":"Open",()=>xfOpen(i,one)));
@@ -563,6 +565,7 @@ function xfContext(e){const tr0=e.target.closest(".xside [data-xgo]");if(tr0){e.
  items.push(null);
  if(!XF.single&&real&&oth&&tr){items.push(A("copy",`Copy to ${xfLabel(O.loc)}`,()=>xfJob(P.loc,names,O.loc,"copy")),A("transfers",`Move to ${xfLabel(O.loc)}`,()=>xfJob(P.loc,names,O.loc,"move")))}
  if(files.length&&!P.cached&&canAny("files.download"))items.push(A("down",files.length>1?`Download ${files.length} files`:"Download",()=>xfDownload(P,files.map(x=>x.name))));
+ items.push(send);
  if(one&&one.dir&&xfLocRoot(loc))items.push(A("star",XF.favs.includes(loc)?"Remove from Favorites":"Add to Favorites",()=>{const x=XF.favs.indexOf(loc);x>=0?XF.favs.splice(x,1):XF.favs.push(loc);xfSave();xfSide()}));
  items.push(null);
  if(one&&real)items.push(A("edit","Rename",()=>xfRename(i,one.name)));
