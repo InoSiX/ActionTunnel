@@ -38,6 +38,11 @@
 - Coming back checks the connection and rejoins at once if the phone cut it; a guest page the phone reloaded joins again by itself (invite links).
 - Signed-in voice keeps retrying after a failed reconnect.
 
+## Voice cameras on phones
+- iPhone (and Android browser) camera pictures now turn with the phone: they were reaching viewers sideways.
+- On phones and tablets, Camera starts at once. The list of lenses is gone (picking from it did not connect on iPhone); "Switch camera" in the preview changes front and back.
+- The Android app can share its camera in Voice (front or back, portrait or landscape). It stops when you leave the app or lock the phone.
+
 ## Guest links and pages
 - Invite dialogs (voice, chat, Watch Together) start at the cluster's zero-account tunnel setting; before, "Off" in the dialog overrode it.
 - A voice link made with a tunnel no longer dies after a minute when the setting is off; unlimited voice links can create accounts and sign in through the tunnel.

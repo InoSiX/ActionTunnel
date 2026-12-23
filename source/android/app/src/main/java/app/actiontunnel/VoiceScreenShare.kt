@@ -113,6 +113,7 @@ object VoiceScreenShare {
         synchronized(lock) {
             if (running) return true
             if (!NativeVoice.connected) return false
+            VoiceCamera.stop() // one picture per person
             val mpm = ctx.getSystemService(MediaProjectionManager::class.java) ?: return false
             val mp = try {
                 mpm.getMediaProjection(resultCode, data)
