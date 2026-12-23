@@ -80,8 +80,8 @@ async function chgList(box,err){let r;try{r=await api("/api/chat/guests")}catch(
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
   <label class="f">Lasts${sel("hours",hrs,24)}</label>
   <label class="f">Channel<input type="text" name="chan" maxlength="40" value="${esc(CH.cur||"#general")}"></label>
-  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
-  <p class="xs muted">Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
+  ${tunSelect(r.tunnel)}</div>
+  <p class="xs muted">Turn the zero-account tunnel on if friends can't reach your router port directly.</p>
   <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="chgmk">${svg("link",16)}Make a chat invite link</button></div><p class="small crit${err?"":" hide"}" id="chgerr">${esc(err||"")}</p>
   ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Chat guest link")} ${g.unlimited?`<span class="pill acc xs">${g.claimed?"Unlimited · Claimed":"Unlimited · Unclaimed"}</span>`:""}</span><span class="xs muted">${[g.chan||"#general",g.unlimited?"never expires":"until "+when(g.exp),g.tunnel?"through the tunnel":"",g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-chgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}
   ${admin&&accs.length?`<h4 class="lbl" style="margin-top:14px">Chat guest accounts (safe list)</h4><div class="col" style="gap:6px">${accs.map(a=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell"><b>${esc(a.username)}</b>${a.label?" · "+esc(a.label):""}</span><span class="xs muted">${[a.chan||"#general",a.lastSeen?"last seen "+ago(a.lastSeen):"never signed in","by "+a.by].map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-chgacc="${esc(a.id)}">Remove</button></div>`).join("")}</div>`:""}`;
@@ -89,16 +89,16 @@ async function chgList(box,err){let r;try{r=await api("/api/chat/guests")}catch(
  box.querySelectorAll("[data-chgend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/chat/guests?id="+encodeURIComponent(b.dataset.chgend),"DELETE");chgList(box)}catch(e){chgList(box,e.message)}});
  box.querySelectorAll("[data-chgacc]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("Remove this chat guest account? They will lose access immediately.","Remove account",true))return;b.disabled=true;try{await api("/api/chat/guests?account="+encodeURIComponent(b.dataset.chgacc),"DELETE");chgList(box)}catch(e){chgList(box,e.message)}});
  box.querySelector("#chgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#chgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/chat/guests","POST",{hours:unlim?0:+h,unlimited:unlim,chan:v("chan").trim()||"#general",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});await chgMade(box,m)}
+  try{const h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/chat/guests","POST",{hours:unlim?0:+h,unlimited:unlim,chan:v("chan").trim()||"#general",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});m.noTunnel=tp!=="none"&&!m.tunnel;await chgMade(box,m)}
   catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a chat invite link"}}}
 async function chgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/chat#"+m.token;
  const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="chgback">${svg("plus",14)}Another link</button></div>`;
  if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
  else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the chat invite link"></button>`:""}
-   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited chat link ready":"Chat invite link ready"}</h4>${copyField("Link",m.url,m.url)}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited chat link ready":"Chat invite link ready"}</h4>${noTunnelNote(m)}${copyField("Link",m.url,m.url)}
    <p class="small">${m.unlimited?"The first person to open it will create a Chat-only username & password and be added to the safe list (no link needed after).":"Friends open it (or scan the code) in a browser, type a name and chat. It works until "+esc(when(m.exp))+"."} Copy it now: it is shown only this once.</p>
-   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}</div></div>`+back}
+   ${m.warn&&!m.noTunnel?`<p class="small warn">${esc(m.warn)}</p>`:""}</div></div>`+back}
  box.querySelector("#chgback").onclick=()=>chgList(box)}
 
 // ---------- Website backup ----------
@@ -487,6 +487,10 @@ ACT.mbCam=async(a,b)=>{if(mbInWatch()){toast("Cameras are not available in Watch
 const MBG_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 days"]];
 ACT.mbInvite=()=>dialog({title:"Invite guests",cancel:"Close",wide:true,body:'<div id="mbgv"><p class="small muted"><span class="spin"></span> Loading…</p></div>',
  init:d=>{d.querySelector("#dform").addEventListener("submit",e=>e.preventDefault(),true);mbgList(d.querySelector("#mbgv"))}});
+// The guest-link tunnel picker (voice, chat, Watch Together), starting at the cluster setting.
+const tunSelect=cur=>`<label class="f">Zero-account tunnel<select name="tunnel">${[["none","Off (direct link)"],["cloudflare","Cloudflare Quick Tunnel (free, no port forward)"],["localhostrun","localhost.run (slow fallback)"]].map(o=>`<option value="${o[0]}"${o[0]===(cur||"none")?" selected":""}>${o[1]}</option>`).join("")}</select></label>`;
+// Asked for a tunnel and got none: say so above the link, with the reason.
+const noTunnelNote=m=>m.noTunnel?`<p class="small crit"><b>No zero-account link.</b> ${esc(m.warn||"The tunnel did not start.")} The link below is a direct one.</p>`:"";
 async function mbgList(box,err){let r;try{r=await api("/api/voice/guests")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const admin=!!r.isAdmin,accs=r.accounts||[];
  const rooms=[[0,"Lobby"]].concat((r.rooms||[]).map(x=>[x.id,x.name])),links=r.links||[];
@@ -497,8 +501,8 @@ async function mbgList(box,err){let r;try{r=await api("/api/voice/guests")}catch
  box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge or Safari to join voice, without an Action Tunnel account.${admin?" Unlimited links let the first visitor create a Voice-only username & password to return anytime without a link.":""}</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
   <label class="f">Lasts${sel("hours",hrs,24)}</label><label class="f">They start in${sel("room",rooms,mc&&rooms.some(x=>x[0]===mc)?mc:0)}</label>
-  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
-  <p class="xs muted">Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
+  ${tunSelect(r.tunnel)}</div>
+  <p class="xs muted">Turn the zero-account tunnel on if friends can't reach your router port directly.</p>
   <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="mbgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="mbgerr">${esc(err||"")}</p>
   ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:6px">${links.map(g=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")} ${g.unlimited?`<span class="pill acc xs">${g.claimed?"Unlimited · Claimed":"Unlimited · Unclaimed"}</span>`:""}</span><span class="xs muted">${[g.unlimited?"never expires":"until "+when(g.exp),g.tunnel?"through the tunnel":"",g.here?g.here+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgend="${esc(g.id)}">End</button></div>`).join("")}</div>`:""}
   ${admin&&accs.length?`<h4 class="lbl" style="margin-top:14px">Voice guest accounts (safe list)</h4><div class="col" style="gap:6px">${accs.map(a=>`<div class="row nowrap trow" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell"><b>${esc(a.username)}</b>${a.label?" · "+esc(a.label):""}</span><span class="xs muted">${[a.roomName||"Lobby",a.lastSeen?"last seen "+ago(a.lastSeen):"never signed in","by "+a.by].map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-mbgacc="${esc(a.id)}">Remove</button></div>`).join("")}</div>`:""}`;
@@ -506,16 +510,16 @@ async function mbgList(box,err){let r;try{r=await api("/api/voice/guests")}catch
  box.querySelectorAll("[data-mbgend]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/voice/guests?id="+encodeURIComponent(b.dataset.mbgend),"DELETE");mbgList(box)}catch(e){mbgList(box,e.message)}});
  box.querySelectorAll("[data-mbgacc]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("Remove this voice guest account? They will be disconnected immediately.","Remove account",true))return;b.disabled=true;try{await api("/api/voice/guests?account="+encodeURIComponent(b.dataset.mbgacc),"DELETE");mbgList(box)}catch(e){mbgList(box,e.message)}});
  box.querySelector("#mbgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#mbgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const rm=+v("room"),h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/voice/guests","POST",{hours:unlim?0:+h,unlimited:unlim,room:rm,roomName:rm&&MB.chans[rm]?MB.chans[rm].name||"":"",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});await mbgMade(box,m)}
+  try{const rm=+v("room"),h=v("hours"),unlim=h==="unlimited",tp=v("tunnel"),m=await api("/api/voice/guests","POST",{hours:unlim?0:+h,unlimited:unlim,room:rm,roomName:rm&&MB.chans[rm]?MB.chans[rm].name||"":"",label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""});m.noTunnel=tp!=="none"&&!m.tunnel;await mbgMade(box,m)}
   catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
 async function mbgMade(box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+(m.tunnel?"/voice":"/guest")+"#"+m.token; // no internet address: this page's own (works at home)
  const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="mbgback">${svg("plus",14)}Another link</button></div>`;
  if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
  else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
-   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited voice link ready":"Guest link ready"}</h4>${copyField("Link",m.url,m.url)}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>${m.unlimited?"Unlimited voice link ready":"Guest link ready"}</h4>${noTunnelNote(m)}${copyField("Link",m.url,m.url)}
    <p class="small">${m.unlimited?"The first person to open it will create a Voice-only username & password and be added to the safe list (no link needed after).":"Friends open it (or scan the code) in Chrome, Edge or Safari, type a name and talk. It works until "+esc(when(m.exp))+"."} Copy it now: it is shown only this once.</p>
-   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
+   ${m.warn&&!m.noTunnel?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
    ${navigator.share?`<div><button class="btn sm" type="button" id="mbgshare">Share…</button></div>`:""}</div></div>`+back;
   const sh=box.querySelector("#mbgshare");if(sh)sh.onclick=()=>navigator.share({title:"Voice chat",text:"Join me in voice chat: "+m.url}).catch(()=>{})}
  box.querySelector("#mbgback").onclick=()=>mbgList(box)}

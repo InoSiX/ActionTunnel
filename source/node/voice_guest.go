@@ -208,16 +208,7 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		// 1.0: zero-account tunnel — per-link toggle (off by default), or cluster setting if omitted
 		tunWarn, viaTun, tunProv := "", false, ""
-		if in.Tunnel != nil {
-			if *in.Tunnel {
-				tunProv = normalizeDropTunnelProvider(in.TunnelProvider)
-				if tunProv == dropTunnelNone || tunProv == "" {
-					tunProv = dropTunnelCloudflare
-				}
-			}
-		} else if p := a.voiceTunnelProvider(); p != "" {
-			tunProv = p
-		}
+		tunProv = a.guestTunnelChoice(in.Tunnel, in.TunnelProvider)
 		if tunProv != "" {
 			if u, err := a.ensureVoiceTunnel(tunProv); err == nil {
 				base, page, viaTun = u, "/voice", true
