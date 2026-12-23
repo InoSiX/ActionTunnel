@@ -40,7 +40,8 @@ type VNCBuiltin struct {
 	Mode    string `json:"mode"`
 	Viewers int    `json:"viewers"`
 	LAN     bool   `json:"lan,omitempty"`
-	Other   string `json:"other,omitempty"` // a VNC server installed besides (wayvnc ...)
+	Other   string `json:"other,omitempty"`   // a VNC server installed besides (wayvnc ...)
+	Screens bool   `json:"screens,omitempty"` // a viewer may pick one monitor (atvnc_screens.go)
 	// after 1.0.4: the last viewer that came through the tunnel, so the page that opened the
 	// viewer can say whether it arrived (the Windows app only knows it started a viewer)
 	Last *VNCLast `json:"last,omitempty"`
@@ -110,7 +111,7 @@ func vncBuiltinState() *VNCBuiltin {
 		return nil
 	}
 	c := vncConf()
-	st := &VNCBuiltin{On: !c.Off, Mode: c.Mode, LAN: c.LAN && c.Password != ""}
+	st := &VNCBuiltin{On: !c.Off, Mode: c.Mode, LAN: c.LAN && c.Password != "", Screens: vncPickScreens}
 	vncB.Lock()
 	if vncB.last != nil {
 		l := *vncB.last

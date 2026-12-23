@@ -42,3 +42,6 @@ func vncServeConn(conn net.Conn, mode, password string, trust bool, onShown func
 }
 
 func vncRunHelper(string) {}
+
+// the Linux captures see one screen
+const vncPickScreens = false

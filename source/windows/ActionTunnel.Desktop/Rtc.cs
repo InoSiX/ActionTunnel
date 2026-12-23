@@ -74,6 +74,7 @@ namespace ActionTunnel.Desktop
         string padNote;
         // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
         bool sound;
+        bool soundOnly; // after 1.0.6: no picture (the VNC viewer takes only the sound this way)
         LoopbackAudio audio;
         // one message at a time on the WebSocket: the sound is sent from its own thread
         readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
@@ -95,6 +96,7 @@ namespace ActionTunnel.Desktop
             monitor = I("monitor", 0);
             if (o.TryGetValue("cursor", out var cuv) && cuv is bool cub) drawCursor = cub;
             if (o.TryGetValue("audio", out var auv) && auv is bool aub) sound = aub;
+            if (o.TryGetValue("soundOnly", out var sov) && sov is bool sob) soundOnly = sob;
             if (o.TryGetValue("play", out var plv) && plv is bool plb) play = plb;
             pads.Rumble = (i, l, sm) => Task.Run(() => SendRumble(i, l, sm));
             var cvs = o.TryGetValue("codec", out var cv) ? cv?.ToString() ?? "" : "";
@@ -138,7 +140,8 @@ namespace ActionTunnel.Desktop
                 await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port}/api/local/rtc?sid={Uri.EscapeDataString(sid)}"), stop.Token);
                 recv = Task.Run(ReceiveLoop);
                 if (sound) StartSound();
-                await CaptureLoop();
+                if (soundOnly) while (!stop.IsCancellationRequested && ws.State == WebSocketState.Open) await Task.Delay(500, stop.Token);
+                else await CaptureLoop();
             }
             catch (Exception e) { why = e is OperationCanceledException ? null : (e.InnerException ?? e).Message; }
             finally

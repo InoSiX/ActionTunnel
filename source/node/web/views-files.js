@@ -378,7 +378,7 @@ ACT.fview=(a,b)=>{const i=+b.dataset.pane;
   const nx=list[(k+1)%list.length];if(nx&&fkind(nx.name)==="image"){const im=new Image();im.src=src(nx)}};
  const close=()=>{v.remove();removeEventListener("keydown",key,true)};
  const step=d=>{k=(k+d+list.length)%list.length;show()};
- const key=e=>{if(!document.getElementById("fviewer"))return;if(e.key==="ArrowRight"){e.preventDefault();step(1)}else if(e.key==="ArrowLeft"){e.preventDefault();step(-1)}else if(e.key==="Escape"){e.preventDefault();close()}};
+ const key=e=>{if(!document.getElementById("fviewer")||e.target.closest&&e.target.closest(".wtbmp"))return;if(e.key==="ArrowRight"){e.preventDefault();step(1)}else if(e.key==="ArrowLeft"){e.preventDefault();step(-1)}else if(e.key==="Escape"){e.preventDefault();close()}};
  v.addEventListener("click",e=>{const b=e.target.closest("[data-fv]");if(b){const x=b.dataset.fv;x==="x"?close():step(x==="n"?1:-1)}else if(e.target===v||e.target.classList.contains("fvbody"))close()});
  let tx=0;v.addEventListener("touchstart",e=>{tx=e.touches[0].clientX},{passive:true});v.addEventListener("touchend",e=>{const dx=e.changedTouches[0].clientX-tx;if(Math.abs(dx)>60)step(dx<0?1:-1)});
  addEventListener("keydown",key,true);show();v.focus()};
