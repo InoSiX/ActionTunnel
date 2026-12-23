@@ -1120,6 +1120,7 @@ namespace ActionTunnel.Desktop
             if (releasing) return;
             releasing = true;
             try { pttTimer?.Stop(); pttTimer?.Dispose(); pttTimer = null; } catch { }
+            padReader?.Dispose(); padReader = null;
             try { grabTimer?.Stop(); grabTimer?.Dispose(); grabTimer = null; } catch { }
             var had = web.CoreWebView2 != null;
             try { web.Dispose(); } catch (Exception e) { WebViewDiag.Log(Describe() + ": closing the browser failed: " + e.Message); }
@@ -1361,6 +1362,20 @@ namespace ActionTunnel.Desktop
             try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch { }
         }
 
+        // this PC's controllers, read for the page while it forwards them (PadReader.cs)
+        PadReader padReader;
+        void WatchPads(bool on)
+        {
+            padReader?.Dispose();
+            padReader = null;
+            if (!on) return;
+            padReader = new PadReader(m =>
+            {
+                try { if (!IsDisposed && IsHandleCreated) BeginInvoke((Action)(() => { try { web.CoreWebView2?.PostWebMessageAsString(m); } catch { } })); }
+                catch { }
+            });
+        }
+
         protected virtual void OnPageMessage(string msg)
         {
             if (msg != null && msg.StartsWith("win:")) WindowCommand(msg);
@@ -1384,6 +1399,13 @@ namespace ActionTunnel.Desktop
                 case "win:quit": // 0.8.8: the same orderly close as the tray's "Close the tray app"
                     if (TrayContext.Current != null) BeginInvoke((Action)(() => TrayContext.Current.QuitNow())); else Application.Exit();
                     return true;
+            }
+            if (msg.StartsWith("win:pads:")) { WatchPads(msg.EndsWith("1")); return true; }
+            if (msg.StartsWith("win:padrumble:"))
+            {
+                var p = msg.Substring(14).Split(':');
+                if (p.Length == 3 && uint.TryParse(p[0], out var i) && byte.TryParse(p[1], out var large) && byte.TryParse(p[2], out var small) && i < 4) PadReader.Rumble(i, large, small);
+                return true;
             }
             if (msg.StartsWith("win:glass:")) { SetGlass(msg.EndsWith("1")); return true; }
             if (msg.StartsWith("win:frame:")) { SetBorderless(msg.EndsWith("0")); return true; }

@@ -5,6 +5,12 @@
 
 const USB_CAM_NOTE="Webcams may only work at low resolution over USB. For a better picture, use Camera in Voice.";
 const USB_ICON={securitykey:"🔑",gamepad:"🎮",storage:"💾",smartcard:"🪪",serial:"🔌",dongle:"🔐",printer:"🖨️",keyboard:"⌨️",audio:"🎧",camera:"📷",input:"🕹️",network:"📶",phone:"📱",other:"🔧"};
+// Shown at once: drives, controllers and other input, security keys, readers and dongles. The rest
+// stays rolled up until asked for.
+const USB_COMMON=["securitykey","gamepad","storage","smartcard","dongle","keyboard","input"];
+const usbCommon=x=>USB_COMMON.includes(x.category),USB_OPEN=new Set();
+const usbMore=(key,rows)=>rows.length?`<details data-usbmore="${esc(key)}" ${USB_OPEN.has(key)?"open":""} style="margin-top:6px"><summary class="small muted" style="cursor:pointer">More devices (${rows.length})</summary><div class="col">${rows.join("")}</div></details>`:"";
+const usbMoreWire=box=>box.querySelectorAll("[data-usbmore]").forEach(d=>d.ontoggle=()=>{d.open?USB_OPEN.add(d.dataset.usbmore):USB_OPEN.delete(d.dataset.usbmore)});
 const USB={data:null,err:"",mode:{},target:{}};
 const usbModeName=(m,d)=>((d&&d.modes||[]).find(x=>x.id===m)||{name:m==="lossless"?"Lossless":"Low Lag"}).name;
 const usbHex=n=>(n||0).toString(16).padStart(4,"0");
@@ -17,9 +23,9 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
  const sup=d.support||{},others=S.site.nodes.filter(x=>x.id!==n.id&&x.online&&can("remote.desktop",x.id));
  const modeSel=(key,cur)=>`<select data-usbmode="${esc(key)}" title="How the device's data travels">${(d.modes||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===cur?"selected":""} title="${esc(m.long)}">${esc(m.name)} · ${esc(m.short)}</option>`).join("")}</select>`;
  const tgtSel=key=>`<select data-usbtgt="${esc(key)}" title="Use it on">${others.map(x=>`<option value="${esc(x.id)}" ${USB.target[key]===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`;
- const devs=d.devices||[],likely=devs.filter(x=>x.likely),rest=devs.filter(x=>!x.likely);
+ const devs=d.devices||[],common=x=>usbCommon(x)||x.inUse||x.shared,likely=devs.filter(common),rest=devs.filter(x=>!common(x));
  const row=x=>{const m=USB.mode[x.busid]||x.mode;return`<div class="li usbrow" style="gap:6px 12px;align-items:center;padding:10px 0"><span style="font-size:22px;width:30px;text-align:center">${USB_ICON[x.category]||"🔧"}</span>
-  <div class="col grow" style="min-width:0;gap:2px"><span class="usbn"><b>${esc(x.name)}</b> <span class="tag${x.likely?" pri":""}">${esc(x.catName)}</span></span>
+  <div class="col grow" style="min-width:0;gap:2px"><span class="usbn"><b>${esc(x.name)}</b> <span class="tag${usbCommon(x)?" pri":""}">${esc(x.catName)}</span></span>
   <span class="xs muted">${[x.maker,usbHex(x.vid)+":"+usbHex(x.pid),x.noBusId?"":"bus "+x.busid,x.inUse?"in use on "+x.inUse:"",x.shared&&!x.inUse?"bound for sharing":""].filter(Boolean).map(esc).join(" · ")}</span>${x.category==="camera"?`<span class="xs warn">${USB_CAM_NOTE}</span>`:""}</div>
   ${x.inUse?"":sup.canShare&&!x.noBusId&&others.length?`<div class="usbctl">${modeSel(x.busid,m)}${tgtSel(x.busid)}<button class="btn sm pri" data-act="usbShare" data-arg="${esc(x.busid)}">Use there</button></div>`:""}</div>`};
  const sess=d.sessions||[],pads=d.pads||[];
@@ -27,8 +33,8 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
   ${sup.canShare?"":`<p class="small warn">${esc(sup.shareWhy||"This device cannot share its USB devices.")} ${sup.shareDep?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(n.id)}">Install…</button>`:""}</p>`}
   ${sup.note?`<p class="xs muted">${esc(sup.note)}</p>`:""}
   ${!others.length?`<p class="small muted">No other device you may control is online to use these on.</p>`:""}
-  ${devs.length?`${likely.length?`<h4 class="lbl" style="margin-top:8px">Likely ones</h4><div class="col">${likely.map(row).join("")}</div>`:""}
-   ${rest.length?`<h4 class="lbl" style="margin-top:12px">Everything else</h4><div class="col">${rest.map(row).join("")}</div>`:""}`:`<p class="small muted">${esc(d.why||"No USB devices are plugged in.")}</p>`}
+  ${devs.length?`${likely.length?`<div class="col" style="margin-top:8px">${likely.map(row).join("")}</div>`:""}
+   ${usbMore("tools:"+n.id,rest.map(row))}`:`<p class="small muted">${esc(d.why||"No USB devices are plugged in.")}</p>`}
   <p class="xs muted" style="margin-top:10px"><b>Lossless</b> (every byte, in order) is the default for drives, security keys, smart cards, serial adapters, printers, licence dongles and network adapters. <b>Low Lag</b> (newest input first) for controllers, keyboards, mice, audio, webcams and everything else. Both stay encrypted inside the cluster's own connection: it costs microseconds, not milliseconds.</p>
   ${sup.canUse?"":`<p class="small warn" style="margin-top:6px">Devices from elsewhere cannot be used on ${esc(n.name)}: ${esc(sup.useWhy||"")} ${sup.useDep?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(n.id)}">Install…</button>`:""}</p>`}</section>
  <section class="card"><h3>In use now</h3>${sess.length||pads.length?`<div class="col">${sess.map(s=>`<div class="li trow" style="gap:10px;align-items:center"><span style="font-size:20px">${USB_ICON[s.category]||"🔌"}</span>
@@ -45,11 +51,13 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
   <label class="chk small" style="margin-top:8px"><input type="checkbox" id="ulusb"><span>Also other USB devices (Chrome or Edge, WebUSB). Off: controllers only. A web page describes its device itself, so only kinds browsers can really share get through (never keyboards, drives, network adapters, audio or video).</span></label>
   <p class="xs muted">Controllers go straight to the device over WebRTC when the networks allow it (lowest lag), else through the link's own connection. The tunnel helps friends who cannot reach your router port, at some extra lag.</p>
   <div id="ulmade"></div><div id="ullist"></div></section>`;
+ usbMoreWire(box);
  box.querySelectorAll("[data-usbmode]").forEach(s=>s.onchange=()=>{USB.mode[s.dataset.usbmode]=s.value});
  box.querySelectorAll("[data-usbtgt]").forEach(s=>{if(!USB.target[s.dataset.usbtgt])USB.target[s.dataset.usbtgt]=s.value;s.onchange=()=>{USB.target[s.dataset.usbtgt]=s.value}});
  usbLinks()}
 ACT.usbRefresh=()=>usbLoad(nodeById(S.node));
 ACT.usbShare=async(busid,b)=>{const target=USB.target[busid],dv=(USB.data.devices||[]).find(x=>x.busid===busid);if(!target||!dv)return;b.disabled=true;b.textContent="Connecting…";
+ if(padWanted(S.node,dv)){try{await padForward(target,dv)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node));return}
  try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
 ACT.usbStop=async id=>{try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
 async function usbLinks(){const box=$("#ullist");if(box===NOWHERE)return;let r;try{r=await api("/api/usb/links")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
@@ -89,7 +97,8 @@ async function usbGather(target){const here=usbHereNode(),get=id=>api("/api/usb"
  const [tg,...rs]=await Promise.all([get(target),...srcs.map(x=>get(x.id))]);
  return{target,tg,srcs:srcs.map((n,i)=>({n,d:rs[i],here:n.id===here}))}}
 // plugs one in; W is the window's own list (unplugged when it closes)
-async function usbPlug(src,dev,target,mode,W){const r=await api("/api/usb/share","POST",{busid:dev.busid,target,mode},src);
+async function usbPlug(src,dev,target,mode,W){if(padWanted(src,dev))return padForward(target,dev);
+ const r=await api("/api/usb/share","POST",{busid:dev.busid,target,mode},src);
  if(W)W.mine.push({node:src,id:r.id,busid:dev.busid});
  usbHint(src,r.id,dev,target);
  if(usbWinPref().again)usbAutoPut(target,l=>l.filter(x=>!(x.src===src&&x.vid===dev.vid&&x.pid===dev.pid)).concat([{src,vid:dev.vid,pid:dev.pid,mode,name:dev.name}]));
@@ -116,7 +125,9 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   const head=`<h4 class="lbl" style="margin:10px 0 2px">${svg(devIcon(s.n),13)} ${esc(s.n.name)}${s.here?` <span class="xs muted">(this computer)</span>`:""}</h4>`;
   if(d.err)return head+`<p class="xs muted">${esc(/older version/.test(d.err)?s.n.name+" needs an update for USB over IP.":d.err)}</p>`;
   const sh=d.support||{};
-  return head+(devs.length?`<div class="col">${devs.map(x=>row(s,x)).join("")}</div>`:`<p class="xs muted">${esc(d.why||"Nothing plugged in.")}</p>`)
+  // plugged in there or busy always shows, whatever its kind
+  const common=x=>usbCommon(x)||x.inUse||tsess.some(z=>z.peer===s.n.id&&z.busid===x.busid)||(d.sessions||[]).some(z=>z.role==="export"&&z.busid===x.busid);
+  return head+(devs.length?`<div class="col">${devs.filter(common).map(x=>row(s,x)).join("")}</div>${usbMore("pick:"+s.n.id,devs.filter(x=>!common(x)).map(x=>row(s,x)))}`:`<p class="xs muted">${esc(d.why||"Nothing plugged in.")}</p>`)
    +(sh.canShare?"":`<p class="xs warn">${esc(sh.shareWhy||"")} ${sh.shareDep&&can("devices.config",s.n.id)?`<button class="btn sm" data-act="depsOpen" data-arg="${esc(s.n.id)}">Install…</button>`:""}</p>`)};
  const body=G.srcs.map(group).join("");
  const other=tsess.filter(z=>!known.has(z.id));
@@ -128,6 +139,7 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
   <label class="row small" style="gap:8px"><input type="checkbox" data-upo="again" ${pref.again?"checked":""}> Plug the same ones in next time I open ${esc(t.name)}</label>`:""}
   <p class="xs muted" style="margin-top:6px">The device's data goes from the computer it is plugged in to straight to ${esc(t.name)} over USB over IP, encrypted inside the cluster's own connection, not through ${W?"this screen":"Remote Desktop or VNC"}. <b>Lossless</b> for drives, keys and printers, <b>Low Lag</b> for controllers, keyboards, mice and audio (as in Tools › USB over IP).</p>`;
  const find=k=>{const [nid,bus]=k.split("|"),s=G.srcs.find(z=>z.n.id===nid);return s&&{s,x:((s.d||{}).devices||[]).find(x=>x.busid===bus)}};
+ usbMoreWire(box);
  box.querySelectorAll("[data-upm]").forEach(e=>e.onchange=()=>{if(W)W.mode[e.dataset.upm]=e.value});
  box.querySelectorAll("[data-upp]").forEach(b=>b.onclick=async()=>{const f=find(b.dataset.upp);if(!f||!f.x)return;b.disabled=true;b.textContent="Plugging in…";
   const sel=box.querySelector(`[data-upm="${CSS.escape(b.dataset.upp)}"]`);
@@ -187,3 +199,65 @@ async function usbHintCheck(){for(const [id,x] of [...USB_HINT.list]){
  usbHintDraw()}
 addEventListener("keydown",e=>{if(USB_HINT.list.size&&e.ctrlKey&&e.altKey&&e.shiftKey&&e.code==="KeyU"){e.preventDefault();e.stopImmediatePropagation();usbHintStop()}},true);
 document.addEventListener("fullscreenchange",()=>{if(USB_HINT.el)usbHintDraw()});
+
+// An Xbox controller plugged in to this PC, used from the Windows app: passed raw over USB/IP it
+// often never becomes a gamepad on the other side, so it is sent as a virtual Xbox 360
+// controller through a controller link this app opens for itself. The app reads the controller
+// with XInput (PadReader.cs), which works with the window in the background.
+const PF={on:null,pads:[],bg:(()=>{try{return localStorage.getItem("at_padbg")!=="0"}catch(e){return true}})()};
+const PAD_XBOX=[0x045e,0x0e6f,0x0f0d,0x24c6,0x20d6,0x046d,0x2dc8];
+const padWanted=(src,dev)=>!!(window.chrome&&window.chrome.webview)&&src===usbHereNode()&&dev.category==="gamepad"&&PAD_XBOX.includes(dev.vid)&&!PF.raw;
+// which device the controller is being sent to, for every window of the app (views-rtc.js)
+function padMark(target){try{if(target)localStorage.setItem("at_padfwd",JSON.stringify({target,at:Date.now()}));else localStorage.removeItem("at_padfwd")}catch(e){}}
+function padForwarded(target){try{const m=JSON.parse(localStorage.getItem("at_padfwd")||"null");return!!m&&m.target===target&&Date.now()-m.at<3000}catch(e){return false}}
+// XInput's state in the Gamepad API's standard layout
+const PAD_XBIT=[12,13,14,15,9,8,10,11,4,5,16,-1,0,1,2,3];
+function padFromXInput(a){const [index,bits,lt,rt,lx,ly,rx,ry]=a,b=Array.from({length:17},()=>({pressed:false,value:0}));
+ PAD_XBIT.forEach((k,i)=>{if(k>=0&&bits&(1<<i))b[k]={pressed:true,value:1}});
+ b[6]={pressed:lt>127,value:lt/255};b[7]={pressed:rt>127,value:rt/255};
+ const s=v=>Math.max(-1,v/32767);
+ return{index,connected:true,id:"Xbox controller "+(index+1),buttons:b,axes:[s(lx),-s(ly),s(rx),-s(ry)]}}
+function padMessage(e){const m=e.data;if(typeof m!=="string"||!m.startsWith("xpad:")||!PF.on)return;
+ if(m.startsWith("xpad:error:")){toast("This PC's controllers cannot be read: "+m.slice(11),8000);return}
+ if(!(PF.on.mark>Date.now()-500)){PF.on.mark=Date.now();padMark(PF.on.target)}
+ const had=PF.pads.length;try{PF.pads=JSON.parse(m.slice(5)).map(padFromXInput)}catch(_){return}
+ PF.on.got=true;PF.on.link&&PF.on.link.pump();if(had!==PF.pads.length)padStatus()}
+async function padForward(target,dev){
+ if(PF.on)await padStop();
+ const made=await api("/api/usb/links","POST",{target,hours:24,label:dev.name,allowUsb:false,tunnel:false});
+ const call=async(op,body)=>{const r=await fetch("/api/guest/usb/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j};
+ let j;try{j=await call("join",{token:made.token,name:(S.me&&S.me.name)||"This PC"})}catch(e){api("/api/usb/links?id="+made.id,"DELETE").catch(()=>{});throw e}
+ const F=PF.on={id:made.id,target,dev,st:{},num:{}};
+ window.chrome.webview.addEventListener("message",padMessage);window.chrome.webview.postMessage("win:pads:1");
+ F.link=ATPad.connect({iceServers:j.iceServers,mode:"lowlag",
+  wsUrl:(location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/usb/ws?sid="+encodeURIComponent(j.sid)+"&kind=pad&mode=lowlag",
+  offer:sdp=>call("rtc",{sid:j.sid,sdp}).then(x=>x.sdp),
+  source:()=>PF.pads,map:ATMap.apply,allow:()=>(PF.bg||document.hasFocus())&&!ATMap.configuring(),
+  rumble:(i,l,s)=>{window.chrome.webview.postMessage(`win:padrumble:${i}:${l}:${s}`);return true},
+  onStatus:s=>{F.st=s;padStatus()},onPad:(i,x)=>{F.num[i]=x.num;padStatus()}});
+ padPanel();toast(`${dev.name} is sent to ${nodeName(target)} as a virtual controller`)}
+async function padStop(){const F=PF.on;if(!F)return;PF.on=null;PF.pads=[];padMark("");
+ try{window.chrome.webview.postMessage("win:pads:0");window.chrome.webview.removeEventListener("message",padMessage)}catch(e){}
+ F.link&&F.link.close();F.el&&F.el.remove();try{await api("/api/usb/links?id="+encodeURIComponent(F.id),"DELETE")}catch(e){}}
+function padPanel(){const F=PF.on,el=F.el=document.createElement("div");
+ el.style.cssText="position:fixed;left:14px;bottom:14px;z-index:2147483646;width:min(420px,94vw);max-height:82vh;overflow:auto;background:var(--card,#171a21);border:1px solid var(--line,#2a2f3a);border-radius:12px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.45)";
+ el.innerHTML=`<div class="row nowrap" style="gap:8px"><b class="grow ell">🎮 ${esc(F.dev.name)} → ${esc(nodeName(F.target))}</b><button class="btn sm ghost" data-p="hide">Hide</button><button class="btn sm ghost crit" data-p="stop">Stop</button></div>
+  <div data-p="more"><p class="small muted" data-p="st" style="margin:6px 0"></p>
+  <label class="chk small"><input type="checkbox" data-p="bg" ${PF.bg?"checked":""}><span>Keep sending when not focused</span></label>
+  <div data-p="warn" role="alert" style="margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:rgba(245,158,11,.22);font-weight:600"></div>
+  <div data-p="map"></div>
+  <p class="xs muted" style="margin:6px 0 0">Arrives as an Xbox 360 controller (no paddles). Closing this app window stops it. <button class="btn sm ghost" data-p="raw">Use raw USB instead</button></p></div>`;
+ const q=k=>el.querySelector(`[data-p=${k}]`);
+ q("stop").onclick=padStop;
+ q("hide").onclick=()=>{const m=q("more");m.hidden=!m.hidden;q("hide").textContent=m.hidden?"Show":"Hide"};
+ q("bg").onchange=e=>{PF.bg=e.target.checked;try{localStorage.setItem("at_padbg",PF.bg?"1":"0")}catch(_){}padStatus()};
+ q("raw").onclick=async()=>{const{dev,target}=F;await padStop();PF.raw=true;
+  try{const src=usbHereNode();await usbPlug(src,dev,target,dev.mode,null)}catch(e){toast(e.message,8000)}PF.raw=false};
+ ATMap.view(q("map"),()=>PF.pads);
+ document.body.appendChild(el);padStatus()}
+function padStatus(){const F=PF.on;if(!F||!F.el)return;const q=k=>F.el.querySelector(`[data-p=${k}]`),s=F.st||{},w=q("warn");
+ q("st").textContent=s.error||(!PF.pads.length?(F.got?"No Xbox controller found on this PC.":"Update the Windows app on this PC if the controller does not appear here."):`${s.via?"Sending over "+s.via:"Connecting…"}${s.lag?" · "+Math.round(s.lag)+" ms":""}`);
+ w.hidden=PF.bg;w.textContent=document.hasFocus()?"⚠️ The controller stops as soon as this window is not focused.":"⚠️ Not sending: this window is not focused."}
+addEventListener("focus",padStatus);addEventListener("blur",padStatus);
+addEventListener("beforeunload",()=>{if(PF.on){try{fetch("/api/usb/links?id="+encodeURIComponent(PF.on.id),{method:"DELETE",headers:{"X-AT":"1"},credentials:"same-origin",keepalive:true})}catch(e){}padMark("")}});
