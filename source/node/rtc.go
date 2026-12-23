@@ -246,6 +246,8 @@ type rtcOfferIn struct {
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
+	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
+	SoundOnly bool `json:"soundOnly"`
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -410,6 +412,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" {
 		ov["play"] = true
 	}
+	if in.SoundOnly {
+		ov["soundOnly"] = true
+	}
 	if s.video != nil || s.vdc != nil {
 		ov["codec"] = vcodec
 		if (vcodec == "h264" || vcodec == "h265") && (in.H264Mode == "smooth" || in.H264Mode == "eco") {
@@ -492,7 +497,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.close("the tray app did not answer")
 		}
 	}()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil}, 0, ""
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 func rtcNoticeName(who, play string) string {

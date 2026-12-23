@@ -6,22 +6,62 @@
 let VNCW=null;
 const vncCanEmbed=()=>!window.AT_BASE&&!S.vncOwn&&"WebSocket" in window;
 function vncWebClose(){const v=VNCW;if(!v)return;VNCW=null;v.done=true;try{v.rfb&&v.rfb.disconnect()}catch(e){}
- if(document.fullscreenElement===v.el)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose)}
+ vncSoundStop(v);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});v.el.remove();removeEventListener("hashchange",vncWebClose)}
 async function vncWeb(n){vncWebClose();
  const el=document.createElement("div");el.className="vncw";el.setAttribute("role","dialog");el.setAttribute("aria-label","VNC · "+n.name);
  const builtin=!!(n.vnc&&n.vnc.builtin);
- el.innerHTML=`<div class="vncbar"><b class="grow">VNC · ${esc(n.name)}</b>${builtin?`<select data-v="mode" aria-label="Picture"><option value="smooth">Smooth</option><option value="eco">Eco</option></select>`:""}<button class="btn icon sm" type="button" data-v="kb" title="Keyboard" aria-label="Keyboard">${svg("keyboard",16)}</button><button class="btn sm" type="button" data-v="cad">Ctrl+Alt+Del</button><button class="btn sm" type="button" data-v="full">Full screen</button>${S.status.local?`<button class="btn sm" type="button" data-v="own">My VNC viewer</button>`:""}<button class="btn icon sm" type="button" data-v="close" title="Close" aria-label="Close">${svg("x",16)}</button></div><div class="vncscr"></div><div class="vncmsg" role="status"></div><textarea class="vnckb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on ${esc(n.name)}"></textarea>`;
+ el.innerHTML=`<div class="vncbar"><b class="grow">VNC · ${esc(n.name)}</b><span class="vncmons" role="group" aria-label="Screen"></span><span class="vncsnd"></span>${builtin?`<select data-v="mode" aria-label="Picture"><option value="smooth">Smooth</option><option value="eco">Eco</option></select>`:""}<button class="btn icon sm" type="button" data-v="kb" title="Keyboard" aria-label="Keyboard">${svg("keyboard",16)}</button><button class="btn sm" type="button" data-v="cad">Ctrl+Alt+Del</button><button class="btn sm" type="button" data-v="full">Full screen</button>${S.status.local?`<button class="btn sm" type="button" data-v="own">My VNC viewer</button>`:""}<button class="btn icon sm" type="button" data-v="close" title="Close" aria-label="Close">${svg("x",16)}</button></div><div class="vncscr"></div><div class="vncmsg" role="status"></div><textarea class="vnckb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on ${esc(n.name)}"></textarea>`;
  document.body.appendChild(el);
  const v=VNCW={el,n,rfb:null,done:false,gen:0},q=s=>el.querySelector(s);
  addEventListener("hashchange",vncWebClose);
  const mode=q('[data-v="mode"]');if(mode){mode.value=vncMode(n);mode.onchange=()=>{try{localStorage.setItem("at_vncmode_"+n.id,mode.value)}catch(e){}vncWebConnect(v)}}
  q('[data-v="close"]').onclick=vncWebClose;
  q('[data-v="cad"]').onclick=()=>{if(v.rfb){v.rfb.sendCtrlAltDel();v.rfb.focus()}};
- q('[data-v="full"]').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(el.requestFullscreen)el.requestFullscreen().catch(()=>{});if(v.rfb)v.rfb.focus()};
- document.addEventListener("fullscreenchange",()=>{const b=q('[data-v="full"]');if(b)b.textContent=document.fullscreenElement===el?"Exit full screen":"Full screen"});
+ q('[data-v="full"]').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});if(v.rfb)v.rfb.focus()};
+ document.addEventListener("fullscreenchange",()=>{const b=q('[data-v="full"]');if(b)b.textContent=document.fullscreenElement?"Exit full screen":"Full screen"});
  const own=q('[data-v="own"]');if(own)own.onclick=async()=>{vncWebClose();S.vncOwn=true;try{await ACT.rdp(n.id,"5900")}finally{S.vncOwn=false}};
  vncWebKeys(v,q(".vnckb"),q('[data-v="kb"]'));
+ vncSoundBar(v);
  await vncWebConnect(v)}
+// one monitor at a time (the built-in server on Windows, atvnc_screens.go): picked over the same
+// connection, and only the one shown is captured. -1 is every monitor.
+const vncPicks=n=>{const b=n.vnc&&n.vnc.builtin;return!!(b&&b.on&&b.screens)};
+function vncScreen(n){let s=null;try{s=localStorage.getItem("at_vncscr_"+n.id)}catch(e){}return s===null||isNaN(+s)?0:+s}
+function vncPick(v,i){const s=v.rfb&&v.rfb._sock;if(!s)return;s.sQpush8(0xad);s.sQpush8(i&255);s.flush()}
+function vncScreens(v,m){const box=v.el.querySelector(".vncmons");
+ if(!m||!(m.count>1)){box.innerHTML="";return}
+ const btn=(i,label,title)=>`<button class="btn sm ghost" type="button" data-scr="${i}" aria-pressed="${i===m.shown}" title="${title}" aria-label="${title}">${label}</button>`;
+ box.innerHTML=Array.from({length:m.count},(_,i)=>btn(i,`<svg width="22" height="20" viewBox="0 0 22 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="1" width="20" height="14" rx="2"/><path d="M7 19h8M11 15v4"/><text x="11" y="11.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="currentColor" stroke="none">${i+1}</text></svg>`,"Screen "+(i+1))).join("")+btn(-1,"All","Every screen at once");
+ box.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;try{localStorage.setItem("at_vncscr_"+v.n.id,i)}catch(e){}vncPick(v,i);v.rfb&&v.rfb.focus()})}
+// VNC carries no sound: a Windows PC's comes over the remote screen's connection, sound only
+function vncSndPref(){try{return Object.assign({vol:100},JSON.parse(localStorage.getItem("at_rtcsnd")||"{}"))}catch(e){return{vol:100}}}
+function vncSoundBar(v){const n=v.n,box=v.el.querySelector(".vncsnd");if(n.os!=="windows"||!window.RTCPeerConnection)return;
+ const p=vncSndPref();
+ box.innerHTML=`<button class="btn sm ghost icon" type="button" data-v="snd">${svg("speaker",16)}</button><input type="range" class="vncvol" min="0" max="100" value="${+p.vol}" aria-label="PC sound volume">`;
+ const b=box.querySelector("button"),r=box.querySelector("input"),a=v.aud=new Audio();a.autoplay=true;
+ let on=!p.off&&!p.mute;
+ const save=o=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(Object.assign(vncSndPref(),o)))}catch(e){}};
+ const draw=()=>{const t=on?"Mute the PC's sound":"Play the PC's sound";b.title=t;b.setAttribute("aria-label",t);b.setAttribute("aria-pressed",on);b.style.opacity=on?"":".45";r.hidden=!on};
+ a.volume=r.value/100;
+ r.oninput=()=>{a.volume=r.value/100;save({vol:+r.value})};
+ b.onclick=()=>{if(on&&v.sndBlocked){v.sndBlocked=false;a.play().catch(()=>{});return}on=!on;save({mute:!on,off:false});draw();if(on)vncSoundStart(v);else vncSoundStop(v)};
+ draw();if(on)vncSoundStart(v)}
+function vncSoundStop(v){const s=v.snd;v.snd=null;if(!s)return;try{s.pc.close()}catch(e){}
+ if(s.id)api("/api/rtc/close","POST",{id:s.id},v.n.id).catch(()=>{});if(v.aud)v.aud.srcObject=null}
+async function vncSoundStart(v){vncSoundStop(v);const n=v.n;
+ try{const ice=await api("/api/rtc/config",undefined,undefined,n.id).catch(()=>({}));
+  if(v.done)return;
+  const pc=new RTCPeerConnection({iceServers:ice.iceServers||ice.ice||[]}),s=v.snd={pc,id:""},stale=()=>v.done||v.snd!==s;
+  pc.addTransceiver("audio",{direction:"recvonly"});
+  pc.ontrack=e=>{if(stale())return;v.aud.srcObject=new MediaStream([e.track]);v.aud.play().catch(()=>{v.sndBlocked=true;toast("Click the speaker button to hear "+n.name,5000)})};
+  const o=await pc.createOffer();o.sdp=rtcStereo(o.sdp);await pc.setLocalDescription(o);
+  await new Promise(ok=>{if(pc.iceGatheringState==="complete")return ok();const t=setTimeout(ok,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);ok()}})});
+  if(stale())return;
+  const a=await api("/api/rtc/offer","POST",{sdp:pc.localDescription.sdp,audio:true,soundOnly:true},n.id);
+  s.id=a.id;
+  if(stale()||!a.soundOnly){api("/api/rtc/close","POST",{id:a.id},n.id).catch(()=>{});if(!stale())toast("Sound needs a newer Action Tunnel on "+n.name,6000);return}
+  await pc.setRemoteDescription({type:"answer",sdp:a.sdp})
+ }catch(e){if(!v.done)toast("No sound from "+n.name+": "+e.message,6000)}}
 // typing on a phone or tablet: its keyboard writes into a hidden box, whose changes are sent on
 function vncWebKeys(v,box,btn){const reset=()=>{box.value="____";box.setSelectionRange(4,4)},key=k=>{if(v.rfb)v.rfb.sendKey(k,null)};
  btn.onclick=()=>{reset();box.focus()};
@@ -33,14 +73,16 @@ async function vncWebConnect(v){const gen=++v.gen,n=v.n,scr=v.el.querySelector("
  const stale=()=>v.done||gen!==v.gen;
  const say=(html,retry)=>{msg.hidden=!html;msg.innerHTML=html+(retry?` <button class="btn sm pri" type="button">Try again</button>`:"");const b=msg.querySelector("button");if(b)b.onclick=()=>vncWebConnect(v)};
  if(v.rfb){const old=v.rfb;v.rfb=null;try{old.disconnect()}catch(e){}}
- scr.textContent="";say('<span class="spin"></span> Connecting…');
+ vncScreens(v,null);scr.textContent="";say('<span class="spin"></span> Connecting…');
  const path="/api/vnc/ws?to="+encodeURIComponent(n.id)+(n.vnc&&n.vnc.builtin?"&mode="+vncMode(n):"");
  let RFB;try{RFB=(await import("/assets/novnc.js")).default}catch(e){say("This browser is too old for the built-in viewer: "+esc(e.message));return}
  if(stale())return;
  let up=false,refused="";
  const rfb=v.rfb=new RFB(scr,(location.protocol==="https:"?"wss://":"ws://")+location.host+path,{shared:true});
  rfb.scaleViewport=true;rfb.background="#000";
- rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");rfb.focus()});
+ rfb.showDotCursor=true; // a server with no mouse pointer of its own (or an empty one) still shows where you are
+ rfb.addEventListener("desktopname",e=>{const t=(e.detail&&e.detail.name)||"";if(!stale()&&t.startsWith("AT-SCREENS:"))try{vncScreens(v,JSON.parse(t.slice(11)))}catch(x){}});
+ rfb.addEventListener("connect",()=>{if(stale())return;up=true;say("");if(vncPicks(n))vncPick(v,vncScreen(n));rfb.focus()});
  rfb.addEventListener("securityfailure",e=>{refused=(e.detail&&e.detail.reason)||"the password was not accepted"});
  rfb.addEventListener("credentialsrequired",async e=>{const want=(e.detail&&e.detail.types)||["password"];
   const r=await dialog({title:"Sign in to VNC on "+n.name,ok:"Connect",fields:(want.includes("username")?[{key:"username",label:"User name"}]:[]).concat([{key:"password",label:"Password",type:"password"}])});
