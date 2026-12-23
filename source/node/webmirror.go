@@ -438,6 +438,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 			if tag == "html" {
 				setAttr(n, "data-at-page", base.String())
 			}
+			promoteLazy(n)
 			for i, at := range n.Attr {
 				k := strings.ToLower(at.Key)
 				switch {
@@ -527,6 +528,42 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 	var out bytes.Buffer
 	html.Render(&out, doc)
 	return out.Bytes()
+}
+
+var pictureExtRe = regexp.MustCompile(`(?i)\.(jpe?g|png|webp|gif|avif)(\?|#|$)`)
+
+// promoteLazy: pictures a page's script loads later (lazy loading) get their address where
+// the browser reads it, so a saved copy shows them without that script.
+func promoteLazy(n *html.Node) {
+	first := func(keys ...string) string {
+		for _, k := range keys {
+			if v := strings.TrimSpace(getAttr(n, k)); pictureExtRe.MatchString(v) {
+				return v
+			}
+		}
+		return ""
+	}
+	switch n.Data {
+	case "video":
+		if getAttr(n, "poster") == "" {
+			if v := first("data-poster", "data-thumb", "data-thumbnail", "data-image", "data-original"); v != "" {
+				setAttr(n, "poster", v)
+			}
+		}
+	case "img":
+		if s := strings.TrimSpace(getAttr(n, "src")); s == "" || strings.HasPrefix(s, "data:") {
+			if v := first("data-src", "data-original", "data-lazy-src", "data-lazy", "data-thumb", "data-thumbnail", "data-thumb_url"); v != "" {
+				setAttr(n, "src", v)
+			}
+		}
+	default:
+		if v := first("data-bg", "data-background", "data-background-image"); v != "" && !strings.ContainsAny(v, "\"'()\\ ") {
+			st := strings.TrimRight(strings.TrimSpace(getAttr(n, "style")), ";")
+			if !strings.Contains(st, "background") {
+				setAttr(n, "style", strings.TrimPrefix(st+";background-image:url('"+v+"')", ";"))
+			}
+		}
+	}
 }
 
 // rewriteM3U8: an HLS playlist's pieces and sub-playlists are saved as well.
@@ -805,6 +842,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	}
 	close(next)
 	wg.Wait()
+	m.closeBrowser() // every page is captured: its tabs and the window go now, not after joining videos
 	// 0.9.3: the videos found, on a page of their own, and streams joined into .mp4 files
 	nVideos := 0
 	if !q.isCanceled(j) {

@@ -353,12 +353,12 @@ const p=document.getElementById("player");setTimeout(()=>{p.src="/vfile/9/1_1080
 o.player=nm(document.getElementById("player").src);
 const th=()=>[...document.querySelectorAll("a video")].map(v=>nm(v.getAttribute("src")));o.thumbs=th();
 window.postMessage({at:"videoPlayer",mode:"html5"},"*");await sl(1500);
-const g=[...document.querySelectorAll(".at-gen-player video")];o.gen=g.map(v=>nm(v.src)+":"+Math.round(v.duration));
-o.inPlace=g.length===1&&!!g[0].closest(".player-container");o.after=th();
+const g=[...document.querySelectorAll(".at-gen-player")].map(h=>h.shadowRoot.querySelector("video"));o.gen=g.map(v=>nm(v.src)+":"+Math.round(v.duration));
+o.inPlace=g.length===1&&!!g[0].getRootNode().host.closest(".player-container");o.after=th();
 const a=document.getElementById("c3"),was=a.getAttribute("href");a.querySelector("video").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
 o.link=a.href;await sl(700);o.back=String(a.getAttribute("href")===was);
 const got=new Promise(r=>addEventListener("message",e=>{if(e.data&&e.data.at==="page")r(e.data.url)}));window.postMessage({at:"getPage"},"*");o.page=await got;
-g[0].dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:50,clientY:50}));o.menu=[...document.querySelectorAll("#at-ctx button")].map(b=>b.textContent);
+g[0].dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,composed:true,cancelable:true,clientX:50,clientY:50}));o.menu=[...document.querySelectorAll("#at-ctx button")].map(b=>b.textContent);
 return o})()`, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -366,7 +366,7 @@ return o})()`, &r); err != nil {
 			t.Errorf("%s: the page's own video is not in its player: %+v", name, r)
 		}
 		for _, x := range append(r.Thumbs, r.After...) {
-			if x != "" {
+			if x != "" && !strings.HasSuffix(x, "/preview.webm#t=0.5") { // its own preview, as its still picture
 				t.Errorf("%s: a thumbnail got a video: %+v", name, r)
 				break
 			}

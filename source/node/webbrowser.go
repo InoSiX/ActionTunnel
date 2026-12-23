@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/html"
 	"golang.org/x/net/websocket"
 )
 
@@ -460,6 +461,7 @@ func (b *cdpBrowser) call(ctx context.Context, session, method string, params an
 func (b *cdpBrowser) Close() {
 	if b.ws != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		b.closeTabs(ctx) // so the browser does not bring them back the next time it opens
 		b.call(ctx, "", "Browser.close", nil, nil)
 		cancel()
 		b.ws.Close()
@@ -478,6 +480,21 @@ func (b *cdpBrowser) Close() {
 		}
 	}
 	b.release()
+}
+
+// closeTabs closes every tab, one by one, before the browser itself is closed.
+func (b *cdpBrowser) closeTabs(ctx context.Context) {
+	var t struct {
+		TargetInfos []struct{ TargetID, Type string }
+	}
+	if b.call(ctx, "", "Target.getTargets", nil, &t) != nil {
+		return
+	}
+	for _, x := range t.TargetInfos {
+		if x.Type == "page" && b.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": x.TargetID}, nil) != nil {
+			return // the last tab took the browser with it
+		}
+	}
 }
 
 // ---------- tabs ----------
@@ -500,6 +517,8 @@ type cdpTab struct {
 	onHuman func(ctx context.Context, u *url.URL, g *pageGate) error
 	onGate  func(g *pageGate, u *url.URL) // the page is there, with a question over it (1.0.3)
 	assist  bool                          // the person asked to see the first page before it is saved (1.0.3)
+	rootKey string                        // the backup's first page
+	anyGate bool                          // waiting on a question over the page, which counts too
 	jobCtx  context.Context               // job-level context (survives the per-page load timeout)
 	// ad blocking: asked about every request of the page at pageURL
 	block   func(u, page *url.URL, typ int) bool
@@ -700,15 +719,23 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	// and any page when the person asked to see it first.
 	gateDoc := ""
 	g := t.gate(ctx)
-	hard := g != nil && g.Hard
-	if hard || t.assist {
+	// 1.0.7: a question over the page is asked of the person too, and so is a first page that
+	// turned into a sign-in page
+	if g == nil && keyOf(u) == t.rootKey && t.signIn(ctx, u) {
+		g = &pageGate{Kind: "signin", Hard: true}
+	}
+	if g != nil && !g.Hard && t.onHuman != nil {
+		t.anyGate = true
+		defer func() { t.anyGate = false }()
+	}
+	if (g != nil && (g.Hard || t.anyGate)) || t.assist {
 		t.mu.Lock()
 		gateDoc = t.docID
 		t.mu.Unlock()
 		if t.assist {
 			t.assist, g = false, &pageGate{Kind: "assist", Hard: true}
 		}
-		if g.Kind == "assist" || !t.waitClear(ctx, gateGrace(g)) {
+		if g.Kind == "assist" || g.Kind == "signin" || !t.waitClear(ctx, gateGrace(g)) {
 			if t.onHuman == nil {
 				return nil, errors.New(g.why(u.Host))
 			}
@@ -743,6 +770,8 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 	}
 	p := &browserPage{moved: map[string]string{}}
 	var dom string
+	// styles a script added by rule are not in the markup: written into it first
+	t.eval(ctx, `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}`, nil)
 	t.eval(ctx, `(document.doctype?new XMLSerializer().serializeToString(document.doctype):"")+document.documentElement.outerHTML`, &dom)
 	p.dom = []byte(dom)
 	t.mu.Lock()
@@ -795,7 +824,7 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			p.body = []byte(body.Body)
 		}
 	} else {
-		p.body = p.dom
+		p.body = staticPage(p.dom)
 	}
 	// 1.0.3: a check that puts the page in place without loading it again: what the server sent
 	// is the check, the page is what the browser shows now
@@ -807,13 +836,56 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 			}
 		}
 		if same {
-			p.body = p.dom
+			p.body = staticPage(p.dom)
 			if p.status >= 400 {
 				p.status = 200
 			}
 		}
 	}
 	return p, nil
+}
+
+var signInRe = regexp.MustCompile(`(?i)(log|sign)[-_]?in|/auth\b|/sso\b`)
+
+// signIn: asked for one page, the browser ended on a sign-in form instead.
+func (t *cdpTab) signIn(ctx context.Context, u *url.URL) bool {
+	var r struct {
+		URL      string `json:"url"`
+		Password bool   `json:"password"`
+	}
+	if t.eval(ctx, `({url:location.pathname,password:!!document.querySelector("input[type=password]")})`, &r) != nil {
+		return false
+	}
+	return r.Password && signInRe.MatchString(r.URL) && !signInRe.MatchString(u.Path)
+}
+
+// staticPage turns a page's scripts off. It is for a page saved as the browser drew it: run
+// again, its scripts would draw everything a second time below what is there.
+func staticPage(dom []byte) []byte {
+	doc, err := html.Parse(bytes.NewReader(dom))
+	if err != nil {
+		return dom
+	}
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch {
+			case n.Data == "html":
+				setAttr(n, "data-at-static", "1")
+			case n.Data == "script" && isExecutableScriptType(n):
+				setAttr(n, "type", "text/at-static")
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	var out bytes.Buffer
+	if html.Render(&out, doc) != nil {
+		return dom
+	}
+	return out.Bytes()
 }
 
 // settle waits until the page has had no network activity for quiet (at most max).
@@ -999,6 +1071,7 @@ func (b *browserBody) Close() error { return nil }
 
 // mirrorBrowser: the browser a website backup runs through.
 type mirrorBrowser struct {
+	close    sync.Once
 	b        *cdpBrowser
 	page     *cdpTab // pages are opened here, one at a time
 	pageMu   sync.Mutex
@@ -1050,6 +1123,7 @@ func (m *mirror) openBrowser() (string, error) {
 		mb.page.onHuman = m.askHuman
 		mb.page.onGate = m.noteGate
 		mb.page.assist = m.j.Assist
+		mb.page.rootKey = keyOf(m.root)
 		mb.page.jobCtx = ctx
 		if m.ab != nil { // ads are not loaded at all
 			mb.page.block = m.adBlocked
@@ -1082,8 +1156,10 @@ func (m *mirror) openBrowser() (string, error) {
 
 func (m *mirror) closeBrowser() {
 	if m.br != nil {
-		m.br.cancel()
-		m.br.b.Close()
+		m.br.close.Do(func() {
+			m.br.cancel()
+			m.br.b.Close()
+		})
 	}
 }
 
@@ -1250,7 +1326,7 @@ func (t *cdpTab) gate(ctx context.Context) *pageGate {
 
 func (t *cdpTab) hardGate(ctx context.Context) bool {
 	g := t.gate(ctx)
-	return g != nil && g.Hard
+	return g != nil && (g.Hard || t.anyGate)
 }
 
 // gateGrace: how long a check gets to let the browser through by itself. An age question or
@@ -1314,7 +1390,7 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL, g *pageGate) error {
 	hctx, hcancel := context.WithTimeout(baseCtx, 15*time.Minute)
 	defer hcancel()
 	msg := g.ask(u.Host)
-	if g.Kind != "assist" {
+	if g.Kind != "assist" && g.Kind != "signin" {
 		msg += " Open it in Action Tunnel, answer it, and the backup carries on."
 	}
 	if m.br.b.window {
@@ -1348,7 +1424,7 @@ func (m *mirror) askHuman(ctx context.Context, u *url.URL, g *pageGate) error {
 		if ok = humanContinued(j.ID); ok {
 			break
 		}
-		if g.Kind == "assist" {
+		if g.Kind == "assist" || g.Kind == "signin" { // only the person knows when it is done
 			time.Sleep(300 * time.Millisecond)
 			continue
 		}
