@@ -124,6 +124,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import androidx.compose.foundation.layout.wrapContentSize
 import kotlin.math.ceil
+import androidx.compose.material.icons.outlined.MoreVert
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -688,24 +689,40 @@ fun RtcScreen(node: String, monitor: Int, onClose: () -> Unit) {
                     Text(s.status, color = Color(0xFFAAB0B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (s.soundOn) IconButton({ s.toggleMute() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute the PC's sound" else "Mute the PC's sound", tint = if (s.soundWhy.isNotEmpty()) Color(0xFFAAB0B8) else Color.White) }
-                IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
-                Box {
-                    IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
-                    DropdownMenu(keysMenu, { keysMenu = false }) {
-                        listOf("Windows key" to listOf("MetaLeft"), "Alt+Tab" to listOf("AltLeft", "Tab"), "Task Manager (Ctrl+Shift+Esc)" to listOf("ControlLeft", "ShiftLeft", "Escape"),
-                            "Lock (Windows+L)" to listOf("MetaLeft", "KeyL"), "Desktop (Windows+D)" to listOf("MetaLeft", "KeyD"), "Close window (Alt+F4)" to listOf("AltLeft", "F4"))
-                            .forEach { (l, k) -> DropdownMenuItem({ Text(l) }, { keysMenu = false; s.combo(k) }) }
-                        DropdownMenuItem({ Text("Ctrl+Alt+Del (secure sign-in)") }, { keysMenu = false; s.cad() })
-                    }
+                val paste = { clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" } }
+                @Composable fun keys() = DropdownMenu(keysMenu, { keysMenu = false }) {
+                    listOf("Windows key" to listOf("MetaLeft"), "Alt+Tab" to listOf("AltLeft", "Tab"), "Task Manager (Ctrl+Shift+Esc)" to listOf("ControlLeft", "ShiftLeft", "Escape"),
+                        "Lock (Windows+L)" to listOf("MetaLeft", "KeyL"), "Desktop (Windows+D)" to listOf("MetaLeft", "KeyD"), "Close window (Alt+F4)" to listOf("AltLeft", "F4"))
+                        .forEach { (l, k) -> DropdownMenuItem({ Text(l) }, { keysMenu = false; s.combo(k) }) }
+                    DropdownMenuItem({ Text("Ctrl+Alt+Del (secure sign-in)") }, { keysMenu = false; s.cad() })
                 }
-                IconButton({
-                    clip = try { AppState.ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(AppState.ctx)?.toString() ?: "" } catch (_: Exception) { "" }
-                }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
-                IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
+                if (landscape) {
+                    IconButton({ kb = !kb }) { Icon(Icons.Outlined.Keyboard, "Keyboard", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
+                    Box {
+                        IconButton({ keysMenu = true }) { Icon(Icons.Outlined.KeyboardCommandKey, "Send keys", tint = Color.White) }
+                        keys()
+                    }
+                    IconButton({ paste() }) { Icon(Icons.Outlined.ContentPaste, "Clipboard", tint = Color.White) }
+                    IconButton({ usb = true }) { Icon(Icons.Outlined.Usb, "USB devices", tint = Color.White) }
+                }
                 IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, "Connection settings", tint = Color.White) }
                 // after 1.0.3: held sideways the bar rolls up (a small tab at the top brings it back)
                 if (landscape) IconButton({ bars = false }) { Icon(Icons.Outlined.ExpandLess, "Roll up the title bar", tint = Color.White) }
-                else IconButton({ bars = false }) { Icon(Icons.Outlined.Fullscreen, "Full screen", tint = Color.White) }
+                // held upright there is no room: only sound and settings stay, the rest is in one menu
+                else Box {
+                    var more by remember { mutableStateOf(false) }
+                    IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = if (kb) Color(0xFF7CB7FF) else Color.White) }
+                    DropdownMenu(more, { more = false }) {
+                        @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, act: () -> Unit) =
+                            DropdownMenuItem({ Text(label) }, { more = false; act() }, leadingIcon = { Icon(icon, null) })
+                        item(if (kb) "Hide keyboard" else "Keyboard", Icons.Outlined.Keyboard) { kb = !kb }
+                        item("Send keys", Icons.Outlined.KeyboardCommandKey) { keysMenu = true }
+                        item("Clipboard", Icons.Outlined.ContentPaste) { paste() }
+                        item("USB devices", Icons.Outlined.Usb) { usb = true }
+                        item("Full screen", Icons.Outlined.Fullscreen) { bars = false }
+                    }
+                    keys()
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 RtcPicture(s)
