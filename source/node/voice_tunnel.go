@@ -48,6 +48,21 @@ func (a *App) voiceTunnelProvider() string {
 	return p
 }
 
+// guestTunnelChoice: the tunnel for a new voice, Watch Together or chat guest link: what the
+// Invite dialog asked for, or the cluster setting when the request says nothing ("" none).
+func (a *App) guestTunnelChoice(asked *bool, provider string) string {
+	if asked == nil {
+		return a.voiceTunnelProvider()
+	}
+	if !*asked {
+		return ""
+	}
+	if p := normalizeDropTunnelProvider(provider); p != "" && p != dropTunnelNone {
+		return p
+	}
+	return dropTunnelCloudflare
+}
+
 // voiceGuestHandler: all a guest reaches through the tunnel.
 func (a *App) voiceGuestHandler() http.Handler {
 	m := http.NewServeMux()
@@ -55,6 +70,9 @@ func (a *App) voiceGuestHandler() http.Handler {
 	m.HandleFunc("GET /voice", a.hGuestPage)
 	m.HandleFunc("GET /guest", a.hGuestPage)
 	m.HandleFunc("GET /api/guest/voice", a.hGuestVoice)
+	m.HandleFunc("GET /api/guest/voice/meta", a.hGuestVoiceMeta)
+	m.HandleFunc("POST /api/guest/voice/claim", a.hGuestVoiceClaim)
+	m.HandleFunc("POST /api/guest/voice/login", a.hGuestVoiceLogin)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -133,6 +151,7 @@ func (a *App) ensureVoiceTunnel(provider string) (string, error) {
 		}
 		a.stopVoiceTunnel()
 	}
+	a.fetchTunnelTool(provider)
 	port, err := a.voiceTunLoopback()
 	if err != nil {
 		return "", err
@@ -204,12 +223,10 @@ func voiceTunnelURL() string {
 	return st.url
 }
 
-// voiceTunnelNeeded: on in the settings, this device runs the voice server, and a guest link
-// made through the tunnel is still in force.
+// voiceTunnelNeeded: this device runs the voice server, and a guest link made through the
+// tunnel is still in force. The setting only picks what new links start with: a link whose
+// tunnel was chosen in the Invite dialog keeps it while the setting is off.
 func (a *App) voiceTunnelNeeded() bool {
-	if a.voiceTunnelProvider() == "" {
-		return false
-	}
 	a.mu.Lock()
 	self := a.roleHolder("voice") == a.node.NodeID
 	off := a.settings().MumbleOff
@@ -228,7 +245,7 @@ func (a *App) voiceTunnelNeeded() bool {
 	return false
 }
 
-// voiceTunnelLoop closes the tunnel once no link needs it (or it was switched off, or the voice
+// voiceTunnelLoop closes the tunnel once no link needs it (or voice was switched off, or the voice
 // server moved to another device). It never opens one: a link opens it when it is made.
 func (a *App) voiceTunnelLoop() {
 	for {

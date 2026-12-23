@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>USB over IP · Action Tunnel</title>
+<title>USB over IP</title>
 <link rel="icon" href="/assets/icon-64.png">
 <style>
 /* after 1.0.2: the page a USB over IP link opens: plug a controller or USB device from this browser into a Cluster Node */
@@ -83,7 +83,7 @@ function draw(){const A=$("#app");
  ${I.allowUsb?`<div class="card"><div class="row"><h2 class="grow">Other USB devices</h2>${navigator.usb?`<button class="btn sm" id="pick">Choose a USB device…</button>`:""}</div>
   ${navigator.usb?(usbRows||`<p class="muted small">Choose a device to plug it in to ${esc(I.target)}. Browsers offer only devices they let web pages use.</p>`):`<p class="muted small">This browser cannot reach USB devices. Chrome or Edge on a computer or on Android can (not Safari, Firefox or any iPhone browser). Controllers above work everywhere.</p>`}
   <details class="small" style="margin-top:8px"><summary class="muted">Not listed: drives, security keys, keyboards, webcams</summary><ul class="cant muted">
-   <li><b>Drives and security keys</b>: browsers never let a web page reach them. Install Action Tunnel on this computer and share them from Tools › USB over IP, where they use Lossless.</li>
+   <li><b>Drives and security keys</b>: browsers never let a web page reach them. They can only be shared by the desktop app (Tools › USB over IP), where they use Lossless: ask whoever invited you.</li>
    <li><b>Keyboards, mice and most input devices</b>: also kept from web pages by browsers.</li>
    <li><b>Webcams and microphones</b>: use Voice (its camera and screen sharing) instead.</li></ul></details></div>`:""}`;
  $("#padmap").appendChild(PADMAP);
