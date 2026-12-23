@@ -62,6 +62,8 @@ func vncServeConn(conn net.Conn, mode, password string, trust bool, onShown func
 	})
 }
 
+const vncPickScreens = true
+
 func vncRunHelper(arg string) {
 	vncDPIAware()
 	if err := vncHelperRun(arg, func(c net.Conn, job vncHelperJob, onShown func(int)) error {
@@ -80,6 +82,7 @@ var (
 	pSetThreadDesk = vncUser32.NewProc("SetThreadDesktop")
 	pCloseDesk     = vncUser32.NewProc("CloseDesktop")
 	pDeskInfo      = vncUser32.NewProc("GetUserObjectInformationW")
+	pEnumMonitors  = vncUser32.NewProc("EnumDisplayMonitors")
 	pGetMetrics    = vncUser32.NewProc("GetSystemMetrics")
 	pGetDC         = vncUser32.NewProc("GetDC")
 	pReleaseDC     = vncUser32.NewProc("ReleaseDC")
@@ -195,11 +198,18 @@ type vncGDI struct {
 	pic     []byte    // the picture it keeps up to date
 	dxRetry time.Time // when to try it again
 	using   string
+
+	mu    sync.Mutex // guards what follows: viewers ask from other goroutines
+	want  int        // the monitor to show, -1 all
+	count int
+	view  image.Rectangle // the picture within the desktop
+	all   image.Rectangle
+	shown int
 }
 
 func vncOpenCapture() (vncCapturer, error) {
 	vncDPIAware()
-	g := &vncGDI{t: newVNCThread()}
+	g := &vncGDI{t: newVNCThread(), want: -1, shown: -1}
 	g.t.onSwitch = g.dropDXGI
 	var err error
 	g.t.do(func() { err = g.grab() })
@@ -232,8 +242,23 @@ func (g *vncGDI) grab() error {
 	if w <= 0 || h <= 0 {
 		return errors.New("the screen has no size")
 	}
+	// one monitor when a viewer asked for it: the others are not copied at all
 	at := image.Rect(x, y, x+w, y+h)
-	if w != g.w || h != g.h {
+	mons := vncMonitors()
+	g.mu.Lock()
+	shown := g.want
+	if shown < 0 || shown >= len(mons) {
+		shown = -1
+	}
+	whole := at
+	if shown >= 0 {
+		at = mons[shown]
+	}
+	moved := shown != g.shown || at.Sub(whole.Min) != g.view
+	g.count, g.shown, g.view, g.all = len(mons), shown, at.Sub(whole.Min), whole
+	g.mu.Unlock()
+	x, y, w, h = at.Min.X, at.Min.Y, at.Dx(), at.Dy()
+	if w != g.w || h != g.h || moved {
 		g.dropDXGI()
 		g.w, g.h, g.prev, g.pic, g.full = w, h, make([]byte, w*h*4), make([]byte, w*h*4), true
 		g.pending = nil
@@ -254,7 +279,11 @@ func (g *vncGDI) grab() error {
 	var next *vncDXGI
 	if time.Now().After(g.dxRetry) {
 		var err error
-		if next, err = openVNCDXGI(); err != nil {
+		only := image.Rectangle{}
+		if shown >= 0 {
+			only = at
+		}
+		if next, err = openVNCDXGI(only); err != nil {
 			g.dxRetry = time.Now().Add(3 * time.Second)
 			if g.using != "gdi" {
 				logf("VNC: copying the screen with GDI: %v", err)
@@ -317,6 +346,27 @@ func (g *vncGDI) blit(x, y, w, h int) error {
 	return nil
 }
 
+func (g *vncGDI) Screens() (int, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.want >= 0 && g.want < g.count {
+		return g.count, g.want
+	}
+	return g.count, -1
+}
+
+func (g *vncGDI) Show(i int) {
+	g.mu.Lock()
+	g.want = i
+	g.mu.Unlock()
+}
+
+func (g *vncGDI) View() (int, int, int, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.view.Min.X, g.view.Min.Y, g.all.Dx(), g.all.Dy()
+}
+
 func (g *vncGDI) Name() string     { return "Windows desktop" }
 func (g *vncGDI) Size() (int, int) { return g.w, g.h }
 
@@ -367,6 +417,30 @@ func (g *vncGDI) Close() {
 	g.closed = true
 	g.t.do(g.free)
 	close(g.t.f)
+}
+
+// ---------- the monitors ----------
+
+var vncMons struct {
+	sync.Mutex
+	list []image.Rectangle
+	cb   uintptr
+}
+
+// vncMonitors lists the monitors in the order the remote screen numbers them
+// (EnumDisplayMonitors, as .NET's Screen.AllScreens).
+func vncMonitors() []image.Rectangle {
+	vncMons.Lock()
+	defer vncMons.Unlock()
+	if vncMons.cb == 0 {
+		vncMons.cb = windows.NewCallback(func(_, _ uintptr, r *struct{ left, top, right, bottom int32 }, _ uintptr) uintptr {
+			vncMons.list = append(vncMons.list, image.Rect(int(r.left), int(r.top), int(r.right), int(r.bottom)))
+			return 1
+		})
+	}
+	vncMons.list = nil
+	pEnumMonitors.Call(0, 0, vncMons.cb, 0)
+	return vncMons.list
 }
 
 // ---------- keys and the mouse ----------

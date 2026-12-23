@@ -26,6 +26,7 @@ type watchMark struct {
 	ID   string  `json:"id"`
 	T    float64 `json:"t"` // seconds into the video
 	Note string  `json:"note"`
+	End  float64 `json:"end,omitempty"` // where a loop starting at T ends; 0: none
 	By   string  `json:"by"`
 	At   int64   `json:"at"`
 }
@@ -58,11 +59,14 @@ func readMarks(file string) watchMarks {
 	return m
 }
 
-// GET /api/watch/marks?loc=: the video's bookmarks. POST {loc, op: add|edit|del, id, t, note}.
+// GET /api/watch/marks?loc=: the video's bookmarks. POST {loc, op: add|edit|del, id, t, note, end}.
+// end (seconds, optional) is where a loop ends; on edit, leaving it out keeps it and 0 removes it.
 func (a *App) hWatchMarks(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
-		Loc, Op, ID, Note string
-		T                 float64
+		Loc, Op, ID string
+		Note        *string
+		T           float64
+		End         *float64
 	}
 	loc := r.URL.Query().Get("loc")
 	var body []byte
@@ -119,7 +123,10 @@ func (a *App) hWatchMarks(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		writeJSON(w, 200, m)
 		return
 	}
-	note := strings.TrimSpace(in.Note)
+	note := ""
+	if in.Note != nil {
+		note = strings.TrimSpace(*in.Note)
+	}
 	if len(note) > 2000 {
 		note = note[:2000]
 	}
@@ -129,7 +136,15 @@ func (a *App) hWatchMarks(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 400, "this video has 500 bookmarks already")
 			return
 		}
-		m.Marks = append(m.Marks, watchMark{ID: randHex(6), T: max(0, in.T), Note: note, By: c.Name, At: time.Now().Unix()})
+		x := watchMark{ID: randHex(6), T: max(0, in.T), Note: note, By: c.Name, At: time.Now().Unix()}
+		if in.End != nil && *in.End != 0 {
+			if *in.End <= x.T {
+				fail(w, 400, "the end has to be after the start of the bookmark")
+				return
+			}
+			x.End = *in.End
+		}
+		m.Marks = append(m.Marks, x)
 	case "edit", "del":
 		i := -1
 		for k, x := range m.Marks {
@@ -142,7 +157,17 @@ func (a *App) hWatchMarks(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		if in.Op == "edit" {
-			m.Marks[i].Note = note
+			if in.End != nil {
+				if *in.End != 0 && *in.End <= m.Marks[i].T {
+					fail(w, 400, "the end has to be after the start of the bookmark")
+					return
+				}
+				m.Marks[i].End = *in.End
+			}
+			// setting only the end leaves the note as it is
+			if in.Note != nil {
+				m.Marks[i].Note = note
+			}
 		} else {
 			m.Marks = append(m.Marks[:i], m.Marks[i+1:]...)
 		}

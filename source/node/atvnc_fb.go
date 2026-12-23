@@ -58,7 +58,8 @@ type vncFB struct {
 	wake    chan struct{}
 	running bool
 	open    func() (vncCapturer, error)
-	err     error // why the last capture stopped (shown to the next viewer)
+	cp      vncCapturer // the running capture
+	err     error       // why the last capture stopped (shown to the next viewer)
 }
 
 func newVNCFB(open func() (vncCapturer, error)) *vncFB {
@@ -87,7 +88,7 @@ func (f *vncFB) attach(c *vncClient) error {
 		f.mu.Lock()
 		cp.Copy(f.pix)
 		f.mu.Unlock()
-		f.running = true
+		f.running, f.cp = true, cp
 		go f.loop(cp)
 	}
 	f.clients[c] = struct{}{}
