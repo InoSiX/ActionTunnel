@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -360,6 +361,67 @@ class RoomSession(val id: String) {
 
     val amHost get() = room?.b("amHost") == true
 
+    // Loops: a bookmark with an end can be ticked. The host's player plays the ticked ones one after
+    // the other, earliest first, and starts over after the last (the same rules as views-watch.js).
+    var marks by mutableStateOf<List<JSONObject>?>(null)
+    val loopOn = mutableStateListOf<String>()
+    private var loopCur: JSONObject? = null
+    private var loopLast = -1.0
+    private var loopJump = -1.0
+    private var loopJumpUntil = 0L
+
+    private fun loops() = marks.orEmpty().filter { it.d("end") > it.d("t") && it.s("id") in loopOn }
+        .sortedWith(compareBy<JSONObject>({ it.d("t") }, { it.d("end") }, { it.s("id") }))
+
+    /** The bookmarks as the device gave them last. */
+    fun takeMarks(list: List<JSONObject>) {
+        marks = list
+        loopOn.removeAll { id -> list.none { it.s("id") == id && it.d("end") > it.d("t") } }
+        loopCur = loopCur?.let { c -> list.firstOrNull { it.s("id") == c.s("id") && it.d("end") > it.d("t") } }
+        if (loopOn.isEmpty()) loopCur = null
+    }
+
+    /** Ticking the first box starts that loop; ticking another only puts it in the queue. */
+    fun tickLoop(m: JSONObject, on: Boolean) {
+        val idle = loops().isEmpty() && loopCur == null
+        if (!on) { loopOn.remove(m.s("id")); if (loopOn.isEmpty()) loopCur = null; return }
+        loopOn.add(m.s("id"))
+        if (!idle) return
+        loopCur = m; loopLast = -1.0
+        val pos = player.currentPosition / 1000.0
+        if (pos < m.d("t") || pos >= m.d("end")) loopTo(m)
+    }
+
+    /** The host went to a bookmark: a ticked one is the loop that plays now. */
+    fun loopFrom(m: JSONObject) { if (m.s("id") in loopOn) loopCur = m; loopLast = -1.0 }
+
+    private fun loopTo(m: JSONObject) {
+        loopCur = m; loopLast = -1.0; loopJump = m.d("t"); loopJumpUntil = android.os.SystemClock.elapsedRealtime() + 4000
+        ctl("seek", "pos" to m.d("t"))
+    }
+
+    private fun loopLook() {
+        val r = room ?: return
+        val over = player.playbackState == Player.STATE_ENDED
+        if (closed || !amHost || loopOn.isEmpty() || !r.b("playing") || (!player.isPlaying && !over)) return
+        val pos = player.currentPosition / 1000.0
+        if (loopJump >= 0) {
+            if (kotlin.math.abs(pos - loopJump) > 1.5 && android.os.SystemClock.elapsedRealtime() < loopJumpUntil) return
+            loopJump = -1.0; loopLast = pos; return
+        }
+        val last = loopLast; loopLast = pos
+        if (last < 0 || pos - last <= 0 || pos - last > 3) return // only playing on counts, not a jump by hand
+        fun stop(m: JSONObject) = if (durMs > 0) minOf(m.d("end"), durMs / 1000.0 - 0.3) else m.d("end")
+        fun passed(m: JSONObject) = last < stop(m) && pos >= stop(m)
+        val all = loops()
+        val c = loopCur
+        // inside the loop being played only its own end counts; elsewhere the end of any ticked loop
+        val done = (if (c != null && pos >= c.d("t") - 0.5 && last < stop(c)) c.takeIf { passed(it) } else all.firstOrNull { passed(it) }) ?: return
+        val next = all.firstOrNull { it.d("t") > done.d("t") || (it.d("t") == done.d("t") && (it.d("end") > done.d("end") || (it.d("end") == done.d("end") && it.s("id") > done.s("id")))) }
+            ?: all.firstOrNull() ?: return
+        loopTo(next)
+    }
+
     /** The file opened again at the room's spot (after a dropped stream, or Try again). */
     fun reload() { val r = room ?: return; if (closed) return; loc = null; load(r); follow(true) }
     fun retry() { fails = 0; reload() }
@@ -382,6 +444,7 @@ class RoomSession(val id: String) {
                 if (!closed && r != null && r.s("loc").isNotEmpty() && (r.b("playing") || player.isPlaying)) {
                     Rooms.markVideoPlaying()
                 }
+                loopLook()
                 if (++n % 2 == 0) follow(false)
             }
         }
@@ -457,7 +520,9 @@ class RoomSession(val id: String) {
     }
 
     private fun load(r: JSONObject) {
-        val l = r.s("loc"); loc = l; playErr = ""; durMs = 0; posMs = 0; park = -1.0; parkJob?.cancel()
+        val l = r.s("loc")
+        if (l != loc && loc != null) { marks = null; loopOn.clear(); loopCur = null }
+        loc = l; playErr = ""; durMs = 0; posMs = 0; park = -1.0; parkJob?.cancel()
         if (l.isEmpty()) { player.stop(); player.clearMediaItems(); return }
         // each phone streams the file itself, from the device that has it
         player.setMediaItem(MediaItem.fromUri(MediaPlay.url(l)))
@@ -838,11 +903,12 @@ private fun RoomPeople(s: RoomSession, r: JSONObject, onEnd: () -> Unit, onMembe
 @Composable
 private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
     val loc = r.s("loc")
-    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    val list = s.marks
     var err by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     val t0 = remember { s.player.currentPosition / 1000.0 }
-    LaunchedEffect(loc) { try { list = AppState.api("GET", "/api/watch/marks?loc=" + enc(loc)).a("marks").objs() } catch (e: Exception) { err = e.message ?: ""; list = emptyList() } }
+    val now = s.posMs / 1000.0
+    LaunchedEffect(loc) { try { s.takeMarks(AppState.api("GET", "/api/watch/marks?loc=" + enc(loc)).a("marks").objs()) } catch (e: Exception) { err = e.message ?: ""; s.takeMarks(emptyList()) } }
     AppDialog(onDismissRequest = onDismiss, title = { Text("Bookmarks") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -850,7 +916,7 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp), placeholder = { Text("A note (optional)") }, minLines = 3, maxLines = 5)
                 androidx.compose.material3.Button({
                     AppState.scope.launch {
-                        try { list = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "add", "t" to t0, "note" to note)).a("marks").objs(); note = "" }
+                        try { s.takeMarks(AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "add", "t" to t0, "note" to note)).a("marks").objs()); note = "" }
                         catch (e: Exception) { err = e.message ?: "" }
                     }
                 }, Modifier.fillMaxWidth()) { Text("Add at ${Rooms.fmt(t0)}") }
@@ -863,10 +929,27 @@ private fun RoomMarks(s: RoomSession, r: JSONObject, onDismiss: () -> Unit) {
                         else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(l.sortedBy { it.d("t") }, key = { it.s("id") }) { m ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton({ if (r.b("amHost")) { s.ctl("seek", "pos" to m.d("t")); onDismiss() } else RtcNotice.say("Only the host moves the playback for everyone") }) { Text(Rooms.fmt(m.d("t"))) }
+                                    val loop = m.d("end") > m.d("t")
+                                    TextButton({ if (r.b("amHost")) { s.loopFrom(m); s.ctl("seek", "pos" to m.d("t")); onDismiss() } else RtcNotice.say("Only the host moves the playback for everyone") }) { Text(Rooms.fmt(m.d("t")) + if (loop) " – " + Rooms.fmt(m.d("end")) else "") }
                                     Column(Modifier.weight(1f)) {
                                         Text(m.s("note").ifEmpty { "No note" }, fontSize = 14.sp, color = if (m.s("note").isEmpty()) muted() else MaterialTheme.colorScheme.onSurface)
                                         Text(m.s("by"), fontSize = 11.sp, color = muted())
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (loop) {
+                                                Checkbox(m.s("id") in s.loopOn, { s.tickLoop(m, it) }, enabled = r.b("amHost"))
+                                                Text("Loop", fontSize = 13.sp)
+                                            }
+                                            TextButton({
+                                                val end = s.player.currentPosition / 1000.0
+                                                AppState.scope.launch {
+                                                    try {
+                                                        val got = AppState.api("POST", "/api/watch/marks", jobj("loc" to loc, "op" to "edit", "id" to m.s("id"), "end" to end)).a("marks").objs()
+                                                        s.takeMarks(got)
+                                                        if (got.none { it.s("id") == m.s("id") && it.d("end") > 0 }) err = "The device that has this video needs an update to keep loop ends"
+                                                    } catch (e: Exception) { err = e.message ?: "" }
+                                                }
+                                            }, enabled = now > m.d("t")) { Text("Set end") }
+                                        }
                                     }
                                 }
                             }
