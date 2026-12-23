@@ -374,7 +374,7 @@ function resetScreen(a,st){
 function recCardHTML(p,title){const w=p.words||String(p.phrase||"").split(" ");
  return `<div class="reccard" style="border:2px solid var(--line);border-radius:12px;padding:14px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;background:var(--bg)">
   <div class="col grow" style="gap:8px;min-width:240px"><b>${esc(title||"Action Tunnel recovery key")}</b><span class="xs muted">${esc(p.site||"")}</span>
-   <ol class="mono" style="columns:3;column-gap:18px;margin:0;padding-left:26px;font-size:15px;line-height:1.7">${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>
+   <ol class="mono reclist">${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>
   ${p.qr?`<img src="${esc(safeUrl(p.qr))}" alt="QR code of the recovery key" width="150" height="150" style="image-rendering:pixelated;background:#fff;border-radius:8px;padding:4px">`:""}</div>`}
 // printRecCard prints the card on its own page (works in browsers and the Windows app)
 let _recPrintCleanup=null;
@@ -382,7 +382,7 @@ function clearRecPrint(){if(_recPrintCleanup){const fn=_recPrintCleanup;_recPrin
 function printRecCard(p){clearRecPrint();const f=document.createElement("iframe");f.style.cssText="position:fixed;width:0;height:0;border:0;right:0;bottom:0";document.body.appendChild(f);
  const w=p.words||String(p.phrase||"").split(" "),d=new Date().toLocaleDateString();
  f.contentDocument.write(`<!doctype html><html><head><title>Action Tunnel recovery card</title><style>body{font:14px system-ui,sans-serif;margin:32px;color:#000}.c{border:2px solid #000;border-radius:14px;padding:22px;max-width:640px}
-  h1{font-size:20px;margin:0 0 4px}ol{columns:3;font:16px/1.9 ui-monospace,Consolas,monospace;padding-left:28px}img{width:180px;height:180px;image-rendering:pixelated;float:right;margin:0 0 8px 16px}p{font-size:12px;margin:6px 0}</style></head>
+  h1{font-size:20px;margin:0 0 4px}ol{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;column-gap:44px;font:16px/1.9 ui-monospace,Consolas,monospace;padding-left:28px}img{width:180px;height:180px;image-rendering:pixelated;float:right;margin:0 0 8px 16px}p{font-size:12px;margin:6px 0}</style></head>
   <body><div class="c"><img src="${esc(safeUrl(p.qr))}"><h1>Action Tunnel recovery card</h1><p><b>${esc(p.site||"")}</b> · made ${esc(d)}</p><ol>${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>
   <p><b>Keep this card somewhere safe, away from your devices.</b> With it you can take the cluster back after a phone or computer is lost or stolen, or the master password is forgotten: open any Action Tunnel device's address followed by <b>/#/recover</b>.</p>
   <p>Anyone who has this card can take over the cluster. Each card works once: a recovery gives you a new one.</p></div></body></html>`);
@@ -390,6 +390,21 @@ function printRecCard(p){clearRecPrint();const f=document.createElement("iframe"
  let tid=0;const clean=()=>{clearTimeout(tid);if(_recPrintCleanup===clean)_recPrintCleanup=null;try{if(f.contentDocument&&f.contentDocument.body)f.contentDocument.body.innerHTML=""}catch(_){}f.remove()};
  _recPrintCleanup=clean;
  setTimeout(()=>{try{f.contentWindow.addEventListener("afterprint",clean,{once:true});f.contentWindow.focus();f.contentWindow.print()}catch(e){toast("Printing is not available here. Write the words down instead.",7000)}tid=setTimeout(clean,60000)},300)}
+// recWordsHTML / recWordsWire: the card's 12 words typed into 12 boxes, one word each, numbered
+// left to right, top to bottom like the printed card. Tab, Space moves on; a pasted card fills them all.
+const recWordsHTML=()=>`<div class="recwords" role="group" aria-label="The 12 words on your recovery card">${Array.from({length:12},(_,i)=>`<label><span>${i+1}</span><input type="text" aria-label="Word ${i+1}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="${i<11?"next":"go"}" required></label>`).join("")}</div>`;
+function recWordsWire(box){const f=[...box.querySelectorAll("input")];
+ const words=t=>String(t).replace(/^\s*ATRK1\|[^|]*\|/i,"").split(/[^a-zA-Z]+/).filter(Boolean);
+ // spread puts several words into box i onward (a whole card always starts at the first)
+ const spread=(i,w)=>{if(w.length>=12)i=0;w=w.slice(0,12-i);w.forEach((x,k)=>f[i+k].value=x);f[Math.min(11,i+w.length)].focus()};
+ f.forEach((el,i)=>{
+  el.onpaste=e=>{const w=words(e.clipboardData.getData("text"));if(w.length>1){e.preventDefault();spread(i,w)}};
+  // phone keyboards often send no key for Space, so the typed text is what is checked
+  el.oninput=e=>{if(e.isComposing||!/[\s,]/.test(el.value))return;const w=words(el.value);if(w.length>1)spread(i,w);else{el.value=w[0]||"";if(w.length&&i<11)f[i+1].focus()}};
+  el.onkeydown=e=>{if(e.key==="Backspace"&&!el.value&&i){e.preventDefault();f[i-1].focus()}
+   else if(e.key==="Enter"&&i<11&&el.value.trim()){e.preventDefault();f[i+1].focus()}}});
+ // value is the whole phrase, or "" while a box is still empty
+ return{value:()=>f.every(el=>el.value.trim())?f.map(el=>el.value.trim()).join(" "):"",focus:()=>f[0].focus()}}
 // rapi: the recovery page's calls; a wrong key must not look like a signed-out session
 async function rapi(path,body){const r=await fetch(path,{method:"POST",headers:{"X-AT":"1","Content-Type":"application/json"},body:JSON.stringify(body),credentials:"same-origin"});let j={};try{j=await r.json()}catch(_){}
  if(!r.ok){const e=new Error(j.error||("Request failed ("+r.status+")"));e.data=j;throw e}return j}
@@ -403,17 +418,19 @@ function recoverScreen(a){const st=S.status||{};let phrase="",info=null,req=null
  const step1=()=>{a.innerHTML=`<form class="card" id="frec1" style="max-width:640px"><div class="row">${MARK}<div><h2>Master Recovery</h2><p class="muted small">${esc(st.site||"")} · ${esc(st.name||"")}</p></div></div>
   ${steps(1)}${lockBanner()}
   <p class="small">Lost a phone or computer, or forgot the master password? With the recovery card you can sign everyone out, revoke the lost devices for good, and give the master account a new key. The devices you keep stay in the cluster.</p>
-  <label class="f">The 12 words on your recovery card<textarea name="phrase" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="word1 word2 word3 …"></textarea></label>
+  <p class="small muted" style="margin-bottom:-6px">The 12 words on your recovery card</p>
+  ${recWordsHTML()}
   <div class="row" style="gap:8px"><button class="btn pri">Continue</button><button class="btn" type="button" id="recscan">${svg("qr",16)}Scan the card</button></div><p class="crit small" id="aerr"></p>
   ${pendBanner()}
   <p class="xs muted">Run this on a device you keep (your NAS or home PC), from your home network or the VPN. <a href="#" id="reclost">Lost the recovery card too?</a></p>${back}</form>`;
   const go=async t=>{$("#aerr").textContent="";const b=a.querySelector("button.pri");b.disabled=true;b.textContent="Checking…";
    try{info=await rapi("/api/recovery/check",{phrase:t});phrase=t;step2()}catch(e){$("#aerr").textContent=e.message}finally{if(b.isConnected){b.disabled=false;b.textContent="Continue"}}};
-  a.querySelector("form").onsubmit=e=>{e.preventDefault();go(formValues(e.target).phrase)};
+  const rw=recWordsWire(a.querySelector(".recwords"));rw.focus();
+  a.querySelector("form").onsubmit=e=>{e.preventDefault();go(rw.value())};
   $("#recscan").onclick=async()=>{const t=await scanQR("Scan the recovery card","Hold the QR code of your recovery card in front of the camera, or open a photo of it.");if(t)go(t)};
   $("#reclost").onclick=e=>{e.preventDefault();lostCard(a,st)};
-  a.querySelectorAll("[data-cancel]").forEach(l=>l.onclick=async e=>{e.preventDefault();const t=a.querySelector("textarea").value;
-   if(!t.trim()){$("#aerr").textContent="Type the current card's 12 words first (or cancel with a local recovery code: Lost the recovery card too?).";return}
+  a.querySelectorAll("[data-cancel]").forEach(l=>l.onclick=async e=>{e.preventDefault();const t=rw.value();
+   if(!t){$("#aerr").textContent="Type the current card's 12 words first (or cancel with a local recovery code: Lost the recovery card too?).";return}
    try{await rapi("/api/recovery/cancel",{id:l.dataset.cancel,phrase:t});toast("Cancelled. The current card stays in force.",7000);st.cardRequests=(st.cardRequests||[]).filter(x=>x.id!==l.dataset.cancel);step1()}catch(err){$("#aerr").textContent=err.message}})};
  const step2=()=>{const ph=(info.devices||[]),nd=(info.nodes||[]).filter(n=>!n.self),vp=(info.vpn||[]).filter(v=>!v.dev);
   const seen=t=>t?"last seen "+ago(t):"never seen";
