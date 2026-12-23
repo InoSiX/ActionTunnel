@@ -62,6 +62,7 @@ import (
 const (
 	usbModeLossless = "lossless"
 	usbModeLowLag   = "lowlag"
+	usbSettle       = 3 * time.Second
 )
 
 type usbModeSpec struct {
@@ -751,6 +752,15 @@ func (a *App) hUsbShare(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	s := &usbSess{ID: id, Role: "export", BusID: dev.BusID, Name: dev.Name, Category: dev.Category, Mode: in.Mode,
 		Peer: in.Target, PeerName: a.nodeNameOf(in.Target), By: c.Name, Since: time.Now().Unix(), st: st, stop: stop}
 	usbSessAdd(s)
+	// the other device plugs it in after answering; when that fails it just hangs up, so wait a
+	// moment and say so instead of reporting success
+	select {
+	case <-st.done:
+		logf("usb: %s could not use %s", s.PeerName, dev.Name)
+		fail(w, 502, fmt.Sprintf("%s could not plug in %s. A program on %s may have it open (games, Steam, a remote screen window): close it or replug the device, then try again.", s.PeerName, dev.Name, a.node.Name))
+		return
+	case <-time.After(usbSettle):
+	}
 	a.auditLog(c, "usb over ip", fmt.Sprintf("%s (%s) to %s, %s", dev.Name, dev.BusID, s.PeerName, usbMode(in.Mode).Name), true)
 	logf("usb: %s shares %s (%s) with %s (%s)", c.Name, dev.Name, dev.BusID, s.PeerName, in.Mode)
 	writeJSON(w, 200, map[string]any{"ok": true, "id": s.ID})
