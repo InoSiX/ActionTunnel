@@ -181,6 +181,8 @@ object NativeVoice {
     // read by the player's thread: each person's volume (1 = as sent) and who is muted here
     internal val sessGain = ConcurrentHashMap<Long, Float>()
     internal val sessMuted = ConcurrentHashMap.newKeySet<Long>()
+    /** Volume of the sound of a person's shared screen, apart from their voice. */
+    internal val sessShareGain = ConcurrentHashMap<Long, Float>()
 
     private fun ui(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
 
@@ -366,10 +368,11 @@ object NativeVoice {
 
     /** Each person's saved volume and mute, by session, for the player. */
     fun people() {
-        sessGain.clear(); sessMuted.clear()
+        sessGain.clear(); sessMuted.clear(); sessShareGain.clear()
         users.forEach { (s, u) ->
             val p = VoicePeople.get(u.s("name"))
             if (p.vol != 1f) sessGain[s] = p.vol
+            if (p.screenVol != 1f) sessShareGain[s] = p.screenVol
             if (p.mute) sessMuted.add(s)
         }
     }
@@ -603,7 +606,8 @@ internal object Speaker {
 
     /** This person's volume here × the overall volume, quieter while we talk if chosen. */
     private fun gain(s: Long): Float {
-        var g = (NativeVoice.sessGain[s and 0xffffffffL] ?: 1f) * VoiceCfg.outVol
+        val per = if ((s and SHARE_SOUND) != 0L) NativeVoice.sessShareGain else NativeVoice.sessGain
+        var g = (per[s and 0xffffffffL] ?: 1f) * VoiceCfg.outVol
         if (VoiceCfg.duck && NativeVoice.speaking) g *= 0.3f
         return g
     }
@@ -963,7 +967,7 @@ fun TalkButton(modifier: Modifier = Modifier, onDark: Boolean = false) {
     val label = when {
         v.muted -> "Muted"
         VoiceCfg.mode == VoiceCfg.ALWAYS -> "Mic always on"
-        v.open -> if (active) "Speaking…" else "Voice activity · quiet"
+        v.open -> if (active) "Speaking…" else "Voice activity"
         VoiceCfg.toggle -> if (active) "Talking · tap to stop" else "Tap to talk"
         else -> if (active) "Talking…" else "Hold to talk"
     }
