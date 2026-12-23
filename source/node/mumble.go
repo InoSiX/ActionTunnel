@@ -477,6 +477,8 @@ func (m *mumbleConn) reader() error {
 					u["latency"] = f.v
 				case usShare:
 					u["share"] = string(f.b)
+				case usCam:
+					u["cam"] = f.v != 0
 				case usGuestBy:
 					u["guestBy"] = string(f.b)
 				}
@@ -725,6 +727,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Channel  uint32  `json:"channel"`
 				On       bool    `json:"on"`
 				Name     string  `json:"name"`    // mkchan (0.7.9)
+				Cam      bool    `json:"cam"`     // "share": the picture is a webcam
 				Audio    bool    `json:"audio"`   // 1.0: "video" with the shared screens' sound too
 				Session  uint32  `json:"session"` // 0.8.7: a private message, or whom to move/mute/kick
 				Parent   uint32  `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
@@ -858,7 +861,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				}
 			case "share": // 0.9.5: sharing the screen (name: the codec) or not ("")
 				if mc != nil && len(in.Name) <= 40 {
-					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usShare, in.Name))
+					mc.send(mUserState, pbuf{}.uint(1, uint64(mc.session.Load())).str(usShare, in.Name).boolean(usCam, in.Cam))
 				}
 			case "video": // 0.9.5: shows screen shares (or stops)
 				if mc != nil {
