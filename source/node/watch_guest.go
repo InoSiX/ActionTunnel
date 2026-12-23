@@ -139,7 +139,7 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		var in struct {
 			ID, Device, Label string
 			Hours             float64
-			Tunnel            bool
+			Tunnel            *bool
 			TunnelProvider    string
 		}
 		if !readJSON(w, r, &in) {
@@ -151,11 +151,7 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		in.Hours = min(in.Hours, 24*7)
 		tunWarn, viaTun, tunProv := "", false, ""
-		if in.Tunnel {
-			tunProv = normalizeDropTunnelProvider(in.TunnelProvider)
-			if tunProv == dropTunnelNone || tunProv == "" {
-				tunProv = dropTunnelCloudflare
-			}
+		if tunProv = a.guestTunnelChoice(in.Tunnel, in.TunnelProvider); tunProv != "" {
 			if u, err := a.ensureGuestTunnel("watch", tunProv); err == nil {
 				base, viaTun = u, true
 			} else {
@@ -266,7 +262,7 @@ func (a *App) hWatchGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	watchHub.Unlock()
 	sort.Slice(links, func(i, j int) bool { return links[i]["created"].(int64) > links[j]["created"].(int64) })
-	writeJSON(w, 200, map[string]any{"links": links, "base": base})
+	writeJSON(w, 200, map[string]any{"links": links, "base": base, "tunnel": a.voiceTunnelProvider()})
 }
 
 // GET /guest/watch: the page a Watch Together guest link opens (no sign-in).

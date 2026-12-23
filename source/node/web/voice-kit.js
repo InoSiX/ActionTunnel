@@ -221,7 +221,7 @@ VK.noShareWhy=()=>{const ua=navigator.userAgent||"",gdm=!!(navigator.mediaDevice
  if(!VK.isMobile())return "This browser cannot share the screen: use Chrome, Edge, Firefox or Safari.";
  if(VK.isIOS())
   return gdm?"This browser cannot code video for screen sharing. Update iOS.":"Screen sharing from a browser needs iOS/iPadOS 27 or later (Safari, or Chrome/Firefox on that iOS). You can share your camera instead.";
- if(/Android/i.test(ua))return "Browsers on Android phones cannot share the screen (Chrome, Firefox and Samsung Internet have no screen capture there). Use the Action Tunnel app for Android to share your screen, or share your camera here.";
+ if(/Android/i.test(ua))return "Browsers on Android phones cannot share the screen (Chrome, Firefox and Samsung Internet have no screen capture there). Use the Android app to share your screen, or share your camera here.";
  return "This mobile browser cannot share the screen."+(VK.canCam()?" You can share your camera instead.":"")};
 VK.camSaved=()=>{try{return localStorage.getItem("at_vkcam")||""}catch(e){return ""}};
 VK.camSave=id=>{try{if(id)localStorage.setItem("at_vkcam",id)}catch(e){}};
@@ -437,7 +437,7 @@ VK.diagText=async extra=>{
  const bi=VK.browserInfo(),lines=[];
  const sec=t=>{lines.push("",`=== ${t} ===`)};
  const kv=(k,v)=>{if(v!==undefined&&v!==null&&v!=="")lines.push(`${k}: ${v}`)};
- lines.push("Action Tunnel Diagnostics Report");
+ lines.push("Diagnostics Report");
  kv("Generated (ISO)",new Date().toISOString());
  kv("Generated (local)",new Date().toString());
  kv("Activity",extra.activity||"Voice / Watch Together");

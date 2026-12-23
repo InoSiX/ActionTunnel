@@ -134,6 +134,7 @@ func (a *App) ensureGuestTunnel(service, provider string) (string, error) {
 		}
 		a.stopGuestTunnel(service)
 	}
+	a.fetchTunnelTool(provider)
 	slot.Lock()
 	srv := slot.srv
 	port := slot.port
@@ -178,6 +179,17 @@ func (a *App) ensureGuestTunnel(service, provider string) (string, error) {
 	}
 	logf("%s: guest link tunnel at %s", service, u)
 	return u, nil
+}
+
+// fetchTunnelTool downloads cloudflared before the 25 s wait for the tunnel's address starts:
+// on a slow line the first download used it up, and stopping the tunnel cancelled it. A failed
+// download is reported by the tunnel's own start.
+func (a *App) fetchTunnelTool(provider string) {
+	if provider == dropTunnelCloudflare {
+		if _, err := a.installDropTool("cloudflared"); err != nil {
+			logf("tunnel: cloudflared: %v", err)
+		}
+	}
 }
 
 func (a *App) stopGuestTunnel(service string) {
