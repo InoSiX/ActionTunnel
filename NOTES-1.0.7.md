@@ -1,4 +1,4 @@
-# Action Tunnel (next)
+# Action Tunnel 1.0.7
 
 ## Addons
 - A "<" button at the left of an addon's title bar leaves it: Android addon pages (router, Pi-hole, OctoPrint, DSM; also saved websites), and web/Windows addon windows when maximised or on a narrow screen.
@@ -13,6 +13,7 @@
 - Raspberry Pi, Debian and Ubuntu install Pi-hole directly, without Docker, even when Docker is there. The wizard says what will happen on the device you choose.
 - The wizard says when the helper task is already set up, and does not ask for a second one.
 - Synology: Pi-hole is installed by the Action Tunnel helper task (Task Scheduler). Before, the package could not do it and reported port 53 as in use.
+- Synology: if the helper task is already running, restart it (or restart the NAS) so that it can install Pi-hole.
 
 ## Diagnostics and Watch Together
 - **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
