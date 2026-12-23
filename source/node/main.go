@@ -561,7 +561,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	a.met = newMetrics(a)
 	a.jobs = newJobQueue(a)
 	a.helper = newHelperQueue()
-	a.power = &PowerState{}
+	a.power = &PowerState{awakeKick: make(chan struct{}, 1)}
 	a.push = newPushHub()
 	a.loadNotes()
 	a.loadSessions()
@@ -606,6 +606,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	go a.adblockLoop() // filter lists for website backups, refreshed daily
 	go a.resumeWatch()
 	go a.keepAwakeLoop()
+	go a.resumeWakeTasks()
 	go a.latestLoop()
 	go a.webUIRelayLoop()
 	go a.frontDoorLoop()                                        // 0.8.9
@@ -793,6 +794,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/phonemetrics", a.peer(a.hPeerPhoneMetrics))
 	m.HandleFunc("POST /api/peer/phonewatch", a.peer(a.hPeerPhoneWatch))
 	m.HandleFunc("POST /api/peer/waketrack", a.peer(a.hPeerWakeTrack))
+	m.HandleFunc("POST /api/peer/waketask", a.peer(a.hPeerWakeTask))
+	m.HandleFunc("POST /api/peer/keepawake", a.peer(a.hPeerKeepAwake))
 	m.HandleFunc("POST /api/peer/indexkick", a.peer(a.hPeerIndexKick))
 	m.HandleFunc("GET /api/peer/index", a.peer(a.hPeerIndex))
 	m.HandleFunc("GET /api/peer/diskindex", a.peer(a.hPeerDiskIndex))
@@ -952,6 +955,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rejoin/approve", site("devices.pair", a.hRejoinDecide))
 	m.HandleFunc("POST /api/rejoin/deny", site("devices.pair", a.hRejoinDecide))
 	m.HandleFunc("POST /api/wake", site("", a.hWake))
+	m.HandleFunc("POST /api/waketask", site("", a.hWakeTask))
 	m.HandleFunc("GET /api/notifications", site("", a.hNotes))
 	m.HandleFunc("POST /api/notifications/read", site("", a.hNotesRead))
 	m.HandleFunc("POST /api/notifications/ack", site("", a.hNotesAck))

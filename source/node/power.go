@@ -50,7 +50,10 @@ type PowerState struct {
 	last    *PowerOutcome
 	cancel  chan struct{}
 	holds   int
-	ignored *SleepIgnored // the last sleep request that was not followed (sleepblock.go)
+	// held awake for someone who woke this device (waketask.go)
+	awakeUntil int64
+	awakeKick  chan struct{}
+	ignored    *SleepIgnored // the last sleep request that was not followed (sleepblock.go)
 	// the person at the PC started writing a message (pause) or closed the window after it (go)
 	pause, goNow chan struct{}
 }
@@ -113,6 +116,9 @@ func (a *App) hPower(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		a.auditLog(c, "power.cancel", "", true)
 		okJSON(w)
 		return
+	}
+	if in.Action == "sleep" || in.Action == "hibernate" || in.Action == "shutdown" {
+		a.dropHold()
 	}
 	if len(in.Close) > 0 && (in.Action == "sleep" || in.Action == "hibernate") {
 		closed, err := a.closeSleepHolders(c, in.Close)
@@ -321,6 +327,7 @@ func (a *App) keepAwakeLoop() {
 	for {
 		select {
 		case <-t.C:
+		case <-a.power.awakeKick:
 		case <-a.stopCh:
 			if held {
 				keepAwake(false)
@@ -332,8 +339,9 @@ func (a *App) keepAwakeLoop() {
 		a.mu.Unlock()
 		a.power.mu.Lock()
 		h := a.power.holds
+		woken := a.power.awakeUntil >= time.Now().Unix()
 		a.power.mu.Unlock()
-		need := want && (a.jobs.active() > 0 || h > 0)
+		need := woken || want && (a.jobs.active() > 0 || h > 0)
 		if need != held {
 			keepAwake(need)
 			held = need

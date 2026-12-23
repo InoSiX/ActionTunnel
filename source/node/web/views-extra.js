@@ -500,27 +500,10 @@ ACT.sendPhone=async()=>{const P=F.panes[0].sel.size?F.panes[0]:F.panes[1];if(!P.
  if(!v)return;const r=await api("/api/inbox","POST",{device:v.device,items:[...P.sel].map(n=>joinLoc(P.loc,n))});toast("Sent to "+r.phone)};
 
 // ---------- device version and update ----------
-// asleep (0.6.3): wake it, install, and on Windows optionally put it back to sleep
-// 0.10.0: a PC that had just woken often had no internet for a few seconds, so its update
-// check failed and that read as "already up to date": it sat there awake. The check is now
-// tried again until it answers, the wake wait follows the device's own wake times, and the
-// device puts itself back to sleep after the restart (the app no longer has to stay open).
-async function wakeInstall(a,sleepAfter){const n=nodeById(a);toast("Waking "+n.name+" to update it…",6000);await api("/api/wake","POST",{id:a});
- const pause=ms=>new Promise(r=>setTimeout(r,ms));
- const until=async(ms,f)=>{const t0=Date.now();while(Date.now()-t0<ms){await pause(5000);await refreshSite();if(f(nodeById(a)))return true}return false};
- const backToSleep=async why=>{if(!sleepAfter)return;try{await api("/api/power","POST",{action:"sleep"},a);toast(why+" "+n.name+" is going back to sleep.",10000)}catch(e){toast(why+" "+n.name+" could not be put back to sleep: "+e.message,10000)}};
- const wakeMs=Math.max(300000,((nodeById(a)||{}).wakeAvg||0)*2000+60000);
- if(!await until(wakeMs,m=>m&&m.online)){toast(n.name+" didn't wake up within "+Math.round(wakeMs/60000)+" minutes.",10000);return}
- // ask until the update server answers: the network may still be coming up
- let u=null,lastErr="";const t0=Date.now();
- while(Date.now()-t0<180000){try{u=await api("/api/update/check","GET",undefined,a);if(u.available||!u.error)break;lastErr=u.error}catch(e){lastErr=e.message}u=null;await pause(10000)}
- if(!u){toast(n.name+" is awake but could not check for the update: "+lastErr,12000);await backToSleep("Update not installed.");return}
- if(!u.available){toast(n.name+" is already up to date",8000);await backToSleep("Nothing to install.");return}
- let r=null;for(let i=0;i<3&&!r;i++){try{r=await api("/api/update/apply","POST",{sleepAfter:!!sleepAfter},a)}catch(e){lastErr=e.message;if(/already installing/i.test(lastErr))break;await pause(10000)}}
- if(!r){toast("Installing on "+n.name+" failed: "+lastErr,12000);await backToSleep("Update not installed.");return}
- toast((r.message||"Installing")+(sleepAfter&&r.sleepAfter?" It goes back to sleep by itself afterwards.":""),10000);
- if(sleepAfter&&!r.sleepAfter){// an older version on the device: this app sends the sleep
-  if(await until(300000,m=>m&&m.online&&m.version===(r.version||u.latest))){await pause(5000);await api("/api/power","POST",{action:"sleep"},a);toast(n.name+" runs "+(r.version||u.latest)+" and is going back to sleep",8000)}else toast(n.name+" didn't come back on the new version within 5 minutes, so it was left awake.",8000)}}
+// asleep (0.6.3): wake it, install, and on Windows optionally put it back to sleep.
+// The Cluster Master runs the steps (waketask.go): they used to run in this window, and were
+// lost when it closed or restarted.
+async function wakeInstall(a,sleepAfter){const r=await api("/api/waketask","POST",{id:a,kind:"install",sleep:!!sleepAfter});toast(r.message,10000)}
 ACT.devUpdate=async a=>{const n=nodeById(a);
  if(n&&!n.online&&S.site.latest){const win=/windows/i.test(n.os||""),ok=can("power.wake",a)&&can("devices.config",a);
   await dialog({title:"Update "+n.name,cancel:"Close",body:`<dl class="kv"><dt>Installed</dt><dd>${esc(n.version||"?")}</dd><dt>Latest</dt><dd>${esc(S.site.latest)}</dd></dl><div class="banner warn small"><span class="grow">${esc(n.name)} is asleep. Wake it to install the update${win?", and choose whether it goes back to sleep afterwards":""}.</span></div>`,

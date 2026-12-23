@@ -571,55 +571,16 @@ fun UpdateDeviceDialog(n: JSONObject, onDismiss: () -> Unit) {
     val asleep = !(AppState.nodeObj(n.s("id"))?.b("online") ?: n.b("online"))
     val canWake = asleep && AppState.can("power.wake", n.s("id")) && AppState.can("devices.config", n.s("id"))
     val win = n.s("os").contains("windows", true)
+    // The Cluster Master runs the steps (waketask.go): they used to run in this app, and were
+    // lost when it was closed or stopped.
     fun wakeInstall(sleepAfter: Boolean) {
         busy = true; err = ""
         AppState.scope.launchSafe {
             try {
-                val id = n.s("id"); val name = n.s("name")
-                installing = "the update"
-                AppState.wake(id)
-                AppState.toast("Waking $name to update it…")
-                // 0.10.0: a PC that just woke may have no internet for a few seconds; its failed
-                // check read as "up to date" and it stayed awake. Ask again until it answers,
-                // wait as long as this device usually takes to wake, and let the device go
-                // back to sleep by itself after the restart.
-                suspend fun backToSleep(why: String) {
-                    if (!sleepAfter) return
-                    try { AppState.api("POST", "/api/power", jobj("action" to "sleep"), id); AppState.toast("$why $name is going back to sleep.") }
-                    catch (e: Exception) { AppState.toast("$why $name could not be put back to sleep: ${e.message}") }
-                }
-                val wakeMs = maxOf(300_000L, (AppState.nodeObj(id)?.i("wakeAvg") ?: 0) * 2000L + 60_000L)
-                if (!AppState.waitFor(wakeMs) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }) { err = "$name didn't wake up within ${wakeMs / 60_000} minutes."; installing = ""; return@launchSafe }
-                var chk: JSONObject? = null; var lastErr = ""
-                val t0 = System.currentTimeMillis()
-                while (System.currentTimeMillis() - t0 < 180_000) {
-                    try {
-                        val c = AppState.api("GET", "/api/update/check", node = id)
-                        if (c.b("available") || c.s("error").isEmpty()) { chk = c; break }
-                        lastErr = c.s("error")
-                    } catch (e: Exception) { lastErr = e.message ?: "no answer" }
-                    kotlinx.coroutines.delay(10_000)
-                }
-                if (chk == null) { err = "$name is awake but could not check for the update: $lastErr"; installing = ""; backToSleep("Update not installed."); return@launchSafe }
-                if (!chk.b("available")) { installing = ""; AppState.toast("$name is already up to date"); backToSleep("Nothing to install."); return@launchSafe }
-                var r: JSONObject? = null
-                for (k in 0 until 3) {
-                    try { r = AppState.api("POST", "/api/update/apply", jobj("sleepAfter" to sleepAfter), id); break }
-                    catch (e: Exception) { lastErr = e.message ?: "failed"; if (lastErr.contains("already installing", true)) break; kotlinx.coroutines.delay(10_000) }
-                }
-                if (r == null) { err = "Installing on $name failed: $lastErr"; installing = ""; backToSleep("Update not installed."); return@launchSafe }
-                installing = r.s("version", chk.s("latest"))
-                AppState.toast(r.s("message", "Installing on $name") + if (sleepAfter && r.b("sleepAfter")) " It goes back to sleep by itself afterwards." else "")
-                if (sleepAfter && !r.b("sleepAfter")) {
-                    // an older version on the device: this app sends the sleep once it runs the new one
-                    val target = installing
-                    if (AppState.waitFor(300_000) { AppState.refresh(); AppState.nodeObj(id)?.let { it.b("online") && it.s("version") == target } == true }) {
-                        kotlinx.coroutines.delay(5000)
-                        AppState.api("POST", "/api/power", jobj("action" to "sleep"), id)
-                        AppState.toast("$name runs $target and is going back to sleep")
-                    } else AppState.toast("$name didn't come back on $target within 5 minutes, so it was left awake.")
-                }
-            } catch (e: Exception) { err = e.message ?: "Failed"; installing = "" } finally { busy = false }
+                val r = AppState.api("POST", "/api/waketask", jobj("id" to n.s("id"), "kind" to "install", "sleep" to sleepAfter))
+                AppState.toast(r.s("message", "Waking ${n.s("name")} to update it"))
+                onDismiss()
+            } catch (e: Exception) { err = e.message ?: "Failed" } finally { busy = false }
         }
     }
     val cmd = when {

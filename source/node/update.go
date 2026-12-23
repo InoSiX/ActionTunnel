@@ -397,6 +397,7 @@ func (a *App) applyUpdate(sleepAfter bool) (m *manifest, err error) {
 	}
 	updating.ver, updating.since = "a new version", time.Now()
 	updating.Unlock()
+	a.holdFor(10 * time.Minute) // a PC woken for this would doze off again after two minutes
 	defer func() {
 		updating.Lock()
 		if err != nil {

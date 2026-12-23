@@ -12,6 +12,9 @@ import (
 
 // ---------- One Cluster Master updates at a time (after 1.0.2) ----------
 //
+// Updating one of the Primary and the Secondary Cluster Master updates both: when one says
+// it installs a newer version, the other puts its own update in line behind it.
+//
 // The Primary and the Secondary Cluster Master never install an update at the same time.
 // Before either installs, it asks the other (POST /api/peer/updclaim). While one of them is
 // installing and restarting, the other waits; it installs once its partner answers the
@@ -199,6 +202,17 @@ func (a *App) hPeerUpdClaim(w http.ResponseWriter, r *http.Request) {
 	s.peerID, s.peerVer, s.peerFrom, s.peerAt, s.backAt = from, in.Ver, in.From, time.Now(), time.Time{}
 	logf("update: %s installs %s now; this device waits with any update of its own until it is back", pn, in.Ver)
 	writeJSON(w, 200, map[string]any{"ok": true})
+	if followsPartner(in.Ver, in.From, version) {
+		logf("update: %s updates to %s, so this device installs it after", pn, in.Ver)
+		go a.stagBeginOrWait(false, false) // waits for the partner, then installs
+	}
+}
+
+// followsPartner: the partner goes from version "from" to "ver": does this device, running
+// "mine", install it too? Only for a real step up on both sides, so that a repeated or
+// empty announcement starts nothing.
+func followsPartner(ver, from, mine string) bool {
+	return ver != "" && newerVersion(ver, from) && newerVersion(ver, mine)
 }
 
 // stagBeginOrWait: before an update. "" means install now; otherwise the update waits for the

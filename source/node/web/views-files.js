@@ -299,11 +299,8 @@ ACT.paneOpenPC=async a=>{const P=F.panes[+a],nm=[...P.sel][0],pc=openablePC(P.lo
 
 // Update index (0.6.3): now on an awake device; a sleeping one is woken first, then stays on or goes back to sleep
 async function indexNode(id,wake,sleepAfter,i){const n=nodeById(id)||{name:id};
- if(wake){await api("/api/wake","POST",{id});toast("Waking "+n.name+" to index it…",6000);const t0=Date.now();let up=false;
-  while(Date.now()-t0<180000){await new Promise(r=>setTimeout(r,5000));await refreshSite();const m=nodeById(id);if(m&&m.online){up=true;break}}
-  if(!up){toast(n.name+" didn't wake up within 3 minutes.",8000);return}}
- toast("Indexing "+n.name+"…");const r=await api("/api/index/refresh","POST",{},id);toast(n.name+" indexed: "+r.entries+" items"+(sleepAfter?"; going back to sleep":""),6000);loadPane(i);
- if(sleepAfter){await new Promise(x=>setTimeout(x,3000));await api("/api/power","POST",{action:"sleep"},id)}}
+ if(wake){const r=await api("/api/waketask","POST",{id,kind:"index",sleep:!!sleepAfter});toast(r.message,10000);return} // the Cluster Master runs it (waketask.go)
+ toast("Indexing "+n.name+"…");const r=await api("/api/index/refresh","POST",{},id);toast(n.name+" indexed: "+r.entries+" items",6000);loadPane(i)}
 ACT.paneIndex=async a=>{const i=+a,id=F.panes[i].loc.split("/")[1],n=nodeById(id)||{name:id};
  if(n.online){indexNode(id,false,false,i).catch(e=>toast(e.message));return}
  dialog({title:"Update the index of "+n.name,cancel:"Cancel",body:`<p class="small">${esc(n.name)} is asleep. Wake it to read its folders again.</p>`,

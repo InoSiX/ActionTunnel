@@ -919,6 +919,9 @@ func (a *App) runSchedule(id string, s *SchedRec) {
 		case "wake":
 			if _, err = a.wakeNode(st.Node); err == nil {
 				a.trackWake(st.Node, "a schedule")
+				stop := make(chan struct{})
+				defer close(stop) // when the schedule ends
+				go a.keepWoken(st.Node, stop)
 			}
 		case "wait":
 			if !a.waitOnline(st.Node, timeout) {

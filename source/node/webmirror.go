@@ -1193,6 +1193,9 @@ func (q *JobQueue) runWebsite(j *Job, gc *Ctx, auth func(target, method, p strin
 		a.mu.Unlock()
 		if !on && j.WakeDst {
 			q.set(j, func() { j.Current = "Waking the destination" })
+			stop := make(chan struct{})
+			defer close(stop)
+			go a.keepWoken(dst.ID, stop)
 			if _, err := a.wakeNode(dst.ID); err == nil {
 				a.waitOnline(dst.ID, 3*time.Minute)
 			}
