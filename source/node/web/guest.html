@@ -227,7 +227,7 @@ function ctl(){const c=$("#ctl");if(!c)return;const tk=G.open?G.vadOn||G.held:G.
 function setOpen(on){G.open=on;GC.open=on;gcSave();send({t:"ptt",on:!on});G.held=false;G.vadOn=false;G.hang=0;if(on)talk(true,"open");else{G.stopAfter=2;G.tx=false;ctl()}}
 // 0.9.5: settings: push-to-talk key, voice activation level, microphone, noise removal, echo guard.
 // In Watch Together (ROOMV), screen-share options are omitted and the dialog pops out to the parent viewport.
-async function settings(){let devs=[];try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications").map(d=>({deviceId:d.deviceId,label:d.label}))}catch(e){}
+async function settings(){let devs=[];try{if(!VK.held){const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications").map(d=>({deviceId:d.deviceId,label:d.label}))}catch(e){}
  if(IN_FRAME){parent.postMessage({t:"at-wt-voice-settings",ptt:GC.ptt,vad:GC.vad,mic:GC.mic,open:G.open,ns:VK.cfg.ns,echo:VK.cfg.echo,outVol:G.outVol,devs,diag:guestDiagExtra().voice},location.origin);return}
  let key=GC.ptt;const d=document.createElement("div");d.className="dlg";
  const ovPct=Math.round((G.outVol==null?1:G.outVol)*100);
@@ -250,7 +250,7 @@ async function settings(){let devs=[];try{const s=await navigator.mediaDevices.g
  d.querySelector("#sno").onclick=()=>d.remove();
  d.querySelector("#sok").onclick=()=>{GC.ptt=key;GC.vad=+d.querySelector("#svad").value;const mic=d.querySelector("#smic").value,ns=VK.cfg.ns;G.outVol=+d.querySelector("#sovo").value/100;VK.setOutVol(G.outVol);VK.cfgRead(d);const restart=mic!==GC.mic||ns!==VK.cfg.ns;GC.mic=mic;gcSave();
   const open=d.querySelector("#smode").value==="open";d.remove();if(open!==G.open)setOpen(open);
-  if(restart&&G.enc){const was=G.tx;micOff();if(was||G.open)talk(true,G.open?"open":undefined)}ctl()}}
+  const off=!VK.cfg.stay;if((restart||off&&VK.held)&&G.enc){const was=G.tx;micOff();if(off)VK.micRelease();if(was||G.open)talk(true,G.open?"open":undefined)}else if(off)VK.micRelease();if(G.me&&!ROOMV)VK.micHold(GC.mic);ctl()}}
 function guestDiagExtra(){
  const curCh=(G.me&&G.chans[(G.users[G.me]||{}).channel||0])||{};
  return {
@@ -279,9 +279,9 @@ function connect(){clearTimeout(G.retryT);G.err="";G.users={};G.chans={};G.me=0;
  try{G.ctx=G.ctx||new AudioContext({sampleRate:48000});G.ctx.resume()}catch(_){}
  const ws=G.ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/guest/voice");ws.binaryType="arraybuffer";
  ws.onopen=()=>ws.send(JSON.stringify({t:"connect",password:G.ticketOverride||TOKEN,user:G.name,devId:DEV_ID}));
- ws.onmessage=e=>{if(ws!==G.ws)return;if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
+ ws.onmessage=e=>{if(ws!==G.ws)return;ws.seen=Date.now();if(typeof e.data!=="string"){const b=new Uint8Array(e.data);if(!VK.binIn(b))voice(b);return}let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(VK.onMsg(m)){if(m.t==="lat")extras((G.users[G.me]||{}).channel||0);return}
-  switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;VK.pingStart(send);const st=G.stay;G.stay=null;
+  switch(m.t){case"ready":{G.me=m.me;G.joined=true;G.tries=0;G.wasIn=true;if(!ROOMV){VK.micHold(GC.mic);if(TOKEN&&!G.ticketOverride)try{sessionStorage.setItem("at_guest_in","1")}catch(_){}}VK.pingStart(send);const st=G.stay;G.stay=null;
     setTimeout(()=>{send({t:"ptt",on:!G.open});if(st){if(st.channel)send({t:"join",channel:st.channel});if(G.deaf)send({t:"deaf",on:true});else if(G.muted)send({t:"mute",on:true})}},200);
     if(st)G.log.push({sys:1,text:"Reconnected"});if(G.open&&!G.muted)setTimeout(()=>talk(true,"open"),300);break}
    case"state":m.users.forEach(u=>G.users[u.session]=u);m.channels.forEach(c=>G.chans[c.id]=c);break;
@@ -307,8 +307,14 @@ function sndGate(){let b=document.getElementById("sndgate");const off=G.me&&G.ct
  b.style.cssText="position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.35)";
  b.onclick=()=>{try{G.ctx.resume().then(sndGate,sndGate)}catch(_){}if(VK.unlock)VK.unlock();if(G.open&&!G.enc&&!G.muted)talk(true,"open")};document.body.appendChild(b)}
 setInterval(sndGate,1000);
+// out of voice for good (Leave, removed, link ended): let the microphone go, and do not rejoin after a reload
+setInterval(()=>{if(G.joined||G.ws)return;if(VK.held)VK.micRelease();if(G.wasIn){G.wasIn=false;try{sessionStorage.removeItem("at_guest_in")}catch(_){}}},1000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;try{G.ctx&&G.ctx.resume()}catch(_){}if(VK.unlock)VK.unlock();
- if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
+ if(!G.joined)return;
+ if(!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect();return}
+ VK.probe(G.ws,send,()=>{G.tries=0;dropped();draw()});
+ // a call or another app may have taken the microphone meanwhile
+ setTimeout(()=>{if(!G.me||document.hidden)return;if(G.stream&&!VK.micLive(G.stream)){micOff();VK.micRelease();if(G.open&&!G.muted)talk(true,"open")}if(!ROOMV)VK.micHold(GC.mic)},1000)});
 addEventListener("online",()=>{if(G.joined&&!G.me&&(!G.ws||G.ws.readyState>1)){G.tries=0;connect()}});
 function voice(b){if(G.deaf||!G.ctx||!can)return;const s=new DataView(b.buffer,b.byteOffset).getUint32(0);
  const first=!(G.talk[s]>Date.now());G.talk[s]=Date.now()+350;clearTimeout(G.tt);G.tt=setTimeout(draw,400);if(first)draw();
@@ -318,7 +324,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
  try{if(window.AT_OPUS_READY)await window.AT_OPUS_READY;const c=G.ctx||(G.ctx=new AudioContext({sampleRate:48000}));
   // phones hold the sound back until a tap: resume() then waits for that tap, so do not wait on it
   await Promise.race([c.resume().catch(()=>{}),new Promise(ok=>setTimeout(ok,1500))]);
-  G.stream=await navigator.mediaDevices.getUserMedia({audio:VK.audioIn(GC.mic)});
+  G.stream=await VK.micGet(GC.mic,VK.keeps()&&!ROOMV);
   await c.audioWorklet.addModule(VK.asset("mumble-worklet.js"));const node=new AudioWorkletNode(c,"mic-capture");G.mic=await VK.micChain(c,G.stream,node);G.mic.node=node;
   G.enc=new AudioEncoder({output:ch=>{const d=new Uint8Array(ch.byteLength+1);ch.copyTo(d.subarray(1));d[0]=G.last?1:0;if(G.ws&&G.ws.readyState===1)G.ws.send(d);if(G.last){G.last=false;if(!G.open)G.sending=false}},error:e=>{G.err="Microphone: "+e.message;draw()}});
   G.enc.configure({codec:"opus",sampleRate:48000,numberOfChannels:1,bitrate:40000,opus:{frameDuration:20000}});
@@ -327,7 +333,7 @@ async function micOn(){if(G.enc)return true;if(!can){G.err="This browser cannot 
     if(db>=(+GC.vad||-50)+(G.vadOn?0:VK.guard()))G.hang=20;else if(G.hang>0)G.hang--;const on=G.hang>0;if(on!==G.vadOn){G.vadOn=on;ctl();draw();if(!on){enc(true);return}}if(!on)return}
    enc(false);if(G.stopAfter&&--G.stopAfter===0){G.last=true}};return true}
  catch(e){G.err="The microphone could not be used: "+e.message;micOff();draw();return false}}
-function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{G.stream&&G.stream.getTracks().forEach(t=>t.stop())}catch(_){}G.mic=G.enc=G.stream=null}
+function micOff(){G.sending=false;G.tx=false;try{G.mic&&G.mic.disconnect()}catch(_){}try{G.enc&&G.enc.close()}catch(_){}try{VK.micStop(G.stream)}catch(_){}G.mic=G.enc=G.stream=null}
 async function talk(on,src){if(on){if(G.muted)return;if(!await micOn())return;G.stopAfter=0;G.last=false;G.sending=true;G.tx=true;G.held=src!=="open"}
  else{const was=G.held;G.held=false;if(!G.open){G.stopAfter=2;G.tx=false}else if(was)G.vadOn=true}ctl();draw()}
 // 0.9.5: the push-to-talk key chosen under Settings (Space unless changed; F-keys work while typing)
@@ -339,8 +345,10 @@ addEventListener("mouseup",e=>{if(!G.me||!GC.ptt.startsWith("Mouse")||mouseCode(
 draw();
 if(ROOMV&&HP.get("n")){G.name=HP.get("n");connect()}
 else if(!ROOMV&&TOKEN){
+ // reloaded while in voice (a phone drops a page it put aside): join again without asking
+ let back=false;try{back=sessionStorage.getItem("at_guest_in")==="1"&&!!G.name}catch(_){}
  AUTH_MODE="checking";draw();
- fetch("/api/guest/voice/meta?token="+encodeURIComponent(TOKEN),{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";LINK_META=m;draw()}).catch(()=>{AUTH_MODE="";draw()});
+ fetch("/api/guest/voice/meta?token="+encodeURIComponent(TOKEN),{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";LINK_META=m;if(back&&!m.unlimited){G.wasIn=true;connect()}else draw()}).catch(()=>{AUTH_MODE="";draw()});
 }else if(!ROOMV&&!TOKEN){
  AUTH_MODE="checking";draw();
  fetch("/api/guest/voice/meta",{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";if(location.pathname==="/voice"&&!m.hasAccounts){location.replace("/#/voice");return}draw()}).catch(()=>{AUTH_MODE="";if(location.pathname==="/voice")location.replace("/#/voice");else draw()});

@@ -19,3 +19,9 @@
 - Xbox controllers plugged in to a Windows PC: "Use there" in the Windows app sends them as a virtual Xbox 360 controller (read with XInput, so they work with the window in the background; "Keep sending when not focused" switch). The remote screen no longer sends the same controller a second time.
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
+
+## Voice on phones: stays connected in the background
+
+- Phone browsers: while in voice (guest page or signed in), the microphone is kept ready so the page stays connected when you switch apps or turn the screen off. Nothing is sent unless you talk. "Stay connected when you leave this page" in voice settings turns it off. Not used in Watch Together.
+- Coming back checks the connection and rejoins at once if the phone cut it; a guest page the phone reloaded joins again by itself (invite links).
+- Signed-in voice keeps retrying after a failed reconnect.

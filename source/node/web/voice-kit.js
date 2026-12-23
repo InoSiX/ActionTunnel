@@ -8,7 +8,7 @@ const VK={prefs:{},gains:{},heardAt:0,rtt:0,srv:0,share:null,views:{},hidden:{},
 VK.noteErr=(src,msg)=>{try{VK.errs.push(`${new Date().toISOString()} [${src}] ${String(msg||"")}`);if(VK.errs.length>25)VK.errs.shift()}catch(_){}};
 try{VK.prefs=JSON.parse(localStorage.getItem("at_vkp")||"{}")||{}}catch(e){}
 // the settings of this browser: noise removal ("off" | "normal" | "strong") and the echo guard
-VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
 VK.cfgSave=()=>{try{localStorage.setItem("at_vkc",JSON.stringify(VK.cfg))}catch(e){}};
 VK.asset=p=>window.AT_BASE?window.AT_BASE+"?p=/assets/"+p:"/assets/"+p;
 VK.esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -44,11 +44,34 @@ VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(st
  last.connect(capture);return {src,hp,rn,disconnect(){try{src.disconnect()}catch(e){}try{hp.disconnect()}catch(e){}if(rn){try{rn.port.postMessage("destroy");rn.disconnect()}catch(e){}}}}};
 // the settings above, as fields for a settings dialog (ids vkns, vkecho).
 // opt.noShare omits screen-share settings (for activities like Watch Together where sharing isn't available).
-VK.cfgHTML=opt=>{const noShare=!!(opt&&opt.noShare);return `<label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
+VK.cfgHTML=opt=>{const noShare=!!(opt&&opt.noShare);return (VK.isMobile()&&!noShare?`<label class="vkchk"><input type="checkbox" id="vkstay"${VK.cfg.stay!==false?" checked":""}> Stay connected when you leave this page (keeps the microphone ready; nothing is sent unless you talk)</label>`:"")+`<label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
  <label class="vkchk"><input type="checkbox" id="vkecho"${VK.cfg.echo?" checked":""}> Echo guard: while others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them</label>`+(noShare?"":`
  <label class="vkchk"><input type="checkbox" id="vkssnd"${VK.cfg.shareSound?" checked":""}> Send the sound of what I share (the voice chat itself is always left out, so nobody hears an echo)</label>
  <label class="vkchk"><input type="checkbox" id="vksprev"${VK.cfg.preview?" checked":""}> Show a small preview of what I share</label>`)};
-VK.cfgRead=d=>{const n=d.querySelector("#vkns"),e=d.querySelector("#vkecho"),ss=d.querySelector("#vkssnd"),sp=d.querySelector("#vksprev");if(n)VK.cfg.ns=n.value;if(e)VK.cfg.echo=e.checked;if(ss)VK.cfg.shareSound=ss.checked;if(sp)VK.cfg.preview=sp.checked;VK.cfgSave()};
+// ---- staying connected on phones ----
+// A phone's browser puts a page to sleep once it is left, unless the page is using the
+// microphone. So in voice the microphone is held open (nothing is sent unless you talk),
+// and coming back checks that the connection is still alive.
+VK.keeps=()=>VK.cfg.stay!==false&&VK.isMobile();
+VK.held=null;
+VK.session=t=>{try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}};
+VK.micLive=s=>!!s&&s.getAudioTracks().some(t=>t.readyState==="live"&&!t.muted);
+// the microphone for dev; keep: hold it open after use (one stream: iPhones mute an earlier one)
+VK.micGet=async(dev,keep)=>{const c=VK.audioIn(dev),key=JSON.stringify(c);
+ if(VK.heldP)await VK.heldP.catch(()=>{});
+ if(VK.held&&VK.heldKey===key&&VK.micLive(VK.held))return VK.held;
+ VK.micRelease();
+ const p=navigator.mediaDevices.getUserMedia({audio:c});
+ if(!keep)return p;
+ VK.heldP=p;try{const s=await p;VK.held=s;VK.heldKey=key;return s}finally{VK.heldP=null}};
+VK.micStop=s=>{if(!s||(s===VK.held&&VK.keeps()))return;s.getTracks().forEach(t=>t.stop());if(s===VK.held)VK.held=null};
+VK.micRelease=()=>{const s=VK.held;VK.held=null;if(s)s.getTracks().forEach(t=>t.stop());VK.session("auto")};
+// on joining; without the microphone, iPhones are at least asked to keep playing
+VK.micHold=async dev=>{if(!VK.keeps())return;try{await VK.micGet(dev,true)}catch(e){VK.session("playback")}};
+// back on the page: a connection the phone cut may still look open, so ping it and wait
+VK.probe=(ws,send,dead)=>{if(!ws||ws.readyState!==1)return;const t=Date.now();send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});
+ setTimeout(()=>{if((ws.seen||0)<t&&ws.readyState<2)dead()},4000)};
+VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;const n=d.querySelector("#vkns"),e=d.querySelector("#vkecho"),ss=d.querySelector("#vkssnd"),sp=d.querySelector("#vksprev");if(n)VK.cfg.ns=n.value;if(e)VK.cfg.echo=e.checked;if(ss)VK.cfg.shareSound=ss.checked;if(sp)VK.cfg.preview=sp.checked;VK.cfgSave()};
 
 // ---- latency: page to the device it is connected to (timed here), plus that device to the
 // voice server (it tells us) ----
