@@ -22,7 +22,7 @@ import java.nio.FloatBuffer
  * the last picture once or not at all when KEY_REPEAT_PREVIOUS_FRAME_AFTER is set. Here the
  * virtual display draws into a texture (still on the GPU, no copy to the processor) and this
  * thread draws that texture into the encoder's surface, at most [cap] times a second: a new
- * screen picture goes out at once, is repeated [BURST] times so that it sharpens, and after
+ * screen picture goes out at once, is repeated [BURST] times, two frames apart, so that it sharpens, and after
  * that [floor] times a second while the screen stays still.
  */
 class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
@@ -139,7 +139,8 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
             val now = SystemClock.uptimeMillis()
             val f = floor
             if (have && fresh && now - lastDraw >= gap()) draw(false)
-            else if (have && left > 0 && now - lastDraw >= 1000L / cap.coerceAtLeast(1)) { left--; draw(true) }
+            // repeats two frames apart: one right before the next screen picture would cost that picture
+            else if (have && left > 0 && now - lastDraw >= 2000L / cap.coerceAtLeast(1)) { left--; draw(true) }
             else if (have && f > 0 && now - lastDraw >= 1000L / f) draw(true)
             h.postDelayed(this, (1000L / maxOf(cap, f, 1) / 2).coerceAtLeast(2))
         }
@@ -188,6 +189,6 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
 
     private companion object {
         const val EGL_RECORDABLE_ANDROID = 0x3142
-        const val BURST = 8
+        const val BURST = 24
     }
 }
