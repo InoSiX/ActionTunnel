@@ -122,6 +122,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import androidx.compose.foundation.layout.wrapContentSize
+import kotlin.math.ceil
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -843,8 +845,18 @@ private fun RtcPicture(s: RtcSession) {
             val t = s.track
             val v = s.dc
             val source: Any? = v ?: t
+            // zoomed in, the video view is laid out larger (and scaled back down): it draws at its own size in
+            // pixels, so at the fitted size a zoom only enlarged a picture already shrunk to the phone's width
+            val k = if (r.width > 0f) min(ceil(zoom), maxOf(1f, s.picW / r.width)) else 1f
+            val vid = Modifier.offset { IntOffset(shown.left.roundToInt(), shown.top.roundToInt()) }
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                .size(with(density) { (r.width * k).toDp() }, with(density) { (r.height * k).toDp() })
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    if (r.width > 0f && r.height > 0f) { scaleX = shown.width / (r.width * k); scaleY = shown.height / (r.height * k) }
+                }
             if (source != null && s.askedVideo) androidx.compose.runtime.key(source) {
-                AndroidView(modifier = pic.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
+                AndroidView(modifier = vid.alpha(if (s.videoShown) 1f else 0f), factory = { ctx ->
                     VideoTextureViewRenderer(ctx).apply {
                         init(RtcLib.egl.eglBaseContext, object : RendererCommon.RendererEvents {
                             override fun onFirstFrameRendered() { post { s.videoShown = true } }
