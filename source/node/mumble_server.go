@@ -130,7 +130,7 @@ var mumbleRooms = []string{"Room 1", "Room 2", "Room 3"}
 
 func newMumbleServer(a *App) *mumbleServer {
 	ms := &mumbleServer{a: a, next: 1, nextC: 1, texts: uint64(time.Now().UnixMilli()), sess: map[uint32]*mumbleSess{},
-		chans: map[uint32]*mumbleChan{0: {id: 0, name: "Action Tunnel"}}}
+		chans: map[uint32]*mumbleChan{0: {id: 0, name: "Lobby"}}}
 	for i, n := range mumbleRooms {
 		ms.chans[ms.nextC] = &mumbleChan{id: ms.nextC, parent: 0, name: n}
 		ms.chans[ms.nextC].pos = int32(i + 1)
@@ -546,7 +546,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 		}
 	}
 	ms.broadcastLocked(mUserState, ms.userState(s), 0)
-	s.queue(mServerSync, pbuf{}.uint(1, uint64(s.id)).uint(2, 558000).str(3, "Welcome to the Action Tunnel voice chat, hosted by "+ms.a.node.Name+".").uint(4, s.perms()))
+	s.queue(mServerSync, pbuf{}.uint(1, uint64(s.id)).uint(2, 558000).str(3, "Welcome to the voice chat, hosted by "+ms.a.node.Name+".").uint(4, s.perms()))
 	// 0.7.7: image_message_length (5) too, so Mumla and Mumble may send pictures; before, it was
 	// unset and every message over 5000 bytes (any picture) was dropped here
 	s.queue(mServerConfig, pbuf{}.uint(1, 558000).boolean(3, true).uint(4, mumbleTextMax).uint(5, mumbleImageMax).uint(6, 100))

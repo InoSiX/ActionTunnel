@@ -852,8 +852,8 @@ async function wtgList(W,box,err){const id=W.id;let r;try{r=await api(`/api/watc
  box.innerHTML=`<p class="small muted">A link friends open in Chrome, Edge, Firefox or Safari to watch this room with you, without Action Tunnel or an account. They type a name and see the picture in step with everyone, the room's chat, and can talk in its voice channel. Only the host plays and pauses.</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:8px"><label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
   <label class="f">Lasts<select name="hours">${MBG_HOURS.map(x=>`<option value="${x[0]}"${x[0]===24?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label>
-  <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
-  <p class="xs muted">A link also ends when the room closes. Zero-account tunnel is off by default; turn it on if friends can't reach your router port directly.</p>
+  ${tunSelect(r.tunnel)}</div>
+  <p class="xs muted">A link also ends when the room closes. Turn the zero-account tunnel on if friends can't reach your router port directly.</p>
   <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="wtgmk">${svg("link",16)}Make a guest link</button></div><p class="small crit${err?"":" hide"}" id="wtgerr">${esc(err||"")}</p>
   ${links.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${links.map(g=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"Guest link")}</span><span class="xs muted">${["until "+when(g.exp),g.tunnel?"through the tunnel":"",g.guests.length?g.guests.length+" in now":"",g.uses?"used "+g.uses+"×":"","by "+g.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-wtgend="${esc(g.id)}" title="End the link: everyone in by it leaves">End</button></div>
    ${g.guests.map(x=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(x.name)} <span class="xs muted">(guest)</span></span><button class="btn sm ghost" type="button" data-wtgrm="${esc(x.sid)}" title="Remove ${esc(x.name)} from the room's picture, chat and voice">Remove</button></div>`).join("")}</div>`).join("")}</div>`:""}`;
@@ -861,16 +861,16 @@ async function wtgList(W,box,err){const id=W.id;let r;try{r=await api(`/api/watc
  box.querySelectorAll("[data-wtgend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this guest link? Everyone who came in by it leaves the room.","End link",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.wtgend))});
  box.querySelectorAll("[data-wtgrm]").forEach(b=>b.onclick=()=>{b.disabled=true;del("guest="+encodeURIComponent(b.dataset.wtgrm))});
  box.querySelector("#wtgmk").onclick=async e=>{const b=e.currentTarget,er=box.querySelector("#wtgerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const tp=v("tunnel"),m=await api("/api/watch/guests","POST",{id,device:S.me.node,hours:+v("hours"),label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},wtHub());await wtgMade(W,box,m)}
+  try{const tp=v("tunnel"),m=await api("/api/watch/guests","POST",{id,device:S.me.node,hours:+v("hours"),label:v("label").trim(),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},wtHub());m.noTunnel=tp!=="none"&&!m.tunnel;await wtgMade(W,box,m)}
   catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a guest link"}}}
 async function wtgMade(W,box,m){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/watch#"+m.token; // no internet address: this page's own (works at home)
  const back=`<div class="row" style="margin-top:12px;gap:8px"><button class="btn sm ghost" type="button" id="wtgback">${svg("plus",14)}Another link</button></div>`;
  if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`+back}
  else{let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
   box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="220" height="220" alt="QR code of the guest link"></button>`:""}
-   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${copyField("Link",m.url,m.url)}
+   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Guest link ready</h4>${noTunnelNote(m)}${copyField("Link",m.url,m.url)}
    <p class="small">Friends open it (or scan the code) in Chrome, Edge, Firefox or Safari, type a name and watch along. It works until ${esc(when(m.exp))}, or until the room closes. Copy it now: it is shown only this once.</p>
-   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
+   ${m.warn&&!m.noTunnel?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
    ${navigator.share?`<div><button class="btn sm" type="button" id="wtgshare">Share…</button></div>`:""}</div></div>`+back;
   const sh=box.querySelector("#wtgshare");if(sh)sh.onclick=()=>navigator.share({title:"Watch Together",text:"Watch with me: "+m.url}).catch(()=>{})}
  box.querySelector("#wtgback").onclick=()=>wtgList(W,box)}
