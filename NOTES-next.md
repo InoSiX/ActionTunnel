@@ -1,5 +1,6 @@
 # Action Tunnel (next)
 
+- Watch Together guest links on iPhone and other phones: fixed guests being thrown out of the room after a short drop, the picture staying black after getting back in, and a slow video restarting over and over instead of playing. Videos kept on a NAS share or cloud storage now answer the way iPhones ask for them. The guest page reports playback trouble into the device's log.
 - Tools > Shell: Ctrl+V, Shift+Insert and right-click now paste into the terminal (before, only
   Ctrl+Shift+V did). Right-click copies instead when text is selected.
 - USB over IP: a shared mouse or keyboard shows a see-through bar with Disconnect; Ctrl+Alt+Shift+U (also on the shared keyboard itself) unplugs it on both ends.
