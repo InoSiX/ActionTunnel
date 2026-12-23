@@ -516,24 +516,9 @@ func (a *App) updateLoop() {
 				if auto && a.loadUpdState().holdsBack(m.Version, time.Now()) {
 					logf("automatic update: %s did not take last time; trying again tomorrow (or use Update now)", m.Version)
 				} else if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
-					// updstagger.go: when the other Cluster Master is installing, this waits for it
-					// and installs afterwards itself (or gives up with an alert)
-					if why := a.stagBeginOrWait(false, true); why != "" {
+					if !a.installRelease(m) {
 						time.Sleep(time.Hour) // look again in an hour, not tomorrow
 						continue
-					}
-					if _, err := a.applyUpdate(false); err == nil && m.setupFile() != "" {
-						logf("installing %s; the installer restarts the service", m.Version)
-					} else if err == nil {
-						logf("updated to %s; restarting", m.Version)
-						a.restartKeep()
-					} else {
-						if v, _ := updatingNow(); v == "" {
-							a.stagRelease()
-						}
-						logf("automatic update failed: %v", err)
-						a.recordUpdateFailure(m.Version, err)
-						a.raise("update_failed", "", "Automatic update failed on "+a.node.Name, "Installing "+m.Version+" failed: "+err.Error(), "critical")
 					}
 				} else if told != m.Version {
 					told = m.Version
@@ -543,6 +528,30 @@ func (a *App) updateLoop() {
 		}
 		time.Sleep(24 * time.Hour)
 	}
+}
+
+// installRelease installs m on this device and restarts it, one Cluster Master at a time.
+// False: the update was left to updateAfterPartner, which waited for the other one.
+func (a *App) installRelease(m *manifest) bool {
+	// updstagger.go: when the other Cluster Master is installing, this waits for it
+	// and installs afterwards itself (or gives up with an alert)
+	if why := a.stagBeginOrWait(false, true); why != "" {
+		return false
+	}
+	if _, err := a.applyUpdate(false); err == nil && m.setupFile() != "" {
+		logf("installing %s; the installer restarts the service", m.Version)
+	} else if err == nil {
+		logf("updated to %s; restarting", m.Version)
+		a.restartKeep()
+	} else {
+		if v, _ := updatingNow(); v == "" {
+			a.stagRelease()
+		}
+		logf("automatic update failed: %v", err)
+		a.recordUpdateFailure(m.Version, err)
+		a.raise("update_failed", "", "Automatic update failed on "+a.node.Name, "Installing "+m.Version+" failed: "+err.Error(), "critical")
+	}
+	return true
 }
 
 var ghTokenRe = regexp.MustCompile(`(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})`)
