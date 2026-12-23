@@ -93,12 +93,19 @@ class VT{
   this.el.addEventListener("focus",()=>this.sched());this.el.addEventListener("blur",()=>this.sched());
   this.el.addEventListener("keydown",e=>{const k=e.key;let s=null;
    if(e.ctrlKey&&!e.altKey&&k==="c"&&String(getSelection()).length)return; // copy what is selected
-   if(e.ctrlKey&&e.shiftKey&&(k==="V"||k==="C"))return; // paste and copy as in other terminals
+   // 1.0.6: Ctrl+V, Ctrl+Shift+V and Shift+Insert are left to the browser, which then pastes (the paste event below)
+   if(((e.ctrlKey||e.metaKey)&&!e.altKey&&k.toLowerCase()==="v")||(e.shiftKey&&k==="Insert"))return;
+   if(e.ctrlKey&&e.shiftKey&&k==="C")return; // copy as in other terminals
    const ar={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D"}[k];
    if(ar)s=E+(this.appCur?"O":"[")+ar;else if(k==="Enter")s="\r";else if(k==="Backspace")s=e.ctrlKey?"\x08":"\x7f";else if(k==="Tab")s=e.shiftKey?E+"[Z":"\t";else if(k==="Escape")s=E;
    else if(k==="Home")s=E+"[H";else if(k==="End")s=E+"[F";else if(k==="PageUp")s=E+"[5~";else if(k==="PageDown")s=E+"[6~";else if(k==="Delete")s=E+"[3~";else if(k==="Insert")s=E+"[2~";
    else if(F[k])s=F[k];else if(e.ctrlKey&&k.length===1){const c=k.toUpperCase().charCodeAt(0);if(c>=64&&c<=95)s=String.fromCharCode(c-64);else if(k===" ")s="\x00"}
    else if(k.length===1&&!e.metaKey)s=(e.altKey?E:"")+k;
    if(s!==null){e.preventDefault();this.el.scrollTop=this.el.scrollHeight;this.onData(s)}});
-  this.el.addEventListener("paste",e=>{e.preventDefault();const t=(e.clipboardData.getData("text")||"").replace(/\r?\n/g,"\r");if(t)this.onData(this.paste?E+"[200~"+t+E+"[201~":t)})}
+  this.el.addEventListener("paste",e=>{e.preventDefault();this.pasteText(e.clipboardData.getData("text"))});
+  // 1.0.6: right click as in the Windows console: copies the selected text, otherwise pastes. A long press on a touch screen is left alone
+  this.el.addEventListener("contextmenu",e=>{if(e.pointerType==="touch")return;e.preventDefault();this.el.focus();const sel=String(getSelection());
+   if(sel){clipWrite(sel).then(()=>{getSelection().removeAllRanges()}).catch(()=>toast("Could not copy: press Ctrl+C",4000));return}
+   Promise.resolve().then(clipRead).then(t=>this.pasteText(t)).catch(()=>toast("Could not read the clipboard: press Ctrl+V",4000))})}
+ pasteText(t){t=(t||"").replace(/\r?\n/g,"\r");if(!t)return;this.el.scrollTop=this.el.scrollHeight;this.onData(this.paste?"\x1b[200~"+t+"\x1b[201~":t)}
 }
