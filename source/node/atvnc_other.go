@@ -1,10 +1,13 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package main
 
-import "errors"
+import (
+	"errors"
+	"net"
+)
 
-// Action Tunnel VNC is for Linux devices and Raspberry Pis; Windows has WebRTC (rtc.go).
+// Action Tunnel VNC is for Windows, Linux and Raspberry Pi devices.
 var vncBuiltinOS = false
 
 func vncOpenCapture() (vncCapturer, error) {
@@ -12,3 +15,13 @@ func vncOpenCapture() (vncCapturer, error) {
 }
 
 func vncSharedInput() (vncInput, error) { return nil, errors.New("no input on this system") }
+
+func vncOtherServer() bool { return false }
+
+func vncProbeScreen() (string, error) { return "", errors.New("no screen on this system") }
+
+func vncServeConn(conn net.Conn, mode, password string, trust bool, onShown func(int)) error {
+	return vncServeInProcess(conn, mode, password, trust, onShown)
+}
+
+func vncRunHelper(string) {}

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,7 @@ type vncBuiltinConf struct {
 	Mode     string `json:"mode,omitempty"`     // "smooth" (default) or "eco": for viewers that don't choose
 	LAN      bool   `json:"lan,omitempty"`      // also listen on port 5900 for viewers on the network
 	Password string `json:"password,omitempty"` // their VNC password (8 characters)
+	Set      bool   `json:"set,omitempty"`      // someone switched it on or off (Windows: otherwise an installed server keeps answering)
 }
 
 // VNCBuiltin is what the device reports about it (NodeRec.vnc.builtin).
@@ -45,8 +47,8 @@ type VNCBuiltin struct {
 }
 
 type VNCLast struct {
-	At     int64  `json:"at"`     // unix ms when it arrived
-	Shown  bool   `json:"shown"`  // it got the screen
+	At     int64  `json:"at"`    // unix ms when it arrived
+	Shown  bool   `json:"shown"` // it got the screen
 	Error  string `json:"error,omitempty"`
 	Viewer string `json:"viewer,omitempty"` // the viewer's RFB version (3.3, 3.7, 3.8)
 }
@@ -76,6 +78,9 @@ func vncConf() vncBuiltinConf {
 		vncB.loaded = true
 	}
 	c := vncB.conf
+	if !c.Set && vncOtherServer() {
+		c.Off = true
+	}
 	if c.Mode != "eco" {
 		c.Mode = "smooth"
 	}
@@ -113,8 +118,8 @@ func vncBuiltinState() *VNCBuiltin {
 	}
 	vncB.Unlock()
 	fb := vncEngine()
-	st.Viewers = fb.viewers()
-	if st.Viewers > 0 {
+	st.Viewers = fb.viewers() + int(vncHelpers.Load())
+	if fb.viewers() > 0 {
 		fb.mu.RLock()
 		st.Ready, st.Capture = true, fb.capName
 		fb.mu.RUnlock()
@@ -156,9 +161,8 @@ func vncProbe() {
 		return
 	}
 	name, e := "", ""
-	if cp, err := vncOpenCapture(); err == nil {
-		name = cp.Name()
-		cp.Close()
+	if n, err := vncProbeScreen(); err == nil {
+		name = n
 	} else {
 		e = err.Error()
 	}
@@ -198,20 +202,14 @@ func (a *App) vncServeTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) boo
 	if mode != "eco" && mode != "smooth" {
 		mode = vncConf().Mode
 	}
-	in, err := vncSharedInput()
-	if err != nil {
-		logf("VNC: %v (view only)", err)
-		in = nil
-	}
 	conn, rw, err := hijack(w)
 	if err != nil {
 		fail(w, 500, err.Error())
 		return true
 	}
 	go a.auditLog(c, "remote.desktop", fmt.Sprintf("Action Tunnel VNC (%s) from %s", mode, c.IP), true)
-	cl := newVNCClient(bufConn{conn, rw.Reader}, vncEngine(), in, mode, "Action Tunnel · "+vncHostName(), true)
 	last := &VNCLast{At: time.Now().UnixMilli()}
-	cl.onShown = func(minor int) {
+	onShown := func(minor int) {
 		vncB.Lock()
 		last.Shown, last.Viewer = true, fmt.Sprintf("3.%d", minor)
 		vncB.last = last
@@ -221,7 +219,8 @@ func (a *App) vncServeTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) boo
 	vncB.last = last
 	vncB.Unlock()
 	logf("VNC: viewer from %s (%s)", c.IP, mode)
-	err = cl.serve("")
+	err = vncServeConn(bufConn{conn, rw.Reader}, mode, "", true, onShown)
+	conn.Close()
 	if err != nil && !strings.Contains(err.Error(), "closed") && err.Error() != "EOF" {
 		logf("VNC: viewer from %s: %v", c.IP, err)
 	}
@@ -269,10 +268,9 @@ func vncLANSync() error {
 				return
 			}
 			go func() {
-				in, _ := vncSharedInput()
+				defer conn.Close()
 				cc := vncConf()
-				cl := newVNCClient(conn, vncEngine(), in, cc.Mode, "Action Tunnel · "+vncHostName(), false)
-				if err := cl.serve(cc.Password); err != nil && err.Error() != "EOF" {
+				if err := vncServeConn(conn, cc.Mode, cc.Password, false, nil); err != nil && err.Error() != "EOF" {
 					logf("VNC: network viewer %s: %v", conn.RemoteAddr(), err)
 				}
 			}()
@@ -296,7 +294,7 @@ func (a *App) vncBuiltinStart() {
 func (a *App) hVNCBuiltinGet(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	st := vncBuiltinState()
 	if st == nil {
-		fail(w, 400, "Action Tunnel VNC runs on Linux devices and Raspberry Pis")
+		fail(w, 400, "Action Tunnel VNC runs on Windows, Linux and Raspberry Pi devices")
 		return
 	}
 	out := map[string]any{"state": st}
@@ -311,7 +309,7 @@ func (a *App) hVNCBuiltinGet(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 func (a *App) hVNCBuiltinSet(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if !vncBuiltinOS {
-		fail(w, 400, "Action Tunnel VNC runs on Linux devices and Raspberry Pis")
+		fail(w, 400, "Action Tunnel VNC runs on Windows, Linux and Raspberry Pi devices")
 		return
 	}
 	var in struct {
@@ -325,7 +323,7 @@ func (a *App) hVNCBuiltinSet(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	cf := vncConf()
 	if in.On != nil {
-		cf.Off = !*in.On
+		cf.Off, cf.Set = !*in.On, true
 	}
 	if in.Mode == "smooth" || in.Mode == "eco" {
 		cf.Mode = in.Mode
@@ -349,4 +347,19 @@ func (a *App) hVNCBuiltinSet(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "state": vncBuiltinState(), "password": cf.Password})
+}
+
+// vncHelpers: viewers served by a helper process in the desktop's session (Windows).
+var vncHelpers atomic.Int32
+
+// vncServeInProcess runs one viewer in this process, from this process's view of the screen.
+func vncServeInProcess(conn net.Conn, mode, password string, trust bool, onShown func(minor int)) error {
+	in, err := vncSharedInput()
+	if err != nil {
+		logf("VNC: %v (view only)", err)
+		in = nil
+	}
+	cl := newVNCClient(conn, vncEngine(), in, mode, "Action Tunnel · "+vncHostName(), trust)
+	cl.onShown = onShown
+	return cl.serve(password)
 }
