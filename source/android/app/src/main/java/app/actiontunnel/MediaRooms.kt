@@ -10,6 +10,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,9 +46,11 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -568,6 +573,7 @@ class RoomSession(val id: String) {
 
 private fun Context.activity(): Activity? { var c: Context? = this; while (c is ContextWrapper) { if (c is Activity) return c; c = c.baseContext }; return null }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoomScreen(id: String, onClose: () -> Unit) {
     val s = remember(id) { RoomSession(id).also { it.start() } }
@@ -588,6 +594,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
     var rename by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var endAsk by remember { mutableStateOf(false) }
+    var invite by remember { mutableStateOf(false) }
     var memberAsk by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     val r = s.room
     val audio = Rooms.audio(r?.s("name") ?: "")
@@ -674,12 +681,14 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 if (RtcNotice.text.isNotEmpty()) Text(RtcNotice.text, Modifier.align(Alignment.TopCenter).padding(12.dp).background(Color(0xDD202428), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White, fontSize = 13.sp)
             }
             if (!immersive && r != null) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // wraps, so Invite drops to a second line on a narrow phone or with large text
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(panel == "chat", { panel = "chat" }, { Text("Chat") })
                     FilterChip(panel == "people", { panel = "people" }, { Text("People (${r.a("members").length()})") })
                     // 0.8.7: the room's voice, in the app (it was Mumla before)
                     val inVoice = NativeVoice.owner == "room:$id" && NativeVoice.connected
                     FilterChip(panel == "voice", { panel = "voice" }, { Text(if (inVoice) "Voice ●" else "Voice") })
+                    if (s.ended.isEmpty()) AssistChip({ invite = true }, { Text("Invite") }, leadingIcon = { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(18.dp)) })
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
                     if (panel == "voice") RoomVoicePanel(id, r.s("voice"))
@@ -696,6 +705,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 NativeVoice.start("room:$id", roomVoice)
             }
         }
+        if (invite) WatchInviteDialog(id, s.hub) { invite = false }
         if (pickMedia) MediaPicker("Change what plays", "Play this", allowNone = false, askName = false, onDismiss = { pickMedia = false }) { loc, _ ->
             pickMedia = false; s.ctl("media", "loc" to loc)
         }
@@ -729,25 +739,36 @@ private fun RoomBar(s: RoomSession, r: JSONObject, full: Boolean, modifier: Modi
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF),
                 disabledThumbColor = Color(0xCCFFFFFF), disabledActiveTrackColor = Color(0xCCFFFFFF), disabledInactiveTrackColor = Color(0x44FFFFFF)),
             modifier = Modifier.heightIn(max = 28.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (host) {
-                IconButton({ s.skip(-10.0); onTouch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
-                IconButton({ s.playPause(); onTouch() }) { Icon(if (r.b("playing")) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (r.b("playing")) "Pause for everyone" else "Play for everyone", tint = Color.White, modifier = Modifier.size(32.dp)) }
-                IconButton({ s.skip(10.0); onTouch() }) { Icon(Icons.Outlined.Forward10, "Forward 10 seconds", tint = Color.White) }
-            } else Icon(if (r.b("playing")) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, null, Modifier.padding(horizontal = 8.dp), tint = Color.White)
-            Text("${Rooms.fmt((drag?.times(dur) ?: s.posMs.toFloat()) / 1000.0)} / ${Rooms.fmt(s.durMs / 1000.0)}", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 4.dp))
-            val rt = r.d("rate", 1.0)
-            if (host) Box {
-                TextButton({ rateMenu = true }) { Text("${if (rt % 1.0 == 0.0) rt.toInt().toString() else rt.toString()}×", color = Color.White) }
-                DropdownMenu(rateMenu, { rateMenu = false }) {
-                    listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0).forEach { x -> DropdownMenuItem({ Text("$x×" + if (x == 1.0) " (normal)" else "") }, { rateMenu = false; s.ctl("rate", "rate" to x) }) }
+        // A phone held upright cannot fit the time and the volume slider beside the buttons (the time
+        // was squeezed to one character per line): there the time has its own line, and volume is
+        // the phone's own keys plus Mute.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 600.dp
+            val time = "${Rooms.fmt((drag?.times(dur) ?: s.posMs.toFloat()) / 1000.0)} / ${Rooms.fmt(s.durMs / 1000.0)}"
+            Column {
+                if (!wide) Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (host) {
+                        IconButton({ s.skip(-10.0); onTouch() }) { Icon(Icons.Outlined.Replay10, "Back 10 seconds", tint = Color.White) }
+                        IconButton({ s.playPause(); onTouch() }) { Icon(if (r.b("playing")) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (r.b("playing")) "Pause for everyone" else "Play for everyone", tint = Color.White, modifier = Modifier.size(32.dp)) }
+                        IconButton({ s.skip(10.0); onTouch() }) { Icon(Icons.Outlined.Forward10, "Forward 10 seconds", tint = Color.White) }
+                    } else Icon(if (r.b("playing")) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, null, Modifier.padding(horizontal = 8.dp), tint = Color.White)
+                    if (wide) Text(time, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    else Spacer(Modifier.weight(1f))
+                    val rt = r.d("rate", 1.0)
+                    if (host) Box {
+                        TextButton({ rateMenu = true }) { Text("${if (rt % 1.0 == 0.0) rt.toInt().toString() else rt.toString()}×", color = Color.White, maxLines = 1) }
+                        DropdownMenu(rateMenu, { rateMenu = false }) {
+                            listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0).forEach { x -> DropdownMenuItem({ Text("$x×" + if (x == 1.0) " (normal)" else "") }, { rateMenu = false; s.ctl("rate", "rate" to x) }) }
+                        }
+                    } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
+                    IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
+                    if (wide) Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
+                        modifier = Modifier.width(120.dp).heightIn(max = 28.dp))
+                    IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
                 }
-            } else if (rt != 1.0) Text("$rt×", color = Color.White, fontSize = 12.sp)
-            IconButton({ s.toggleMute(); onTouch() }) { Icon(if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, if (s.muted) "Unmute (only for you)" else "Mute (only for you)", tint = Color.White) }
-            Slider(if (s.muted) 0f else s.vol, { s.setVolume(it); onTouch() },
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
-                modifier = Modifier.width(84.dp).heightIn(max = 28.dp))
-            IconButton(onFull) { Icon(if (full) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (full) "Leave full screen" else "Full screen", tint = Color.White) }
+            }
         }
     }
 }
@@ -785,7 +806,7 @@ private fun RoomPeople(s: RoomSession, r: JSONObject, onEnd: () -> Unit, onMembe
                 Text(Rooms.whoAt(m.s("nick")) + if (me) " · you" else "", Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (m.b("host")) Text("host", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
                 if (host && !me) {
-                    TextButton({ onMember("host", m) }) { Text("Make host") }
+                    if (!m.s("nick").endsWith("@guest")) TextButton({ onMember("host", m) }) { Text("Make host") } // a guest never hosts
                     TextButton({ onMember("kick", m) }) { Text("Remove", color = crit()) }
                 }
             }

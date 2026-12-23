@@ -19,3 +19,8 @@
 - Xbox controllers plugged in to a Windows PC: "Use there" in the Windows app sends them as a virtual Xbox 360 controller (read with XInput, so they work with the window in the background; "Keep sending when not focused" switch). The remote screen no longer sends the same controller a second time.
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
+
+## Android Watch Together
+
+- The room's player controls no longer pile up on a phone held upright (the time was shown one character per line). The time has its own line; the volume slider shows only on wide screens (use the phone's volume keys or Mute).
+- The room has an Invite button: guest links with a QR code, Share and Copy, who is in by each link, Remove and End link, and the zero-account tunnel choice.
