@@ -713,13 +713,15 @@ function wtFollow(W,force){const r=W.room,v=W.vid;if(!r||!v||W.closed||!r.loc)re
 function wtMumbleFor(m){const us=Object.values(MB.users||{}),u=(m.user||"").toLowerCase(),nk=(m.nick||"").toLowerCase(),vn=(m.vname||"").toLowerCase();
  if(m.guest)return vn?us.find(x=>(x.name||"").toLowerCase()===vn):null; // 0.9.5: "<name> (guest)" in voice
  return us.find(x=>{const n=(x.name||"").toLowerCase();return n===nk||n===u||n.startsWith(u+"@")||n.startsWith(u+" ")})}
+// the voice user behind a room member; our own is the one this page is signed in as, whatever it is named
+function wtVoiceOf(m,r){if(!MB.me)return null;return m.nick===r.me&&MB.users[MB.me]||wtMumbleFor(m)}
 // 0.8.2: a panel floating at the top left of the picture, faint until the pointer is over it: who is in
 // the room and who hosts; the host can hand the room on, remove someone, or end the room
 function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.room)return;const now=Date.now(),r=W.room;const n=W.box.querySelector(".wtovn");if(n)n.textContent=r.members.length;
- const sig=(r.amHost?"H":"")+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null;return m.nick+(m.host?"h":"")+(x?(MB.talk[x.session]>now?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
+ const sig=(r.amHost?"H":"")+r.members.map(m=>{const x=wtVoiceOf(m,r);return m.nick+(m.host?"h":"")+(x?(mbTalking(x)?"T":"v")+(x.selfMute||x.mute?"m":""):"")}).join("|");
  if(!force&&sig===W.pplSig)return;
  if(el.contains(document.activeElement)&&el.querySelector(":focus-visible")&&!force)return;W.pplSig=sig;
- el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=MB.me?wtMumbleFor(m):null,talk=x&&MB.talk[x.session]>now,muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
+ el.innerHTML=`<div class="wtph"><b>In the room</b><span class="xs muted grow">${r.members.length}</span><button type="button" class="wtovx" data-wt="ovhide" data-ov="people" title="Hide (a small tab brings it back)" aria-label="Hide who is in the room">${WT_HIDE}</button></div>`+r.members.map(m=>{const x=wtVoiceOf(m,r),talk=x&&mbTalking(x),muted=x&&(x.selfMute||x.mute),me=m.nick===r.me;
   return `<div class="wtpr${talk?" talk":""}"${x?` data-vsess="${x.session}"`:""} title="${esc(m.nick)}${m.host?" · hosts the room":""}${x?(me?" · right-click for voice settings":" · in voice · right-click for volume & voice options"):" · not in voice"}">${svg("user",14)}<span class="ell grow">${esc(m.name||m.nick.split("@")[0])}${me?' <span class="xs muted">(you)</span>':""}</span>${m.host?`<span class="wthb">host</span>`:""}${m.guest?`<span class="wthb" style="opacity:.75" title="In by a guest link, without an account">guest</span>`:""}${x?`<span class="wtmic${muted?" off":""}">${svg("mic",12)}</span>`:""}${r.amHost&&!me?`<span class="wtpa">${m.guest?"":`<button type="button" class="btn sm ghost" data-wt="mkhost" data-nick="${esc(m.nick)}" title="Make ${esc(m.nick)} the host">Make host</button>`}<button type="button" class="btn sm ghost icon" data-wt="kick" data-nick="${esc(m.nick)}" title="Remove ${esc(m.nick)} from the room" aria-label="Remove ${esc(m.nick)} from the room">${svg("x",14)}</button></span>`:""}</div>`}).join("")
   +(r.amHost?`<div class="wtpf"><button type="button" class="btn sm ghost" data-wt="end">End the room</button></div>`:`<p class="xs muted wtpf">${esc(r.host.split("@")[0])} plays and pauses; your volume is yours.</p>`);
  if(!el.dataset.vw){el.dataset.vw="1";el.addEventListener("contextmenu",e=>{const row=e.target.closest(".wtpr[data-vsess]");if(!row||typeof mbMenu!=="function")return;e.preventDefault();mbMenu(+row.dataset.vsess,e.clientX,e.clientY)})}}
@@ -728,8 +730,14 @@ function wtPeople(W,force){const el=W.box.querySelector(".wtpeople");if(!el||!W.
 async function wtChatLoop(W){const ch=W.room.chan,log=W.box.querySelector(".wtlog");
  while(!W.closed){let r;try{r=await api(`/api/chat?since=${W.seq}&wait=${W.seq?1:0}&chans=${encodeURIComponent(ch)}&device=${encodeURIComponent(S.me.node)}`,undefined,undefined,wtHub())}catch(e){if(W.closed)return;await new Promise(ok=>setTimeout(ok,3000));continue}
   if(W.closed)return;W.seq=r.seq;const add=(r.msgs||[]).filter(m=>m.chan===ch);if(!add.length)continue;
-  W.msgs=W.msgs.concat(add).slice(-300);const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
-  log.innerHTML=W.msgs.map(m=>m.kind==="join"||m.kind==="part"?`<p class="xs muted">${esc(m.nick)} ${m.kind==="join"?"joined":"left"}</p>`:m.kind==="topic"?`<p class="xs muted">${esc(m.text)}</p>`:`<p class="small"><b>${esc(m.nick.split("@")[0])}</b>${m.kind==="action"?" "+esc(m.text):": "+esc(m.text)}</p>`).join("");if(end)log.scrollTop=log.scrollHeight}}
+  W.msgs=wtChatMerge(W.msgs,add);wtChatDraw(W,log)}}
+// a "delete" line takes the one it names out of the view
+function wtChatMerge(had,add){const gone=new Set(add.filter(m=>m.kind==="delete").map(m=>+m.text));return had.concat(add).filter(m=>m.kind!=="delete"&&!gone.has(m.seq)).slice(-300)}
+function wtChatDraw(W,log){const end=log.scrollHeight-log.scrollTop-log.clientHeight<60,del=chatCanDelete();
+ log.innerHTML=W.msgs.map(m=>m.kind==="join"||m.kind==="part"?`<p class="xs muted">${esc(m.nick)} ${m.kind==="join"?"joined":"left"}</p>`:m.kind==="topic"?`<p class="xs muted">${VK.links(m.text)}</p>`:`<p class="small"><b>${esc(m.nick.split("@")[0])}</b>${m.kind==="action"?" ":": "}${VK.links(m.text)}${del?` <button type="button" class="chdel" data-wtdel="${m.seq}" title="Delete this message for everyone" aria-label="Delete message">${svg("trash",13)}</button>`:""}</p>`).join("");if(end)log.scrollTop=log.scrollHeight
+ log.onclick=async e=>{const b=e.target.closest("[data-wtdel]");if(!b)return;e.preventDefault();const seq=+b.dataset.wtdel,m=W.msgs.find(x=>x.seq===seq);if(!m)return;
+  if(!await confirmDo(`Delete ${esc(m.nick.split("@")[0])}'s message for everyone?<br><span class="small muted">${esc(m.text.slice(0,140))}</span>`,"Delete",true))return;
+  try{await api("/api/chat?seq="+seq+"&device="+encodeURIComponent(S.me.node),"DELETE",undefined,wtHub());W.msgs=W.msgs.filter(x=>x.seq!==seq);wtChatDraw(W,log)}catch(x){toast(x.message)}}}
 
 // voice: the cluster's Mumble server, in a channel named after the room, with the push-to-talk
 // or open-microphone choice made for voice (Settings in the bar changes it)
@@ -783,7 +791,7 @@ function wtVoicePeople(force){const el=document.querySelector("#wtvoice .wtvppl"
  const now=Date.now(),me=MB.users[MB.me]||{};
  const us=Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)).sort((a,b)=>String(a.name).localeCompare(b.name));
  if(WTV.open&&!us.some(u=>u.session===WTV.open))WTV.open=0;
- const talk=u=>u.session===MB.me?(MB.open?!!MB.vadOn||MB.held:MB.tx):MB.talk[u.session]>now;
+ const talk=mbTalking;
  const sig=us.map(u=>u.session+(talk(u)?"T":"")+(u.selfMute||u.mute?"m":"")+(u.selfDeaf||u.deaf?"d":"")+(u.ptt?"p":"")+Math.round(+u.latency||0)+":"+(u.session===MB.me?100:Math.round(VK.vol(u.name)*100))+(VK.lmute(u.name)?"L":"")+u.name).join("|")+"|o:"+WTV.open;
  if(!force&&el.dataset.sig===sig)return;el.dataset.sig=sig;
  el.innerHTML=us.map(u=>{const t=talk(u),m=u.selfMute||u.mute,d=u.selfDeaf||u.deaf,isMe=u.session===MB.me,[n,dv]=String(u.name).split("@");

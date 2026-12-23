@@ -54,6 +54,11 @@ const (
 	// 1.0: the sound of a shared screen (20 ms Opus, stereo): [data] in, [session 4][data] out.
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
 	mShareAudio = 203
+	// chat messages carry an id (field usTextID) so an administrator can delete one.
+	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
+	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
+	mTextIDs    = 204
+	mTextDelete = 205
 )
 
 // UserState fields of our own: push to talk (bool), latency in ms, the codec of the screen
@@ -63,6 +68,8 @@ const (
 	usLatency = 102
 	usShare   = 103
 	usGuestBy = 104
+	usTextID  = 101 // TextMessage: the line's id
+	usTextRef = 102 // TextMessage from a client: its own number for the line, sent back with the id
 	usCam     = 105 // after 1.0.5: what is shared is a webcam, not the screen
 )
 
@@ -98,6 +105,7 @@ type mumbleSess struct {
 	share      string               // 0.9.5: the codec of the screen they share, "" when not sharing
 	cam        bool                 // the picture shared is a webcam, not the screen
 	video      bool                 // 0.9.5: shows screen shares
+	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
 	vout       chan []byte          // screen-share frames: dropped, never queued, when full
@@ -112,6 +120,7 @@ type mumbleServer struct {
 	mu    sync.Mutex
 	next  uint32
 	nextC uint32
+	texts uint64 // the last chat message id given out
 	sess  map[uint32]*mumbleSess
 	chans map[uint32]*mumbleChan
 }
@@ -120,7 +129,7 @@ type mumbleServer struct {
 var mumbleRooms = []string{"Room 1", "Room 2", "Room 3"}
 
 func newMumbleServer(a *App) *mumbleServer {
-	ms := &mumbleServer{a: a, next: 1, nextC: 1, sess: map[uint32]*mumbleSess{},
+	ms := &mumbleServer{a: a, next: 1, nextC: 1, texts: uint64(time.Now().UnixMilli()), sess: map[uint32]*mumbleSess{},
 		chans: map[uint32]*mumbleChan{0: {id: 0, name: "Lobby"}}}
 	for i, n := range mumbleRooms {
 		ms.chans[ms.nextC] = &mumbleChan{id: ms.nextC, parent: 0, name: n}
@@ -609,6 +618,12 @@ func (ms *mumbleServer) serve(c net.Conn) {
 			ms.userChange(s, b)
 		case mTextMessage:
 			ms.text(s, b)
+		case mTextIDs:
+			ms.mu.Lock()
+			s.textIDs = true
+			ms.mu.Unlock()
+		case mTextDelete:
+			ms.deleteText(s, b)
 		case mChannelState:
 			ms.makeChannel(s, b)
 		case mChannelRemove:
@@ -832,8 +847,11 @@ func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
 	var to []uint32
 	var chans []uint32
 	msg := ""
+	ref := uint64(0)
 	for _, f := range pbRead(b) {
 		switch f.n {
+		case usTextRef:
+			ref = f.v
 		case 2:
 			to = append(to, uint32(f.v))
 		case 3, 4:
@@ -854,7 +872,11 @@ func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
 	for _, x := range chans {
 		out = out.uint(3, uint64(x))
 	}
-	out = out.str(5, msg)
+	ms.texts++
+	out = out.str(5, msg).uint(usTextID, ms.texts)
+	if s.textIDs {
+		s.queue(mTextIDs, pbuf{}.uint(1, ms.texts).uint(2, ref))
+	}
 	for id, o := range ms.sess {
 		if id == s.id {
 			continue
@@ -868,6 +890,31 @@ func (ms *mumbleServer) text(s *mumbleSess, b []byte) {
 		}
 		if hit {
 			o.queue(mTextMessage, out)
+		}
+	}
+}
+
+// deleteText: an administrator takes a chat line away from everyone who got it. The server
+// keeps no history, so it only has to tell the pages that show it.
+func (ms *mumbleServer) deleteText(s *mumbleSess, b []byte) {
+	id := uint64(0)
+	for _, f := range pbRead(b) {
+		if f.n == 1 {
+			id = f.v
+		}
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if !s.mod {
+		s.queue(mPermDenied, pbuf{}.str(4, "only an administrator can delete messages"))
+		return
+	}
+	if id == 0 || id > ms.texts {
+		return
+	}
+	for _, o := range ms.sess {
+		if o.textIDs {
+			o.queue(mTextDelete, pbuf{}.uint(1, id))
 		}
 	}
 }

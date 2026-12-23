@@ -50,3 +50,9 @@
 - A tunnel that does not start is said plainly above the direct link.
 - Pages opened from sent links show the activity name, not Action Tunnel; the top voice room is "Lobby".
 - Voice guest page fits phone screens.
+
+## Voice and Watch Together chat
+
+- Web addresses in chat are links that open in your browser: IRC chat, voice chat and Watch Together, in the apps, on the web and on the guest pages.
+- The master and accounts that manage users can delete a message in voice chat and in a Watch Together room's chat (the bin next to it; on Android, hold the message). It goes from everyone's screen, guests included.
+- Watch Together: your own name now lights up in "In the room" while you talk.

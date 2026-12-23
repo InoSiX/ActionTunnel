@@ -100,6 +100,8 @@ data class VoiceMsg(
     val from: String, val text: String, val sys: Boolean = false,
     val private: Boolean = false, val to: String = "", val mine: Boolean = false,
     val at: Long = System.currentTimeMillis(),
+    val id: Long = 0, // the server's number for the line (an administrator deletes by it)
+    val ref: Long = 0, // our own number for a line we sent, until the server says its id
 )
 
 /** Where the next chat message goes: a channel, or one person (a private message). */
@@ -343,10 +345,15 @@ object NativeVoice {
             "text" -> if (m.s("text").isNotBlank()) {
                 val from = if (m.b("welcome")) "" else m.s("from")
                 if (from.isNotEmpty() && VoicePeople.ignored(from)) return
-                val msg = VoiceMsg(from, plain(m.s("text")), sys = m.b("welcome"), private = m.b("private"))
+                val msg = VoiceMsg(from, plain(m.s("text")), sys = m.b("welcome"), private = m.b("private"), id = m.optLong("id"))
                 log.add(msg); trim()
                 if (!m.b("welcome")) { unread++; VoiceNotify.message(msg) }
             }
+            "textid" -> {
+                val i = log.indexOfFirst { it.ref == m.optLong("ref") && it.mine && it.id == 0L }
+                if (i >= 0) log[i] = log[i].copy(id = m.optLong("id"))
+            }
+            "textdel" -> log.removeAll { it.id == m.optLong("id") }
             "notice" -> note(m.s("text"))
             "pong" -> { val d = System.currentTimeMillis() - m.optDouble("ts", 0.0).toLong(); if (d in 0..59_999) rtt = if (rtt == 0L) d else (rtt * 3 + d * 2) / 5 }
             "lat" -> srv = m.optLong("server")
@@ -445,18 +452,22 @@ object NativeVoice {
 
     // ---- what the person does ----
     fun join(chan: Long) = send(jobj("t" to "join", "channel" to chan))
+    /** The master or an account that manages users may delete anyone's message. */
+    val moderator get() = rootPerms and VP_MOVE != 0L
+    fun deleteText(id: Long) = send(jobj("t" to "textdel", "id" to id))
+    private var textRef = 0L
     /** Sends to the chat target: the current channel, another channel, or one person. */
     fun say(t: String) {
         val esc = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
         val tg = target
         val myName = users[me]?.s("name") ?: "me"
         if (tg.session != 0L) {
-            send(jobj("t" to "text", "text" to esc, "session" to tg.session))
-            log.add(VoiceMsg(myName, t, private = true, to = tg.name, mine = true))
+            send(jobj("t" to "text", "text" to esc, "session" to tg.session, "ref" to ++textRef))
+            log.add(VoiceMsg(myName, t, private = true, to = tg.name, mine = true, ref = textRef))
         } else {
             val ch = if (tg.chan >= 0) tg.chan else myChannel()
-            send(jobj("t" to "text", "text" to esc, "channel" to ch))
-            log.add(VoiceMsg(myName, t, to = if (ch != myChannel()) chanName(ch).ifEmpty { "Root" } else "", mine = true))
+            send(jobj("t" to "text", "text" to esc, "channel" to ch, "ref" to ++textRef))
+            log.add(VoiceMsg(myName, t, to = if (ch != myChannel()) chanName(ch).ifEmpty { "Root" } else "", mine = true, ref = textRef))
         }
         trim()
     }

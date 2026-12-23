@@ -9,6 +9,7 @@
 <style>
 :root{--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80}
 @media (prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--raised:#eef1f6;--line:#dde2ea;--text:#1b1f27;--muted:#5f6b7c}}
+.chlink{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 main{max-width:920px;margin:0 auto;padding:16px}
 h1{font-size:20px;margin:4px 0 2px}.muted{color:var(--muted)}.small{font-size:13px}.xs{font-size:12px}.crit{color:var(--crit)}
@@ -106,12 +107,19 @@ function draw(){
  renderMsgs();
 }
 
+// web addresses in a line open in a browser (as VK.links in voice-kit.js)
+const links=t=>String(t??"").split(/((?:https?:\/\/|\bwww\.)[^\s<>"]+)/gi).map((p,i)=>{if(!(i%2))return esc(p);
+ let u=p,tail="";const n=c=>u.split(c).length-1;
+ while(u&&(/[.,;:!?'*]$/.test(u)||u.endsWith(")")&&n(")")>n("(")||u.endsWith("]")&&n("]")>n("["))){tail=u.slice(-1)+tail;u=u.slice(0,-1)}
+ if(/^(https?:\/\/|www\.)$/i.test(u))return esc(p);
+ return `<a class="chlink" href="${esc(/^www\./i.test(u)?"https://"+u:u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`+esc(tail)}).join("");
 function renderMsgs(){
  const log=$("#log");if(!log)return;
  const end=log.scrollHeight-log.scrollTop-log.clientHeight<60;
- log.innerHTML=C.msgs.filter(m=>m.kind!=="delete").map(m=>{
+ const gone=new Set(C.msgs.filter(m=>m.kind==="delete").map(m=>+m.text));
+ log.innerHTML=C.msgs.filter(m=>m.kind!=="delete"&&!gone.has(m.seq)).map(m=>{
   const who=esc((m.nick||"").split("@")[0]);
-  return m.kind==="msg"?`<p class="small"><b>${who}</b>: ${esc(m.text)}</p>`:m.kind==="action"?`<p class="small"><i>* ${who} ${esc(m.text)}</i></p>`:`<p class="xs muted">${who} ${esc(m.text)}</p>`;
+  return m.kind==="msg"?`<p class="small"><b>${who}</b>: ${links(m.text)}</p>`:m.kind==="action"?`<p class="small"><i>* ${who} ${links(m.text)}</i></p>`:`<p class="xs muted">${who} ${esc(m.text)}</p>`;
  }).join("")||'<p class="small muted">No messages yet. Say hello.</p>';
  if(end)log.scrollTop=log.scrollHeight;
  const p=$("#ppl");if(p)p.innerHTML=C.members.map(n=>`<div>${esc(n)}</div>`).join("");

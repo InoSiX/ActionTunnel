@@ -521,8 +521,11 @@ func (m *mumbleConn) reader() error {
 		case mTextMessage:
 			var actor uint64
 			text, private := "", false
+			id := uint64(0)
 			for _, f := range pbRead(b) {
 				switch f.n {
+				case usTextID:
+					id = f.v
 				case 1:
 					actor = f.v
 				case 2:
@@ -537,7 +540,22 @@ func (m *mumbleConn) reader() error {
 				name, _ = u["name"].(string)
 			}
 			m.mu.Unlock()
-			m.out(map[string]any{"t": "text", "from": name, "session": actor, "text": text, "private": private})
+			m.out(map[string]any{"t": "text", "from": name, "session": actor, "text": text, "private": private, "id": id})
+		case mTextIDs, mTextDelete: // our own server only
+			id, ref := uint64(0), uint64(0)
+			for _, f := range pbRead(b) {
+				switch f.n {
+				case 1:
+					id = f.v
+				case 2:
+					ref = f.v
+				}
+			}
+			if t == mTextDelete {
+				m.out(map[string]any{"t": "textdel", "id": id})
+			} else {
+				m.out(map[string]any{"t": "textid", "id": id, "ref": ref})
+			}
 		case mPermDenied:
 			why := ""
 			for _, f := range pbRead(b) {
@@ -733,6 +751,8 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Parent   uint32  `json:"parent"`  // 0.8.7: mkchan under this channel (else Root)
 				TS       float64 `json:"ts"`      // 0.9.5: ping
 				RTT      float64 `json:"rtt"`     // 0.9.5: the page's last measured round trip (ms)
+				ID       uint64  `json:"id"`      // "textdel": the chat line
+				Ref      uint64  `json:"ref"`     // "text": the page's own number for the line
 			}
 			if json.Unmarshal([]byte(txt), &in) != nil {
 				continue
@@ -791,6 +811,9 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 						}
 					}
 				}()
+				if local {
+					mc.send(mTextIDs, nil)
+				}
 				go mc.pinger()
 				go func(m *mumbleConn) {
 					err := m.reader()
@@ -800,12 +823,16 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 					}
 					sendJSON(map[string]any{"t": "closed", "text": msg})
 				}(mc)
+			case "textdel":
+				if mc != nil && in.ID != 0 {
+					mc.send(mTextDelete, pbuf{}.uint(1, in.ID))
+				}
 			case "text":
 				if mc != nil && strings.TrimSpace(in.Text) != "" {
 					if in.Session != 0 {
-						mc.send(mTextMessage, pbuf{}.uint(2, uint64(in.Session)).str(5, in.Text))
+						mc.send(mTextMessage, pbuf{}.uint(2, uint64(in.Session)).str(5, in.Text).uint(usTextRef, in.Ref))
 					} else {
-						mc.send(mTextMessage, pbuf{}.uint(3, uint64(in.Channel)).str(5, in.Text))
+						mc.send(mTextMessage, pbuf{}.uint(3, uint64(in.Channel)).str(5, in.Text).uint(usTextRef, in.Ref))
 					}
 				}
 			case "join":

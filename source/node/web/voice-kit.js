@@ -12,6 +12,14 @@ VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:tr
 VK.cfgSave=()=>{try{localStorage.setItem("at_vkc",JSON.stringify(VK.cfg))}catch(e){}};
 VK.asset=p=>window.AT_BASE?window.AT_BASE+"?p=/assets/"+p:"/assets/"+p;
 VK.esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+// chat text as safe HTML, with web addresses (http, https, www.) as links that open in a browser.
+// Punctuation that only ends the sentence, or closes a bracket around the address, stays outside.
+VK.links=t=>String(t??"").split(/((?:https?:\/\/|\bwww\.)[^\s<>"]+)/gi).map((p,i)=>{if(!(i%2))return VK.esc(p);
+ let u=p,tail="";const n=c=>u.split(c).length-1;
+ while(u&&(/[.,;:!?'*]$/.test(u)||u.endsWith(")")&&n(")")>n("(")||u.endsWith("]")&&n("]")>n("["))){tail=u.slice(-1)+tail;u=u.slice(0,-1)}
+ if(/^(https?:\/\/|www\.)$/i.test(u))return VK.esc(p);
+ return `<a class="chlink" href="${VK.esc(/^www\./i.test(u)?"https://"+u:u)}" target="_blank" rel="noopener noreferrer">${VK.esc(u)}</a>`+VK.esc(tail)}).join("");
+(()=>{const st=document.createElement("style");st.textContent=".chlink{color:var(--accent,#5b8cff);text-decoration:underline;overflow-wrap:anywhere;pointer-events:auto}";document.head.appendChild(st)})();
 
 // ---- each person's volume, kept by name (so it stays when they come back) ----
 VK.k=n=>String(n||"").toLowerCase();
