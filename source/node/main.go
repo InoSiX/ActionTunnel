@@ -391,12 +391,17 @@ func main() {
 	pushOnly := flag.Bool("push-gateway", false, "run only the push gateway (for a server outside the home)")
 	pushKey := flag.String("push-key", "", "push key shown in Settings > Notifications (push gateway mode)")
 	showVer := flag.Bool("version", false, "print the version")
+	vncHelper := flag.String("vnc-helper", "", "serve one VNC viewer from this desktop session (used by the service)")
 	showCode := flag.Bool("show-code", false, "show the first-time setup code (administrator)")
 	recLocal := flag.Bool("recover-local", false, "lost the recovery card: a code to ask for a new one on this Cluster Master (administrator)")
 	cgi := flag.Bool("cgi", false, "relay one request from the Synology DSM window (used by the package)")
 	wizard := flag.Bool("firstrun-from-env", false, "store the Synology install wizard's answers (used by the package)")
 	dsmHelper := flag.Bool("dsm-helper", false, "run the privileged Synology DSM folder/ACL helper (started as root via Task Scheduler)")
 	flag.Parse()
+	if *vncHelper != "" {
+		vncRunHelper(*vncHelper)
+		return
+	}
 	if *cgi || strings.HasSuffix(os.Args[0], ".cgi") {
 		runCGI(*dataDir)
 		return
@@ -1119,6 +1124,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/deploy/dl", a.hDeployDownload)
 	m.HandleFunc("GET /api/public/packages", a.hPublicPackages)
 	m.HandleFunc("GET /api/vnc/packages", site("", a.hVNCPackages))
+	m.HandleFunc("GET /api/vnc/ws", site("", a.hVNCWeb)) // the in-browser VNC screen (vncweb.go)
 	m.HandleFunc("GET /api/inbox", site("", a.hInbox))
 	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))

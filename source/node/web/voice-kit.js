@@ -62,7 +62,10 @@ VK.latCls=ms=>ms<100?"good":ms<250?"warn":"crit";
 VK.latHTML=ms=>ms?`<span class="vklat ${VK.latCls(ms)}" title="Latency: ${ms} ms">${ms} ms</span>`:"";
 
 // ---- marks next to a name: push to talk, sharing the screen, latency ----
-VK.marks=u=>(u.ptt?`<span class="vkpill" title="Talks by push to talk">PTT</span>`:"")+(u.share?`<span class="vkpill vkscr" title="Sharing their screen or camera">Screen</span>`:"")+VK.latHTML(+u.latency||0);
+VK.marks=u=>(u.ptt?`<span class="vkpill" title="Talks by push to talk">PTT</span>`:"")+(u.share?`<span class="vkpill vkscr" title="Sharing their ${u.cam?"webcam":"screen"}">${u.cam?"Webcam":"Screen"}</span>`:"")+VK.latHTML(+u.latency||0);
+
+// what a person shares, as words for their picture
+VK.what=u=>u&&u.cam?"webcam":"screen";
 
 // ---- the right-click menu on a person ----
 // items: {label, fn, cls} · null (a line) · {vol:name} (a volume slider)
@@ -76,7 +79,7 @@ VK.menu=(x,y,title,items)=>{VK.menuClose();const m=document.createElement("div")
 document.addEventListener("pointerdown",e=>{if(!e.target.closest("#vkmenu"))VK.menuClose()});addEventListener("blur",VK.menuClose);
 // the parts of the menu every page has: volume, mute for me, the shared screen
 VK.personItems=(u,redraw)=>{const it=[{vol:u.name},{label:VK.lmute(u.name)?"Unmute for me":"Mute for me",fn:()=>{VK.setPref(u.name,{m:!VK.lmute(u.name)});redraw()}},{label:"Volume back to 100%",fn:()=>{VK.setPref(u.name,{v:1});redraw()}}];
- if(u.share)it.push({label:VK.hidden[u.session]?"Show their screen":"Hide their screen",fn:()=>{VK.hidden[u.session]=!VK.hidden[u.session];redraw()}});
+ if(u.share)it.push({label:(VK.hidden[u.session]?"Show":"Hide")+" their "+VK.what(u),fn:()=>{VK.hidden[u.session]=!VK.hidden[u.session];redraw()}});
  const lat=+u.latency||0;it.push({sub:[lat?`Latency ${lat} ms`:"",u.ptt?"Push to talk":"Voice activated or open microphone"].filter(Boolean).join(" · ")});return it};
 
 // ---- screen sharing ----
@@ -159,7 +162,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    error:e=>{console.warn("encoder",e);VK.noteErr("share-enc",(e&&e.message)||e);if(S2.stopped)return;const now=performance.now();
     if(now-S2.encErrAt>5000){S2.encErrAt=now;try{S2.enc&&S2.enc.close()}catch(_){}S2.enc=null;S2.key=true;return} // recover once from transient iOS tab-switch encoder reset
     VK.shareStop()}});
-  S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec})}};
+  S2.enc.configure(cfg);S2.w=w;S2.h=h;S2.key=true;if(cfg.codec!==S2.codec){S2.codec=cfg.codec;send({t:"share",name:cfg.codec,cam})}};
  const frame=async f=>{if(S2.stopped||S2.busy){try{f.close()}catch(_){}return}S2.busy=true;let src=f,extra=null;
   try{if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(!f.displayWidth||!f.displayHeight)return;
@@ -339,19 +342,19 @@ VK.sync=(box,users,me,chan,send)=>{VK.send=send;VK.last=box?{box,users,me,chan,s
  const on=want.length>0;if(on!==VK.want){VK.want=on;send({t:"video",on,audio:true})}
  VK.sndKeep(want);
  VK.popNote(want);const tiles=want.filter(u=>!VK.pops[u.name]);
- for(const s of Object.keys(VK.views)){const u=users[s];if(!tiles.includes(u)||VK.views[s].codec!==u.share){const v=VK.views[s];try{v.dec&&v.dec.close()}catch(e){}VK.maxDrop(v.el);delete VK.views[s]}}
+ for(const s of Object.keys(VK.views)){const u=users[s];if(!tiles.includes(u)||VK.views[s].codec!==u.share||VK.views[s].cam!==!!u.cam){const v=VK.views[s];try{v.dec&&v.dec.close()}catch(e){}VK.maxDrop(v.el);delete VK.views[s]}}
  box.querySelectorAll(".vkvout").forEach(el=>{if(!want.some(u=>VK.pops[u.name]&&u.name===el.dataset.name))el.remove()});
  for(const u of want){if(!VK.pops[u.name]||box.querySelector(`.vkvout[data-name="${CSS.escape(u.name)}"]`))continue;const el=document.createElement("div");el.className="vkvout";el.dataset.name=u.name;
-  el.innerHTML=`<span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s screen is in its own window</span><button type="button" class="btn sm ghost">Show it here</button>`;
+  el.innerHTML=`<span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)} is in its own window</span><button type="button" class="btn sm ghost">Show it here</button>`;
   el.querySelector("button").onclick=()=>{VK.bcPost({t:"close",name:u.name});delete VK.pops[u.name];VK.resync()};box.appendChild(el)}
  for(const u of tiles){if(VK.views[u.session])continue;const el=document.createElement("div");el.className="vkv";
-  el.innerHTML=`<canvas></canvas><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s screen</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their screen in a window of its own" aria-label="Pop out">⧉</button>`:""}<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="100" value="${Math.round((VK.sndVol[u.session]==null?1:VK.sndVol[u.session])*100)}" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
+  el.innerHTML=`<canvas></canvas><div class="vkvbar"><span class="vkvn">${VK.esc(String(u.name).split("@")[0])}'s ${VK.what(u)}</span>${VK.popFn?`<button type="button" data-vk="pop" title="Pop out: their ${VK.what(u)} in a window of its own" aria-label="Pop out">⧉</button>`:""}${u.cam?"":`<button type="button" data-vk="snd" title="Their screen's sound: click to turn it off or on here" aria-label="Screen sound">${VK.sndOff[u.session]?"🔇":"🔊"}</button><input type="range" class="vksvol" data-vk="svol" min="0" max="100" value="${Math.round((VK.sndVol[u.session]==null?1:VK.sndVol[u.session])*100)}" aria-label="Screen sound volume" title="Screen sound volume">`}<button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button><button type="button" data-vk="hide" title="Hide (right-click their name to show it again)" aria-label="Hide">✕</button></div><div class="vkvwait">${VK.canView()?"Waiting for the picture…":"This browser cannot show shared screens."}</div>`;
   const bar=el.querySelector(".vkvbar");bar.ondblclick=e=>e.stopPropagation();
   if(VK.popFn)el.querySelector('[data-vk="pop"]').onclick=()=>{VK.maxExit(el);VK.pops[u.name]=Date.now();VK.popFn(u.name);VK.resync()};
-  const v=VK.views[u.session]={el,cv:el.querySelector("canvas"),codec:u.share,wait:true,ts:0};
+  const v=VK.views[u.session]={el,cv:el.querySelector("canvas"),codec:u.share,cam:!!u.cam,wait:true,ts:0};
   el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};
   el.querySelector('[data-vk="hide"]').onclick=()=>{VK.maxExit(el);VK.hidden[u.session]=true;VK.sync(box,users,me,chan,send)};
-  el.querySelector('[data-vk="snd"]').onclick=e=>{const s=u.session;VK.sndOff[s]=!VK.sndOff[s];if(VK.sndOff[s])VK.sndDrop(String(s));else VK.unlock();e.currentTarget.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};
+  if(!u.cam)el.querySelector('[data-vk="snd"]').onclick=e=>{const s=u.session;VK.sndOff[s]=!VK.sndOff[s];if(VK.sndOff[s])VK.sndDrop(String(s));else VK.unlock();e.currentTarget.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};
   const sv=el.querySelector('[data-vk="svol"]');if(sv){sv.oninput=e=>{e.stopPropagation();const s=u.session,val=+e.target.value/100;VK.sndVol[s]=val;VK.sndOff[s]=val<=0;VK.unlock();const sb=el.querySelector('[data-vk="snd"]');if(sb)sb.textContent=VK.sndOff[s]?"🔇":"🔊";VK.apply()};sv.onclick=e=>e.stopPropagation();sv.ondblclick=e=>e.stopPropagation()}
   el.ondblclick=()=>VK.fullToggle(el);
   box.appendChild(el);VK.viewDec(u.session);send({t:"vkey",session:u.session})}
@@ -375,13 +378,15 @@ VK.sharer=name=>{const L=VK.last;if(!L)return null;return Object.values(L.users)
 VK.bcIn=m=>{if(!m.name||m.viewer!==true||!VK.last)return;const u=VK.sharer(m.name);
  if(m.t==="hello"){const isNew=!VK.pops[m.name];VK.pops[m.name]=Date.now();if(isNew){VK.popLive[m.name]=false;VK.resync()}if(u&&(isNew||m.key))VK.send({t:"vkey",session:u.session});if(!u)VK.bcPost({t:"gone",name:m.name})}
  else if(m.t==="bye"){if(VK.pops[m.name]){delete VK.pops[m.name];VK.resync()}}};
-VK.popFwd=(s,key,data)=>{const L=VK.last;if(!L||!VK.bc)return;const u=L.users[s];if(!u||!VK.pops[u.name])return;VK.bcPost({t:"f",name:u.name,codec:u.share,key:!!key,data:data.slice()})};
+VK.popFwd=(s,key,data)=>{const L=VK.last;if(!L||!VK.bc)return;const u=L.users[s];if(!u||!VK.pops[u.name])return;VK.bcPost({t:"f",name:u.name,codec:u.share,cam:!!u.cam,key:!!key,data:data.slice()})};
 // tell windows whose person stopped sharing (or left the channel)
 VK.popNote=want=>{for(const n of new Set([...Object.keys(VK.popLive),...want.filter(u=>VK.pops[u.name]).map(u=>u.name)])){const u=want.find(x=>x.name===n),live=!!u;if(live!==!!VK.popLive[n]){VK.popLive[n]=live;if(!live)VK.bcPost({t:"gone",name:n});else if(VK.send)VK.send({t:"vkey",session:u.session})}}};
 // the window's side: el holds a canvas and a .vkvwait line
 VK.popView=(el,name)=>{const P={cv:el.querySelector("canvas"),w:el.querySelector(".vkvwait"),dec:null,codec:"",wait:true,ts:0,got:false},who=VK.esc(String(name).split("@")[0]);
  if(!VK.canView()){P.w.textContent="This browser cannot show shared screens.";return}
  if(typeof BroadcastChannel==="undefined"){P.w.textContent="This browser cannot show a shared screen in its own window.";return}
+ // the title says whether this is their screen or their webcam (known once pictures arrive)
+ const label=cam=>{if(!!cam===!!VK.popCam)return;VK.popCam=!!cam;const t=el.querySelector(".vkvn");if(t)t.textContent=String(name).split("@")[0]+"'s "+(cam?"webcam":"screen");if(typeof popShell==="function"&&typeof POP!=="undefined"&&POP)popShell()};
  const bc=new BroadcastChannel("at_vkshare"),say=(t,key)=>{try{bc.postMessage({t,name,viewer:true,key:!!key})}catch(e){}};
  const idle=t=>{el.classList.remove("live");P.got=false;P.cv.width=P.cv.width;P.w.innerHTML=t};
  const mk=codec=>{try{P.dec&&P.dec.close()}catch(e){}P.codec=codec;P.wait=true;P.ts=0;
@@ -389,9 +394,9 @@ VK.popView=(el,name)=>{const P={cv:el.querySelector("canvas"),w:el.querySelector
    error:()=>{P.dec=null;P.codec="";say("hello",true)}});
   try{P.dec.configure({codec,optimizeForLatency:true,hardwareAcceleration:"no-preference"})}catch(e){P.dec=null}};
  bc.onmessage=e=>{const m=e.data||{};if(m.name!==name||m.viewer)return;P.owner=Date.now();
-  if(m.t==="f"){if(!P.dec||P.dec.state==="closed"||m.codec!==P.codec)mk(m.codec);if(!P.dec)return;if(P.wait&&!m.key)return;P.wait=false;
+  if(m.t==="f"){label(m.cam);if(!P.dec||P.dec.state==="closed"||m.codec!==P.codec)mk(m.codec);if(!P.dec)return;if(P.wait&&!m.key)return;P.wait=false;
    try{P.dec.decode(new EncodedVideoChunk({type:m.key?"key":"delta",timestamp:(P.ts+=66666),data:m.data}))}catch(_){P.wait=true;say("hello",true)}}
-  else if(m.t==="gone"){try{P.dec&&P.dec.close()}catch(_){}P.dec=null;P.codec="";idle(`${who} is not sharing their screen right now. It shows here again when they do.`)}
+  else if(m.t==="gone"){try{P.dec&&P.dec.close()}catch(_){}P.dec=null;P.codec="";idle(`${who} is not sharing their ${VK.popCam?"webcam":"screen"} right now. It shows here again when they do.`)}
   else if(m.t==="close"){const w=typeof WV!=="undefined"&&WV;if(w)w.postMessage("win:close");else window.close()}};
  say("hello",true);const t=setInterval(()=>{say("hello");if(!P.got&&!P.owner)P.w.textContent=`Waiting for ${who}'s screen… Join voice in Action Tunnel to see it.`},2000);
  addEventListener("pagehide",()=>{clearInterval(t);say("bye")})};

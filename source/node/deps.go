@@ -229,6 +229,12 @@ func programFiles(rel ...string) bool {
 // program files or package, or anything accepting on port 5900).
 func depVNCServer() string {
 	name, _ := vncServer()
+	// Windows: Action Tunnel's own server answering does not mean TightVNC is installed
+	if runtime.GOOS == "windows" && name == "Action Tunnel VNC" {
+		if b := vncState().Builtin; b != nil {
+			return b.Other
+		}
+	}
 	return name
 }
 

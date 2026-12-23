@@ -50,7 +50,7 @@ function usbDraw(n){const box=$("#usbv");if(box===NOWHERE)return;const d=USB.dat
  usbLinks()}
 ACT.usbRefresh=()=>usbLoad(nodeById(S.node));
 ACT.usbShare=async(busid,b)=>{const target=USB.target[busid],dv=(USB.data.devices||[]).find(x=>x.busid===busid);if(!target||!dv)return;b.disabled=true;b.textContent="Connecting…";
- try{await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
+ try{const r=await nodeApi("/api/usb/share","POST",{busid,target,mode:USB.mode[busid]||dv.mode});usbHint(S.node,r.id,dv,target);toast(`${dv.name} is plugged in to ${nodeName(target)}`)}catch(e){toast(e.message,8000)}usbLoad(nodeById(S.node))};
 ACT.usbStop=async id=>{try{await nodeApi("/api/usb/share?id="+encodeURIComponent(id),"DELETE")}catch(e){toast(e.message,6000)}usbLoad(nodeById(S.node))};
 async function usbLinks(){const box=$("#ullist");if(box===NOWHERE)return;let r;try{r=await api("/api/usb/links")}catch(e){box.innerHTML=`<p class="small crit">${esc(e.message)}</p>`;return}
  const l=r.links||[];box.innerHTML=l.length?`<h4 class="lbl" style="margin-top:14px">Links in force</h4><div class="col" style="gap:8px">${l.map(g=>`<div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(g.label||"USB link")} → ${esc(g.targetName)}</span>
@@ -91,6 +91,7 @@ async function usbGather(target){const here=usbHereNode(),get=id=>api("/api/usb"
 // plugs one in; W is the window's own list (unplugged when it closes)
 async function usbPlug(src,dev,target,mode,W){const r=await api("/api/usb/share","POST",{busid:dev.busid,target,mode},src);
  if(W)W.mine.push({node:src,id:r.id,busid:dev.busid});
+ usbHint(src,r.id,dev,target);
  if(usbWinPref().again)usbAutoPut(target,l=>l.filter(x=>!(x.src===src&&x.vid===dev.vid&&x.pid===dev.pid)).concat([{src,vid:dev.vid,pid:dev.pid,mode,name:dev.name}]));
  return r}
 function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that computer"},tg=G.tg||{},sup=tg.support||{};
@@ -162,3 +163,27 @@ function usbWinClose(W){if(!W||!W.mine.length||!usbWinPref().unplug)return;
  for(const m of W.mine){const h={"X-AT":"1"};if(S.me&&m.node!==S.me.node)h["X-AT-Node"]=m.node;
   try{fetch("/api/usb/share?id="+encodeURIComponent(m.id),{method:"DELETE",headers:h,credentials:"same-origin",keepalive:true}).catch(()=>{})}catch(e){}}
  W.mine=[]}
+
+// A shared mouse or keyboard stops working on the computer it is plugged in to, so while one is
+// shared a see-through bar stays on screen with the way back: Ctrl+Alt+Shift+U (also caught from a
+// shared keyboard itself, usbip_chord.go) or the button.
+const USB_HINT={list:new Map(),el:null,t:0};
+function usbHint(src,id,dev,target){if(!id||dev.category!=="keyboard")return;
+ USB_HINT.list.set(id,{src,name:dev.name,target});usbHintDraw();
+ if(!USB_HINT.t)USB_HINT.t=setInterval(usbHintCheck,3000)}
+function usbHintDraw(){const H=USB_HINT;
+ if(!H.list.size){clearInterval(H.t);H.t=0;H.el&&H.el.remove();H.el=null;return}
+ if(!H.el){H.el=document.createElement("div");H.el.setAttribute("role","status");
+  H.el.style.cssText="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:10px;align-items:center;max-width:94vw;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(15,18,24,.62);color:#fff;font-size:13px;pointer-events:auto"}
+ (document.fullscreenElement||document.body).appendChild(H.el);
+ const v=[...H.list.values()];
+ H.el.innerHTML=`<span>${esc(v.map(x=>x.name).join(", "))} is on ${esc(nodeName(v[0].target))} · <b>Ctrl+Alt+Shift+U</b></span><button class="btn sm" type="button">Disconnect</button>`;
+ H.el.querySelector("button").onclick=usbHintStop}
+async function usbHintStop(){const l=[...USB_HINT.list];USB_HINT.list.clear();usbHintDraw();
+ for(const [id,x] of l){try{await api("/api/usb/share?id="+encodeURIComponent(id),"DELETE",undefined,x.src)}catch(e){}}
+ toast("Disconnected")}
+async function usbHintCheck(){for(const [id,x] of [...USB_HINT.list]){
+  try{const d=await api("/api/usb",undefined,undefined,x.src);if(!(d.sessions||[]).some(s=>s.id===id))USB_HINT.list.delete(id)}catch(e){}}
+ usbHintDraw()}
+addEventListener("keydown",e=>{if(USB_HINT.list.size&&e.ctrlKey&&e.altKey&&e.shiftKey&&e.code==="KeyU"){e.preventDefault();e.stopImmediatePropagation();usbHintStop()}},true);
+document.addEventListener("fullscreenchange",()=>{if(USB_HINT.el)usbHintDraw()});

@@ -534,14 +534,9 @@ body.popwin .awin.popfill .awh{cursor:default}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));grid-auto-rows:minmax(300px,1fr);gap:12px}
 .dbox{min-height:0}.dbox .dout{flex:1;min-height:90px;max-height:none;overflow:auto}.dbox .f.dnum{flex:0 0 104px}div.dout{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
 .shellc .shout{height:min(56vh,520px);max-height:none;background:#0b0d0f;color:#d6dde4;border-color:#1f262c;font-size:12.5px;line-height:1.4}
-<<<<<<< HEAD
 .rdbs{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.rdside{flex:0 0 30px;width:30px;display:flex;justify-content:center}.rdside>.icon{width:30px}.rdb{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}
 .rdsub{border-top:0;padding-top:0;min-height:30px}.rdseg{display:flex;flex:1 1 0;min-width:0;gap:2px;padding:2px;border:1px solid var(--line);border-radius:999px}.rdseg .btn{flex:1 1 0;min-width:0;justify-content:center;padding:2px 6px;min-height:26px;border-radius:999px}.rdk{flex:0 0 132px}.warnc{color:var(--warn)}
-.rdgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;align-items:start}.rdtile{padding:14px}.rdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-height:34px;border-top:1px solid var(--line);padding-top:6px}.rdk{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0;white-space:nowrap}
-=======
-.rdbs{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.rdside{flex:0 0 30px;width:30px;display:flex;justify-content:center}.rdside>.icon{width:30px}.rdb{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}.rdk{flex:0 0 132px}.warnc{color:var(--warn)}
 .rdgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:12px;align-items:start}.rdtile{padding:14px}.rdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-height:34px;border-top:1px solid var(--line);padding-top:6px}.rdk{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0;white-space:nowrap}
->>>>>>> 9d8dea4 (Layout pass: units stay with their numbers, no clipped or overlapping text on web and Android)
 .rdgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:minmax(124px,auto);gap:10px}.rdt{height:100%}.rdt .prow{margin-top:auto}
 .depgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));grid-auto-rows:minmax(112px,1fr);gap:12px}.depbox{height:100%}
 .fdevs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
@@ -860,6 +855,14 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .btn.xshare{margin-top:8px}
 /* Monitor on a phone */
 @media (max-width:700px){.ph .btn.monx{display:none}.ph .btn .monl{display:none}}
+/* the in-browser VNC screen (views-vnc.js) */
+.vncw{position:fixed;inset:0;z-index:70;background:var(--surface);display:flex;flex-direction:column}
+.vncbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
+.vncbar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vncbar select{width:auto;min-height:30px}
+.vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
+.vncmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:90vw;text-align:center}
+.vncmsg[hidden]{display:none}
+.vnckb{position:absolute;left:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0;border:0;resize:none}
 </style>
 </head>
 <body>
@@ -947,6 +950,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-qbit.js"></script>
 <script src="/assets/views-usage.js"></script>
 <script src="/assets/views-usb.js"></script>
+<script src="/assets/views-vnc.js"></script>
 <script src="/assets/views-watch.js"></script>
 <script src="/assets/views-pop.js"></script>
 <script src="/assets/views-xfer.js"></script>

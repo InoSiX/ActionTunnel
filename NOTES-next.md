@@ -2,3 +2,17 @@
 
 - Tools > Shell: Ctrl+V, Shift+Insert and right-click now paste into the terminal (before, only
   Ctrl+Shift+V did). Right-click copies instead when text is selected.
+- USB over IP: a shared mouse or keyboard shows a see-through bar with Disconnect; Ctrl+Alt+Shift+U (also on the shared keyboard itself) unplugs it on both ends.
+- USB over IP on Windows: fixed usbip-win2 retrying dropped or failed connections in the background (devices flickering in the USBip app), and unplug now only detaches its own port.
+- usbip-win2 installs without a desktop shortcut.
+
+- Remote Desktop and VNC from a browser: a computer that is in the cluster but showing another device's web page is no longer told it "is not on a device in the cluster". The message says which device served the page and has a button that opens this computer's own Action Tunnel page, where the connection can start.
+- VNC from the Windows app: the "VNC to …" window no longer appears after the viewer has connected to a Raspberry Pi still on 1.0.4.
+- VNC in the browser: in the Windows app and any browser, VNC (from the VNC **Connect** button or Remote desktop) now opens a screen inside the page, with nothing to install and no need for the computer's own page. It has Full screen, Ctrl+Alt+Del, a keyboard button for phones, Smooth / Eco for Raspberry Pis, and asks for a password where the VNC server wants one. **My VNC viewer** (in the Windows app and on a computer's own page) opens your installed viewer as before.
+- Windows PCs have Action Tunnel VNC built in too, so TightVNC is not needed. It shows every monitor, follows the sign-in screen and UAC prompts, and takes Ctrl+Alt+Del. Where no VNC server is installed it is on; where TightVNC (or another) is installed, that one keeps answering until you pick **Action Tunnel VNC** from the (i) next to VNC.
+
+## Remote Desktop page and Voice webcam label
+
+- Remote Desktop: the buttons are back in line (a leftover merge conflict in the page's styles had broken them in 1.0.5): each (i) is left of its buttons, buttons stretch evenly and a PC's screens share one row. Screens are shown as monitors, not the heartbeat line.
+- Voice: a shared webcam is labelled "webcam" ("Webcam" mark, "name's webcam") instead of "screen", and has no screen-sound buttons. Needs the Cluster Master and the sharer's device updated.
+- USB over IP: when the other device cannot plug a shared device in (for example a program here has it open), Use there now says so instead of reporting success.

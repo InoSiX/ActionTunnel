@@ -79,9 +79,9 @@ func (a *App) installUsbipWin(id string) (string, error) {
 		depKnownSet(id, true)
 		return "usbipd-win is installed: this PC can share its USB devices.", nil
 	}
-	if err := runOut(exec.Command(f, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-")); err != nil {
+	if err := runOut(exec.Command(f, "/VERYSILENT", "/MERGETASKS=!desktopicon", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-")); err != nil {
 		return "", errors.New("the usbip-win2 installer failed: " + err.Error())
 	}
 	depKnownSet(id, true)
-	return "usbip-win2 is installed: this PC can use USB devices from other devices.", nil
+	return "usbip-win2 is installed: this PC can use USB devices from other devices. Restart Windows to finish.", nil
 }

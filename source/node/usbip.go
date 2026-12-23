@@ -62,6 +62,7 @@ import (
 const (
 	usbModeLossless = "lossless"
 	usbModeLowLag   = "lowlag"
+	usbSettle       = 3 * time.Second
 )
 
 type usbModeSpec struct {
@@ -502,6 +503,7 @@ type usbStream struct {
 	done     chan struct{}
 	rx, tx   atomic.Int64
 	lastUsed atomic.Int64
+	chord    *usbChord // a shared keyboard's traffic is watched for the unplug keys
 }
 
 func newUsbStream(c io.ReadWriteCloser, r io.Reader) *usbStream {
@@ -517,6 +519,9 @@ func (s *usbStream) Read(b []byte) (int, error) {
 	n, err := s.r.Read(b)
 	if n > 0 {
 		s.rx.Add(int64(n))
+		if s.chord != nil {
+			s.chord.fromUser(b[:n])
+		}
 		s.lastUsed.Store(time.Now().Unix())
 	}
 	return n, err
@@ -526,6 +531,9 @@ func (s *usbStream) Write(b []byte) (int, error) {
 	n, err := s.ReadWriteCloser.Write(b)
 	if n > 0 {
 		s.tx.Add(int64(n))
+		if s.chord != nil {
+			s.chord.fromDevice(b[:n])
+		}
 		s.lastUsed.Store(time.Now().Unix())
 	}
 	return n, err
@@ -728,15 +736,31 @@ func (a *App) hUsbShare(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	st := newUsbStream(up, nil)
+	id := randHex(6)
+	if dev.Category == "keyboard" {
+		st.chord = &usbChord{hit: func() {
+			logf("usb: unplug keys pressed on %s", dev.Name)
+			go usbSessEnd(id)
+		}}
+	}
 	stop, err := usbExportLocal(st, dev.BusID)
 	if err != nil {
 		st.Close()
 		fail(w, 500, err.Error())
 		return
 	}
-	s := &usbSess{ID: randHex(6), Role: "export", BusID: dev.BusID, Name: dev.Name, Category: dev.Category, Mode: in.Mode,
+	s := &usbSess{ID: id, Role: "export", BusID: dev.BusID, Name: dev.Name, Category: dev.Category, Mode: in.Mode,
 		Peer: in.Target, PeerName: a.nodeNameOf(in.Target), By: c.Name, Since: time.Now().Unix(), st: st, stop: stop}
 	usbSessAdd(s)
+	// the other device plugs it in after answering; when that fails it just hangs up, so wait a
+	// moment and say so instead of reporting success
+	select {
+	case <-st.done:
+		logf("usb: %s could not use %s", s.PeerName, dev.Name)
+		fail(w, 502, fmt.Sprintf("%s could not plug in %s. A program on %s may have it open (games, Steam, a remote screen window): close it or replug the device, then try again.", s.PeerName, dev.Name, a.node.Name))
+		return
+	case <-time.After(usbSettle):
+	}
 	a.auditLog(c, "usb over ip", fmt.Sprintf("%s (%s) to %s, %s", dev.Name, dev.BusID, s.PeerName, usbMode(in.Mode).Name), true)
 	logf("usb: %s shares %s (%s) with %s (%s)", c.Name, dev.Name, dev.BusID, s.PeerName, in.Mode)
 	writeJSON(w, 200, map[string]any{"ok": true, "id": s.ID})
