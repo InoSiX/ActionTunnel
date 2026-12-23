@@ -19,3 +19,9 @@
 - Xbox controllers plugged in to a Windows PC: "Use there" in the Windows app sends them as a virtual Xbox 360 controller (read with XInput, so they work with the window in the background; "Keep sending when not focused" switch). The remote screen no longer sends the same controller a second time.
 - Controller links and the app show a drawing of the controller with the pressed buttons lit, and let you rearrange the buttons. The "keep this page in front" warning stands out.
 - USB over IP lists show drives, controllers and other input, security keys, card readers and dongles; everything else is under "More devices".
+
+## File Drop
+
+- Send: pick from the published folders of every device, not only the Cluster Master's drives (another device has to be on, and updated, while the guest downloads).
+- A tunnel Send link now closes 2 minutes after everything was sent even if the guest page never confirms it.
+- The upload page warns that the link closes after sending, and no longer offers to pick more files once it has closed.

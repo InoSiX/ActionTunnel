@@ -795,6 +795,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/peer/audit", a.peer(a.hPeerAudit))
 	m.HandleFunc("GET /api/peer/jobs", a.peer(a.hPeerJobs))
 	m.HandleFunc("GET /api/peer/dropactivity", a.peer(a.hPeerDropActivity))
+	m.HandleFunc("GET /api/peer/dropfs", a.peer(a.hPeerDropFS))
 	// local session helper (tray app)
 	m.HandleFunc("GET /api/local/helper", a.hHelperPoll)
 	m.HandleFunc("POST /api/local/clip", a.hLocalClip)

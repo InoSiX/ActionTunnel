@@ -474,7 +474,7 @@ VIEWS.drop = function (V) {
     const close = () => { d.close(); d.remove(); };
 
     d.innerHTML = `
-      <div class="dh"><h3>Send files from the Cluster Master</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
+      <div class="dh"><h3>Send files</h3><button class="btn icon ghost" data-x aria-label="Close">${svg("x")}</button></div>
       <div class="db col" style="gap:12px">
         <div class="col" style="gap:6px">
           <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
@@ -585,9 +585,9 @@ VIEWS.drop = function (V) {
       const entries = browseData && browseData.roots ? all : all.filter(sysFilter(nas));
       const hid = all.length - entries.length;
       d.querySelector("#shHid").textContent = hid ? `${hid} system folder${hid === 1 ? "" : "s"} hidden` : "";
-      d.querySelector("#shWhere").textContent = curPath || "Cluster Master Drives & Folders";
+      d.querySelector("#shWhere").textContent = (browseData && browseData.label) || curPath || "Shared folders and Cluster Master drives";
       d.querySelector("#shUp").disabled = !curPath;
-      d.querySelector("#shMk").disabled = !curPath;
+      d.querySelector("#shMk").disabled = !curPath || !!(browseData && browseData.published);
       if (!entries.length) {
         list.innerHTML = `<p class="empty small">No files or folders here.</p>`;
         return;
@@ -702,7 +702,7 @@ VIEWS.drop = function (V) {
             </div>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button class="btn pri" id="dropShareContent" title="Send files from the Cluster Master to someone with a link">${svg("up", 16)} Send</button>
+            <button class="btn pri" id="dropShareContent" title="Send files from a shared folder or the Cluster Master to someone with a link">${svg("up", 16)} Send</button>
             <button class="btn" id="dropNewLink" title="Make a link someone can use to send files to the Cluster Master">${svg("down", 16)} Receive</button>
           </div>
         </div>
