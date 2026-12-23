@@ -670,14 +670,16 @@ func (t *cdpTab) eval(ctx context.Context, js string, out any) error {
 
 // browserPage: what loading a page in the browser gave.
 type browserPage struct {
-	status int
-	final  *url.URL
-	body   []byte            // the page as the server sent it (saved, like a direct download)
-	dom    []byte            // the page after its scripts ran (searched for videos)
-	media  []*url.URL        // the main video first, no previews (1.0.3)
-	main   *url.URL          // what the page's own player plays
-	moved  map[string]string // address -> where it redirected (the signed link)
-	ctype  string
+	scripts []string   // userscripts that ran on it
+	asked   []*url.URL // files they asked to download
+	status  int
+	final   *url.URL
+	body    []byte            // the page as the server sent it (saved, like a direct download)
+	dom     []byte            // the page after its scripts ran (searched for videos)
+	media   []*url.URL        // the main video first, no previews (1.0.3)
+	main    *url.URL          // what the page's own player plays
+	moved   map[string]string // address -> where it redirected (the signed link)
+	ctype   string
 }
 
 // load opens a page like a person would: navigate with the referring page, wait for it to load
@@ -769,6 +771,22 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 		t.eval(ctx, videoRolesJS, &roles)
 	}
 	p := &browserPage{moved: map[string]string{}}
+	// userscripts get a moment to finish, and say what they asked to download
+	var us struct {
+		Ran       []string `json:"ran"`
+		Downloads []string `json:"downloads"`
+	}
+	t.eval(ctx, `window.__atUS||null`, &us)
+	if len(us.Ran) > 0 {
+		t.settle(ctx, 1500*time.Millisecond, 8*time.Second)
+		t.eval(ctx, `window.__atUS||null`, &us)
+		p.scripts = us.Ran
+		for _, d := range us.Downloads[:min(len(us.Downloads), 500)] {
+			if du, err := url.Parse(d); err == nil && (du.Scheme == "http" || du.Scheme == "https") {
+				p.asked = append(p.asked, du)
+			}
+		}
+	}
 	var dom string
 	// styles a script added by rule are not in the markup: written into it first
 	t.eval(ctx, `for(const s of document.querySelectorAll("style")){try{if(!s.textContent.trim()&&s.sheet&&s.sheet.cssRules.length)s.textContent=[...s.sheet.cssRules].map(r=>r.cssText).join("\n")}catch(e){}}`, nil)
@@ -841,6 +859,10 @@ func (t *cdpTab) load(ctx context.Context, u *url.URL, referrer string, seek boo
 				p.status = 200
 			}
 		}
+	}
+	// what a userscript changed is in the page as drawn, not in what the server sent
+	if len(p.scripts) > 0 && len(p.dom) > 0 {
+		p.body = staticPage(p.dom)
 	}
 	return p, nil
 }
@@ -1125,7 +1147,14 @@ func (m *mirror) openBrowser() (string, error) {
 		mb.page.assist = m.j.Assist
 		mb.page.rootKey = keyOf(m.root)
 		mb.page.jobCtx = ctx
-		if m.ab != nil { // ads are not loaded at all
+		if q := m.q; q.a != nil { // the person's userscripts, on the pages they name
+			for _, s := range q.a.userScripts() {
+				if !s.Off && err == nil {
+					err = b.call(ctx, mb.page.session, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": userScriptJS(s, false)}, nil)
+				}
+			}
+		}
+		if err == nil && m.ab != nil { // ads are not loaded at all
 			mb.page.block = m.adBlocked
 			err = b.call(ctx, mb.page.session, "Fetch.enable", map[string]any{"patterns": []map[string]any{{"urlPattern": "http*"}}}, nil)
 		}
@@ -1184,6 +1213,24 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 	p, err := mb.page.load(ctx, u, ref, !m.noVideos)
 	if err != nil {
 		return nil, err
+	}
+	if len(p.scripts) > 0 {
+		m.mu.Lock()
+		if m.asked == nil {
+			m.asked, m.ranScripts = map[string][]*url.URL{}, map[string]bool{}
+		}
+		m.asked[keyOf(p.final)] = p.asked
+		var first []string
+		for _, n := range p.scripts {
+			if !m.ranScripts[n] {
+				m.ranScripts[n] = true
+				first = append(first, n)
+			}
+		}
+		m.mu.Unlock()
+		for _, n := range first {
+			m.q.set(m.j, func() { m.j.logf("userscript %q ran on %s", n, u.Host) })
+		}
 	}
 	// what the page's players asked for: their videos, by the address they really used
 	if !m.noVideos && len(p.media) > 0 {
