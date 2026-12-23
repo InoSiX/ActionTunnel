@@ -7,3 +7,7 @@
 - A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
 - The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video: drag it by its title; it is see-through while the pointer is elsewhere.
 - Android has the end times and Loop boxes; its list stays a normal dialog.
+
+- **Play Together guest page**: one real controller no longer turns into four. Only the first controller is sent by itself (on the PC that shares, the browser saw each virtual copy as a new controller and sent that too); any other has a **Use too** button.
+- Play Together: the controller preview is drawn as an Xbox controller (also on USB over IP), with **Configure buttons**, and a **Keep sending when not focused** switch (on by default).
+- Play Together: full screen has a pull-down tab at the top (Exit full screen, sound, Leave), Escape also leaves it, and "Connected, waiting for the picture" no longer stays over the picture.
