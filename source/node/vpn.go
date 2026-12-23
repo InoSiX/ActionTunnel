@@ -138,8 +138,11 @@ type vpnState struct {
 	err   string
 	since time.Time
 	upnp  bool
+	// the router's TCP mapping, beside UDP
+	upnpTCP bool
 	// the kernel capped the UDP socket buffers when the socket opened (vpn_udpbuf.go)
 	bufCapped bool
+	bind      *tcpBind
 }
 
 var vpnSrv vpnState
@@ -216,7 +219,8 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 		}
 		// WireGuard's own log (handshakes received, answered or refused) goes to the diagnostics (0.6.3)
 		lg := &device.Logger{Verbosef: wgLog, Errorf: wgLog}
-		d := device.NewDevice(t, &seenBind{conn.NewDefaultBind()}, lg)
+		bind := &tcpBind{Bind: &seenBind{conn.NewDefaultBind()}}
+		d := device.NewDevice(t, bind, lg)
 		ph, _ := wgHex(priv)
 		if err := d.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", ph, vpnPort)); err != nil {
 			d.Close()
@@ -228,8 +232,9 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 			s.err = err.Error()
 			return
 		}
+		s.bind = bind
 		s.dev, s.tun, s.peers, s.err, s.since, s.bufCapped = d, t, "", "", time.Now(), !bufOK
-		logf("VPN: listening on UDP %d (this device is the Cluster Master)", vpnPort)
+		logf("VPN: listening on port %d, UDP and TCP (this device is the Cluster Master)", vpnPort)
 		if !bufOK {
 			r, _ := udpBufMax()
 			logf("VPN: UDP buffers limited to %d KB by net.core.rmem_max; transfers over the VPN will be slow until it is raised", r>>10)
@@ -253,6 +258,11 @@ func (a *App) vpnUp(priv string, peers []VPNPeerRec, upnp bool) {
 			s.upnp = true
 		}
 	}
+	if upnp && !s.upnpTCP {
+		if err := upnpMap(vpnPort, "TCP", "Action Tunnel VPN"); err == nil {
+			s.upnpTCP = true
+		}
+	}
 }
 
 func vpnDown() {
@@ -262,6 +272,10 @@ func vpnDown() {
 	if s.upnp {
 		go upnpUnmap(vpnPort, "UDP")
 		s.upnp = false
+	}
+	if s.upnpTCP {
+		go upnpUnmap(vpnPort, "TCP")
+		s.upnpTCP = false
 	}
 	if s.dev == nil {
 		return
@@ -717,7 +731,7 @@ func (a *App) vpnClientConfigLocked(p VPNPeerRec, priv string, all bool) (map[st
 		conf = b.String()
 	}
 	return map[string]any{"address": p.IP + "/32", "serverPub": n.VPNPub, "endpoint": ep, "endpoints": eps, "lanEndpoints": lan, "lanWeb": web, "routedNets": routed, "siteId": a.node.SiteID,
-		"allowed": allowed, "lanNets": nets, "dns": vpnServer, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort}, nil
+		"allowed": allowed, "lanNets": nets, "dns": vpnServer, "holder": h, "holderName": n.Name, "mtu": vpnMTU, "conf": conf, "port": vpnPort, "tcpTransport": n.VPNTCP}, nil
 }
 
 // hVPN: status for this account, and its registered devices.
@@ -736,7 +750,7 @@ func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		mine = append(mine, map[string]any{"id": rr.ID, "user": p.User, "name": p.Name, "ip": p.IP, "created": p.Created, "handshake": hs[p.Pub], "allowed": vpnAllowed(a.userRec(p.User))})
 	}
-	out := map[string]any{"allowed": vpnAllowed(c.U) && !a.vpnOff(), "siteOff": a.vpnOff(), "holder": h, "peers": mine, "port": vpnPort}
+	out := map[string]any{"allowed": vpnAllowed(c.U) && !a.vpnOff(), "siteOff": a.vpnOff(), "holder": h, "peers": mine, "port": vpnPort, "canTcp": canRelay(isLoopback(r)) && hn != nil && hn.VPNTCP}
 	if hn != nil {
 		out["holderName"] = hn.Name
 		out["serverPub"] = hn.VPNPub // 0.8.6: changes with a Master Recovery; the apps reconnect
@@ -755,8 +769,9 @@ func (a *App) hVPN(w http.ResponseWriter, r *http.Request, c *Ctx) {
 func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var in struct {
 		Pub, Name string
-		All       bool  // send all traffic through home, not only the home network
-		TCP, UDP  *bool // traffic kinds to pass (0.6.0); nil keeps the current choice
+		All       bool   // send all traffic through home, not only the home network
+		TCP, UDP  *bool  // traffic kinds to pass (0.6.0); nil keeps the current choice
+		Transport string // "tcp": a PC file that connects over TCP, through this PC
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -769,6 +784,11 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	if !vpnAllowed(c.U) {
 		fail(w, 403, "the VPN is turned off for your account; ask the master")
+		return
+	}
+	overTCP := in.Transport == "tcp"
+	if overTCP && (in.Pub != "" || !canRelay(isLoopback(r))) {
+		fail(w, 400, "a TCP file can only be made on the PC that will use it, with Action Tunnel running there")
 		return
 	}
 	priv := ""
@@ -838,9 +858,18 @@ func (a *App) hVPNPeer(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 503, err.Error())
 		return
 	}
+	if overTCP {
+		a.mu.Unlock()
+		err := a.vpnTCPFile(cfg, in.All)
+		a.mu.Lock()
+		if err != nil {
+			fail(w, 503, err.Error())
+			return
+		}
+	}
 	cfg["id"] = id
 	cfg["tcp"], cfg["udp"] = !p.NoTCP, !p.NoUDP
-	if c, _ := cfg["conf"].(string); c != "" {
+	if c, _ := cfg["conf"].(string); c != "" && !overTCP { // a QR code would be for another device
 		cfg["qr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(qrPNG(c, 380))
 	}
 	writeJSON(w, 200, cfg)

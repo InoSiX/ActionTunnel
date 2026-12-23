@@ -179,6 +179,9 @@ type NodeConf struct {
 	WakeTimersOff bool                     `json:"wakeTimersOff,omitempty"` // disable OS wake timers on this device
 	VPN           VPNConf                  `json:"vpn,omitempty"`
 	PresetSites   []string                 `json:"-"`
+
+	// VPNRelay: this PC connects to the VPN over TCP (vpn_tcp.go)
+	VPNRelay *VPNRelayConf `json:"vpnRelay,omitempty"`
 }
 
 type failRec struct {
@@ -620,6 +623,11 @@ func run(base string, port int, agent bool, stop chan struct{}) {
 	go a.frontDoorHandoffLoop()                                 // the Secondary takes the front door when the Primary is down
 	go firewallAtStart(a)
 	go a.vpnLoop()
+	if a.node.VPNRelay != nil {
+		if err := a.startVPNRelay(); err != nil {
+			logf("VPN: the local port for TCP is taken: %v", err)
+		}
+	}
 	go a.relaunchTray()
 	go a.seenLoop()
 	go a.memoryWatchLoop()
@@ -1123,6 +1131,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/rclone/install", node("", a.hRcloneInstall))
 	m.HandleFunc("POST /api/ffmpeg/install", node("", a.hFfmpegInstall))
 	m.HandleFunc("GET /api/ffmpeg/install", node("", a.hFfmpegStatus))
+	m.HandleFunc("GET /api/pihole/setup", node("connectors.config", a.hPiSetup)) // Pi-hole configuration wizard
+	m.HandleFunc("POST /api/pihole/setup", node("connectors.config", a.hPiSetupFix))
 	m.HandleFunc("GET /api/deps/catalog", site("", a.hDepsCatalog)) // 0.8.8: third-party programs
 	m.HandleFunc("GET /api/deps", node("", a.hDeps))
 	m.HandleFunc("POST /api/deps/install", node("devices.config", a.hDepInstall))

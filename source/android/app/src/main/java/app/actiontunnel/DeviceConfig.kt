@@ -571,7 +571,7 @@ private fun SiteCard() {
         Text("Outside ports: only when you forwarded a port on the router to a different number. Away from home, devices use the internet name with these numbers. Empty = the same number.", color = muted(), fontSize = 12.sp)
         val num = { v: String -> v.filter { it.isDigit() }.take(5) }
         OutlinedTextField(outVoice, { outVoice = num(it) }, label = { Text("Voice, TCP (inside 64738)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(outVpn, { outVpn = num(it) }, label = { Text("VPN, UDP (inside 47112)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(outVpn, { outVpn = num(it) }, label = { Text("VPN, UDP and TCP (inside 47112)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(outTurn, { outTurn = num(it) }, label = { Text("Remote screen relay, UDP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button({
             busy = true
