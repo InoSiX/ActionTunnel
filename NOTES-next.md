@@ -12,6 +12,9 @@
 - VNC in the browser: in the Windows app and any browser, VNC (from the VNC **Connect** button or Remote desktop) now opens a screen inside the page, with nothing to install and no need for the computer's own page. It has Full screen, Ctrl+Alt+Del, a keyboard button for phones, Smooth / Eco for Raspberry Pis, and asks for a password where the VNC server wants one. **My VNC viewer** (in the Windows app and on a computer's own page) opens your installed viewer as before.
 - Windows PCs have Action Tunnel VNC built in too, so TightVNC is not needed. It shows every monitor, follows the sign-in screen and UAC prompts, and takes Ctrl+Alt+Del. Where no VNC server is installed it is on; where TightVNC (or another) is installed, that one keeps answering until you pick **Action Tunnel VNC** from the (i) next to VNC.
 
+- Remote screen: saving a folder the PC sends no longer goes round between choosing a folder and Save. The Windows app uses Windows' own folder window, the folders are recreated as on the PC, and a file this computer will not take is named instead of starting over.
+- Remote screen: the file drop tab on the PC is just the upload icon, and it is headed "Transfer to host".
+
 ## Remote Desktop page and Voice webcam label
 
 - Remote Desktop: the buttons are back in line (a leftover merge conflict in the page's styles had broken them in 1.0.5): each (i) is left of its buttons, buttons stretch evenly and a PC's screens share one row. Screens are shown as monitors, not the heartbeat line.

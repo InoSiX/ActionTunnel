@@ -1030,6 +1030,8 @@ namespace ActionTunnel.Desktop
                         try { web.CoreWebView2.PostWebMessageAsString("clip:" + msg.Substring(10) + ":" + new JavaScriptSerializer().Serialize(paths)); } catch { }
                         return;
                     }
+                    // a folder sent from a remote screen: Windows' folder window, then the page gets that folder
+                    if (own && msg.StartsWith("win:savedir:")) { PickSaveDir(msg.Substring(12)); return; }
                     // 1.0.3: right-click in a saved website: the original address of the picture under it
                     if (own && msg.StartsWith("win:ctxsrc:")) { ctxSrc = msg.Substring(11); return; }
                     OnPageMessage(msg);
@@ -1060,6 +1062,35 @@ namespace ActionTunnel.Desktop
                 if (e.PermissionKind == CoreWebView2PermissionKind.Camera) e.State = CoreWebView2PermissionState.Allow;
             };
             return true;
+        }
+
+        void PickSaveDir(string id)
+        {
+            if (id.Length > 20 || !long.TryParse(id, out _)) return;
+            try { web.CoreWebView2.PostWebMessageAsString("savedir:" + id); } catch { return; }
+            // not inside the message handler: a modal window there stops the page's messages
+            BeginInvoke((Action)(() =>
+            {
+                string path = null, error = null;
+                using (var d = new FolderBrowserDialog { Description = "Choose where to save", ShowNewFolderButton = true })
+                {
+                    var last = WinStore.Get("drop", "saveto");
+                    if (last != "" && System.IO.Directory.Exists(last)) d.SelectedPath = last;
+                    if (d.ShowDialog(this) == DialogResult.OK) path = d.SelectedPath;
+                }
+                var handles = new List<object>();
+                try
+                {
+                    if (path != null)
+                    {
+                        handles.Add(web.CoreWebView2.Environment.CreateWebFileSystemDirectoryHandle(path, Microsoft.Web.WebView2.Core.CoreWebView2FileSystemHandlePermission.ReadWrite));
+                        WinStore.Set("drop", "saveto", path);
+                    }
+                }
+                catch (Exception x) { error = "That folder cannot be used: " + x.Message; }
+                try { web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new { savedir = id, error }), handles); }
+                catch (Exception x) { WebViewDiag.Log(Describe() + ": save folder: " + x.Message); }
+            }));
         }
 
         protected string Describe() => GetType().Name + (Key != "" ? " " + Key : "");
