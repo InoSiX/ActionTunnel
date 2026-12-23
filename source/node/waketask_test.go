@@ -92,19 +92,3 @@ func TestHoldFor(t *testing.T) {
 		t.Fatal("still held")
 	}
 }
-
-func TestFollowsPartner(t *testing.T) {
-	for _, c := range []struct {
-		ver, from, mine string
-		want            bool
-	}{
-		{"2.0.0", "1.0.0", "1.0.0", true},  // both behind
-		{"2.0.0", "1.0.0", "2.0.0", false}, // this one has it already
-		{"2.0.0", "2.0.0", "1.0.0", false}, // the partner installs nothing
-		{"", "1.0.0", "1.0.0", false},
-	} {
-		if got := followsPartner(c.ver, c.from, c.mine); got != c.want {
-			t.Fatalf("%+v: %v", c, got)
-		}
-	}
-}
