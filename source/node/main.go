@@ -1119,6 +1119,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/deploy/dl", a.hDeployDownload)
 	m.HandleFunc("GET /api/public/packages", a.hPublicPackages)
 	m.HandleFunc("GET /api/vnc/packages", site("", a.hVNCPackages))
+	m.HandleFunc("GET /api/vnc/ws", site("", a.hVNCWeb)) // the in-browser VNC screen (vncweb.go)
 	m.HandleFunc("GET /api/inbox", site("", a.hInbox))
 	m.HandleFunc("POST /api/inbox", site("files.transfer", a.hInboxAdd))
 	m.HandleFunc("POST /api/inbox/done", site("", a.hInboxDone))

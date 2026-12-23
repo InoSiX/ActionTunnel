@@ -1156,6 +1156,7 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
+ if(r.port==="5900"&&vncCanEmbed()){await vncWeb(n);return}
  if(!S.status.local){await rdpElsewhere();return}
  let t0={at:0,viewers:0};if(r.port==="5900"&&n.vnc&&n.vnc.builtin){try{const b=(await api("/api/vnc/builtin",undefined,undefined,id)).state;t0={at:(b.last||{}).at||0,viewers:b.viewers||0}}catch(e){}}
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port,mode:r.port==="5900"&&n.vnc&&n.vnc.builtin&&typeof vncMode==="function"?vncMode(n):""});
@@ -1177,7 +1178,7 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
 // service (localhost), not whether the computer is in the cluster: a cluster PC that browses
 // another device's address is offered its own page, where remote desktop can start
 async function rdpElsewhere(){const phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent),url="https://localhost:"+((S.status&&S.status.port)||47110)+"/"+location.hash;
- await dialog({title:"Remote desktop",cancel:"Close",body:phone?`<p class="small">Start remote desktop from the Action Tunnel Android app, or from a PC.</p>`:`<p class="small">Remote Desktop and VNC start from the Action Tunnel page of the computer you are sitting at. This page came over the network, from <b>${esc((S.status&&S.status.name)||"another device")}</b>.</p><p class="small">If Action Tunnel is installed on this computer, open its own page, sign in and connect from there:</p><a class="btn pri" href="${esc(url)}" target="_blank" rel="noopener" style="align-self:flex-start">Open this computer's Action Tunnel</a><p class="xs muted">The browser may warn about the certificate the first time. If nothing answers, Action Tunnel is not running on this computer.</p>`})}
+ await dialog({title:"Remote desktop",cancel:"Close",body:phone?`<p class="small">Start remote desktop from the Action Tunnel Android app, or from a PC.</p>`:`<p class="small">Remote Desktop starts from the Action Tunnel page of the computer you are sitting at. This page came over the network, from <b>${esc((S.status&&S.status.name)||"another device")}</b>.</p><p class="small">If Action Tunnel is installed on this computer, open its own page, sign in and connect from there:</p><a class="btn pri" href="${esc(url)}" target="_blank" rel="noopener" style="align-self:flex-start">Open this computer's Action Tunnel</a><p class="xs muted">The browser may warn about the certificate the first time. If nothing answers, Action Tunnel is not running on this computer.</p>`})}
 // after 1.0.4: the Windows app only knows it started a VNC viewer. Action Tunnel VNC on the
 // device says when a viewer arrived and got the screen, or why not; without either in 15 s
 // the viewer never connected (closed, waiting behind this window, or asking something).
