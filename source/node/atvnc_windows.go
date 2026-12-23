@@ -2,8 +2,9 @@
 
 package main
 
-// Action Tunnel VNC on Windows: the screen is copied with GDI (every monitor, as one
-// picture) and compared tile by tile; keys and the mouse go in with SendInput. Both follow
+// Action Tunnel VNC on Windows: the screen is taken with Desktop Duplication
+// (atvnc_dxgi_windows.go), or copied with GDI where that can't be used (every monitor, as one
+// picture either way), and compared tile by tile; keys and the mouse go in with SendInput. Both follow
 // the input desktop, so the sign-in screen and UAC prompts are seen and can be answered.
 
 import (
@@ -78,6 +79,7 @@ var (
 	pOpenInputDesk = vncUser32.NewProc("OpenInputDesktop")
 	pSetThreadDesk = vncUser32.NewProc("SetThreadDesktop")
 	pCloseDesk     = vncUser32.NewProc("CloseDesktop")
+	pDeskInfo      = vncUser32.NewProc("GetUserObjectInformationW")
 	pGetMetrics    = vncUser32.NewProc("GetSystemMetrics")
 	pGetDC         = vncUser32.NewProc("GetDC")
 	pReleaseDC     = vncUser32.NewProc("ReleaseDC")
@@ -106,28 +108,67 @@ func vncDPIAware() {
 // vncThread runs functions on one locked thread, attached to whatever desktop has the input.
 type vncThread struct {
 	f    chan func()
-	desk uintptr
+	name string // the desktop the thread is on
+	// onSwitch releases what belongs to the desktop being left
+	onSwitch func()
 }
 
 func newVNCThread() *vncThread {
 	t := &vncThread{f: make(chan func())}
-	go func() {
-		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
-		for f := range t.f {
-			if d, _, _ := pOpenInputDesk.Call(0, 0, 0x10000000 /* GENERIC_ALL */); d != 0 {
-				if ok, _, _ := pSetThreadDesk.Call(d); ok != 0 {
-					if t.desk != 0 {
-						pCloseDesk.Call(t.desk)
-					}
-					t.desk = d
-				} else {
-					pCloseDesk.Call(d)
-				}
-			}
-			f()
+	go t.run(nil)
+	return t
+}
+
+func (t *vncThread) run(first func()) {
+	runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
+	var desk uintptr
+	defer func() {
+		if desk != 0 {
+			pCloseDesk.Call(desk)
 		}
 	}()
-	return t
+	one := func(f func()) (stay bool) {
+		d, _, _ := pOpenInputDesk.Call(0, 0, 0x10000000 /* GENERIC_ALL */)
+		if d == 0 {
+			f()
+			return true
+		}
+		var buf [64]uint16
+		var n uint32
+		pDeskInfo.Call(d, 2 /* UOI_NAME */, uintptr(unsafe.Pointer(&buf)), unsafe.Sizeof(buf), uintptr(unsafe.Pointer(&n)))
+		name := windows.UTF16ToString(buf[:])
+		if name == t.name && desk != 0 {
+			pCloseDesk.Call(d)
+			f()
+			return true
+		}
+		if t.onSwitch != nil {
+			t.onSwitch()
+		}
+		if ok, _, _ := pSetThreadDesk.Call(d); ok == 0 {
+			pCloseDesk.Call(d)
+			// a thread that has made windows (Direct3D can) stays where it is: take a new one
+			if desk != 0 {
+				go t.run(f)
+				return false
+			}
+		} else {
+			if desk != 0 {
+				pCloseDesk.Call(desk)
+			}
+			desk, t.name = d, name
+		}
+		f()
+		return true
+	}
+	if first != nil && !one(first) {
+		return
+	}
+	for f := range t.f {
+		if !one(f) {
+			return
+		}
+	}
 }
 
 func (t *vncThread) do(f func()) {
@@ -149,11 +190,17 @@ type vncGDI struct {
 	w, h         int
 	pending      []image.Rectangle
 	full, closed bool
+
+	dx      *vncDXGI  // Desktop Duplication, while it works
+	pic     []byte    // the picture it keeps up to date
+	dxRetry time.Time // when to try it again
+	using   string
 }
 
 func vncOpenCapture() (vncCapturer, error) {
 	vncDPIAware()
 	g := &vncGDI{t: newVNCThread()}
+	g.t.onSwitch = g.dropDXGI
 	var err error
 	g.t.do(func() { err = g.grab() })
 	if err != nil {
@@ -163,7 +210,13 @@ func vncOpenCapture() (vncCapturer, error) {
 	return g, nil
 }
 
+func (g *vncGDI) dropDXGI() {
+	g.dx.close()
+	g.dx = nil
+}
+
 func (g *vncGDI) free() {
+	g.dropDXGI()
 	if g.mem != 0 {
 		pDeleteDC.Call(g.mem)
 	}
@@ -173,19 +226,71 @@ func (g *vncGDI) free() {
 	g.mem, g.bmp, g.bits = 0, 0, nil
 }
 
-// grab copies the screen and adds what differs from the last copy to pending.
+// grab takes the screen and adds what differs from the last time to pending.
 func (g *vncGDI) grab() error {
 	x, y, w, h := vncScreenRect()
 	if w <= 0 || h <= 0 {
 		return errors.New("the screen has no size")
 	}
+	at := image.Rect(x, y, x+w, y+h)
+	if w != g.w || h != g.h {
+		g.dropDXGI()
+		g.w, g.h, g.prev, g.pic, g.full = w, h, make([]byte, w*h*4), make([]byte, w*h*4), true
+		g.pending = nil
+		g.free()
+	}
+	if g.dx != nil {
+		changed, err := g.dx.update(g.pic, at)
+		if err == nil {
+			if changed {
+				g.compare(g.pic)
+			}
+			return nil
+		}
+		logf("VNC: Desktop Duplication stopped: %v", err)
+		g.dropDXGI() // a changed screen mode or desktop: made again below
+	}
+	// duplicate first, then take the whole screen once: nothing that changes in between is lost
+	var next *vncDXGI
+	if time.Now().After(g.dxRetry) {
+		var err error
+		if next, err = openVNCDXGI(); err != nil {
+			g.dxRetry = time.Now().Add(3 * time.Second)
+			if g.using != "gdi" {
+				logf("VNC: copying the screen with GDI: %v", err)
+				g.using = "gdi"
+			}
+		}
+	}
+	if err := g.blit(x, y, w, h); err != nil {
+		next.close()
+		return err
+	}
+	if next != nil {
+		g.dx, g.using = next, "dxgi"
+		copy(g.pic, g.bits)
+	}
+	g.compare(g.bits)
+	return nil
+}
+
+func (g *vncGDI) compare(cur []byte) {
+	if g.full {
+		copy(g.prev, cur)
+		g.pending, g.full = []image.Rectangle{image.Rect(0, 0, g.w, g.h)}, false
+		return
+	}
+	g.pending = append(g.pending, vncDiff(g.prev, cur, g.w, g.h)...)
+}
+
+// blit copies the whole screen into the DIB with GDI.
+func (g *vncGDI) blit(x, y, w, h int) error {
 	screen, _, _ := pGetDC.Call(0)
 	if screen == 0 {
 		return errors.New("can't open the screen")
 	}
 	defer pReleaseDC.Call(0, screen)
-	if w != g.w || h != g.h || g.mem == 0 {
-		g.free()
+	if g.mem == 0 {
 		bi := struct {
 			size                   uint32
 			w, h                   int32
@@ -205,17 +310,10 @@ func (g *vncGDI) grab() error {
 		}
 		pSelectObject.Call(g.mem, g.bmp)
 		g.bits = unsafe.Slice((*byte)(p), w*h*4)
-		g.w, g.h, g.prev, g.full = w, h, make([]byte, w*h*4), true
 	}
 	if ok, _, err := pBitBlt.Call(g.mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(x), uintptr(y), 0x00CC0020 /* SRCCOPY */); ok == 0 {
 		return errors.New("can't copy the screen: " + err.Error())
 	}
-	if g.full {
-		copy(g.prev, g.bits)
-		g.pending, g.full = []image.Rectangle{image.Rect(0, 0, w, h)}, false
-		return nil
-	}
-	g.pending = append(g.pending, vncDiff(g.prev, g.bits, w, h)...)
 	return nil
 }
 
@@ -235,10 +333,14 @@ func (g *vncGDI) Wait(ctx context.Context) error {
 		} else if len(g.pending) > 0 {
 			return nil
 		}
+		pause := 30 * time.Millisecond
+		if g.dx != nil {
+			pause = 5 * time.Millisecond // asking costs next to nothing
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(30 * time.Millisecond):
+		case <-time.After(pause):
 		}
 	}
 }
