@@ -51,7 +51,23 @@ async function setGeneral(el){const c=await nodeCfg(),n=c.node;
  card("Universal clipboard",form("fclip",[{key:"clipUser",label:"Share this PC's clipboard with the account",type:"select",value:n.clipUser||"",options:[["","Off"]].concat(((S.users||{}).users||[{name:S.me.user}]).filter(u=>u.status!=="pending").map(u=>[u.name,u.name]))},
   {key:"clipApply",label:"Put what arrives on this PC's clipboard",type:"check",value:n.clipApply!==false&&!!n.clipUser||!!n.clipApply},
   {key:"clipAuto",label:"Send what is copied on this PC by itself (otherwise: Ctrl+Alt+C, or the tray menu)",type:"check",value:!!n.clipAuto}]),"Text copied here appears in that account's clipboard history on every device, and what the account sends arrives here. One-time codes vanish after 60 seconds."))+
- card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other Cluster Nodes pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);diagCard(el,c);if(c.os!=="synology")rdpCard(el)}
+ card("Certificate",`<p class="small">This device's certificate fingerprint (SHA-256): <span class="mono" style="word-break:break-all">${esc(c.fp)}</span></p><p class="small muted">Phones and other Cluster Nodes pin this fingerprint, so a device pretending to be this one is refused.</p>${S.adv?`<button class="btn sm" data-act="certImport" style="align-self:flex-start">Use my own certificate…</button>`:""}`);diagCard(el,c);await dataDirCard(el);if(c.os!=="synology")rdpCard(el)}
+// moving this device's configuration folder (datamove.go)
+async function dataDirCard(el){if(!S.me.master)return;let d;try{d=await nodeApi("/api/node/datadir")}catch(e){return}
+ const who=nodeName(S.node),l=d.last;
+ FORMS.fdata=async v=>{await moveDataDir((v.dir||"").trim())};
+ el.insertAdjacentHTML("beforeend",card("Configuration folder",`<dl class="kv"><dt>Now in</dt><dd class="mono" style="word-break:break-all">${esc(d.dir)}</dd>${d.moved?`<dt>Installed in</dt><dd class="mono" style="word-break:break-all">${esc(d.base)}</dd>`:""}</dl>
+  ${l?`<p class="small">${l.ok?`<span class="good">Moved</span> ${when(Date.parse(l.at)/1000)}`:`<span class="warn">The last move failed</span> (${when(Date.parse(l.at)/1000)}): ${esc(l.error)}. Nothing was changed.`}</p>`:""}
+  ${form("fdata",[{key:"dir",label:"Move to a new or empty folder on "+who,value:"",placeholder:d.dsm?"/volume2/ActionTunnelData/config":"",wide:true,browse:{abs:1,node:S.node}}],"Move…")}
+  ${d.moved?`<div class="row"><button class="btn" data-act="dataBack">Move back to the installed folder</button></div>`:""}
+  ${d.dsm?`<p class="xs muted">The ActionTunnel system user needs read/write access to the shared folder.</p>`:""}
+  ${d.keyInClear?`<p class="xs muted">This folder holds the cluster's keys. Choose one that no other user of this ${d.dsm?"NAS":"device"} can read, not a shared or synced folder.</p>`:""}`,
+  "Keys, accounts, the cluster database, certificates and logs of this device. Action Tunnel restarts, copies them, checks the copy and then removes the old files."))}
+async function moveDataDir(dir){const who=nodeName(S.node);
+ if(!await confirmDo(`Move the configuration of <b>${esc(who)}</b> ${dir?`to <span class="mono">${esc(dir)}</span>`:"back to the installed folder"}? Action Tunnel restarts on it. If that drive is missing later, Action Tunnel waits for it instead of starting.`,"Move and restart"))return;
+ await nodeApi("/api/node/datadir","POST",{dir});toast("Restarting "+who+". Open this page again in a moment to see the result.",8000);setTimeout(route,12000)}
+ACT.dataBack=()=>moveDataDir("");
+
 // logs to send for support (0.6.5): one zip per device, from wherever you are
 function diagCard(el,c){if(!can("users.manage","*")&&!S.me.master)return;
  el.insertAdjacentHTML("beforeend",card("Diagnostics",`<p class="small">Something wrong on <b>${esc(c.node.name)}</b>? Download its logs and send the file to whoever helps you. It holds the service log, the last crash, the last update's result and a summary of the settings. No passwords, keys or tokens.</p>

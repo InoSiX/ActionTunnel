@@ -131,9 +131,9 @@ func (a *App) dsmFolderGrantInfo() (hasHelper, hasAddon bool, taskCmd string) {
 	if osName() != "synology" && !isDSM() {
 		return false, false, ""
 	}
-	hasHelper = dsmHelperReachable(a.dir)
+	hasHelper = dsmHelperReachable(a.baseDir())
 	_, hasAddon = a.dsmAddon()
-	taskCmd = dsmHelperTaskCommand(a.dir)
+	taskCmd = dsmHelperTaskCommand(a.baseDir())
 	return hasHelper, hasAddon, taskCmd
 }
 
@@ -146,7 +146,7 @@ func (a *App) hDSMHelperStatus(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		"hasDSMAddon":   hasAddon,
 		"canGrant":      hasHelper || hasAddon,
 		"taskCommand":   taskCmd,
-		"socketPath":    dsmHelperSocketPath(a.dir),
+		"socketPath":    dsmHelperSocketPath(a.baseDir()),
 	})
 }
 
@@ -197,8 +197,8 @@ func (a *App) hDSMFolderGrant(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // linked Synology NAS addon. via says which one was used ("" when neither is set up).
 func (a *App) dsmGrantFolder(cleanPath, shareName string, inherit bool) (via string, err error) {
 	// 1. Prefer the local root Task Scheduler helper if running.
-	if dsmHelperReachable(a.dir) {
-		resp, err := dsmHelperCall(a.dir, dsmHelperReq{
+	if dsmHelperReachable(a.baseDir()) {
+		resp, err := dsmHelperCall(a.baseDir(), dsmHelperReq{
 			Op:      "grant_perm",
 			Path:    cleanPath,
 			Inherit: inherit,
@@ -244,8 +244,8 @@ func (a *App) hDSMShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	fullPath := volPath + "/" + name
 	via := ""
-	if dsmHelperReachable(a.dir) {
-		resp, err := dsmHelperCall(a.dir, dsmHelperReq{
+	if dsmHelperReachable(a.baseDir()) {
+		resp, err := dsmHelperCall(a.baseDir(), dsmHelperReq{
 			Op:      "create_share",
 			Name:    name,
 			VolPath: volPath,

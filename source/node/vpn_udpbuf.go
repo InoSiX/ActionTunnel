@@ -70,8 +70,8 @@ func (a *App) vpnRaiseUDPBuffers() bool {
 		if err := raiseUDPBufLimits(); err != nil {
 			logf("VPN: cannot raise UDP buffer limit: %v", err)
 		}
-	} else if a != nil && dsmHelperReachable(a.dir) {
-		if resp, err := dsmHelperCall(a.dir, dsmHelperReq{Op: "udp_buffers"}); err != nil || !resp.OK {
+	} else if a != nil && dsmHelperReachable(a.baseDir()) {
+		if resp, err := dsmHelperCall(a.baseDir(), dsmHelperReq{Op: "udp_buffers"}); err != nil || !resp.OK {
 			logf("VPN: DSM helper could not raise UDP buffer limit: %v %s", err, resp.Error)
 		}
 	}

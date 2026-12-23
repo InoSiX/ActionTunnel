@@ -83,3 +83,6 @@
 - Only the buttons that fit the printer's state are shown (for example no Home or Preheat while the printer is not connected, no Connect while it is).
 - The file list shows the 10 newest, with **Show all**.
 - The webcam shows when it is set up and answering, and is hidden when it is not.
+
+## Move the configuration folder
+- Settings, General tab of a device: **Configuration folder** moves that device's keys, accounts, cluster database, certificates and logs to a new or empty folder, such as another volume of the NAS, and back. Only the master can do it. The old files are removed once the copy is checked.

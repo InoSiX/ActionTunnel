@@ -1600,11 +1600,17 @@ func rootDirs() []string {
 // is protected with machine-scope DPAPI, so the folder's permissions are what keep
 // ordinary users of this PC away from it (ProgramData is readable by Users by default).
 func secureDataDir(dir string) {
+	if err := secureDir(dir); err != nil {
+		log.Fatalf("cannot secure the data folder %s (run as administrator): %v", dir, err)
+	}
+}
+
+func secureDir(dir string) error {
 	// Owner SYSTEM, protected DACL: full control for SYSTEM and Administrators only.
 	// Setting the owner as well matters: a standard user may have created the folder first.
 	sd, err := windows.SecurityDescriptorFromString("O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
 	if err != nil {
-		log.Fatalf("cannot build the data folder permissions: %v", err)
+		return err
 	}
 	owner, _, _ := sd.Owner()
 	dacl, _, _ := sd.DACL()
@@ -1613,10 +1619,11 @@ func secureDataDir(dir string) {
 	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		owner, nil, dacl, nil); err != nil {
-		log.Fatalf("cannot secure the data folder %s (run as administrator): %v", dir, err)
+		return err
 	}
 	// existing files take the folder's permissions
 	runCmd(60*time.Second, "icacls", filepath.Join(dir, "*"), "/reset", "/T", "/C", "/Q")
+	return nil
 }
 
 // helperSession finds which Windows session the local caller runs in, from the

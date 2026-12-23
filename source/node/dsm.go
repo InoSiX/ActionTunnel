@@ -39,6 +39,12 @@ func (a *App) writeDSMKey() {
 	os.WriteFile(filepath.Join(a.dir, "dsm.key"), []byte(a.dsmKey), 0o600)
 	os.WriteFile(filepath.Join(a.dir, "port.txt"), []byte(strconv.Itoa(a.node.Port)), 0o644) // the DSM relay may run as another user
 	os.Chmod(filepath.Join(a.dir, "cert.pem"), 0o644)                                        // the relay pins this certificate (a public file)
+	if base := a.baseDir(); base != a.dir { // moved: the relay still looks in the package's folder
+		os.WriteFile(filepath.Join(base, "port.txt"), []byte(strconv.Itoa(a.node.Port)), 0o644)
+		if b, err := os.ReadFile(filepath.Join(a.dir, "cert.pem")); err == nil {
+			os.WriteFile(filepath.Join(base, "cert.pem"), b, 0o644)
+		}
+	}
 }
 
 func (a *App) dsmAdmin(r *http.Request) bool {
@@ -399,7 +405,11 @@ func cgiDiagText(dataDir string) string {
 	}
 	fmt.Fprintf(&b, "Running: %s\n", running)
 	tail := func(name string, n int) {
-		data, err := os.ReadFile(filepath.Join(dataDir, name))
+		from := activeDataDir(dataDir)
+		if name == "console.log" { // the start script keeps writing it in the package folder
+			from = dataDir
+		}
+		data, err := os.ReadFile(filepath.Join(from, name))
 		if err != nil || len(bytes.TrimSpace(data)) == 0 {
 			return
 		}

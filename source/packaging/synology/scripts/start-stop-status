@@ -44,6 +44,9 @@ case "$1" in
     # Package Center > Action Tunnel > View log: one file with everything needed to see
     # why it failed (setup codes are masked)
     OUT="$DATA/diagnostics.log"
+    # the configuration may have been moved (Settings); its logs moved with it
+    CONF="$(sed -n 's/.*"dir":"\([^"]*\)".*/\1/p' "$DATA/data-location.json" 2>/dev/null)"
+    [ -n "$CONF" ] || CONF="$DATA"
     {
       echo "Action Tunnel diagnostics, $(date '+%Y-%m-%d %H:%M:%S')"
       echo "Program: $("$BIN" -version 2>/dev/null || echo 'cannot run')"
@@ -51,11 +54,12 @@ case "$1" in
       if [ -f "$PID" ] && is_at_pid "$(cat "$PID" 2>/dev/null)"; then echo "Running: yes (pid $(cat "$PID"))"; else echo "Running: NO"; fi
       if [ -S "$DATA/dsm-helper.sock" ]; then echo "DSM root helper: socket present ($DATA/dsm-helper.sock)"; else echo "DSM root helper: not running"; fi
       echo "Disk: $(df -h "$DATA" 2>/dev/null | tail -1)"
+      [ "$CONF" != "$DATA" ] && echo "Configuration folder: $CONF"
       for f in crash-last.log crash.log; do
-        [ -s "$DATA/$f" ] && { echo; echo "===== $f ====="; tail -n 120 "$DATA/$f"; }
+        [ -s "$CONF/$f" ] && { echo; echo "===== $f ====="; tail -n 120 "$CONF/$f"; }
       done
       echo; echo "===== console.log (last 200 lines) ====="; tail -n 200 "$DATA/console.log" 2>/dev/null
-      echo; echo "===== actiontunnel.log (last 600 lines) ====="; tail -n 600 "$DATA/actiontunnel.log" 2>/dev/null
+      echo; echo "===== actiontunnel.log (last 600 lines) ====="; tail -n 600 "$CONF/actiontunnel.log" 2>/dev/null
     } 2>&1 | sed -E 's/([Ss]etup code[^0-9]{0,12})[0-9]{6,10}/\1########/g' > "$OUT"
     echo "$OUT"
     exit 0 ;;

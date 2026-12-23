@@ -192,6 +192,7 @@ type App struct {
 	node      NodeConf
 	db        SiteDB
 	vault     *Vault
+	base    string // where -data points; differs from dir after a move (datamove.go)
 	dir       string
 	exeDir    string
 	setupCode string
@@ -414,7 +415,7 @@ func main() {
 		return
 	}
 	if *wizard {
-		if err := writeFirstRunFromEnv(*dataDir); err != nil {
+		if err := writeFirstRunFromEnv(activeDataDir(*dataDir)); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
@@ -422,11 +423,11 @@ func main() {
 	}
 	attachConsole()
 	if *recLocal {
-		runRecoverLocal(*dataDir)
+		runRecoverLocal(activeDataDir(*dataDir))
 		return
 	}
 	if *showCode {
-		b, err := os.ReadFile(filepath.Join(*dataDir, "setup-code.txt"))
+		b, err := os.ReadFile(filepath.Join(activeDataDir(*dataDir), "setup-code.txt"))
 		if err != nil {
 			showMessage("Action Tunnel", "No setup code: this device is already set up, or the service has not started yet.")
 		} else {
@@ -444,7 +445,7 @@ func main() {
 		return
 	}
 	if *pushOnly {
-		runPushGateway(*port, *pushKey, *dataDir)
+		runPushGateway(*port, *pushKey, activeDataDir(*dataDir))
 		return
 	}
 	if *install || *uninstall {
@@ -469,11 +470,18 @@ func main() {
 	runMaybeService(func(stop chan struct{}) { run(*dataDir, *port, *agent, stop) })
 }
 
-func run(dataDir string, port int, agent bool, stop chan struct{}) {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		log.Fatalf("cannot create data folder %s: %v", dataDir, err)
+func run(base string, port int, agent bool, stop chan struct{}) {
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		log.Fatalf("cannot create data folder %s: %v", base, err)
 	}
-	secureDataDir(dataDir)
+	secureDataDir(base)
+	dataDir, ok := startDataDir(base, stop) // datamove.go: it may have been moved
+	if !ok {
+		return
+	}
+	if dataDir != base {
+		secureDataDir(dataDir)
+	}
 	crashed := captureCrashes(dataDir)
 	if f, err := os.OpenFile(filepath.Join(dataDir, "actiontunnel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		if st, _ := f.Stat(); st != nil && st.Size() > 5<<20 {
@@ -487,7 +495,7 @@ func run(dataDir string, port int, agent bool, stop chan struct{}) {
 	applyGoMemoryLimit()
 	exe := installedExe()
 	go cleanOldExes()
-	a := &App{dir: dataDir, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
+	a := &App{dir: dataDir, base: base, exeDir: filepath.Dir(exe), sessions: map[string]*Session{}, fails: map[string]*failRec{}, pairs: map[string]pairCode{},
 		syncNow: make(chan struct{}, 1), online: map[string]time.Time{}, unreach: map[string]time.Time{}, netKick: make(chan bool, 1), addrs: map[string]string{}, beacons: map[string]beacon{},
 		db: SiteDB{Recs: map[string]*Record{}}, conns: map[string]*connRuntime{}, alertSt: map[string]*alertState{}, stopCh: stop, sitesSeen: map[string]*siteSeen{}}
 	theApp = a
@@ -1079,6 +1087,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/backup", node("users.manage", a.hBackupSave))
 	m.HandleFunc("GET /api/backup/file", node("users.manage", a.hBackupFile))
 	m.HandleFunc("POST /api/sensors/pawnio", node("devices.config", a.hPawnIOInstall))
+	m.HandleFunc("GET /api/node/datadir", node("users.manage", a.hDataDir))
+	m.HandleFunc("POST /api/node/datadir", node("users.manage", a.hDataDir))
 	m.HandleFunc("POST /api/node/leave", node("users.manage", a.hLeave))
 	m.HandleFunc("POST /api/site/destroy", node("users.manage", a.hSiteDestroy))
 	m.HandleFunc("GET /api/tunnel", node("remote.desktop", a.hTunnel))
