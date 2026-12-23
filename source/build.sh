@@ -88,7 +88,6 @@ for arch in arm64 amd64; do
   for s in 16 24 32 48 64 128 256 512; do
     install -D -m 644 "$SRC/assets/icon-$s.png" "$T/usr/share/icons/hicolor/${s}x${s}/apps/actiontunnel.png"
   done
-  install -D -m 644 "$SRC/assets/icon.svg" "$T/usr/share/icons/hicolor/scalable/apps/actiontunnel.svg"
   chmod 755 "$T"
   cat > "$T/DEBIAN/control" <<EOF
 Package: actiontunnel
