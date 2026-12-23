@@ -69,3 +69,8 @@
 - Remote Desktop: **H.265 · Smooth** is now the picture you start with, for a PC or a phone, where the other end can encode it and yours can play it (browser and Windows app). A choice made before is kept. The Windows app started a PC on JPEG pictures before.
 - Android app: H.265 is greyed out when viewing a PC. It showed a black screen there.
 - Update the phone app and the device that shows the picture together.
+
+## Remote screen viewer
+- **Picture size** choices: fit, stretch or zoom to fill (the browser and Windows app also keep "Original size", still the default). Scaled on the device you watch from. In the gear menu (Android: Connection settings).
+- **Full screen** (browser and Windows app): a small tab at the top centre opens a drawer with **Exit full screen**, **Universal clipboard** (opens on the device you watch from), the picture size, and the USB over IP devices in use on that PC, each with Disconnect.
+- Firefox: H.265 now says why it is greyed. Firefox cannot receive H.265 in a remote screen.
