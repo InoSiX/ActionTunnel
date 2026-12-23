@@ -20,6 +20,10 @@ import (
 // in the same moment the Primary goes first. A partner that cannot be reached (asleep,
 // switched off, or a version without this) does not hold an update back.
 //
+// The two also run the same release (after 1.0.7): when one of them is on a newer one, however
+// it got there, the other installs it too, after the first has been back for a moment
+// (stagFollow). Automatic updates do not need to be on for this.
+//
 // While the Primary installs an update it announced, the Secondary takes the Cluster Master
 // role (relay, VPN, voice, chat) at once as before, but leaves the router alone: it does not
 // take the front door's port, map its own port, fetch the router's certificate or take over
@@ -34,6 +38,8 @@ const (
 	stagHoldFor       = 15 * time.Minute // router hand-off hold while the Primary installs an announced update
 	stagUnplannedHold = 2 * time.Minute  // router hand-off hold after an unplanned handover
 	stagRetry         = 10 * time.Second
+	stagFollowAfter   = 90 * time.Second // the partner has run a newer release this long: install it here too
+	stagFollowRetry   = 6 * time.Hour    // after a follow that did not end with this device updated
 )
 
 // staggerState lives with the other holder fields. Guarded by a.mu.
@@ -45,6 +51,10 @@ type staggerState struct {
 	backAt   time.Time // when it answered again on another version
 	claiming bool      // this device is asking its partner right now
 	held     bool      // the router hand-off hold was on at the last look (stagLoop)
+
+	newerVer   string    // the newer release the partner runs
+	newerSince time.Time // since when this device has seen that
+	followAt   time.Time // when this device last set out to follow
 }
 
 // updWait: an update on this device that waits for its partner. Apps show it; a second
@@ -319,6 +329,51 @@ func (a *App) routerDutyLocked() bool {
 	return !held && !cutOff
 }
 
+// stagFollowDueLocked: the partner answers its heartbeat on a newer release than this device
+// runs, has done so for stagFollowAfter, and nothing is being installed. Gives that release.
+// Caller holds a.mu.
+func (a *App) stagFollowDueLocked(now time.Time) string {
+	peer, _ := a.beatPairLocked()
+	s, b := &a.stag, &a.beat
+	if peer == "" || !a.inSite() || b.peer != peer || b.down || b.peerUpd != "" || b.peerVer == "" ||
+		now.Sub(b.peerAt) > 3*beatEvery || !newerVersion(b.peerVer, version) {
+		s.newerVer, s.newerSince = "", time.Time{}
+		return ""
+	}
+	if s.newerVer != b.peerVer {
+		s.newerVer, s.newerSince, s.followAt = b.peerVer, now, time.Time{}
+	}
+	if now.Sub(s.newerSince) < stagFollowAfter || (!s.followAt.IsZero() && now.Sub(s.followAt) < stagFollowRetry) {
+		return ""
+	}
+	return b.peerVer
+}
+
+// stagFollow installs the release the partner already runs.
+func (a *App) stagFollow(peerVer string) {
+	if v, _ := updatingNow(); v != "" {
+		return
+	}
+	if why, _ := updWaitingNow(); why != "" {
+		return
+	}
+	m, _, err := a.fetchManifest()
+	if err != nil {
+		logf("update: the other Cluster Master runs %s; could not check for it: %v", peerVer, err)
+		a.mu.Lock()
+		a.stag.followAt = time.Now().Add(10*time.Minute - stagFollowRetry) // look again in 10 minutes
+		a.mu.Unlock()
+		return
+	}
+	// a partner on an unreleased build, a release with nothing for this device, or one that
+	// did not take here today
+	if !newerVersion(m.Version, version) || (len(m.updateFiles()) == 0 && m.setupFile() == "") || a.loadUpdState().holdsBack(m.Version, time.Now()) {
+		return
+	}
+	logf("update: the other Cluster Master runs %s; installing %s here too", peerVer, m.Version)
+	a.installRelease(m)
+}
+
 // stagLoop: when the router hold ends with this device still holding the role, it does the
 // router's part at once instead of at the next round.
 func (a *App) stagLoop() {
@@ -333,7 +388,14 @@ func (a *App) stagLoop() {
 		was := a.stag.held
 		a.stag.held = held
 		holder := a.relayHolder() == a.node.NodeID
+		follow := a.stagFollowDueLocked(time.Now())
+		if follow != "" {
+			a.stag.followAt = time.Now()
+		}
 		a.mu.Unlock()
+		if follow != "" {
+			go a.stagFollow(follow)
+		}
 		switch {
 		case held && !was && holder:
 			logf("Cluster Master: holding the role without changing the router for now (%s)", why)

@@ -394,6 +394,9 @@ func (q *JobQueue) exec(j *Job) {
 			finish("failed", name+" is asleep and the job is not allowed to wake it")
 			return
 		}
+		stop := make(chan struct{})
+		defer close(stop)
+		go a.keepWoken(id, stop)
 		q.set(j, func() { j.Current = "Waking " + name; j.logf("waking %s", name) })
 		if _, err := a.wakeNode(id); err == nil {
 			a.trackWake(id, "a transfer ("+j.Name+")")

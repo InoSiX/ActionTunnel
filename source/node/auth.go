@@ -1888,14 +1888,19 @@ func (a *App) peerDo(id, method, path string, body io.Reader, assert string, tim
 }
 
 func (a *App) userAssert(c *Ctx, target, method, path string) (string, error) {
+	return a.userAssertFor(c, target, method, path, 2*time.Minute)
+}
+
+// userAssertFor: the same for a request sent later (waketask.go), good for life.
+func (a *App) userAssertFor(c *Ctx, target, method, path string, life time.Duration) (string, error) {
 	ep := a.epochNow()
 	if c.Sess != nil && c.Sess.Priv == nil && c.Sess.DPriv != nil && c.Sess.DCert != "" {
-		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Dl: c.Sess.DCert, Ep: ep}), nil
+		return signAssertion(c.Sess.DPriv, assertion{U: c.Name, N: target, E: time.Now().Add(life).Unix(), M: method, P: path, D: c.Dev, Dl: c.Sess.DCert, Ep: ep}), nil
 	}
 	if c.Sess == nil || c.Sess.Priv == nil {
 		return "", errors.New("this session cannot act on other Cluster Nodes; sign in again")
 	}
-	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(2 * time.Minute).Unix(), M: method, P: path, D: c.Dev, Ep: ep}), nil
+	return signAssertion(c.Sess.Priv, assertion{U: c.Name, N: target, E: time.Now().Add(life).Unix(), M: method, P: path, D: c.Dev, Ep: ep}), nil
 }
 
 func (a *App) proxy(w http.ResponseWriter, r *http.Request, c *Ctx, target string) {

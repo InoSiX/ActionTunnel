@@ -1009,18 +1009,18 @@ fun RemoteOpenDialog(r: JSONObject, onDone: () -> Unit) {
 }
 
 
-/** Rebuilds a device's folder index now (0.6.3). Asleep: wakes it first, and with [sleepAfter] puts it back to sleep. */
+/** Rebuilds a device's folder index now (0.6.3). Asleep: the Cluster Master wakes it, indexes it and with [sleepAfter] puts it back to sleep, with or without this app. */
 fun refreshIndex(id: String, wake: Boolean, sleepAfter: Boolean, done: () -> Unit) = AppState.scope.launchSafe {
     val name = AppState.nodeName(id)
     if (wake) {
-        AppState.wake(id); AppState.toast("Waking $name to index it…")
-        if (!AppState.waitFor(180_000) { AppState.refresh(); AppState.nodeObj(id)?.b("online") == true }) { AppState.toast("$name didn't wake up within 3 minutes."); return@launchSafe }
+        val r = AppState.api("POST", "/api/waketask", jobj("id" to id, "kind" to "index", "sleep" to sleepAfter))
+        AppState.toast(r.s("message", "Waking $name to index it"))
+        return@launchSafe
     }
     AppState.toast("Indexing $name…")
     val r = AppState.api("POST", "/api/index/refresh", JSONObject(), id)
-    AppState.toast("$name indexed: ${r.i("entries", 0)} items" + if (sleepAfter) "; going back to sleep" else "")
+    AppState.toast("$name indexed: ${r.i("entries", 0)} items")
     done()
-    if (sleepAfter) { kotlinx.coroutines.delay(3000); AppState.api("POST", "/api/power", jobj("action" to "sleep"), id) }
 }
 
 /** One line about a transfer: how far and how fast while it runs, the average and the time once it ended. */

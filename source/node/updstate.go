@@ -84,6 +84,9 @@ func (a *App) checkUpdateResult() {
 	a.mu.Lock()
 	name := a.node.Name
 	a.mu.Unlock()
+	if time.Since(time.Unix(s.Started, 0)) < 30*time.Minute {
+		a.holdFor(3 * time.Minute) // until whoever woke it, or its own sleep, takes over
+	}
 	if s.takeSleepAfter(time.Now()) {
 		go a.sleepAfterUpdate()
 	}
@@ -154,6 +157,7 @@ func (a *App) sleepAfterUpdate() {
 	a.power.cancel, a.power.pending = ch, pp
 	a.power.mu.Unlock()
 	logf("update: going back to sleep, as asked when the update was started")
+	a.dropHold()
 	a.runPower(pp, ch, 0)
 }
 
