@@ -76,16 +76,10 @@ func (a *App) vncOwnScreen(c *Ctx, mode string) (io.ReadWriteCloser, error) {
 	if mode != "eco" && mode != "smooth" {
 		mode = vncConf().Mode
 	}
-	in, err := vncSharedInput()
-	if err != nil {
-		logf("VNC: %v (view only)", err)
-		in = nil
-	}
 	near, far := net.Pipe()
 	go a.auditLog(c, "remote.desktop", "Action Tunnel VNC ("+mode+") in the browser from "+c.IP, true)
 	go func() {
-		cl := newVNCClient(bufConn{far, bufio.NewReader(far)}, vncEngine(), in, mode, "Action Tunnel · "+vncHostName(), true)
-		if err := cl.serve(""); err != nil {
+		if err := vncServeConn(bufConn{far, bufio.NewReader(far)}, mode, "", true, nil); err != nil {
 			logf("VNC: browser viewer from %s: %v", c.IP, err)
 		}
 		far.Close()

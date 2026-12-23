@@ -324,7 +324,7 @@ VIEWS.remote=async V=>{
    // after 1.0.3: Action Tunnel VNC (the device's own, built in): Smooth or Eco, then Connect
    const vb=n.vnc&&n.vnc.builtin;
    if(rd&&on&&vb&&vb.on&&vb.ready){const md=vncMode(n),vs=vncNote(n);
-    rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens your VNC viewer, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
+    rows.push(rr("VNC","window",`<button class="btn sm pri rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900" title="Opens the screen here, signed in already">Connect</button>`,"Action Tunnel VNC: built into "+n.name+", no password, any VNC viewer",
      `<button type="button" class="btn sm ghost icon" data-act="vncInfo" data-arg="${esc(n.id)}" title="${esc(vs.short)}" aria-label="${esc(vs.short)}">${svg("info",14)}</button>`));
     rows.push(`<div class="rdrow rdsub"><span class="rdk muted">Picture</span><span class="rdbs"><span class="rdseg" role="group" aria-label="Capture rate"><button type="button" class="btn sm ${md==="smooth"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="smooth" aria-pressed="${md==="smooth"}" title="30 pictures a second: for working on ${esc(n.name)}">Smooth</button><button type="button" class="btn sm ${md==="eco"?"pri":"ghost"}" data-act="vncMode" data-arg="${esc(n.id)}" data-mode="eco" aria-pressed="${md==="eco"}" title="10 pictures a second: the least CPU on ${esc(n.name)}">Eco</button></span></span></div>`)}
    else if(rd&&on){const vs=vncNote(n);rows.push(rr("VNC","window",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="5900">Connect</button>`,"A VNC viewer, through Action Tunnel",
@@ -388,17 +388,18 @@ ACT.vncInfo=async id=>{const n=nodeById(id);if(!n)return;const vs=vncNote(n),v=n
  else if(vs.missing&&!win)act=`<p class="small">On a Linux PC, install a VNC server, for example:</p>${copyField("x11vnc (X11 desktops)","sudo apt install -y x11vnc && x11vnc -storepasswd","sudo apt install -y x11vnc && x11vnc -storepasswd")}${copyField("wayvnc (Wayland desktops)","sudo apt install -y wayvnc","sudo apt install -y wayvnc")}`;
  if(vs.missing&&!act)act=`<a class="btn" href="https://www.tightvnc.com/download.php" target="_blank" rel="noopener noreferrer" style="align-self:flex-start">${svg("link",16)}TightVNC download page</a>`;
  await dialog({title:"VNC on "+n.name,cancel:"Close",body:`<p class="small">${vs.text}</p>${act}${v.types&&v.types.length?`<p class="xs muted">Sign-in types offered: ${esc(v.types.join(", "))}</p>`:""}`})};
-// after 1.0.3: Action Tunnel VNC's settings on a Linux device or Pi
-async function vncBuiltinDlg(n,vs,cfg){const id=n.id;let r={};try{r=await api("/api/vnc/builtin",undefined,undefined,id)}catch(e){}
+// after 1.0.3: Action Tunnel VNC's settings; after 1.0.5 on Windows too, where the server
+// installed there (TightVNC ...) can be chosen instead
+async function vncBuiltinDlg(n,vs,cfg){const id=n.id,win=n.os==="windows",other=(n.vnc.builtin.other||(n.vnc.server!=="Action Tunnel VNC"&&n.vnc.server))||"";let r={};try{r=await api("/api/vnc/builtin",undefined,undefined,id)}catch(e){}
  const b=r.state||n.vnc.builtin,pw=r.password||"";
- const why=!b.on?`<p class="small">Action Tunnel VNC is off on ${esc(n.name)}${b.other?`: VNC connections go to <b>${esc(b.other)}</b> instead`:""}.</p>`:!b.ready?`<p class="small warn">Action Tunnel VNC can't see the screen of ${esc(n.name)} yet. ${esc(b.error||"")}</p><p class="xs muted">It reads the screen of a Wayland desktop (Raspberry Pi OS Bookworm and later) or, without one, the display controller directly. A Pi with no screen connected and no desktop has nothing to show.</p>`:`<p class="small">${vs.text}</p>`;
+ const why=!b.on?`<p class="small">Action Tunnel VNC is off on ${esc(n.name)}${other?`: VNC connections go to <b>${esc(other)}</b> instead`:""}.</p>`:!b.ready?`<p class="small warn">Action Tunnel VNC can't see the screen of ${esc(n.name)} yet. ${esc(b.error||"")}</p>${win?"":'<p class="xs muted">It reads the screen of a Wayland desktop (Raspberry Pi OS Bookworm and later) or, without one, the display controller directly. A Pi with no screen connected and no desktop has nothing to show.</p>'}`:`<p class="small">${vs.text}</p>`;
  const res=await dialog({title:"VNC on "+n.name,cancel:"Close",wide:true,ok:cfg?"Save":undefined,body:`${why}
-  <dl class="kv"><dt>Picture</dt><dd>${esc(b.capture||"none")}</dd>${b.other?`<dt>Also installed</dt><dd>${esc(b.other)}</dd>`:""}</dl>`,
-  fields:cfg?[{key:"on",label:"Use Action Tunnel VNC for VNC connections to "+n.name,type:"check",value:!!b.on},
+  <dl class="kv"><dt>Picture</dt><dd>${esc(b.capture||"none")}</dd>${b.other?`<dt>Also installed</dt><dd>${esc(b.other)}</dd>`:""}</dl>${win&&cfg&&!other?`<button type="button" class="btn" data-act="vncInstall" data-arg="${esc(id)}" style="align-self:flex-start">${svg("download",16)}Install TightVNC to use instead</button>`:""}`,
+  fields:cfg?[win&&other?{key:"srv",label:"VNC server for connections to "+n.name,type:"select",value:b.on?"at":"other",options:[["at","Action Tunnel VNC (built in)"],["other",other]]}:{key:"on",label:"Use Action Tunnel VNC for VNC connections to "+n.name,type:"check",value:!!b.on},
    {key:"mode",label:"Capture rate for viewers that don't choose (phones, direct)",type:"select",value:b.mode||"smooth",options:[["smooth","Smooth: 30 pictures a second"],["eco","Eco: 10 pictures a second, least CPU"]]},
    {key:"lan",label:"Also let VNC viewers on the home network connect directly (port 5900, with a VNC password)",type:"check",value:!!b.lan}]:undefined});
  if(!res||!cfg)return;
- try{const o=await api("/api/vnc/builtin","POST",{on:!!res.on,mode:res.mode,lan:!!res.lan},id);await refreshSite();
+ try{const o=await api("/api/vnc/builtin","POST",{on:res.srv?res.srv==="at":!!res.on,mode:res.mode,lan:!!res.lan},id);await refreshSite();
   if(res.lan&&o.password)await dialog({title:"Direct VNC on "+n.name,cancel:"Done",body:`<p class="small">Viewers on the home network can connect to ${esc(n.name)} on port 5900 with this password. Connections through Action Tunnel still need none.</p>${copyField("VNC password",o.password,o.password)}`});
   else toast("Saved",3000);if(S.view==="remote")route()}
  catch(e){toast(e.message,8000)}}
