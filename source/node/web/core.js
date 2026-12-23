@@ -374,7 +374,7 @@ function resetScreen(a,st){
 function recCardHTML(p,title){const w=p.words||String(p.phrase||"").split(" ");
  return `<div class="reccard" style="border:2px solid var(--line);border-radius:12px;padding:14px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;background:var(--bg)">
   <div class="col grow" style="gap:8px;min-width:240px"><b>${esc(title||"Action Tunnel recovery key")}</b><span class="xs muted">${esc(p.site||"")}</span>
-   <ol class="mono" style="columns:3;column-gap:18px;margin:0;padding-left:26px;font-size:15px;line-height:1.7">${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>
+   <ol class="mono reclist">${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>
   ${p.qr?`<img src="${esc(safeUrl(p.qr))}" alt="QR code of the recovery key" width="150" height="150" style="image-rendering:pixelated;background:#fff;border-radius:8px;padding:4px">`:""}</div>`}
 // printRecCard prints the card on its own page (works in browsers and the Windows app)
 let _recPrintCleanup=null;
@@ -382,7 +382,7 @@ function clearRecPrint(){if(_recPrintCleanup){const fn=_recPrintCleanup;_recPrin
 function printRecCard(p){clearRecPrint();const f=document.createElement("iframe");f.style.cssText="position:fixed;width:0;height:0;border:0;right:0;bottom:0";document.body.appendChild(f);
  const w=p.words||String(p.phrase||"").split(" "),d=new Date().toLocaleDateString();
  f.contentDocument.write(`<!doctype html><html><head><title>Action Tunnel recovery card</title><style>body{font:14px system-ui,sans-serif;margin:32px;color:#000}.c{border:2px solid #000;border-radius:14px;padding:22px;max-width:640px}
-  h1{font-size:20px;margin:0 0 4px}ol{columns:3;font:16px/1.9 ui-monospace,Consolas,monospace;padding-left:28px}img{width:180px;height:180px;image-rendering:pixelated;float:right;margin:0 0 8px 16px}p{font-size:12px;margin:6px 0}</style></head>
+  h1{font-size:20px;margin:0 0 4px}ol{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;column-gap:44px;font:16px/1.9 ui-monospace,Consolas,monospace;padding-left:28px}img{width:180px;height:180px;image-rendering:pixelated;float:right;margin:0 0 8px 16px}p{font-size:12px;margin:6px 0}</style></head>
   <body><div class="c"><img src="${esc(safeUrl(p.qr))}"><h1>Action Tunnel recovery card</h1><p><b>${esc(p.site||"")}</b> · made ${esc(d)}</p><ol>${w.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>
   <p><b>Keep this card somewhere safe, away from your devices.</b> With it you can take the cluster back after a phone or computer is lost or stolen, or the master password is forgotten: open any Action Tunnel device's address followed by <b>/#/recover</b>.</p>
   <p>Anyone who has this card can take over the cluster. Each card works once: a recovery gives you a new one.</p></div></body></html>`);
@@ -391,7 +391,7 @@ function printRecCard(p){clearRecPrint();const f=document.createElement("iframe"
  _recPrintCleanup=clean;
  setTimeout(()=>{try{f.contentWindow.addEventListener("afterprint",clean,{once:true});f.contentWindow.focus();f.contentWindow.print()}catch(e){toast("Printing is not available here. Write the words down instead.",7000)}tid=setTimeout(clean,60000)},300)}
 // recWordsHTML / recWordsWire: the card's 12 words typed into 12 boxes, one word each, numbered
-// down the columns like the printed card. Tab, Space moves on; a pasted card fills them all.
+// left to right, top to bottom like the printed card. Tab, Space moves on; a pasted card fills them all.
 const recWordsHTML=()=>`<div class="recwords" role="group" aria-label="The 12 words on your recovery card">${Array.from({length:12},(_,i)=>`<label><span>${i+1}</span><input type="text" aria-label="Word ${i+1}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="${i<11?"next":"go"}" required></label>`).join("")}</div>`;
 function recWordsWire(box){const f=[...box.querySelectorAll("input")];
  const words=t=>String(t).replace(/^\s*ATRK1\|[^|]*\|/i,"").split(/[^a-zA-Z]+/).filter(Boolean);
