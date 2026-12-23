@@ -96,6 +96,8 @@ func deviceMirrorUA() string {
 }
 
 type mirror struct {
+	asked      map[string][]*url.URL // by page: files its userscripts asked for
+	ranScripts map[string]bool
 	q        *JobQueue
 	j        *Job
 	root     *url.URL
@@ -438,6 +440,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 			if tag == "html" {
 				setAttr(n, "data-at-page", base.String())
 			}
+			promoteLazy(n)
 			for i, at := range n.Attr {
 				k := strings.ToLower(at.Key)
 				switch {
@@ -527,6 +530,42 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 	var out bytes.Buffer
 	html.Render(&out, doc)
 	return out.Bytes()
+}
+
+var pictureExtRe = regexp.MustCompile(`(?i)\.(jpe?g|png|webp|gif|avif)(\?|#|$)`)
+
+// promoteLazy: pictures a page's script loads later (lazy loading) get their address where
+// the browser reads it, so a saved copy shows them without that script.
+func promoteLazy(n *html.Node) {
+	first := func(keys ...string) string {
+		for _, k := range keys {
+			if v := strings.TrimSpace(getAttr(n, k)); pictureExtRe.MatchString(v) {
+				return v
+			}
+		}
+		return ""
+	}
+	switch n.Data {
+	case "video":
+		if getAttr(n, "poster") == "" {
+			if v := first("data-poster", "data-thumb", "data-thumbnail", "data-image", "data-original"); v != "" {
+				setAttr(n, "poster", v)
+			}
+		}
+	case "img":
+		if s := strings.TrimSpace(getAttr(n, "src")); s == "" || strings.HasPrefix(s, "data:") {
+			if v := first("data-src", "data-original", "data-lazy-src", "data-lazy", "data-thumb", "data-thumbnail", "data-thumb_url"); v != "" {
+				setAttr(n, "src", v)
+			}
+		}
+	default:
+		if v := first("data-bg", "data-background", "data-background-image"); v != "" && !strings.ContainsAny(v, "\"'()\\ ") {
+			st := strings.TrimRight(strings.TrimSpace(getAttr(n, "style")), ";")
+			if !strings.Contains(st, "background") {
+				setAttr(n, "style", strings.TrimPrefix(st+";background-image:url('"+v+"')", ";"))
+			}
+		}
+	}
 }
 
 // rewriteM3U8: an HLS playlist's pieces and sub-playlists are saved as well.
@@ -653,6 +692,14 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 				how = "headless: no one is signed in to show a window to"
 			}
 			q.set(j, func() { j.logf("downloading through %s (%s)", name, how) })
+		}
+	}
+	if m.br == nil && q.a != nil {
+		for _, s := range q.a.userScripts() {
+			if !s.Off {
+				q.set(j, func() { j.logf("userscripts run only in a download through a browser, not in this direct one") })
+				break
+			}
 		}
 	}
 	resp, err := m.rootCheck(root)
@@ -805,6 +852,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	}
 	close(next)
 	wg.Wait()
+	m.closeBrowser() // every page is captured: its tabs and the window go now, not after joining videos
 	// 0.9.3: the videos found, on a page of their own, and streams joined into .mp4 files
 	nVideos := 0
 	if !q.isCanceled(j) {
@@ -1021,6 +1069,15 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 				if m.br != nil { // what the browser saw the page and its players use
 					m.noteVideos(m.browserVideos(base), base, depth, m.withRef(add, base))
 				}
+			}
+			m.mu.Lock()
+			asked := m.asked[keyOf(base)]
+			m.mu.Unlock()
+			for _, u := range asked {
+				if k := videoKind(u); k != "" {
+					m.noteVideo(u, base, k)
+				}
+				m.withRef(add, base)(u, depth, false)
 			}
 			body = m.rewriteHTML(body, base, lp, depth, add)
 		case isCSS:
@@ -1884,6 +1941,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		body := enhanceSavedHTMLFull(raw, crel, siteHost, dirLister(st, cleanRel(l.Path)), readJS, hidden, blockedScripts, allowPopups, fallbackVideos)
+		body = injectUserScripts(body, a.userScripts())
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(body)), 10))
 		if r.Method != http.MethodHead {

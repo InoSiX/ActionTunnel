@@ -1,5 +1,8 @@
 # Action Tunnel (next)
 
+## Files of a sleeping device
+- A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
+
 ## Fixes from the Cluster Master's logs
 - An update that installs but starts the old version again is no longer retried every few minutes; automatic updates try it again the next day. "Update now" is unchanged.
 - A port you forwarded by hand on the router, leading to the device itself, is used as it is instead of mapping another outside port.
@@ -8,6 +11,15 @@
 - The web interface relay no longer logs internet scanners' failed connections.
 - The note that Package Center lists an older version is added only to the first update after installing the package by hand.
 - The "too many folders to watch" log line says that the index is still updated.
+
+## Website backup
+
+- Saved copies: clicking a link to a page that was not saved now does nothing (no white screen, no way out to the live site). The viewer's Back button works again.
+- Saved copies open with the generic HTML5 video player by default, and its buttons can no longer be hidden by the saved site's styles.
+- A page saved as the browser drew it (after a check) no longer shows everything twice: its own scripts are off in the copy.
+- Video links show a picture again: lazy-loaded thumbnails are saved, and a preview without one shows its first frame.
+- A backup now asks you when a page has an age or "are you human" question over it, or sends you to a sign-in page, instead of saving it that way.
+- The download browser closes its tabs before it closes, as soon as the pages are captured.
 
 ## Remote screen
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
@@ -23,7 +35,7 @@
 
 - A bookmark can have an end: press "Set end" at the moment it should end, or type it under Edit.
 - A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
-- The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video: drag it by its title; it is see-through while the pointer is elsewhere.
+- The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video. It opens small and see-through, one line a bookmark, and can be dragged by its title. **+** expands it to add, edit and delete; who made a bookmark and when shows under Edit.
 - Android has the end times and Loop boxes; its list stays a normal dialog.
 
 ## Play Together
@@ -56,3 +68,4 @@
 - New **Cluster** tab (Network & Apps). Local Network Discovery moved there from Tools, with its sections rolled up when you open it.
 - **Cluster › Duplicate files** checks every device of the cluster.
 - **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).
+- Userscripts: add Tampermonkey-style scripts under Backups > Websites. They run by themselves on the pages their @match / @include lines name while a backup downloads through a browser (what they change is saved, and files they GM_download are saved too), and optionally when a saved copy is viewed.

@@ -50,15 +50,18 @@ func dirLister(st Store, root string) func(rel string) bool {
 }
 
 const missingStyle = `a[data-at-missing]{text-decoration-color:#d92d20!important}
-a[data-at-missing]::after{content:"\2715";display:inline-block;margin-left:.25em;font:700 .8em/1 system-ui,sans-serif;color:#d92d20;vertical-align:.1em;text-decoration:none}
-#at-miss-note{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,520px);padding:10px 14px;border-radius:10px;background:#1d1f24;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35)}
-#at-miss-note b{color:#ff8a80}#at-miss-note a{color:#9cd2ff;margin-left:8px}`
+a[data-at-missing]::after{content:"\2715";display:inline-block;margin-left:.25em;font:700 .8em/1 system-ui,sans-serif;color:#d92d20;vertical-align:.1em;text-decoration:none}`
 
-const missingScript = `(function(){var t;document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[data-at-missing]");if(!a)return;e.preventDefault();e.stopPropagation();
-var n=document.getElementById("at-miss-note");if(!n){n=document.createElement("div");n.id="at-miss-note";n.setAttribute("role","status");document.body.appendChild(n)}
-var live=a.getAttribute("data-at-live");n.innerHTML="<b>✕ Not in this saved copy.</b> ";n.appendChild(document.createTextNode(live?"This page was not downloaded with the backup.":"This page could not be downloaded."));
-if(live&&/^https?:/i.test(live)){var o=document.createElement("a");o.href=live;o.target="_blank";o.rel="noopener noreferrer";o.textContent="Open the live page";n.appendChild(o)}
-clearTimeout(t);t=setTimeout(function(){n.remove()},6000)},true)})();`
+// missingScript runs before any script of the page: a click on a link that is not in the copy
+// does nothing (1.0.7: no note, no way out to the live site). Links a script adds later are
+// judged when clicked; forms go nowhere, as a saved copy has no server.
+const missingScript = `(function(){var m=/^\/webcopy\/[^\/]+\//.exec(location.pathname),root=m?location.origin+m[0]:"";
+function leaves(a){if(a.hasAttribute("data-at-missing"))return true;var h=(a.getAttribute("href")||"").trim();if(!h||h.charAt(0)==="#")return false;
+var u;try{u=new URL(h,location.href)}catch(e){return false}if(!/^https?:$/.test(u.protocol))return false;
+return !!root&&(u.origin+u.pathname).indexOf(root)!==0}
+function stop(e){if(window.__atPicking)return;var a=e.target&&e.target.closest&&e.target.closest("a[href],area[href]");if(a&&leaves(a)){e.preventDefault();e.stopImmediatePropagation()}}
+window.addEventListener("click",stop,true);window.addEventListener("auxclick",stop,true);
+window.addEventListener("submit",function(e){e.preventDefault()},true)})();`
 
 // markMissingLinks marks the links of one saved page (at pageRel inside the copy) whose
 // target is not in the copy. has reports whether a file inside the copy exists.
@@ -108,15 +111,10 @@ func markMissingLinks(body []byte, pageRel string, has func(rel string) bool) []
 	}
 	st := &html.Node{Type: html.ElementNode, Data: "style", Attr: []html.Attribute{{Key: "id", Val: "at-missing-style"}}}
 	st.AppendChild(&html.Node{Type: html.TextNode, Data: missingStyle})
-	sc := &html.Node{Type: html.ElementNode, Data: "script"}
-	sc.AppendChild(&html.Node{Type: html.TextNode, Data: missingScript})
 	if head != nil {
 		head.AppendChild(st)
 	} else if bodyEl != nil {
 		bodyEl.AppendChild(st)
-	}
-	if bodyEl != nil {
-		bodyEl.AppendChild(sc)
 	}
 	var out bytes.Buffer
 	if html.Render(&out, doc) != nil {
@@ -238,7 +236,7 @@ function ensureStyle(){
 function ensureGenStyle(){
  if(genStyleEl)return genStyleEl;
  genStyleEl=document.createElement("style");genStyleEl.id="at-generic-video-style";
- genStyleEl.textContent=".at-gen-player{position:relative;width:100%;max-width:100%;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;font:13px/1.3 system-ui,sans-serif;color:#fff;outline:none}.at-gen-player video{width:100%!important;height:auto!important;max-height:80vh!important;display:block!important;background:#000!important;position:static!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important}.at-gen-standalone{margin:12px auto;max-width:1100px;width:calc(100% - 24px);z-index:2147483640;box-shadow:0 8px 30px rgba(0,0,0,.45)}.at-gen-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111;border-top:1px solid rgba(255,255,255,.12);font-size:12px}.at-gen-bar select{background:#222;color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:4px;padding:3px 6px;max-width:100%;font-size:12px}.at-gen-osd{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:8px;font:600 15px/1.2 system-ui,sans-serif;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.4);transition:opacity .18s}.at-gen-hidden{display:none!important}";
+ genStyleEl.textContent=".at-gen-standalone{margin:12px auto!important;max-width:1100px!important;width:calc(100% - 24px)!important;box-shadow:0 8px 30px rgba(0,0,0,.45)}.at-gen-osd{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:8px;font:600 15px/1.2 system-ui,sans-serif;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.4);transition:opacity .18s}.at-gen-hidden{display:none!important}";
  (document.head||document.documentElement).appendChild(genStyleEl);
  return genStyleEl
 }
@@ -308,8 +306,21 @@ function attachOne(v,allowBlob){
   try{v.load()}catch(e){}
  }
 }
+// a preview with no picture of its own shows its first frame, so the thumbnail is not blank
+var still=document.documentElement.hasAttribute("data-at-static");
+function previews(){
+ pageVideos().forEach(function(v){
+  if(!isThumb(v)||v.dataset.atPrev)return;
+  var d=(v.getAttribute("data-src")||"").trim();if(!isLocalURL(d))d="";
+  var s=srcOf(v),u=s&&isLocalURL(s)?s:d;if(!u)return;
+  v.dataset.atPrev="1";
+  if(!v.getAttribute("poster")){v.muted=true;v.preload="metadata";if(u.indexOf("#")<0)u+="#t=0.5";v.src=u;try{v.load()}catch(e){}}
+  else if(still&&!s)v.src=u;
+  if(still){var a=v.closest("a[href]");a.addEventListener("mouseenter",function(){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){})});a.addEventListener("mouseleave",function(){v.pause()})}
+ })
+}
 function attachAll(allowBlob){
- repair();
+ repair();previews();
  var els=ownVideos();
  for(var i=0;i<els.length;i++)attachOne(els[i],allowBlob);
  reportVideoState()
@@ -380,9 +391,17 @@ function findPlayerWrapper(v){
  }
  return best
 }
+var GEN_CSS="video{width:100%;height:auto;max-height:80vh;min-height:160px;display:block;background:#000}.at-gen-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111;border-top:1px solid rgba(255,255,255,.12);font-size:12px}.at-gen-bar select{background:#222;color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:4px;padding:3px 6px;max-width:100%;font-size:12px}";
+var HOST_CSS="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:2147483000!important;width:100%;max-width:100%;height:auto!important;min-width:240px;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;pointer-events:auto!important;transform:none!important;filter:none!important;font:13px/1.3 system-ui,sans-serif;color:#fff;text-align:left;outline:none";
+function deepTarget(e){var p=e.composedPath&&e.composedPath();return p&&p.length?p[0]:e.target}
 function makeGenericWrap(src,poster,idx,origV){
  ensureGenStyle();
  var wrap=document.createElement("div");wrap.className="at-gen-player";wrap.tabIndex=0;wrap.dataset.atGenericWrap="1";
+ wrap.style.cssText=HOST_CSS;
+ var root=wrap.attachShadow({mode:"open"});
+ var css=document.createElement("style");css.textContent=GEN_CSS;root.appendChild(css);
+ // clicks stay here: a page's own "click anywhere" script does not get them
+ ["click","mousedown","mouseup","pointerdown","pointerup","dblclick","touchstart","touchend"].forEach(function(n){wrap.addEventListener(n,function(e){if(!on)e.stopPropagation()})});
  var gv=document.createElement("video");
  gv.controls=true;gv.playsInline=true;gv.preload="metadata";gv.dataset.atGeneric="1";
  if(poster)gv.poster=poster;
@@ -399,7 +418,8 @@ function makeGenericWrap(src,poster,idx,origV){
    },{once:true});
   }
  }
- wrap.appendChild(gv);
+ root.appendChild(gv);
+ if(origV)origV.addEventListener("play",function(){if(html5On)origV.pause()});
  if(vids.length>1){
   var bar=document.createElement("div");bar.className="at-gen-bar";
   var lbl=document.createElement("span");lbl.textContent="Saved video:";
@@ -417,7 +437,7 @@ function makeGenericWrap(src,poster,idx,origV){
   });
   var hint=document.createElement("span");hint.style.cssText="margin-left:auto;opacity:.7;font-size:11px";hint.textContent="←/→ ±10s · ↑/↓ vol";
   bar.appendChild(lbl);bar.appendChild(sel);bar.appendChild(hint);
-  wrap.appendChild(bar);
+  root.appendChild(bar);
  }
  return {wrap:wrap,vid:gv}
 }
@@ -430,7 +450,7 @@ function enableHTML5(){
  html5On=true;
  if(genItems.length)return;
  ensureGenStyle();
- repair();
+ repair();previews();
  // the page's own videos only, each with a video of its own: thumbnails stay as they are
  var els=ownVideos().filter(function(v){return !!bestVideoURL(v)});
  if(els.length){
@@ -481,7 +501,7 @@ function disableHTML5(){
  try{parent.postMessage({at:"videoState",count:Math.max(pageVideos().length,vids.length),html5:false},"*")}catch(e){}
 }
 function setPick(v){
- on=!!v;
+ on=!!v;window.__atPicking=on;
  if(!on){cur=null;if(box)box.style.display="none";document.documentElement.style.cursor=""}
  else{document.documentElement.style.cursor="crosshair"}
 }
@@ -507,7 +527,7 @@ function click(e){
 function key(e){
  if(on&&e.key==="Escape"){setPick(false);try{parent.postMessage({at:"pickEnd"},"*")}catch(err){}return}
  if(html5On&&!on){
-  var tg=e.target;
+  var tg=deepTarget(e);
   if(tg&&(tg.tagName==="INPUT"||tg.tagName==="TEXTAREA"||tg.tagName==="SELECT"||tg.isContentEditable))return;
   if(handleVideoKey(e.key)){e.preventDefault();e.stopPropagation()}
  }
@@ -554,7 +574,7 @@ document.addEventListener("pointerdown",function(e){if(ctxBox&&!ctxBox.contains(
 window.addEventListener("scroll",ctxClose,true);window.addEventListener("blur",ctxClose);
 document.addEventListener("contextmenu",function(e){
  if(on)return;
- var t=e.target;if(!t||!t.closest||t.closest("#at-ctx"))return;
+ var t=deepTarget(e);if(!t||!t.closest||t.closest("#at-ctx"))return;
  var a=t.closest("a[href],area[href]"),img=t.closest("img"),v=t.closest("video"),link="";
  if(a){link=a.getAttribute("data-at-orig")||origURL(a.href)}
  // the Windows app puts these behind its own menu items
@@ -1127,6 +1147,12 @@ func enhanceSavedHTMLFull(body []byte, pageRel, siteHost string, has func(rel st
 		} else if bodyEl != nil {
 			bodyEl.AppendChild(st)
 		}
+	}
+	// first in the head, so it hears a click before any script of the page does
+	guard := &html.Node{Type: html.ElementNode, Data: "script", Attr: []html.Attribute{{Key: "id", Val: "at-missing-script"}}}
+	guard.AppendChild(&html.Node{Type: html.TextNode, Data: missingScript})
+	if head != nil {
+		head.InsertBefore(guard, head.FirstChild)
 	}
 	sjson, _ := json.Marshal(scripts)
 	// Escape </script inside JSON so inline previews cannot break out of the script element.
