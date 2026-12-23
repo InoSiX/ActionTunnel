@@ -40,6 +40,7 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 </head>
 <body>
 <main id="app"></main>
+<script src="/assets/diag.js"></script>
 <script src="/assets/pad-map.js"></script>
 <script>
 "use strict";
@@ -204,5 +205,6 @@ if(!TOKEN)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:4
 else if(!window.RTCPeerConnection)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This browser cannot show the PC's screen. Use a recent Chrome, Edge or Firefox.</p></div>`;
 else ask()
 </script>
+<script>window.ATD&&ATD.foot("Play Together (guest)")</script>
 </body>
 </html>

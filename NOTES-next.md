@@ -27,6 +27,9 @@
 - A backup now asks you when a page has an age or "are you human" question over it, or sends you to a sign-in page, instead of saving it that way.
 - The download browser closes its tabs before it closes, as soon as the pages are captured.
 
+- **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
+
+- Watch Together guest links: when the browser gives up on a converted video part way ("... SourceBuffer has been removed ..."), the player now starts the stream again where the room is, and converts the picture too if it keeps breaking, instead of stopping on the error.
 ## Remote screen
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
 - **Sleep** and **Shut down** in the title bar: hold for 1 second.

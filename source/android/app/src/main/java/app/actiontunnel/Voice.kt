@@ -127,7 +127,10 @@ const val VP_KICK = 0x10000L
 object NativeVoice {
     // ---- what the screens show ----
     var status by mutableStateOf("off") // off, connecting, on
-    var err by mutableStateOf("")
+    private val errState = mutableStateOf("")
+    var err: String
+        get() = errState.value
+        set(v) { if (v.isNotEmpty() && v != errState.value) Diag.log("voice", v); errState.value = v }
     /** Why voice last dropped, with the time: stays on screen after reconnecting (0.8.7). */
     var lastDrop by mutableStateOf("")
     fun dropped(why: String) { lastDrop = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date()) + ": " + why }

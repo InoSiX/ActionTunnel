@@ -298,7 +298,10 @@ class RoomSession(val id: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     var room by mutableStateOf<JSONObject?>(null)
     var ended by mutableStateOf("")
-    var playErr by mutableStateOf("")
+    private val playErrState = mutableStateOf("")
+    var playErr: String
+        get() = playErrState.value
+        set(v) { if (v.isNotEmpty()) Diag.log("player", v); playErrState.value = v }
     var buffering by mutableStateOf(false)
     var posMs by mutableLongStateOf(0L)
     var durMs by mutableLongStateOf(0L)
@@ -340,6 +343,7 @@ class RoomSession(val id: String) {
     ).build().apply {
         addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                Diag.log("player", "${error.errorCodeName}: ${error.cause?.message ?: error.message}")
                 // a dropped stream (the phone's network changed, or the app was in the background)
                 // is opened again by itself; a format the phone cannot play is said at once
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -671,6 +675,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
     var endAsk by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf(false) }
     var memberAsk by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var diag by remember { mutableStateOf(false) }
     val r = s.room
     val audio = Rooms.audio(r?.s("name") ?: "")
     // full screen turns a video sideways; leaving it gives the phone its own way back
@@ -709,6 +714,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
                 Box {
                     IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("Diagnostics") }, { menu = false; diag = true })
                         if (s.amHost) DropdownMenuItem({ Text("Rename the room") }, { menu = false; rename = true })
                         if (s.amHost) DropdownMenuItem({ Text("End the room for everyone", color = crit()) }, { menu = false; endAsk = true })
                     }
@@ -781,6 +787,7 @@ fun RoomScreen(id: String, onClose: () -> Unit) {
             }
         }
         if (invite) WatchInviteDialog(id, s.hub) { invite = false }
+        if (diag) DiagDialog("Watch Together room", "File: ${r?.s("name")}\nPlayer error: ${s.playErr}\nBuffering: ${s.buffering}") { diag = false }
         if (pickMedia) MediaPicker("Change what plays", "Play this", allowNone = false, askName = false, onDismiss = { pickMedia = false }) { loc, _ ->
             pickMedia = false; s.ctl("media", "loc" to loc)
         }

@@ -3,7 +3,6 @@ package app.actiontunnel
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -226,6 +225,12 @@ fun VoiceSettingsScreen() {
             SectionTitle("Diagnostics")
             Text("Copy or export a .txt report with app version, Android device, voice settings, audio devices, and connection state (no passwords or tokens).", fontSize = 12.sp, color = muted())
             var diagStatus by remember { mutableStateOf("") }
+            val saveDiag = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+                if (uri != null) diagStatus = try {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(voiceDiagText(ctx).toByteArray()) }
+                    "Saved"
+                } catch (e: Exception) { "Save failed: ${e.message}" }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({
                     val txt = voiceDiagText(ctx)
@@ -233,25 +238,7 @@ fun VoiceSettingsScreen() {
                     cm.setPrimaryClip(ClipData.newPlainText("Action Tunnel Diagnostics", txt))
                     diagStatus = "Copied to clipboard"
                 }) { Text("Copy diagnostics") }
-                OutlinedButton({
-                    try {
-                        val txt = voiceDiagText(ctx)
-                        val dir = java.io.File(ctx.cacheDir, "diag").apply { mkdirs() }
-                        val f = java.io.File(dir, "actiontunnel-voice-diagnostics.txt")
-                        f.writeText(txt)
-                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                        val i = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Action Tunnel Voice Diagnostics")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        ctx.startActivity(Intent.createChooser(i, "Export diagnostics .txt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        diagStatus = "Exported .txt"
-                    } catch (e: Exception) {
-                        diagStatus = "Export failed: ${e.message}"
-                    }
-                }) { Text("Export .txt") }
+                OutlinedButton({ saveDiag.launch("actiontunnel-voice-diagnostics.txt") }) { Text("Save as .txt") }
             }
             if (diagStatus.isNotEmpty()) Text(diagStatus, fontSize = 12.sp, color = muted())
         }
@@ -313,4 +300,5 @@ private fun voiceDiagText(ctx: Context): String = buildString {
     appendLine("Audio codecs: Opus 48kHz (mono voice, stereo screen share)")
     val ins = VoiceCfg.inputs(ctx)
     appendLine("Available inputs: ${ins.size} (${ins.joinToString { it.second }})")
+    append(Diag.section())
 }

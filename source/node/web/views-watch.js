@@ -236,6 +236,7 @@ function wtExit(){const W=WT.w;if(W){wtMseStop(W);try{W.vid.pause();W.vid.remove
  if(POP){if(WV)WV.postMessage("win:close");else{try{window.close()}catch(e){}}return}
  go("activities/media")}
 
+ATD.state("Watch Together room",()=>{const W=WT.w;if(!W)return null;const v=W.vid,r=W.room,i=W.mse&&W.mse.info,p=i&&i.probe;return {file:r&&r.name,roomPlaying:r&&r.playing,video:v?`ready=${v.readyState} net=${v.networkState} err=${v.error?v.error.code+" "+v.error.message:0} t=${v.currentTime.toFixed(1)}`:"none",playback:W.mse?"converted stream":"direct",streamType:i&&i.type,videoMode:i&&i.vm,sourceVideo:p&&p.video&&p.video.codec,sourceAudio:p&&p.audio&&p.audio.codec,encoder:p&&p.vxEnc,lastError:W.lastErr}});
 function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[],closed:false,loc:null};
  box.innerHTML=`<div class="wtg" id="wtroom">
   <div class="wtv"><div class="wtstage"><video playsinline preload="auto"></video><div class="wtcover"><p class="small"><span class="spin"></span> Joining the room…</p></div></div>
@@ -249,6 +250,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
     <button class="btn sm ghost icon wthostctl hide" data-wt="media" aria-label="Change what plays" title="Change what plays (from the published folders)">${svg("folder",16)}</button>
     <button class="btn sm ghost icon" data-wt="invite" aria-label="Invite guests" title="Invite guests: a link friends open in a web browser to watch with you, without an account">${svg("userplus",16)}</button>
     <button class="btn sm ghost icon" data-wt="pip" aria-label="Picture in picture" title="Picture in picture">${svg("window",16)}</button>
+    <button class="btn sm ghost icon" data-wt="diag" aria-label="Diagnostics" title="Diagnostics: copy or save what went wrong">${svg("info",16)}</button>
     <button class="btn sm ghost icon" data-wt="set" aria-label="Settings" title="Settings: voice, microphone, speakers, push to talk">${svg("settings",16)}</button>
     <button class="btn sm ghost icon" data-wt="full" aria-label="Full screen" title="Full screen (F)">${WT_FS}</button></div></div>
   <div class="wtpeople" role="region" aria-label="People in the room"></div>
@@ -296,7 +298,7 @@ function wtMount(box,id){const W=WT.w={id,box,ver:0,off:0,room:null,seq:0,msgs:[
   full:()=>wtFull(g),
   pip:()=>{if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});else if(vid.requestPictureInPicture)vid.requestPictureInPicture().catch(e=>toast(e.message))},
   marks:()=>wtMarks(W),
-  invite:()=>wtInvite(W),
+  invite:()=>wtInvite(W),diag:()=>ATD.open("Watch Together"),
   set:()=>ACT.mbAudio(null,null,true,{noShare:true}),
   media:async()=>{if(!W.room||!W.room.amHost)return hostOnly();const p=await wtPick("Change what plays","Play this",false);if(!p)return;
    try{await api("/api/watch/ctl","POST",{id,op:"media",loc:p,device:S.me.node},wtHub())}catch(e){toast(e.message)}},

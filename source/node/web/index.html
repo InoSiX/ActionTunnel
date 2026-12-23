@@ -966,6 +966,7 @@ if(window.AT_BASE){(function(B){
  new MutationObserver(ms=>ms.forEach(m=>{if(m.type==="attributes")fixEl(m.target);else m.addedNodes.forEach(fixEl)})).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["href","src"]});
  window.AT_FIX=fix})(window.AT_BASE)}
 </script>
+<script src="/assets/diag.js"></script>
 <script src="/assets/core.js"></script>
 <script src="/assets/views-home.js"></script>
 <script src="/assets/views-files.js"></script>
