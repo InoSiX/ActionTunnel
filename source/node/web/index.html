@@ -855,6 +855,14 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .btn.xshare{margin-top:8px}
 /* Monitor on a phone */
 @media (max-width:700px){.ph .btn.monx{display:none}.ph .btn .monl{display:none}}
+/* the in-browser VNC screen (views-vnc.js) */
+.vncw{position:fixed;inset:0;z-index:70;background:var(--surface);display:flex;flex-direction:column}
+.vncbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
+.vncbar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vncbar select{width:auto;min-height:30px}
+.vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
+.vncmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:90vw;text-align:center}
+.vncmsg[hidden]{display:none}
+.vnckb{position:absolute;left:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0;border:0;resize:none}
 </style>
 </head>
 <body>
@@ -942,6 +950,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-qbit.js"></script>
 <script src="/assets/views-usage.js"></script>
 <script src="/assets/views-usb.js"></script>
+<script src="/assets/views-vnc.js"></script>
 <script src="/assets/views-watch.js"></script>
 <script src="/assets/views-pop.js"></script>
 <script src="/assets/views-xfer.js"></script>

@@ -1156,8 +1156,9 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
   body:'<p class="small">The connection travels inside Action Tunnel, encrypted, through the device you are connected to. Nothing is opened on your router.</p>',ok:"Connect"});
  if(!r)return;
  if(r.port==="rtc"){await ACT.rtcOpen(id);return}
- if(!S.status.local){await dialog({title:"Remote desktop",body:`<p class="small">Start remote desktop from Action Tunnel on the PC you are sitting at, or from the Android app. This browser is not on a device in the cluster.</p>`,cancel:"Close"});return}
- let t0=0;if(r.port==="5900"&&n.vnc&&n.vnc.builtin){try{t0=((await api("/api/vnc/builtin",undefined,undefined,id)).state.last||{}).at||0}catch(e){}}
+ if(r.port==="5900"&&vncCanEmbed()){await vncWeb(n);return}
+ if(!S.status.local){await rdpElsewhere();return}
+ let t0={at:0,viewers:0};if(r.port==="5900"&&n.vnc&&n.vnc.builtin){try{const b=(await api("/api/vnc/builtin",undefined,undefined,id)).state;t0={at:(b.last||{}).at||0,viewers:b.viewers||0}}catch(e){}}
  const o=await api("/api/rdp/open","POST",{node:id,port:+r.port,mode:r.port==="5900"&&n.vnc&&n.vnc.builtin&&typeof vncMode==="function"?vncMode(n):""});
  const wv=window.chrome&&window.chrome.webview;
  if(wv&&o.port&&r.port==="3389"){wv.postMessage("rdp:"+o.address);toast("Opening Remote Desktop to "+n.name+"…",5000);return}
@@ -1173,12 +1174,19 @@ ACT.rdp=async(id,kind)=>{const n=nodeById(id);
   init:d=>{const a=d.querySelector("#rdpdl");if(a)a.addEventListener("click",()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true});
    const vp=d.querySelector("#vncpick");if(vp&&wv)vp.onclick=async()=>{const got=await new Promise(ok=>{const rid=String(++WVCLIP.n);WVCLIP.w[rid]=ok;wv.postMessage("win:pickvnc:"+rid+":"+o.address);setTimeout(()=>{if(WVCLIP.w[rid]){delete WVCLIP.w[rid];ok("")}},60000)});if(got==="ok"){toast("Opening VNC to "+n.name+"…",5000);const dlg=$("#dlg");if(dlg!==NOWHERE&&dlg.open)dlg.close()}}}})}
  finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}};
+// after 1.0.5: status.local only says whether this page came from this computer's own
+// service (localhost), not whether the computer is in the cluster: a cluster PC that browses
+// another device's address is offered its own page, where remote desktop can start
+async function rdpElsewhere(){const phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent),url="https://localhost:"+((S.status&&S.status.port)||47110)+"/"+location.hash;
+ await dialog({title:"Remote desktop",cancel:"Close",body:phone?`<p class="small">Start remote desktop from the Action Tunnel Android app, or from a PC.</p>`:`<p class="small">Remote Desktop starts from the Action Tunnel page of the computer you are sitting at. This page came over the network, from <b>${esc((S.status&&S.status.name)||"another device")}</b>.</p><p class="small">If Action Tunnel is installed on this computer, open its own page, sign in and connect from there:</p><a class="btn pri" href="${esc(url)}" target="_blank" rel="noopener" style="align-self:flex-start">Open this computer's Action Tunnel</a><p class="xs muted">The browser may warn about the certificate the first time. If nothing answers, Action Tunnel is not running on this computer.</p>`})}
 // after 1.0.4: the Windows app only knows it started a VNC viewer. Action Tunnel VNC on the
 // device says when a viewer arrived and got the screen, or why not; without either in 15 s
-// the viewer never connected (closed, waiting behind this window, or asking something)
+// the viewer never connected (closed, waiting behind this window, or asking something).
+// A device still on 1.0.4 reports no last connection, only how many viewers it has
 async function vncWatch(n,addr,prev){const wv=window.chrome&&window.chrome.webview;
  for(let i=0;i<10;i++){await new Promise(ok=>setTimeout(ok,1500));let b;try{b=(await api("/api/vnc/builtin",undefined,undefined,n.id)).state}catch(e){continue}
-  const l=b&&b.last;if(!l||l.at===prev)continue;
+  if(b&&(b.viewers||0)>prev.viewers){toast("VNC connected to "+n.name,4000);return}
+  const l=b&&b.last;if(!l||l.at===prev.at)continue;
   if(l.shown){toast("VNC connected to "+n.name,4000);return}
   if(l.error){await dialog({title:"VNC to "+n.name,cancel:"Close",body:`<p class="small crit">${esc(l.error)}</p>`});return}}
  await dialog({title:"VNC to "+n.name,cancel:"Close",body:`<p class="small">A VNC viewer was started on this PC, but nothing reached ${esc(n.name)} in 15 seconds. Look for its window (it may be behind this one, or asking a question), or open another viewer at this address:</p>${copyField("Address",addr,addr)}${wv?`<button class="btn pri" type="button" id="vncpick2" style="align-self:flex-start">Choose VNC viewer…</button>`:""}<p class="xs muted">No password is needed. Any viewer works: TigerVNC, RealVNC Viewer, TightVNC, UltraVNC.</p>`,
