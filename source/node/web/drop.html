@@ -309,7 +309,7 @@ function renderProgressCard(){
       :"";
     banner=`<div class="banner good">
       <div class="btxt"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12l5 5 9-10"/></svg>
-      <span>Transfer complete! All files have been received and verified.${esc(extra)} You may now close this window.</span></div>
+      <span>Transfer complete! All files have been received and verified, and this link is now closed.${esc(extra)} You may now close this window.</span></div>
     </div>`;
   }else if(S.paused){
     banner=`<div class="banner warn">
@@ -380,6 +380,12 @@ function render(){
   const prevNote=S.info.files&&S.info.files.length
     ?`<div class="banner warn">This job already has ${S.info.files.length} file(s) on record. Re-selecting matching files will automatically resume where it left off.</div>`:"";
 
+  if(S.done){
+    // the link is closed now: no form that could only fail
+    el.innerHTML=`<div id="progWrap">${renderProgressCard()}</div>`;
+    return;
+  }
+
   el.innerHTML=`
     ${renderExpiryBox()}
     <div class="card">
@@ -400,9 +406,10 @@ function render(){
         <input type="file" id="fileInput" multiple class="hide">
         <p>Any file type accepted. Keep this window open until transfer completes.</p>
       </div>
+      <div class="banner warn"><div class="btxt"><span><strong>This link closes after your files are sent.</strong> Add every file you expect to send before you press Start Upload.</span></div></div>
       <div class="actions">
         <span class="small muted">${S.files.length} file(s) selected (${fmtBytes(S.files.reduce((a,f)=>a+f.size,0))})</span>
-        <button type="button" class="btn pri" id="startBtn" ${!S.files.length||S.uploading||S.done?"disabled":""}>${S.uploading?"Uploading…":S.done?"Completed":"Start Upload"}</button>
+        <button type="button" class="btn pri" id="startBtn" ${!S.files.length||S.uploading?"disabled":""}>${S.uploading?"Uploading…":"Start Upload"}</button>
       </div>
     </div>
     <div id="progWrap">${renderProgressCard()}</div>
