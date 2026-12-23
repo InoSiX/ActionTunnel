@@ -181,6 +181,8 @@ namespace ActionTunnel.Desktop
                 Application.ThreadException += (o, e) => WebViewDiag.Log("UI thread exception " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (o, e) => WebViewDiag.Log("Windows session ending: " + e.Reason);
                 WebViewDiag.Log("tray app started");
+                // the default output back, if the app ended while a viewer listened through VB-CABLE
+                System.Threading.Tasks.Task.Run(() => VirtualSpeaker.RestoreLeftover());
                 try { using (var ctx = new TrayContext(tray && Settings.Get("StartMinimised", true))) Application.Run(ctx); }
                 finally { LocalPlayer.Stop(); }
                 WebViewDiag.Log("tray app exiting");

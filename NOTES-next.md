@@ -74,3 +74,10 @@
 - **Picture size** choices: fit, stretch or zoom to fill (the browser and Windows app also keep "Original size", still the default). Scaled on the device you watch from. In the gear menu (Android: Connection settings).
 - **Full screen** (browser and Windows app): a small tab at the top centre opens a drawer with **Exit full screen**, **Universal clipboard** (opens on the device you watch from), the picture size, and the USB over IP devices in use on that PC, each with Disconnect.
 - Firefox: H.265 now says why it is greyed. Firefox cannot receive H.265 in a remote screen.
+
+
+## Remote screen sound while the TV is off
+
+- A PC on a TV or AV receiver gave no remote sound while the TV was off. With VB-CABLE (a virtual speaker, from vb-audio.com) installed, Action Tunnel now makes it the default output while someone listens, plays the sound on the old output too, and puts the old default back afterwards.
+- Without VB-CABLE nothing changes. It appears in the device's program list with how to install it.
+- While listening, the PC's own speakers get stereo (no surround or Dolby passthrough).
