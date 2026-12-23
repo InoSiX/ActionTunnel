@@ -1,5 +1,16 @@
 # Action Tunnel (next)
 
+## Files of a sleeping device
+- A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
+
+## Fixes from the Cluster Master's logs
+- An update that installs but starts the old version again is no longer retried every few minutes; automatic updates try it again the next day. "Update now" is unchanged.
+- A port you forwarded by hand on the router, leading to the device itself, is used as it is instead of mapping another outside port.
+- A port mapping the router keeps refusing is logged once, not every 20 minutes.
+- Some connections were kept open for good (a cause of "too many open files"). They are closed now, and Linux, Pi and Synology devices log what is open well before the limit.
+- The web interface relay no longer logs internet scanners' failed connections.
+- The note that Package Center lists an older version is added only to the first update after installing the package by hand.
+- The "too many folders to watch" log line says that the index is still updated.
 
 ## Website backup
 
@@ -58,3 +69,17 @@
 - **Cluster › Duplicate files** checks every device of the cluster.
 - **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).
 - Userscripts: add Tampermonkey-style scripts under Backups > Websites. They run by themselves on the pages their @match / @include lines name while a backup downloads through a browser (what they change is saved, and files they GM_download are saved too), and optionally when a saved copy is viewed.
+
+## qBittorrent
+- The addon's drive rings show only volumes on a Synology NAS (USB and eSATA volumes included), not the system disks; boot partitions are never shown.
+- Android: new compact qBittorrent screen. Speeds sit at the right of the addon tabs; every volume has a small usage ring (those being downloaded to are highlighted); torrents are two lines with a progress ring that pauses or resumes; long text scrolls; a bottom toolbar has **Resume all**, **Pause all**, **+**, **Alt speed** and **Limits**.
+
+## Android top bar and QR code labels
+- An animated GIF profile picture now plays on Android.
+- The count bubbles on the top bar (notifications, transfers, updates) are no longer cut off.
+- Menu items and buttons that use a QR code now say "(QR code)".
+
+## OctoPrint
+- Only the buttons that fit the printer's state are shown (for example no Home or Preheat while the printer is not connected, no Connect while it is).
+- The file list shows the 10 newest, with **Show all**.
+- The webcam shows when it is set up and answering, and is hidden when it is not.

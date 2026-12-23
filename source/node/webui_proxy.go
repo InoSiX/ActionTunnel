@@ -14,6 +14,7 @@ package main
 import (
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -56,7 +57,7 @@ func (a *App) webUIRelayLoop() {
 	cert := a.cert
 	a.mu.Unlock()
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: a.floodWrapMode(http.HandlerFunc(a.serveWebUIRelay), false), // 0.9.9: flood guard
-		TLSConfig: withClusterCert(cert), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10}
+		TLSConfig: withClusterCert(cert), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 256 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	go func() {
 		ln, err := a.guardListen(srv.Addr)
 		if err == nil {
@@ -76,7 +77,7 @@ func (a *App) webUIRelayLoop() {
 			a.mu.Lock()
 			avoid := a.clusterOutsidePortsLocked()
 			a.mu.Unlock()
-			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0, avoid, nil)
+			ext, err := upnpMapFree(port, "TCP", "Action Tunnel web interface relay", 0, avoid, nil, nil)
 			wui.Lock()
 			if err == nil {
 				wui.port, wui.mapped, wui.err = ext, true, ""

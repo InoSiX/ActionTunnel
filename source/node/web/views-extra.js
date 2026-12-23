@@ -253,10 +253,10 @@ async function qrSite(box,pick){let r=await api("/api/site/qr"+(pick?"?addr="+en
 async function qrUser(box){let users=[];try{users=((await api("/api/users")).users||[]).filter(u=>u.status==="active"&&(!u.master||S.me.master)).map(u=>u.name)}catch(e){}
  if(!users.length)users=[S.me.user];
  const sel=(k,o,v)=>`<select name="${k}">${o.map(x=>`<option value="${esc(x[0])}"${x[0]===v?" selected":""}>${esc(x[1])}</option>`).join("")}</select>`;
- box.innerHTML=`<p class="small">A sign-in code signs in as the account below on any device's sign-in screen (<b>Sign in with a QR code</b>). Treat it like a password. Changing settings or saving schedules still asks for that account's password once. Codes are listed, and can be revoked, under <a href="#/admin/users" data-act="qrAdmin">Admin › Users</a>.</p>
+ box.innerHTML=`<p class="small">A sign-in code signs in as the account below on any device's sign-in screen (<b>Sign in (QR code)</b>). Treat it like a password. Changing settings or saving schedules still asks for that account's password once. Codes are listed, and can be revoked, under <a href="#/admin/users" data-act="qrAdmin">Admin › Users</a>.</p>
   <div class="row end" style="flex-wrap:wrap;gap:10px"><label class="f">Account${sel("user",users.map(u=>[u,u+(u===S.me.user?" (you)":"")]),S.me.user&&users.includes(S.me.user)?S.me.user:users[0])}</label>
   <label class="f">Label (optional)<input type="text" name="label" placeholder="e.g. kitchen tablet"></label>
-  <label class="f">QR code works for${sel("days",SQ_SCAN,"m30")}</label><label class="f">Sign-ins last${sel("login",SQ_LOGIN,"-1")}</label>
+  <label class="f">Works for (QR code)${sel("days",SQ_SCAN,"m30")}</label><label class="f">Sign-ins last${sel("login",SQ_LOGIN,"-1")}</label>
   <label class="f">Number of uses<input type="number" name="uses" min="0" value="1" placeholder="No limit"></label></div>
   <p class="xs muted">“Works for” is how long the code can be scanned. “Sign-ins last” counts from the scan; then that device is signed out, even if it stays signed in. Forever (the default): until the code is revoked. Number of uses: 1 unless changed; empty or 0 for no limit.</p>
   <div class="row"><button class="btn pri" type="button" id="qrmk">${svg("qr",16)}Make the code</button></div><p class="small crit hide" id="qrerr"></p>`;
@@ -268,7 +268,7 @@ async function qrUser(box){let users=[];try{users=((await api("/api/users")).use
   catch(x){err.textContent=x.message;err.classList.remove("hide");b.disabled=false}}}
 async function qrJoin(box){const q=await api("/api/site/joinqr");
  box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap"><button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(q.png))}" title="Enlarge"><img src="${esc(safeUrl(q.png))}" width="220" height="220" alt="Join QR code"></button>
-  <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><p class="small">Install Action Tunnel on the new PC, NAS or Pi and open it. On its setup screen choose <b>QR code</b> and scan this, or open a photo or screenshot of it. It then signs in with your account.</p>
+  <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><p class="small">Install Action Tunnel on the new PC, NAS or Pi and open it. On its setup screen choose <b>Join (QR code)</b> and scan this, or open a photo or screenshot of it. It then signs in with your account.</p>
   <p class="xs muted">The code holds this cluster's addresses and certificate, no password.</p>
   <div class="row" style="flex-wrap:wrap"><button class="btn sm" type="button" data-act="pairPhone">${svg("phone",14)}Pair a phone instead</button><button class="btn sm ghost" type="button" data-act="addNode">Add by setup code…</button></div></div></div>`}
 

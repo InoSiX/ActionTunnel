@@ -32,6 +32,8 @@ type updateState struct {
 	// SleepAfter (0.10.0): Wake › Install › Sleep. The device sleeps by itself after the
 	// restart, so the app that woke it can close.
 	SleepAfter bool `json:"sleepAfter,omitempty"`
+	// Stuck: the install ran but the old version started again.
+	Stuck bool `json:"stuck,omitempty"`
 }
 
 func (a *App) updStatePath() string { return filepath.Join(a.dir, "update-state.json") }
@@ -92,13 +94,17 @@ func (a *App) checkUpdateResult() {
 		a.saveUpdState(s)
 		a.dropNotes("update_failed") // an earlier failure is over
 		logf("update: %s", s.Message)
+		note := "" // said once: by the first update after the .spk was installed
+		if s.From == dsmPackageVersion() {
+			note = dsmNote()
+		}
 		go func() {
 			time.Sleep(20 * time.Second) // let the site settle so the note reaches everyone
-			a.raise("update_done", "", "Updated "+name+" to "+version, s.Message+dsmNote(), "info")
+			a.raise("update_done", "", "Updated "+name+" to "+version, s.Message+note, "info")
 		}()
 		return
 	}
-	s.Result = "failed"
+	s.Result, s.Stuck = "failed", true
 	s.Message = fmt.Sprintf("The update to %s did not take: %s still runs %s.", s.To, name, version)
 	a.saveUpdState(s)
 	logf("update: %s", s.Message)
@@ -106,6 +112,13 @@ func (a *App) checkUpdateResult() {
 		time.Sleep(20 * time.Second)
 		a.raise("update_failed", "", "Update failed on "+name, s.Message+" Open Settings › Updates on it, or install the package by hand. Settings › General › Diagnostics on it has its logs.", "critical")
 	}()
+}
+
+// holdsBack: the automatic updater leaves a version alone for most of a day after its
+// install did not take. Without this it installed again three minutes after every
+// restart, over and over. "Update now" is not held back.
+func (s *updateState) holdsBack(v string, now time.Time) bool {
+	return s != nil && s.Stuck && s.Result == "failed" && s.To == v && now.Sub(time.Unix(s.Done, 0)) < 23*time.Hour
 }
 
 // takeSleepAfter: should this start put the device back to sleep? Asked once: the flag
