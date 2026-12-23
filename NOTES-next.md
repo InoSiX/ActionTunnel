@@ -1,6 +1,52 @@
 # Action Tunnel (next)
 
+- **Diagnostics** button on Activities (Chat, Voice, Watch Together, Play Together), in the Watch Together room, on the Android app, and at the foot of every page a shared link opens: shows what went wrong on that page, to **Copy** or **Save as .txt**. Passwords and invite links are left out.
+
 - Watch Together guest links: when the browser gives up on a converted video part way ("... SourceBuffer has been removed ..."), the player now starts the stream again where the room is, and converts the picture too if it keeps breaking, instead of stopping on the error.
+## Remote screen
+- Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
+- **Sleep** and **Shut down** in the title bar: hold for 1 second.
+- Full screen drawer: **Connect a device** (USB over IP). Universal clipboard opened there copies to the PC you are viewing.
+- File transfers show how much, how fast and how long is left. Files the browser engine refuses (.lnk, desktop.ini) are saved by the Windows app; a browser puts them in a zip.
+- The PC's sound plays once when several of its screens are open.
+- Connecting is quicker: it no longer waits for every address server to answer.
+- Windows app: double-clicking the title bar no longer maximises and undoes it at once.
+- H.265 in the Windows app drops fewer frames. An H.265 picture is still only sent when the screen changes, so its frame counter follows what is on screen.
+
+## Video bookmarks: loops
+
+- A bookmark can have an end: press "Set end" at the moment it should end, or type it under Edit.
+- A bookmark with an end has a Loop box. Ticked loops play in order, earliest first, then start over. In a room only the host's ticks move the playback.
+- The bookmarks list (web, Windows, Linux, DSM) no longer blocks the video: drag it by its title; it is see-through while the pointer is elsewhere.
+- Android has the end times and Loop boxes; its list stays a normal dialog.
+
+## Play Together
+
+## File Drop
+- Send Files now picks from a one-pane file browser like the Files tab, with the chosen files listed beside it (thumbnail, name, where it is). Selections are kept from folder to folder.
+- Files: select one or more files or folders in a published folder, right-click, **Create Send Link**. The File Drop dialog opens with them already chosen.
+
+## Voice
+- Shared screen sound has its own volume (0 to 200%), separate from the person's voice and remembered by name: on the shared screen, in its own window, and in the right-click menu (web, Windows, Linux, DSM, Android).
+- "Stop sharing" now stays on the screen button when you share your camera (it shows "Stop camera" on the camera button).
+- The open mic button no longer says "quiet".
+
+## VNC viewer: pointer, monitors and sound
+- The mouse pointer is always visible in the built-in VNC viewer, also in full screen.
+- With Action Tunnel VNC on a Windows PC with several monitors, buttons in the viewer show one monitor or all of them over the same connection. Only the monitor shown is captured.
+- The built-in VNC viewer plays the sound of a Windows PC (speaker button and volume). VNC itself carries no sound, so it comes over the remote screen's connection.
+
+## Play Together
 - **Play Together guest page**: one real controller no longer turns into four. Only the first controller is sent by itself (on the PC that shares, the browser saw each virtual copy as a new controller and sent that too); any other has a **Use too** button.
 - Play Together: the controller preview is drawn as an Xbox controller (also on USB over IP), with **Configure buttons**, and a **Keep sending when not focused** switch (on by default).
 - Play Together: full screen has a pull-down tab at the top (Exit full screen, sound, Leave), Escape also leaves it, and "Connected, waiting for the picture" no longer stays over the picture.
+
+## Fixes and small additions
+- Settings › Device › Power and wake now shows whether PawnIO is installed instead of "unknown". The missing-PawnIO hints on Home and Monitor show up again too.
+- Transfers: finished transfers are removed after 30 days, oldest first, and Done has a Clear button.
+- Task Manager: a Pause button freezes the process list.
+
+## Cluster
+- New **Cluster** tab (Network & Apps). Local Network Discovery moved there from Tools, with its sections rolled up when you open it.
+- **Cluster › Duplicate files** checks every device of the cluster.
+- **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).

@@ -246,6 +246,8 @@ type rtcOfferIn struct {
 	Cursor   *bool  `json:"cursor"`   // 1.0.1: false when the viewer shows its own mouse pointer (no second, drawn one)
 	Audio    bool   `json:"audio"`    // 1.0.2: the viewer takes the PC's sound (its offer has an audio line)
 	DC265    bool   `json:"dc265"`    // after 1.0.4: the viewer decodes H.265 from a data channel (the Windows app)
+	// after 1.0.6: no picture, only the PC's sound (the VNC viewer, whose protocol has none)
+	SoundOnly bool `json:"soundOnly"`
 }
 
 func (a *App) hRTCOffer(w http.ResponseWriter, r *http.Request, c *Ctx) {
@@ -391,14 +393,10 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		pc.Close()
 		return nil, 500, err.Error()
 	}
-	gather := webrtc.GatheringCompletePromise(pc)
+	gathered := rtcGathered(pc)
 	if err := pc.SetLocalDescription(ans); err != nil {
 		pc.Close()
 		return nil, 500, err.Error()
-	}
-	select {
-	case <-gather:
-	case <-time.After(5 * time.Second): // send what was found so far
 	}
 	rtcSessions.Store(s.id, s)
 	// the tray app in the signed-in session captures and controls the screen
@@ -409,6 +407,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}
 	if play != "" {
 		ov["play"] = true
+	}
+	if in.SoundOnly {
+		ov["soundOnly"] = true
 	}
 	if s.video != nil || s.vdc != nil {
 		ov["codec"] = vcodec
@@ -492,7 +493,48 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.close("the tray app did not answer")
 		}
 	}()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil}, 0, ""
+	// waited for last: the capture helper above starts while the addresses are still being found
+	gathered()
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "soundOnly": in.SoundOnly}, 0, ""
+}
+
+// rtcGathered waits for enough network addresses to answer with, not for every STUN and TURN
+// server to answer or time out (up to 5 seconds on each connect). Call it before
+// SetLocalDescription; call what it returns when the answer is about to be sent.
+func rtcGathered(pc *webrtc.PeerConnection) func() {
+	done := webrtc.GatheringCompletePromise(pc)
+	found := make(chan bool, 64) // true: an address beyond this PC's own
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			select {
+			case found <- c.Typ != webrtc.ICECandidateTypeHost:
+			default:
+			}
+		}
+	})
+	start := time.Now()
+	return func() {
+		limit := time.After(time.Until(start.Add(3 * time.Second)))
+		var quiet <-chan time.Time
+		outside := false
+		for {
+			select {
+			case <-done:
+				return
+			case <-limit: // send what was found so far
+				return
+			case <-quiet:
+				return
+			case o := <-found:
+				outside = outside || o
+				wait := 1500 * time.Millisecond
+				if outside {
+					wait = 400 * time.Millisecond
+				}
+				quiet = time.After(wait)
+			}
+		}
+	}
 }
 
 func rtcNoticeName(who, play string) string {

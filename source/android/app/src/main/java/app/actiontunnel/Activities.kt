@@ -76,12 +76,16 @@ import java.net.URLEncoder
 fun ActivitiesScreen() {
     var tab by remember { mutableStateOf("chat") }
     val canMedia = AppState.canAny("files.read")
+    var diag by remember { mutableStateOf(false) }
+    if (diag) DiagDialog("Activities: ${if (tab == "media") "Watch Together" else "Chat"}") { diag = false }
     Column(Modifier.fillMaxSize()) {
-        if (canMedia) {
-            Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (canMedia) {
                 FilterChip(tab == "chat", { tab = "chat" }, { Text("Chat") })
                 FilterChip(tab == "media", { tab = "media" }, { Text("Watch Together") })
             }
+            Spacer(Modifier.weight(1f))
+            TextButton({ diag = true }) { Text("Diagnostics") }
         }
         when {
             tab == "media" && canMedia -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }

@@ -20,7 +20,8 @@ async function clipPoll(){const my=++CLIP.loop;
    CLIP.seq=r.seq;clipDraw();
    // "copy what arrives": the browser allows it only while this page has the focus
    const last=fresh.filter(i=>i.fromId!==S.me.node&&i.from!==clipFrom()).pop();
-   if(last&&CLIP.auto&&(WV||document.hasFocus()))clipWrite(last.text).then(()=>toast("Copied from "+last.from),()=>{});
+   const w=clipScreen();if(last&&CLIP.auto&&w){if(w.atClip(last.text))clipSaid("From "+last.from+": on the remote PC's clipboard")}
+   else if(last&&CLIP.auto&&(WV||document.hasFocus()))clipWrite(last.text).then(()=>toast("Copied from "+last.from),()=>{});
   }catch(e){await new Promise(z=>setTimeout(z,5000))}}}
 const clipFrom=()=>(WV?"Windows app":IS_ANDROID_APP()?"Phone":"Browser")+" · "+(nodeName(S.me.node)||"");
 function IS_ANDROID_APP(){return /ActionTunnelApp|; wv\)/.test(navigator.userAgent)}
@@ -54,7 +55,11 @@ ACT.clipSend=async()=>{const t=$("#clipin");const v=t.value;if(!v.trim()){t.focu
  await api("/api/clip","POST",{text:v,from:clipFrom(),fromId:S.me.node},clipHost());t.value="";toast("Sent to your devices")};
 ACT.clipSendCb=async()=>{let v="";try{v=await clipRead()}catch(e){toast("This browser does not let the page read the clipboard. Paste into the box with Ctrl+V instead.",6000);$("#clipin").focus();return}
  if(!v.trim()){toast("The clipboard holds no text");return}await api("/api/clip","POST",{text:v,from:clipFrom(),fromId:S.me.node},clipHost());toast("Clipboard sent to your devices")};
-ACT.clipCopy=a=>{const i=clipItem(a);if(i)copyText(i.kind==="code"?i.text.trim():i.text)};
+// opened over a remote screen, the window copies to that PC's clipboard, not this device's
+const clipScreen=()=>{const c=document.getElementById("clipwin"),w=c&&c.closest(".rtcw");return w&&w.atClip?w:null};
+const clipSaid=t=>{const c=$("#clipcount");if(c!==NOWHERE)c.textContent=t};
+ACT.clipCopy=a=>{const i=clipItem(a);if(!i)return;const t=i.kind==="code"?i.text.trim():i.text,w=clipScreen();if(!w){copyText(t);return}
+ clipSaid(w.atClip(t)?"On the remote PC's clipboard: press Ctrl+V there":"Not connected to the remote PC")};
 ACT.clipPin=async a=>{const i=clipItem(a);if(!i)return;i.pin=!i.pin;clipDraw();await api("/api/clip/pin","POST",{id:a,pin:i.pin},clipHost())};
 ACT.clipDel=async a=>{CLIP.items=CLIP.items.filter(i=>i.id!==a);clipDraw();await api("/api/clip?id="+encodeURIComponent(a),"DELETE",undefined,clipHost())};
 ACT.clipClear=async()=>{if(!await confirmDo("Remove every item that is not pinned, on all your devices?","Clear",true))return;await api("/api/clip?all=1","DELETE",undefined,clipHost());CLIP.items=CLIP.items.filter(i=>i.pin);clipDraw()};

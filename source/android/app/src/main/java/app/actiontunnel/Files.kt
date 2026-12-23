@@ -903,6 +903,17 @@ fun TransfersScreen() {
             }
             if (Downloads.list.isEmpty() && Uploads.list.isEmpty()) item { Empty("Downloads to this phone appear here. They resume from the partial file after a dropped connection and are saved in Downloads › Action Tunnel.") }
         } else {
+            if (tab == "done" && list.isNotEmpty()) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Removed after 30 days, oldest first.", Modifier.weight(1f), color = muted(), fontSize = 12.sp)
+                    TextButton({ AppState.scope.launchSafe {
+                        // each device keeps its own jobs, so each one holding finished transfers is asked
+                        list.map { it.s("node") }.distinct().forEach { AppState.api("POST", "/api/jobs/action", jobj("node" to it, "action" to "clear")) }
+                        AppState.toast("Cleared")
+                        jobs = AppState.api("GET", "/api/jobs").a("jobs").objs()
+                    } }) { Text("Clear", color = crit()) }
+                }
+            }
             items(list, key = { it.s("id") }) { j -> JobCard(j) { choose = j } }
             if (list.isEmpty()) item { Empty(if (tab == "done") "Finished copies will show up here." else "Nothing is copying right now. Start a copy from Files.") }
         }

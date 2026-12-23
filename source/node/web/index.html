@@ -216,7 +216,13 @@ dialog.wtpick-dlg{max-width:min(94vw,980px);width:min(94vw,940px)}.wtpick-xw{hei
 .wtg.wtc.open .wts{transform:none}.wtg.wtc .wttab{display:flex;align-items:center;justify-content:center;position:absolute;right:0;top:40%;width:26px;height:52px;border:1px solid var(--line);border-right:0;border-radius:10px 0 0 10px;background:var(--surface);color:var(--text);font-size:22px;line-height:1;z-index:4;cursor:pointer;opacity:.85;transition:right .2s}
 .wtg.wtc.open .wttab{right:min(320px,86%)}
 .wtfwd svg{transform:scaleX(-1)}.wtrate{width:auto;height:30px;min-height:30px;padding:0 6px;font-size:12px;flex:none}
-.wtbm{opacity:.45;transition:opacity .15s}.wtbm:hover,.wtbm:focus-visible{opacity:1}
+.wtbm{opacity:.45;transition:opacity .15s}.wtbm:hover,.wtbm:focus-visible{opacity:1}.wtbm.looping{opacity:1;color:var(--accent)}
+/* the bookmarks panel: floats over the page, dragged by its title, see-through without the pointer */
+.wtbmp{position:fixed;left:0;top:0;z-index:2147483000;width:min(400px,calc(100vw - 8px));max-height:min(72vh,560px);display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 12px 32px rgba(0,0,0,.35);text-align:left;transition:opacity .2s}
+@media (hover:hover){.wtbmp:not(:hover):not(.drag):not(:has(textarea:focus,.wtbmend:focus)){opacity:.45}}
+.wtbmh{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:move;touch-action:none;user-select:none}
+.wtbmb{display:flex;flex-direction:column;gap:8px;padding:10px;min-height:0}.wtbml{display:flex;flex-direction:column;overflow:auto;min-height:40px}
+.wtmkt{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}.wtmka{display:flex;align-items:center;gap:10px;margin-top:4px;white-space:normal}.wtmka .chk{gap:6px}.wtbmend{flex:1;min-width:0}
 .wtppl{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px 0;background:var(--surface)}.wtppl:empty{display:none}
 .wtp{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;font-size:12px;max-width:200px;transition:box-shadow .12s,border-color .12s}
 .wtp .wtmic{display:flex;color:var(--muted)}.wtp .wtmic.off{opacity:.4}.wtp.talk{border-color:var(--good);box-shadow:0 0 0 2px color-mix(in srgb,var(--good) 45%,transparent)}.wtp.talk .wtmic{color:var(--good)}
@@ -522,6 +528,10 @@ body.popwin .awin.popfill .awh{cursor:default}
 .awin.rtcfull>.rtcfs{display:flex}.awin.rtcfull .rtclock{top:30px!important}
 body.popwin .awin.rtcw>#clipwin{display:flex!important}
 .rtcw>#clipwin [data-aw=min],.rtcw>#clipwin [data-aw=pop]{display:none}
+.rtcfs.picking>.rtcfsd{width:min(420px,95vw)}
+.monic{display:block}
+.rtcpw{position:relative;overflow:hidden;touch-action:none;user-select:none}
+.rtcpw::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--crit)}.rtcpw.holding::after{width:100%;transition:width 1s linear}
 .rtcfstab{width:48px;height:16px;padding:0;border:0;border-radius:0 0 10px 10px;background:rgba(0,0,0,.55);color:#fff;opacity:.3;cursor:pointer;display:grid;place-items:center;transition:opacity .15s}
 .rtcfstab:hover,.rtcfstab:focus-visible,.rtcfs.open>.rtcfstab{opacity:.95}.rtcfs.open>.rtcfstab svg{transform:rotate(180deg)}
 .rtcfsd{display:flex;flex-direction:column;gap:10px;width:min(320px,90vw);max-height:80vh;overflow:auto;padding:12px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}.rtcfsd[hidden]{display:none}.rtcfsd>*,.rtcfsd>label.f{flex:none}
@@ -868,6 +878,9 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .vncbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
 .vncbar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vncbar select{width:auto;min-height:30px}
 .vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
+@media (any-pointer:fine){.vncscr canvas{cursor:default!important}}
+.vncmons,.vncsnd{display:flex;align-items:center;gap:2px}.vncmons button{display:flex;align-items:center;justify-content:center;min-width:34px}
+.vncmons button[aria-pressed=true]{background:var(--raised);color:var(--accent)}.vncsnd input{width:76px}
 .vncmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:90vw;text-align:center}
 .vncmsg[hidden]{display:none}
 .vnckb{position:absolute;left:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0;border:0;resize:none}
@@ -943,6 +956,7 @@ if(window.AT_BASE){(function(B){
  new MutationObserver(ms=>ms.forEach(m=>{if(m.type==="attributes")fixEl(m.target);else m.addedNodes.forEach(fixEl)})).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["href","src"]});
  window.AT_FIX=fix})(window.AT_BASE)}
 </script>
+<script src="/assets/diag.js"></script>
 <script src="/assets/core.js"></script>
 <script src="/assets/views-home.js"></script>
 <script src="/assets/views-files.js"></script>
@@ -973,6 +987,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/voice-kit.js"></script>
 <script src="/assets/views-act.js"></script>
 <script src="/assets/views-drop.js"></script>
+<script src="/assets/views-dropsend.js"></script>
 <script src="/assets/views-search.js"></script>
 <script src="/assets/skins.js"></script>
 <script>boot()</script>

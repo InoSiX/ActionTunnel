@@ -3,7 +3,6 @@ package app.actiontunnel
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -127,15 +126,15 @@ object VoiceCfg {
 
 /** What the person set for each voice user, by name: volume, muted here, messages ignored. */
 object VoicePeople {
-    data class P(val vol: Float = 1f, val mute: Boolean = false, val ignore: Boolean = false)
+    data class P(val vol: Float = 1f, val mute: Boolean = false, val ignore: Boolean = false, val screenVol: Float = 1f)
     var tick by mutableIntStateOf(0)
     private val all: JSONObject by lazy { try { JSONObject(Store.str("voicePeople", "{}")) } catch (_: Exception) { JSONObject() } }
 
-    fun get(name: String): P = all.optJSONObject(name)?.let { P(it.optDouble("vol", 1.0).toFloat(), it.optBoolean("mute"), it.optBoolean("ignore")) } ?: P()
+    fun get(name: String): P = all.optJSONObject(name)?.let { P(it.optDouble("vol", 1.0).toFloat(), it.optBoolean("mute"), it.optBoolean("ignore"), it.optDouble("screenVol", 1.0).toFloat()) } ?: P()
     fun ignored(name: String) = get(name).ignore
     fun names(): List<String> = all.keys().asSequence().toList().sortedBy { it.lowercase() }
     fun put(name: String, p: P) {
-        if (p == P()) all.remove(name) else all.put(name, jobj("vol" to p.vol.toDouble(), "mute" to p.mute, "ignore" to p.ignore))
+        if (p == P()) all.remove(name) else all.put(name, jobj("vol" to p.vol.toDouble(), "mute" to p.mute, "ignore" to p.ignore, "screenVol" to p.screenVol.toDouble()))
         Store.putStr("voicePeople", all.toString()); tick++
         NativeVoice.people()
     }
@@ -216,7 +215,7 @@ fun VoiceSettingsScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(n, fontSize = 14.sp)
-                        Text(listOfNotNull("volume ${(p.vol * 100).toInt()}%".takeIf { p.vol != 1f }, "muted".takeIf { p.mute }, "messages ignored".takeIf { p.ignore }).joinToString(" · "), fontSize = 12.sp, color = muted())
+                        Text(listOfNotNull("volume ${(p.vol * 100).toInt()}%".takeIf { p.vol != 1f }, "screen sound ${(p.screenVol * 100).toInt()}%".takeIf { p.screenVol != 1f }, "muted".takeIf { p.mute }, "messages ignored".takeIf { p.ignore }).joinToString(" · "), fontSize = 12.sp, color = muted())
                     }
                     TextButton({ VoicePeople.put(n, VoicePeople.P()) }) { Text("Reset") }
                 }
@@ -226,6 +225,12 @@ fun VoiceSettingsScreen() {
             SectionTitle("Diagnostics")
             Text("Copy or export a .txt report with app version, Android device, voice settings, audio devices, and connection state (no passwords or tokens).", fontSize = 12.sp, color = muted())
             var diagStatus by remember { mutableStateOf("") }
+            val saveDiag = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+                if (uri != null) diagStatus = try {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(voiceDiagText(ctx).toByteArray()) }
+                    "Saved"
+                } catch (e: Exception) { "Save failed: ${e.message}" }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({
                     val txt = voiceDiagText(ctx)
@@ -233,25 +238,7 @@ fun VoiceSettingsScreen() {
                     cm.setPrimaryClip(ClipData.newPlainText("Action Tunnel Diagnostics", txt))
                     diagStatus = "Copied to clipboard"
                 }) { Text("Copy diagnostics") }
-                OutlinedButton({
-                    try {
-                        val txt = voiceDiagText(ctx)
-                        val dir = java.io.File(ctx.cacheDir, "diag").apply { mkdirs() }
-                        val f = java.io.File(dir, "actiontunnel-voice-diagnostics.txt")
-                        f.writeText(txt)
-                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                        val i = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Action Tunnel Voice Diagnostics")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        ctx.startActivity(Intent.createChooser(i, "Export diagnostics .txt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        diagStatus = "Exported .txt"
-                    } catch (e: Exception) {
-                        diagStatus = "Export failed: ${e.message}"
-                    }
-                }) { Text("Export .txt") }
+                OutlinedButton({ saveDiag.launch("actiontunnel-voice-diagnostics.txt") }) { Text("Save as .txt") }
             }
             if (diagStatus.isNotEmpty()) Text(diagStatus, fontSize = 12.sp, color = muted())
         }
@@ -313,4 +300,5 @@ private fun voiceDiagText(ctx: Context): String = buildString {
     appendLine("Audio codecs: Opus 48kHz (mono voice, stereo screen share)")
     val ins = VoiceCfg.inputs(ctx)
     appendLine("Available inputs: ${ins.size} (${ins.joinToString { it.second }})")
+    append(Diag.section())
 }

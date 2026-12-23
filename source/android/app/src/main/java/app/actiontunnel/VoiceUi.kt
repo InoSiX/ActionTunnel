@@ -460,8 +460,32 @@ private fun VoiceScreenShares(sharers: List<JSONObject>, onFullscreen: (Long) ->
                     IconButton({ onFullscreen(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.OpenInFull, "Full screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                     IconButton({ onHide(s) }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Hide screen", tint = Color.White, modifier = Modifier.size(16.dp)) }
                 }
+                if (!u.b("cam")) ShareVolume(s, u.s("name"), Modifier.align(Alignment.BottomCenter))
             }
         }
+    }
+}
+
+/** Over a shared screen: how loud its sound is here, kept by the sharer's name. */
+@Composable
+private fun ShareVolume(session: Long, name: String, modifier: Modifier) {
+    val v = NativeVoice
+    @Suppress("UNUSED_VARIABLE") val ticks = v.tick + VoicePeople.tick
+    var vol by remember(name) { mutableFloatStateOf(VoicePeople.get(name).screenVol) }
+    val on = session !in v.shareSoundOff
+    fun save() { VoicePeople.put(name, VoicePeople.get(name).copy(screenVol = vol)) }
+    Row(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        IconButton({ v.setShareSound(session, !on) }, Modifier.size(32.dp)) {
+            Icon(if (on && vol > 0f) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+                if (on) "Turn off screen sound" else "Turn on screen sound", tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Slider(if (on) vol else 0f, {
+            vol = (it * 20).toInt() / 20f
+            if (!on && vol > 0f) v.setShareSound(session, true)
+            v.sessShareGain[session] = vol
+        }, modifier = Modifier.weight(1f).height(32.dp), valueRange = 0f..2f, onValueChangeFinished = { save() })
+        Text("${((if (on) vol else 0f) * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
     }
 }
 
@@ -575,6 +599,8 @@ private fun FullscreenShareDialog(session: Long, name: String, codec: String, wh
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.Center) {
                 TalkButton(Modifier.fillMaxWidth(0.75f), onDark = true)
             }
+            val sharer = NativeVoice.users[session]
+            if (sharer != null && !sharer.b("cam")) ShareVolume(session, sharer.s("name"), Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
         }
     }
 }
@@ -745,7 +771,11 @@ fun VoiceUserSheet(session: Long, openChat: (() -> Unit)? = null, close: () -> U
                     val hidden = v.isShareHidden(session)
                     MenuItem(if (hidden) "Show their $what" else "Hide their $what") { v.setShareHidden(session, !hidden); close() }
                     val soundOn = session !in v.shareSoundOff
-                    if (!u.b("cam")) MenuItem(if (soundOn) "Turn off their screen's sound" else "Turn on their screen's sound") { v.setShareSound(session, !soundOn); close() }
+                    if (!u.b("cam")) {
+                        MenuItem(if (soundOn) "Turn off their screen's sound" else "Turn on their screen's sound") { v.setShareSound(session, !soundOn); close() }
+                        Text("Screen sound volume: ${(p.screenVol * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Slider(p.screenVol, { p = p.copy(screenVol = (it * 20).toInt() / 20f) }, valueRange = 0f..2f, onValueChangeFinished = { VoicePeople.put(full, p) })
+                    }
                 }
             }
             if (comment.isNotEmpty()) Text(comment, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))

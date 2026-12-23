@@ -246,7 +246,7 @@ pop-out window shows), with a small header: the view's name, an Open button and 
   alone. Below 1100 px panes stack.
 
 **View ids:** `home`, `monitor`, `tasks`, `files`, `cloud`, `backups`, `drop`, `remote`, `wol`,
-`vpn`, `transfers`, `tools`, `activities`, `connectors` (Addons), `deploy`, `admin`, `settings`,
+`vpn`, `cluster`, `transfers`, `tools`, `activities`, `connectors` (Addons), `deploy`, `admin`, `settings`,
 and pane-only views `map`, `xfer` (File transfer), `usage` (Disk usage), `clip` (Universal
 clipboard). The nav tab of each nav view is `shell.nav.<view id>`.
 
