@@ -154,11 +154,6 @@ function usbPanelDraw(box,G,W,again){const t=nodeById(G.target)||{name:"that com
 async function usbPanel(box,target,W){if(!box.innerHTML)box.innerHTML=`<p class="small muted"><span class="spin"></span> Looking for USB devices…</p>`;
  const again=async()=>{if(!box.isConnected)return;const G=await usbGather(target);if(box.isConnected)usbPanelDraw(box,G,W,again)};
  await again();return again}
-// the Remote Desktop page's USB button (Remote Desktop, VNC and Pi Connect windows are outside the app)
-ACT.usbFor=async id=>{const n=nodeById(id);if(!n)return;
- const p=dialog({title:"USB devices for "+n.name,cancel:"Close",wide:true,body:`<div id="usbpk"></div>`});const box=$("#usbpk");
- if(box!==NOWHERE){usbPanel(box,id,null);const t=setInterval(()=>{if(!box.isConnected||!$("#dlg").open){clearInterval(t);return}if(!box.querySelector("select:focus"))usbPanel(box,id,null)},8000)}
- await p};
 // a remote screen window: what was plugged in through it, its own picker, plug-in-again on open
 // a window that reconnects (new codec, sound on/off) hands its list to the next one
 function usbWin(target){let mine=[];try{const k="at_usbkeep:"+target;mine=JSON.parse(sessionStorage.getItem(k)||"[]");sessionStorage.removeItem(k)}catch(e){}return{target,mine,mode:{},auto:false}}

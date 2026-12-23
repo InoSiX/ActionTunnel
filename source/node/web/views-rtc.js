@@ -56,7 +56,7 @@ function rtcDc265(show,kf,fail){let dec=null,size="",gen=null,wr=null,n=0,need=t
  const drop=()=>{try{dec&&dec.close()}catch(e){}dec=null;size=""};
  const bad=()=>{drop();if(++errs>3){done=true;fail()}else ask()};
  const out=f=>{if(done){f.close();return}errs=0;if(!gen){gen=new MediaStreamTrackGenerator({kind:"video"});wr=gen.writable.getWriter();show(new MediaStream([gen]))}
-  if(wr.desiredSize>0){R.frames++;wr.write(f).catch(()=>{})}else f.close()};
+  if(wr.desiredSize>-2){R.frames++;wr.write(f).catch(()=>{})}else f.close()};
  const R={frames:0,feed(a){if(done)return;let key=false;for(let i=0;i+3<a.length;i++){if(a[i]||a[i+1]||a[i+2]!==1)continue;const t=(a[i+3]>>1)&63;key=t===32||(t>=16&&t<=23);if(key||t<16)break;i+=3}
    try{if(key){const s=rtcHevcSize(a);if(s&&(!dec||size!==s.w+"x"+s.h)){drop();dec=new VideoDecoder({output:out,error:bad});
       dec.configure({codec:"hev1.1.6.L153.B0",codedWidth:s.w,codedHeight:s.h,hardwareAcceleration:"prefer-hardware",optimizeForLatency:true});size=s.w+"x"+s.h}
@@ -138,7 +138,8 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
  el.innerHTML=`<div class="rtcfsd" hidden role="dialog" aria-label="Full screen controls"><button type="button" class="btn sm pri" data-fs="exit">Exit full screen</button>
   <button type="button" class="btn sm" data-fs="clip">${svg("clipboard",14)} Universal clipboard</button>
   <label class="f">Picture size<select data-fs="fit">${rtcFitOptions()}</select></label>
-  ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>`}</div>
+  ${phone?"":`<div><b class="small">USB devices in use here</b><div data-fs="usb"></div></div>
+  <button type="button" class="btn sm" data-fs="add" aria-expanded="false">${svg("usb",14)} Connect a device</button><div data-fs="pick" class="rtcusb" hidden></div>`}</div>
   <button type="button" class="rtcfstab" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button>`;
  const d=el.querySelector(".rtcfsd"),tab=el.querySelector(".rtcfstab"),box=el.querySelector("[data-fs=usb]"),sel=el.querySelector("[data-fs=fit]");let t=0;
  const draw=async()=>{if(!box)return;let r;try{r=await api("/api/usb",undefined,undefined,n.id)}catch(e){box.innerHTML=`<p class="xs crit">${esc(e.message)}</p>`;return}
@@ -149,11 +150,18 @@ function rtcFsDrawer(w,n,R,phone,onFit,focus){
    // as the USB picker's Unplug: not plugged in again next time
    usbAutoPut(n.id,a=>a.filter(x=>!(x.src===s.peer&&x.name===s.name)));if(R.usb)R.usb.mine=R.usb.mine.filter(x=>!(x.node===s.peer&&x.busid===s.busid));
    draw();setTimeout(draw,2500)})};
- const open=on=>{d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
+ const add=el.querySelector("[data-fs=add]"),pick=el.querySelector("[data-fs=pick]");let pt=0;
+ // the same picker as the title bar's USB button, inside the drawer
+ const picking=on=>{if(!add)return;pick.hidden=!on;add.setAttribute("aria-expanded",on);el.classList.toggle("picking",on);clearInterval(pt);
+  if(on){usbPanel(pick,n.id,R.usb);pt=setInterval(()=>{if(!pick.isConnected){clearInterval(pt);return}if(!pick.querySelector("select:focus"))usbPanel(pick,n.id,R.usb)},8000)}};
+ if(add)add.onclick=()=>picking(pick.hidden);
+ const open=on=>{if(!on)picking(false);d.hidden=!on;el.classList.toggle("open",on);tab.setAttribute("aria-expanded",on);clearInterval(t);
   if(on){sel.value=rtcFitGet();if(box){box.innerHTML='<p class="xs muted"><span class="spin"></span> Looking…</p>';draw();t=setInterval(()=>{el.isConnected?draw():clearInterval(t)},5000)}}else focus()};
  tab.onclick=()=>open(d.hidden);sel.onchange=()=>onFit(sel.value);
  // this device's own clipboard window: only what is inside the full screen element shows, so it
  // moves in here, and back to the page on leaving full screen or closing the remote screen
+ // copies made in it go to the clipboard of the PC being viewed (views-clip.js)
+ if(!phone)w.atClip=t=>R.send({t:"clip",text:String(t).slice(0,60000)});
  const clipBack=()=>{const c=w.querySelector("#clipwin");if(!c)return;if(POP)c.querySelector("[data-aw=close]").click();else document.body.appendChild(c)}; // a pop-out shows no windows of its own
  el.querySelector("[data-fs=clip]").onclick=()=>{open(false);let c=document.getElementById("clipwin");if(!c){ACT.clipOpen();c=document.getElementById("clipwin")}
   if(!c)return;w.appendChild(c);c.style.zIndex=44;c.style.left=Math.max(8,(innerWidth-c.offsetWidth)/2)+"px";c.style.top="40px";c.style.height=Math.min(620,innerHeight-52)+"px";R.active=false};
@@ -175,6 +183,25 @@ function rtcCodecNote(cfg){const pc=(cfg&&cfg.codecs)||["h264"],ok=rtcVideoCodec
  if(RTC_FF&&noApp.includes("H.265")){noApp.splice(noApp.indexOf("H.265"),1);parts.push(RTC_FF_H265)}
  if(noApp.length)parts.push(`${noApp.join(", ")} unavailable: this app or browser can't show it.`);
  return parts.join(" ")}
+// a screen's button: a monitor with its number inside (title bar and Remote Desktop page)
+const rtcMonIcon=i=>`<svg class="monic" width="22" height="20" viewBox="0 0 22 20" aria-hidden="true"><path d="M2 1.5h18v13H2zM7.5 18.5h7M11 14.5v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><text x="11" y="11.6" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${+i}</text></svg>`;
+// Sleep and Shut down in the title bar: held for a second, no other question
+function rtcHold(b,fire){let t=0;const stop=()=>{clearTimeout(t);t=0;b.classList.remove("holding")};
+ b.addEventListener("pointerdown",e=>{if(e.button||t)return;b.classList.add("holding");t=setTimeout(()=>{stop();fire().catch(x=>toast(x.message,8000))},1000)});
+ ["pointerup","pointerleave","pointercancel"].forEach(x=>b.addEventListener(x,stop))}
+// several windows on one PC (a screen each) play its sound once: whoever holds the lock plays it;
+// closing that window hands it on, and "take" moves it here. Returns the way to let go.
+function rtcSoundOwner(name,set){if(!navigator.locks){set(true);return{take(){},end(){}}}
+ let done=false,free=null,wait=null;
+ const get=steal=>{const o=steal?{steal:true}:{signal:(wait=new AbortController()).signal};
+  navigator.locks.request(name,o,()=>new Promise(res=>{if(done){res();return}free=res;set(true)})).catch(()=>{if(done)return;if(free){free=null;set(false);get(false)}})};
+ get(false);
+ return{take(){if(done||free)return;wait&&wait.abort();get(true)},end(){done=true;wait&&wait.abort();free&&free()}}}
+// enough of the network addresses to start with: waiting for every server to answer or time out
+// cost up to 4 seconds on each connect
+function rtcGathered(pc){return new Promise(res=>{let quiet=0;const go=()=>{clearTimeout(quiet);clearTimeout(cap);pc.removeEventListener("icecandidate",on);res()},cap=setTimeout(go,3000);
+ const on=e=>{if(!e.candidate)return go();clearTimeout(quiet);quiet=setTimeout(go,/ typ host/.test(e.candidate.candidate)?1500:400)};
+ pc.addEventListener("icecandidate",on);if(pc.iceGatheringState==="complete")go()})}
 // 1.0.2: ask for stereo Opus on the audio line (adds stereo=1 to its fmtp)
 function rtcStereo(sdp){const m=sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);if(!m)return sdp;
  return sdp.replace(new RegExp("a=fmtp:"+m[1]+" ([^\\r\\n]*)"),(x,p)=>/stereo=1/.test(p)?x:`a=fmtp:${m[1]} ${p};stereo=1;sprop-stereo=1`)}
@@ -193,6 +220,7 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   ${phone?`<button class="btn sm ghost icon" data-rw="g" data-g="back" title="Back" aria-label="Back">${svg("back",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="home" title="Home" aria-label="Home">${svg("home",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="recents" title="Recent apps" aria-label="Recent apps">${svg("window",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="notifications" title="Notifications" aria-label="Notifications">${svg("bell",16)}</button><button class="btn sm ghost icon" data-rw="g" data-g="lock" title="Lock the phone" aria-label="Lock">${svg("lock",16)}</button>`
    :`<button class="btn sm ghost" data-rw="game" aria-label="Game mode" title="Game mode: locks the pointer so mouse movement goes to the game (for games that turn the camera with the mouse). Keys and game controllers always pass through while this window is in front.">${svg("play",14)}Game</button><button class="btn sm ghost" data-rw="keys" aria-label="Send keys" title="Send Windows key, Alt+Tab or Ctrl+Shift+Esc">Keys</button><button class="btn sm ghost icon" data-rw="clip" title="Clipboard: send text to this PC or get its clipboard" aria-label="Clipboard">${svg("clip",16)}</button><button class="btn sm ghost icon" data-rw="usb" title="USB devices: plug a controller, key, drive or other USB device from this computer (or any device of the cluster) in to this PC" aria-label="USB devices" aria-expanded="false">${svg("usb",16)}</button>`}
   ${pop||phone?"":`<button class="btn sm ghost icon" data-rw="pop" title="Pop out this screen into a window of its own" aria-label="Pop out">${svg("window",16)}</button>`}
+  ${phone?"":[["sleep","Sleep","power.sleep"],["shutdown","Shut down","power.restart"]].filter(a=>can(a[2],n.id)).map(a=>`<button type="button" class="btn sm ghost rtcpw" data-pwh="${a[0]}" title="Hold for 1 second: ${a[1].toLowerCase()} ${esc(n.name)}">${a[1]}</button>`).join("")}
   <button class="btn sm ghost icon" data-rw="full" title="Full screen" aria-label="Full screen">${svg("popout",16)}</button>
   <button class="btn sm ghost icon" data-rw="set" title="Connection settings" aria-label="Connection settings" aria-expanded="false">${svg("settings",16)}</button>
   ${pop?"":`<button class="btn icon ghost sm" data-rw="close" aria-label="Close">${svg("x",16)}</button>`}</span></header>
@@ -213,15 +241,16 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  const dd=phone?null:rtcDropSetup({w,R,n,monitor:()=>fixed!=null?fixed:+(w.querySelector(".rtcmon")||{}).value||0});
  // 1.0.2: the PC's sound: on unless turned off in the gear menu; mute and volume in the title bar (kept for next time)
  let SND={};try{SND=JSON.parse(localStorage.getItem("at_rtcsnd")||"{}")}catch(e){}
- const DW=phone?"phone":"PC",sndOn=!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;
+ const DW=phone?"phone":"PC",sndOn=!SND.off,aud=new Audio();aud.autoplay=true;R.aud=aud;aud.muted=true;
  const sndB=w.querySelector("[data-rw=snd]"),volEl=w.querySelector(".rtcvol");
- const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute;
+ const sndShow=()=>{if(!sndB)return;const vol=SND.vol==null?80:+SND.vol,mute=!!SND.mute||vol===0;aud.volume=Math.max(0,Math.min(1,vol/100));aud.muted=mute||!R.sndOwner;const away=sndOn&&!mute&&!R.sndOwner;
   volEl.value=String(vol);volEl.title=`Volume ${vol}%`;volEl.disabled=!sndOn;
-  sndB.innerHTML=svg(mute||!sndOn?"speakeroff":"speaker",16);sndB.setAttribute("aria-pressed",String(!mute&&sndOn));
-  sndB.title=!sndOn?`The ${DW}'s sound is off (turn it on in the gear menu)`:R.sndWhy?`No sound from the ${DW}: `+R.sndWhy:R.sndBlocked?`Click to hear the ${DW}'s sound (this browser waits for a click before playing sound)`:mute?`Unmute the ${DW}'s sound`:`Mute the ${DW}'s sound`;
+  sndB.innerHTML=svg(mute||!sndOn||away?"speakeroff":"speaker",16);sndB.setAttribute("aria-pressed",String(!mute&&sndOn&&!away));
+  sndB.title=!sndOn?`The ${DW}'s sound is off (turn it on in the gear menu)`:R.sndWhy?`No sound from the ${DW}: `+R.sndWhy:R.sndBlocked?`Click to hear the ${DW}'s sound (this browser waits for a click before playing sound)`:away?`The ${DW}'s sound is playing in another of its windows: click to play it here`:mute?`Unmute the ${DW}'s sound`:`Mute the ${DW}'s sound`;
   sndB.classList.toggle("on",!!R.sndBlocked)};
  const sndSave=()=>{try{localStorage.setItem("at_rtcsnd",JSON.stringify(SND))}catch(e){}};
- if(sndB){sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
+ if(sndB){const owner=rtcSoundOwner("at-rtcsnd:"+n.id,v=>{R.sndOwner=v;sndShow()});R.sndEnd=owner.end;
+  sndB.onclick=()=>{if(!sndOn){setBtn.click();return}if(!R.sndOwner&&!SND.mute&&+SND.vol!==0&&!R.sndBlocked){owner.take();return}if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{});if(SND.mute)SND.mute=false}else SND.mute=!SND.mute;if(!SND.mute&&+SND.vol===0)SND.vol=50;sndSave();sndShow()};
   volEl.oninput=()=>{SND.vol=+volEl.value;SND.mute=false;sndSave();if(R.sndBlocked){R.sndBlocked=false;aud.play().catch(()=>{})}sndShow()};
   volEl.addEventListener("pointerdown",e=>e.stopPropagation());sndShow()}
  // 0.8.0: the connection settings drop down from the gear in the title bar
@@ -260,17 +289,17 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
  // 0.8.0: a PC with several screens: a button for each in the title bar; one window per screen
  const scr=w.querySelector(".rtcscr");
  const drawScreens=m=>{if(phone||!(m>1)){scr.innerHTML="";return}const cur=fixed==null?0:fixed;
-  scr.innerHTML=Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}">${i+1}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`;
+  scr.innerHTML=Array.from({length:m},(_,i)=>`<button class="btn sm ghost" data-scr="${i}" aria-pressed="${i===cur}" title="${i===cur?"This window shows screen "+(i+1):"Open screen "+(i+1)+" (or bring its window to the front)"}" aria-label="Screen ${i+1}">${rtcMonIcon(i+1)}</button>`).join("")+`<button class="btn sm ghost" data-scr="-1" aria-pressed="${cur===-1}" title="Every screen at once">All</button>`;
   scr.querySelectorAll("[data-scr]").forEach(b=>b.onclick=()=>{const i=+b.dataset.scr;if(i!==cur)ACT.popOut("screen/"+n.id+"/"+i)})};
  drawScreens(cfg.monitors||0);let parts=[],frames=0,bytesIn=0,lastT=Date.now(),drawing=false,pending=null,closed=false;
  const say=(t,crit)=>{msg.style.display="";msg.innerHTML=`<p class="small ${crit?"crit":""}">${t}</p>`};
  // 0.7.4: a phone without its accessibility service can only be watched: say so when someone tries to control it
  let voTold=0;const send=o=>{if(phone&&R.viewOnly&&o&&o.t!=="q"&&o.t!=="bye"){if(o.t!=="m"&&Date.now()-voTold>8000){voTold=Date.now();toast("View only: taps and typing do not reach this phone. On the phone, turn on Action Tunnel in Settings › Accessibility to allow control.",8000)}return}
-  try{if(R.inp&&R.inp.readyState==="open")R.inp.send(JSON.stringify(o))}catch(e){}};
+  try{if(R.inp&&R.inp.readyState==="open"){R.inp.send(JSON.stringify(o));return true}}catch(e){}return false};R.send=send;
  const close=()=>{if(closed)return;closed=true;clearTimeout(R.giveUp);send({t:"bye"});
   if(R.id&&!phone)api("/api/rtc/close","POST",{id:R.id},n.id).catch(()=>{});
   const pc=R.pc;if(pc){const open=R.inp&&R.inp.readyState==="open";if(open)setTimeout(()=>{try{pc.close()}catch(e){}},200);else{try{pc.close()}catch(e){}}}
-  clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
+  clearInterval(R.t);R.dc&&R.dc.close();dd&&dd.close();try{aud.pause();aud.srcObject=null}catch(e){}R.cleanup&&R.cleanup();R.clipBack&&R.clipBack();drop.remove();usbD.remove();if(R.usbOff)document.removeEventListener("pointerdown",R.usbOff,true);if(!R.reopening)usbWinClose(R.usb);R.sndEnd&&R.sndEnd();document.removeEventListener("pointerdown",dropOff,true);w.remove();delete RTC[rkey];document.removeEventListener("fullscreenchange",fs)};
  if(pop)addEventListener("beforeunload",()=>{if(!R.reopening)usbWinClose(R.usb);send({t:"bye"});try{R.pc&&R.pc.close()}catch(e){}});
  // 0.9.9: reconnect with the new choice; a pop-out reloads itself (asking to pop out the same
  // screen again only brought this closing window to the front, so nothing reconnected)
@@ -301,6 +330,9 @@ function rtcWindow(n,cfg,fixed,pop,phone){let st={};try{st=JSON.parse(localStora
   send({t:"clip",text:(k.text||"").slice(0,60000)});toast("On "+n.name+"'s clipboard: press Ctrl+V there");cv.focus()};
  const kb=w.querySelector("[data-rw=keys]");if(kb)kb.onclick=async()=>{const k=await dialog({title:"Send keys to "+n.name,fields:[{key:"k",label:"Keys",type:"select",options:[["win","Windows key"],["alttab","Alt+Tab"],["tm","Ctrl+Shift+Esc (Task Manager)"],["lock","Windows+L (lock)"],["desk","Windows+D (desktop)"],["cad","Ctrl+Alt+Del (secure sign-in)"]]}],ok:"Send"});if(!k)return;if(k.k==="cad"){send({t:"cad"});cv.focus();return}
   const K={win:["MetaLeft"],alttab:["AltLeft","Tab"],tm:["ControlLeft","ShiftLeft","Escape"],lock:["MetaLeft","KeyL"],desk:["MetaLeft","KeyD"]}[k.k];K.forEach(c=>send({t:"k",code:c,key:"",down:true}));K.slice().reverse().forEach(c=>send({t:"k",code:c,key:"",down:false}));cv.focus()};
+ w.querySelectorAll("[data-pwh]").forEach(b=>rtcHold(b,async()=>{const act=b.dataset.pwh,body={action:act};
+  if(act==="sleep"){const g=await sleepGuard(n.id,"sleep");if(g===null)return;if(g&&g.close.length){body.close=g.close;body.force=true}}
+  await sendPower(n.id,body);toast((act==="sleep"?"Sleep":"Shut down")+" sent to "+n.name)}));
  // a pop-out has the window's own title bar (0.7.0): the controls go there, not in a second bar
  if(pop){const hd=w.querySelector(".awh"),ctl=hd.querySelector(":scope > .row"),stx=hd.querySelector(".rtcst");ctl.classList.add("rtcctl");stx.classList.add("rtcctl");
   const place=()=>{const pb=$("#popbar");if(pb===NOWHERE)return;const g=pb.querySelector("[data-pw=gear]");if(!pb.contains(ctl)){const at=g&&g.parentNode===pb?g:pb.querySelector(":scope>.pbmore,:scope>[data-pw=close]");pb.insertBefore(stx,at);pb.insertBefore(ctl,at)}if(g)g.style.display="none"};
@@ -425,9 +457,10 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
    if(s==="failed"){clearTimeout(R.giveUp);giveUp(`No path to ${esc(n.name)} was found. At home this works directly; away from home, connect the Action Tunnel VPN, or check that the Cluster Master's router forwards UDP port ${(nodeById(S.site.nodes.find(x=>x.relay)?.id)||{}).port+4||47114} (UPnP does it when it is on).`);return}
    if(s==="disconnected")stEl.textContent="Reconnecting…";else if(s==="closed")stEl.textContent="Closed"};
   // 1.0.2: the PC's sound in stereo (a browser decodes Opus to mono unless its own offer asks for two channels)
+  const gathered=rtcGathered(pc);
   {const o=await pc.createOffer();if(sndOn&&o.sdp)o.sdp=rtcStereo(o.sdp);await pc.setLocalDescription(o)}
   if(closed){try{pc.close()}catch(_){}return}
-  await new Promise(res=>{if(pc.iceGatheringState==="complete"||closed)return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
+  await gathered;
   if(closed){try{pc.close()}catch(_){}return}
   const h264Mode=vwant==="h265"?(cap==="he"?"eco":"smooth"):vwant==="h264"?(cap==="vs"?"smooth":cap==="v"?"eco":""):""; // Auto: steady at the asked fps
   const offer=phone?api("/api/phonertc/offer","POST",{dev:phone,sdp:pc.localDescription.sdp,codec:pcap?pcap[0]:"jpeg",mode:pcap?pcap[1]:"",audio:sndOn,dc265:useDc}):api("/api/rtc/offer","POST",Object.assign({sdp:pc.localDescription.sdp,monitor:+q.mon,direct,codec:R.vcodec||"h264",h264Mode,audio:sndOn,dc265:useDc,cursor:!(window.matchMedia&&matchMedia("(any-pointer:fine)").matches)},QF()),n.id);
