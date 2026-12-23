@@ -481,7 +481,7 @@ func (a *App) hChatGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			Unlimited      bool    `json:"unlimited"`
 			Chan           string  `json:"chan"`
 			Label          string  `json:"label"`
-			Tunnel         bool    `json:"tunnel"`
+			Tunnel         *bool   `json:"tunnel"`
 			TunnelProvider string  `json:"tunnelProvider"`
 		}
 		if !readJSON(w, r, &in) {
@@ -504,11 +504,7 @@ func (a *App) hChatGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			exp = time.Now().Add(time.Duration(in.Hours * float64(time.Hour))).Unix()
 		}
 		tunWarn, viaTun := "", false
-		if in.Tunnel {
-			prov := normalizeDropTunnelProvider(in.TunnelProvider)
-			if prov == dropTunnelNone || prov == "" {
-				prov = dropTunnelCloudflare
-			}
+		if prov := a.guestTunnelChoice(in.Tunnel, in.TunnelProvider); prov != "" {
 			if u, err := a.ensureGuestTunnel("chat", prov); err == nil {
 				base, viaTun = u, true
 			} else {
@@ -628,7 +624,7 @@ func (a *App) hChatGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				"by": g.By, "created": g.Created, "uses": g.Uses, "here": inCount[g.ID], "tunnel": g.Tunnel,
 			})
 		}
-		resp := map[string]any{"links": links, "base": base, "isAdmin": admin}
+		resp := map[string]any{"links": links, "base": base, "isAdmin": admin, "tunnel": a.voiceTunnelProvider()}
 		if admin {
 			chatAccMu.Lock()
 			accs := a.chatAccountsLocked()

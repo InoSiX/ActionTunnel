@@ -664,7 +664,7 @@ func (a *App) usbTargetGuest(rw io.ReadWriteCloser, r io.Reader, q url.Values) {
 		// the page describes the device itself: only kinds a browser could really share get through
 		guard := newUsbGuard(&frameStream{f: f}, func(why string) {
 			logf("usb: refused guest %s's %q: it presented a %s", guest, q.Get("name"), why)
-			b, _ := json.Marshal(map[string]any{"t": "error", "error": "Refused: a web page may not plug in a " + why + ". Share it from Action Tunnel on that computer instead."})
+			b, _ := json.Marshal(map[string]any{"t": "error", "error": "Refused: a web page may not plug in a " + why + ". Share it from the desktop app on that computer instead."})
 			f.writeMsg(append([]byte{0xFF}, b...))
 		})
 		st := newUsbStream(guard, nil)
