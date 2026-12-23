@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -466,6 +467,14 @@ fun PaneView(title: String, p: Pane, source: Boolean, modifier: Modifier, onUp: 
                     // names are not unique everywhere (Google Drive allows two files of the same name in
                     // one folder), so the position is part of the key
                     val shown = p.shown()
+                    // a sleeping device's files come from the index the Cluster Master saved, which takes a moment
+                    if (p.loading) item {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(if (p.dev.startsWith("n/") && !d.online) "${d.name} is asleep. Getting its saved file list from the Cluster Master…" else "Loading…",
+                                color = muted(), fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
                     itemsIndexed(shown, key = { _, (i, e) -> "$i/" + e.s("name") }) { row, (_, e) -> Box(Modifier.tableRow(row)) { EntryRow(p, e, source, onUp) } }
                     if (p.entries.isEmpty() && p.err.isEmpty() && !p.loading) item { Text("Empty", color = muted(), fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
                     else if (shown.none { !it.value.b("dir") } && p.entries.any { !it.b("dir") } && p.filter.isNotBlank()) item {

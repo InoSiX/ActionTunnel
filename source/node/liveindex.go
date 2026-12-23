@@ -267,7 +267,7 @@ func (t *liveTree) full(gated bool) bool {
 	t.ver++
 	if s.noWatch && t.watching {
 		t.watching = false
-		logf("index: %s has too many folders to watch for changes; it is read again when the processor is quiet", t.f.Name)
+		logf("index: %s has more folders than the system lets one program watch; its index is updated by reading it again when the processor is quiet (expected on very large drives)", t.f.Name)
 	}
 	first := !t.readyOK
 	t.readyOK = true
