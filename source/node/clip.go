@@ -381,7 +381,7 @@ func (a *App) hPeerClip(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(in.User))
 	a.mu.Unlock()
-	if u == nil || u.Status != "active" {
+	if u == nil || !u.can("clip.use", "*") {
 		fail(w, 400, "unknown account")
 		return
 	}

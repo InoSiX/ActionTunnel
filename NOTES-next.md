@@ -107,3 +107,10 @@
 
 ## Android
 - Selected pills are outlined and glow, on every screen.
+
+## User roles
+- Accounts get a role when they are made: **Viewer**, **Member**, **Power User** or **Admin** (or Custom). The role's permissions are locked on; more can be added one by one.
+- New permissions for chat, voice, Watch Together, the shared clipboard, guest invites and backups. Folders can be set to view only.
+- Members and Power Users see only their own backups; admins and the master see all of them. Folders that hold someone's backup are closed to others, in Files too.
+- Existing accounts keep everything they could do before. A role applies once you pick it under Admin › Users.
+- Only the master can make an admin or hand out user and device management. Update every device: one on an older version does not enforce the new limits.

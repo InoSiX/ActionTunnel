@@ -311,6 +311,11 @@ object AppState {
 
     fun canAny(perm: String) = me.b("master") || me.o("perms").has(perm)
 
+    /** Features that every account had before user roles: a device on an older version says nothing. */
+    fun allows(perm: String) = !me.b("roles2") || canAny(perm)
+
+    fun roleName(r: String) = when (r) { "power" -> "Power User"; "operator", "" -> "Custom"; else -> r.replaceFirstChar { it.uppercase() } }
+
     fun hidden(k: String) = prefs.o("hidden").b(k)
 
     fun savePrefs() = scope.launch { try { api("POST", "/api/me/prefs", jobj("layout" to prefs)) } catch (_: Exception) {} }

@@ -187,7 +187,7 @@ fun AdminScreen() {
                 }
                 itemsIndexed(l.filter { it.s("status") != "pending" }) { i, u ->
                     Card(padding = 12, row = i) {
-                        KV(u.s("name"), if (u.b("master")) "Master" else cap(u.s("role", "custom")))
+                        KV(u.s("name"), if (u.b("master")) "Master" else AppState.roleName(u.s("role")))
                         Text("${if (u.b("totp")) "Two-factor on" else "Two-factor off"} · ${if (u.s("status") == "active") "Active" else "Disabled"}", color = muted(), fontSize = 12.sp)
                     }
                 }
@@ -241,9 +241,12 @@ fun AdminScreen() {
         }
     }
     approve?.let { u ->
-        FormDialog("Approve ${u.s("name")}", listOf(Field("role", "Role", "select", "viewer", listOf("viewer" to "Viewer (metrics and file browsing)", "operator" to "Operator (adds power, transfers, processes)") +
+        // a device on an older version knows only the older roles
+        val roles = if (AppState.me.b("roles2")) listOf("member" to "Member (family)", "viewer" to "Viewer (look only)", "power" to "Power User")
+            else listOf("viewer" to "Viewer (metrics and file browsing)", "operator" to "Operator (adds power, transfers, processes)")
+        FormDialog("Approve ${u.s("name")}", listOf(Field("role", "Role", "select", roles[0].first, roles +
             if (AppState.me.b("master")) listOf("admin" to "Admin (everything except the master)") else emptyList())), "Approve",
-            "Fine-grained permissions per device can be set later from the Windows app or the web interface.", onDismiss = { approve = null }) { v ->
+            "Folders and extra permissions are set from the Windows app or the web interface.", onDismiss = { approve = null }) { v ->
             AppState.api("POST", "/api/users/approve", jobj("name" to u.s("name"), "role" to v["role"])); AppState.toast("${u.s("name")} approved")
             users = AppState.api("GET", "/api/users")
         }

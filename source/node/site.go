@@ -361,17 +361,25 @@ var permDefs = []permDef{
 	{"connectors.view", "Connectors", "View"},
 	{"connectors.control", "Connectors", "Control (add, pause, remove items)"},
 	{"connectors.config", "Connectors", "Install and configure"},
+	{"chat.use", "Activities", "Chat"},
+	{"voice.use", "Activities", "Voice"},
+	{"watch.use", "Activities", "Watch Together"},
+	{"clip.use", "Activities", "Shared clipboard"},
+	{"guests.invite", "Activities", "Invite guests"},
+	{"backups.own", "Backups", "See their own backups"},
+	{"backups.all", "Backups", "See everyone's backups"},
 }
 
 func defaultRoles() map[string][]string {
-	viewer := []string{"files.read", "metrics.view", "metrics.history", "sched.view", "connectors.view"}
-	operator := append(append([]string{}, viewer...), "files.write", "files.transfer", "files.download", "nas.use", "procs.view", "procs.control",
-		"services.view", "power.wake", "power.sleep", "power.restart", "power.lock", "net.diag", "scripts.run", "logs.event", "connectors.control")
 	admin := []string{}
 	for _, p := range permDefs {
 		admin = append(admin, p.Key)
 	}
-	return map[string][]string{"viewer": viewer, "operator": operator, "admin": admin}
+	out := map[string][]string{"admin": admin}
+	for role, perms := range roleBase {
+		out[role] = perms
+	}
+	return out
 }
 
 func permsForRole(roles map[string][]string, role string) map[string][]string {
@@ -392,6 +400,14 @@ func (u *UserRec) can(perm, node string) bool {
 	for _, n := range u.Perms[perm] {
 		if n == "*" || n == node {
 			return true
+		}
+	}
+	if u.legacyRole() { // an account from before roles keeps what was open to everyone
+		if openBefore[perm] {
+			return true
+		}
+		if perm == "backups.all" {
+			return u.Role == "admin" || len(u.Perms["users.manage"]) > 0
 		}
 	}
 	return false

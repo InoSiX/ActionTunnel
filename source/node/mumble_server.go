@@ -358,7 +358,7 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		a.mu.Unlock()
 		m := hmac.New(sha256.New, key)
 		fmt.Fprintf(m, "mumla|%s|%s|%s", p[1], p[2], p[3])
-		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || u.Status != "active" || a.devRevokedLocking(p[2], d) || !strings.EqualFold(d.Owner, u.Name) {
+		if !hmac.Equal([]byte(hex.EncodeToString(m.Sum(nil))), []byte(p[4])) || u == nil || !u.can("voice.use", "*") || a.devRevokedLocking(p[2], d) || !strings.EqualFold(d.Owner, u.Name) {
 			return "", "", errors.New("not signed in")
 		}
 		_, dev, _ := strings.Cut(name, "@")
@@ -383,7 +383,7 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 		m := hmac.New(sha256.New, key)
 		fmt.Fprintf(m, "mumble|%s|%s|%s", p[1], p[2], p[3])
 		want := hex.EncodeToString(m.Sum(nil))
-		if !hmac.Equal([]byte(want), []byte(p[4])) || u == nil || u.Status != "active" {
+		if !hmac.Equal([]byte(want), []byte(p[4])) || u == nil || !u.can("voice.use", "*") {
 			return "", "", errors.New("not signed in")
 		}
 		dev := p[2]
@@ -407,7 +407,7 @@ func (ms *mumbleServer) authenticate(name, pass, ip string) (user, display strin
 	a.mu.Lock()
 	u := a.userRec(strings.ToLower(acct))
 	a.mu.Unlock()
-	if !allowed || u == nil || u.Status != "active" || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
+	if !allowed || u == nil || !u.can("voice.use", "*") || !u.checkPw(pw) || (u.TOTP != "" && !totpOK(u.TOTP, code)) {
 		time.Sleep(time.Second)
 		return "", "", errors.New("wrong password. Use your Action Tunnel account: name:password (name:password:code with two-factor sign-in)")
 	}

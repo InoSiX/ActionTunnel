@@ -107,9 +107,9 @@ fun MoreScreen() {
         else -> {
             val items = listOf(
                 Triple("transfers", "Transfers", Icons.AutoMirrored.Outlined.CompareArrows) to true,
-                Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to true,
-                Triple("voice", "Voice", Icons.Outlined.Mic) to true,
-                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to true,
+                Triple("activities", "Activities", Icons.AutoMirrored.Outlined.Chat) to (AppState.allows("chat.use") || AppState.allows("watch.use")),
+                Triple("voice", "Voice", Icons.Outlined.Mic) to AppState.allows("voice.use"),
+                Triple("backups", "Backups", Icons.Outlined.PhotoLibrary) to (AppState.allows("backups.own") || AppState.allows("backups.all")),
                 Triple("remote", "Remote", Icons.Outlined.DesktopWindows) to AppState.canAny("remote.desktop"),
                 Triple("vpn", "VPN", Icons.Outlined.Shield) to true,
                 Triple("deploy", "Deployment", Icons.Outlined.Download) to true,
@@ -124,7 +124,7 @@ fun MoreScreen() {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(AppState.me.s("user"), fontWeight = FontWeight.SemiBold)
-                    Text("  ${if (AppState.me.b("master")) "Master" else cap(AppState.me.s("role", "custom"))}", color = muted(), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("  ${if (AppState.me.b("master")) "Master" else AppState.roleName(AppState.me.s("role"))}", color = muted(), fontSize = 13.sp, modifier = Modifier.weight(1f))
                     if (Store.bool("push", true)) Icon(Icons.Outlined.Notifications, "Push alerts on", Modifier.size(16.dp), tint = good())
                 }
                 items.chunked(3).forEach { row ->

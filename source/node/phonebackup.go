@@ -67,7 +67,14 @@ func (a *App) hPhoneBackupReport(w http.ResponseWriter, r *http.Request, c *Ctx)
 	if in.Name == "" {
 		in.Name = "Phone"
 	}
+	l, _ := parseLoc(in.Dst)
 	a.mu.Lock()
+	// reporting a folder must not open someone else's backup to this account
+	if a.othersBackupLocked(c.U, l, true) {
+		a.mu.Unlock()
+		fail(w, 403, errOthersBackup.Error())
+		return
+	}
 	err := a.selfUpdate(c, func(u *UserRec) {
 		kept := []PhoneBackupRef{}
 		for _, b := range u.PhoneBackups {
@@ -90,7 +97,7 @@ func (a *App) hPhoneBackupReport(w http.ResponseWriter, r *http.Request, c *Ctx)
 	okJSON(w)
 }
 
-// GET /api/phonebackups: the account's phone backups (every account's for the master).
+// GET /api/phonebackups: the account's phone backups (every account's for the master and admins).
 func (a *App) hPhoneBackups(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	out := []map[string]any{}
@@ -100,7 +107,7 @@ func (a *App) hPhoneBackups(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				"mine": strings.EqualFold(owner, c.Name), "self": c.Dev != "" && b.Dev == c.Dev})
 		}
 	}
-	if c.U.Master {
+	if c.U.backupAll() {
 		for _, rr := range a.recList("user") {
 			if u := decode[UserRec](rr); u != nil {
 				add(rr.ID, u)

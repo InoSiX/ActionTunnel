@@ -637,7 +637,7 @@ func (a *App) ircServe(c net.Conn) {
 				u := a.userRec(strings.ToLower(user))
 				a.mu.Unlock()
 				pw, code := splitPwTOTP(restPw, u != nil && u.TOTP != "")
-				ok := allowed && u != nil && u.Status == "active" && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
+				ok := allowed && u != nil && u.can("chat.use", "*") && !a.locked() && u.checkPw(pw) && (u.TOTP == "" || totpOK(u.TOTP, code))
 				if !ok {
 					time.Sleep(time.Second)
 					ic.send(":%s 464 * :Password incorrect. Use your Action Tunnel account as the server password: name:password (name:password:code with two-factor sign-in)", srv)

@@ -101,7 +101,10 @@ object Footer {
             FooterApp("deploy", "Deployment", Icons.Outlined.Download, more("deploy")),
             FooterApp("settings", "Settings", Icons.Outlined.Settings, more("settings")),
         )
-        if (AppState.canAny("files.write")) l += FooterApp("backup", "Backups", Icons.Outlined.PhotoLibrary, more("backups"))
+        if (!AppState.allows("clip.use")) l.removeAll { it.key == "clip" }
+        if (!AppState.allows("chat.use") && !AppState.allows("watch.use")) l.removeAll { it.key == "activities" }
+        if (!AppState.allows("voice.use")) l.removeAll { it.key == "voice" }
+        if (AppState.canAny("files.write") && AppState.allows("backups.own")) l += FooterApp("backup", "Backups", Icons.Outlined.PhotoLibrary, more("backups"))
         if (AppState.canAny("files.transfer")) l += FooterApp("fsync", "Folder sync", Icons.Outlined.Sync, more("fsync"))
         if (AppState.canAny("remote.desktop")) l += FooterApp("remote", "Remote", Icons.Outlined.DesktopWindows, more("remote"))
         if (AppState.canAny("devices.config")) l += FooterApp("devices", "Devices", Icons.Outlined.Tune, more("devices"))

@@ -74,12 +74,14 @@ import java.net.URLEncoder
 @Composable
 fun ActivitiesScreen() {
     var tab by remember { mutableStateOf("chat") }
-    val canMedia = AppState.canAny("files.read")
+    val canChat = AppState.allows("chat.use")
+    val canMedia = AppState.canAny("files.read") && AppState.allows("watch.use")
+    if (!canChat && !canMedia) { Text("Your account does not include chat or Watch Together.", Modifier.padding(16.dp), color = muted()); return }
     var diag by remember { mutableStateOf(false) }
-    if (diag) DiagDialog("Activities: ${if (tab == "media") "Watch Together" else "Chat"}") { diag = false }
+    if (diag) DiagDialog("Activities: ${if (canMedia && (tab == "media" || !canChat)) "Watch Together" else "Chat"}") { diag = false }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (canMedia) {
+            if (canMedia && canChat) {
                 FilterChip(tab == "chat", { tab = "chat" }, { Text("Chat") })
                 FilterChip(tab == "media", { tab = "media" }, { Text("Watch Together") })
             }
@@ -87,7 +89,7 @@ fun ActivitiesScreen() {
             TextButton({ diag = true }) { Text("Diagnostics") }
         }
         when {
-            tab == "media" && canMedia -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }
+            canMedia && (tab == "media" || !canChat) -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }
             else -> ChatScreen()
         }
     }

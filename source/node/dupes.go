@@ -251,6 +251,7 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), m.At, ok})
 		}
 	}
+	hidden := a.hiddenRootsLocked(c.U)
 	a.mu.Unlock()
 	for _, s := range srcs {
 		if oldest == 0 || s.at < oldest {
@@ -263,6 +264,9 @@ func (a *App) dupeCandidates(c *Ctx, onlyNode string, minSize int64) (files []du
 				}
 				folder, rest, ok := strings.Cut(e.P, "/")
 				if !ok || rest == "" {
+					return true
+				}
+				if underAny(hidden, s.id, e.P) {
 					return true
 				}
 				name := path.Base(rest)

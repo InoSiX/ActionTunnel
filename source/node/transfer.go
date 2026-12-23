@@ -350,6 +350,12 @@ func (q *JobQueue) exec(j *Job) {
 			finish("failed", err.Error())
 			return
 		}
+		if i < len(j.Src) {
+			if err := a.coversOthersBackup(gc, l); err != nil {
+				finish("failed", err.Error())
+				return
+			}
+		}
 	}
 	dst, err := parseLoc(j.Dst)
 	if err != nil {
@@ -1552,6 +1558,12 @@ func (a *App) hJobCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			fail(w, 403, err.Error())
 			return
 		}
+		if i < len(locs)-1 { // a source folder takes what is inside along
+			if err := a.coversOthersBackup(c, l); err != nil {
+				fail(w, 403, err.Error())
+				return
+			}
+		}
 	}
 	grant, err := a.makeGrant(c, spec, 30, "job")
 	if err != nil {
@@ -1897,7 +1909,7 @@ func (a *App) hSavedJobs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	defer a.mu.Unlock()
 	out := []map[string]any{}
 	for _, rr := range a.recList("savedjob") {
-		if s := decode[SavedJobRec](rr); s != nil && (s.Owner == c.Name || c.U.Master) {
+		if s := decode[SavedJobRec](rr); s != nil && (s.Owner == c.Name || c.U.Master || (strings.HasPrefix(s.Name, "Backup: ") && c.U.backupAll())) {
 			out = append(out, map[string]any{"id": rr.ID, "spec": s.JobSpec, "owner": s.Owner})
 		}
 	}

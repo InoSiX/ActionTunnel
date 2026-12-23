@@ -7,9 +7,11 @@ IC.chat='<path d="M4 5h16v10H8l-4 4z"/>';
 const masterId=()=>(S.site&&S.site.nodes.find(n=>n.relay)||{}).id||S.me.node;
 // 0.7.4: the device that runs a shared service now (the Cluster Master unless the role is moved to the secondary).
 const roleId=r=>((S.site&&S.site.svcRoles||[]).find(x=>x.role===r)||{}).holder||masterId();
-VIEWS.activities=V=>{const t=S.sub||"chat";if(t==="websites"){go("backups/websites");return}
+VIEWS.activities=V=>{let t=S.sub||"chat";
+ const may={chat:canAny("chat.use"),voice:canAny("voice.use"),media:canAny("watch.use"),play:canAny("remote.desktop")};
+ if(may[t]===false)t=Object.keys(may).find(k=>may[k])||t;if(t==="websites"){go("backups/websites");return}
  // 0.8.0: the media player (watch together) is here, with chat and voice
- V.innerHTML=head("Activities","Things to do together in the cluster",`<button class="btn sm ghost" data-act="actDiag" title="Copy or save what went wrong">Diagnostics</button>`)+tabs([["chat","Chat"],["voice","Voice (Mumble)"]].concat(canAny("files.read")?[["media","Watch Together"]]:[]).concat(canAny("remote.desktop")?[["play","Play Together"]]:[]),t)+`<div id="actv"></div>`;
+ V.innerHTML=head("Activities","Things to do together in the cluster",`<button class="btn sm ghost" data-act="actDiag" title="Copy or save what went wrong">Diagnostics</button>`)+tabs((canAny("chat.use")?[["chat","Chat"]]:[]).concat(canAny("voice.use")?[["voice","Voice (Mumble)"]]:[]).concat(canAny("files.read")&&canAny("watch.use")?[["media","Watch Together"]]:[]).concat(canAny("remote.desktop")?[["play","Play Together"]]:[]),t)+`<div id="actv"></div>`;
  if(t==="media")return toolsWatch($("#actv"));if(t==="play")return actPlay($("#actv"));if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
 
 ACT.actDiag=()=>ATD.open("Activities: "+({media:"Watch Together",play:"Play Together",voice:"Voice"}[S.sub]||"Chat"));

@@ -1217,7 +1217,7 @@ func (a *App) hWebsites(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	defer a.mu.Unlock()
 	out := []map[string]any{}
 	for _, rr := range a.recList("website") {
-		if x := decode[WebsiteRec](rr); x != nil && x.URL != "" {
+		if x := decode[WebsiteRec](rr); x != nil && x.URL != "" && ownWebsite(c, x) {
 			out = append(out, map[string]any{"id": rr.ID, "site": x})
 		}
 	}
@@ -1249,6 +1249,13 @@ func (a *App) hWebsiteSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		in.Created = time.Now().Unix()
 	}
 	in.Owner = c.Name
+	if old := decode[WebsiteRec](a.recGet("website", in.ID)); old != nil {
+		if !ownWebsite(c, old) {
+			fail(w, 403, errOthersBackup.Error())
+			return
+		}
+		in.Owner = old.Owner
+	}
 	if err := a.sput(c, "website", in.ID, in.WebsiteRec, false); err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -1257,6 +1264,13 @@ func (a *App) hWebsiteSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 }
 
 func (a *App) hWebsiteDel(w http.ResponseWriter, r *http.Request, c *Ctx) {
+	a.mu.Lock()
+	mine := ownWebsite(c, decode[WebsiteRec](a.recGet("website", r.URL.Query().Get("id"))))
+	a.mu.Unlock()
+	if !mine {
+		fail(w, 403, errOthersBackup.Error())
+		return
+	}
 	a.delSigned(w, c, "website", r.URL.Query().Get("id"))
 }
 
@@ -1285,7 +1299,7 @@ func (a *App) hWebCopies(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := []map[string]any{}
 	for _, rr := range a.recList("webcopy") {
 		x := decode[WebCopy](rr)
-		if x == nil || x.Loc == "" {
+		if x == nil || x.Loc == "" || !a.ownCopyLocked(c, x) {
 			continue
 		}
 		if l, err := parseLoc(x.Loc); err != nil || a.fsAuthLocked(c, l) != nil {
