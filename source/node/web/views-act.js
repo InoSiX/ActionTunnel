@@ -390,7 +390,7 @@ function voiceView(el){el.innerHTML=`<section class="card mbc" id="mbc"></sectio
 // 0.9.9: a shared screen in a window of its own; the page that is in voice feeds it
 VK.popFn=name=>ACT.popOut("share/"+VK.hex(name));
 VIEWS.share=V=>{document.body.classList.add("mediapop");const name=VK.unhex(POP?POP.arg:S.sub);
- V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
+ V.innerHTML=`<div class="vkpop"><div class="vkv" id="vkpv"><canvas></canvas><div class="vkvbar"><span class="vkvn">${esc(String(name).split("@")[0])}'s screen</span><input type="range" class="vksvol" data-vk="svol" min="0" max="200" step="5" value="100" aria-label="Screen sound volume" title="Screen sound volume"><button type="button" data-vk="full" title="Full screen" aria-label="Full screen">⛶</button></div><div class="vkvwait">Waiting for the picture…</div></div></div>`;
  const el=$("#vkpv");el.querySelector('[data-vk="full"]').onclick=e=>{e.stopPropagation();VK.fullToggle(el)};el.querySelector(".vkvbar").ondblclick=e=>e.stopPropagation();el.ondblclick=()=>VK.fullToggle(el);VK.popView(el,name)};
 VIEWS.voice=V=>{document.body.classList.add("mediapop","voicepop");V.innerHTML='<div class="chatpop"><section class="card mbc" id="mbc" style="margin:0;border-radius:0"></section></div>';
  // 0.7.7: the window takes over the session the main window had (or had last), rather than a second one
@@ -451,7 +451,8 @@ function mbDraw(){mbDock();const el=$("#mbc");if(el===NOWHERE)return;
 const mbInWatch=()=>{if(MB.wantChan)return true;const me=MB.me&&MB.users[MB.me],ch=me&&MB.chans[me.channel||0];return !!(ch&&String(ch.name||"").startsWith("Watch: "))};
 const mbTalking=u=>u.session===MB.me?(MB.open?!!MB.vadOn||MB.held:MB.tx)&&!MB.muted:MB.talk[u.session]>Date.now();
 function mbExtras(cur){const inW=mbInWatch();if(inW&&VK.share)VK.shareStop();const shEl=document.getElementById("mbshares");if(inW){if(shEl)shEl.innerHTML=""}else VK.sync(shEl,MB.users,MB.me,cur,mbSend);const l=$("#mblat");if(l!==NOWHERE){const ms=VK.myLat();l.innerHTML=ms?`Latency <b class="vklat ${VK.latCls(ms)}">${ms} ms</b>`:""}
- const sb=$("#mbshare");if(sb!==NOWHERE){sb.hidden=inW;const t=VK.share?"Stop sharing":"Share";if(sb.lastChild.textContent!==t){sb.lastChild.textContent=t;sb.classList.toggle("pri",!!VK.share);sb.classList.toggle("ghost",!VK.share)}}}
+ const sb=$("#mbshare");if(sb!==NOWHERE){sb.hidden=inW;const on=!!VK.share&&!VK.share.cam,t=on?"Stop sharing":"Share";if(sb.lastChild.textContent!==t){sb.lastChild.textContent=t;sb.classList.toggle("pri",on);sb.classList.toggle("ghost",!on)}}
+ const cb=$("#mbcam");if(cb!==NOWHERE){const on=!!(VK.share&&VK.share.cam);cb.lastChild.textContent=on?"Stop camera":"Camera";cb.classList.toggle("pri",on);cb.classList.toggle("ghost",!on)}}
 function mbTreeWire(){const t=$("#mbtree");if(t===NOWHERE||t.dataset.w)return;t.dataset.w=1;
  t.addEventListener("contextmenu",e=>{const r=e.target.closest(".mbu[data-sess]");if(!r)return;e.preventDefault();mbMenu(+r.dataset.sess,e.clientX,e.clientY)});
  // a moderator drags a person onto a channel to move them there
@@ -610,8 +611,8 @@ async function mbTalk(on,src){if(on){if(MB.muted){toast("You are muted");return}
 const mbHere=()=>$("#mbc")!==NOWHERE||$("#wtvoice")!==NOWHERE;
 // 0.9.5: your own name lights up too while you are heard
 function mbSelfLight(){const r=document.querySelector(`#mbtree .mbu[data-sess="${MB.me}"]`);if(r)r.classList.toggle("talk",mbTalking(MB.users[MB.me]||{session:MB.me}))}
-function mbPtt(){mbSelfLight();mbDock();if(typeof WT!=="undefined"&&WT.w&&!WT.w.closed){wtVoicePeople();wtPeople(WT.w)}const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("mic",14)+(MB.open?(tk?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
- const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("mic",16)+(MB.open?(talking?"Speaking…":"Open mic · quiet"):MB.tx?"Talking…":"Hold to talk")}
+function mbPtt(){mbSelfLight();mbDock();if(typeof WT!=="undefined"&&WT.w&&!WT.w.closed){wtVoicePeople();wtPeople(WT.w)}const wb=$("#wtptt");if(wb!==NOWHERE){const tk=MB.open?!!MB.vadOn||MB.held:MB.tx;wb.classList.toggle("on",tk);wb.innerHTML=svg("mic",14)+(MB.open?(tk?"Speaking…":"Open mic"):MB.tx?"Talking…":"Hold to talk")}
+ const b=$("#mbptt");if(b===NOWHERE)return;const talking=MB.open?!!MB.vadOn||MB.held:MB.tx;b.classList.toggle("on",talking);b.innerHTML=svg("mic",16)+(MB.open?(talking?"Speaking…":"Open mic"):MB.tx?"Talking…":"Hold to talk")}
 ACT.mbOpen=async(v,t)=>{MB.open=t.checked;MBDEV.mode=MB.open?"open":"ptt";mbDevSave();mbSend({t:"ptt",on:!MB.open});MB.held=false;MB.vadOn=false;MB.hang=0;await mbTalk(MB.open,"open");if(!MB.open){MB.stopAfter=2;MB.tx=false}mbPtt();if(typeof wtVoiceDraw==="function")wtVoiceDraw()};
 // 0.7.7: the push-to-talk key (or mouse button) chosen right from the voice controls
 ACT.mbKey=()=>{const sp=$("#mbkey");if(sp===NOWHERE)return;sp.textContent="Press a key or mouse button…";

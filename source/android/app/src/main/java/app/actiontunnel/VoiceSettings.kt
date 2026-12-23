@@ -127,15 +127,15 @@ object VoiceCfg {
 
 /** What the person set for each voice user, by name: volume, muted here, messages ignored. */
 object VoicePeople {
-    data class P(val vol: Float = 1f, val mute: Boolean = false, val ignore: Boolean = false)
+    data class P(val vol: Float = 1f, val mute: Boolean = false, val ignore: Boolean = false, val screenVol: Float = 1f)
     var tick by mutableIntStateOf(0)
     private val all: JSONObject by lazy { try { JSONObject(Store.str("voicePeople", "{}")) } catch (_: Exception) { JSONObject() } }
 
-    fun get(name: String): P = all.optJSONObject(name)?.let { P(it.optDouble("vol", 1.0).toFloat(), it.optBoolean("mute"), it.optBoolean("ignore")) } ?: P()
+    fun get(name: String): P = all.optJSONObject(name)?.let { P(it.optDouble("vol", 1.0).toFloat(), it.optBoolean("mute"), it.optBoolean("ignore"), it.optDouble("screenVol", 1.0).toFloat()) } ?: P()
     fun ignored(name: String) = get(name).ignore
     fun names(): List<String> = all.keys().asSequence().toList().sortedBy { it.lowercase() }
     fun put(name: String, p: P) {
-        if (p == P()) all.remove(name) else all.put(name, jobj("vol" to p.vol.toDouble(), "mute" to p.mute, "ignore" to p.ignore))
+        if (p == P()) all.remove(name) else all.put(name, jobj("vol" to p.vol.toDouble(), "mute" to p.mute, "ignore" to p.ignore, "screenVol" to p.screenVol.toDouble()))
         Store.putStr("voicePeople", all.toString()); tick++
         NativeVoice.people()
     }
@@ -216,7 +216,7 @@ fun VoiceSettingsScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(n, fontSize = 14.sp)
-                        Text(listOfNotNull("volume ${(p.vol * 100).toInt()}%".takeIf { p.vol != 1f }, "muted".takeIf { p.mute }, "messages ignored".takeIf { p.ignore }).joinToString(" · "), fontSize = 12.sp, color = muted())
+                        Text(listOfNotNull("volume ${(p.vol * 100).toInt()}%".takeIf { p.vol != 1f }, "screen sound ${(p.screenVol * 100).toInt()}%".takeIf { p.screenVol != 1f }, "muted".takeIf { p.mute }, "messages ignored".takeIf { p.ignore }).joinToString(" · "), fontSize = 12.sp, color = muted())
                     }
                     TextButton({ VoicePeople.put(n, VoicePeople.P()) }) { Text("Reset") }
                 }
