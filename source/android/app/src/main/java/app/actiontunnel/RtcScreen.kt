@@ -182,9 +182,11 @@ object RtcLib {
             .createPeerConnectionFactory().also { f = it }
     }
 
+    // factory() first: before WebRTC is initialised the list cannot be read. No H.265: the phone has a
+    // decoder, but this WebRTC build assembles no H.265 pictures from the network (a black screen).
     /** 0.9.3: the video codecs this phone decodes ("h264", "vp8", "vp9", "av1"). */
     val decodes: Set<String> by lazy {
-        try { DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() } catch (_: Throwable) { setOf("h264") }
+        try { factory(AppState.ctx); DefaultVideoDecoderFactory(egl.eglBaseContext).supportedCodecs.map { it.name.lowercase() }.toSet() - "h265" } catch (_: Throwable) { setOf("h264") }
     }
 }
 
@@ -888,6 +890,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
     fun why(k: String): String? {
         val c = RtcCodecs.wire(k)
         if (k == "p" || k == "vs") return null
+        if (c == "h265" && c !in RtcLib.decodes) return "this app cannot play H.265 yet (a browser or the Windows app can)"
         if (c !in RtcLib.decodes) return "this phone can't decode ${RtcCodecs.name(c)}"
         if (c !in s.pcCodecs) return s.codecWhy[c]?.takeIf { it.isNotEmpty() }
             ?: if (c == "h265") "the PC's graphics card has no H.265 encoder" else if (!s.pcFfmpeg) "needs ffmpeg on the PC (Deployment › Programs)" else "the PC's encoder check failed"
@@ -901,7 +904,7 @@ private fun RtcSettings(s: RtcSession, node: String, monitor: Int, dismiss: () -
                 RtcOpt("av1", "Video · AV1", "Fewest bits for the same picture (ffmpeg on the PC)", why("av1")),
                 RtcOpt("vp9", "Video · VP9", "Fewer bits than H.264 (ffmpeg on the PC)", why("vp9")),
                 RtcOpt("vp8", "Video · VP8", "Works almost everywhere (ffmpeg on the PC)", why("vp8")),
-                RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), codec) { codec = it }
+                RtcOpt("p", "Pictures · JPEG", "Works everywhere, needs more data")), if (codec == "hs" && why("hs") != null) "vs" else codec) { codec = it }
             RtcDrop("Frame rate", listOf(
                 RtcOpt("60", "60 fps, steady", "Stays at 60 even when the screen is still (recommended)"),
                 RtcOpt("eco", "Eco · 30 fps, steady", "Never drops below 30; about half the work of 60"),

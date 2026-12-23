@@ -355,14 +355,14 @@ class ScreenShareService : Service() {
         val eco = vmode == "eco"
         val top = if (eco) 30 else 60
         val f = if (fpsAsk in 1 until top) fpsAsk else top
-        return ScreenDup.Opts(codec = vcodec, fps = f, floor = if (eco) minOf(30, f) else f, maxSide = maxSide, name = "ActionTunnel")
+        return ScreenDup.Opts(codec = vcodec, fps = f, maxSide = maxSide, name = "ActionTunnel")
     }
 
     /** Fast capture: false when this phone's encoder would not start (then JPEG pictures, as before). */
     private fun startVideo(): Boolean {
         val mp = projection ?: return false
         val d = ScreenDup(this, mp, dupOpts()) { data, key, pts ->
-            val dur = if (lastPts == 0L) 1_000_000 / 60 else (pts - lastPts).coerceIn(1_000, 1_000_000).toInt()
+            val dur = if (lastPts == 0L) 1_000_000 / 60 else (pts - lastPts).coerceIn(1_000, 10_000_000).toInt()
             lastPts = pts
             if (waitKey && !key) return@ScreenDup // behind: everything up to the next key frame is dropped
             if (key) waitKey = false

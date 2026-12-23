@@ -33,10 +33,10 @@ import org.json.JSONObject
  *
  * On top of it, the things that make it behave like a good desktop duplication stream:
  *  - a frame rate cap (KEY_MAX_FPS_TO_ENCODER): 120 Hz phones send at most 60 (or 30);
- *  - a frame rate floor (KEY_REPEAT_PREVIOUS_FRAME_AFTER): like DDA, a new picture comes only
- *    when the screen changes, so a still screen used to stay at its first, blurry frame until
- *    something moved. The encoder now repeats the last picture at the floor (Smooth 60: 60,
- *    Eco: 30), which costs few bits and lets the picture sharpen within a second;
+ *  - a few repeats after a change, then a floor of one a second (GlRelay): like DDA, a new
+ *    picture comes only when the screen changes, so the last one used to stay blurry. The
+ *    repeats let it sharpen and push it through the viewer's decoder; repeating it all the
+ *    time (until 1.0.4) sent 55 frames and 2 Mbit a second of a still screen;
  *  - real-time settings (priority 0, no B-frames, low latency where the encoder has it,
  *    SPS/PPS before every key frame), key frames on request (the viewer's PLI) and bitrate
  *    changes without a restart;
@@ -53,10 +53,9 @@ class ScreenDup(
     data class Opts(
         val codec: String = "h264",   // "h264" or "h265"
         val fps: Int = 60,            // most frames a second
-        val floor: Int = 60,          // fewest frames a second (repeats); 0: only on change
+        val floor: Int = 1,           // fewest frames a second on a still screen; 0: only on change, no repeats
         val maxSide: Int = 1920,      // the long side of the picture, at most
         val bitrate: Int = 0,         // bits a second; 0 picks one from size and frame rate
-        val baseline: Boolean = true, // H.264 Constrained Baseline (every decoder, no B-frames)
         val name: String = "ActionTunnelDup",
     )
 
@@ -66,6 +65,8 @@ class ScreenDup(
     @Volatile var h = 0; private set
     @Volatile var encoderName = ""; private set
     @Volatile var hardware = false; private set
+    /** H.264 goes out as Constrained High (else Constrained Baseline). */
+    @Volatile var highProfile = false; private set
     @Volatile var bitrate = 0; private set
     /** The size changed (rotation, or the shared app's window). */
     @Volatile var onResize: ((Int, Int) -> Unit)? = null
@@ -128,7 +129,7 @@ class ScreenDup(
             codec = c; surface = s; vd = d; running = true
             drain = Thread({ drainLoop(c, s) }, "screendup-enc").apply { isDaemon = true; start() }
             watchDisplay()
-            VLog.i("screendup: ${opts.codec} ${w}x$h ≤${opts.fps} fps (floor ${opts.floor}${if (relay != null) " drawn by the app" else ""}), ${bitrate / 1000} kbit/s, $encoderName${if (hardware) " (hardware)" else ""}")
+            VLog.i("screendup: ${opts.codec} ${w}x$h ≤${opts.fps} fps (floor ${opts.floor}${if (relay != null) " drawn by the app" else ""}), ${bitrate / 1000} kbit/s, $encoderName${if (hardware) " (hardware)" else ""}${if (highProfile) ", High profile" else ""}")
             return true
         }
     }
@@ -140,6 +141,7 @@ class ScreenDup(
         val now = System.currentTimeMillis()
         if (now - lastKeyAsk < 300) return
         lastKeyAsk = now
+        relay?.nudge() // a still screen: the encoder needs a picture to make the key frame from
         try { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Exception) {}
     }
 
@@ -165,6 +167,7 @@ class ScreenDup(
         synchronized(lock) {
             if (!running && codec == null) return
             running = false
+            VLog.i("screendup: stopped after $framesOut pictures, ${bytesOut / 1024} KB")
             unwatchDisplay()
             try { vd?.release() } catch (_: Exception) {}
             vd = null
@@ -207,6 +210,7 @@ class ScreenDup(
         val list = encoders(mime).let { l -> if (opts.codec == "h265") l.filter { it.hw } else l }
         if (list.isEmpty()) throw IllegalStateException(if (opts.codec == "h265") "this phone has no hardware H.265 encoder" else "this phone has no H.264 encoder")
         var last: Exception? = null
+        highProfile = false
         for (e in list) {
             val vc = e.caps.videoCapabilities ?: continue
             val (cw, ch) = fit(vc, rw, rh, opts.maxSide, opts.fps)
@@ -241,7 +245,9 @@ class ScreenDup(
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
             else if (enc != null && enc.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR))
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-            profileFor(mime, caps)?.let { setInteger(MediaFormat.KEY_PROFILE, it) }
+            val profile = profileFor(mime, caps)
+            profile?.let { setInteger(MediaFormat.KEY_PROFILE, it) }
+            if (mime == MediaFormat.MIMETYPE_VIDEO_AVC) highProfile = profile == MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedHigh
             setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, opts.fps.toFloat())
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
@@ -254,7 +260,10 @@ class ScreenDup(
     private fun profileFor(mime: String, caps: MediaCodecInfo.CodecCapabilities): Int? {
         val have = caps.profileLevels.map { it.profile }.toSet()
         return if (mime == MediaFormat.MIMETYPE_VIDEO_AVC) {
-            if (!opts.baseline) null
+            // Constrained High: sharper than Constrained Baseline at the same bitrate, and like it
+            // says there are no reordered frames. Plain High does not, and Chrome's hardware
+            // decoder then holds one frame back.
+            if (Build.VERSION.SDK_INT >= 27 && (MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedHigh in have || MediaCodecInfo.CodecProfileLevel.AVCProfileHigh in have)) MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedHigh
             else if (Build.VERSION.SDK_INT >= 27 && MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline in have) MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline
             else if (MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline in have) MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
             else null
