@@ -301,7 +301,8 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
  const hasPad=()=>{if(!navigator.getGamepads)return false;for(const g of navigator.getGamepads())if(g&&g.connected)return true;return false};
  const padStop=()=>{if(padRaf){cancelAnimationFrame(padRaf);padRaf=0}};
  const padLoop=()=>{padRaf=0;if(closed||!navigator.getGamepads)return;const now=new Set();
-  for(const g of navigator.getGamepads()){if(!g||!g.connected)continue;now.add(g.index);
+  // already sent there as a virtual controller ("Use there"): sending it here too would make two
+  for(const g of padForwarded(n.id)?[]:navigator.getGamepads()){if(!g||!g.connected)continue;now.add(g.index);
    if(R.active){const st={t:"pad",i:g.index,b:g.buttons.map(x=>Math.round(x.value*100)/100),a:g.axes.slice(0,4).map(v=>Math.abs(v)<0.08?0:Math.round(v*1000)/1000)},js=JSON.stringify(st);
     // after 1.0.2: on the PC's fast controller channel when it has one (unordered, never resent:
     // a change goes out at once and on the next frame, the state at least every 50 ms)
@@ -310,7 +311,7 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
     else if(padLast[g.index]!==js){padLast[g.index]=js;send(st)}}
    if(!padSeen.has(g.index)){padSeen.add(g.index);toast(`Controller ${g.index+1} goes to ${n.name}`)}}
   padSeen.forEach(i=>{if(!now.has(i)){padSeen.delete(i);delete padLast[i];padGone(i)}});
-  if(now.size&&!closed)padRaf=requestAnimationFrame(padLoop)};
+  if((now.size||hasPad())&&!closed)padRaf=requestAnimationFrame(padLoop)};
  const padStart=()=>{if(!closed&&!padRaf&&hasPad())padRaf=requestAnimationFrame(padLoop)};
  const onPadConn=()=>padStart();
  const padGone=i=>{const f=padFast[i];if(f&&R.pad&&R.pad.readyState==="open"){try{R.pad.send(rtcPadPacket(i,++f.seq,null))}catch(_){}}else send({t:"pad",i,gone:true});delete padFast[i]};
