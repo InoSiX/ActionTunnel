@@ -236,6 +236,7 @@ type piCheck struct {
 	Problem   string       `json:"problem,omitempty"`
 	Helper    string       `json:"helper,omitempty"`  // Synology: ok, old, missing
 	Command   string       `json:"command,omitempty"` // Synology: the task that starts the helper
+	Added     bool         `json:"added,omitempty"`   // Synology: the helper has run here before
 	Listeners []piListener `json:"listeners"`         // on port 53
 	Fix       string       `json:"fix,omitempty"`     // "resolved": Action Tunnel can free port 53
 	Binds     []string     `json:"binds"`             // addresses that are free although port 53 is in use
@@ -305,10 +306,14 @@ func (a *App) piCheckHere() piCheck {
 		c.Command = dsmHelperTaskCommand(a.dir)
 		c.Listeners = listenersOn(53)
 		r, err := dsmHelperCall(a.dir, dsmHelperReq{Op: "pihole_check"})
+		c.Added = helperSeen(a.dir, err == nil)
 		switch {
 		case err != nil:
 			c.Helper = "missing"
-			c.Problem = "A Synology package may not start programs as administrator. Add the Action Tunnel helper task once (below); it then installs Pi-hole in Container Manager."
+			c.Problem = "The Action Tunnel helper task is not running. A Synology package needs it to install Pi-hole in Container Manager."
+			if c.Added {
+				c.Problem = "The Action Tunnel helper task was set up before but is not running now."
+			}
 		case !r.OK && strings.Contains(r.Error, "unknown helper"):
 			c.Helper = "old"
 			c.Problem = "The helper task still runs the previous version. In DSM's Task Scheduler run it again after a restart of the NAS (or end it and Run)."
@@ -341,6 +346,19 @@ func (a *App) piCheckHere() piCheck {
 	piAdvise(&c, homeAddrs(), root)
 	c.Ready = c.Running || (c.Problem == "" && c.How != "" && len(c.Listeners) == 0)
 	return c
+}
+
+// helperSeen remembers that the helper answered once. DSM's task list is readable by root
+// only, so this is how the package knows the task was made and need not be made again.
+func helperSeen(dataDir string, answering bool) bool {
+	mark := filepath.Join(dataDir, "dsm-helper.seen")
+	if answering {
+		if !fileExists(mark) {
+			os.WriteFile(mark, nil, 0o600)
+		}
+		return true
+	}
+	return fileExists(mark)
 }
 
 // GET /api/pihole/setup: run on the device Pi-hole is meant for.

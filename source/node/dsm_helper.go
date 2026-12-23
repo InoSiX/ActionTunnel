@@ -138,6 +138,7 @@ func (a *App) dsmFolderGrantInfo() (hasHelper, hasAddon bool, taskCmd string) {
 		return false, false, ""
 	}
 	hasHelper = dsmHelperReachable(a.dir)
+	helperSeen(a.dir, hasHelper)
 	_, hasAddon = a.dsmAddon()
 	taskCmd = dsmHelperTaskCommand(a.dir)
 	return hasHelper, hasAddon, taskCmd

@@ -384,12 +384,15 @@ function piPlanHTML(r){if(r.running||!r.how)return"";
 function piReportHTML(r,bind){const row=(ok,t,sub)=>`<div class="row nowrap" style="gap:8px;align-items:flex-start"><span class="pill ${ok?"good":"warn"}">${ok?"OK":"Fix"}</span><div><div>${esc(t)}</div>${sub?`<div class="xs muted">${esc(sub)}</div>`:""}</div></div>`;
  if(r.running)return row(true,"Pi-hole already answers on this device","Finish links it to the addon.");
  const who=[...new Set(r.listeners.map(l=>(l.name||"a program")+" on "+l.addr))].join(", "),ok53=!r.listeners.length||(bind&&r.binds.includes(bind));
- let h=row(!r.problem&&!!r.how,r.how?"This device can run Pi-hole":"Pi-hole cannot run here",r.problem);
+ let h=row(!r.problem&&!!r.how,!r.how?"Pi-hole cannot run here":r.problem?"Not ready yet":"This device can run Pi-hole",r.problem);
  h+=row(ok53,ok53?(r.listeners.length?"Port 53: Pi-hole answers on "+bind+" only":"Port 53 (DNS) is free"):"Port 53 (DNS) is in use",r.listeners.length?"Held by "+who:"");
  if(!ok53)h+=r.advice.map(a=>`<p class="small" style="margin:0">${esc(a)}</p>`).join("");
  if(r.fix==="resolved")h+=`<button type="button" class="btn sm pri" data-pi="fix" style="align-self:flex-start">Free port 53</button>`;
  if(r.binds.length)h+=`<label class="f">Answer on<select data-pi="bind"><option value="">Every address (needs port 53 free)</option>${r.binds.map(ip=>`<option value="${esc(ip)}"${ip===bind?" selected":""}>${esc(ip)} only</option>`).join("")}</select></label>`;
- if(r.command&&r.helper!=="ok")h+=`<p class="small" style="margin:0">DSM › Control Panel › Task Scheduler › Create › Triggered Task › User-defined script. User <b>root</b>, event <b>Boot-up</b>, and this script. Then select the task and press Run.</p><code style="word-break:break-all">${esc(r.command)}</code><button type="button" class="btn sm" data-pi="copy" style="align-self:flex-start">${svg("copy",14)}Copy</button>`;
+ if(r.helper==="ok")h=row(true,"Helper task is set up","Nothing to add in DSM.")+h;
+ else if(r.command&&r.helper==="missing"){const steps=`<p class="small" style="margin:6px 0">DSM › Control Panel › Task Scheduler › Create › Triggered Task › User-defined script. User <b>root</b>, event <b>Boot-up</b>, and this script. Then select the task and press Run.</p><code style="word-break:break-all">${esc(r.command)}</code><div><button type="button" class="btn sm" data-pi="copy">${svg("copy",14)}Copy</button></div>`;
+  h+=r.added?`<p class="small" style="margin:0">Do not make a new one: in DSM › Control Panel › Task Scheduler, select it, press <b>Run</b>, then Check again.</p><details><summary class="small">The task is gone? Show how to make it</summary>${steps}</details>`:
+  `<p class="small" style="margin:0"><b>Already added it</b>, here or for shared folders? It is the same task: select it in Task Scheduler, press <b>Run</b>, then Check again. Do not make a second one.</p><details open><summary class="small">Not added yet</summary>${steps}</details>`}
  return piPlanHTML(r)+h}
 async function piWizard(c){const pri=S.site.primary||S.site.relay,sec=S.site.secondary,hosts=[[pri,"Primary Cluster Master · "+nodeName(pri)]].concat(sec?[[sec,"Secondary Cluster Master · "+nodeName(sec)]]:[]);
  let host=hosts.some(h=>h[0]===c.host)?c.host:pri,bind=c.settings.bind||"",rep=null,old=false,seq=0;

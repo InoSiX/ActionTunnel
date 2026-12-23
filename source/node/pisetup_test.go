@@ -92,3 +92,13 @@ func TestPiMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestPiHelperSeen(t *testing.T) {
+	dir := t.TempDir()
+	if helperSeen(dir, false) {
+		t.Fatal("never ran, yet remembered")
+	}
+	if !helperSeen(dir, true) || !helperSeen(dir, false) {
+		t.Fatal("not remembered after it answered")
+	}
+}
