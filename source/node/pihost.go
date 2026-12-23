@@ -16,6 +16,7 @@ package main
 // the router so the devices at home use it too.
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,7 +43,7 @@ var piholeUpstream atomic.Value
 
 type piholeHost struct {
 	*piholeConn
-	pass string
+	conf piConf
 	mu   sync.Mutex
 	// phase: checking, installing, starting, running, error
 	phase, detail, how string
@@ -52,7 +53,7 @@ type piholeHost struct {
 
 func newPiholeHosted(s map[string]string) *piholeHost {
 	set := map[string]string{"url": fmt.Sprintf("http://127.0.0.1:%d", piholeWebPort), "pass": s["pass"]}
-	return &piholeHost{piholeConn: newPihole(set), pass: s["pass"], phase: "checking"}
+	return &piholeHost{piholeConn: newPihole(set), conf: piConf{Pass: s["pass"], Upstream: s["upstream"], Bind: s["bind"]}, phase: "checking"}
 }
 
 func (h *piholeHost) state() (string, string) {
@@ -93,22 +94,6 @@ func dockerPath() string {
 	return ""
 }
 
-// port53Free: nothing else answers DNS here (Pi-hole needs port 53).
-func port53Free() error {
-	c, err := net.ListenPacket("udp", ":53")
-	if err != nil {
-		hint := ""
-		if fileExists("/run/systemd/resolve/stub-resolv.conf") {
-			hint = " On Ubuntu this is usually systemd-resolved: set DNSStubListener=no in /etc/systemd/resolved.conf and restart it."
-		} else if runtime.GOOS == "windows" {
-			hint = " On Windows, Internet Connection Sharing or a DNS server role may hold it."
-		}
-		return fmt.Errorf("port 53 (DNS) is already in use on this device, so Pi-hole cannot answer there.%s", hint)
-	}
-	c.Close()
-	return nil
-}
-
 // ensure starts (or installs) Pi-hole in the background; the screen shows how it goes.
 func (h *piholeHost) ensure() {
 	h.mu.Lock()
@@ -120,28 +105,52 @@ func (h *piholeHost) ensure() {
 	h.mu.Unlock()
 	go func() {
 		defer func() { h.mu.Lock(); h.busy = false; h.mu.Unlock() }()
+		d := ""
+		if !needsHelper() {
+			d = dockerPath()
+		}
 		if piholeAnswers() {
+			// settings the wizard changed since it was set up are applied first
+			if ph, _ := h.state(); ph != "running" {
+				if err := h.apply(d); err != nil {
+					h.set("error", err.Error())
+					return
+				}
+			}
 			h.set("running", "")
 			return
 		}
-		if h.pass == "" {
+		if h.conf.Pass == "" {
 			h.set("error", "This addon has no Pi-hole password yet. Open its settings and save them once.")
 			return
 		}
-		if d := dockerPath(); d != "" {
+		var err error
+		switch {
+		case needsHelper():
 			h.how = "docker"
-			if err := h.docker(d); err != nil {
-				h.set("error", err.Error())
-				return
+			h.set("installing", "Installing Pi-hole in Container Manager (a few minutes the first time)…")
+			var r dsmHelperResp
+			r, err = dsmHelperCallFor(hostedDir, h.helperReq(), 20*time.Minute)
+			if err != nil {
+				err = errors.New("On Synology, Pi-hole is installed by the Action Tunnel helper task, which is not running. Run the configuration wizard.")
+			} else if !r.OK && strings.Contains(r.Error, "unknown helper") {
+				err = errors.New("The Action Tunnel helper task runs the previous version: restart the NAS, or end the task and run it again.")
+			} else if !r.OK {
+				err = errors.New(orDefault(r.Error, "the helper could not start Pi-hole"))
 			}
-		} else if runtime.GOOS == "linux" && fileExists("/etc/debian_version") {
+		case d != "":
+			h.how = "docker"
+			dir := filepath.Join(hostedDir, "pihole")
+			os.MkdirAll(filepath.Join(dir, "etc"), 0o755)
+			err = piDockerUp(d, h.conf, filepath.Join(dir, "etc"), h.set)
+		case runtime.GOOS == "linux" && fileExists("/etc/debian_version"):
 			h.how = "native"
-			if err := h.native(); err != nil {
-				h.set("error", err.Error())
-				return
-			}
-		} else {
-			h.set("error", "Pi-hole runs on Linux. This device has no Docker to run it in: install Docker (on Windows, Docker Desktop; on Synology, Container Manager), or make a Raspberry Pi or other Linux device the Primary or Secondary Cluster Master and choose it here.")
+			err = h.native()
+		default:
+			err = errors.New("Pi-hole runs on Linux. This device has no Docker to run it in: install Docker (on Windows, Docker Desktop), or make a Raspberry Pi or other Linux device the Primary or Secondary Cluster Master and choose it here.")
+		}
+		if err != nil {
+			h.set("error", err.Error())
 			return
 		}
 		h.set("starting", "Waiting for Pi-hole to answer…")
@@ -157,6 +166,27 @@ func (h *piholeHost) ensure() {
 	}()
 }
 
+// apply brings an answering Pi-hole of ours up to date with the addon's settings (d: Docker).
+func (h *piholeHost) apply(d string) error {
+	switch {
+	case needsHelper():
+		// does nothing when the container is up to date; without the helper it stays as it is
+		dsmHelperCallFor(hostedDir, h.helperReq(), 20*time.Minute)
+	case d != "":
+		if exists, _, stale := piContainer(d, h.conf); exists && stale {
+			h.how = "docker"
+			return piDockerUp(d, h.conf, filepath.Join(hostedDir, "pihole", "etc"), h.set)
+		}
+	case runtime.GOOS == "linux" && h.conf.Upstream != "":
+		h.nativeUpstream()
+	}
+	return nil
+}
+
+func (h *piholeHost) helperReq() dsmHelperReq {
+	return dsmHelperReq{Op: "pihole_up", Pass: h.conf.Pass, Upstream: h.conf.Upstream, Bind: h.conf.Bind}
+}
+
 func piholeLogHint(how string) string {
 	if how == "docker" {
 		return "docker logs " + piholeContainer
@@ -164,53 +194,17 @@ func piholeLogHint(how string) string {
 	return "journalctl -u pihole-FTL"
 }
 
-func (h *piholeHost) docker(d string) error {
-	if out, err := runCmd(15*time.Second, d, "inspect", "-f", "{{.State.Running}}", piholeContainer); err == nil {
-		if strings.TrimSpace(out) == "true" {
-			return nil
-		}
-		h.set("starting", "Starting the Pi-hole container…")
-		if out, err := runCmd(60*time.Second, d, "start", piholeContainer); err != nil {
-			return fmt.Errorf("the Pi-hole container did not start: %s", strings.TrimSpace(out))
-		}
-		return nil
-	}
-	if err := port53Free(); err != nil {
-		return err
-	}
-	h.set("installing", "Downloading Pi-hole (the pihole/pihole image, about 100 MB)…")
-	if out, err := runCmd(15*time.Minute, d, "pull", "pihole/pihole:latest"); err != nil {
-		return fmt.Errorf("Pi-hole could not be downloaded: %s", lastLine(out))
-	}
-	dir := filepath.Join(hostedDir, "pihole")
-	os.MkdirAll(filepath.Join(dir, "etc"), 0o755)
-	args := []string{"run", "-d", "--name", piholeContainer, "--restart", "unless-stopped",
-		"-e", "FTLCONF_webserver_api_password=" + h.pass, "-e", "FTLCONF_dns_listeningMode=all",
-		"-e", "TZ=" + localTZ(), "-v", filepath.Join(dir, "etc") + ":/etc/pihole"}
-	if runtime.GOOS == "linux" {
-		// the host's network: Pi-hole sees each device's own address (its client list works)
-		args = append(args, "--network", "host", "-e", fmt.Sprintf("FTLCONF_webserver_port=%d", piholeWebPort), "--cap-add", "NET_ADMIN")
-	} else {
-		args = append(args, "-p", "53:53/tcp", "-p", "53:53/udp", "-p", fmt.Sprintf("%d:80/tcp", piholeWebPort))
-	}
-	args = append(args, "pihole/pihole:latest")
-	h.set("starting", "Starting Pi-hole…")
-	if out, err := runCmd(2*time.Minute, d, args...); err != nil {
-		return fmt.Errorf("the Pi-hole container did not start: %s", lastLine(out))
-	}
-	return nil
-}
-
 func (h *piholeHost) native() error {
 	if fileExists("/usr/local/bin/pihole") || fileExists("/usr/bin/pihole") {
 		// installed before (by us or by hand): make sure it runs, on our port, with our password
 		h.set("starting", "Starting Pi-hole…")
-		runCmd(60*time.Second, "pihole", "setpassword", h.pass)
+		runCmd(60*time.Second, "pihole", "setpassword", h.conf.Pass)
 		runCmd(30*time.Second, "pihole-FTL", "--config", "webserver.port", fmt.Sprintf("%d", piholeWebPort))
+		h.nativeUpstream()
 		runCmd(60*time.Second, "systemctl", "restart", "pihole-FTL")
 		return nil
 	}
-	if err := port53Free(); err != nil {
+	if err := port53Error(listenersOn(53), ""); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("curl"); err != nil {
@@ -220,7 +214,7 @@ func (h *piholeHost) native() error {
 	// Pi-hole 6 reads its settings from pihole.toml; with it in place the installer asks nothing
 	os.MkdirAll("/etc/pihole", 0o755)
 	if !fileExists("/etc/pihole/pihole.toml") {
-		toml := fmt.Sprintf("[dns]\n  upstreams = [\"1.1.1.1\", \"9.9.9.9\"]\n  listeningMode = \"ALL\"\n\n[webserver]\n  port = \"%d\"\n", piholeWebPort)
+		toml := fmt.Sprintf("[dns]\n  upstreams = [%s]\n  listeningMode = \"ALL\"\n\n[webserver]\n  port = \"%d\"\n", upstreamList(h.conf.Upstream), piholeWebPort)
 		if err := os.WriteFile("/etc/pihole/pihole.toml", []byte(toml), 0o644); err != nil {
 			return err
 		}
@@ -229,8 +223,24 @@ func (h *piholeHost) native() error {
 	if err != nil {
 		return fmt.Errorf("the Pi-hole installer stopped: %s", lastLine(out))
 	}
-	runCmd(60*time.Second, "pihole", "setpassword", h.pass)
+	runCmd(60*time.Second, "pihole", "setpassword", h.conf.Pass)
+	h.nativeUpstream()
 	return nil
+}
+
+// upstreamList: the upstream servers as pihole.toml writes a list.
+func upstreamList(key string) string {
+	u := piUpstreams[key]
+	if u == nil {
+		u = []string{"1.1.1.1", "9.9.9.9"}
+	}
+	return `"` + strings.Join(u, `", "`) + `"`
+}
+
+func (h *piholeHost) nativeUpstream() {
+	if piUpstreams[h.conf.Upstream] != nil {
+		runCmd(30*time.Second, "pihole-FTL", "--config", "dns.upstreams", "["+upstreamList(h.conf.Upstream)+"]")
+	}
 }
 
 func lastLine(s string) string {
@@ -287,12 +297,16 @@ func (h *piholeHost) View() (*ConnView, error) {
 	if err != nil {
 		return nil, err
 	}
-	addrs := strings.Join(piholeLANAddrs(), ", ")
+	dns := piholeLANAddrs()
+	if h.conf.Bind != "" {
+		dns = []string{h.conf.Bind}
+	}
+	addrs := strings.Join(dns, ", ")
 	v.Tiles = append([]map[string]any{{"label": "DNS server for your devices", "value": addrs}}, v.Tiles...)
 	if v.Raw == nil {
 		v.Raw = map[string]any{}
 	}
-	v.Raw["hosted"], v.Raw["dns"], v.Raw["how"] = true, piholeLANAddrs(), h.how
+	v.Raw["hosted"], v.Raw["dns"], v.Raw["how"] = true, dns, h.how
 	return v, nil
 }
 
@@ -313,6 +327,9 @@ func (a *App) piholeDNSLocked() string {
 			continue
 		}
 		host := a.connectorHost(*c)
+		if b := c.Settings["bind"]; b != "" { // it answers on that address only
+			return net.JoinHostPort(b, "53")
+		}
 		if host == a.node.NodeID {
 			return "127.0.0.1:53"
 		}
