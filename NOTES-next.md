@@ -74,3 +74,8 @@
 - An animated GIF profile picture now plays on Android.
 - The count bubbles on the top bar (notifications, transfers, updates) are no longer cut off.
 - Menu items and buttons that use a QR code now say "(QR code)".
+
+## OctoPrint
+- Only the buttons that fit the printer's state are shown (for example no Home or Preheat while the printer is not connected, no Connect while it is).
+- The file list shows the 10 newest, with **Show all**.
+- The webcam shows when it is set up and answering, and is hidden when it is not.
