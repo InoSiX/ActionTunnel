@@ -16,11 +16,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +36,9 @@ type DropShareFile struct {
 	ID      string `json:"id"`
 	RelPath string `json:"relPath"`
 	AbsPath string `json:"absPath,omitempty"` // never returned to guest callers
+	// a file in a published folder of another device (drop_pubfolders.go): no AbsPath
+	Node    string `json:"node,omitempty"`
+	Loc     string `json:"loc,omitempty"`
 	Size    int64  `json:"size"`
 	ModTime int64  `json:"modTime"`
 }
@@ -162,6 +167,9 @@ func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 
 	if p == "" {
 		var entries []map[string]any
+		for _, it := range a.dropPubRoots(c) {
+			entries = append(entries, map[string]any{"name": it.Name, "path": it.Path, "isDir": true})
+		}
 		if isAdmin {
 			if cfg.SaveDir != "" {
 				if st, err := os.Stat(cfg.SaveDir); err == nil && st.IsDir() {
@@ -190,10 +198,8 @@ func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 					}
 				}
 			}
-		} else {
-			for _, rt := range a.dropAllowedRootsForUser(c, cfg) {
-				entries = append(entries, map[string]any{"name": filepath.Base(rt), "path": rt, "isDir": true})
-			}
+		} else if cfg.SaveDir != "" {
+			entries = append(entries, map[string]any{"name": filepath.Base(cfg.SaveDir), "path": cfg.SaveDir, "isDir": true})
 		}
 		writeJSON(w, 200, map[string]any{
 			"path":    "",
@@ -205,6 +211,10 @@ func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 
+	if dropIsPubLoc(p) {
+		a.dropBrowsePub(w, c, p)
+		return
+	}
 	p = filepath.Clean(p)
 	if !filepath.IsAbs(p) {
 		fail(w, 400, "give a full path")
@@ -300,13 +310,16 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	var shareFiles []DropShareFile
 	var totalBytes int64
 	seenRel := map[string]int{}
-	addFile := func(rel, abs string, info fs.FileInfo) {
+	addFile := func(rel, abs string, size, mtime int64, node, loc string) {
 		if len(shareFiles) >= dropMaxShareFiles {
 			return
 		}
 		rel = filepath.ToSlash(strings.TrimLeft(rel, "/\\"))
 		if rel == "" {
 			rel = filepath.Base(abs)
+			if abs == "" {
+				rel = path.Base(loc)
+			}
 		}
 		if cnt := seenRel[rel]; cnt > 0 {
 			ext := filepath.Ext(rel)
@@ -318,14 +331,58 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			ID:      strconv.Itoa(len(shareFiles)),
 			RelPath: rel,
 			AbsPath: abs,
-			Size:    info.Size(),
-			ModTime: info.ModTime().Unix(),
+			Node:    node,
+			Loc:     loc,
+			Size:    size,
+			ModTime: mtime,
 		})
-		totalBytes += info.Size()
+		totalBytes += size
 	}
 
 	for _, raw := range in.Paths {
-		p := filepath.Clean(strings.TrimSpace(raw))
+		p := strings.TrimSpace(raw)
+		published := dropIsPubLoc(p)
+		if published {
+			l, err := dropPubLoc(c, p)
+			if err != nil {
+				fail(w, 403, err.Error())
+				return
+			}
+			a.mu.Lock()
+			self := a.node.NodeID
+			a.mu.Unlock()
+			// walked on the device that holds it, so what it doesn't publish stays out
+			items, err := a.dropPubItems(l, "walk")
+			if err != nil {
+				fail(w, 404, "cannot access "+path.Base(l.String())+": "+err.Error())
+				return
+			}
+			var base string
+			if l.ID == self {
+				if base, _, err = a.dropPubStore(l); err != nil {
+					fail(w, 404, err.Error())
+					return
+				}
+			}
+			for _, it := range items {
+				rel, abs, node, loc := path.Base(l.String()), base, "", ""
+				if it.Path != "" { // a folder: it.Path is inside it
+					rel = path.Join(rel, it.Path)
+					if base != "" {
+						abs = filepath.Join(base, filepath.FromSlash(it.Path))
+					}
+				}
+				if l.ID != self {
+					node, loc = l.ID, l.String()
+					if it.Path != "" {
+						loc += "/" + it.Path
+					}
+				}
+				addFile(rel, abs, it.Size, it.ModTime, node, loc)
+			}
+			continue
+		}
+		p = filepath.Clean(p)
 		if !filepath.IsAbs(p) {
 			fail(w, 400, "all selected paths must be absolute")
 			return
@@ -340,7 +397,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		if !info.IsDir() {
-			addFile(filepath.Base(p), p, info)
+			addFile(filepath.Base(p), p, info.Size(), info.ModTime().Unix(), "", "")
 			continue
 		}
 		baseName := filepath.Base(p)
@@ -362,7 +419,7 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if err != nil {
 				return nil
 			}
-			addFile(filepath.Join(baseName, rel), cur, fi)
+			addFile(filepath.Join(baseName, rel), cur, fi.Size(), fi.ModTime().Unix(), "", "")
 			return nil
 		})
 	}
@@ -695,7 +752,10 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 	dropLiveBusy(liveKey, 1)
 	// after 1.0.1: the guest's Send job follows the download (runs after Busy drops again)
 	reachedEnd := false
-	defer func() { a.dropSendJobSync(sh.ID, sid, reachedEnd, false) }()
+	defer func() {
+		a.dropSendJobSync(sh.ID, sid, reachedEnd, false)
+		a.dropArmSendClose(sh.ID, sid)
+	}()
 	defer dropLiveBusy(liveKey, -1)
 	var target *DropShareFile
 	for i := range sh.Files {
@@ -711,24 +771,22 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "file not found in share")
 		return
 	}
-	f, err := os.Open(target.AbsPath)
+	f, size, modTime, err := a.dropOpenShareFile(target)
 	if err != nil {
+		if target.Node != "" {
+			logf("drop: share %s: %s: %v", sh.ID, target.Loc, err)
+		}
 		fail(w, 404, "file is no longer available")
 		return
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || fi.IsDir() {
-		fail(w, 404, "file not available")
-		return
-	}
 
 	name := filepath.Base(target.RelPath)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	if r.Header.Get("X-Drop-E2E") == "1" && sh.E2EKey != "" {
-		sz := fi.Size()
+		sz := size
 		start := int64(0)
 		end := sz - 1
 		if rng := strings.TrimSpace(r.Header.Get("Range")); strings.HasPrefix(rng, "bytes=") {
@@ -791,10 +849,11 @@ func (a *App) hDropFileDownload(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "_")))
 	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Content-Type", "application/octet-stream") // never sniffed
 	cw := &dropCountingWriter{ResponseWriter: w, key: liveKey, fileID: target.ID, name: name, off: dropRangeStart(r)}
-	http.ServeContent(cw, r, name, fi.ModTime(), f)
+	http.ServeContent(cw, r, name, modTime, f)
 	dropLiveSend(liveKey, target.ID, name, cw.off+cw.n)
-	reachedEnd = cw.off+cw.n >= fi.Size()
+	reachedEnd = cw.off+cw.n >= size
 }
 
 // POST /api/drop/share/status returns live download progress for the caller's share
@@ -906,12 +965,8 @@ func (a *App) hDropShareComplete(w http.ResponseWriter, r *http.Request, tok, sh
 	}
 	closedNow := false
 	if closeShare || exhausted {
-		sh.Closed = true
-		sh.ClosedAt = time.Now().Unix()
-		sh.UpdatedAt = sh.ClosedAt
-		sh.TokenHash = "" // retire token so the closed share link cannot be reused
+		dropRetireShare(sh)
 		closedNow = true
-		dropLiveCloseRef("send", sh.ID)
 		_ = a.dropSaveSharesLocked(shares)
 	}
 	maxUses := sh.MaxUses
@@ -996,4 +1051,144 @@ func (a *App) hDropMkdir(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "path": full})
+}
+
+// dropBrowsePub is hDropBrowse inside a published folder.
+func (a *App) dropBrowsePub(w http.ResponseWriter, c *Ctx, p string) {
+	l, err := dropPubLoc(c, p)
+	if err != nil {
+		fail(w, 403, err.Error())
+		return
+	}
+	items, err := a.dropPubItems(l, "list")
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	a.mu.Lock()
+	name := a.node.Name
+	if n := decode[NodeRec](a.recGet("node", l.ID)); l.ID != a.node.NodeID && n != nil {
+		name = n.Name
+	}
+	a.mu.Unlock()
+	parent := ""
+	if l.Path != "" {
+		up := l
+		up.Path = cleanRel(path.Dir(l.Path))
+		parent = up.String()
+	}
+	if items == nil {
+		items = []dropPubItem{}
+	}
+	writeJSON(w, 200, map[string]any{
+		"path":      l.String(),
+		"label":     strings.TrimSuffix(name+" / "+l.Folder+" / "+l.Path, " / "),
+		"parent":    parent,
+		"roots":     false,
+		"published": true,
+		"sep":       "/",
+		"entries":   items,
+	})
+}
+
+// dropRetireShare closes a Send link. Call with dropMu held, then save the shares.
+func dropRetireShare(sh *DropShare) {
+	sh.Closed = true
+	sh.ClosedAt = time.Now().Unix()
+	sh.UpdatedAt = sh.ClosedAt
+	sh.TokenHash = "" // retire the token so the closed link cannot be reused
+	dropLiveCloseRef("send", sh.ID)
+}
+
+// dropSendAckWait: how long a tunnel link stays open, after every byte went out, for the
+// guest page to say it has everything.
+var dropSendAckWait = 2 * time.Minute
+
+var dropSendClosing sync.Map // live key -> a close is already waiting
+
+// dropSendAllOut reports whether this guest session has been sent every byte of the share and
+// has no download running, and when it last did anything.
+func dropSendAllOut(sh *DropShare, key string) (bool, time.Time) {
+	dropLive.Lock()
+	defer dropLive.Unlock()
+	e := dropLive.m[key]
+	if e == nil || e.Busy > 0 || len(sh.Files) == 0 {
+		return false, time.Time{}
+	}
+	for _, f := range sh.Files {
+		if e.Got[f.ID] < f.Size {
+			return false, time.Time{}
+		}
+	}
+	return true, e.Last
+}
+
+// dropShareNeedsClose: a tunnel link that is not kept open, still open.
+func dropShareNeedsClose(sh *DropShare) bool {
+	return !sh.Closed && !sh.KeepOpen && dropTunOf(sh.Tunnel) != ""
+}
+
+// dropArmSendClose closes a link whose guest page never confirms the download (tab closed, or
+// reloaded between files): without this it stayed open until it expired.
+func (a *App) dropArmSendClose(shareID, sid string) {
+	key := "send:" + shareID + ":" + sid
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	dropMu.Unlock()
+	for i := range shares {
+		if shares[i].ID != shareID || !dropShareNeedsClose(&shares[i]) {
+			continue
+		}
+		if all, _ := dropSendAllOut(&shares[i], key); !all {
+			return
+		}
+		if _, waiting := dropSendClosing.LoadOrStore(key, true); waiting {
+			return
+		}
+		wait := dropSendAckWait
+		time.AfterFunc(wait, func() {
+			dropSendClosing.Delete(key)
+			a.dropCloseUnacked(shareID, sid, wait)
+		})
+		return
+	}
+}
+
+func (a *App) dropCloseUnacked(shareID, sid string, wait time.Duration) {
+	key := "send:" + shareID + ":" + sid
+	dropMu.Lock()
+	shares := a.dropSharesLocked()
+	closed := false
+	for i := range shares {
+		sh := &shares[i]
+		if sh.ID != shareID || !dropShareNeedsClose(sh) {
+			continue
+		}
+		all, last := dropSendAllOut(sh, key)
+		if !all || time.Since(last) < wait {
+			break // downloading again: the next finished request starts the wait over
+		}
+		// someone else on the same link is still downloading: their own end closes it
+		dropLive.Lock()
+		others := false
+		for k, e := range dropLive.m {
+			if k != key && e.Kind == "send" && e.RefID == shareID && !e.Closed && (e.Busy > 0 || time.Since(e.Last) < wait) {
+				others = true
+			}
+		}
+		dropLive.Unlock()
+		if others {
+			break
+		}
+		dropRetireShare(sh)
+		_ = a.dropSaveSharesLocked(shares)
+		closed = true
+	}
+	dropMu.Unlock()
+	if !closed {
+		return
+	}
+	a.dropSendJobSync(shareID, sid, true, true)
+	logf("drop: share %s sent in full, no confirmation from the page: closed", shareID)
+	a.reconcileDropTunnels()
 }
