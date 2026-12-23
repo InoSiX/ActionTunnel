@@ -40,6 +40,9 @@
 - The download browser closes its tabs before it closes, as soon as the pages are captured.
 
 ## Remote screen
+- Android app: zooming in stays sharp. Held upright, the screen's title bar keeps only sound and settings; the rest is in a ⋮ menu.
+- **H.265 Smooth** holds its frame rate on a still screen, as H.264 Smooth does.
+- Android app: **H.265 Smooth** works and is the default when the PC can encode it (it was greyed out because it showed a black screen).
 - Screen buttons are monitors with the number inside, in the title bar and on the Remote Desktop page. The USB button left the Remote Desktop page (and the Android app's device sheet); it is in the screen's title bar and in Tools.
 - **Sleep** and **Shut down** in the title bar: hold for 1 second.
 - Full screen drawer: **Connect a device** (USB over IP). Universal clipboard opened there copies to the PC you are viewing.

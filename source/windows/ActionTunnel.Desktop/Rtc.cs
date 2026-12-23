@@ -565,10 +565,11 @@ namespace ActionTunnel.Desktop
             }
 
             bool needForce = force;
-            // H.265 is sent only when the screen changes: it was as quick that way. H.264 is not: a
-            // picture could sit unshown until the next one (0.5 s and more), so Smooth repeats all
-            // the time and Eco a few times after each change.
-            bool repeatStatic = !hevc && (zcSmooth || zcTail > 0);
+            // Smooth repeats all the time, so the frame rate holds while the screen is still (H.265 too).
+            // Eco: H.265 is sent only when the screen changes (it was as quick that way); an H.264
+            // picture could sit unshown until the next one (0.5 s and more), so it is repeated a few
+            // times after each change.
+            bool repeatStatic = zcSmooth || (!hevc && zcTail > 0);
             double budget = 1000.0 / Math.Max(1, effFps);
             // Smooth: briefly wait for a fresh frame (2 ms) then repeat last NV12 GPU slot on schedule.
             // Eco: block in AcquireNextFrame up to one frame interval so we wake on DWM present and save data.
