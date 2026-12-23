@@ -230,7 +230,6 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
                 }
             }
         }
-        }
         if (can) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ToolButton(Icons.Outlined.PlayArrow, "Resume all") { act("resumeAll", done = "Resumed all") }
             ToolButton(Icons.Outlined.Pause, "Pause all") { act("pauseAll", done = "Paused all") }
