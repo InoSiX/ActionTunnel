@@ -69,3 +69,8 @@
 - **Cluster › Duplicate files** checks every device of the cluster.
 - **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).
 - Userscripts: add Tampermonkey-style scripts under Backups > Websites. They run by themselves on the pages their @match / @include lines name while a backup downloads through a browser (what they change is saved, and files they GM_download are saved too), and optionally when a saved copy is viewed.
+
+## Android top bar and QR code labels
+- An animated GIF profile picture now plays on Android.
+- The count bubbles on the top bar (notifications, transfers, updates) are no longer cut off.
+- Menu items and buttons that use a QR code now say "(QR code)".

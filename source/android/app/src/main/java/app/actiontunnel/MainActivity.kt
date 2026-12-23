@@ -51,7 +51,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -609,7 +609,7 @@ fun LoginScreen() {
         // one row each: side by side the first one broke over two lines
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton({ scope.launch { withCode(Act.scan?.invoke(), "That isn't an Action Tunnel sign-in code.") } }, Modifier.fillMaxWidth(), enabled = !busy) {
-                Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in with a QR code") }
+                Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.size(6.dp)); Text("Sign in (QR code)") }
             OutlinedButton({ scope.launch { withCode(Act.photo?.invoke(), "Couldn't find a sign-in code in that picture.") } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Sign in from a photo of the code") }
         }
         if (unpaired) Card(Modifier.fillMaxWidth()) {
@@ -715,27 +715,25 @@ fun MainScaffold() {
                 },
                 actions = {
                     // Update: only while this app or a device is behind the newest release (0.6.3)
-                    if (Updates.pending().isNotEmpty()) IconButton({ showUpdates = true }) {
-                        BadgedBox(badge = { Badge { Text("${Updates.pending().size}") } }) { Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC()) }
+                    if (Updates.pending().isNotEmpty()) BarIcon(Updates.pending().size, { showUpdates = true }) {
+                        Icon(Icons.Outlined.SystemUpdate, "Updates available", tint = warnC())
                     }
                     // universal clipboard (0.7.5)
                     IconButton({ AppState.go("more", "clip") }) { Icon(Icons.Outlined.ContentPaste, "Universal clipboard") }
                     // the site's network map (0.6.3)
                     IconButton({ AppState.go("more", "map") }) { Icon(Icons.Outlined.AccountTree, "Network map") }
                     // Transfers: only while a device is copying or a transfer is scheduled
-                    if (Activity.count > 0) IconButton({ AppState.go("transfers") }) {
-                        BadgedBox(badge = { Badge { Text("${Activity.count}") } }) { Icon(Icons.AutoMirrored.Outlined.CompareArrows, "Transfers: ${Activity.running} running, ${Activity.scheduled} scheduled", tint = MaterialTheme.colorScheme.primary) }
+                    if (Activity.count > 0) BarIcon(Activity.count, { AppState.go("transfers") }) {
+                        Icon(Icons.AutoMirrored.Outlined.CompareArrows, "Transfers: ${Activity.running} running, ${Activity.scheduled} scheduled", tint = MaterialTheme.colorScheme.primary)
                     }
-                    IconButton({ AppState.go("more", "notes") }) {
-                        BadgedBox(badge = { if (AppState.notesUnseen > 0) Badge { Text("${AppState.notesUnseen}") } }) { Icon(Icons.Outlined.Notifications, "Notifications") }
-                    }
+                    BarIcon(AppState.notesUnseen, { AppState.go("more", "notes") }) { Icon(Icons.Outlined.Notifications, "Notifications") }
                     Box {
                         Box(Modifier.padding(end = 12.dp)) { AvatarCircle(AppState.me.s("user", "?"), AppState.me.s("avatar")) { menu = true } }
                         DropdownMenu(menu, { menu = false }, Modifier.menuBorder()) {
                             DropdownMenuItem(text = { Text("Signed in as ${AppState.me.s("user")}") }, onClick = {}, enabled = false)
                             // 0.7.6: QR codes for the site address, signing in and pairing, under the profile
-                            DropdownMenuItem(text = { Text("Site address QR code") }, onClick = { menu = false; qrDlg = "site" })
-                            DropdownMenuItem(text = { Text("Sign-in QR code") }, onClick = { menu = false; qrDlg = "login" })
+                            DropdownMenuItem(text = { Text("Site address (QR code)") }, onClick = { menu = false; qrDlg = "site" })
+                            DropdownMenuItem(text = { Text("Sign-in (QR code)") }, onClick = { menu = false; qrDlg = "login" })
                             if (AppState.canAny("devices.pair")) DropdownMenuItem(text = { Text("Pair a device (QR code)") }, onClick = { menu = false; qrDlg = "pair" })
                             Store.sites.filter { it.id != Store.current }.forEach { s -> DropdownMenuItem(text = { Text("Switch to ${s.name}") }, onClick = { menu = false; AppState.selectSite(s) }) }
                             DropdownMenuItem(text = { Text("Pair with another cluster") }, onClick = { menu = false; AppState.screen = Screen.Pair })
@@ -790,3 +788,14 @@ fun MainScaffold() {
     }
 }
 
+/**
+ * A top bar button with a count bubble. The bubble is drawn beside the button, not inside it:
+ * IconButton clips what it holds to its round touch area, which cut off the bubble's edge.
+ */
+@Composable
+private fun BarIcon(count: Int, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box {
+        IconButton(onClick) { icon() }
+        if (count > 0) Badge(Modifier.align(Alignment.TopStart).offset(x = 24.dp, y = 8.dp)) { Text(if (count > 99) "99+" else "$count") }
+    }
+}
