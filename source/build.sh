@@ -3,7 +3,7 @@
 # Needs: Go 1.24+, .NET SDK 8 (builds the .NET Framework 4.7.2 helpers), NSIS 3 (makensis,
 # the Windows installer), JDK 17+ with the Android SDK (ANDROID_HOME), python3, tar, dpkg-deb.
 set -euo pipefail
-VERSION=1.0.5
+VERSION=1.0.6
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
 export GOTOOLCHAIN=local CGO_ENABLED=0

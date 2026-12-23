@@ -1,71 +1,71 @@
 {
   "channel": "stable",
-  "expires": 1861054007,
+  "expires": 1861085748,
   "files": {
     "linux-amd64": {
-      "sha256": "c51aaf99af2e62534bfcc673b5019b29a8542483434a9c0dd285a8a78b480496",
-      "size": "34033824",
+      "sha256": "cb4fd6714232436e3bbb69f87ab3d453b985b71a44e3bdbaa02693d37885e8da",
+      "size": "34373792",
       "url": "linux-x64/actiontunnel"
     },
     "linux-arm64": {
-      "sha256": "011bf46af93e0246962830bf75f508d8ba31d262fe259bd202e76c00f230da18",
-      "size": "31916192",
+      "sha256": "52766da43ca3b0f43aa2698c1763c864fa82b33f1f7d4dadc6517f9687db45fa",
+      "size": "32243872",
       "url": "raspberry-pi-arm64/actiontunnel"
     },
     "pkg-android": {
       "label": "Android app",
-      "sha256": "e4fbc83b9c993b3d4cd55cedf9f3e2b7e8440ff222e3f0fbc6c735ed6651623a",
-      "size": "34852828",
-      "url": "android/ActionTunnel-1.0.5.apk"
+      "sha256": "fc637ca9a746679711f27a01ff58bf0e90961dba99e1f1a4411ce91b6276ca66",
+      "size": "34885596",
+      "url": "android/ActionTunnel-1.0.6.apk"
     },
     "pkg-deb-amd64": {
       "label": "Debian/Ubuntu package (x64)",
-      "sha256": "e258820d6913cabd7f9a89e913a2315033558ac782ea8cc3944fe865fb957cda",
-      "size": "11843330",
-      "url": "linux-x64/actiontunnel_1.0.5_amd64.deb"
+      "sha256": "b9c1d282b17facd5a67312ad404d65f78610f44b27004c4a59e1e147ec723916",
+      "size": "11944148",
+      "url": "linux-x64/actiontunnel_1.0.6_amd64.deb"
     },
     "pkg-deb-arm64": {
       "label": "Raspberry Pi package (arm64)",
-      "sha256": "ac53e8ccea4e5d2c85a2339ec4bc33f9e9f76d679bac34ed69f09393aebc0492",
-      "size": "10811126",
-      "url": "raspberry-pi-arm64/actiontunnel_1.0.5_arm64.deb"
+      "sha256": "5407dc86dc29d0dbad86593920881dc6bb536fb2f96f1cad8576ecda72be756d",
+      "size": "10906008",
+      "url": "raspberry-pi-arm64/actiontunnel_1.0.6_arm64.deb"
     },
     "pkg-synology-amd64": {
       "label": "Synology package (DSM 7, x86-64)",
-      "sha256": "a0bba16fff838bf700b1a613e5d8743c6cb13c5068c436d30e39261f66c4e06b",
-      "size": "14120960",
-      "url": "synology/ActionTunnel-1.0.5-x86_64.spk"
+      "sha256": "1b13e6e74746d38d81490a1b663c49c0b496971c503f1fdaa1cd018f2bfc00fb",
+      "size": "14233600",
+      "url": "synology/ActionTunnel-1.0.6-x86_64.spk"
     },
     "pkg-windows": {
       "label": "Windows installer",
-      "sha256": "b836ae44cb1348c9308f286b07a2a57001cd4157f4f0ed88192f4f15dbbc403e",
-      "size": "13086740",
-      "url": "windows/ActionTunnel-1.0.5-Setup.exe"
+      "sha256": "a82d3d283e746161e16942a13aedb45ef83ee923c55940e5f99b52af7365168c",
+      "size": "13212639",
+      "url": "windows/ActionTunnel-1.0.6-Setup.exe"
     },
     "setup-windows-amd64": {
-      "sha256": "b836ae44cb1348c9308f286b07a2a57001cd4157f4f0ed88192f4f15dbbc403e",
-      "size": "13086740",
-      "url": "windows/ActionTunnel-1.0.5-Setup.exe"
+      "sha256": "a82d3d283e746161e16942a13aedb45ef83ee923c55940e5f99b52af7365168c",
+      "size": "13212639",
+      "url": "windows/ActionTunnel-1.0.6-Setup.exe"
     },
     "windows-amd64": {
-      "sha256": "b8550565bbd7fbc8f6d166a8d0ac01b505e7038e94df81cd11a57253c0bde5d3",
-      "size": "34861056",
+      "sha256": "23c057c0614d43a61b646e50afa686ca294d2dd99d48d05d585daac75dacf5ac",
+      "size": "35274240",
       "url": "windows/app/ActionTunnel.exe"
     },
     "windows-amd64+desktop": {
       "file": "ActionTunnel.Desktop.exe",
-      "sha256": "0b7a02e3777209ad316fa9b0391493a292b469ce818fefc40f190a28b1713910",
-      "size": "714752",
+      "sha256": "e623e4002eadc47501e7ba25b875fad1f4cd4ff6c8f7f9f926156c0ffdac403f",
+      "size": "723456",
       "url": "windows/app/ActionTunnel.Desktop.exe"
     },
     "windows-amd64+sensors": {
       "file": "ActionTunnel.Sensors.exe",
-      "sha256": "91b10637c49db7171f44fc3ad6b28ada8014433992b994414a4080882176b1e9",
+      "sha256": "e005a5336f372f4a65331b162d40f164b2ae5ef9e467249e3963c963f9baa396",
       "size": "199680",
       "url": "windows/app/ActionTunnel.Sensors.exe"
     }
   },
-  "notes": "Website backups block ads; H.265 in the Windows app; phone screen sound; better Task Manager, Network view and Voice; Windows USB sharing fixed.",
-  "sig": "2WW/ZGYPm9oEXzjmkdZNi4QAxSKTMoqnIjbOmKusMetN4n6IJ5wWnwDEjwL5NjAcxtyiB0XHB1s9eZzxhuTGAQ==",
-  "version": "1.0.5"
+  "notes": "Desktop Duplication VNC on Windows, iPhone Watch Together fixes, remote screen sizes and full screen drawer, sharper phone screen share, sound with the TV off, HTTPS at home",
+  "sig": "Lmgl3WSAof28GJjcTrvtEw35oGkcyh/C5J5zlskabbY/yoSqtH6+qLwqKth0LmSM5R5vtcRsMioG6gd9VDeBAA==",
+  "version": "1.0.6"
 }
