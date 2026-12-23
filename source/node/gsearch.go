@@ -79,6 +79,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ok})
 		}
 	}
+	hidden := a.hiddenRootsLocked(c.U)
 	a.mu.Unlock()
 
 	out := []fileHit{}
@@ -89,6 +90,9 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 			a.ix.scan(s.id, f, func(e IndexEntry) bool {
 				folder, rest, ok := strings.Cut(e.P, "/")
 				if !ok || rest == "" {
+					return true
+				}
+				if underAny(hidden, s.id, e.P) {
 					return true
 				}
 				name := path.Base(rest)

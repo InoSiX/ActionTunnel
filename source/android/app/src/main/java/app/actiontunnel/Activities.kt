@@ -75,16 +75,18 @@ import java.net.URLEncoder
 @Composable
 fun ActivitiesScreen() {
     var tab by remember { mutableStateOf("chat") }
-    val canMedia = AppState.canAny("files.read")
+    val canChat = AppState.allows("chat.use")
+    val canMedia = AppState.canAny("files.read") && AppState.allows("watch.use")
+    if (!canChat && !canMedia) { Text("Your account does not include chat or Watch Together.", Modifier.padding(16.dp), color = muted()); return }
     Column(Modifier.fillMaxSize()) {
-        if (canMedia) {
+        if (canMedia && canChat) {
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(tab == "chat", { tab = "chat" }, { Text("Chat") })
                 FilterChip(tab == "media", { tab = "media" }, { Text("Watch Together") })
             }
         }
         when {
-            tab == "media" && canMedia -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }
+            canMedia && (tab == "media" || !canChat) -> Box(Modifier.weight(1f).fillMaxWidth()) { RoomsScreen() }
             else -> ChatScreen()
         }
     }

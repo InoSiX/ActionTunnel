@@ -47,7 +47,13 @@ func (a *App) fsAuthL(c *Ctx, l Loc, write bool) error {
 	if !scopeCovers(c.Scope, l) {
 		return errors.New("this transfer is not allowed to touch that location")
 	}
+	if c.U != nil && a.othersBackupLocked(c.U, l, false) {
+		return errOthersBackup
+	}
 	if l.Kind == "n" {
+		if write && l.Folder != "" && c.U.readOnlyFolder(l.ID, l.Folder) {
+			return errors.New("your account may only look in that folder")
+		}
 		perm := "files.read"
 		if write {
 			perm = "files.write"
@@ -626,12 +632,20 @@ func (a *App) hFsOp(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		err = st.Mkdir(p)
 	case "delete":
+		if cerr := a.coversOthersBackup(c, l); cerr != nil {
+			fail(w, 403, cerr.Error())
+			return
+		}
 		if l.Path == "" {
 			err = errors.New("the top folder cannot be deleted")
 		} else {
 			err = st.Remove(l.Path)
 		}
 	case "rename":
+		if cerr := a.coversOthersBackup(c, l); cerr != nil {
+			fail(w, 403, cerr.Error())
+			return
+		}
 		to := in.Name
 		if to == "" {
 			if tl, e := parseLoc(in.To); e == nil && tl.Root() == l.Root() {

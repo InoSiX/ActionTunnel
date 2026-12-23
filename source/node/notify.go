@@ -701,6 +701,9 @@ func (a *App) hSchedules(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	out := []map[string]any{}
 	for _, rr := range a.recList("schedule") {
 		if s := decode[SchedRec](rr); s != nil {
+			if strings.HasPrefix(s.Name, "Backup: ") && s.Owner != c.Name && !c.U.backupAll() {
+				continue // someone else's PC backup
+			}
 			s.Grant = ""
 			last := schedLast(rr.ID)
 			base := time.Now()

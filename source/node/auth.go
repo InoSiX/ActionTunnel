@@ -381,6 +381,10 @@ func (a *App) api(perm string, nodeScoped bool, h ctxHandler) http.HandlerFunc {
 				go a.noteInstall(c, hw, hwID(r.Header.Get("X-AT-Phone")))
 			}
 		}
+		if err := featureGate(c, r); err != nil {
+			fail(w, 403, err.Error())
+			return
+		}
 		if nodeScoped {
 			t := r.Header.Get("X-AT-Node")
 			if t == "" {
@@ -1206,17 +1210,10 @@ func (a *App) nodeDirectory() []map[string]any {
 func (a *App) hMe(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	perms := map[string][]string{}
-	for _, p := range permDefs {
-		if c.U.Master {
-			perms[p.Key] = []string{"*"}
-		} else if v := c.U.Perms[p.Key]; len(v) > 0 {
-			perms[p.Key] = v
-		}
-	}
+	perms := c.U.shownPerms()
 	writeJSON(w, 200, map[string]any{"user": c.U.Name, "master": c.U.Master, "role": c.U.Role, "perms": perms, "totp": c.U.TOTP != "",
 		"theme": c.U.Theme, "layout": c.U.Layout, "node": a.node.NodeID, "nodeName": a.node.Name, "site": a.node.SiteName, "siteId": a.node.SiteID,
-		"device": c.Dev, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage, "avatar": avatarTag(c.U)})
+		"device": c.Dev, "roles2": true, "canSign": c.Sess != nil && c.Sess.Priv != nil, "folders": c.U.Folders, "storage": c.U.Storage, "avatar": avatarTag(c.U)})
 }
 
 // ---------- profile pictures (0.7.0) ----------
@@ -1425,7 +1422,7 @@ func (a *App) hMyPrefs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // ---------- users ----------
 
 func publicUser(u *UserRec) map[string]any {
-	return map[string]any{"avatar": avatarTag(u), "name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.Perms, "folders": u.Folders,
+	return map[string]any{"avatar": avatarTag(u), "name": u.Name, "master": u.Master, "status": u.Status, "role": u.Role, "perms": u.shownPerms(), "roles2": !u.legacyRole(), "folders": u.Folders,
 		"storage": u.Storage, "totp": u.TOTP != "", "created": u.Created, "requested": u.Requested, "note": u.Note, "vpn": !u.NoVPN}
 }
 
@@ -1442,7 +1439,7 @@ func (a *App) hUsers(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			out = append(out, publicUser(u))
 		}
 	}
-	writeJSON(w, 200, map[string]any{"users": out, "permDefs": permDefs, "roles": a.settings().Roles, "resets": a.resetList()})
+	writeJSON(w, 200, map[string]any{"users": out, "permDefs": permDefs, "roles": defaultRoles(), "resets": a.resetList()})
 }
 
 func (a *App) signer(c *Ctx) (ed25519.PrivateKey, error) {
@@ -1462,6 +1459,7 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Folders  []string
 		Storage  map[string]string
 		New      bool
+		Roles2   bool  // the role editor: the role's baseline applies
 		VPN      *bool // nil = unchanged; every account may use the VPN unless turned off
 	}
 	if !readJSON(w, r, &in) {
@@ -1539,23 +1537,28 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	if !u.Master {
+		if in.Role == "admin" && u.Role != "admin" && !c.U.Master {
+			fail(w, 403, "only the master can grant the admin role")
+			return
+		}
+		role := u.Role
 		if in.Role != "" {
-			u.Role = in.Role
+			role = in.Role
 		}
-		if in.Perms != nil {
-			valid := map[string]bool{}
-			for _, p := range permDefs {
-				valid[p.Key] = true
+		if in.Perms != nil || in.Role != "" {
+			// Without permissions the role alone decides them.
+			req, roles2 := in.Perms, in.Roles2
+			if req == nil {
+				req, roles2 = permsForRole(defaultRoles(), role), true
 			}
-			u.Perms = map[string][]string{}
-			for k, v := range in.Perms {
-				if valid[k] && len(v) > 0 {
-					u.Perms[k] = v
-				}
+			perms, err := cleanPerms(req, role, roles2, c.U.Master, u.shownPerms())
+			if err != nil {
+				fail(w, 403, err.Error())
+				return
 			}
-		} else if in.Role != "" {
-			u.Perms = permsForRole(a.settings().Roles, in.Role)
+			u.Perms = perms
 		}
+		u.Role = role
 		if in.Folders != nil {
 			u.Folders = in.Folders
 		}
@@ -1567,6 +1570,8 @@ func (a *App) hUserSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		if in.VPN != nil {
 			u.NoVPN = !*in.VPN
+		} else if in.New && u.Role == "viewer" {
+			u.NoVPN = true
 		}
 	}
 	if err := a.recPut("user", id, u, false, c.Name, key); err != nil {
@@ -1584,6 +1589,8 @@ func (a *App) hUserApprove(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		Perms   map[string][]string
 		Folders []string
 		Storage map[string]string
+		Roles2  bool
+		VPN     *bool
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -1609,27 +1616,26 @@ func (a *App) hUserApprove(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	u.Status, u.Role = "active", in.Role
-	u.Perms = map[string][]string{}
+	roles2 := in.Roles2
 	if in.Perms == nil {
-		in.Perms = permsForRole(a.settings().Roles, in.Role)
+		in.Perms, roles2 = permsForRole(defaultRoles(), in.Role), true
 	}
-	valid := map[string]bool{}
-	for _, p := range permDefs {
-		valid[p.Key] = true
+	perms, err := cleanPerms(in.Perms, in.Role, roles2, c.U.Master, nil)
+	if err != nil {
+		fail(w, 403, err.Error())
+		return
 	}
-	for k, v := range in.Perms {
-		if !valid[k] || len(v) == 0 {
-			continue
-		}
-		if !c.U.Master && (strings.HasPrefix(k, "users.") || strings.HasPrefix(k, "devices.")) {
-			fail(w, 403, "only the master can grant user or device management")
-			return
-		}
-		u.Perms[k] = v
+	u.Perms = perms
+	u.NoVPN = in.Role == "viewer"
+	if in.VPN != nil {
+		u.NoVPN = !*in.VPN
 	}
 	u.Folders = in.Folders
-	if u.Folders == nil {
-		u.Folders = []string{"*"}
+	if u.Folders == nil { // folders are picked for each account; only an admin starts with all
+		u.Folders = []string{}
+		if in.Role == "admin" {
+			u.Folders = []string{"*"}
+		}
 	}
 	u.Storage = in.Storage
 	if u.Storage == nil {
