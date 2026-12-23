@@ -11,8 +11,10 @@ VIEWS.activities=V=>{let t=S.sub||"chat";
  const may={chat:canAny("chat.use"),voice:canAny("voice.use"),media:canAny("watch.use"),play:canAny("remote.desktop")};
  if(may[t]===false)t=Object.keys(may).find(k=>may[k])||t;if(t==="websites"){go("backups/websites");return}
  // 0.8.0: the media player (watch together) is here, with chat and voice
- V.innerHTML=head("Activities","Things to do together in the cluster")+tabs((canAny("chat.use")?[["chat","Chat"]]:[]).concat(canAny("voice.use")?[["voice","Voice (Mumble)"]]:[]).concat(canAny("files.read")&&canAny("watch.use")?[["media","Watch Together"]]:[]).concat(canAny("remote.desktop")?[["play","Play Together"]]:[]),t)+`<div id="actv"></div>`;
+ V.innerHTML=head("Activities","Things to do together in the cluster",`<button class="btn sm ghost" data-act="actDiag" title="Copy or save what went wrong">Diagnostics</button>`)+tabs((canAny("chat.use")?[["chat","Chat"]]:[]).concat(canAny("voice.use")?[["voice","Voice (Mumble)"]]:[]).concat(canAny("files.read")&&canAny("watch.use")?[["media","Watch Together"]]:[]).concat(canAny("remote.desktop")?[["play","Play Together"]]:[]),t)+`<div id="actv"></div>`;
  if(t==="media")return toolsWatch($("#actv"));if(t==="play")return actPlay($("#actv"));if(t==="voice")return voiceView($("#actv"));chatView($("#actv"))};
+
+ACT.actDiag=()=>ATD.open("Activities: "+({media:"Watch Together",play:"Play Together",voice:"Voice"}[S.sub]||"Chat"));
 
 // ---------- Chat ----------
 const CH={seq:0,msgs:[],chans:[],me:"",cur:"#general",avatars:{},loop:0,unread:{},showJP:false};

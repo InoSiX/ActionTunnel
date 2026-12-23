@@ -38,6 +38,10 @@ type dsmHelperReq struct {
 	VolPath string `json:"volPath,omitempty"` // volume path (/volumeN) for create_share
 	Desc    string `json:"desc,omitempty"`    // optional share description
 	RWUsers string `json:"rwUsers,omitempty"` // optional comma-separated RW users for synoshare
+	// "pihole_check", "pihole_up" (pisetup.go)
+	Pass     string `json:"pass,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
+	Bind     string `json:"bind,omitempty"`
 }
 
 type dsmHelperResp struct {
@@ -45,6 +49,8 @@ type dsmHelperResp struct {
 	Version string `json:"version,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	Listeners []piListener `json:"listeners,omitempty"` // "pihole_check": on port 53
 }
 
 func dsmHelperSocketPath(dataDir string) string {
@@ -132,6 +138,7 @@ func (a *App) dsmFolderGrantInfo() (hasHelper, hasAddon bool, taskCmd string) {
 		return false, false, ""
 	}
 	hasHelper = dsmHelperReachable(a.dir)
+	helperSeen(a.dir, hasHelper)
 	_, hasAddon = a.dsmAddon()
 	taskCmd = dsmHelperTaskCommand(a.dir)
 	return hasHelper, hasAddon, taskCmd

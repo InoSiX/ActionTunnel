@@ -208,7 +208,7 @@ func (a *App) publishSelfLocked() {
 	prev := decode[NodeRec](a.recGet("node", a.node.NodeID))
 	n := NodeRec{WakeMACs: a.node.WakeMACs, Pending: a.pendingList(), Name: a.node.Name, Kind: a.node.Kind, OS: osName(), Arch: runtime.GOARCH, Version: version, Nets: homeFirst(localNets()), Port: a.node.Port,
 		CertFP: a.certFP, NextFP: a.node.NextFP, PubKey: a.myPubKey(), NextPub: a.node.NextPub, PublicIP: a.pubIP, DDNS: a.node.DDNSDomain, Folders: folders, Caps: caps(a.node.Kind), Mode: a.node.Mode, Wake: "unknown",
-		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, NoWake: a.node.NoWake}
+		Desc: a.node.Desc, WebUI: a.webUI(), PawnIO: pawnIOState(), NetWarn: a.netWarning(), VPNPub: a.node.VPN.Pub, VPNTCP: true, NoWake: a.node.NoWake}
 	n.PubPort, n.UPnP = a.outsidePortLocked(), upnpStatus()
 	n.Type, n.TypeSet = a.selfTypeLocked()
 	// 0.8.7: Portable follows the device type, so devices still on 0.8.6 stop ranking a NAS

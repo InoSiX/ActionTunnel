@@ -30,6 +30,7 @@ input[type=text],input[type=password]{font:inherit;color:var(--text);background:
 </head>
 <body>
 <main id="app"></main>
+<script src="/assets/diag.js"></script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -163,5 +164,6 @@ async function boot(){
 }
 boot();
 </script>
+<script>window.ATD&&ATD.foot("Chat (guest)")</script>
 </body>
 </html>

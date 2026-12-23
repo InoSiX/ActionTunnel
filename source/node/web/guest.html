@@ -55,6 +55,7 @@ body.roomv .banner{margin:6px 8px 0;padding:6px 8px;font-size:12px}
 .rvvol{display:flex;flex-direction:column;gap:4px;padding:6px 8px;margin:0 4px 4px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}.rvvol input[type=range]{flex:1;min-width:0;accent-color:var(--accent);cursor:pointer}.rvvol b{min-width:38px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}.rvvol .btn.sm{height:24px;padding:0 8px;font-size:11px}
 .rvpct{flex:none;font-variant-numeric:tabular-nums}.rvpct:empty{display:none}
 </style>
+<script src="/assets/diag.js"></script>
 <script src="/assets/opus-shim.js"></script>
 <script src="/assets/h264-shim.js"></script>
 <script src="/assets/h264enc-shim.js"></script>
@@ -357,5 +358,6 @@ else if(!ROOMV&&TOKEN){
  fetch("/api/guest/voice/meta",{cache:"no-store"}).then(r=>r.json()).then(m=>{AUTH_MODE="";if(location.pathname==="/voice"&&!m.hasAccounts){location.replace("/#/voice");return}draw()}).catch(()=>{AUTH_MODE="";if(location.pathname==="/voice")location.replace("/#/voice");else draw()});
 }
 </script>
+<script>window.ATD&&ATD.foot("Voice (guest)")</script>
 </body>
 </html>

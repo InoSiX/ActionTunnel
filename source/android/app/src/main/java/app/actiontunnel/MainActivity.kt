@@ -391,6 +391,7 @@ class MainActivity : FragmentActivity() {
         when (i?.getStringExtra("open")) {
             "transfers" -> AppState.go("transfers")
             "voice" -> AppState.go("more", "voice")
+            "notes" -> AppState.go("more", "notes")
         }
     }
 

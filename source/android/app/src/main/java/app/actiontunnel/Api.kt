@@ -286,7 +286,7 @@ class SiteConn(val site: SiteEntry) {
                         if (connect()) r = cl.newCall(makeReq()).execute()
                     } catch (x: IOException) { last = x }
                     if (r == null) {
-                        if (System.currentTimeMillis() + wait > until) throw ApiError(0, "Cannot reach ${site.name}: ${last.message}")
+                        if (System.currentTimeMillis() + wait > until) { Diag.log("request", "$method ${p.substringBefore('?')} failed: ${last.message}"); throw ApiError(0, "Cannot reach ${site.name}: ${last.message}") }
                         kotlinx.coroutines.delay(wait); wait = minOf(wait * 2, 3000)
                     }
                 }
@@ -296,7 +296,7 @@ class SiteConn(val site: SiteEntry) {
                 val txt = r.body?.string() ?: ""
                 val o = try { if (txt.startsWith("{")) JSONObject(txt) else JSONObject() } catch (_: Exception) { JSONObject() }
                 if (r.code == 401 && !p.startsWith("/api/login") && deviceLogin()) null
-                else if (!r.isSuccessful) throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o)
+                else if (!r.isSuccessful) { Diag.log("request", "$method ${p.substringBefore('?')} → ${r.code} ${o.optString("error")}"); throw ApiError(r.code, o.s("error", "Request failed (${r.code})"), o) }
                 else o
             }
             first ?: cl.newCall(makeReq())

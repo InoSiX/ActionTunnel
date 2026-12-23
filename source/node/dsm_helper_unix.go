@@ -30,6 +30,11 @@ func dsmHelperReachable(dataDir string) bool {
 
 // dsmHelperCall sends one JSON request to the root helper over the Unix socket.
 func dsmHelperCall(dataDir string, req dsmHelperReq) (dsmHelperResp, error) {
+	return dsmHelperCallFor(dataDir, req, 30*time.Second)
+}
+
+// dsmHelperCallFor waits up to wait for the answer (installing Pi-hole takes minutes).
+func dsmHelperCallFor(dataDir string, req dsmHelperReq, wait time.Duration) (dsmHelperResp, error) {
 	var resp dsmHelperResp
 	sock := dsmHelperSocketPath(dataDir)
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
@@ -37,7 +42,7 @@ func dsmHelperCall(dataDir string, req dsmHelperReq) (dsmHelperResp, error) {
 		return resp, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	conn.SetDeadline(time.Now().Add(wait))
 	b, err := json.Marshal(req)
 	if err != nil {
 		return resp, err
@@ -121,6 +126,9 @@ func handleDSMHelperConn(conn net.Conn) {
 		writeDSMHelperResp(conn, dsmHelperResp{OK: false, Error: "invalid request"})
 		return
 	}
+	if req.Op == "pihole_up" {
+		conn.SetDeadline(time.Now().Add(20 * time.Minute))
+	}
 	writeDSMHelperResp(conn, execDSMHelperReq(req))
 }
 
@@ -133,6 +141,8 @@ func execDSMHelperReq(req dsmHelperReq) dsmHelperResp {
 	switch req.Op {
 	case "ping":
 		return dsmHelperResp{OK: true, Version: version}
+	case "pihole_check", "pihole_up":
+		return helperPihole(req)
 	case "udp_buffers":
 		// fixed values, no input: lift the kernel's UDP buffer limits for the VPN
 		if err := raiseUDPBufLimits(); err != nil {

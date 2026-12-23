@@ -18,6 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -28,6 +30,56 @@ import java.util.concurrent.TimeUnit
  */
 class PushService : Service() {
     companion object {
+        private const val LISTENING = "Listening"
+        @Volatile private var running = false
+        // the one notification's content: how the connection is, and the alerts still open
+        @Volatile private var state = "Connecting…"
+        @Volatile private var alerts = emptyList<org.json.JSONObject>()
+
+        /** The app changed the alert list (read, dismissed, acknowledged): redraw the notification. */
+        fun show(c: Context, list: List<org.json.JSONObject>) {
+            alerts = list
+            redraw(c)
+        }
+
+        /** An alert that means something needs attention; other info alerts are only listed. */
+        private fun isIssue(n: org.json.JSONObject) =
+            n.s("level") != "info" || n.s("type") in setOf("filedrop_direct", "rejoin_request", "account_request")
+
+        private fun redraw(c: Context, sound: Boolean = false) {
+            if (!running) return
+            c.getSystemService(NotificationManager::class.java).notify(3, build(c, sound))
+        }
+
+        /**
+         * One notification for everything: a single line while all is ok, the open alerts
+         * when expanded. It moves to the alerts channel only while something is wrong.
+         */
+        private fun build(c: Context, sound: Boolean): Notification {
+            val (issues, info) = alerts.partition { isIssue(it) }
+            val seen = Store.long("notes.seen")
+            val recent = info.filter { it.l("t") > maxOf(seen, System.currentTimeMillis() / 1000 - 86400) }
+            val title = when {
+                state != LISTENING -> state
+                issues.isEmpty() -> "All is ok - Listening"
+                issues.size == 1 -> "1 issue - Listening"
+                else -> "${issues.size} issues - Listening"
+            }
+            fun line(n: org.json.JSONObject) = "• " + n.s("title") + ": " + n.s("body") +
+                n.s("node").let { if (it.isEmpty() || (n.s("title") + n.s("body")).contains(it)) "" else " ($it)" }
+            val all = issues + recent
+            val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).putExtra("open", "notes")
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val b = NotificationCompat.Builder(c, if (issues.isEmpty()) "push" else "alerts").setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(title).setContentIntent(open).setOngoing(true).setShowWhen(false)
+                .setOnlyAlertOnce(!sound).setSilent(!sound)
+                .setPriority(if (issues.isEmpty()) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_HIGH)
+            issues.firstOrNull()?.let { b.setContentText(it.s("title") + ": " + it.s("body")) }
+            if (all.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(
+                all.take(8).joinToString("\n") { line(it) } + if (all.size > 8) "\nand ${all.size - 8} more" else ""))
+            return b.build()
+        }
+
         // on by default since 0.8.9: the Cluster Master runs the gateway, so a signed-in phone
         // connects without anyone turning it on (Settings › Push alerts turns it off)
         fun start(c: Context) {
@@ -45,19 +97,28 @@ class PushService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
+    private var site: SiteConn? = null
+    private val fetching = Mutex()
     override fun onBind(i: Intent?): IBinder? = null
 
-    private fun ongoing(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, "push").setSmallIcon(R.drawable.ic_stat).setContentTitle("Listening for alerts")
-            .setContentText("Connected to your own alert gateway").setContentIntent(open).setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(3, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (!started) { started = true; scope.launch { loop() } }
+        running = true
+        startForeground(3, build(this, false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (!started) {
+            started = true
+            scope.launch { loop() }
+            // alerts dismissed or acknowledged on another device send no signal: look now and then
+            scope.launch {
+                while (isActive) {
+                    delay(10 * 60_000)
+                    site?.let { try { fetchAndNotify(it) } catch (_: Exception) {} }
+                }
+            }
+        }
         return START_STICKY
     }
+
+    private fun setState(s: String) { state = s; redraw(this) }
 
     private suspend fun loop() {
         var backoff = 5_000L
@@ -66,11 +127,16 @@ class PushService : Service() {
         var extClient: okhttp3.OkHttpClient? = null
         var nodeKey = ""
         var nodeProbe: SiteConn? = null
+        var fails = 0
         while (scope.isActive && Store.bool("push", true)) {
             val site = Store.site()
-            if (site == null || site.token.isEmpty()) { delay(60_000); continue }
+            if (site == null || site.token.isEmpty()) {
+                this.site = null; alerts = emptyList(); setState("Signed out - Not listening")
+                delay(60_000); continue
+            }
             try {
                 val c = conn?.takeIf { it.site === site } ?: SiteConn(site).also { conn = it }
+                this.site = c
                 val t = c.call("GET", "/api/push/token")
                 val (url, streamClient) = when (t.s("mode")) {
                     "external" -> {
@@ -91,7 +157,10 @@ class PushService : Service() {
                         if (probe.addr.isEmpty() && !probe.connect()) throw Exception("gateway not reachable")
                         "https://${probe.addr}" to probe.longClient.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
                     }
-                    else -> { delay(10 * 60_000); continue }
+                    else -> {
+                        setState("Alerts are off on your site")
+                        delay(10 * 60_000); continue
+                    }
                 }
                 val req = Request.Builder().url("$url/api/push/stream?token=${t.s("token")}").build()
                 streamClient.newCall(req).execute().use { r ->
@@ -99,7 +168,8 @@ class PushService : Service() {
                         if (t.s("mode") == "node") nodeProbe?.addr = ""
                         throw Exception("gateway answered ${r.code}")
                     }
-                    backoff = 5_000L
+                    backoff = 5_000L; fails = 0
+                    setState(LISTENING)
                     val src = r.body!!.source()
                     var event = ""
                     while (scope.isActive) {
@@ -121,30 +191,25 @@ class PushService : Service() {
                 }
             } catch (_: Exception) {
                 nodeProbe?.addr = ""
+                if (++fails >= 2) setState("Not connected - Retrying") // one dropped stream is normal
                 delay(backoff); backoff = minOf(backoff * 2, 5 * 60_000L)
             }
         }
         stopSelf()
     }
 
-    private suspend fun fetchAndNotify(conn: SiteConn) {
+    private suspend fun fetchAndNotify(conn: SiteConn) = fetching.withLock {
         val last = Store.long("push.last")
-        val notes = conn.call("GET", "/api/notifications?since=${last + 1}").a("notes").objs().sortedBy { it.l("t") }
-        if (last == 0L) { // first connection on this phone: remember where we are, don't replay old alerts
-            Store.putLong("push.last", maxOf(notes.maxOfOrNull { it.l("t") } ?: 0L, System.currentTimeMillis() / 1000))
-            return
-        }
-        val nm = getSystemService(NotificationManager::class.java)
-        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        notes.forEach { n ->
-            nm.notify(n.s("id").hashCode(), NotificationCompat.Builder(this, "alerts").setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(n.s("title")).setContentText(n.s("body")).setStyle(NotificationCompat.BigTextStyle().bigText(n.s("body") + "\n" + n.s("node")))
-                .setContentIntent(open).setAutoCancel(true).build())
-        }
-        notes.maxOfOrNull { it.l("t") }?.let { Store.putLong("push.last", it) }
+        val list = Notes.visible(conn.call("GET", "/api/notifications"))
+        alerts = list
+        val newest = list.maxOfOrNull { it.l("t") } ?: 0L
+        // first connection on this phone: old alerts are listed but make no sound
+        val sound = last > 0 && list.any { it.l("t") > last && isIssue(it) }
+        Store.putLong("push.last", if (last == 0L) maxOf(newest, System.currentTimeMillis() / 1000) else maxOf(last, newest))
+        redraw(this, sound)
     }
 
-    override fun onDestroy() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
+    override fun onDestroy() { running = false; state = "Connecting…"; scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); super.onDestroy() }
 }
 
 /** Quick Settings tile: wakes the chosen device, from the phone itself on Wi-Fi and through the site. */

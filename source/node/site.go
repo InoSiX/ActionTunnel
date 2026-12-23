@@ -116,6 +116,7 @@ type NodeRec struct {
 	VNC       *VNCState       `json:"vnc,omitempty"`     // 0.8.8: its VNC server, port 5900 and sign-in (vnc.go)
 	NetWarn   string          `json:"netWarn,omitempty"` // e.g. Windows treats the network as Public
 	VPNPub    string          `json:"vpnPub,omitempty"`  // WireGuard key, used while it holds the relay
+	VPNTCP    bool            `json:"vpnTcp,omitempty"`  // its VPN also answers over TCP
 	NoWake    bool            `json:"noWake,omitempty"`  // wake-on-LAN turned off for this device
 	AppVer    string          `json:"appVer,omitempty"`
 	PubPort   int             `json:"pubPort,omitempty"`   // outside port on the router, when not Port (0.6.2)

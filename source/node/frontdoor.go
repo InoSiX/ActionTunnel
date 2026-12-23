@@ -1025,6 +1025,7 @@ func (a *App) frontDoorFixed() map[string]any {
 		{"what": "Devices and apps, directly", "port": web},
 		{"what": "Relayed device web pages", "port": "TCP " + strconv.Itoa(p+3)},
 		{"what": "VPN", "port": "UDP " + strconv.Itoa(vpnPort)},
+		{"what": "VPN over TCP", "port": "TCP " + strconv.Itoa(vpnPort)},
 		{"what": "Remote screen relay", "port": "UDP " + strconv.Itoa(p+4)},
 		{"what": "Voice (Mumble apps)", "port": "TCP " + strconv.Itoa(mumblePort)},
 		{"what": "Chat (IRC apps)", "port": "TCP " + strconv.Itoa(ircPort)},
