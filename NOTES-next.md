@@ -1,5 +1,8 @@
 # Action Tunnel (next)
 
+## Addons
+- A "<" button at the left of an addon's title bar leaves it: Android addon pages (router, Pi-hole, OctoPrint, DSM; also saved websites), and web/Windows addon windows when maximised or on a narrow screen.
+
 ## Files of a sleeping device
 - A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
 
