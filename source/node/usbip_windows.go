@@ -216,6 +216,12 @@ func usbipdUnbind(p, busid string) bool {
 
 // usbStartup: unbinds what this node bound before a crash or restart.
 func usbStartup(dir string) {
+	// a restart or update drops every connection, and usbip-win2 then retries them for two hours
+	if exe := usbipWin2Path(); exe != "" {
+		c := exec.Command(exe, "attach", "--stop-all")
+		hideWindow(c)
+		c.Run()
+	}
 	usbBound.Lock()
 	usbBound.file = filepath.Join(dir, "usb-bound.json")
 	usbBound.Unlock()
@@ -284,11 +290,22 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 	if exe == "" {
 		return nil, errors.New("usbip-win2 is not installed on this PC")
 	}
-	conn, out, err := usbAttachVia(stream, mode, 30*time.Second, func(ctx context.Context, host string, port int) ([]byte, error) {
-		c := exec.CommandContext(ctx, exe, usbipWin2Args(host, port, busid)...)
-		c.WaitDelay = 2 * time.Second
-		hideWindow(c)
-		return c.CombinedOutput()
+	var host string
+	var tcpPort int
+	conn, out, err := usbAttachVia(stream, mode, 30*time.Second, func(ctx context.Context, h string, p int) ([]byte, error) {
+		host, tcpPort = h, p
+		run := func(args []string) ([]byte, error) {
+			c := exec.CommandContext(ctx, exe, args...)
+			c.WaitDelay = 2 * time.Second
+			hideWindow(c)
+			return c.CombinedOutput()
+		}
+		// --once: without it usbip-win2 keeps retrying a failed attach for two hours
+		b, err := run(append(usbipWin2Args(h, p, busid), "--once"))
+		if err != nil && strings.Contains(string(b), "--once") { // an older usbip.exe
+			b, err = run(usbipWin2Args(h, p, busid))
+		}
+		return b, err
 	})
 	if err != nil {
 		return nil, err
@@ -300,13 +317,28 @@ func usbAttachLocal(stream io.ReadWriteCloser, busid, mode string) (func(), erro
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			// detach before closing: a connection that just drops makes usbip-win2 reattach.
+			// The port number may by now belong to another device, so check whose it is.
+			if port != "" {
+				c := exec.Command(exe, "port", port)
+				hideWindow(c)
+				if b, _ := c.Output(); usbipPortIs(string(b), host, tcpPort, busid) {
+					c = exec.Command(exe, "detach", "-p", port)
+					hideWindow(c)
+					c.Run()
+				}
+			}
 			stream.Close()
 			conn.Close()
-			if port != "" {
-				c := exec.Command(exe, "detach", "-p", port)
-				hideWindow(c)
-				c.Run()
-			}
+			// the other side may have closed first: stop the attempts usbip-win2 then queued
+			go func() {
+				for _, wait := range []time.Duration{time.Second, 5 * time.Second} {
+					time.Sleep(wait)
+					c := exec.Command(exe, append(usbipWin2Args(host, tcpPort, busid), "--stop")...)
+					hideWindow(c)
+					c.Run()
+				}
+			}()
 		})
 	}, nil
 }

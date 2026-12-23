@@ -100,3 +100,14 @@ func usbipWin2Args(host string, port int, busid string) []string {
 	}
 	return append(args, "attach", "-r", host, "-b", busid)
 }
+
+// usbipPortIs: does "usbip.exe port N" say that port holds this attach (and not a later one)?
+func usbipPortIs(out, host string, port int, busid string) bool {
+	want := "usbip://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/" + busid
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(l), want) {
+			return true
+		}
+	}
+	return false
+}
