@@ -28,10 +28,13 @@ function driveSVG(d,size){const used=d.total-d.free,p=d.total?used/d.total:0,r=s
  <text x="50%" y="${cx+1}" text-anchor="middle" font-size="17" font-weight="700" fill="${col}">${Math.round(100*p)}%</text>
  <text x="50%" y="${cx+18}" text-anchor="middle" font-size="10.5" fill="currentColor">${esc(bytes(used))}</text>
  <text x="50%" y="${cx+31}" text-anchor="middle" font-size="10" fill="var(--muted)">of ${esc(bytes(d.total))}</text></svg>`}
+// Only volumes are places to save to: where the host has /volumeN folders (a Synology NAS,
+// with its USB and eSATA volumes) the system's own disks are left out; boot partitions always are.
+function qbVolumes(l){const d=l.filter(x=>x.total>0&&!/^\/boot(\/|$)/.test(x.name)),v=d.filter(x=>/^\/volume(USB|SATA)?\d/.test(x.name));return v.length?v:d}
 const QBD={};
 function qbDrives(c,el){const h=c.host,x=QBD[h];
  if((!x||Date.now()-x.t>30000)&&!(x&&x.busy)){QBD[h]=Object.assign(x||{disks:[]},{busy:true});
-  api("/api/metrics",undefined,undefined,h).then(m=>{QBD[h]={t:Date.now(),disks:((m&&m.disks)||[]).filter(d=>d.total>0)};const b=el&&el.querySelector(".qbdisks");if(b)b.innerHTML=qbDisksHTML(c)}).catch(()=>{QBD[h]={t:Date.now(),disks:[]}})}
+  api("/api/metrics",undefined,undefined,h).then(m=>{QBD[h]={t:Date.now(),disks:qbVolumes((m&&m.disks)||[])};const b=el&&el.querySelector(".qbdisks");if(b)b.innerHTML=qbDisksHTML(c)}).catch(()=>{QBD[h]={t:Date.now(),disks:[]}})}
  return QBD[h]&&QBD[h].disks||[]}
 function qbDisksHTML(c,v){const l=(QBD[c.host]&&QBD[c.host].disks)||[];
  return l.length?`<div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">${l.map(d=>driveSVG(d,116)).join("")}</div>`:(v?qbFree(v):"")}

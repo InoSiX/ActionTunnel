@@ -78,6 +78,10 @@
 - **Tools › Duplicate files** checks only the chosen device, with a note that links to the whole-cluster check (it glows for 5 seconds when you arrive).
 - Userscripts: add Tampermonkey-style scripts under Backups > Websites. They run by themselves on the pages their @match / @include lines name while a backup downloads through a browser (what they change is saved, and files they GM_download are saved too), and optionally when a saved copy is viewed.
 
+## qBittorrent
+- The addon's drive rings show only volumes on a Synology NAS (USB and eSATA volumes included), not the system disks; boot partitions are never shown.
+- Android: new compact qBittorrent screen. Speeds sit at the right of the addon tabs; every volume has a small usage ring (those being downloaded to are highlighted); torrents are two lines with a progress ring that pauses or resumes; long text scrolls; a bottom toolbar has **Resume all**, **Pause all**, **+**, **Alt speed** and **Limits**.
+
 ## Android top bar and QR code labels
 - An animated GIF profile picture now plays on Android.
 - The count bubbles on the top bar (notifications, transfers, updates) are no longer cut off.
