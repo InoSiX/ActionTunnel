@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -43,6 +45,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -158,7 +161,12 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
                         Donut(if (tot > free) listOf((tot - free).toDouble() to MaterialTheme.colorScheme.primary, free.toDouble() to Color.Transparent) else listOf(1.0 to MaterialTheme.colorScheme.primary), 52.dp, if (tot > free) "${100 * free / tot}%" else "")
                         Gap(8)
                         Text("Free ${bytes(free)}" + (if (tot > free) " of ${bytes(tot)}" else "") + " · ${all.size} torrent${if (all.size == 1) "" else "s"}", color = muted(), fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        if (can) Text("Limits", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).combinedClickable(onClick = { limits = true }).padding(horizontal = 4.dp))
+                    }
+                    // the controls for every torrent at once, as on the desktop screen
+                    if (can) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        QControl(Icons.Outlined.PlayArrow, "Resume all") { act("resumeAll", done = "Resumed all") }
+                        QControl(Icons.Outlined.Pause, "Pause all") { act("pauseAll", done = "Paused all") }
+                        QControl(Icons.Outlined.Tune, "Limits") { limits = true }
                     }
                 }
             }
@@ -241,7 +249,9 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
                 }
             }
         }
-        if (can) FloatingActionButton({ add = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp), containerColor = MaterialTheme.colorScheme.primary) {
+        // a ring in the text colour, so the button stands out over the cards behind it
+        if (can) FloatingActionButton({ add = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).border(2.dp, MaterialTheme.colorScheme.onSurface, FloatingActionButtonDefaults.shape),
+            containerColor = MaterialTheme.colorScheme.primary) {
             Icon(Icons.Outlined.Add, "Add a torrent")
         }
     }
@@ -266,6 +276,12 @@ fun QbitScreen(c: JSONObject, view: JSONObject, reload: () -> Unit) {
         }, dismissButton = { TextButton({ remove = null }) { Text("Cancel") } })
     }
 }
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.QControl(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) =
+    OutlinedButton(onClick, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Icon(icon, null, Modifier.size(16.dp)); Gap(4); Text(label, fontSize = 12.sp, maxLines = 1)
+    }
 
 @Composable
 private fun TorrentDialog(t: JSONObject, cid: String, host: String, cats: List<String>, can: Boolean, onDismiss: () -> Unit, act: (String, JSONObject) -> Unit, onRemove: () -> Unit) {
