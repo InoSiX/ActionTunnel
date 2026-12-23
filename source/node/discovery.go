@@ -738,7 +738,7 @@ func (g *igd) soap(action string, args [][2]string) (map[string]string, error) {
 func (g *igd) soapAs(src, action string, args [][2]string) (map[string]string, error) {
 	if src != "" && src != g.local {
 		if ip := net.ParseIP(src); ip != nil {
-			out, err := g.soapVia(&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect, Transport: &http.Transport{Proxy: nil,
+			out, err := g.soapVia(&http.Client{Timeout: 6 * time.Second, CheckRedirect: upnpNoRedirect, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true,
 				DialContext: (&net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.TCPAddr{IP: ip}}).DialContext}}, action, args)
 			if err == nil || out != nil && len(out) > 0 {
 				return out, err
@@ -857,6 +857,7 @@ func upnpKeptList() []upnpKept {
 
 // upnpKeepLoop renews the kept mappings (also after a router restart, which drops them).
 func upnpKeepLoop() {
+	failing := map[string]string{} // mapping -> the error already logged
 	for {
 		time.Sleep(time.Duration(upnpKeepEvery.Load()))
 		for _, k := range upnpKeptList() {
@@ -865,7 +866,14 @@ func upnpKeepLoop() {
 				resetGateway() // the router may have restarted with its UPnP on another port: look again
 				err = upnpAdd(k.port, k.proto, k.desc)
 			}
-			if err != nil {
+			key := upnpKeepKey(k.port, k.proto)
+			if err == nil {
+				if failing[key] != "" {
+					logf("UPnP: renewed %s %d (%s) again", k.proto, k.port, k.desc)
+					delete(failing, key)
+				}
+			} else if failing[key] != err.Error() {
+				failing[key] = err.Error()
 				logf("UPnP: could not renew %s %d (%s): %v", k.proto, k.port, k.desc, err)
 			}
 		}
@@ -1065,7 +1073,7 @@ func (g *igd) client(role string) string {
 // another device (a forward set by hand on the router wins over the UPnP one), so the
 // mapping is removed and the next port tried. 0.9.1: prefer is skipped by avoid too, so a
 // device that once took the Cluster Master's outside port lets it go.
-func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool) (int, error) {
+func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]bool, check func(ext int) bool, mine func(ext int) bool) (int, error) {
 	g, err := findIGD()
 	if err != nil {
 		return 0, err
@@ -1115,6 +1123,11 @@ func upnpMapFree(internal int, proto, desc string, prefer int, avoid map[int]boo
 		last = err
 		if !strings.Contains(err.Error(), "718") && !strings.Contains(strings.ToLower(err.Error()), "conflict") {
 			break // not a port clash: another port will not help
+		}
+		// The router refuses a mapping over a forward set by hand. When that forward
+		// already leads here (this device answers on it), the port is open as it is.
+		if ext == internal && mine != nil && mine(ext) {
+			return ext, nil
 		}
 		taken = append(taken, strconv.Itoa(ext))
 	}
@@ -1329,11 +1342,11 @@ func (a *App) netOnce(reset bool) {
 		if prefer == 0 && had {
 			prefer = oldPort
 		}
-		avoid, check := a.outsidePortGuards(port)
+		avoid, check, mine := a.outsidePortGuards(port)
 		for p := range masterPorts {
 			avoid[p] = true
 		}
-		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check)
+		ext, err := upnpMapFree(port, "TCP", "Action Tunnel", prefer, avoid, check, mine)
 		if err == nil && had && oldPort != ext {
 			upnpUnmap(oldPort, "TCP")
 		}
@@ -1412,7 +1425,7 @@ func (a *App) netOnce(reset bool) {
 // remote screen relay), which the Cluster Master uses. check asks the public address
 // whether a port answers as this device; when the router cannot loop back (no answer),
 // the port is kept.
-func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool) {
+func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool, func(int) bool) {
 	avoid := map[int]bool{}
 	a.mu.Lock()
 	for p := range a.reservedServicePortsLocked() {
@@ -1430,26 +1443,30 @@ func (a *App) outsidePortGuards(port int) (map[int]bool, func(int) bool) {
 	a.mu.Unlock()
 	ip, _ := upnpExternalIP()
 	if x := net.ParseIP(ip); x == nil || x.IsPrivate() {
-		return avoid, nil
+		return avoid, nil, nil
 	}
-	check := func(ext int) bool {
+	// answers: who replies on the public address's port ext; "" when nobody can be told.
+	answers := func(ext int) string {
 		cl := insecureClient(3 * time.Second)
 		resp, err := cl.Get("https://" + net.JoinHostPort(ip, strconv.Itoa(ext)) + "/api/status")
 		if err != nil {
-			return true // no loopback on this router: nothing to tell
+			return "" // no loopback on this router: nothing to tell
 		}
 		defer resp.Body.Close()
 		var st struct{ Node string }
-		if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || st.Node == "" {
-			return true
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil {
+			return ""
 		}
-		if st.Node != me {
+		return st.Node
+	}
+	check := func(ext int) bool {
+		if node := answers(ext); node != "" && node != me {
 			logf("UPnP: outside port %d answers as another device (forwarded by hand?); trying the next one", ext)
 			return false
 		}
 		return true
 	}
-	return avoid, check
+	return avoid, check, func(ext int) bool { return answers(ext) == me }
 }
 
 // unmapIfMapped removes this node's router port mapping, if it made one.

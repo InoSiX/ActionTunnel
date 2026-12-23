@@ -6,6 +6,17 @@
 - Port 53 in use: on Linux the wizard can free it from systemd-resolved, or Pi-hole can answer on one home address only (with Docker).
 - Synology: Pi-hole is installed by the Action Tunnel helper task (Task Scheduler). Before, the package could not do it and reported port 53 as in use.
 
+## Files of a sleeping device
+- A loading circle and a line saying the saved file list is coming from the Cluster Master show while it loads (web, Windows, Linux, DSM, Android).
+
+## Fixes from the Cluster Master's logs
+- An update that installs but starts the old version again is no longer retried every few minutes; automatic updates try it again the next day. "Update now" is unchanged.
+- A port you forwarded by hand on the router, leading to the device itself, is used as it is instead of mapping another outside port.
+- A port mapping the router keeps refusing is logged once, not every 20 minutes.
+- Some connections were kept open for good (a cause of "too many open files"). They are closed now, and Linux, Pi and Synology devices log what is open well before the limit.
+- The web interface relay no longer logs internet scanners' failed connections.
+- The note that Package Center lists an older version is added only to the first update after installing the package by hand.
+- The "too many folders to watch" log line says that the index is still updated.
 
 ## Website backup
 

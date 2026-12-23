@@ -512,7 +512,9 @@ func (a *App) updateLoop() {
 		a.mu.Unlock()
 		if in {
 			if m, _, err := a.fetchManifest(); err == nil && newerVersion(m.Version, version) {
-				if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
+				if auto && a.loadUpdState().holdsBack(m.Version, time.Now()) {
+					logf("automatic update: %s did not take last time; trying again tomorrow (or use Update now)", m.Version)
+				} else if auto && (len(m.updateFiles()) > 0 || m.setupFile() != "") {
 					// updstagger.go: when the other Cluster Master is installing, this waits for it
 					// and installs afterwards itself (or gives up with an alert)
 					if why := a.stagBeginOrWait(false, true); why != "" {

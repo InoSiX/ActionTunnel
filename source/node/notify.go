@@ -1348,6 +1348,7 @@ func (a *App) pushExternalClient(rawURL string, timeout time.Duration) *http.Cli
 		a.mu.Unlock()
 		if fp1 != "" {
 			return &http.Client{Timeout: timeout, Transport: &http.Transport{
+				DisableKeepAlives: true,
 				TLSClientConfig: &tls.Config{
 					InsecureSkipVerify: true,
 					MinVersion:         tls.VersionTLS12,
