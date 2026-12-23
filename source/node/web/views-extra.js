@@ -319,7 +319,7 @@ VIEWS.remote=async V=>{
    // called "Screen"), Windows Remote Desktop, VNC. 0.8.8: the (i) or link sits on the left of
    // the buttons, and the buttons stretch over the rest of the row
    const rr=(k,ic,btns,hint,side)=>`<div class="rdrow"><span class="rdk" ${hint?`title="${esc(hint)}"`:""}>${svg(ic,15)} ${k}</span><span class="rdbs"><span class="rdside">${side||""}</span>${btns}</span></div>`;
-   if(rtc&&on)rows.push(rr("WebRTC","monitor",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("monitor",13)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
+   if(rtc&&on)rows.push(rr("WebRTC","pc",Array.from({length:m},(_,i)=>`<button class="btn sm pri rdb" data-act="rtcOpen" data-arg="${esc(n.id)}/${i}" title="${m>1?"Screen "+(i+1)+": o":"O"}pens in a window of its own (or brings it to the front), nothing to install">${m>1?svg("pc",14)+" "+(i+1):"Open"}</button>`).join(""),"The screen inside Action Tunnel (WebRTC): nothing to install"));
    if(rd&&on&&n.os==="windows")rows.push(rr("Remote Desktop","pc",`<button class="btn sm rdb" data-act="rdpKind" data-arg="${esc(n.id)}" data-port="3389">Connect</button>`,"Windows Remote Desktop (RDP), through Action Tunnel"));
    // after 1.0.3: Action Tunnel VNC (the device's own, built in): Smooth or Eco, then Connect
    const vb=n.vnc&&n.vnc.builtin;
@@ -342,7 +342,7 @@ VIEWS.remote=async V=>{
    if(!on)rows.push(`<div class="rdrow"><span class="rdk muted">${esc(offLabel(n))}${n.lastSeen?" · "+ago(n.lastSeen):""}</span>${can("power.wake",n.id)?`<span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="wake" data-arg="${esc(n.id)}">${svg("bolt",14)} Wake</button></span>`:""}</div>`);
    return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${on?"on":""}"></span>${svg(devIcon(n),18)}<b class="ell grow">${esc(n.name)}</b>${n.relay?`<span class="pill xs">Cluster Master</span>`:""}</div><div class="col" style="gap:6px;margin-top:8px">${rows.join("")}</div></section>`};
   const ptile=d=>{const nm=esc(d.name.split(" (")[0]);return `<section class="card rdtile"><div class="row nowrap" style="gap:8px"><span class="dot ${d.online?"on":""}"></span>${svg("phone",18)}<b class="ell grow">${nm}</b></div><div class="col" style="gap:6px;margin-top:8px">
-   <div class="rdrow"><span class="rdk">${svg("monitor",15)} Screen</span><span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div>
+   <div class="rdrow"><span class="rdk">${svg("pc",15)} Screen</span><span class="rdbs"><span class="rdside"></span><button class="btn sm pri rdb" data-act="phoneScreen" data-arg="${esc(d.id)}" title="Screen and control">Open</button></span></div>
    <p class="xs muted">${d.online?"App open now":d.lastSeen?"App last open "+ago(d.lastSeen):"Not seen lately"} · the Action Tunnel app must be open on the phone, which confirms once.</p></div></section>`};
   $("#rdv").innerHTML=ns.length||phones.length?`<div class="rdgrid2">${ns.map(tile).join("")}${phones.map(ptile).join("")}</div>`
    :'<section class="card"><p class="empty">No device offers remote desktop yet. Turn it on in Settings › General on a PC.</p></section>';sig=rdSig()};
