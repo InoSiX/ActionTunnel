@@ -6,4 +6,4 @@
 - A woken PC is held awake while it updates, indexes or takes part in a transfer, instead of dozing off after about two minutes. This works once the woken PC itself runs this version.
 
 ## Cluster Masters update together
-- Updating the Primary or the Secondary Cluster Master updates both, one after the other. This works once both run this version.
+- Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
