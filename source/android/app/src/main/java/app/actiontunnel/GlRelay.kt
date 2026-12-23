@@ -18,12 +18,12 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * after 1.0.4 (test): the frame rate floor done by the app itself. Some encoders (Qualcomm on
- * the S26) repeat the last picture once or not at all when KEY_REPEAT_PREVIOUS_FRAME_AFTER is
- * set, so a still screen sent 0 frames a second and the viewer's stream went slack. Here the
+ * after 1.0.4: the repeats done by the app itself. Some encoders (Qualcomm on the S26) repeat
+ * the last picture once or not at all when KEY_REPEAT_PREVIOUS_FRAME_AFTER is set. Here the
  * virtual display draws into a texture (still on the GPU, no copy to the processor) and this
- * thread draws that texture into the encoder's surface at least [floor] times a second, and at
- * most [cap] times: a new screen picture goes out at once, a still one is repeated.
+ * thread draws that texture into the encoder's surface, at most [cap] times a second: a new
+ * screen picture goes out at once, is repeated [BURST] times so that it sharpens, and after
+ * that [floor] times a second while the screen stays still.
  */
 class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
     private val ht = HandlerThread("screendup-gl").also { it.start() }
@@ -43,6 +43,7 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
     private var fresh = false
     private var have = false
     private var lastDraw = 0L
+    private var left = 0 // repeats still owed to the last new picture
     @Volatile private var running = true
     @Volatile var drawn = 0L; private set
     @Volatile var repeated = 0L; private set
@@ -70,11 +71,15 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
                 w = width; hgt = height
                 st?.setDefaultBufferSize(width, height)
                 fresh = have // draw the last picture into the new encoder at once
+                left = if (have) BURST else 0
             } catch (e: Exception) { VLog.w("screendup: GL target failed: $e"); out = EGL14.EGL_NO_SURFACE }
             done.countDown()
         }
         done.await()
     }
+
+    /** Draw the last picture once more soon (a key frame was asked for). */
+    fun nudge() { h.post { if (left < 1) left = 1 } }
 
     fun release() {
         running = false
@@ -121,17 +126,20 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
     private fun onFrame() {
         if (!running) return
         try { EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx); st?.updateTexImage(); st?.getTransformMatrix(mtx) } catch (_: Exception) { return }
-        have = true; fresh = true
-        val gap = 1000L / cap.coerceAtLeast(1)
-        if (SystemClock.uptimeMillis() - lastDraw >= gap) draw(false) // else the tick sends it, keeping the cap
+        have = true; fresh = true; left = BURST
+        if (SystemClock.uptimeMillis() - lastDraw >= gap()) draw(false) // else the tick sends it, keeping the cap
     }
+
+    // three quarters of a frame: a screen picture a millisecond early must not wait a whole tick
+    private fun gap() = 750L / cap.coerceAtLeast(1)
 
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
             val now = SystemClock.uptimeMillis()
             val f = floor
-            if (have && fresh && now - lastDraw >= 1000L / cap.coerceAtLeast(1)) draw(false)
+            if (have && fresh && now - lastDraw >= gap()) draw(false)
+            else if (have && left > 0 && now - lastDraw >= 1000L / cap.coerceAtLeast(1)) { left--; draw(true) }
             else if (have && f > 0 && now - lastDraw >= 1000L / f) draw(true)
             h.postDelayed(this, (1000L / maxOf(cap, f, 1) / 2).coerceAtLeast(2))
         }
@@ -178,5 +186,8 @@ class GlRelay(@Volatile var cap: Int, @Volatile var floor: Int) {
         return p
     }
 
-    private companion object { const val EGL_RECORDABLE_ANDROID = 0x3142 }
+    private companion object {
+        const val EGL_RECORDABLE_ANDROID = 0x3142
+        const val BURST = 8
+    }
 }

@@ -1,1 +1,8 @@
 # Action Tunnel (next)
+
+## Sharing a phone's screen
+- **Sharper picture** for the same data: the phone now sends H.264 in the High profile (Constrained High) where its encoder has it, in Remote Desktop and in Voice.
+- A **still screen** sends almost nothing: the last picture is repeated a few times so it sharpens, then once a second. Before, it was sent 55 times a second (about 2 Mbit/s).
+- Voice: a new choice, **Fast capture · Full size 60**, shares at the screen's full resolution. In Remote Desktop, the **High** picture quality already does.
+- Remote Desktop: **H.265** is now the picture a phone starts with where the phone can encode it and the browser or Windows app can play it. A choice made before is kept.
+- Update the phone app and the device that shows the picture together.

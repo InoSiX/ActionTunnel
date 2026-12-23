@@ -569,14 +569,15 @@ func (a *App) phoneVideoFrames(w http.ResponseWriter, s *phoneRTC, b []byte) {
 		if l <= 0 || l > len(b)-9 {
 			break
 		}
-		if dur <= 0 || dur > time.Second {
+		if dur <= 0 || dur > 10*time.Second {
 			dur = 16 * time.Millisecond
 		}
 		ok := false
 		if s.vdc != nil {
 			ok = s.vdc.send(b[9:9+l], askKeyFrame(s.input))
 		} else {
-			ok = s.video.WriteSample(media.Sample{Data: b[9 : 9+l], Duration: dur}) == nil
+			// dur is the gap since the frame before: stamped before this one, not after it
+			ok = writeVideoFrame(s.video, b[9:9+l], dur) == nil
 		}
 		if ok {
 			s.frames.Add(1)

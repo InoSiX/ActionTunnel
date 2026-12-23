@@ -39,11 +39,11 @@ import kotlinx.coroutines.launch
 
 /**
  * Shares this Android device's screen into the active voice channel using MediaProjection and
- * hardware H.264 (Annex B, avc1.42E032) over the voice WebSocket: `[0x10][flags][data]`.
+ * hardware H.264 (Annex B, avc1.640C32, or avc1.42E032 where the encoder has no High profile) over the voice WebSocket: `[0x10][flags][data]`.
  * After 1.0.3 the capture is ScreenDup (Fast capture: Smooth 60 / Eco 30, or Classic 15).
  */
 object VoiceScreenShare {
-    private const val CODEC_NAME = "avc1.42E032"
+    private val codecName get() = if (dup?.highProfile == true) "avc1.640C32" else "avc1.42E032"
     private const val MAX_PACKET_BYTES = 1_000_000
 
     var active by mutableStateOf(false)
@@ -61,19 +61,21 @@ object VoiceScreenShare {
     private var announced = false
 
     /**
-     * The engines offered where the screen is shared (after 1.0.3). All three send H.264, which
-     * every voice viewer decodes (browsers, the Windows app, phones); they differ in frame rate.
+     * The engines offered where the screen is shared (after 1.0.3). All of them send H.264, which
+     * every voice viewer decodes (browsers, the Windows app, phones); they differ in frame rate and size.
      */
     val ENGINES = listOf(
-        Triple("smooth", "Fast capture · Smooth 60", "Up to 60 frames a second and held there, even on a still screen, so it stays sharp. Screen straight to the hardware encoder."),
-        Triple("eco", "Fast capture · Eco 30", "Up to 30 frames a second, never fewer than 30: less data and battery."),
+        Triple("smooth", "Fast capture · Smooth 60", "Up to 60 frames a second, straight to the hardware encoder. A still screen is sharpened, then sends little."),
+        Triple("sharp", "Fast capture · Full size 60", "Like Smooth 60 at the screen's full resolution: crisper text, about a third more data."),
+        Triple("eco", "Fast capture · Eco 30", "Up to 30 frames a second: less data and battery."),
         Triple("classic", "Classic · 15", "15 frames a second, only when the screen changes (the engine before 1.0.4)."),
     )
 
     private fun optsFor(engine: String) = when (engine) {
-        "eco" -> ScreenDup.Opts(fps = 30, floor = 30, maxSide = 1920, bitrate = 3_500_000, name = "ActionTunnelVoiceShare")
+        "sharp" -> ScreenDup.Opts(fps = 60, maxSide = 2560, bitrate = 8_000_000, name = "ActionTunnelVoiceShare")
+        "eco" -> ScreenDup.Opts(fps = 30, maxSide = 1920, bitrate = 3_500_000, name = "ActionTunnelVoiceShare")
         "classic" -> ScreenDup.Opts(fps = 15, floor = 0, maxSide = 1280, bitrate = 2_000_000, name = "ActionTunnelVoiceShare")
-        else -> ScreenDup.Opts(fps = 60, floor = 60, maxSide = 1920, bitrate = 6_000_000, name = "ActionTunnelVoiceShare")
+        else -> ScreenDup.Opts(fps = 60, maxSide = 1920, bitrate = 6_000_000, name = "ActionTunnelVoiceShare")
     }
 
     /** The Share button: stop, or ask which engine (then Android's prompt). */
@@ -139,7 +141,7 @@ object VoiceScreenShare {
             announced = true
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
             main.post { active = true; err = ""; inUse = "$label · ${d.w}×${d.h}" + if (d.hardware) "" else " · software encoder" }
-            NativeVoice.send(jobj("t" to "share", "name" to CODEC_NAME))
+            NativeVoice.send(jobj("t" to "share", "name" to codecName))
             startSound(ctx, mp)
             keepKeys()
             VLog.i("voice screen share started (${d.w}x${d.h}, $engine, ${d.encoderName})")
