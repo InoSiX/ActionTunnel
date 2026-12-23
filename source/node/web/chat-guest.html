@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Chat · Action Tunnel</title>
+<title>Chat</title>
 <link rel="icon" href="/assets/icon-64.png">
 <style>
 :root{--bg:#0f1115;--card:#171a21;--raised:#1f232c;--line:#2a2f3a;--text:#e6e8ee;--muted:#9aa3b2;--accent:#5b8cff;--crit:#f05252;--good:#4ade80}
@@ -59,7 +59,7 @@ function draw(){
   if(C.mode==="checking"){el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><p class="small muted">Loading…</p></div>`;return}
   if(C.mode==="claim"){
    el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Create your chat account</h1>
-    <p class="muted small">This unlimited invite link lets you create a login for <b>Chat only</b> (not a full Action Tunnel account). After creating it, you can sign in anytime without a link.</p>
+    <p class="muted small">This unlimited invite link lets you create a login for <b>Chat only</b> (not a full account). After creating it, you can sign in anytime without a link.</p>
     <form id="cf" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
      <label class="fld"><span>Username</span><input type="text" id="cu" maxlength="32" autocomplete="username" required autofocus></label>
      <label class="fld"><span>Password (8+ characters)</span><input type="password" id="cp" minlength="8" autocomplete="new-password" required></label>
@@ -81,14 +81,14 @@ function draw(){
      <label class="fld"><span>Password</span><input type="password" id="lp" autocomplete="current-password" required></label>
      <button class="btn pri" style="justify-content:center">Sign in to chat</button></form>
     <p class="crit small">${esc(C.err)}</p>
-    <p class="xs muted" style="margin-top:8px">Have a full Action Tunnel account? <a href="/#/activities/chat">Open Action Tunnel</a>.</p></div>`;
+    <p class="xs muted" style="margin-top:8px">Have an account? <a href="/#/activities/chat">Sign in</a>.</p></div>`;
    $("#lf").onsubmit=async e=>{e.preventDefault();const u=$("#lu").value.trim(),p=$("#lp").value;if(!u||!p)return;C.err="";
     try{const j=await call("login","POST",{username:u,password:p,devId:DEV_ID});enter(j)}
     catch(x){C.err=x.message;draw()}};
    return;
   }
   el.innerHTML=`<div class="card" style="max-width:460px;margin:8vh auto 0;padding:20px"><h1>Join chat</h1>
-   <p class="muted small">You were invited to join an Action Tunnel chat channel. Type your name to join.</p>
+   <p class="muted small">You were invited to a chat channel. Type your name to join.</p>
    <form id="jf" class="row" style="margin-top:12px"><input type="text" id="nm" maxlength="32" placeholder="Your name" value="${esc(C.name)}" required autofocus><button class="btn pri">Join</button></form>
    <p class="crit small">${esc(C.err)}</p></div>`;
   $("#jf").onsubmit=async e=>{e.preventDefault();const n=$("#nm").value.trim();if(!n)return;C.name=n;try{localStorage.setItem("at_guest_name",n)}catch(_){}C.err="";

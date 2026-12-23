@@ -25,3 +25,11 @@
 - Send: pick from the published folders of every device, not only the Cluster Master's drives (another device has to be on, and updated, while the guest downloads).
 - A tunnel Send link now closes 2 minutes after everything was sent even if the guest page never confirms it.
 - The upload page warns that the link closes after sending, and no longer offers to pick more files once it has closed.
+
+## Guest links and pages
+- Invite dialogs (voice, chat, Watch Together) start at the cluster's zero-account tunnel setting; before, "Off" in the dialog overrode it.
+- A voice link made with a tunnel no longer dies after a minute when the setting is off; unlimited voice links can create accounts and sign in through the tunnel.
+- cloudflared is downloaded before the 25 s tunnel wait, and api.trycloudflare.com in its errors is not taken for the tunnel's address.
+- A tunnel that does not start is said plainly above the direct link.
+- Pages opened from sent links show the activity name, not Action Tunnel; the top voice room is "Lobby".
+- Voice guest page fits phone screens.
