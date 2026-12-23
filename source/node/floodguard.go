@@ -477,7 +477,8 @@ func (a *App) guardListen(addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fgListener{Listener: ln, g: a.guard()}, nil
+	// every caller serves HTTPS: a plain http:// request is sent on to it (httpsupgrade.go)
+	return upgradeListener{fgListener{Listener: ln, g: a.guard()}}, nil
 }
 
 // ---------- the cluster side: records, alerts, settings ----------
