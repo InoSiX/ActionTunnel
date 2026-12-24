@@ -11,8 +11,8 @@ namespace ActionTunnel.Desktop
 {
     /// <summary>
     /// Play Together: what can be shared (the screens, and the windows open on them) and where a
-    /// chosen window is now. A window is shared as the part of its screen it covers, so anything
-    /// lying on top of it shows too.
+    /// chosen window is now. A window is captured by itself (<see cref="WindowCapture"/>); where
+    /// Windows cannot do that, the part of its screen it covers is shared instead.
     /// </summary>
     internal static class PlaySources
     {
@@ -34,6 +34,19 @@ namespace ActionTunnel.Desktop
             // DWMWA_EXTENDED_FRAME_BOUNDS: without the invisible resize border
             if (DwmGetWindowAttribute(h, 9, out RECT r, Marshal.SizeOf(typeof(RECT))) != 0 && !GetWindowRect(h, out r)) return Rectangle.Empty;
             return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        }
+
+        /// <summary>The process that makes a window's sound, or 0 when it cannot be told.</summary>
+        public static int SoundProcess(long hwnd)
+        {
+            try
+            {
+                GetWindowThreadProcessId(new IntPtr(hwnd), out uint pid);
+                using (var p = Process.GetProcessById((int)pid))
+                    // a Store app's window belongs to the frame host, not to the program that plays
+                    return p.ProcessName == "ApplicationFrameHost" ? 0 : (int)pid;
+            }
+            catch { return 0; }
         }
 
         public static object List()

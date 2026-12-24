@@ -130,6 +130,13 @@ func TestPlayGuestJoin(t *testing.T) {
 	sum := sha256.Sum256([]byte("tok1"))
 	playHub.links["L1"] = &playLink{ID: "L1", Hash: hex.EncodeToString(sum[:]), Exp: time.Now().Add(time.Hour).Unix(), Players: 1, Width: 1920, FPS: 60}
 	playHub.Unlock()
+	playHub.links["L1"].Label = "Racing"
+	if c, m := playCall(t, a, "info", map[string]string{"token": "tok1"}); c != 200 || m["label"] != "Racing" {
+		t.Fatalf("info: %d %v", c, m)
+	}
+	if c, _ := playCall(t, a, "info", map[string]string{"token": "nope"}); c != 410 {
+		t.Fatalf("info with a wrong token: %d", c)
+	}
 	if c, _ := playCall(t, a, "join", map[string]string{"token": "nope", "name": "Sam"}); c != 410 {
 		t.Fatalf("wrong token: %d", c)
 	}

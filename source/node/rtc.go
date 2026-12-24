@@ -446,8 +446,10 @@ func (a *App) rtcStartCapture(s *rtcSession, ov map[string]any, who, play string
 	a.mu.Unlock()
 	rtcApp = a
 	// 0.7.0: the SYSTEM agent in the console session first (it reaches programs run as
-	// administrator and the sign-in screen); the tray app when the agent cannot start
-	if as := a.rtcAgentSession(); as >= 0 {
+	// administrator and the sign-in screen); the tray app when the agent cannot start.
+	// Play Together takes the tray app first: Windows captures a single window only for the
+	// signed-in user, and the voices to leave out of the sound play in that app.
+	if as := a.rtcAgentSession(); as >= 0 && (play == "" || !a.helper.connected()) {
 		s.mu.Lock()
 		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
 		s.mu.Unlock()
