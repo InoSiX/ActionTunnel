@@ -37,3 +37,5 @@
 - Play Together: there is now a volume slider like Watch Together's, "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.
 - Android app, Watch Together room: a phone held upright now has the volume slider too (on the line with the time).
 - Play Together room window: a **Sound** list picks what guests hear: automatic, everything on the PC, one program only, or nothing. It can be changed while people play.
+- Voice screen share in the Windows app: the app now captures the sound itself and leaves Action Tunnel out, so viewers' voices no longer come back to them. A **Sound** list (at the start and while sharing) can send one program only, or nothing. The Native GPU share now has sound too. Sound played inside Action Tunnel is not part of a share.
+- Remote screen sound also leaves Action Tunnel's own sound (the voice chat) out.

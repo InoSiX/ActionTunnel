@@ -130,7 +130,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
   const S2={native:true,ws,send,onEnd,codec:"",mode:"native-dxgi-h264",scale:1,stopped:false,sound:"No sound: native GPU share sends video only.",lastSent:0,lastKeyReq:0,key:true};
   const askKey=()=>{const now=performance.now();if(now-S2.lastKeyReq>1200){S2.lastKeyReq=now;S2.key=true;try{window.chrome.webview.postMessage("vshare:key")}catch(_){}}};
   const onMsg=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(!m.startsWith("vshare:"))return;
-   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;resolve(S2)}return}
+   if(m.startsWith("vshare:ok:")){const c=m.slice(10)||"avc1.42E032";S2.codec=c;send({t:"share",name:c});if(!settled){settled=true;if(VK.apps&&VK.cfg.shareSound)VK.appSound(S2,VK.sndChoice);resolve(S2)}return}
    if(m.startsWith("vshare:err:")){const msg=m.slice(11)||"native share failed";VK.noteErr("share-native",msg);if(!settled){settled=true;VK.shareStop();reject(new Error(msg))}else{VK.shareStop()}return}
    if(m==="vshare:ended"){if(!S2.stopped)VK.shareStop();return}
    if(m.startsWith("vshare:f:")){if(S2.stopped||!S2.ws||S2.ws.readyState!==1)return;
@@ -145,6 +145,32 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
   S2.onNativeMsg=onMsg;VK.share=S2;
   window.chrome.webview.addEventListener("message",onMsg);
   try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);S2.want=f;return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
+// ---- the screen's sound, captured by the Windows app ----
+// The browser's own-audio filter does not reliably keep the voice chat out, so in the Windows app
+// the app captures the sound: everything the PC plays but Action Tunnel, or one program alone.
+// VK.apps: the programs to choose from, null where the app cannot do this (the browser captures then).
+VK.apps=null;VK.sndChoice=0;
+VK.appList=()=>new Promise(res=>{const w=window.chrome&&window.chrome.webview;if(!w||!w.addEventListener){VK.apps=null;return res(null)}
+ const done=v=>{clearTimeout(t);w.removeEventListener("message",on);VK.apps=v;res(v)};
+ const on=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(m.startsWith("vsound:list:"))try{done(JSON.parse(m.slice(12)))}catch(e){done(null)}};
+ const t=setTimeout(()=>done(null),1500);w.addEventListener("message",on);w.postMessage("vsound:list")});
+VK.sndOptions=cur=>{const o=[[0,"Everything except Action Tunnel (recommended)"],...(VK.apps||[]).map(x=>[x.h,"Only "+x.app+" · "+x.title]),[-2,"No sound"]];
+ if(!o.some(x=>x[0]===cur))o.splice(-1,0,[cur,"The program chosen before"]);return o};
+VK.appSoundEnd=S2=>{if(!S2||!S2.onSound)return;const w=window.chrome.webview;w.removeEventListener("message",S2.onSound);S2.onSound=null;w.postMessage("vsound:stop")};
+VK.appSound=(S2,pick)=>{VK.appSoundEnd(S2);S2.app=true;S2.snd=pick;
+ if(pick===-2){S2.sound="No sound: you chose none.";VK.previewNote(S2);return}
+ const w=window.chrome.webview;S2.sound="on";
+ S2.onSound=ev=>{const m=typeof ev.data==="string"?ev.data:"";if(VK.share!==S2)return;
+  if(m.startsWith("vsound:err:")){S2.sound="No sound: Windows could not capture it ("+m.slice(11)+"). Pick a program under Sound.";VK.noteErr("share-appsound",m.slice(11));VK.previewNote(S2);return}
+  if(!m.startsWith("vsound:f:")||S2.muteSnd||!S2.ws||S2.ws.readyState!==1||S2.ws.bufferedAmount>1.5e6)return;
+  let raw;try{raw=atob(m.slice(9))}catch(e){return}
+  if(raw.length>4000)return;const d=new Uint8Array(raw.length+1);d[0]=0x11;for(let i=0;i<raw.length;i++)d[i+1]=raw.charCodeAt(i);
+  S2.ws.send(d);S2.sndSent=(S2.sndSent||0)+1};
+ w.addEventListener("message",S2.onSound);w.postMessage("vsound:start:"+pick);VK.previewNote(S2)};
+// the choice while sharing: a list at the button
+VK.sndMenu=async(el)=>{const S2=VK.share;if(!S2||!S2.app)return;await VK.appList();if(VK.share!==S2||!VK.apps)return;const r=el.getBoundingClientRect();
+ VK.menu(r.left,r.bottom+4,"Sound of your share",VK.sndOptions(S2.snd).map(([v,t])=>({label:(v===S2.snd?"✓ ":"")+t,fn:()=>{VK.sndChoice=v;VK.appSound(S2,v)}})))};
+addEventListener("pagehide",()=>VK.appSoundEnd(VK.share));
 VK.canView=()=>typeof VideoDecoder!=="undefined";
 // Worker-backed ticker avoids main-thread setInterval throttling when switching tabs on mobile browsers
 VK.mkTicker=(ms,fn)=>{try{const code=`let t=0;onmessage=e=>{if(e.data==="stop"){clearInterval(t);close()}else{clearInterval(t);t=setInterval(()=>postMessage(0),e.data)}};`;
@@ -186,7 +212,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  // a phone's camera frames can be sideways with the turn only noted beside them (iPhone), which the
  // encoder drops; a <video> shows them upright, so they are taken from one through a canvas
  const upright=cam&&VK.isMobile();VK.share=S2;
- if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
+ if(!cam&&VK.apps&&VK.cfg.shareSound){VK.appSound(S2,VK.sndChoice)}else if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
  // the WebAssembly encoder (Firefox for Android) runs on the phone's main thread: a smaller picture
  const maxEdge=window.AT_H264ENC_SHIM?640:cam||VK.isMobile()?1280:0;
  const fit=(rw,rh)=>{const mx=Math.max(rw,rh),edge=maxEdge||VK.shareQ().w;const sc=Math.min(1,mx>edge?edge/mx:1)*(S2.scale||1);return [Math.max(2,Math.round(rw*sc)&~1),Math.max(2,Math.round(rh*sc)&~1)]};
@@ -248,7 +274,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
    frame(vf)})}};
  await S2.feed();
  return S2};
-VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
+VK.shareStop=()=>{const S2=VK.share;if(!S2)return;S2.stopped=true;VK.share=null;VK.appSoundEnd(S2);if(S2.native){try{S2.onNativeMsg&&window.chrome.webview&&window.chrome.webview.removeEventListener("message",S2.onNativeMsg)}catch(e){}try{window.chrome.webview&&window.chrome.webview.postMessage("vshare:stop")}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd();return}VK.shareEnd(S2);try{S2.reader&&S2.reader.cancel()}catch(e){}try{S2.track.onended=S2.track.onunmute=null;S2.track.stop()}catch(e){}try{S2.enc&&S2.enc.close()}catch(e){}S2.send({t:"share",name:""});if(S2.onEnd)S2.onEnd()};
 
 // ---- camera (1.0.3) ----
 // A camera goes out as a shared screen does (same picture channel, same codecs), so every viewer
@@ -326,7 +352,7 @@ VK.shareOpts=()=>{const sup=(navigator.mediaDevices.getSupportedConstraints&&nav
  const mob=VK.isMobile(),q=VK.shareQ();
  const o={video:mob?{frameRate:{ideal:15,max:30}}:{frameRate:q.pick?{ideal:q.pick,max:q.pick}:{ideal:q.fps,max:30},width:{max:q.w},height:{max:q.h}},audio:false};
  if(!mob)o.selfBrowserSurface="exclude";
- if(VK.cfg.shareSound&&typeof AudioEncoder!=="undefined"&&typeof MediaStreamTrackProcessor!=="undefined"){
+ if(VK.cfg.shareSound&&!VK.apps&&typeof AudioEncoder!=="undefined"&&typeof MediaStreamTrackProcessor!=="undefined"){
   o.audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false};if(sup.restrictOwnAudio)o.audio.restrictOwnAudio=true;
   o.systemAudio=sup.restrictOwnAudio?"include":"exclude"}
  return o};
@@ -387,7 +413,8 @@ VK.previewOpen=S2=>{VK.previewClose();if(!VK.cfg.preview)return;const el=documen
 VK.prevSave=el=>{const r=el.getBoundingClientRect();try{localStorage.setItem("at_vkprev",JSON.stringify({x:Math.round(r.left),y:Math.round(r.top),min:el.classList.contains("min")}))}catch(e){}};
 VK.previewNote=S2=>{const el=VK.prev;if(!el||!S2)return;const n=el.querySelector(".vkpsnd");if(!n)return;const on=S2.sound==="on";
  n.textContent=on?(S2.muteSnd?"🔇":"🔊"):"🔇";n.title=on?(S2.muteSnd?"Screen sound paused: click to send it again":"Screen sound is going out (without the voice chat): click to pause it"):S2.sound;n.style.cursor=on?"pointer":"help";
- n.onclick=on?()=>{S2.muteSnd=!S2.muteSnd;VK.previewNote(S2)}:null};
+ n.onclick=on?()=>{S2.muteSnd=!S2.muteSnd;VK.previewNote(S2)}:null;
+ if(S2.app){n.style.cursor="pointer";n.title=(on?"Screen sound is going out without Action Tunnel's voice chat":S2.sound)+": click to choose what is heard";n.onclick=()=>VK.sndMenu(n)}};
 VK.previewClose=()=>{const el=VK.prev||document.getElementById("vkprev");VK.prev=null;if(VK.prevFit)removeEventListener("resize",VK.prevFit);if(!el)return;const v=el.querySelector("video");if(v)v.srcObject=null;el.remove()};
 VK.previewShow=()=>{if(VK.share&&!VK.prev){const c=VK.cfg.preview;VK.cfg.preview=true;VK.previewOpen(VK.share);VK.cfg.preview=c}};
 

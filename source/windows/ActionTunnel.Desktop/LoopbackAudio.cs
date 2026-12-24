@@ -28,10 +28,12 @@ namespace ActionTunnel.Desktop
         public int LeaveOutApp;
         /// <summary>Only this process tree's sound (a shared window's program); 0 for the PC's sound.</summary>
         public int OnlyProcess;
-        /// <summary>With <see cref="OnlyProcess"/>: silence, not the PC's sound, when it cannot be captured.</summary>
+        /// <summary>With <see cref="OnlyProcess"/> or <see cref="LeaveOutApp"/>: silence, not the PC's sound, when it cannot be captured.</summary>
         public bool Strict;
         /// <summary>Nothing is captured: the track carries silence.</summary>
         public bool Silent;
+        /// <summary>Leave the default speakers as they are (no VB-CABLE switch): the user is at this PC.</summary>
+        public bool KeepSpeakers;
 
         /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
         public static int AppProcess(bool agent)
@@ -59,10 +61,10 @@ namespace ActionTunnel.Desktop
             // Keep Concentus types out of this method so a missing/mismatched DLL or JIT failure
             // is caught here instead of terminating ActionTunnel.Desktop.exe on this background thread.
             // with VB-CABLE installed, the sound goes through it so a TV that is off still gives sound
-            VirtualSpeaker.Acquire();
+            if (!KeepSpeakers) VirtualSpeaker.Acquire();
             try { RunLoop(); }
             catch (Exception e) { Error = "Opus: " + e.Message; }
-            finally { VirtualSpeaker.Release(); }
+            finally { if (!KeepSpeakers) VirtualSpeaker.Release(); }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -110,7 +112,7 @@ namespace ActionTunnel.Desktop
                         break;
                     }
                     if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { if (Strict) throw; }
-                    if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { }
+                    if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { if (Strict) throw; }
                     if (cap == null) cap = new Capture();
                     Error = "";
                     while (!stopping)

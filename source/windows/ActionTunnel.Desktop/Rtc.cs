@@ -196,8 +196,8 @@ namespace ActionTunnel.Desktop
                 finally { sendLock.Release(); }
                 if (!told && audio != null && audio.Error != "") { told = true; _ = Note(new Dictionary<string, object> { { "sound", "off" }, { "why", audio.Error } }); }
             });
-            // Play Together: the game's voice chat plays in this app and must not go to the guests again
-            if (play) audio.LeaveOutApp = LoopbackAudio.AppProcess(Agent);
+            // the voice chat plays in this app and must not go to the viewer or the guests again
+            audio.LeaveOutApp = LoopbackAudio.AppProcess(Agent);
             // a shared window brings only its own program's sound: no call or chat on this PC comes back to the room
             if (play && window != 0 && snd == 0) audio.OnlyProcess = PlaySources.SoundProcess(window);
             // the host chose one program: nothing else may be heard, also when it cannot be captured
