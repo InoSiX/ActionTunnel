@@ -60,7 +60,20 @@ namespace ActionTunnel.Desktop
         {
             try { var t = (ITaskbarList2)new TaskbarList(); t.HrInit(); t.MarkFullscreenWindow(h, on); Marshal.ReleaseComObject(t); } catch { }
         }
-        public static void DisplayOff() => SendMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        static NativeWindow displayOffWindow;
+        // WM_SYSCOMMAND / SC_MONITORPOWER goes once, to a hidden window of our own. Broadcast to every
+        // window it was repeated by each one, and a monitor that woke while entering standby kept flickering.
+        // Call on the UI thread.
+        public static void DisplayOff()
+        {
+            if (displayOffWindow == null)
+            {
+                displayOffWindow = new NativeWindow();
+                displayOffWindow.CreateHandle(new CreateParams());
+            }
+            PostMessage(displayOffWindow.Handle, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        }
 
         // Authenticode verification (WinVerifyTrust with WINTRUST_ACTION_GENERIC_VERIFY_V2)
         [StructLayout(LayoutKind.Sequential)]

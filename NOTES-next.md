@@ -85,3 +85,6 @@
 - The Smooth/Eco buttons are gone from the Remote Desktop page; the choice stays in the viewer's title bar.
 - The viewer marks the selected monitor more clearly and shows picture size, frames a second and Mbit/s in its title bar.
 - The viewer's title bar has the USB button from the remote screen: plug a controller, drive or other USB device in to the PC.
+
+## Turning the displays off
+- On Windows, the displays-off command is now sent once instead of to every open window, which could keep one monitor flickering on and off.
