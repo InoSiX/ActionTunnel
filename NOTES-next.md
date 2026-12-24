@@ -12,3 +12,9 @@
 - **Windows app:** clicking a picture or video in a phone backup now opens it in the app, with Left and Right for the next one and a Download button. It used to open a browser that said "Sign in first". The same viewer is used in the Linux app and in browsers.
 - **Android app:** tap a picture to view it, and pinch or double tap to zoom. Long press it for View, Download or Share.
 - **Android app:** tap a video to play it in the app, play it in another app, or download it.
+
+## Play Together guest page
+- Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
+- The full screen tab is bigger and less see-through.
+- The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
+- Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).

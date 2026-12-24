@@ -59,6 +59,8 @@ func (a *App) guestTunnelHandler(service string) http.Handler {
 	case "play":
 		m.HandleFunc("GET /guest/play", a.hPlayGuestPage)
 		m.HandleFunc("POST /api/guest/play/{op}", a.hGuestPlay)
+		m.HandleFunc("GET /guest", a.hGuestPage) // the game's voice, in a frame
+		m.HandleFunc("GET /api/guest/voice", a.hGuestVoice)
 	case "chat":
 		m.HandleFunc("GET /guest/chat", a.hChatGuestPage)
 		m.HandleFunc("GET /chat", a.hChatGuestPage)
