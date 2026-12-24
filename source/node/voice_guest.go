@@ -19,8 +19,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +49,9 @@ type voiceGuest struct {
 	Created   int64  `json:"created"`
 	Uses      int    `json:"uses"`
 	Tunnel    bool   `json:"tunnel,omitempty"` // 1.0: made through the zero-account tunnel
+	// kept (in this file only) so that whoever made a link can copy it again
+	Token     string `json:"token,omitempty"`
+	TunnelURL string `json:"tunnelUrl,omitempty"`
 }
 
 var guestMu sync.Mutex
@@ -220,7 +227,10 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		sum := sha256.Sum256([]byte(tok))
 		g := voiceGuest{ID: randHex(6), Hash: hex.EncodeToString(sum[:]), Label: strings.TrimSpace(in.Label), Room: in.Room,
 			Exp: exp, Unlimited: in.Unlimited, By: c.Name, Created: time.Now().Unix(),
-			Tunnel: viaTun}
+			Tunnel: viaTun, Token: tok}
+		if viaTun {
+			g.TunnelURL = base + page + "#" + tok
+		}
 		if len(g.Label) > 60 {
 			g.Label = g.Label[:60]
 		}
@@ -338,7 +348,14 @@ func (a *App) hVoiceGuests(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			if g.By != c.Name && !admin {
 				continue
 			}
-			list = append(list, map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "unlimited": g.Unlimited, "claimed": g.Claimed, "claimedBy": g.ClaimedBy, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel})
+			m := map[string]any{"id": g.ID, "label": g.Label, "room": g.Room, "exp": g.Exp, "unlimited": g.Unlimited, "claimed": g.Claimed, "claimedBy": g.ClaimedBy, "by": g.By, "created": g.Created, "uses": g.Uses, "here": in[g.ID], "tunnel": g.Tunnel}
+			if g.Token != "" && !g.Claimed {
+				m["token"], m["url"] = g.Token, g.TunnelURL
+				if !g.Tunnel && base != "" {
+					m["url"] = base + page + "#" + g.Token
+				}
+			}
+			list = append(list, m)
 		}
 		rooms := []map[string]any{}
 		for i, n := range mumbleRooms {
@@ -397,9 +414,44 @@ func (a *App) hGuestPage(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// guestVoiceElsewhere passes the voice connection on to the device that runs the voice server:
+// a Play Together link through a zero-account tunnel serves its page from the PC that shares.
+func (a *App) guestVoiceElsewhere(w http.ResponseWriter, r *http.Request) bool {
+	a.mu.Lock()
+	holder, self := a.roleHolder("voice"), a.node.NodeID
+	a.mu.Unlock()
+	if holder == "" || holder == self || r.Header.Get("X-AT-Voice-Hop") != "" {
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" { // the same-page check happens here
+		if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+			fail(w, 403, "origin not allowed")
+			return true
+		}
+	}
+	cl, addr, err := a.peerClient(holder, 0)
+	if err != nil {
+		fail(w, 502, "the voice server cannot be reached")
+		return true
+	}
+	(&httputil.ReverseProxy{
+		Transport: cl.Transport,
+		ErrorLog:  log.New(io.Discard, "", 0),
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.Host = "https", addr, addr
+			p.Out.Header.Del("Origin")
+			p.Out.Header.Set("X-AT-Voice-Hop", "1")
+		},
+	}).ServeHTTP(w, r)
+	return true
+}
+
 // GET /api/guest/voice (WebSocket, no sign-in): the guest page's voice. The first message is
 // {"t":"connect","token":…,"user":name}; after that it is the same as /api/mumble.
 func (a *App) hGuestVoice(w http.ResponseWriter, r *http.Request) {
+	if a.guestVoiceElsewhere(w, r) {
+		return
+	}
 	ip := clientIP(r)
 	a.mumbleWS(w, r, func(in mumbleConnect) (server, user, pass, pin string, local bool, err error) {
 		guestFails.Lock()

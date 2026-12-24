@@ -37,6 +37,8 @@ namespace ActionTunnel.Desktop
         public int H { get; private set; }
         public int Monitor { get; private set; }
         public Rectangle Bounds { get; private set; }
+        /// <summary>The part of the screen (<see cref="Bounds"/>) that is encoded: all of it, or one window.</summary>
+        public Rectangle Crop { get; private set; }
         public bool DrawCursor { get; private set; }
         public int Quality { get; private set; } = 75;
         public int Fps => fps;
@@ -307,7 +309,7 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false)
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle))
         {
             why = "";
             if (monitor < 0) { why = "all screens mode uses software capture"; return null; }
@@ -317,7 +319,7 @@ namespace ActionTunnel.Desktop
             quality = Math.Max(20, Math.Min(95, quality));
             var zc = new ZeroCopyH264
             {
-                W = dstW, H = dstH, Monitor = monitor, Bounds = bounds,
+                W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
                 DrawCursor = drawCursor, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc
             };
             try
@@ -365,6 +367,20 @@ namespace ActionTunnel.Desktop
             Marshal.AddRef(device); Marshal.AddRef(context);
         }
 
+        /// <summary>Takes another part of the same size (a window moved). On DeskThread.</summary>
+        public void SetCrop(Rectangle crop)
+        {
+            Crop = crop;
+            var r = Marshal.AllocHGlobal(16);
+            try
+            {
+                Marshal.WriteInt32(r, 0, crop.Left - Bounds.Left); Marshal.WriteInt32(r, 4, crop.Top - Bounds.Top);
+                Marshal.WriteInt32(r, 8, crop.Right - Bounds.Left); Marshal.WriteInt32(r, 12, crop.Bottom - Bounds.Top);
+                Fn<D_VPSetStreamRect>(videoCtx, 30)(videoCtx, vp, 0, 1, r); // SourceRect
+            }
+            finally { Marshal.FreeHGlobal(r); }
+        }
+
         void InitVideoProcessor(int srcW, int srcH, int dstW, int dstH)
         {
             var vdIid = IID_ID3D11VideoDevice;
@@ -405,9 +421,8 @@ namespace ActionTunnel.Desktop
             var rBuf = Marshal.AllocHGlobal(16);
             try
             {
+                SetCrop(Crop);
                 Marshal.WriteInt32(rBuf, 0, 0); Marshal.WriteInt32(rBuf, 4, 0);
-                Marshal.WriteInt32(rBuf, 8, srcW); Marshal.WriteInt32(rBuf, 12, srcH);
-                Fn<D_VPSetStreamRect>(videoCtx, 30)(videoCtx, vp, 0, 1, rBuf); // SourceRect
                 Marshal.WriteInt32(rBuf, 8, dstW); Marshal.WriteInt32(rBuf, 12, dstH);
                 Fn<D_VPSetStreamRect>(videoCtx, 31)(videoCtx, vp, 0, 1, rBuf); // DestRect
                 Fn<D_VPSetOutRect>(videoCtx, 13)(videoCtx, vp, 1, rBuf);       // OutputTargetRect

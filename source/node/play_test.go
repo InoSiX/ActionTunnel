@@ -172,3 +172,89 @@ func TestPlayGuestJoin(t *testing.T) {
 		t.Fatalf("guests of an ended link stayed: %d", n)
 	}
 }
+
+// The room: first press takes the next open slot, the host can bench and swap, and a closed
+// host window ends the link.
+func TestPlayRoomSlots(t *testing.T) {
+	playHub.Lock()
+	defer playHub.Unlock()
+	l := &playLink{ID: "R1", Exp: time.Now().Add(time.Hour).Unix(), Created: time.Now().Unix()}
+	playHub.links, playHub.guests = map[string]*playLink{"R1": l}, map[string]*playGuest{}
+	a := &playGuest{sid: "a", link: "R1", joined: 1}
+	b := &playGuest{sid: "b", link: "R1", joined: 2}
+	playHub.guests["a"], playHub.guests["b"] = a, b
+	press := func(sid string, buttons byte) {
+		d := make([]byte, 20)
+		d[0], d[4] = 'P', buttons
+		playHub.Unlock()
+		playPad(sid, d)
+		playHub.Lock()
+	}
+	press("b", 0)
+	if b.slot != 0 {
+		t.Fatal("a resting controller took a slot")
+	}
+	press("b", 1)
+	press("a", 1)
+	if b.slot != 2 || a.slot != 3 {
+		t.Fatalf("slots by first press: b=%d a=%d", b.slot, a.slot)
+	}
+	playMoveLocked(l, a, 2)
+	if a.slot != 2 || b.slot != 3 {
+		t.Fatalf("swap: a=%d b=%d", a.slot, b.slot)
+	}
+	playMoveLocked(l, a, 0)
+	press("a", 1)
+	if a.slot != 0 {
+		t.Fatal("a benched guest was seated by a press")
+	}
+	now := time.Now()
+	if playHostGone(l, now) || !playHostGone(l, now.Add(playHostNever+time.Second)) {
+		t.Fatal("a window that never opened")
+	}
+	l.hostSeen, l.hostBusy = now, 1
+	if playHostGone(l, now.Add(time.Hour)) {
+		t.Fatal("ended while the window was asking")
+	}
+	l.hostBusy = 0
+	if !playHostGone(l, now.Add(playHostLost+time.Second)) {
+		t.Fatal("still open after the window went")
+	}
+	playEndLocked(l, "test")
+	if len(playHub.links) != 0 || len(playHub.guests) != 0 {
+		t.Fatal("the room did not empty")
+	}
+}
+
+// A guest gets into their link's voice channel only, and leaving the game ends that too.
+func TestPlayGuestVoice(t *testing.T) {
+	a := newTestApp(t)
+	playHub.Lock()
+	playHub.links, playHub.guests = map[string]*playLink{}, map[string]*playGuest{}
+	sum := sha256.Sum256([]byte("tok2"))
+	playHub.links["L2"] = &playLink{ID: "L2", Hash: hex.EncodeToString(sum[:]), Exp: time.Now().Add(time.Hour).Unix(), Players: 2, Voice: "Play: Den abcd"}
+	playHub.Unlock()
+	_, m := playCall(t, a, "join", map[string]string{"token": "tok2", "name": "Sam"})
+	sid := m["sid"].(string)
+	c, v := playCall(t, a, "voice", map[string]string{"sid": sid})
+	if c != 200 {
+		t.Fatalf("voice: %d %v", c, v)
+	}
+	tk := v["ticket"].(string)
+	if s, ch, err := a.watchVoiceTicketOK(tk); err != nil || s != sid || ch != "Play: Den abcd" {
+		t.Fatalf("ticket: %q %q %v", s, ch, err)
+	}
+	playCall(t, a, "leave", map[string]string{"sid": sid})
+	for i := 0; ; i++ {
+		if _, _, err := a.watchVoiceTicketOK(tk); err != nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the voice ticket still works after leaving")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c, _ := playCall(t, a, "voice", map[string]string{"sid": sid}); c != 410 {
+		t.Fatalf("voice after leaving: %d", c)
+	}
+}

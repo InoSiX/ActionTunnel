@@ -1,5 +1,12 @@
 # Action Tunnel (next release)
 
+## Play Together: the room window
+- Making a link opens the room's window: pick a screen or a single window to share, and see four places. You are player 1; friends take the next open place with their first button press. **Edit** moves them (also to Unassigned), right-click removes them, and each shows the buttons pressed and their ping. Closing the window ends the link and stops the sharing.
+- The room window has the voice controls of the game's channel (join, hold to talk or open mic, mute).
+- A single window is shared as the part of the screen it covers, so anything on top of it shows too.
+- **PC that shares** is always shown, also with one Windows PC.
+- Voice, Watch Together and Play Together list the live guest links, with **Copy**.
+
 ## Wake, then install or index
 - **Wake › Install**, **Wake › Install › Sleep** and **Wake › Index** now run on the Cluster Master, not in the app. You can close the app or update the PC you are on; the steps go on, also after the Cluster Master restarts.
 - You get a notification when a step fails (did not wake, could not check, install failed, not put back to sleep).
@@ -7,6 +14,12 @@
 
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
+
+## Play Together guest page
+- Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
+- The full screen tab is bigger and less see-through.
+- The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
+- Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).
 
 ## Play Together: H.265, and one screen capture for everyone
 - Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
