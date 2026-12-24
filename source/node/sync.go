@@ -414,6 +414,7 @@ func (a *App) hSite(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if since, why, clock, ok := a.strand.stranded(); ok {
 		out["stranded"] = map[string]any{"since": since.Unix(), "why": why, "clock": clock, "rejoin": a.rejoin.view()}
 	}
+	out["pcBackupDir"] = st.PCBackupDir
 	if c.U.Master || canSome(c.U, "devices.pair") {
 		out["rejoins"] = a.rejoinViewLocked()
 	}
@@ -481,6 +482,19 @@ func (a *App) hSiteSettings(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		case "webInternet", "sessionHours", "lockoutN", "auditDays", "pairAnyone", "updateUrl", "updateToken", "vpnOff", "mumbleOff", "voiceTunnel":
 			if !c.U.Master && !c.U.can("users.manage", "*") {
 				continue // security settings: master or user managers only
+			}
+		case "pcBackupDir": // where everyone's PC backups go: those who may see them all
+			if !c.U.Master && !c.U.backupAll() {
+				continue
+			}
+			var d string
+			if json.Unmarshal(v, &d) != nil {
+				fail(w, 400, "bad backup location")
+				return
+			}
+			if l, err := parseLoc(d); d != "" && (err != nil || (l.Kind == "n" && l.Folder == "")) {
+				fail(w, 400, "bad backup location")
+				return
 			}
 		case "laptopMaster":
 			if !c.U.Master {

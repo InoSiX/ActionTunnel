@@ -1,16 +1,27 @@
 "use strict";
 // Tools, Connectors
 
-VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}if(t==="lan"){location.replace("#/cluster/lan");return}
+// The device row starts with a Cluster chip (as in Settings): what concerns every device
+// together, the home network's devices and duplicate files across it (sub "cluster/...").
+const toolsClusterTabs=()=>[["lan","Local Network Discovery",canAny("net.diag")||can("devices.config","*")],["dupes","Duplicate files",canAny("files.read")]].filter(x=>x[2]).map(x=>["cluster/"+x[0],x[1]]);
+function toolsChips(cl,dupes){const h=nodeChips(dupes?x=>can("files.read",x.id):x=>x.online).replace(/data-act="pick"/g,'data-act="toolsDev"');
+ const chip=`<button class="chip" data-act="toolsCluster" aria-pressed="${cl}" title="Tools for the whole cluster">${svg("hub",14)}<b>Cluster</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`;
+ return (cl?h.replace(/aria-pressed="true"/g,'aria-pressed="false"'):h).replace(/class="chips[^"]*"/,'class="chips dtabs"').replace('aria-label="Device">','aria-label="Device">'+(toolsClusterTabs().length?chip:""))}
+ACT.toolsCluster=()=>go("tools/cluster/"+(S.sub.endsWith("dupes")?"dupes":"lan"));
+ACT.toolsDev=a=>{setNode(a);const t=S.sub.startsWith("cluster")?(S.sub.endsWith("dupes")?"dupes":"network"):S.sub||"network";go("tools/"+t+"?node="+encodeURIComponent(a))};
+VIEWS.tools=V=>{let t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}if(t==="lan"){location.replace("#/tools/cluster/lan");return}
+ if(t==="cluster"||t.startsWith("cluster/")){toolsCluster(V);return}
  const tl=[["network","Diagnostics"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
- V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(t==="dupes"?x=>can("files.read",x.id):x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
+ V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+toolsChips(false,t==="dupes")+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online&&t!=="dupes"){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
  ({network:toolsNet,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,usb:toolsUsb,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
-// Cluster: what concerns every device together, the home network's devices and duplicate files
-VIEWS.cluster=V=>{const tl=[];if(canAny("net.diag")||can("devices.config","*"))tl.push(["lan","Local Network Discovery"]);if(canAny("files.read"))tl.push(["dupes","Duplicate files"]);
- const t=(tl.find(x=>x[0]===S.sub)||tl[0]||[""])[0],n=nodeById(S.node);
- V.innerHTML=head("Cluster",t==="dupes"?"Files kept more than once across every device":`The devices on your network · scanned from ${esc(n?n.name:"")}`)+tabs(tl,t)+(t==="lan"?nodeChips(x=>x.online):"")+`<div id="tv" class="col" style="gap:16px"></div>`;
- const el=$("#tv");if(t==="dupes")toolsDupes(el,null);else if(t!=="lan")el.innerHTML='<p class="empty">Nothing here for your account.</p>';else if(!n||!n.online)el.innerHTML='<p class="empty">This device is asleep.</p>';else toolsLan(el)};
+// discovery is scanned from the device last picked, or another that is awake
+function toolsCluster(V){const tl=toolsClusterTabs(),t=(tl.find(x=>x[0]===S.sub)||tl[0]||[""])[0],dupes=t==="cluster/dupes";
+ let n=nodeById(S.node);if(!dupes&&(!n||!n.online)){const me=nodeById(S.me.node),on=me&&me.online?me:S.site.nodes.find(x=>x.online);if(on){setNode(on.id);n=on}}
+ V.innerHTML=head("Tools",dupes?"Files kept more than once across every device":`The devices on your network · scanned from ${esc(n?n.name:"")}`)+toolsChips(true,dupes)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
+ const el=$("#tv");if(dupes)toolsDupes(el,null);else if(!t)el.innerHTML='<p class="empty">Nothing here for your account.</p>';else if(!n||!n.online)el.innerHTML='<p class="empty">This device is asleep.</p>';else toolsLan(el)}
+// Cluster was a page of its own in 1.0.7: its links still open
+VIEWS.cluster=()=>location.replace("#/tools/cluster/"+(S.sub==="dupes"?"dupes":"lan"));
 function toolsNet(el,n){const others=S.site.nodes.filter(x=>x.id!==n.id&&x.online);
  // four boxes of one size (0.6.9): same height, the form on top, the buttons in one row, the result filling the rest
  el.innerHTML=`<div class="dgrid">
@@ -625,52 +636,56 @@ ACT.wolWakeDisable=async(id,b)=>{const kind=b.dataset.kind||"",mode=b.dataset.mo
 // and takes their game controllers, each one an Xbox controller here (play.go)
 const PLAY_HOURS=[[1,"1 hour"],[4,"4 hours"],[24,"1 day"],[72,"3 days"],[168,"7 days"]];
 // Activities › Play Together: pick which Windows PC shares (remembered), then that PC's links
-function actPlay(el){const pcs=S.site.nodes.filter(x=>x.os==="windows"&&can("remote.desktop",x.id));
+function actPlay(el){const ok=x=>x.os==="windows"&&can("remote.desktop",x.id),all=S.site.nodes,pcs=all.filter(ok);
  if(!pcs.length){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen with friends and takes their game controllers. No Windows PC of this cluster is one you may share.</p></section>`;return}
  let pick="";try{pick=localStorage.getItem("at_playpc")||""}catch(e){}
  const n=pcs.find(x=>x.id===pick)||pcs.find(x=>x.id===S.node)||pcs.find(x=>x.online)||pcs[0];
- el.innerHTML=`${pcs.length>1?`<div class="row" style="margin-bottom:12px"><label class="f">PC to play on<select id="plpc">${pcs.map(x=>`<option value="${esc(x.id)}"${x.id===n.id?" selected":""}>${esc(x.name)}${x.online?"":" (asleep)"}</option>`).join("")}</select></label></div>`:""}<div id="plv" class="col" style="gap:16px"></div>`;
- const sel=el.querySelector("#plpc");if(sel)sel.onchange=()=>{try{localStorage.setItem("at_playpc",sel.value)}catch(e){}actPlay(el)};
+ el.innerHTML=`<div class="row" style="margin-bottom:12px"><label class="f">PC that shares<select id="plpc">${all.map(x=>`<option value="${esc(x.id)}"${x.id===n.id?" selected":""}${ok(x)?"":" disabled"}>${esc(x.name)}${x.os!=="windows"?" (Windows PCs only)":!ok(x)?" (not allowed)":x.online?"":" (asleep)"}</option>`).join("")}</select></label></div><div id="plv" class="col" style="gap:16px"></div>`;
+ const sel=el.querySelector("#plpc");sel.onchange=()=>{try{localStorage.setItem("at_playpc",sel.value)}catch(e){}actPlay(el)};
  const v=el.querySelector("#plv");if(!n.online){v.innerHTML=`<section class="card"><p class="empty">${esc(n.name)} is asleep.</p></section>`;return}toolsPlay(v,n)}
 function toolsPlay(el,n){el.innerHTML='<section class="card"><p class="small muted"><span class="spin"></span> Loading…</p></section>';playDraw(el,n)}
 async function playDraw(el,n,err){if(!el.isConnected)return;if(n.os!=="windows"){el.innerHTML=`<section class="card"><h3>Play Together</h3><p class="small muted">Play Together shares a Windows PC's screen and takes your friends' game controllers. Choose a Windows PC above.</p></section>`;return}
  let r;try{r=await api("/api/play",undefined,undefined,n.id)}catch(e){el.innerHTML=`<section class="card"><p class="small crit">${esc(e.message)}</p></section>`;return}
- const links=r.links||[],mon=Math.max(1,r.monitors||1),cfg=can("devices.config",n.id);
+ const links=r.links||[],cfg=can("devices.config",n.id);
  el.innerHTML=`<section class="card"><h3>Play Together on ${esc(n.name)}</h3>
   <p class="small muted">Friends open a link in Chrome, Edge or Firefox, with nothing to install and no account. They see and hear ${esc(n.name)}'s screen and play on it with their own game controller (USB or Bluetooth on their computer), which appears here as an Xbox controller next to yours. The picture is the low-delay H.264 (Smooth, 60 fps). Their mouse and keyboard never reach this PC.</p>
+  <p class="small muted">Making a link opens the room's window, where you choose the screen or window to share and seat up to 3 friends. Closing that window ends the link and stops the sharing.</p>
   ${r.vigem?`<p class="small good">${svg("check",14)} Controllers ready: ViGEmBus is installed.</p>`:`<div class="row" style="gap:10px;margin:6px 0"><p class="small warn grow" style="margin:0">Guests' controllers need the free ViGEmBus driver on ${esc(n.name)} (Windows has no other way to add a controller). Without it they can only watch.</p>${r.vigemCan&&cfg?`<button class="btn sm pri" type="button" id="plvig">${svg("download",14)}Install ViGEmBus</button>`:`<span class="xs muted">${esc(r.vigemWhy||"Install it from github.com/nefarius/ViGEmBus/releases")}</span>`}</div><p class="xs muted hide" id="plvigst"></p>`}
   ${r.desktop?"":`<p class="small warn">Nobody is signed in to ${esc(n.name)}'s desktop, or the Action Tunnel tray app is not running there, so there is no screen to share yet.</p>`}
   <div class="row end" style="flex-wrap:wrap;gap:10px;margin-top:10px">
-   <label class="f">Who it's for (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Sam"></label>
-   <label class="f">Guests at once<select name="players"><option value="1">1 (player 2)</option><option value="2">2 (players 2–3)</option><option value="3">3 (players 2–4)</option></select></label>
+   <label class="f">Room name (optional)<input type="text" name="label" maxlength="60" placeholder="e.g. Friday racing"></label>
    <label class="f">Lasts<select name="hours">${PLAY_HOURS.map(x=>`<option value="${x[0]}"${x[0]===4?" selected":""}>${esc(x[1])}</option>`).join("")}</select></label>
-   ${mon>1?`<label class="f">Screen<select name="monitor">${Array.from({length:mon},(_,i)=>`<option value="${i}">Screen ${i+1}</option>`).join("")}</select></label>`:""}
-   <label class="f">Picture<select name="width"><option value="1280">1280 wide (weak connections)</option><option value="1920" selected>1920 wide</option><option value="2560">2560 wide</option></select></label>
+   <label class="f">Picture<select name="width"><option value="1280">1280 wide (weak connections)</option><option value="1920">1920 wide</option><option value="2560">2560 wide</option><option value="3840" selected>Full resolution (up to 4K)</option></select></label>
    <label class="f">Frame rate<select name="fps"><option value="60" selected>60 fps</option><option value="30">30 fps (weak connections)</option></select></label>
    <label class="f">Zero-account tunnel<select name="tunnel"><option value="none" selected>Off (direct link)</option><option value="cloudflare">Cloudflare Quick Tunnel (free, no port forward)</option><option value="localhostrun">localhost.run (slow fallback)</option></select></label></div>
   <p class="xs muted">The tunnel only carries the page and the start of the connection; the picture and the controllers go straight between the two computers (or through the Cluster Master's relay when the routers do not allow that), so it adds no delay to play. The controller is sent on its own channel that never resends or waits for lost packets; it stays encrypted, which costs microseconds.</p>
   <div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="plmk">${svg("link",16)}Make a Play Together link</button></div><p class="small crit${err?"":" hide"}" id="plerr">${esc(err||"")}</p><div id="plmade"></div></section>
-  ${links.length?`<section class="card"><div class="row between"><h3>Links in force</h3><button class="btn sm" type="button" id="plref">${svg("refresh",14)}Refresh</button></div><div class="col" style="gap:10px">${links.map(l=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(l.label||"Play Together link")}</span><span class="xs muted">${["until "+when(l.exp),l.guests.length+" of "+l.players+" in",l.tunnel?"through the tunnel":"",l.width+" wide, "+l.fps+" fps",l.uses?"used "+l.uses+"×":"","by "+l.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-plend="${esc(l.id)}" title="End the link: everyone in by it leaves">End</button></div>
-   ${l.guests.map(g=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(g.name)} <span class="xs muted">· player ${g.player} · ${g.connected?`playing${g.pads?" ("+g.pads+" controller updates)":" (no controller yet)"}`:"not connected"}</span></span><button class="btn sm ghost" type="button" data-plrm="${esc(g.sid)}">Remove</button></div>`).join("")}</div>`).join("")}</div></section>`:""}`;
+  ${links.length?`<section class="card"><div class="row between"><h3>Links in force</h3><button class="btn sm" type="button" id="plref">${svg("refresh",14)}Refresh</button></div><div class="col" style="gap:10px">${links.map(l=>`<div class="col" style="gap:4px"><div class="row nowrap" style="gap:8px"><div class="col grow" style="min-width:0"><span class="small ell">${esc(l.label||"Play Together link")}</span><span class="xs muted">${["until "+when(l.exp),l.guests.length+" of "+l.players+" in",l.tunnel?"through the tunnel":"",l.width+" wide, "+l.fps+" fps",l.uses?"used "+l.uses+"×":"","by "+l.by].filter(Boolean).map(esc).join(" · ")}</span></div><button class="btn sm ghost crit" type="button" data-plend="${esc(l.id)}" title="End the link: everyone in by it leaves">End</button>${liveCopy({url:l.url,token:l.token},"/guest/play?n="+encodeURIComponent(n.id))}<button class="btn sm" type="button" data-plwin="${esc(l.id)}">${svg("popout",14)}Room</button></div>
+   ${l.guests.map(g=>`<div class="row nowrap" style="gap:8px;padding-left:14px">${svg("user",14)}<span class="small ell grow">${esc(g.name)} <span class="xs muted">· ${g.player?"player "+g.player:"not seated"} · ${g.connected?`playing${g.pads?" ("+g.pads+" controller updates)":" (no controller yet)"}`:"not connected"}</span></span><button class="btn sm ghost" type="button" data-plrm="${esc(g.sid)}">Remove</button></div>`).join("")}</div>`).join("")}</div></section>`:""}`;
  const v=k=>{const x=el.querySelector(`[name="${k}"]`);return x?x.value:""};
  const del=async q=>{try{await api("/api/play?"+q,"DELETE",undefined,n.id);playDraw(el,n)}catch(e){playDraw(el,n,e.message)}};
  el.querySelectorAll("[data-plend]").forEach(b=>b.onclick=async()=>{if(!await confirmDo("End this Play Together link? Everyone who came in by it leaves.","End link",true))return;b.disabled=true;del("link="+encodeURIComponent(b.dataset.plend))});
  el.querySelectorAll("[data-plrm]").forEach(b=>b.onclick=()=>{b.disabled=true;del("guest="+encodeURIComponent(b.dataset.plrm))});
+ el.querySelectorAll("[data-plwin]").forEach(b=>b.onclick=()=>ACT.popOut("playhost/"+n.id+"/"+b.dataset.plwin));
  const rf=el.querySelector("#plref");if(rf)rf.onclick=()=>playDraw(el,n);
  const vg=el.querySelector("#plvig");if(vg)vg.onclick=async()=>{vg.disabled=true;const st=el.querySelector("#plvigst");st.classList.remove("hide");st.textContent="Starting…";
   try{await api("/api/deps/install","POST",{id:"vigembus"},n.id);for(let i=0;i<180;i++){await new Promise(z=>setTimeout(z,1500));const j=await api("/api/deps/install?id=vigembus",undefined,undefined,n.id);st.textContent=j.message||j.error||"Working…";
    if(j.state==="done"){toast(j.message||"ViGEmBus is installed",6000);playDraw(el,n);return}if(j.state==="error"){st.textContent=j.error||"The install failed";st.classList.add("crit");vg.disabled=false;return}}}
   catch(e){st.textContent=e.message;st.classList.add("crit");vg.disabled=false}};
  el.querySelector("#plmk").onclick=async e=>{const b=e.currentTarget,er=el.querySelector("#plerr");b.disabled=true;b.lastChild.textContent="Making…";er.classList.add("hide");
-  try{const tp=v("tunnel"),m=await api("/api/play","POST",{label:v("label").trim(),hours:+v("hours"),players:+v("players"),monitor:+(v("monitor")||0),width:+v("width"),fps:+v("fps"),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},n.id);
-   b.disabled=false;b.lastChild.textContent="Make a Play Together link";await playMade(el.querySelector("#plmade"),m,n)}
-  catch(x){er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a Play Together link"}}}
+  // the browser only lets a window open straight from the click: opened empty, filled when the link is made
+  const win=WV?null:window.open("","atplay_"+Date.now(),"popup,width=920,height=720");
+  try{const tp=v("tunnel"),m=await api("/api/play","POST",{label:v("label").trim(),hours:+v("hours"),width:+v("width"),fps:+v("fps"),tunnel:tp!=="none",tunnelProvider:tp!=="none"?tp:""},n.id);
+   b.disabled=false;b.lastChild.textContent="Make a Play Together link";
+   const route="playhost/"+n.id+"/"+m.id;if(win)win.location=location.href.split("#")[0]+"#/pop/"+route;else ACT.popOut(route);
+   await playDraw(el,n);await playMade(el.querySelector("#plmade"),m,n)}
+  catch(x){if(win)win.close();er.textContent=x.message;er.classList.remove("hide");b.disabled=false;b.lastChild.textContent="Make a Play Together link"}}}
 async function playMade(box,m,n){if(!m.url&&m.token&&qrOrigin())m.url=qrOrigin()+"/guest/play?n="+encodeURIComponent(n.id)+"#"+m.token; // no internet address: this page's own (works at home)
  if(!m.url){box.innerHTML=`<p class="small crit">${esc(m.warn||"No internet address is known for the cluster.")}</p>`;return}
  let qr="";try{qr=(await api("/api/site/qr?addr="+encodeURIComponent(m.url))).qr||""}catch(e){}
  box.innerHTML=`<div class="row" style="align-items:flex-start;gap:16px;flex-wrap:wrap;margin-top:12px">${qr?`<button class="qrbtn" type="button" data-act="qrZoom" data-arg="${esc(safeUrl(qr))}" title="Enlarge"><img src="${esc(safeUrl(qr))}" width="200" height="200" alt="QR code of the Play Together link"></button>`:""}
   <div class="col grow" style="gap:8px;min-width:220px;flex-basis:300px"><h4>Play Together link ready</h4>${copyField("Link",m.url,m.url)}
-  <p class="small">Send it to your friends. They open it in Chrome, Edge or Firefox on a computer with their controller plugged in, type a name and press a button on the controller. It works until ${esc(when(m.exp))}. Copy it now: it is shown only this once.</p>
+  <p class="small">Send it to your friends. They open it in Chrome, Edge or Firefox on a computer with their controller plugged in, type a name and press a button on the controller. It works while the room's window stays open, until ${esc(when(m.exp))} at most.</p>
   ${m.warn?`<p class="small warn">${esc(m.warn)}</p>`:""}<p class="xs muted">Their browser may warn about the certificate the first time; they can continue.</p>
   ${navigator.share?`<div><button class="btn sm" type="button" id="plshare">Share…</button></div>`:""}</div></div>`;
  const sh=box.querySelector("#plshare");if(sh)sh.onclick=()=>navigator.share({title:"Play Together",text:"Play with me: "+m.url}).catch(()=>{})}

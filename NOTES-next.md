@@ -1,5 +1,13 @@
 # Action Tunnel (next release)
 
+## Play Together: the room window
+- Making a link opens the room's window: pick a screen or a single window to share, and see four places. You are player 1; friends take the next open place with their first button press. **Edit** moves them (also to Unassigned), right-click removes them, and each shows the buttons pressed and their ping. Closing the window ends the link and stops the sharing.
+- The room window has the voice controls of the game's channel (join, hold to talk or open mic, mute).
+- A single window is captured by itself (Windows 10 1903 or newer), also while other windows cover it, and only its program's sound goes with it.
+- New links default to full resolution (up to 4K). "Who it's for" is now the room's name, shown as **Play Together - name**.
+- **PC that shares** is always shown, also with one Windows PC.
+- Voice, Watch Together and Play Together list the live guest links, with **Copy**.
+
 ## Wake, then install or index
 - **Wake › Install**, **Wake › Install › Sleep** and **Wake › Index** now run on the Cluster Master, not in the app. You can close the app or update the PC you are on; the steps go on, also after the Cluster Master restarts.
 - You get a notification when a step fails (did not wake, could not check, install failed, not put back to sleep).
@@ -13,8 +21,39 @@
 - Backups > Websites > **Browse and download**: opens Edge, Chrome, Brave or Chromium (your choice) on the computer you are using. Press **Download this page** on any page: it is saved as you see it, as its own transfer, with a panel showing progress, while you browse on. **Save now** on a website opens it there too; **In background** downloads it as before.
 - A saved copy's Videos page shows each video's size, largest first, and can be sorted.
 
+## PC backups: a default save folder
+- A new PC backup goes into **save folder / PC name**. Only the account that set it up, admins and the Master can see it, also after the backup job is deleted.
+- **Backups › Windows PCs** shows the default save folder, and admins can change it. Until one is set, the first backup an admin makes sets it.
+- Backups you set up before stay where they are and keep running there.
+- The folder picker is grouped into Drives, Folders, Whole user profiles and Already published, with an icon beside each.
+
+## Phone backup messages
+- Messages open much faster: the backup is read once and kept, without the MMS pictures the list never shows, and only the backup's message and contact folders are looked at.
+- Conversations come 50 to a page and a conversation's messages 100 to a page, newest first, with **Older** and **Newer**.
+- Going back from a conversation returns to the page and place you opened it from.
+- Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).
+- Messages and call log backups now save only what is new. Nothing is removed from the backup, also what you delete on the phone; the viewer shows all files as one list, and **Restore to this phone** reads them all. Copies made before stay and are part of the list.
+
+## Pop-out windows
+- The tabs of the popped-out **Transfers** window (Active, Saved and scheduled, PC backups, Done) can be selected again.
+- **Details** on a transfer opens again, in the pop-out, on Home and in the main window.
+- Buttons in a pop-out that lead to another page (Open Files, Open File Drop) now open it in the main window.
+
+## Phone Backup photos and videos
+- **Windows app:** clicking a picture or video in a phone backup now opens it in the app, with Left and Right for the next one and a Download button. It used to open a browser that said "Sign in first". The same viewer is used in the Linux app and in browsers.
+- **Android app:** tap a picture to view it, and pinch or double tap to zoom. Long press it for View, Download or Share.
+- **Android app:** tap a video to play it in the app, play it in another app, or download it.
+
 ## Play Together guest page
 - Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
 - The full screen tab is bigger and less see-through.
 - The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
 - Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).
+
+## Play Together: H.265, and one screen capture for everyone
+- Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
+- Everyone watching the same screen now shares one capture. Before, a second viewer could not capture it on the graphics card and fell back to a slower way.
+
+## Tools: Cluster
+- The Cluster page under Network & Apps is gone. **Tools** now has a **Cluster** tab beside the device tabs, with **Local Network Discovery** and **Duplicate files** (every published folder).
+- **Duplicate files** on a device's tab still searches only that device.

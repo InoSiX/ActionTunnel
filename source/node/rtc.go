@@ -69,12 +69,14 @@ type rtcSession struct {
 	// after 1.0.2 (Play Together): controllers on their own unordered, never-resent channel
 	// ("pad"), passed to the helper ahead of anything else; play: a guest (screen and
 	// controllers only, no mouse, keys or clipboard)
-	play   string // the Play Together guest's session id ("" for a signed-in viewer)
-	pad    chan []byte
-	padDC  *webrtc.DataChannel
-	padSeq [4]uint16
-	padHas [4]bool
-	padN   atomic.Int64 // controller packets passed on
+	play string // the Play Together guest's session id ("" for a signed-in viewer)
+	// the Play Together room's controller helper (playhost.go): no viewer, only pads and notes
+	onNote, onRumble func([]byte)
+	pad              chan []byte
+	padDC            *webrtc.DataChannel
+	padSeq           [4]uint16
+	padHas           [4]bool
+	padN             atomic.Int64 // controller packets passed on
 }
 
 var rtcSessions sync.Map // id -> *rtcSession
@@ -240,6 +242,7 @@ type rtcOfferIn struct {
 	Width    int    `json:"width"`
 	Quality  int    `json:"quality"`
 	Monitor  int    `json:"monitor"`
+	Window   int64  `json:"-"`        // Play Together: one window instead of a screen
 	Direct   bool   `json:"direct"`   // 0.7.1: never through the Cluster Master's relay (TURN)
 	Codec    string `json:"codec"`    // 0.9.3: "av1", "vp9", "vp8", "h264" (default) for the video track
 	H264Mode string `json:"h264Mode"` // "smooth" (constant fps) or "eco" (<=30 fps, change-driven)
@@ -275,7 +278,12 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 		return nil, 409, "nobody is signed in to the desktop, or the Action Tunnel tray app is not running there"
 	}
 	n := 0
-	rtcSessions.Range(func(_, _ any) bool { n++; return true })
+	rtcSessions.Range(func(_, v any) bool {
+		if v.(*rtcSession).pc != nil {
+			n++
+		}
+		return true
+	})
 	if n >= 4 {
 		return nil, 429, "four people are already viewing this screen"
 	}
@@ -408,6 +416,9 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	if play != "" {
 		ov["play"] = true
 	}
+	if in.Window != 0 {
+		ov["window"] = in.Window
+	}
 	if in.SoundOnly {
 		ov["soundOnly"] = true
 	}
@@ -420,14 +431,25 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			ov["ffmpeg"], ov["encoder"], ov["encArgs"] = a.ffmpegPath(), e, rtcEncoderArgs(e)
 		}
 	}
+	a.rtcStartCapture(s, ov, who, play)
+	// waited for last: the capture helper above starts while the addresses are still being found
+	gathered()
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
+}
+
+// rtcStartCapture starts the helper that captures (or, for a Play Together room, only takes
+// controllers) for a session.
+func (a *App) rtcStartCapture(s *rtcSession, ov map[string]any, who, play string) {
 	opts, _ := json.Marshal(ov)
 	a.mu.Lock()
 	port := a.node.Port
 	a.mu.Unlock()
 	rtcApp = a
 	// 0.7.0: the SYSTEM agent in the console session first (it reaches programs run as
-	// administrator and the sign-in screen); the tray app when the agent cannot start
-	if as := a.rtcAgentSession(); as >= 0 {
+	// administrator and the sign-in screen); the tray app when the agent cannot start.
+	// Play Together takes the tray app first: Windows captures a single window only for the
+	// signed-in user, and the voices to leave out of the sound play in that app.
+	if as := a.rtcAgentSession(); as >= 0 && (play == "" || !a.helper.connected()) {
 		s.mu.Lock()
 		s.session = as // 0.7.9: before the agent starts, so a quick agent is not refused
 		s.mu.Unlock()
@@ -493,9 +515,6 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 			s.close("the tray app did not answer")
 		}
 	}()
-	// waited for last: the capture helper above starts while the addresses are still being found
-	gathered()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 // rtcGathered waits for enough network addresses to answer with, not for every STUN and TURN
@@ -555,6 +574,10 @@ func (s *rtcSession) onPad(dc *webrtc.DataChannel, m webrtc.DataChannelMessage) 
 	switch d[0] {
 	case 'T':
 		dc.Send(d)
+	case 'Q': // a Play Together guest's measured ping (ms)
+		if s.play != "" && len(d) >= 3 {
+			playPing(s.play, int(d[1])|int(d[2])<<8)
+		}
 	case 'P':
 		if len(d) < 20 {
 			return
@@ -565,6 +588,11 @@ func (s *rtcSession) onPad(dc *webrtc.DataChannel, m webrtc.DataChannelMessage) 
 			return // late or a repeat
 		}
 		s.padHas[i], s.padSeq[i] = true, seq
+		if s.play != "" { // the room decides which controller this is (playhost.go)
+			playPad(s.play, d[:20])
+			s.padN.Add(1)
+			return
+		}
 		b := append([]byte(nil), d[:20]...)
 		select {
 		case s.pad <- b:
@@ -737,12 +765,20 @@ func (a *App) hRTCHelper(w http.ResponseWriter, r *http.Request) {
 			}
 			// after 1.0.2: a game made a controller rumble: [R][index][large][small] to the viewer
 			if len(msg) == 4 && msg[0] == 'R' {
+				if s.onRumble != nil {
+					s.onRumble(msg)
+					continue
+				}
 				s.mu.Lock()
 				pdc := s.padDC
 				s.mu.Unlock()
 				if pdc != nil && pdc.ReadyState() == webrtc.DataChannelStateOpen {
 					pdc.Send(msg)
 				}
+				continue
+			}
+			if s.onNote != nil && len(msg) > 0 && msg[0] == '{' {
+				s.onNote(msg)
 				continue
 			}
 			// 1.0.2: the PC's sound, one 20 ms Opus packet after an "A"

@@ -130,6 +130,13 @@ func TestPlayGuestJoin(t *testing.T) {
 	sum := sha256.Sum256([]byte("tok1"))
 	playHub.links["L1"] = &playLink{ID: "L1", Hash: hex.EncodeToString(sum[:]), Exp: time.Now().Add(time.Hour).Unix(), Players: 1, Width: 1920, FPS: 60}
 	playHub.Unlock()
+	playHub.links["L1"].Label = "Racing"
+	if c, m := playCall(t, a, "info", map[string]string{"token": "tok1"}); c != 200 || m["label"] != "Racing" {
+		t.Fatalf("info: %d %v", c, m)
+	}
+	if c, _ := playCall(t, a, "info", map[string]string{"token": "nope"}); c != 410 {
+		t.Fatalf("info with a wrong token: %d", c)
+	}
 	if c, _ := playCall(t, a, "join", map[string]string{"token": "nope", "name": "Sam"}); c != 410 {
 		t.Fatalf("wrong token: %d", c)
 	}
@@ -170,6 +177,59 @@ func TestPlayGuestJoin(t *testing.T) {
 	playHub.Unlock()
 	if n != 0 {
 		t.Fatalf("guests of an ended link stayed: %d", n)
+	}
+}
+
+// The room: first press takes the next open slot, the host can bench and swap, and a closed
+// host window ends the link.
+func TestPlayRoomSlots(t *testing.T) {
+	playHub.Lock()
+	defer playHub.Unlock()
+	l := &playLink{ID: "R1", Exp: time.Now().Add(time.Hour).Unix(), Created: time.Now().Unix()}
+	playHub.links, playHub.guests = map[string]*playLink{"R1": l}, map[string]*playGuest{}
+	a := &playGuest{sid: "a", link: "R1", joined: 1}
+	b := &playGuest{sid: "b", link: "R1", joined: 2}
+	playHub.guests["a"], playHub.guests["b"] = a, b
+	press := func(sid string, buttons byte) {
+		d := make([]byte, 20)
+		d[0], d[4] = 'P', buttons
+		playHub.Unlock()
+		playPad(sid, d)
+		playHub.Lock()
+	}
+	press("b", 0)
+	if b.slot != 0 {
+		t.Fatal("a resting controller took a slot")
+	}
+	press("b", 1)
+	press("a", 1)
+	if b.slot != 2 || a.slot != 3 {
+		t.Fatalf("slots by first press: b=%d a=%d", b.slot, a.slot)
+	}
+	playMoveLocked(l, a, 2)
+	if a.slot != 2 || b.slot != 3 {
+		t.Fatalf("swap: a=%d b=%d", a.slot, b.slot)
+	}
+	playMoveLocked(l, a, 0)
+	press("a", 1)
+	if a.slot != 0 {
+		t.Fatal("a benched guest was seated by a press")
+	}
+	now := time.Now()
+	if playHostGone(l, now) || !playHostGone(l, now.Add(playHostNever+time.Second)) {
+		t.Fatal("a window that never opened")
+	}
+	l.hostSeen, l.hostBusy = now, 1
+	if playHostGone(l, now.Add(time.Hour)) {
+		t.Fatal("ended while the window was asking")
+	}
+	l.hostBusy = 0
+	if !playHostGone(l, now.Add(playHostLost+time.Second)) {
+		t.Fatal("still open after the window went")
+	}
+	playEndLocked(l, "test")
+	if len(playHub.links) != 0 || len(playHub.guests) != 0 {
+		t.Fatal("the room did not empty")
 	}
 }
 

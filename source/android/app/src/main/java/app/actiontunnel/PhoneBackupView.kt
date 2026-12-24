@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -311,6 +310,7 @@ fun PhoneBackupViewer(dst: String, title: String, start: String = "home", onDone
 /** One kind's list: contacts, conversations (and a conversation), calls, apps, pictures or files. */
 @Composable
 fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread: (JSONObject) -> Unit) {
+    if (kind == "sms") { PhoneMessages(dst, ver, thread, onThread); return }
     var items by remember(kind) { mutableStateOf<List<JSONObject>?>(null) }
     var total by remember(kind) { mutableIntStateOf(0) }
     var snaps by remember(kind) { mutableStateOf(listOf<JSONObject>()) }
@@ -318,19 +318,18 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
     var shown by remember(kind) { mutableStateOf("") }
     var q by remember(kind) { mutableStateOf("") }
     var err by remember(kind) { mutableStateOf("") }
-    var view by remember { mutableStateOf<String?>(null) }
     var pickSnap by remember { mutableStateOf(false) }
-    val tk = thread?.s("address") ?: ""
-    LaunchedEffect(kind, file, tk, q, ver) {
+    LaunchedEffect(kind, file, q, ver) {
         items = null; err = ""
         try {
             val r = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=$kind&n=1000" + (if (file.isNotEmpty()) "&file=${enc(file)}" else "") +
-                (if (tk.isNotEmpty()) "&thread=${enc(tk)}" else "") + (if (q.isNotBlank()) "&q=${enc(q)}" else ""))
-            items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs(); shown = r.s("file")
+                (if (q.isNotBlank()) "&q=${enc(q)}" else ""))
+            items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs()
+            shown = r.optInt("together").let { if (it > 1) "$it backups together" else r.s("file") }
         } catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (thread == null) OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })
         if (snaps.size > 1 || shown.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("From " + shown, fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (snaps.size > 1) TextButton({ pickSnap = true }) { Text("Older copies (${snaps.size - 1})", fontSize = 12.sp) }
@@ -339,25 +338,16 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
         val l = items
         when {
             l == null -> Text("Loading…", color = muted())
-            l.isEmpty() -> Empty(if (kind in setOf("contacts", "sms", "calls", "apps") && snaps.isEmpty()) "Not in this backup. Turn it on under What to back up on the phone." else "Nothing here.")
+            l.isEmpty() -> Empty(if (kind in setOf("contacts", "calls", "apps") && snaps.isEmpty()) "Not in this backup. Turn it on under What to back up on the phone." else "Nothing here.")
             kind == "photos" || kind == "videos" -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(l.size, key = { l[it].s("path") }) { i ->
-                    val e = l[i]; val loc = dst + "/" + e.s("path")
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { if (isPicture(e.s("name"))) view = loc else Downloads.add(ctx = AppState.ctx, loc = loc, name = e.s("name"), size = e.l("size")) }, contentAlignment = Alignment.Center) {
-                        RemoteThumb(loc, Modifier.fillMaxSize())
-                    }
+                    PbMediaCell(dst, l[i])
                 }
             }
             else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(l.size) { i -> Box(Modifier.fillMaxWidth().tableRow(i)) { ItemRow(dst, kind, l[i], thread != null, onThread) } }
+                items(l.size) { i -> Box(Modifier.fillMaxWidth().tableRow(i)) { ItemRow(dst, kind, l[i]) } }
                 if (total > l.size) item { Text("Showing ${l.size} of $total. Search to find the rest.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(8.dp)) }
             }
-        }
-    }
-    view?.let { loc ->
-        Dialog({ view = null }, DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { view = null }, contentAlignment = Alignment.Center) { RemoteThumb(loc, Modifier.fillMaxSize(), full = true) }
         }
     }
     if (pickSnap) AppDialog({ pickSnap = false }, title = { Text("Copy to show") }, text = {
@@ -368,7 +358,7 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
 }
 
 @Composable
-private fun ItemRow(dst: String, kind: String, e: JSONObject, inThread: Boolean, onThread: (JSONObject) -> Unit) {
+private fun ItemRow(dst: String, kind: String, e: JSONObject) {
     val pad = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
     when (kind) {
         "contacts" -> Column(pad) {
@@ -382,23 +372,6 @@ private fun ItemRow(dst: String, kind: String, e: JSONObject, inThread: Boolean,
                 Text(cap(e.s("type")) + (if (e.s("name") != e.s("number") && e.s("number").isNotEmpty()) " · " + e.s("number") else "") + (if (e.l("duration") > 0) " · " + dur(e.l("duration")) else ""), fontSize = 12.sp, color = muted())
             }
             Text(whenStr(e.l("date")), fontSize = 12.sp, color = muted())
-        }
-        "sms" -> if (inThread) {
-            val out = e.b("out")
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (out) Arrangement.End else Arrangement.Start) {
-                Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant).padding(10.dp)) {
-                    if (e.s("body").isNotEmpty()) Text(e.s("body"), fontSize = 14.sp)
-                    e.a("media").strs().forEach { Text("[$it]", fontSize = 12.sp, color = muted()) }
-                    Text(whenStr(e.l("date")), fontSize = 10.sp, color = muted())
-                }
-            }
-        } else Row(pad.clickable { onThread(e) }, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(e.s("name").ifEmpty { e.s("address") }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text((if (e.b("out")) "You: " else "") + e.s("last"), fontSize = 13.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Column(horizontalAlignment = Alignment.End) { Text(ago(e.l("date")), fontSize = 11.sp, color = muted()); Text("${e.optInt("count")}", fontSize = 11.sp, color = muted()) }
         }
         "apps" -> Column(pad) {
             Text(e.s("name"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)

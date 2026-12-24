@@ -136,9 +136,9 @@ function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...sl
  const rows=sent.map(s=>`<div class="pad"><div class="grow"><div class="small"><b>Controller ${s.slot+1}</b></div><div class="xs muted">${name(s.g)}</div>
    ${s.g.mapping==="standard"?"":`<div class="xs warn">The browser does not know this controller's layout: set it with Configure buttons.</div>`}</div>
    ${l.length>1?`<button class="btn sm" type="button" data-drop="${s.g.index}">Stop</button>`:""}</div>`)
-  .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use too</button></div>`));
+  .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use this one</button></div>`));
  el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it. Browsers only show a controller after a button press.</p>`;
- el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(g)use(g)});
+ el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(!g)return;for(const i of [...slots.keys()]){off.add(i);drop(i)}use(g)}); // one person, one controller
  el.querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{off.add(+b.dataset.drop);drop(+b.dataset.drop)});
  PADMAP.hidden=!sent.length}
 // the drawing (and its Configure buttons) outlives the list's redraws; it shows the first one sent
@@ -150,6 +150,9 @@ const exitFs=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(
 addEventListener("keydown",e=>{if(e.key==="Escape")exitFs()});
 function cover(html,err){const c=$("#cover");if(!c)return;if(!html){c.hidden=true;return}c.hidden=false;c.innerHTML=html;if(err)c.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>connect())}
 
+// the room's name, when the host gave it one
+let ROOM="Play Together";
+function title(label){if(!label)return;ROOM="Play Together - "+label;document.title=ROOM;document.querySelectorAll("h1").forEach(h=>{if(h.textContent==="Play Together")h.textContent=ROOM})}
 function ask(why){const d=document.createElement("div");d.className="dlg";
  d.innerHTML=`<div><h1>Play Together</h1><p class="small muted" style="margin:0">${why?`<span class="crit">${esc(why)}</span><br>`:""}You are invited to play on someone's PC. You will see its screen and hear it, and your game controller works there as if it were plugged in. Nothing to install.</p>
  <label class="small" style="display:flex;flex-direction:column;gap:4px"><span class="muted">Your name</span><input type="text" id="nm" maxlength="40" value="${esc(ST.name)}" autocomplete="nickname"></label>
@@ -160,7 +163,7 @@ function ask(why){const d=document.createElement("div");d.className="dlg";
   catch(e){go.disabled=false;const p=d.querySelector("p");p.innerHTML=`<span class="crit">${esc(e.message)}</span>`}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
-function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. The PC's own controller is player 1, guests come next.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
+function start(){shell();const j=ST.j;title(j.label);document.querySelectorAll("h1").forEach(h=>h.textContent=ROOM);$("#sub").textContent=`On ${j.host} · you are ${j.name}. Press a button on your controller to take a place; the host can move you.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
 
 // ---------- the picture: drawn on a canvas, so no browser puts a video player on it ----------
 let view=null; // stops the picture that is being drawn
@@ -228,7 +231,7 @@ addEventListener("message",e=>{if(e.origin!==location.origin)return;const m=e.da
 const talkKey=down=>e=>{if(!e.repeat&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))toVoice({t:"at-voice-key",code:e.code,down})};
 addEventListener("keydown",talkKey(true));addEventListener("keyup",talkKey(false));
 
-// H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
+// H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;ST.last=null;if(old)try{old.close()}catch(_){}
  stopView();cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
@@ -236,11 +239,12 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onScreen;
  // the controller channel: unordered and never resent (lost = replaced by the next state)
  const pad=pc.createDataChannel("pad",{ordered:false,maxRetransmits:0});pad.binaryType="arraybuffer";ST.pad=pad;
- pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===84&&d.length>=9){const t=new DataView(e.data).getFloat64(1,true);ST.rtt=performance.now()-t;showLat()}
+ pad.onmessage=e=>{const d=new Uint8Array(e.data);if(d[0]===84&&d.length>=9){const t=new DataView(e.data).getFloat64(1,true);ST.rtt=performance.now()-t;showLat();
+   send(new Uint8Array([81,Math.min(9999,ST.rtt)&255,Math.min(9999,ST.rtt)>>8]).buffer)} // the host window shows each ping
   else if(d[0]===82&&d.length>=4)rumble(d[1],d[2],d[3])};
  pad.onopen=()=>{for(const s of slots.values())s.last=""}; // everything goes out again
  try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
-  if(caps&&tr.setCodecPreferences){const h=caps.codecs.filter(c=>/h264/i.test(c.mimeType)),o=caps.codecs.filter(c=>!/h264/i.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(_){}
+  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences([...caps.codecs].sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
@@ -252,17 +256,25 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
   if(s==="disconnected")cover(`<span class="spin"></span><span>Reconnecting…</span>`)};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
- try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp});ST.rid=a.id;if(pc!==ST.pc)return;await pc.setRemoteDescription({type:"answer",sdp:a.sdp})}
+ try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");voiceDraw(e.message);cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
  clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
+
+// Each guest gets H.265 when their browser offers it. Should it then show no picture (or the PC's
+// H.265 encoder fail, see onScreen), connect again asking for H.264.
+let noHevc=false;
+function useH264(){if(noHevc)return;noHevc=true;connect()}
+function watchHevc(pc){let waited=0;const t=setInterval(async()=>{if(pc!==ST.pc)return clearInterval(t);if(pc.connectionState!=="connected")return;
+ let n=0;try{(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0})}catch(_){return}
+ if(pc!==ST.pc||n>0)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}
 
 // the "screen" channel: notes (JSON) and, when the PC cannot send video, JPEG pictures in pieces
 let parts=[];
 function onScreen(e){if(typeof e.data==="string"){let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(m.error)cover(`<b>${esc(m.error)}</b><button class="btn pri" data-retry type="button">Reconnect</button>`,true);
   if(m.padError){ST.padErr=m.padError;showLat()}
-  if(m.perf)ST.perf=m.perf;return}
+  if(m.perf)ST.perf=m.perf;if(m.video==="jpeg"&&ST.codec==="h265")useH264();return}
  const d=new Uint8Array(e.data);parts.push(d.subarray(1));if(d[0]===1)return;
  const blob=new Blob(parts,{type:"image/jpeg"});parts=[];ST.jpegs=(ST.jpegs||0)+1;ST.jpegBytes=(ST.jpegBytes||0)+blob.size;
  createImageBitmap(blob).then(bm=>{if(!ST.video||!ST.drawn)paint(bm,bm.width,bm.height);bm.close()}).catch(()=>{})}
@@ -292,7 +304,7 @@ addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigato
 
 if(!TOKEN)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This link is not complete. Ask the person who sent it for the whole link.</p></div>`;
 else if(!window.RTCPeerConnection)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This browser cannot show the PC's screen. Use a recent Chrome, Edge or Firefox.</p></div>`;
-else ask()
+else{ask();API("info",{token:TOKEN}).then(j=>title(j.label)).catch(()=>{})}
 </script>
 <script>window.ATD&&ATD.foot("Play Together (guest)")</script>
 </body>

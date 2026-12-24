@@ -79,7 +79,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 			srcs = append(srcs, src{rr.ID, n.Name, rr.ID == a.node.NodeID || a.isOnline(rr.ID), ok})
 		}
 	}
-	hidden := a.hiddenRootsLocked(c.U)
+	hidden := a.hiddenBackupsLocked(c.U)
 	a.mu.Unlock()
 
 	out := []fileHit{}
@@ -92,7 +92,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 				if !ok || rest == "" {
 					return true
 				}
-				if underAny(hidden, s.id, e.P) {
+				if hidden(s.id, e.P) {
 					return true
 				}
 				name := path.Base(rest)

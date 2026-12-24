@@ -86,6 +86,8 @@ type UserRec struct {
 	Avatar string `json:"avatar,omitempty"`
 	// PhoneBackups (0.9.3): where this account's phones keep their backups, to look at them
 	PhoneBackups []PhoneBackupRef `json:"phoneBackups,omitempty"`
+	// PCBackups: the folders this account's PCs are backed up into (claimPCBackup)
+	PCBackups []string `json:"pcBackups,omitempty"`
 }
 
 type NodeRec struct {
@@ -289,6 +291,9 @@ type SiteSettings struct {
 	UpdateURL    string              `json:"updateUrl"`   // "" = the Action Tunnel GitHub project
 	UpdateToken  string              `json:"updateToken"` // read-only GitHub token, for a private repository
 	VPNOff       bool                `json:"vpnOff,omitempty"`
+	// PCBackupDir: the default save folder of PC backups; each PC gets a folder of its
+	// name in it, private to the account that set the backup up (userroles.go).
+	PCBackupDir string `json:"pcBackupDir,omitempty"`
 	// LaptopMaster (0.8.6): laptops may be the Cluster Master like any other device. Off,
 	// they take the relay and the Cluster Master roles only when no other device is on.
 	LaptopMaster bool `json:"laptopMaster,omitempty"`
