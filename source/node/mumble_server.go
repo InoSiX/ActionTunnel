@@ -55,6 +55,7 @@ const (
 	// The sharer's browser or phone leaves the voice chat's own sound out of it (no echo).
 	mShareAudio = 203
 	mVideoStats = 208 // a sharer's figures: [json] in, [session 4][json] out to its viewers
+	mVideoCodec = 209 // to a sharer: [1 byte] everyone watching plays H.265 (1) or not (0)
 	// chat messages carry an id (field usTextID) so an administrator can delete one.
 	// mTextIDs: from a client, empty: "I know ids"; to a sender: {1: id, 2: ref} for their own line.
 	// mTextDelete: {1: id}, from an administrator and on to everyone who knows ids.
@@ -106,6 +107,8 @@ type mumbleSess struct {
 	share      string               // 0.9.5: the codec of the screen they share, "" when not sharing
 	cam        bool                 // the picture shared is a webcam, not the screen
 	video      bool                 // 0.9.5: shows screen shares
+	hevc       bool                 // this session plays H.265 screen shares
+	toldHevc   bool                 // as a sharer: told that everyone watching does
 	textIDs    bool                 // knows chat message ids (can be told one was deleted)
 	vwait      map[uint32]bool      // sharers whose frames are skipped until their next keyframe
 	vkeyAt     map[uint32]time.Time // when a keyframe was last asked of a sharer for this viewer
@@ -195,12 +198,39 @@ func (ms *mumbleServer) vqueueLocked(o, from *mumbleSess, key bool, b []byte) {
 	if o.vwait[from.id] && !key {
 		return
 	}
+	if len(b) > 4 && b[4]&2 != 0 && !o.hevc { // H.265 still on its way to someone who cannot play it
+		o.vwait[from.id] = true
+		return
+	}
 	select {
 	case o.vout <- mframe(mVideo, b):
 		delete(o.vwait, from.id)
 	default:
 		o.vwait[from.id] = true
 		ms.askKeyLocked(o, from)
+	}
+}
+
+// videoCodecLocked tells each sharer whether H.265 will do: only while at least one person
+// watches and every one of them plays it. One stream goes to everyone, so one H.264-only viewer
+// makes it H.264 again; the sharer changes over in the stream, nobody reconnects.
+func (ms *mumbleServer) videoCodecLocked() {
+	for _, s := range ms.sess {
+		if s.share == "" {
+			s.toldHevc = false
+			continue
+		}
+		n, all := 0, true
+		for _, o := range ms.sess {
+			if o != s && o.ch == s.ch && o.video {
+				n++
+				all = all && o.hevc
+			}
+		}
+		if want := n > 0 && all; want != s.toldHevc {
+			s.toldHevc = want
+			s.queue(mVideoCodec, []byte{map[bool]byte{true: 1}[want]})
+		}
 	}
 }
 
@@ -596,6 +626,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 				continue
 			}
 			s.video = len(b) > 0 && b[0] == 1
+			s.hevc = len(b) > 1 && b[1] == 1
 			if s.video { // what is shared in their channel starts with a keyframe
 				for _, o := range ms.sess {
 					if o != s && o.ch == s.ch && o.share != "" {
@@ -604,6 +635,7 @@ func (ms *mumbleServer) serve(c net.Conn) {
 					}
 				}
 			}
+			ms.videoCodecLocked()
 			ms.mu.Unlock()
 		case mVideoKey:
 			if len(b) >= 4 {
@@ -775,6 +807,7 @@ func (ms *mumbleServer) videoStatsIn(s *mumbleSess, b []byte) {
 func (ms *mumbleServer) userChange(s *mumbleSess, b []byte) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	defer ms.videoCodecLocked()
 	target := s.id
 	for _, f := range pbRead(b) {
 		if f.n == 1 {
@@ -1089,6 +1122,7 @@ func (ms *mumbleServer) removeChannel(s *mumbleSess, b []byte) {
 
 // dropEmptyLocked removes temporary channels nobody is in (and that have no sub-channels).
 func (ms *mumbleServer) dropEmptyLocked() {
+	ms.videoCodecLocked() // someone left or was moved: who watches whom may have changed
 	for {
 		removed := false
 		for id, c := range ms.chans {

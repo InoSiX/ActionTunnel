@@ -156,6 +156,28 @@ func TestMumble095(t *testing.T) {
 	if binary.BigEndian.Uint32(f) != bob.session.Load() || f[4] != 1 || string(f[5:]) != "\x09\x09\x09" {
 		t.Fatalf("frame %x", f)
 	}
+	// H.265 only while everyone watching plays it
+	codec := func(want bool) bool {
+		return wait(func() bool {
+			gb.mu.Lock()
+			defer gb.mu.Unlock()
+			got := false
+			for _, m := range gb.msgs {
+				if m["t"] == "vcodec" {
+					got = m["hevc"] == true
+				}
+			}
+			return got == want
+		})
+	}
+	carol.send(mVideoWant, []byte{1, 1})
+	if !codec(true) {
+		t.Fatal("sharer not told that H.265 will do")
+	}
+	carol.send(mVideoWant, []byte{1, 0})
+	if !codec(false) {
+		t.Fatal("sharer not told to go back to H.264")
+	}
 	// the sharer's figures reach those who show the screen
 	bob.send(mVideoStats, []byte(`{"fps":30}`))
 	if !wait(has(gc, func(m map[string]any) bool {

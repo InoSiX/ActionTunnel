@@ -364,6 +364,8 @@ func (m *mumbleConn) reader() error {
 			if m.video.Load() && len(b) > 4 && json.Valid(b[4:]) {
 				m.out(map[string]any{"t": "vstats", "session": binary.BigEndian.Uint32(b), "s": json.RawMessage(append([]byte(nil), b[4:]...))})
 			}
+		case mVideoCodec:
+			m.out(map[string]any{"t": "vcodec", "hevc": len(b) > 0 && b[0] == 1})
 		case mVideoKey:
 			m.out(map[string]any{"t": "vkey"})
 		case mReject:
@@ -748,6 +750,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				Text     string          `json:"text"`
 				Channel  uint32          `json:"channel"`
 				On       bool            `json:"on"`
+				Hevc     bool            `json:"hevc"`    // "video": the page plays H.265
 				Stats    json.RawMessage `json:"s"`       // "vstats": a sharer's figures
 				Name     string          `json:"name"`    // mkchan (0.7.9)
 				Cam      bool            `json:"cam"`     // "share": the picture is a webcam
@@ -903,7 +906,7 @@ func (a *App) mumbleWS(w http.ResponseWriter, r *http.Request, resolve func(in m
 				if mc != nil {
 					mc.video.Store(in.On)
 					mc.shareAudio.Store(in.On && in.Audio)
-					mc.send(mVideoWant, []byte{map[bool]byte{true: 1, false: 0}[in.On]})
+					mc.send(mVideoWant, []byte{map[bool]byte{true: 1}[in.On], map[bool]byte{true: 1}[in.Hevc]})
 				}
 			case "vkey": // 0.9.5: a keyframe from that sharer, please
 				if mc != nil && in.Session != 0 {

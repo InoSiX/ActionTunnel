@@ -143,6 +143,7 @@ object VoiceScreenShare {
             dup = d
             running = true
             announced = true
+            sendingHevc = false
             val label = ENGINES.firstOrNull { it.first == engine }?.second ?: engine
             main.post { active = true; err = ""; inUse = "$label · ${d.w}×${d.h}" + if (d.hardware) "" else " · software encoder" }
             NativeVoice.send(jobj("t" to "share", "name" to codecName))
@@ -158,11 +159,23 @@ object VoiceScreenShare {
         if (payload.size + 2 > MAX_PACKET_BYTES) { requestKeyFrame(); return }
         val pkt = ByteArray(payload.size + 2)
         pkt[0] = 0x10
-        pkt[1] = if (key) 1 else 0
+        // a key frame says which format this and the following pictures are (it changes mid-share)
+        if (key) sendingHevc = ScreenDup.startsWithParams(payload, "h265")
+        pkt[1] = ((if (key) 1 else 0) or (if (sendingHevc) 2 else 0)).toByte()
         System.arraycopy(payload, 0, pkt, 2, payload.size)
         NativeVoice.sendVoice(pkt)
         statFrames.incrementAndGet(); statBytes.addAndGet(pkt.size.toLong())
         if (key) lastKeyAt = System.currentTimeMillis()
+    }
+
+    @Volatile private var sendingHevc = false
+
+    /** Everyone watching plays H.265, or no longer: the encoder changes, the share goes on. */
+    fun useHevc(on: Boolean) {
+        val d = dup ?: return
+        if (!running) return
+        val o = optsFor(VoiceCfg.shareEngine)
+        d.change(if (on && ScreenDup.encoders(MediaFormat.MIMETYPE_VIDEO_HEVC).any { it.hw }) o.copy(codec = "h265", bitrate = o.bitrate * 13 / 20) else o)
     }
 
     /** The figures of what is being sent, as the remote screen shows them. */
@@ -178,9 +191,9 @@ object VoiceScreenShare {
         val want = optsFor(VoiceCfg.shareEngine).fps
         val lim = if (NativeVoice.queued() > 1_500_000) "net" else if (fps < want * 0.8) "still" else ""
         val w = d.w; val h = d.h
-        NativeVoice.send(jobj("t" to "vstats", "s" to jobj("codec" to codecName, "w" to w, "h" to h,
+        NativeVoice.send(jobj("t" to "vstats", "s" to jobj("codec" to if (sendingHevc) "hvc1" else codecName, "w" to w, "h" to h,
             "fps" to (fps * 10).roundToInt() / 10.0, "want" to want, "bytes" to bytes.roundToInt(), "lim" to lim)))
-        val line = shareStatLine(codecName, w, h, "sending ${fps.roundToInt()}/$want fps", bytes, shareLimit(lim))
+        val line = shareStatLine(if (sendingHevc) "hvc1" else codecName, w, h, "sending ${fps.roundToInt()}/$want fps", bytes, shareLimit(lim))
         main.post { if (running) stats = line }
     }
 

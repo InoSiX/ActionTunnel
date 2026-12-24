@@ -43,7 +43,63 @@ namespace ActionTunnel.Desktop
 
         public void KeyFrame()
         {
-            try { enc?.KeyFrame(); } catch { }
+            try { enc?.KeyFrame(); zc?.KeyFrame(); } catch { }
+        }
+
+        // H.265 where everyone watching plays it (the page passes the server's word on): the same
+        // zero-copy encoder as the remote screen; H.264 again when that stops or it cannot open
+        volatile bool wantHevc;
+        bool hevcFailed;
+        volatile ZeroCopyH264 zc;
+
+        public void SetHevc(bool on) { wantHevc = on; }
+
+        static bool IsHevcKey(byte[] f)
+        {
+            for (int i = 0; i + 3 < f.Length; i++)
+            {
+                if (f[i] != 0 || f[i + 1] != 0 || f[i + 2] != 1) continue;
+                int nt = (f[i + 3] >> 1) & 0x3F;
+                if (nt == 32 || (nt >= 16 && nt <= 21)) return true;
+                if (nt < 16) return false;
+                i += 3;
+            }
+            return false;
+        }
+
+        void CloseHevc()
+        {
+            var z = zc; zc = null;
+            try { z?.Dispose(); } catch { }
+        }
+
+        // one turn of H.265; false: H.264 takes this turn
+        bool HevcStep(DxgiCapture dx, Rectangle bounds, int w, int h, int intervalMs, ref DateTime lastKey)
+        {
+            if (!wantHevc || hevcFailed) { CloseHevc(); return false; }
+            var z = zc;
+            if (z != null && (z.W != w || z.H != h || z.Bounds != bounds)) { CloseHevc(); z = null; }
+            if (z == null)
+            {
+                // Windows duplicates a screen once per process: let go of the H.264 path's hold first
+                try { enc?.Dispose(); } catch { }
+                enc = null;
+                try { dx.Dispose(); } catch { }
+                int monitor = Math.Max(0, Array.FindIndex(Screen.AllScreens, s => s.Primary));
+                z = ZeroCopyH264.Open(bounds, monitor, w, h, fps, (int)(bitrate * 0.65), true, out _, 75, true);
+                if (z == null) { hevcFailed = true; return false; }
+                zc = z;
+                lastKey = DateTime.UtcNow;
+            }
+            if ((DateTime.UtcNow - lastKey).TotalSeconds >= 4.0) { z.KeyFrame(); lastKey = DateTime.UtcNow; }
+            if (z.Capture(false, 2, true) < 0) { CloseHevc(); hevcFailed = true; return false; }
+            foreach (var f in z.TakeAsync(intervalMs).GetAwaiter().GetResult())
+            {
+                if (stopping) break;
+                if (f.Length == 0 || f.Length > 1_000_000) continue;
+                if (!sendFrame("vshare:f:" + (IsHevcKey(f) ? "3" : "2") + ":" + Convert.ToBase64String(f))) { z.KeyFrame(); break; }
+            }
+            return true;
         }
 
         public void Stop()
@@ -94,6 +150,13 @@ namespace ActionTunnel.Desktop
                     double sc = bounds.Width > maxWidth ? (double)maxWidth / bounds.Width : 1.0;
                     int w = Math.Max(2, ((int)Math.Round(bounds.Width * sc)) & ~1);
                     int h = Math.Max(2, ((int)Math.Round(bounds.Height * sc)) & ~1);
+
+                    if (announced && HevcStep(dx, bounds, w, h, intervalMs, ref lastKey))
+                    {
+                        int rest = intervalMs - (int)(DateTime.UtcNow - t0).TotalMilliseconds;
+                        if (rest > 1) Thread.Sleep(rest);
+                        continue;
+                    }
 
                     if (enc == null || enc.W != w || enc.H != h)
                     {
@@ -179,6 +242,7 @@ namespace ActionTunnel.Desktop
             finally
             {
                 stopped = true;
+                CloseHevc();
                 try { dx.Dispose(); } catch { }
                 try { enc?.Dispose(); } catch { }
                 enc = null;
