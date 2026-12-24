@@ -203,13 +203,14 @@ object RtcPrefs {
     private val p get() = AppState.ctx.getSharedPreferences("rtc", Context.MODE_PRIVATE)
     var q: String get() = p.getString("q", "m") ?: "m"; set(v) { p.edit().putString("q", v).apply() }
     /**
-     * After 1.0.3, the picture: "vs" H.264 Smooth (the default, as in a phone's browser), "hs" H.265 Smooth
-     * (the PC's graphics card and this phone both have it), "av1", "vp9", "vp8" (ffmpeg on the PC), "p" JPEG
-     * pictures. Until 1.0.3 "codec" held "" for H.264 sent only when the screen changed.
+     * After 1.0.3, the picture: "vs" H.264 Smooth, "hs" H.265 Smooth (the default where
+     * the PC's graphics card and this phone both have it), "av1", "vp9", "vp8" (ffmpeg on the PC), "p" JPEG
+     * pictures.
      */
     var vcodec: String
-        get() = p.getString("vcodec", null) ?: when (val old = p.getString("codec", "") ?: "") { "p", "av1", "vp9", "vp8" -> old; else -> "hs" }
-        set(v) { p.edit().putString("vcodec", v).apply() }
+        // "vcodec2": choices saved before are dropped once, so H.265 Smooth is the default again
+        get() = p.getString("vcodec2", null) ?: "hs"
+        set(v) { p.edit().putString("vcodec2", v).apply() }
     /** After 1.0.3, the frame rate: "60" steady 60 (default), "eco" steady 30, "saver" only when the screen changes (up to 30), "auto" by quality. */
     var rate: String get() = p.getString("rate", "60") ?: "60"; set(v) { p.edit().putString("rate", v).apply() }
     fun h264Mode() = when (rate) { "60", "eco" -> "smooth"; "saver" -> "eco"; else -> "" }

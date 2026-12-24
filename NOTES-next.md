@@ -69,4 +69,4 @@
 
 ## Remote screen keeps your codec choice (Windows app)
 - With **Graphics card decodes video** on, the codec, picture size, sound and other choices made in a screen window are now kept. Before, the next window put the old ones back, which also stopped it from opening in H.265.
-- A codec saved earlier is still used once: choose **H.265 · Smooth** one time and it stays.
+- Remote screens start in **H.265 · Smooth** wherever both ends can do it. Codecs saved before this update are cleared once; what you choose afterwards stays.
