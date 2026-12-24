@@ -118,3 +118,13 @@ func TestWebsiteQuestionOverPageAsksPerson(t *testing.T) {
 		t.Fatalf("status %q, asked %d times", st, asked)
 	}
 }
+
+func TestSortableVideos(t *testing.T) {
+	out := string(sortableVideos([]byte(`<ol><li><video src="Videos/a.mp4"></video><a href="Videos/a.mp4">a.mp4</a></li><li><a href="x/b%20c.webm">b c.webm</a></li></ol>`),
+		func(rel string) int64 { return map[string]int64{"Videos/a.mp4": 5, "x/b c.webm": 900}[rel] }))
+	for _, want := range []string{`data-size="5"`, `data-size="900"`, "at-videos-sort", "largest first"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+}

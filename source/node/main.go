@@ -831,6 +831,8 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/websites", site("", a.hWebsites))
 	m.HandleFunc("POST /api/websites", site("files.transfer", a.hWebsiteSave))
 	m.HandleFunc("DELETE /api/websites", site("files.transfer", a.hWebsiteDel))
+	m.HandleFunc("GET /api/webbrowse", site("", a.hBrowseInfo)) // Browse and download (webbrowse.go)
+	m.HandleFunc("POST /api/webbrowse", site("files.transfer", a.hBrowseOpen))
 	m.HandleFunc("GET /api/websites/userscripts", site("", a.hUserScripts)) // userscript.go
 	m.HandleFunc("POST /api/websites/userscripts", site("scripts.edit", a.hUserScriptsSave))
 	m.HandleFunc("GET /api/websites/filters", site("", a.hWebFilters))

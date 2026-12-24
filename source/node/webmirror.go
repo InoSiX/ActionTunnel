@@ -677,7 +677,15 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
 	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
-	if !j.Direct {
+	if j.Capture != "" { // 1.0.7: a page sent from the browsing window
+		c := takeCapture(j.Capture, j.Owner)
+		if c == nil {
+			finish("failed", "the page is no longer held (Action Tunnel restarted); press Download on it again")
+			return
+		}
+		c.attach(m)
+		defer m.closeBrowser()
+	} else if !j.Direct {
 		if name, err := m.openBrowser(); err != nil {
 			if j.Assist {
 				finish("failed", "there is no window to open the page in on "+j.NodeName+": "+err.Error()+". Choose a Windows or Linux PC with Edge or Chrome in Download with")
@@ -1959,6 +1967,16 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		}
 		body := enhanceSavedHTMLFull(raw, crel, siteHost, dirLister(st, cleanRel(l.Path)), readJS, hidden, blockedScripts, allowPopups, fallbackVideos)
 		body = injectUserScripts(body, a.userScripts())
+		if strings.EqualFold(crel, "Videos.html") {
+			body = sortableVideos(body, func(rel string) int64 {
+				if jp, ok := joinWebCopyPath(l.Path, rel); ok {
+					if fe, err := st.Stat(jp); err == nil && !fe.Dir {
+						return fe.Size
+					}
+				}
+				return 0
+			})
+		}
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(body)), 10))
 		if r.Method != http.MethodHead {

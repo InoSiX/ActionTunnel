@@ -48,11 +48,19 @@ import (
 // findBrowser: a Chromium-based browser on this device, or "".
 // ACTIONTUNNEL_BROWSER names one explicitly (tests, unusual installs).
 func findBrowser() string {
+	if l := installedBrowsers(); len(l) > 0 {
+		return l[0]
+	}
+	return ""
+}
+
+// installedBrowsers: every browser of the Chromium family found here, the preferred first.
+func installedBrowsers() []string {
 	if p := os.Getenv("ACTIONTUNNEL_BROWSER"); p != "" {
 		if fileExists(p) {
-			return p
+			return []string{p}
 		}
-		return ""
+		return nil
 	}
 	cands := []string{}
 	if runtime.GOOS == "windows" {
@@ -71,12 +79,13 @@ func findBrowser() string {
 		}
 		cands = append(cands, "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", "/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge")
 	}
+	found := []string{}
 	for _, p := range cands {
 		if fileExists(p) {
-			return p
+			found = append(found, p)
 		}
 	}
-	return ""
+	return found
 }
 
 var browserCache struct {
@@ -286,10 +295,28 @@ var browserProfileMu sync.Mutex
 // with a kept profile, so sites see the same browser come back with its cookies (and any "you
 // are human" pass the person gave it). Where no window can be shown (a service with nobody
 // signed in, a Linux device without a display) it runs headless as before.
-func startBrowser(path string) (*cdpBrowser, error) {
+func startBrowser(path string) (*cdpBrowser, error) { return startBrowserFor(path, "") }
+
+// startBrowserFor with a browse id starts the window a person browses in (webbrowse.go): an
+// ordinary one, on screen, with web security on and a kept profile of its own per browser.
+func startBrowserFor(path, browse string) (*cdpBrowser, error) {
 	window := canShowBrowserWindow()
 	b := &cdpBrowser{pending: map[int64]chan cdpMsg{}, subs: map[string]func(string, json.RawMessage){}, closed: make(chan struct{}), window: window, hw: deviceHWInfo()}
 	args := func(profileBase string) []string {
+		if browse != "" {
+			b.dir = filepath.Join(profileBase, "ActionTunnel", "Browse", browse)
+			os.MkdirAll(b.dir, 0o700)
+			os.Remove(filepath.Join(b.dir, "DevToolsActivePort"))
+			a := []string{"--remote-debugging-port=0", "--remote-allow-origins=http://127.0.0.1", "--user-data-dir=" + b.dir,
+				"--no-first-run", "--no-default-browser-check", "--disable-background-mode"}
+			if browseHeadlessOK {
+				a = append(a, "--headless=new")
+				if os.Geteuid() == 0 {
+					a = append(a, "--no-sandbox")
+				}
+			}
+			return append(a, "about:blank")
+		}
 		if profileBase != "" && browserProfileMu.TryLock() {
 			b.dir, b.unlock = filepath.Join(profileBase, "ActionTunnel", "Website browser"), browserProfileMu.Unlock
 			os.MkdirAll(b.dir, 0o700)
@@ -356,7 +383,7 @@ func startBrowser(path string) (*cdpBrowser, error) {
 		b.Close()
 		return nil, err
 	}
-	if !window || strings.Contains(ver.UserAgent, "Headless") {
+	if browse == "" && (!window || strings.Contains(ver.UserAgent, "Headless")) {
 		// headless says so in its user agent; replace it and populate full userAgentMetadata
 		// so navigator.userAgentData and Sec-CH-UA* headers remain intact and consistent
 		ua := strings.Replace(ver.UserAgent, "HeadlessChrome", "Chrome", 1)
@@ -500,6 +527,7 @@ func (b *cdpBrowser) closeTabs(ctx context.Context) {
 // ---------- tabs ----------
 
 type cdpTab struct {
+	hook    func(method string, p json.RawMessage) // told of events after they are recorded
 	b       *cdpBrowser
 	session string
 	mu      sync.Mutex
@@ -578,6 +606,9 @@ func (t *cdpTab) event(method string, p json.RawMessage) {
 	if method == "Fetch.requestPaused" { // the answer is a call, which the reader must not wait for
 		go t.paused(p)
 		return
+	}
+	if t.hook != nil {
+		defer t.hook(method, p) // runs once the lock below is let go
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -891,6 +922,13 @@ func staticPage(dom []byte) []byte {
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
+			for c := n.FirstChild; c != nil; {
+				next := c.NextSibling
+				if c.Type == html.ElementNode && getAttr(c, "id") == "at-browse-ui" {
+					n.RemoveChild(c)
+				}
+				c = next
+			}
 			switch {
 			case n.Data == "html":
 				setAttr(n, "data-at-static", "1")
@@ -1093,6 +1131,7 @@ func (b *browserBody) Close() error { return nil }
 
 // mirrorBrowser: the browser a website backup runs through.
 type mirrorBrowser struct {
+	live     *browseCapture // the job saves a page captured from the browsing window
 	close    sync.Once
 	b        *cdpBrowser
 	page     *cdpTab // pages are opened here, one at a time
@@ -1116,7 +1155,7 @@ func (mb *mirrorBrowser) ensureDownloadOrigin(ref string) {
 	origin := strings.ToLower(ru.Scheme + "://" + ru.Host)
 	mb.dlMu.Lock()
 	defer mb.dlMu.Unlock()
-	if mb.dlOrigin == origin {
+	if mb.live != nil || mb.dlOrigin == origin {
 		return
 	}
 	ctx, cancel := context.WithTimeout(mb.ctx, 45*time.Second)
@@ -1187,7 +1226,9 @@ func (m *mirror) closeBrowser() {
 	if m.br != nil {
 		m.br.close.Do(func() {
 			m.br.cancel()
-			m.br.b.Close()
+			if m.br.b != nil {
+				m.br.b.Close()
+			}
 		})
 	}
 }
@@ -1202,6 +1243,9 @@ func (m *mirror) browserLoad(u *url.URL) (*browserPage, error) {
 		return p, nil
 	}
 	mb.cmu.Unlock()
+	if mb.live != nil {
+		return nil, errors.New("only the page that was on screen is saved")
+	}
 	mb.pageMu.Lock()
 	defer mb.pageMu.Unlock()
 	ctx, cancel := context.WithTimeout(mb.ctx, 3*time.Minute)
@@ -1282,6 +1326,9 @@ func (m *mirror) get(u *url.URL, page bool) (*http.Response, error) {
 			m.mu.Unlock()
 		}
 		return &http.Response{StatusCode: p.status, Header: h, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body)), Request: &http.Request{URL: p.final}}, nil
+	}
+	if m.br.live != nil {
+		return m.br.live.fetch(m, u)
 	}
 	ref := m.refOf(u)
 	m.br.ensureDownloadOrigin(ref)
