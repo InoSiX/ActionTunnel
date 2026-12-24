@@ -38,3 +38,7 @@
 - The full screen tab is bigger and less see-through.
 - The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
 - Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).
+
+## Play Together: H.265, and one screen capture for everyone
+- Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
+- Everyone watching the same screen now shares one capture. Before, a second viewer could not capture it on the graphics card and fell back to a slower way.

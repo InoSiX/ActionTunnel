@@ -10,7 +10,7 @@ package main
 //
 //	guest's browser ──join, offer (the link's page; through the front door, the cluster's internet
 //	                  name or a zero-account tunnel, passed on to the PC)──▶ the PC's service
-//	guest's browser ◀══ WebRTC: H.264 Smooth picture + sound; "pad" channel ══▶ the PC's service
+//	guest's browser ◀══ WebRTC: H.265 or H.264 Smooth picture + sound; "pad" channel ══▶ the PC's service
 //	                                     ──▶ tray helper ──▶ ViGEmBus (virtual Xbox controller)
 //
 // Controller delay is what matters most, so the controller has its own data channel that is
@@ -339,6 +339,7 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 	var in struct {
 		Token, Name, SID, SDP string
 		Direct                bool
+		NoHEVC                bool // this guest's browser could not show the H.265 it offered
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -426,8 +427,15 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 			v.(*rtcSession).close("the guest reconnected")
 		}
 		cur := true
+		// each guest has a connection and an encoder of their own, so each gets the best codec
+		// their browser offers: rtcOpen falls back to H.264 when the browser or this PC has no
+		// H.265 (which also cannot show all screens at once)
+		codec := "h265"
+		if in.NoHEVC || lk.Monitor < 0 {
+			codec = "h264"
+		}
 		res, code, msg := a.rtcOpen(rtcOfferIn{SDP: in.SDP, FPS: lk.FPS, Width: lk.Width, Quality: 70, Monitor: lk.Monitor,
-			Window: lk.Window, Direct: in.Direct, Codec: "h264", H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
+			Window: lk.Window, Direct: in.Direct, Codec: codec, H264Mode: "smooth", Cursor: &cur, Audio: true}, name, in.SID)
 		if code != 0 {
 			fail(w, code, msg)
 			return
