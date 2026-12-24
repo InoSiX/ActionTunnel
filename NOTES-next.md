@@ -14,3 +14,9 @@
 - Going back from a conversation returns to the page and place you opened it from.
 - Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).
 - Messages and call log backups now save only what is new. Nothing is removed from the backup, also what you delete on the phone; the viewer shows all files as one list, and **Restore to this phone** reads them all. Copies made before stay and are part of the list.
+
+## Play Together guest page
+- Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
+- The full screen tab is bigger and less see-through.
+- The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
+- Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).
