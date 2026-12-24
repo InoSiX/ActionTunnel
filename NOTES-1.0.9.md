@@ -31,3 +31,7 @@
 ## USB over IP
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
+
+## Watch Together and Play Together guest pages
+- The two pages opened from an invite link now put shared things in the same place: **Leave** top right; **Mute** and **Full screen** under the picture; **Voice** at the top of the side column (same width, same buttons); the join and "you left" cards look and sit the same.
+- Play Together: "Sound on/off" now reads **Mute/Unmute**, and the "you left" card has **Join again**.

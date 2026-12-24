@@ -19,7 +19,9 @@ h1{font-size:19px;margin:2px 0}.muted{color:var(--muted)}.small{font-size:13px}.
 input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:9px;height:38px;padding:0 11px;width:100%}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.grow{flex:1;min-width:0}
 .g{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:12px}
-.vw{position:relative;flex:0 0 auto;width:var(--w,min(1164px,calc(100vw - 336px)));max-width:100%}
+.top{display:flex;align-items:center;gap:8px;max-width:1376px;margin:0 auto 10px}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vw{flex:0 0 auto;width:var(--w,min(1044px,calc(100% - 332px)));max-width:100%}.box{position:relative}
+.bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:8px 2px}
 .stage{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
 .stage canvas{width:100%;height:100%;object-fit:contain;background:#000}
 /* the video element only feeds the canvas where the browser cannot hand out frames: no player is ever shown */
@@ -34,9 +36,9 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .rs[data-d^=n][data-d$=w]{left:-5px;top:-5px}.rs[data-d=ne]{right:-5px;top:-5px}.rs[data-d=sw]{left:-5px;bottom:-5px}.rs[data-d=se]{right:-5px;bottom:-5px}
 .rs[data-d=se]::after{content:"";position:absolute;right:7px;bottom:7px;width:9px;height:9px;border-right:2px solid #fff;border-bottom:2px solid #fff;opacity:.6}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin-top:6px}.kv span:nth-child(odd){color:var(--muted)}
-.voice{padding:0;overflow:hidden}.voice .hd{padding:10px 14px 0}.voice iframe{width:100%;height:260px;border:0;display:block;background:transparent;color-scheme:dark light}.voice iframe.tall{height:min(560px,80vh)}
+.card.voice{padding:0;overflow:hidden}.hd{padding:6px 10px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}.voice iframe{width:100%;height:260px;border:0;display:block;background:transparent;color-scheme:dark light}.voice iframe.tall{height:min(560px,80vh)}
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
-.side{display:flex;flex-direction:column;gap:10px;flex:0 0 300px;max-width:100%}
+.side{display:flex;flex-direction:column;gap:10px;flex:0 0 320px;max-width:100%}
 .pad{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:7px 8px}
 .fsw{display:none;position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:5;flex-direction:column;align-items:center}
 .stage:fullscreen>.fsw{display:flex}.stage:fullscreen .hud{top:8px}
@@ -45,8 +47,9 @@ input[type=text]{font:inherit;color:var(--text);background:var(--raised);border:
 .fsd{display:flex;flex-direction:column;gap:10px;width:min(280px,90vw);padding:12px;background:var(--card);color:var(--text);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px}
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;max-width:460px;width:100%;display:flex;flex-direction:column;gap:12px}
-.lat{font-variant-numeric:tabular-nums}
-@media (max-width:900px){.vw{width:var(--w,100%)}.side{flex:1 1 100%}}
+.lat{font-variant-numeric:tabular-nums}.card.lone{max-width:460px;margin:8vh auto 0;padding:20px}
+@media (max-width:900px){.vw{width:var(--w,100%)}.side{flex:1 1 100%}.voice iframe{height:290px}}
+@media (max-width:480px){.bar .btn.sm{padding:0 8px;font-size:12px}}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}@keyframes sp{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -103,25 +106,25 @@ function rumble(slot,large,small){for(const s of slots.values())if(s.slot===slot
  try{if(!large&&!small){v.reset&&v.reset();return}v.playEffect("dual-rumble",{startDelay:0,duration:1000,strongMagnitude:large/255,weakMagnitude:small/255}).catch(()=>{})}catch(_){}}}
 
 // ---------- the page ----------
-function shell(){$("#app").innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:10px"><div><h1>Play Together</h1><div class="small muted" id="sub">Joining…</div></div>
- <div class="row"><button class="btn sm" id="bfs" type="button">Full screen</button><button class="btn sm" id="bmute" type="button">Sound on</button><button class="btn sm" id="bleave" type="button">Leave</button></div></div>
- <div class="g"><div class="vw" id="vw"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
+function shell(){$("#app").innerHTML=`<div class="top"><div class="grow"><h1 class="ell">Play Together</h1><div class="xs muted" id="sub">Joining…</div></div><button class="btn sm" id="bleave" type="button">Leave</button></div>
+ <div class="g"><div class="vw" id="vw"><div class="box"><div class="stage" id="stage"><canvas id="cv"></canvas><audio id="aud" autoplay></audio>
  <div class="hud" id="hud" title="Drag to move" hidden></div><div class="cover" id="cover"><span class="spin"></span><span>Connecting…</span></div>
- <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Sound on</button>
+ <div class="fsw" id="fsw"><div class="fsd" id="fsd" hidden role="dialog" aria-label="Full screen controls"><button class="btn pri" id="fsexit" type="button">Exit full screen</button><button class="btn" id="fsmute" type="button">Mute</button>
  <label class="chk"><input type="checkbox" id="fshud"><span>Show quality metrics</span></label>
  <label class="chk" data-voice hidden><input type="checkbox" id="fsmic"><span>Mute my microphone</span></label><label class="chk" data-voice hidden><input type="checkbox" id="fsopen"><span>Open microphone</span></label>
  <button class="btn" id="fsleave" type="button">Leave</button></div>
  <button class="fstab" id="fstab" type="button" aria-label="Full screen controls" title="Full screen controls" aria-expanded="false"><svg width="28" height="16" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5l5 5 5-5"/></svg></button></div></div>
  ${["n","s","e","w","nw","ne","sw","se"].map(d=>`<div class="rs" data-d="${d}" title="Drag to resize, double-click to reset"></div>`).join("")}</div>
- <div class="side"><section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
+ <div class="bar"><span class="grow"></span><button class="btn sm" id="bmute" type="button">Mute</button><button class="btn sm" id="bfs" type="button">Full screen</button></div></div>
+ <div class="side"><section class="card voice" id="voice"></section>
+ <section class="card"><b>Your controllers</b><div id="pads" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div><div id="padmap"></div>
  <label class="row small" style="flex-wrap:nowrap;margin-top:8px"><input type="checkbox" id="bg"><span>Keep sending when not focused</span></label><div class="xs warn" id="bgw" style="margin-top:4px" hidden></div></section>
- <section class="card voice" id="voice"></section>
  <section class="card small"><b>Quality</b><div class="kv" id="qual"><span>Picture</span><span>—</span></div></section>
  <section class="card small"><b>Delay</b><div class="lat" id="lat" style="margin-top:4px">—</div>
  <p class="xs muted" style="margin:8px 0 0">Your controller goes on its own channel that never resends or reorders packets, so a lost packet costs nothing: the next one (sent at once and at least every 50 ms) replaces it. It is encrypted, as everything in WebRTC is: that adds microseconds, not milliseconds. Your keyboard and mouse stay with you; only controllers reach the PC.</p></section></div></div>`;
  $("#bfs").onclick=()=>{const s=$("#stage");if(document.fullscreenElement)exitFs();else if(s.requestFullscreen)s.requestFullscreen().catch(()=>{})};
  $("#bleave").onclick=leave;
- const a=$("#aud"),bm=$("#bmute");const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Sound off":"Sound on"};bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted)a.play().catch(()=>{});snd()};a.onvolumechange=snd;snd();
+ const a=$("#aud"),bm=$("#bmute");const snd=()=>{bm.textContent=$("#fsmute").textContent=a.muted?"Unmute":"Mute"};bm.onclick=$("#fsmute").onclick=()=>{a.muted=!a.muted;if(!a.muted)a.play().catch(()=>{});snd()};a.onvolumechange=snd;snd();
  const drawer=on=>{$("#fsd").hidden=!on;$("#fsw").classList.toggle("open",on);$("#fstab").setAttribute("aria-expanded",on)};
  $("#fstab").onclick=()=>drawer($("#fsd").hidden);$("#fsexit").onclick=()=>{drawer(false);exitFs()};$("#fsleave").onclick=()=>{exitFs();leave()};
  document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)drawer(false)});
@@ -137,7 +140,7 @@ function drawPads(){const el=$("#pads");if(!el)return;const l=pads(),sent=[...sl
    ${s.g.mapping==="standard"?"":`<div class="xs warn">The browser does not know this controller's layout: set it with Configure buttons.</div>`}</div>
    ${l.length>1?`<button class="btn sm" type="button" data-drop="${s.g.index}">Stop</button>`:""}</div>`)
   .concat(l.filter(g=>!slots.has(g.index)).map(g=>`<div class="pad"><div class="grow"><div class="small muted">Not sent</div><div class="xs muted">${name(g)}</div></div><button class="btn sm" type="button" data-use="${g.index}">Use this one</button></div>`));
- el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it. Browsers only show a controller after a button press.</p>`;
+ el.innerHTML=rows.join("")||`<p class="small muted" style="margin:0">Plug in a controller (USB or Bluetooth) and press any button on it. Browsers only show a controller after a button press. The host can move you to another place.</p>`;
  el.querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>{const g=pads().find(x=>x.index===+b.dataset.use);if(!g)return;for(const i of [...slots.keys()]){off.add(i);drop(i)}use(g)}); // one person, one controller
  el.querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{off.add(+b.dataset.drop);drop(+b.dataset.drop)});
  PADMAP.hidden=!sent.length}
@@ -153,17 +156,18 @@ function cover(html,err){const c=$("#cover");if(!c)return;if(!html){c.hidden=tru
 // the room's name, when the host gave it one
 let ROOM="Play Together";
 function title(label){if(!label)return;ROOM="Play Together - "+label;document.title=ROOM;document.querySelectorAll("h1").forEach(h=>{if(h.textContent==="Play Together")h.textContent=ROOM})}
-function ask(why){const d=document.createElement("div");d.className="dlg";
- d.innerHTML=`<div><h1>Play Together</h1><p class="small muted" style="margin:0">${why?`<span class="crit">${esc(why)}</span><br>`:""}You are invited to play on someone's PC. You will see its screen and hear it, and your game controller works there as if it were plugged in. Nothing to install.</p>
- <label class="small" style="display:flex;flex-direction:column;gap:4px"><span class="muted">Your name</span><input type="text" id="nm" maxlength="40" value="${esc(ST.name)}" autocomplete="nickname"></label>
- <div class="row" style="justify-content:flex-end"><button class="btn pri" id="go" type="button">Join</button></div></div>`;
- document.body.appendChild(d);const nm=d.querySelector("#nm"),go=d.querySelector("#go");nm.focus();
+const lone=(html)=>`<div class="card lone">${html}</div>`; // join, left and error cards: where Watch Together has them
+function ask(){const d=$("#app");
+ d.innerHTML=lone(`<h1>Play Together</h1><p class="small muted">You are invited to play on someone's PC. You will see its screen and hear it, and your game controller works there as if it were plugged in. Nothing to install: type your name and join.</p>
+ <div class="row" style="margin-top:12px;flex-wrap:nowrap"><input type="text" id="nm" maxlength="40" placeholder="Your name" aria-label="Your name" value="${esc(ST.name)}" autocomplete="nickname"><button class="btn pri" id="go" type="button">Join</button></div>
+ <p class="crit small" id="jerr"></p>`);
+ const nm=d.querySelector("#nm"),go=d.querySelector("#go");nm.focus();
  const join=async()=>{const name=nm.value.trim();if(!name){nm.focus();return}go.disabled=true;
-  try{const j=await API("join",{token:TOKEN,name,sid:ST.sid});ST.sid=j.sid;ST.name=j.name;ST.j=j;sessionStorage.setItem("at_play_sid",j.sid);localStorage.setItem("at_play_name",name);d.remove();start()}
-  catch(e){go.disabled=false;const p=d.querySelector("p");p.innerHTML=`<span class="crit">${esc(e.message)}</span>`}};
+  try{const j=await API("join",{token:TOKEN,name,sid:ST.sid});ST.sid=j.sid;ST.name=j.name;ST.j=j;sessionStorage.setItem("at_play_sid",j.sid);localStorage.setItem("at_play_name",name);start()}
+  catch(e){go.disabled=false;d.querySelector("#jerr").textContent=e.message}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
-function start(){shell();const j=ST.j;title(j.label);document.querySelectorAll("h1").forEach(h=>h.textContent=ROOM);$("#sub").textContent=`On ${j.host} · you are ${j.name}. Press a button on your controller to take a place; the host can move you.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
+function start(){shell();const j=ST.j;title(j.label);document.querySelectorAll("h1").forEach(h=>h.textContent=ROOM);$("#sub").textContent=`On ${j.host} · you are ${j.name}.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
 
 // ---------- the picture: drawn on a canvas, so no browser puts a video player on it ----------
 let view=null; // stops the picture that is being drawn
@@ -215,7 +219,7 @@ addEventListener("resize",placeHud);document.addEventListener("fullscreenchange"
 const VC={on:false,left:false};
 const toVoice=m=>{const f=$("#vframe");if(f&&f.contentWindow)f.contentWindow.postMessage(m,location.origin)};
 function voiceDraw(err){const el=$("#voice");if(!el)return;VC.on=false;document.querySelectorAll("[data-voice]").forEach(x=>x.hidden=true);
- el.innerHTML=`<div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><b>Voice</b><button class="btn sm pri" type="button" id="vj">Connect to voice</button><span class="xs muted">Talk with the people in this game. Your browser asks to use the microphone.</span>${err?`<span class="xs crit">${esc(err)}</span>`:""}</div>`;
+ el.innerHTML=`<div class="hd">Voice</div><div style="padding:10px;display:flex;flex-direction:column;gap:8px"><button class="btn sm pri" type="button" id="vj">🎙 Connect to voice</button><p class="xs muted" style="margin:0">Talk with the people in this game. Your browser will ask to use the microphone.</p>${err?`<p class="xs crit" style="margin:0">${esc(err)}</p>`:""}</div>`;
  $("#vj").onclick=()=>{VC.left=false;voiceJoin()}}
 async function voiceJoin(){const el=$("#voice");if(!el||VC.on)return;VC.on=true;
  try{const t=await API("voice",{sid:ST.sid});
@@ -248,7 +252,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;ST.video=false;S
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
-  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Sound off"});return}
+  if(e.track.kind==="audio"){const a=$("#aud");a.srcObject=new MediaStream([e.track]);a.play().catch(()=>{a.muted=true;$("#bmute").textContent="Unmute"});return}
   ST.video=true;showTrack(e.track)};
  pc.onconnectionstatechange=()=>{const s=pc.connectionState;if(pc!==ST.pc)return;
   if(s==="connected"){ST.up=true;clearTimeout(ST.giveUp);stayAwake();if(ST.drawn)cover("");else cover(`<span class="spin"></span><span>Connected, waiting for the picture…</span>`)}
@@ -299,11 +303,11 @@ function showLat(){showQual();const el=$("#lat");if(!el)return;const r=ST.rtt,c=
 
 async function leave(){try{if(ST.pad&&ST.pad.readyState==="open")for(const s of slots.values())send(packet(s.slot,++s.seq,null,true))}catch(_){}
  try{await API("leave",{sid:ST.sid})}catch(_){}try{ST.pc&&ST.pc.close()}catch(_){}ST.pc=null;ST.sid="";stopView();if(lock)lock.release().catch(()=>{});sessionStorage.removeItem("at_play_sid");
- $("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>You left the game</h1><p class="small muted">Open the link again to come back.</p></div>`}
+ $("#app").innerHTML=lone(`<h1>Play Together</h1><p>You left the game.</p><button class="btn" type="button" id="again">Join again</button>`);$("#again").onclick=()=>location.reload()}
 addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigator.sendBeacon("/api/guest/play/leave?n="+encodeURIComponent(NODE),new Blob([JSON.stringify({sid:ST.sid})],{type:"application/json"}))});
 
-if(!TOKEN)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This link is not complete. Ask the person who sent it for the whole link.</p></div>`;
-else if(!window.RTCPeerConnection)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This browser cannot show the PC's screen. Use a recent Chrome, Edge or Firefox.</p></div>`;
+if(!TOKEN)$("#app").innerHTML=lone(`<h1>Play Together</h1><p class="small muted">This link is incomplete. Ask for a new one.</p>`);
+else if(!window.RTCPeerConnection)$("#app").innerHTML=`<div class="card lone"><h1>Play Together</h1><p class="small muted">This browser cannot show the PC's screen. Use a recent Chrome, Edge or Firefox.</p></div>`;
 else{ask();API("info",{token:TOKEN}).then(j=>title(j.label)).catch(()=>{})}
 </script>
 <script>window.ATD&&ATD.foot("Play Together (guest)")</script>
