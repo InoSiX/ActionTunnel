@@ -62,23 +62,34 @@ const roleName=r=>ROLE_NAMES[r]||cap(r||"custom");
 // accounts from before roles keep what they have until a role is picked (admins stay admins)
 const startRole=u=>u.role==="admin"?"admin":u.roles2&&ROLE_NAMES[u.role]?u.role:"custom";
 function permEditor(u){const groups={};permDefs().forEach(p=>(groups[p.Group]=groups[p.Group]||[]).push(p));const nodes=S.site.nodes;
- const val=k=>{const l=(u.perms||{})[k];if(!l||!l.length)return"";if(l.includes("*"))return"*";return l.length===1?l[0]:"custom:"+l.join(",")};
+ // a permission that is per device can be "Chosen devices"; waking also covers devices without the app
+ const list=k=>(u.perms||{})[k]||[];
+ const val=k=>{const l=list(k);if(!l.length)return"";return l.includes("*")?"*":"some"};
+ const targets=k=>nodes.map(n=>[n.id,n.name]).concat(k==="power.wake"?(S.site.wakeDevices||[]).map(d=>[d.id,d.name+" (wake only)"]):[]);
  const roles=[["viewer","Viewer (look only)"],["member","Member"],["power","Power User"]].concat(S.me.master||u.role==="admin"?[["admin","Admin"]]:[]).concat([["custom","Custom"]]);
- return `<div class="col" style="gap:4px">${fieldHTML({key:"role",label:"Role",type:"select",value:startRole(u),options:roles})}<p class="xs muted">What the role includes is locked on. Turn on anything else this account needs.</p></div>
- <div class="perm-grid" id="perms">${Object.entries(groups).map(([g,ps])=>`<h4>${esc(g)}</h4>`+ps.map(p=>{const v=val(p.Key);return `<span>${esc(p.Label)}</span><select data-perm="${esc(p.Key)}" style="width:auto;min-height:34px"><option value="">Off</option><option value="*" ${v==="*"?"selected":""}>All devices</option>${nodes.map(n=>`<option value="${esc(n.id)}" ${v===n.id?"selected":""}>Only ${esc(n.name)}</option>`).join("")}${v.startsWith("custom:")?`<option value="${esc(v)}" selected>${v.split(",").length} devices</option>`:""}</select>`}).join("")).join("")}</div>
+ return `<div class="col" style="gap:4px">${fieldHTML({key:"role",label:"Role",type:"select",value:startRole(u),options:roles})}<p class="xs muted">What the role includes is locked on, but can be limited to chosen devices. Turn on anything else this account needs.</p></div>
+ <div class="perm-grid" id="perms">${Object.entries(groups).map(([g,ps])=>`<h4>${esc(g)}</h4>`+ps.map(p=>{const v=val(p.Key),some=perDevice(p.Key);return `<span>${esc(p.Label)}</span><select data-perm="${esc(p.Key)}" style="width:auto;min-height:34px"><option value="">Off</option><option value="*" ${v==="*"||v&&!some?"selected":""}>All devices</option>${some?`<option value="some" ${v==="some"?"selected":""}>Chosen devices…</option>`:""}</select>${some?`<div class="permdevs hide" data-devs="${esc(p.Key)}">${targets(p.Key).map(([id,name])=>`<label class="chk"><input type="checkbox" value="${esc(id)}" ${v==="some"&&list(p.Key).includes(id)?"checked":""}><span>${esc(name)}</span></label>`).join("")}</div>`:""}`}).join("")).join("")}</div>
  <h4 class="small muted" style="margin-top:10px">Folders this user may open</h4><div class="col" id="ufolders">${folderChecks(u)}</div>
  <h4 class="small muted" style="margin-top:10px">Storage connections</h4><div class="perm-grid" id="ustore">${(S.site.storage||[]).map(s=>`<span>${esc(s.name)} <span class="muted xs">${esc(s.type)}</span></span><select data-store="${esc(s.id)}" style="width:auto;min-height:34px"><option value="">No access</option><option value="r" ${(u.storage||{})[s.id]==="r"||(u.storage||{})["*"]==="r"?"selected":""}>Read</option><option value="rw" ${(u.storage||{})[s.id]==="rw"||(u.storage||{})["*"]==="rw"?"selected":""}>Read and write</option></select>`).join("")||'<span class="small muted">No storage connections yet.</span>'}</div>`}
 function permDefs(){return (S.users&&S.users.permDefs)||S.site.permDefs||[]}
 function folderChecks(u){const list=u.folders||[],all=list.includes("*"),ro=(u.perms||{})["folders.ro"]||[];let h=`<label class="chk"><input type="checkbox" data-folder="*" ${all?"checked":""}><span>All published folders</span></label>`;
  S.site.nodes.forEach(n=>(n.folders||[]).forEach(f=>{const k=n.id+":"+f;h+=`<div class="row nowrap" style="margin-left:24px;gap:12px"><label class="chk grow"><input type="checkbox" data-folder="${esc(k)}" ${all||list.includes(k)?"checked":""}><span>${esc(n.name)} / ${esc(f)}</span></label><label class="chk"><input type="checkbox" data-ro="${esc(k)}" ${ro.includes(k)?"checked":""}><span class="xs muted">View only</span></label></div>`}));return h}
-function readPermEditor(d){const perms={};d.querySelectorAll("[data-perm]").forEach(s=>{const v=s.value;if(!v)return;perms[s.dataset.perm]=v.startsWith("custom:")?v.slice(7).split(","):[v]});
+function readPermEditor(d){const perms={};d.querySelectorAll("[data-perm]").forEach(s=>{const k=s.dataset.perm,v=s.value;if(!v)return;
+  if(v!=="some"){perms[k]=[v];return}
+  const ids=[...d.querySelectorAll(`[data-devs="${k}"] input:checked`)].map(x=>x.value);
+  if(!ids.length)throw new Error("Choose at least one device for “"+((permDefs().find(p=>p.Key===k)||{}).Label||k)+"”.");perms[k]=ids});
  const fAll=d.querySelector('[data-folder="*"]').checked;const folders=fAll?["*"]:[...d.querySelectorAll("[data-folder]")].filter(x=>x.checked&&x.dataset.folder!=="*").map(x=>x.dataset.folder);
  const ro=[...d.querySelectorAll("[data-ro]")].filter(x=>x.checked).map(x=>x.dataset.ro);if(ro.length)perms["folders.ro"]=ro;
  const storage={};d.querySelectorAll("[data-store]").forEach(s=>{if(s.value)storage[s.dataset.store]=s.value});return {perms,folders,storage,role:d.querySelector("[name=role]").value,roles2:true}}
+const perDevice=k=>/^(files|metrics|procs|services|power|remote)\./.test(k); // as userroles.go
 // picking a role starts over from its baseline; opening an account only locks what the role includes
-function bindRole(d){const sel=d.querySelector("[name=role]"),vpn=d.querySelector("[name=vpn]");
- const apply=reset=>{const base=(S.users.roles||{})[sel.value]||[];d.querySelectorAll("[data-perm]").forEach(s=>{const has=base.includes(s.dataset.perm);if(has)s.value="*";else if(reset&&sel.value!=="custom")s.value="";s.disabled=has});
+function bindRole(d){const showDevs=s=>{const box=d.querySelector(`[data-devs="${s.dataset.perm}"]`);if(box)box.classList.toggle("hide",s.value!=="some")};const sel=d.querySelector("[name=role]"),vpn=d.querySelector("[name=vpn]");
+ const apply=reset=>{const base=(S.users.roles||{})[sel.value]||[];d.querySelectorAll("[data-perm]").forEach(s=>{const k=s.dataset.perm,has=base.includes(k),some=perDevice(k);
+   // what the role includes is locked on; a per-device one can still be limited to chosen devices
+   if(has&&(reset||s.value!=="some"))s.value="*";else if(!has&&reset&&sel.value!=="custom")s.value="";
+   s.querySelector('[value=""]').disabled=has;s.disabled=has&&!some;showDevs(s)});
   if(reset&&sel.value!=="custom"){const all=d.querySelector('[data-folder="*"]');if(sel.value==="admin")d.querySelectorAll("[data-folder]").forEach(x=>x.checked=true);else if(all.checked)d.querySelectorAll("[data-folder]").forEach(x=>x.checked=false);if(vpn)vpn.checked=sel.value!=="viewer"}};
+ d.querySelectorAll("[data-perm]").forEach(s=>s.addEventListener("change",()=>showDevs(s)));
  sel.onchange=()=>apply(true);apply(false)}
 // a new account starts as a Member with no folders picked
 const newAccount=()=>{const u={role:"member",roles2:true,perms:{},folders:[],storage:{},status:"active"};((S.users.roles||{}).member||[]).forEach(p=>u.perms[p]=["*"]);return u};

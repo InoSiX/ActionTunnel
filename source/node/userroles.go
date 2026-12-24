@@ -49,6 +49,17 @@ func grantsAdmin(k string) bool {
 	return strings.HasPrefix(k, "users.") || strings.HasPrefix(k, "devices.") || k == "backups.all"
 }
 
+// perDevice: permissions that are asked about one device at a time, so an account can have
+// them on some devices only, also when its role includes them.
+func perDevice(k string) bool {
+	area, _, _ := strings.Cut(k, ".")
+	switch area {
+	case "files", "metrics", "procs", "services", "power", "remote":
+		return true
+	}
+	return false
+}
+
 // cleanPerms keeps the known permissions of a role editor's request, adds the role's
 // baseline, and marks the record. old is what the account had: someone who is not the
 // master may keep an account's management permissions but not add any.
@@ -65,7 +76,10 @@ func cleanPerms(in map[string][]string, role string, roles2, master bool, old ma
 	}
 	if roles2 {
 		for _, p := range defaultRoles()[role] {
-			out[p] = []string{"*"}
+			// a chosen list of devices narrows what the role gives; nothing chosen means all
+			if !perDevice(p) || len(out[p]) == 0 {
+				out[p] = []string{"*"}
+			}
 		}
 		out[roleMark] = []string{"*"}
 	}

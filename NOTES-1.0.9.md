@@ -17,6 +17,8 @@
 
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.
+- Device permissions (wake, files, monitoring, processes, services, power) can be limited to chosen devices, including ones a role includes. Devices added later are not in a chosen list.
+- Android: waking asks the cluster before the phone sends its own wake packet, so a permission just taken away applies even if the screen is out of date. With no answer from the cluster, the last saved permissions decide.
 
 ## Older versions
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.
