@@ -33,6 +33,10 @@ VIEWS.phone=async V=>{await rtcDcProbe;const dev=POP?POP.arg:S.sub,d=(S.site.dev
  let cfg={iceServers:[]};try{cfg=await api("/api/rtc/config")}catch(e){}
  try{cfg.phoneH265=(await api("/api/phonertc/caps?dev="+encodeURIComponent(dev))).h265}catch(e){}
  rtcWindow({id:"p:"+dev,name:d.name.split(" (")[0]},cfg,null,true,dev)};
+// after 1.0.7: codecs saved before are dropped once: a stale one (the hardware-decoding pop-out
+// could not save a new choice) kept H.265 Smooth from being the default. Choices made now stay.
+try{if(!localStorage.getItem("at_rtc265")){const v=JSON.parse(localStorage.getItem("at_rtc")||"{}");if(v.codec){delete v.codec;localStorage.setItem("at_rtc",JSON.stringify(v))}
+ localStorage.removeItem("at_rtcphone");localStorage.setItem("at_rtc265","1")}}catch(e){}
 // 0.9.3: the picture choices: the video codecs this PC sends (cfg.codecs) that this browser decodes
 // after 1.0.4: H.265 in the Windows app. WebView2's WebRTC receiver crashes on an H.265 track, so
 // the app takes the frames on a data channel, decodes them with WebCodecs and feeds the <video>
