@@ -377,9 +377,10 @@ ACT.fview=(a,b)=>{const i=+b.dataset.pane;
  let v=document.getElementById("fviewer");if(v)v.remove();v=document.createElement("div");v.id="fviewer";v.setAttribute("role","dialog");v.setAttribute("aria-label","Viewer");v.tabIndex=-1;document.body.appendChild(v);
  const src=e=>"/api/fs/read?preview=1&loc="+encodeURIComponent(joinLoc(P.loc,e.name));
  const show=()=>{const e=list[k],kind=fkind(e.name);
-  v.innerHTML=`<div class="fvtop"><span class="ell"><b>${esc(e.name)}</b> <span class="muted small">${k+1} of ${list.length} · ${bytes(e.size)}</span></span><span class="row nowrap" style="gap:4px"><a class="btn sm ghost" href="${src(e).replace("preview=1&","")}" download="${esc(e.name)}" title="Download">${svg("download",16)}</a><button class="btn sm ghost" data-fv="x" aria-label="Close">${svg("x",18)}</button></span></div>
+  v.innerHTML=`<div class="fvtop"><span class="ell"><b>${esc(e.name)}</b> <span class="muted small">${k+1} of ${list.length} · ${bytes(e.size)}</span></span><span class="row nowrap" style="gap:4px"><a class="btn sm ghost" href="${src(e).replace("preview=1&","")}" download="${esc(e.name.split("/").pop())}" title="Download">${svg("download",16)}</a><button class="btn sm ghost" data-fv="x" aria-label="Close">${svg("x",18)}</button></span></div>
    <div class="fvbody">${kind==="image"?`<img src="${src(e)}" alt="${esc(e.name)}">`:kind==="video"?`<video src="${src(e)}" controls autoplay playsinline></video>`:`<audio src="${src(e)}" controls autoplay></audio>`}</div>
    ${list.length>1?`<button class="fvnav prev" data-fv="p" aria-label="Previous">${svg("back",28)}</button><button class="fvnav next" data-fv="n" aria-label="Next">${svg("back",28)}</button>`:""}`;
+  const im=v.querySelector(".fvbody img,.fvbody video");if(im)im.onerror=()=>{v.querySelector(".fvbody").innerHTML='<p style="color:#eee">This file can\'t be shown here. Use the download button above.</p>'};
   // the next picture loads ahead
   const nx=list[(k+1)%list.length];if(nx&&fkind(nx.name)==="image"){const im=new Image();im.src=src(nx)}};
  const close=()=>{v.remove();removeEventListener("keydown",key,true)};
