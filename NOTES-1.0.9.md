@@ -17,6 +17,7 @@
 
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.
+- Device permissions (wake, files, monitoring, processes, services, power) can be limited to chosen devices, including ones a role includes. Devices added later are not in a chosen list.
 
 ## Older versions
 - A device still on 1.0.3 or earlier shows no warning of its own: update it first. A revoked one locks itself as soon as the other devices run this version.
