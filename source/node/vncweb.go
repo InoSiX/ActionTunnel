@@ -79,7 +79,9 @@ func (a *App) vncOwnScreen(c *Ctx, mode string) (io.ReadWriteCloser, error) {
 	near, far := net.Pipe()
 	go a.auditLog(c, "remote.desktop", "Action Tunnel VNC ("+mode+") in the browser from "+c.IP, true)
 	go func() {
-		if err := vncServeConn(bufConn{far, bufio.NewReader(far)}, mode, "", true, nil); err != nil {
+		seen, gone := vncWatch(bufConn{far, bufio.NewReader(far)}, c.Name)
+		defer gone()
+		if err := vncServeConn(seen, mode, "", true, nil); err != nil {
 			logf("VNC: browser viewer from %s: %v", c.IP, err)
 		}
 		far.Close()

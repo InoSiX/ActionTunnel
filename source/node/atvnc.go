@@ -220,7 +220,9 @@ func (a *App) vncServeTunnel(w http.ResponseWriter, r *http.Request, c *Ctx) boo
 	vncB.last = last
 	vncB.Unlock()
 	logf("VNC: viewer from %s (%s)", c.IP, mode)
-	err = vncServeConn(bufConn{conn, rw.Reader}, mode, "", true, onShown)
+	seen, gone := vncWatch(bufConn{conn, rw.Reader}, c.Name)
+	err = vncServeConn(seen, mode, "", true, onShown)
+	gone()
 	conn.Close()
 	if err != nil && !strings.Contains(err.Error(), "closed") && err.Error() != "EOF" {
 		logf("VNC: viewer from %s: %v", c.IP, err)
@@ -271,7 +273,9 @@ func vncLANSync() error {
 			go func() {
 				defer conn.Close()
 				cc := vncConf()
-				if err := vncServeConn(conn, cc.Mode, cc.Password, false, nil); err != nil && err.Error() != "EOF" {
+				seen, gone := vncWatch(conn, clientHost(conn))
+				defer gone()
+				if err := vncServeConn(seen, cc.Mode, cc.Password, false, nil); err != nil && err.Error() != "EOF" {
 					logf("VNC: network viewer %s: %v", conn.RemoteAddr(), err)
 				}
 			}()

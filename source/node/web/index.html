@@ -540,6 +540,7 @@ body.popwin .awin.rtcw>#clipwin{display:flex!important}
 .rtcw>#clipwin [data-aw=min],.rtcw>#clipwin [data-aw=pop]{display:none}
 .rtcfs.picking>.rtcfsd{width:min(420px,95vw)}
 .monic{display:block}
+body.popwin .awin.popfill.rtchide,.awin.rtchide{display:none!important}.vncstat{white-space:nowrap}.rtcdrop.vncusb{z-index:75}
 .rtcpw{position:relative;overflow:hidden;touch-action:none;user-select:none}
 .rtcpw::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--crit)}.rtcpw.holding::after{width:100%;transition:width 1s linear}
 .rtcfstab{width:48px;height:16px;padding:0;border:0;border-radius:0 0 10px 10px;background:rgba(0,0,0,.55);color:#fff;opacity:.3;cursor:pointer;display:grid;place-items:center;transition:opacity .15s}
@@ -890,7 +891,7 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .vncscr{flex:1;min-height:0;overflow:hidden;background:#000}
 @media (any-pointer:fine){.vncscr canvas{cursor:default!important}}
 .vncmons,.vncsnd{display:flex;align-items:center;gap:2px}.vncmons button{display:flex;align-items:center;justify-content:center;min-width:34px}
-.vncmons button[aria-pressed=true]{background:var(--raised);color:var(--accent)}.vncsnd input{width:76px}
+.vncmons button[aria-pressed=true]{background:var(--accent);color:var(--on)}.vncsnd input{width:76px}
 .vncmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:90vw;text-align:center}
 .vncmsg[hidden]{display:none}
 .vnckb{position:absolute;left:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;opacity:0;padding:0;border:0;resize:none}
