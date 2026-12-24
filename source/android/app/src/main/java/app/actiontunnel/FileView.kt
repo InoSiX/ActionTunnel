@@ -163,6 +163,18 @@ object FileView {
             catch (_: ActivityNotFoundException) { AppState.toast("No app on this phone opens this kind of file") }
         }
     }
+
+    /** Hands a copy of the file to another app (messages, mail, …). */
+    suspend fun share(ctx: Context, loc: String, name: String) {
+        AppState.toast("Getting $name…")
+        val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", fetch(ctx, loc, name))
+        val i = Intent(Intent.ACTION_SEND).setType(mime(name)).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = android.content.ClipData.newRawUri(name, u)
+        withContext(Dispatchers.Main) {
+            try { ctx.startActivity(Intent.createChooser(i, "Share $name").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (_: ActivityNotFoundException) { AppState.toast("No app on this phone can receive this file") }
+        }
+    }
 }
 
 /** Lazy PDF page renderer with a small LRU bitmap cache (at most 4 pages in memory). */

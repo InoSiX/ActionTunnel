@@ -318,7 +318,6 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
     var shown by remember(kind) { mutableStateOf("") }
     var q by remember(kind) { mutableStateOf("") }
     var err by remember(kind) { mutableStateOf("") }
-    var view by remember { mutableStateOf<String?>(null) }
     var pickSnap by remember { mutableStateOf(false) }
     val tk = thread?.s("address") ?: ""
     LaunchedEffect(kind, file, tk, q, ver) {
@@ -342,22 +341,13 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
             l.isEmpty() -> Empty(if (kind in setOf("contacts", "sms", "calls", "apps") && snaps.isEmpty()) "Not in this backup. Turn it on under What to back up on the phone." else "Nothing here.")
             kind == "photos" || kind == "videos" -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(l.size, key = { l[it].s("path") }) { i ->
-                    val e = l[i]; val loc = dst + "/" + e.s("path")
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { if (isPicture(e.s("name"))) view = loc else Downloads.add(ctx = AppState.ctx, loc = loc, name = e.s("name"), size = e.l("size")) }, contentAlignment = Alignment.Center) {
-                        RemoteThumb(loc, Modifier.fillMaxSize())
-                    }
+                    PbMediaCell(dst, l[i])
                 }
             }
             else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(l.size) { i -> Box(Modifier.fillMaxWidth().tableRow(i)) { ItemRow(dst, kind, l[i], thread != null, onThread) } }
                 if (total > l.size) item { Text("Showing ${l.size} of $total. Search to find the rest.", fontSize = 12.sp, color = muted(), modifier = Modifier.padding(8.dp)) }
             }
-        }
-    }
-    view?.let { loc ->
-        Dialog({ view = null }, DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { view = null }, contentAlignment = Alignment.Center) { RemoteThumb(loc, Modifier.fillMaxSize(), full = true) }
         }
     }
     if (pickSnap) AppDialog({ pickSnap = false }, title = { Text("Copy to show") }, text = {

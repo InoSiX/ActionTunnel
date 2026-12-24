@@ -27,7 +27,7 @@ namespace ActionTunnel.Desktop
             if (monitor < 0) { why = "all screens mode uses software capture"; return null; }
             var zc = new ZeroCopyH264
             {
-                Raw = true, W = Math.Max(2, dstW & ~1), H = Math.Max(2, dstH & ~1), Monitor = monitor, Bounds = bounds,
+                Raw = true, W = Math.Max(2, dstW & ~1), H = Math.Max(2, dstH & ~1), Monitor = monitor, Bounds = bounds, Crop = bounds,
                 DrawCursor = drawCursor, fps = Math.Max(1, Math.Min(60, fps))
             };
             try { zc.Init(bounds); return zc; }
