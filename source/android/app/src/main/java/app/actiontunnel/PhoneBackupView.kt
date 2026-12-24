@@ -325,7 +325,8 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
         try {
             val r = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=$kind&n=1000" + (if (file.isNotEmpty()) "&file=${enc(file)}" else "") +
                 (if (q.isNotBlank()) "&q=${enc(q)}" else ""))
-            items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs(); shown = r.s("file")
+            items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs()
+            shown = r.optInt("together").let { if (it > 1) "$it backups together" else r.s("file") }
         } catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

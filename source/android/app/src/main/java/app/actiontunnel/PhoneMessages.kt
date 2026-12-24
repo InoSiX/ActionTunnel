@@ -11,9 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,20 +46,17 @@ fun PhoneMessages(dst: String, ver: Int, thread: JSONObject?, onThread: (JSONObj
     var total by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var q by remember { mutableStateOf("") }
-    var file by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf("") }
     var snaps by remember { mutableStateOf(listOf<JSONObject>()) }
     var err by remember { mutableStateOf("") }
-    var pickSnap by remember { mutableStateOf(false) }
     val listAt = remember { LazyListState() }
-    suspend fun items(extra: String): JSONObject = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=sms" +
-        (if (file.isNotEmpty()) "&file=${enc(file)}" else "") + extra)
+    suspend fun items(extra: String): JSONObject = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=sms$extra")
 
-    LaunchedEffect(file, q, page, ver) {
+    LaunchedEffect(q, page, ver) {
         list = null; err = ""
         try {
             val r = items("&n=$CONVERSATIONS&off=${page * CONVERSATIONS}" + if (q.isNotBlank()) "&q=${enc(q)}" else "")
-            total = r.optInt("total"); snaps = r.a("snapshots").objs(); shown = r.s("file"); list = r.a("items").objs()
+            total = r.optInt("total"); snaps = r.a("snapshots").objs(); shown = from(r); list = r.a("items").objs()
             listAt.scrollToItem(0)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = e.message ?: ""; list = emptyList() }
     }
@@ -69,18 +64,18 @@ fun PhoneMessages(dst: String, ver: Int, thread: JSONObject?, onThread: (JSONObj
     // the open conversation; page 0 is its newest messages (the server counts from the oldest)
     val tk = thread?.s("address") ?: ""
     var tpage by remember(tk) { mutableIntStateOf(0) }
-    var count by remember(tk, file) { mutableIntStateOf(thread?.optInt("count") ?: 0) }
+    var count by remember(tk) { mutableIntStateOf(thread?.optInt("count") ?: 0) }
     var msgs by remember(tk) { mutableStateOf<List<JSONObject>?>(null) }
     var fromTop by remember(tk) { mutableStateOf(false) }
     val msgAt = remember(tk) { LazyListState() }
-    LaunchedEffect(tk, tpage, count, file, ver) {
+    LaunchedEffect(tk, tpage, count, ver) {
         if (tk.isEmpty()) return@LaunchedEffect
         msgs = null; err = ""
         try {
             val end = maxOf(0, count - tpage * MESSAGES); val off = maxOf(0, end - MESSAGES)
             val r = items("&thread=${enc(tk)}&off=$off&n=${if (end > off) end - off else MESSAGES}")
-            snaps = r.a("snapshots").objs(); shown = r.s("file")
-            if (r.optInt("total") != count) { tpage = 0; count = r.optInt("total") } // another copy: ask again
+            snaps = r.a("snapshots").objs(); shown = from(r)
+            if (r.optInt("total") != count) { tpage = 0; count = r.optInt("total") } // a backup added messages: ask again
             else {
                 val l = r.a("items").objs(); msgs = l
                 if (l.isNotEmpty()) msgAt.scrollToItem(if (fromTop) 0 else l.size - 1)
@@ -90,10 +85,7 @@ fun PhoneMessages(dst: String, ver: Int, thread: JSONObject?, onThread: (JSONObj
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (thread == null) OutlinedTextField(q, { q = it; page = 0 }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })
-        if (shown.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("From $shown", fontSize = 12.sp, color = muted(), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (snaps.size > 1) TextButton({ pickSnap = true }) { Text("Older copies (${snaps.size - 1})", fontSize = 12.sp) }
-        }
+        if (shown.isNotEmpty()) Text("From $shown", fontSize = 12.sp, color = muted(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (err.isNotEmpty()) Banner(err, crit())
         val l = if (thread == null) list else msgs
         when {
@@ -114,12 +106,10 @@ fun PhoneMessages(dst: String, ver: Int, thread: JSONObject?, onThread: (JSONObj
             Pager("‹ Older", end - l.size > 0, { fromTop = false; tpage++ }, "${end - l.size + 1}–$end of $count", "Newer ›", tpage > 0) { fromTop = true; tpage-- }
         }
     }
-    if (pickSnap) AppDialog({ pickSnap = false }, title = { Text("Copy to show") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            snaps.forEach { s -> CheckRow(s.s("name"), s.s("name") == shown) { file = s.s("name"); page = 0; pickSnap = false } }
-        }
-    }, confirmButton = { TextButton({ pickSnap = false }) { Text("Close") } })
 }
+
+/** Which files the list comes from. */
+private fun from(r: JSONObject): String = r.optInt("together").let { if (it > 1) "$it backups together" else r.s("file") }
 
 /** The two page buttons under a list; nothing when it all fits on one page. */
 @Composable

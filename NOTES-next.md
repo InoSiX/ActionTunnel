@@ -13,3 +13,4 @@
 - Conversations come 50 to a page and a conversation's messages 100 to a page, newest first, with **Older** and **Newer**.
 - Going back from a conversation returns to the page and place you opened it from.
 - Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).
+- Messages and call log backups now save only what is new. Nothing is removed from the backup, also what you delete on the phone; the viewer shows all files as one list, and **Restore to this phone** reads them all. Copies made before stay and are part of the list.

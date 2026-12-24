@@ -108,13 +108,19 @@ object PhoneRestore {
         return f
     }
 
-    /** The newest dated copy of contacts, messages or the call log in the backup. */
-    private suspend fun newest(dst: String, kind: String): String? {
-        val r = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=$kind&n=1")
+    /** The newest dated copy of contacts in the backup. */
+    private suspend fun newestContacts(dst: String): String? {
+        val r = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=contacts&n=1")
         val f = r.s("file").ifEmpty { return null }
-        val folder = when (kind) { "contacts" -> "Contacts"; "sms" -> "Messages"; else -> "Call log" }
-        return "$dst/$folder/$f"
+        return "$dst/Contacts/$f"
     }
+
+    /** Every messages or call log file of the backup, newest first: each holds what was new then. */
+    private suspend fun allFiles(dst: String, folder: String): List<String> = try {
+        AppState.api("GET", "/api/fs/list?loc=${enc("$dst/$folder")}").a("entries").objs().map { it.s("name") }
+            .filter { it.startsWith("$folder ") && it.endsWith(".xml") }.sortedDescending().map { "$dst/$folder/$it" }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { emptyList() } // no such folder
 
     /** Every file of a kind in the backup (paths relative to it). */
     private suspend fun listAll(dst: String, kind: String): List<JSONObject> {
@@ -169,36 +175,40 @@ object PhoneRestore {
             if (!Explain.ask("Call log", "Android will ask whether Action Tunnel may read and add to your call log.\n\nRestore adds the calls from the backup; calls already on the phone are skipped.\n\nIf Android says the setting is restricted: open the app's info page, tap ⋮ and choose \"Allow restricted settings\", then try again.")) return "call log skipped"
             if (Act.perms?.invoke(perms) != true) return "call log not allowed"
         }
-        val loc = newest(dst, "calls") ?: return "no call log in the backup"
-        val f = downloadFile(ctx, loc, "restore-calls.xml")
-        try {
-            return withContext(Dispatchers.IO) {
-                val cr = ctx.contentResolver
-                val have = HashSet<String>()
-                cr.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE), null, null, null)?.use { c ->
-                    while (c.moveToNext()) have += "${c.getString(0)}|${c.getLong(1)}"
-                }
-                val batch = mutableListOf<ContentValues>()
-                var added = 0; var same = 0
-                fun flush() { if (batch.isNotEmpty()) { added += cr.bulkInsert(CallLog.Calls.CONTENT_URI, batch.toTypedArray()); batch.clear() } }
-                parseEach(f, "call") { a ->
-                    val num = a["number"] ?: ""
-                    val date = a["date"]?.toLongOrNull() ?: return@parseEach
-                    if (!have.add("$num|$date")) { same++; return@parseEach }
-                    batch += ContentValues().apply {
-                        put(CallLog.Calls.NUMBER, num); put(CallLog.Calls.DATE, date)
-                        put(CallLog.Calls.DURATION, a["duration"]?.toLongOrNull() ?: 0L)
-                        put(CallLog.Calls.TYPE, a["type"]?.toIntOrNull() ?: CallLog.Calls.INCOMING_TYPE)
-                        put(CallLog.Calls.NUMBER_PRESENTATION, a["presentation"]?.toIntOrNull() ?: CallLog.Calls.PRESENTATION_ALLOWED)
-                        str(a["contact_name"])?.takeIf { it != "(Unknown)" }?.let { put(CallLog.Calls.CACHED_NAME, it) }
-                        put(CallLog.Calls.NEW, 0); put(CallLog.Calls.IS_READ, 1)
-                    }
-                    if (batch.size >= 300) flush()
-                }
-                flush()
-                "$added calls added" + if (same > 0) " ($same already there)" else ""
+        val locs = allFiles(dst, "Call log").ifEmpty { return "no call log in the backup" }
+        return withContext(Dispatchers.IO) {
+            val cr = ctx.contentResolver
+            val have = HashSet<String>()
+            cr.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE), null, null, null)?.use { c ->
+                while (c.moveToNext()) have += "${c.getString(0)}|${c.getLong(1)}"
             }
-        } finally { f.delete() }
+            // counted once, however many files hold them
+            val onPhone = HashSet(have); val there = HashSet<String>()
+            val batch = mutableListOf<ContentValues>()
+            var added = 0
+            fun flush() { if (batch.isNotEmpty()) { added += cr.bulkInsert(CallLog.Calls.CONTENT_URI, batch.toTypedArray()); batch.clear() } }
+            for (loc in locs) {
+                val f = downloadFile(ctx, loc, "restore-calls.xml")
+                try {
+                    parseEach(f, "call") { a ->
+                        val num = a["number"] ?: ""
+                        val date = a["date"]?.toLongOrNull() ?: return@parseEach
+                        if (!have.add("$num|$date")) { if ("$num|$date" in onPhone) there += "$num|$date"; return@parseEach }
+                        batch += ContentValues().apply {
+                            put(CallLog.Calls.NUMBER, num); put(CallLog.Calls.DATE, date)
+                            put(CallLog.Calls.DURATION, a["duration"]?.toLongOrNull() ?: 0L)
+                            put(CallLog.Calls.TYPE, a["type"]?.toIntOrNull() ?: CallLog.Calls.INCOMING_TYPE)
+                            put(CallLog.Calls.NUMBER_PRESENTATION, a["presentation"]?.toIntOrNull() ?: CallLog.Calls.PRESENTATION_ALLOWED)
+                            str(a["contact_name"])?.takeIf { it != "(Unknown)" }?.let { put(CallLog.Calls.CACHED_NAME, it) }
+                            put(CallLog.Calls.NEW, 0); put(CallLog.Calls.IS_READ, 1)
+                        }
+                        if (batch.size >= 300) flush()
+                    }
+                } finally { f.delete() }
+            }
+            flush()
+            "$added calls added" + if (there.isNotEmpty()) " (${there.size} already there)" else ""
+        }
     }
 
     /** Reads each <[tag] …/> of an "SMS Backup & Restore" file; [nested] are read inside it (MMS parts and addresses). */
@@ -231,8 +241,10 @@ object PhoneRestore {
     /** True while Action Tunnel is the messaging app for a restore: texts that arrive meanwhile are saved by [SmsDeliverReceiver]. */
     fun isDefaultSms(ctx: Context) = Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
 
+    private val SENT = setOf(2, 4, 5, 6)
+
     private suspend fun messages(ctx: Context, dst: String): String {
-        val loc = newest(dst, "sms") ?: return "no messages in the backup"
+        val locs = allFiles(dst, "Messages").ifEmpty { return "no messages in the backup" }
         val prev = Telephony.Sms.getDefaultSmsPackage(ctx)
         val prevName = prev?.let { try { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(it, 0)).toString() } catch (_: Exception) { null } } ?: "your messaging app"
         if (!isDefaultSms(ctx)) {
@@ -245,8 +257,7 @@ object PhoneRestore {
             Act.activity?.invoke(rm.createRequestRoleIntent(RoleManager.ROLE_SMS))
             if (!isDefaultSms(ctx)) return "messages not restored: Action Tunnel was not made the messaging app"
         }
-        val f = downloadFile(ctx, loc, "restore-sms.xml")
-        val r = try { withContext(Dispatchers.IO) { writeMessages(ctx, f) } } finally { f.delete() }
+        val r = withContext(Dispatchers.IO) { writeMessages(ctx, locs) }
         // give the messaging app back
         if (prev != null && prev != ctx.packageName) {
             inFront()
@@ -256,16 +267,17 @@ object PhoneRestore {
         return r
     }
 
-    private suspend fun writeMessages(ctx: Context, f: File): String {
+    private suspend fun writeMessages(ctx: Context, locs: List<String>): String {
         val cr = ctx.contentResolver
         val have = HashSet<String>()
         cr.query(Telephony.Sms.CONTENT_URI, arrayOf("address", "date", "type"), null, null, null)?.use { c ->
-            while (c.moveToNext()) have += "s|${c.getString(0)}|${c.getLong(1)}|${c.getInt(2)}"
+            while (c.moveToNext()) have += "s|${c.getString(0)}|${c.getLong(1)}|${c.getInt(2) in SENT}"
         }
         cr.query(Telephony.Mms.CONTENT_URI, arrayOf("date", "msg_box"), null, null, null)?.use { c ->
             while (c.moveToNext()) have += "m|${c.getLong(0)}|${c.getInt(1)}"
         }
-        var sms = 0; var mms = 0; var same = 0; var failed = 0; var seen = 0
+        val onPhone = HashSet(have); val there = HashSet<String>() // counted once, however many files hold them
+        var sms = 0; var mms = 0; var failed = 0; var seen = 0
         val batch = mutableListOf<ContentValues>()
         fun flush() { if (batch.isNotEmpty()) { sms += cr.bulkInsert(Telephony.Sms.CONTENT_URI, batch.toTypedArray()); batch.clear() } }
         val smsCols = listOf("address", "subject", "body", "service_center")
@@ -274,60 +286,65 @@ object PhoneRestore {
         val mmsNums = listOf("date_sent", "msg_box", "read", "text_only", "exp", "pri", "rr", "read_status", "locked", "st", "d_rpt", "retr_st", "resp_st",
             "m_type", "v", "m_size", "d_tm", "rpt_a", "retr_txt_cs", "sub_id")
         val partCols = listOf("ct", "name", "chset", "cd", "fn", "cid", "cl", "ctt_s", "ctt_t", "text")
-        parse(f, "*", setOf("part", "addr")) { a, inner ->
-            if (++seen % 200 == 0) sayNow("Messages: $seen read, ${sms + mms + batch.size} added…")
-            if (a["#"] == "sms") {
-                val key = "s|${a["address"]}|${a["date"]}|${a["type"]}"
-                if (!have.add(key)) { same++; return@parse }
-                batch += ContentValues().apply {
-                    smsCols.forEach { c -> str(a[c])?.let { put(c, it) } }
-                    smsNums.forEach { c -> str(a[c])?.toLongOrNull()?.let { put(c, it) } }
-                    put("seen", 1)
-                }
-                if (batch.size >= 300) flush()
-                return@parse
-            }
-            // MMS: the backup keeps the date in milliseconds, the phone in seconds
-            val date = (str(a["date"])?.toLongOrNull() ?: return@parse) / 1000
-            val box = str(a["msg_box"])?.toIntOrNull() ?: 1
-            if (!have.add("m|$date|$box")) { same++; return@parse }
+        for (loc in locs) {
+            val f = downloadFile(ctx, loc, "restore-sms.xml")
             try {
-                val others = (str(a["address"]) ?: "").split('~').map { it.trim() }.filter { it.isNotEmpty() && it != "insert-address-token" }.toSet()
-                val thread = Telephony.Threads.getOrCreateThreadId(ctx, others.ifEmpty { setOf("unknown") })
-                val v = ContentValues().apply {
-                    mmsCols.forEach { c -> str(a[c])?.let { put(c, it) } }
-                    mmsNums.forEach { c -> str(a[c])?.toLongOrNull()?.let { put(c, it) } }
-                    put("date", date); put("thread_id", thread); put("seen", 1)
-                }
-                val uri = cr.insert(Telephony.Mms.CONTENT_URI, v) ?: throw Exception("not saved")
-                val id = uri.lastPathSegment ?: throw Exception("not saved")
-                for ((t, pa) in inner) {
-                    if (t == "addr") {
-                        cr.insert(Uri.parse("content://mms/$id/addr"), ContentValues().apply {
-                            put("address", str(pa["address"]) ?: ""); put("type", str(pa["type"])?.toIntOrNull() ?: 151)
-                            put("charset", str(pa["charset"])?.toIntOrNull() ?: 106); put("msg_id", id)
-                        })
-                    } else {
-                        val pv = ContentValues().apply {
-                            partCols.forEach { c -> str(pa[c])?.let { put(c, it) } }
-                            str(pa["seq"])?.toIntOrNull()?.let { put("seq", it) }
-                            put("mid", id)
+                parse(f, "*", setOf("part", "addr")) { a, inner ->
+                    if (++seen % 200 == 0) sayNow("Messages: $seen read, ${sms + mms + batch.size} added…")
+                    if (a["#"] == "sms") {
+                        val key = "s|${a["address"]}|${a["date"]}|${a["type"]?.toIntOrNull() in SENT}"
+                        if (!have.add(key)) { if (key in onPhone) there += key; return@parse }
+                        batch += ContentValues().apply {
+                            smsCols.forEach { c -> str(a[c])?.let { put(c, it) } }
+                            smsNums.forEach { c -> str(a[c])?.toLongOrNull()?.let { put(c, it) } }
+                            put("seen", 1)
                         }
-                        val pu = cr.insert(Uri.parse("content://mms/$id/part"), pv) ?: continue
-                        str(pa["data"])?.let { d -> cr.openOutputStream(pu)?.use { it.write(android.util.Base64.decode(d, android.util.Base64.DEFAULT)) } }
+                        if (batch.size >= 300) flush()
+                        return@parse
                     }
+                    // MMS: the backup keeps the date in milliseconds, the phone in seconds
+                    val date = (str(a["date"])?.toLongOrNull() ?: return@parse) / 1000
+                    val box = str(a["msg_box"])?.toIntOrNull() ?: 1
+                    if (!have.add("m|$date|$box")) { if ("m|$date|$box" in onPhone) there += "m|$date|$box"; return@parse }
+                    try {
+                        val others = (str(a["address"]) ?: "").split('~').map { it.trim() }.filter { it.isNotEmpty() && it != "insert-address-token" }.toSet()
+                        val thread = Telephony.Threads.getOrCreateThreadId(ctx, others.ifEmpty { setOf("unknown") })
+                        val v = ContentValues().apply {
+                            mmsCols.forEach { c -> str(a[c])?.let { put(c, it) } }
+                            mmsNums.forEach { c -> str(a[c])?.toLongOrNull()?.let { put(c, it) } }
+                            put("date", date); put("thread_id", thread); put("seen", 1)
+                        }
+                        val uri = cr.insert(Telephony.Mms.CONTENT_URI, v) ?: throw Exception("not saved")
+                        val id = uri.lastPathSegment ?: throw Exception("not saved")
+                        for ((t, pa) in inner) {
+                            if (t == "addr") {
+                                cr.insert(Uri.parse("content://mms/$id/addr"), ContentValues().apply {
+                                    put("address", str(pa["address"]) ?: ""); put("type", str(pa["type"])?.toIntOrNull() ?: 151)
+                                    put("charset", str(pa["charset"])?.toIntOrNull() ?: 106); put("msg_id", id)
+                                })
+                            } else {
+                                val pv = ContentValues().apply {
+                                    partCols.forEach { c -> str(pa[c])?.let { put(c, it) } }
+                                    str(pa["seq"])?.toIntOrNull()?.let { put("seq", it) }
+                                    put("mid", id)
+                                }
+                                val pu = cr.insert(Uri.parse("content://mms/$id/part"), pv) ?: continue
+                                str(pa["data"])?.let { d -> cr.openOutputStream(pu)?.use { it.write(android.util.Base64.decode(d, android.util.Base64.DEFAULT)) } }
+                            }
+                        }
+                        mms++
+                    } catch (_: Exception) { failed++ }
                 }
-                mms++
-            } catch (_: Exception) { failed++ }
+            } finally { f.delete() }
         }
         flush()
-        return listOfNotNull("${sms + mms} messages added", if (same > 0) "$same already there" else null, if (failed > 0) "$failed could not be added" else null).joinToString(", ")
+        return listOfNotNull("${sms + mms} messages added", if (there.isNotEmpty()) "${there.size} already there" else null, if (failed > 0) "$failed could not be added" else null).joinToString(", ")
     }
 
     // ---------- contacts ----------
 
     private suspend fun contacts(ctx: Context, dst: String): String {
-        val loc = newest(dst, "contacts") ?: return "no contacts in the backup"
+        val loc = newestContacts(dst) ?: return "no contacts in the backup"
         val f = downloadFile(ctx, loc, "Contacts.vcf")
         inFront()
         val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
