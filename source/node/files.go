@@ -177,7 +177,7 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 409, errNoIndex.Error())
 				return
 			}
-			ents := a.ixList(l.ID, l.Folder, l.Path)
+			ents := a.hideOthersBackups(c, l, a.ixList(l.ID, l.Folder, l.Path))
 			writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path, "cached": true, "indexAt": m.At})
 			return
 		}
@@ -223,6 +223,7 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
+	ents = a.hideOthersBackups(c, l, ents)
 	sortEntries(ents)
 	// 0.7.6: a fingerprint of this one folder (not its subfolders): a pane showing it asks for
 	// only this every few seconds and reloads when it changes

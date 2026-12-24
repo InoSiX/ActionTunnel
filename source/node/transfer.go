@@ -1951,6 +1951,11 @@ func (a *App) hSavedJobSave(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		return
 	}
 	a.mu.Lock()
+	if err = a.claimPCBackup(c, in.JobSpec); err != nil {
+		a.mu.Unlock()
+		fail(w, 400, err.Error())
+		return
+	}
 	err = a.sput(c, "savedjob", in.ID, SavedJobRec{JobSpec: in.JobSpec, Owner: c.Name, Grant: grant}, false)
 	a.mu.Unlock()
 	if err != nil {

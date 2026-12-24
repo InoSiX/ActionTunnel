@@ -1,16 +1,27 @@
 "use strict";
 // Tools, Connectors
 
-VIEWS.tools=V=>{const t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}if(t==="lan"){location.replace("#/cluster/lan");return}
+// The device row starts with a Cluster chip (as in Settings): what concerns every device
+// together, the home network's devices and duplicate files across it (sub "cluster/...").
+const toolsClusterTabs=()=>[["lan","Local Network Discovery",canAny("net.diag")||can("devices.config","*")],["dupes","Duplicate files",canAny("files.read")]].filter(x=>x[2]).map(x=>["cluster/"+x[0],x[1]]);
+function toolsChips(cl,dupes){const h=nodeChips(dupes?x=>can("files.read",x.id):x=>x.online).replace(/data-act="pick"/g,'data-act="toolsDev"');
+ const chip=`<button class="chip" data-act="toolsCluster" aria-pressed="${cl}" title="Tools for the whole cluster">${svg("hub",14)}<b>Cluster</b></button><span style="border-left:1px solid var(--line);margin:0 2px"></span>`;
+ return (cl?h.replace(/aria-pressed="true"/g,'aria-pressed="false"'):h).replace(/class="chips[^"]*"/,'class="chips dtabs"').replace('aria-label="Device">','aria-label="Device">'+(toolsClusterTabs().length?chip:""))}
+ACT.toolsCluster=()=>go("tools/cluster/"+(S.sub.endsWith("dupes")?"dupes":"lan"));
+ACT.toolsDev=a=>{setNode(a);const t=S.sub.startsWith("cluster")?(S.sub.endsWith("dupes")?"dupes":"network"):S.sub||"network";go("tools/"+t+"?node="+encodeURIComponent(a))};
+VIEWS.tools=V=>{let t=S.sub||"network",n=nodeById(S.node);if(t==="watch"){go("activities/media");return}if(t==="play"){go("activities/play");return}if(t==="lan"){location.replace("#/tools/cluster/lan");return}
+ if(t==="cluster"||t.startsWith("cluster/")){toolsCluster(V);return}
  const tl=[["network","Diagnostics"],["adapters","Adapters and connections"],["wol","Wake-on-LAN"],["usage","Disk usage"],["dupes","Duplicate files"],["usb","USB over IP"],["dnsfix","DNS troubleshooter"],["shell","Shell"],["scripts","Scripts"],["logs","Logs and updates"]];
- V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+nodeChips(t==="dupes"?x=>can("files.read",x.id):x=>x.online)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
+ V.innerHTML=head("Tools",`Network diagnostics, a shell, scripts and logs · run from ${esc(n?n.name:"")}`)+toolsChips(false,t==="dupes")+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
  const el=$("#tv");if(!n||!n.online&&t!=="dupes"){el.innerHTML='<p class="empty">This device is asleep.</p>';return}
  ({network:toolsNet,adapters:toolsAdapters,wol:toolsWol,usage:toolsUsage,dupes:toolsDupes,play:toolsPlay,usb:toolsUsb,dnsfix:toolsDnsFix,watch:toolsWatch,shell:toolsShell,scripts:toolsScripts,logs:toolsLogs}[t]||toolsNet)(el,n)};
-// Cluster: what concerns every device together, the home network's devices and duplicate files
-VIEWS.cluster=V=>{const tl=[];if(canAny("net.diag")||can("devices.config","*"))tl.push(["lan","Local Network Discovery"]);if(canAny("files.read"))tl.push(["dupes","Duplicate files"]);
- const t=(tl.find(x=>x[0]===S.sub)||tl[0]||[""])[0],n=nodeById(S.node);
- V.innerHTML=head("Cluster",t==="dupes"?"Files kept more than once across every device":`The devices on your network · scanned from ${esc(n?n.name:"")}`)+tabs(tl,t)+(t==="lan"?nodeChips(x=>x.online):"")+`<div id="tv" class="col" style="gap:16px"></div>`;
- const el=$("#tv");if(t==="dupes")toolsDupes(el,null);else if(t!=="lan")el.innerHTML='<p class="empty">Nothing here for your account.</p>';else if(!n||!n.online)el.innerHTML='<p class="empty">This device is asleep.</p>';else toolsLan(el)};
+// discovery is scanned from the device last picked, or another that is awake
+function toolsCluster(V){const tl=toolsClusterTabs(),t=(tl.find(x=>x[0]===S.sub)||tl[0]||[""])[0],dupes=t==="cluster/dupes";
+ let n=nodeById(S.node);if(!dupes&&(!n||!n.online)){const me=nodeById(S.me.node),on=me&&me.online?me:S.site.nodes.find(x=>x.online);if(on){setNode(on.id);n=on}}
+ V.innerHTML=head("Tools",dupes?"Files kept more than once across every device":`The devices on your network · scanned from ${esc(n?n.name:"")}`)+toolsChips(true,dupes)+tabs(tl,t)+`<div id="tv" class="col" style="gap:16px"></div>`;
+ const el=$("#tv");if(dupes)toolsDupes(el,null);else if(!t)el.innerHTML='<p class="empty">Nothing here for your account.</p>';else if(!n||!n.online)el.innerHTML='<p class="empty">This device is asleep.</p>';else toolsLan(el)}
+// Cluster was a page of its own in 1.0.7: its links still open
+VIEWS.cluster=()=>location.replace("#/tools/cluster/"+(S.sub==="dupes"?"dupes":"lan"));
 function toolsNet(el,n){const others=S.site.nodes.filter(x=>x.id!==n.id&&x.online);
  // four boxes of one size (0.6.9): same height, the form on top, the buttons in one row, the result filling the rest
  el.innerHTML=`<div class="dgrid">
