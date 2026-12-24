@@ -31,3 +31,6 @@
 ## USB over IP
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
+
+## Window tabs
+- A tab of one window that drew nothing ("No picture") now shows that part of the screen instead, and a minimized or closed window is named as such.

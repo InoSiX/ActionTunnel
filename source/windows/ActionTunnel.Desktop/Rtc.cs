@@ -75,6 +75,8 @@ namespace ActionTunnel.Desktop
         long window; // Play Together: one window is shared instead of a screen (0 = a screen)
         bool padsOnly; // Play Together: the room's controller helper (no viewer)
         long noOwnPicture; // a window Windows would not capture by itself
+        int winAway; // turns of the loop with the shared window not on screen
+        int winResizes; // "changed size" in a row with no picture in between
         bool padTold;
         string padNote;
         // 1.0.2: the PC's sound (Opus on the WebRTC audio track), when the viewer asks for it
@@ -267,7 +269,13 @@ namespace ActionTunnel.Desktop
                         continue;
                     }
                     bounds = PickScreen();
-                    if (bounds.IsEmpty) { try { await Task.Delay(200, stop.Token); } catch { } force = true; continue; }
+                    if (bounds.IsEmpty)
+                    {
+                        // a window that is minimised or closed: say so, once
+                        if (window != 0 && ++winAway == 10) await Note(new Dictionary<string, object> { { "winGone", true } });
+                        try { await Task.Delay(200, stop.Token); } catch { } force = true; continue;
+                    }
+                    winAway = 0;
                     if (bounds != noted)
                     {
                         noted = bounds;
@@ -589,7 +597,7 @@ namespace ActionTunnel.Desktop
                 var zm = z; await desk.Run(() => { zm.SetCrop(b); return 0; });
                 force = true;
             }
-            if (z != null && (reinit || z.Window != (window == noOwnPicture ? 0 : window) || z.Monitor != monitor || z.Bounds != screenRect || z.Crop.Size != b.Size || z.W != w || z.H != h || z.DrawCursor != drawCursor || z.Quality != quality || z.Fps != effFps || z.Failed))
+            if (z != null && (reinit || z.Window != (window == noOwnPicture ? 0 : window) || z.Monitor != monitor || z.Bounds != screenRect || z.Crop.Size != b.Size || z.W != w || z.H != h || z.DrawCursor != (drawCursor && z.Window == 0) || z.Quality != quality || z.Fps != effFps || z.Failed))
             {
                 if (z.Failed && z.Error != "the window changed size") { zcWhy = z.Error == "" ? "hardware encoder stopped" : z.Error; zcRetry = DateTime.UtcNow.AddSeconds(2); }
                 zc = null; reinit = false; var z0 = z; z = null;
@@ -647,6 +655,8 @@ namespace ActionTunnel.Desktop
                 // open again at once: no turn of the screen's picture in between
                 zc = null; var zr = z;
                 await desk.Run(() => { try { zr.Dispose(); } catch { } return 0; });
+                // over and over without one picture: take its part of the screen instead
+                if (++winResizes >= 8) noOwnPicture = zr.Window;
                 force = true;
                 return true;
             }
@@ -658,6 +668,16 @@ namespace ActionTunnel.Desktop
                 await desk.Run(() => { try { z0.Dispose(); } catch { } return 0; });
                 force = true;
                 return false;
+            }
+            if (z.HasFrame) winResizes = 0;
+            // a window whose own capture opens but never draws: its part of the screen instead
+            if (!z.HasFrame && z.Window != 0 && (DateTime.UtcNow - zcOpenedAt).TotalMilliseconds > 2500)
+            {
+                noOwnPicture = z.Window;
+                zc = null; var zw = z;
+                await desk.Run(() => { try { zw.Dispose(); } catch { } return 0; });
+                force = true;
+                return true;
             }
             if (got > 0) { force = false; zcTail = z.Fresh ? 4 : Math.Max(0, zcTail - 1); }
             if (!z.HasFrame)

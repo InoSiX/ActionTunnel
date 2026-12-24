@@ -395,6 +395,7 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(vid.videoWidth){vid.style.display="";cv.style.display="none"}if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
+  if(j.winGone){toast("That window is minimized or closed on "+n.name,8000);return}
   if(j.asking){R.asking=true;say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){if(R.asking){R.asking=false;R.upAt=Date.now()}R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
   if(j.perf){R.perf=j.perf;return}
