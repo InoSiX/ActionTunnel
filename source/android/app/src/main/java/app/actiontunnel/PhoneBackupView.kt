@@ -326,7 +326,8 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
                 (if (q.isNotBlank()) "&q=${enc(q)}" else ""))
             items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs()
             shown = r.optInt("together").let { if (it > 1) "$it backups together" else r.s("file") }
-        } catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } // the next keystroke replaces this search
+        catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })

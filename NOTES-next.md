@@ -38,6 +38,8 @@
 - **Windows app:** clicking a picture or video in a phone backup now opens it in the app, with Left and Right for the next one and a Download button. It used to open a browser that said "Sign in first". The same viewer is used in the Linux app and in browsers.
 - **Android app:** tap a picture to view it, and pinch or double tap to zoom. Long press it for View, Download or Share.
 - **Android app:** tap a video to play it in the app, play it in another app, or download it.
+- **Backing up:** a file is sent under a temporary name and gets its real name only once it is all there, so an interrupted upload no longer leaves a cut-off photo or video that looks complete. A cut-off file from an earlier version stays; the next backup saves a full copy beside it if the original is still on the phone.
+- **Searching a backup** on Android no longer shows an error while you type.
 
 ## Play Together guest page
 - Picture quality (codec, size, frame rate, bandwidth, loss) is shown on the page. In full screen, tick **Show quality metrics** in the drop-down for a small readout you can drag (top right at first).
