@@ -42,3 +42,7 @@
 ## Play Together: H.265, and one screen capture for everyone
 - Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
 - Everyone watching the same screen now shares one capture. Before, a second viewer could not capture it on the graphics card and fell back to a slower way.
+
+## Tools: Cluster
+- The Cluster page under Network & Apps is gone. **Tools** now has a **Cluster** tab beside the device tabs, with **Local Network Discovery** and **Duplicate files** (every published folder).
+- **Duplicate files** on a device's tab still searches only that device.
