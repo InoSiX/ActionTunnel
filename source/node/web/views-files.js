@@ -2,7 +2,7 @@
 // Task Manager, Files, Transfers
 
 // ---------- Task Manager ----------
-const TM={paused:"",procs:[],svcs:[],start:[],startOS:"Windows",showOS:{services:false,startup:false},q:"",sort:"cpu",self:0,dir:{}};
+const TM={paused:"",gpu:false,procs:[],svcs:[],start:[],startOS:"Windows",showOS:{services:false,startup:false},q:"",sort:"cpu",self:0,dir:{}};
 // 0.7.1: every column can be sorted; a second click reverses it
 const TMS={processes:{k:"cpu",d:-1},services:{k:"display",d:1},startup:{k:"name",d:1}};
 function tmSort(tab,l,get){const s=TMS[tab];return l.sort((a,b)=>{const x=get(a,s.k),y=get(b,s.k);return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:"base"}))*s.d})}
@@ -14,17 +14,19 @@ VIEWS.tasks=V=>{
  V.innerHTML=head("Task Manager","Processes, services and startup apps",(t==="processes"?`<button class="btn ${TM.paused?"on":""}" data-act="tmpause" aria-pressed="${!!TM.paused}">${tmPauseLabel()}</button>`:"")+`<input type="search" placeholder="Filter" aria-label="Filter" data-input="tmq" value="${esc(TM.q)}" style="width:220px">`)+
   nodeChips(x=>can("procs.view",x.id)||can("services.view",x.id))+tabs([["processes","Processes"],["services","Services"],["startup","Startup apps"]],t)+`<section class="card tight"><div class="scroll" id="tm"><p class="empty">Loading…</p></div></section>`;
  if(!n||!n.online){$("#tm").innerHTML=`<p class="empty">${esc(n?n.name:"")} is asleep or offline.</p>`;return}
- if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}if(TM.paused)drawProcs();every(3000,async()=>{if(TM.paused)return;try{const r=await nodeApi("/api/processes");if(TM.paused)return;TM.procs=r.procs;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
+ if(t==="processes"){if(!can("procs.view")){$("#tm").innerHTML='<p class="empty">Your account cannot view processes here.</p>';return}if(TM.paused)drawProcs();every(3000,async()=>{if(TM.paused)return;try{const r=await nodeApi("/api/processes?gpu=1");if(TM.paused)return;TM.procs=r.procs;TM.gpu=!!r.hasGPU;TM.self=r.self;if(S.view==="tasks")drawProcs()}catch(e){$("#tm").innerHTML=`<p class="empty">${esc(e.message)}</p>`}})}
  else if(t==="services")loadSvcs();else loadStartup()};
 function tmPauseLabel(){return TM.paused?svg("play",16)+"Resume":svg("pause",16)+"Pause"}
 ACT.tmpause=(a,b)=>{TM.paused=TM.paused?"":S.node;b.innerHTML=tmPauseLabel();b.classList.toggle("on",!!TM.paused);b.setAttribute("aria-pressed",String(!!TM.paused))};
 ACT.tmq=v=>{TM.q=v.toLowerCase();const t=S.sub||"processes";t==="processes"?drawProcs():t==="services"?drawSvcs():drawStartup()};
-ACT.tmsort=a=>{const [tab,k]=a.split(":"),s=TMS[tab];if(s.k===k)s.d=-s.d;else{s.k=k;s.d=/^(cpu|mem|disk|enabled)$/.test(k)?-1:1}tab==="processes"?drawProcs():tab==="services"?drawSvcs():drawStartup()};
-function drawProcs(){const q=TM.q,ctl=can("procs.control");
+ACT.tmsort=a=>{const [tab,k]=a.split(":"),s=TMS[tab];if(s.k===k)s.d=-s.d;else{s.k=k;s.d=/^(cpu|gpu|mem|disk|enabled)$/.test(k)?-1:1}tab==="processes"?drawProcs():tab==="services"?drawSvcs():drawStartup()};
+function drawProcs(){const q=TM.q,ctl=can("procs.control"),gpu=TM.gpu;
+ // a device that cannot measure the GPU has no column for it
+ if(!gpu&&TMS.processes.k==="gpu")TMS.processes={k:"cpu",d:-1};
  const l=TM.procs.filter(p=>!q||p.name.toLowerCase().includes(q)||String(p.pid).includes(q)||(p.user||"").toLowerCase().includes(q));
  tmSort("processes",l,(p,k)=>k==="user"?(p.user||""):p[k]);
- $("#tm").innerHTML=`<table class="tmt tmp"><thead><tr>${tmTh("processes","name","Name")}${tmTh("processes","pid","PID")}${tmTh("processes","user","User")}${tmTh("processes","cpu","CPU","r")}${tmTh("processes","mem","Memory","r")}${tmTh("processes","disk","Disk","r")}<th></th></tr></thead><tbody>`+
- l.slice(0,400).map(p=>`<tr><td title="${esc(p.name)} · PID ${p.pid}${p.user?" · "+esc(p.user):""}"><b>${esc(p.name)}</b>${p.prio&&p.prio!=="normal"?` <span class="pill xs">${esc(p.prio)}</span>`:""}</td><td class="muted">${p.pid}</td><td class="muted small">${esc(p.user||"")}</td><td class="r num ${p.cpu>50?"warn":""}">${p.cpu.toFixed(1)}%</td><td class="r num">${bytes(p.mem)}</td><td class="r small">${p.disk?rate(p.disk):"0"}</td>
+ $("#tm").innerHTML=`<table class="tmt tmp"><thead><tr>${tmTh("processes","name","Name")}${tmTh("processes","pid","PID")}${tmTh("processes","user","User")}${tmTh("processes","cpu","CPU","r cpuc")}${gpu?tmTh("processes","gpu","GPU","r gpuc"):""}${tmTh("processes","mem","Memory","r memc")}${tmTh("processes","disk","Disk","r diskc")}<th class="actc"></th></tr></thead><tbody>`+
+ l.slice(0,400).map(p=>`<tr><td title="${esc(p.name)} · PID ${p.pid}${p.user?" · "+esc(p.user):""}"><b>${esc(p.name)}</b>${p.prio&&p.prio!=="normal"?` <span class="pill xs">${esc(p.prio)}</span>`:""}</td><td class="muted">${p.pid}</td><td class="muted small">${esc(p.user||"")}</td><td class="r num ${p.cpu>50?"warn":""}">${p.cpu.toFixed(1)}%</td>${gpu?`<td class="r num ${p.gpu>50?"warn":""}">${(p.gpu||0).toFixed(1)}%</td>`:""}<td class="r num">${bytes(p.mem)}</td><td class="r small diskc">${p.disk?rate(p.disk):"0"}</td>
  <td class="r" style="white-space:nowrap">${p.pid===TM.self?'<span class="muted small tmbig">This app</span>':p.protected?'<span class="muted small tmbig">Protected</span>':ctl?`<button class="btn sm tmbig" data-act="proc" data-arg="restart" data-pid="${p.pid}" data-name="${esc(p.name)}">Restart</button> <button class="btn sm tmbig" data-act="proc" data-arg="kill" data-pid="${p.pid}" data-name="${esc(p.name)}">End task</button> <button class="btn sm tmwide" data-act="proc" data-arg="tree" data-pid="${p.pid}" data-name="${esc(p.name)}">End tree</button> <button class="btn sm tmwide" data-act="procprio" data-pid="${p.pid}" data-name="${esc(p.name)}" data-prio="${esc(p.prio||"normal")}">Priority</button> <button class="btn sm ghost tmmore" data-act="procmore" data-pid="${p.pid}" data-name="${esc(p.name)}" aria-label="More actions for ${esc(p.name)}">⋯</button>`:""}</td></tr>`).join("")+`</tbody></table><p class="muted small" style="padding:8px 10px">${TM.procs.length} processes${l.length>400?" · showing 400":""}</p>`}
 ACT.proc=async(a,b)=>{const nm=b.dataset.name,pid=+b.dataset.pid;const verb={kill:"End",tree:"End the whole tree of",restart:"Restart"}[a];
  if(!await confirmDo(`${verb} <b>${esc(nm)}</b> (PID ${pid}) on ${esc(nodeName(S.node))}?`,verb,a!=="restart"))return;
@@ -77,7 +79,7 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  (single?`<section class="card pane" id="pane0"></section>`:`<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div>`)+`<div id="fqueue"></div>`;
  const ps=single?[0]:[0,1];
  sysChkWire(V,()=>ps.forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
- try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
+ try{F.roots=await api("/api/fs/roots?files=1")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of ps){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
   // 0.7.1: a folder that is a whole system disk ("/" on a NAS) is never chosen by itself
   const all=[],roots=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>(isSysRoot(n,f)?roots:all).push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
@@ -88,7 +90,7 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  // when something there changes; the selection is kept
  S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;ps.forEach(watchPane)},4000))};
 async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
- try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
+ try{const r=await api("/api/fs/list?files=1&stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
   await loadPane(i,true);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
 // a sleeping device's files come from the index the Cluster Master saved, which takes a moment
 function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
@@ -109,7 +111,7 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  // 0.7.8: a refresh because the folder changed (a transfer writing into it) keeps the list on
  // screen until the new one is ready: it used to blank to "Loading…" every few seconds
  if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist">${loadingLine(loc)}</div>`;
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
+ try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
   P.ents=r.entries.filter(sysFilter(locNas(loc)));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
   if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
@@ -210,7 +212,7 @@ ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel
 ACT.paneDownload=a=>{const P=F.panes[+a];P.ents.filter(e=>P.sel.has(e.name)&&!e.dir).forEach((e,k)=>setTimeout(()=>{const l=document.createElement("a");l.href="/api/fs/read?loc="+encodeURIComponent(joinLoc(P.loc,e.name));l.download=e.name;document.body.appendChild(l);l.click();l.remove()},k*400))};
 ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];if(IN_DSM){dsmOpen(P,nm);return}open(fsReadUrl(joinLoc(P.loc,nm),true),"_blank","noopener,noreferrer")};
 ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+locLabel(P.loc),wide:true,fields:[{key:"q",label:"Name contains",required:true}],ok:"Search",
- onOk:async(v,d)=>{const r=await api("/api/fs/search?loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
+ onOk:async(v,d)=>{const r=await api("/api/fs/search?files=1&loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
   d.querySelector("#sres")?.remove();d.querySelector(".db").insertAdjacentHTML("beforeend",`<div id="sres" class="filelist"><table><tbody>${r.results.map(x=>`<tr><td>${svg(x.dir?"folder":"file",16)} <a href="#" data-act="paneJump" data-pane="${a}" data-arg="${esc(joinLoc(P.loc,(x.path||"").replace(/^\//,"").split("/").slice(0,-1).join("/")))}">${esc(x.path)}</a></td><td class="r small muted">${x.dir?"":bytes(x.size)}</td></tr>`).join("")||'<tr><td class="empty">No matches</td></tr>'}</tbody></table></div>`);return false}})};
 ACT.paneJump=(a,b)=>{$("#dlg").close();F.panes[+b.dataset.pane].loc=a.replace(/\/$/,"");loadPane(+b.dataset.pane)};
 ACT.paneUpload=a=>{const inp=document.createElement("input");inp.type="file";inp.multiple=true;inp.onchange=()=>uploadFiles(+a,[...inp.files]);inp.click()};

@@ -120,6 +120,10 @@ func (a *App) hFsRoots(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		fs := []string{}
 		for _, f := range n.Folders {
+			// the Files tab does not show what a PC publishes for its backup
+			if r.URL.Query().Get("files") == "1" && strings.HasPrefix(f, pcSourcePrefix) {
+				continue
+			}
 			if c.U.folderOK(rr.ID, f) {
 				fs = append(fs, f)
 			}
@@ -177,7 +181,7 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 				fail(w, 409, errNoIndex.Error())
 				return
 			}
-			ents := a.hideOthersBackups(c, l, a.ixList(l.ID, l.Folder, l.Path))
+			ents := a.filesListing(r, l, a.hideOthersBackups(c, l, a.ixList(l.ID, l.Folder, l.Path)))
 			writeJSON(w, 200, map[string]any{"entries": ents, "path": "/" + l.Path, "cached": true, "indexAt": m.At})
 			return
 		}
@@ -223,7 +227,7 @@ func (a *App) hFsList(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 400, err.Error())
 		return
 	}
-	ents = a.hideOthersBackups(c, l, ents)
+	ents = a.filesListing(r, l, a.hideOthersBackups(c, l, ents))
 	sortEntries(ents)
 	// 0.7.6: a fingerprint of this one folder (not its subfolders): a pane showing it asks for
 	// only this every few seconds and reloads when it changes
@@ -702,7 +706,13 @@ func (a *App) hFsSearch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			return
 		}
 		if off && a.ix.meta(l.ID) != nil {
-			writeJSON(w, 200, map[string]any{"results": a.ixSearch(l.ID, l.Folder, l.Path, q), "cached": true})
+			hidden, found := a.fileTreeHidden(c, l, r.URL.Query().Get("files") == "1"), []map[string]any{}
+			for _, h := range a.ixSearch(l.ID, l.Folder, l.Path, q) {
+				if p, _ := h["path"].(string); !hidden(p) {
+					found = append(found, h)
+				}
+			}
+			writeJSON(w, 200, map[string]any{"results": found, "cached": true})
 			return
 		}
 	}
@@ -721,6 +731,7 @@ func (a *App) hFsSearch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	}
 	out := []hit{}
 	end := time.Now().Add(20 * time.Second)
+	hidden := a.fileTreeHidden(c, l, r.URL.Query().Get("files") == "1")
 	var walk func(p string, depth int)
 	walk = func(p string, depth int) {
 		if depth > 10 || len(out) >= 300 || time.Now().After(end) {
@@ -732,6 +743,9 @@ func (a *App) hFsSearch(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		for _, e := range ents {
 			cp := cleanRel(p + "/" + e.Name)
+			if hidden(cp) {
+				continue
+			}
 			if strings.Contains(strings.ToLower(e.Name), q) {
 				out = append(out, hit{"/" + cp, e})
 			}

@@ -872,7 +872,7 @@ dialog .row>label.f,dialog .db>.row label.f{align-self:stretch;justify-content:f
 .wtbar .wtpos,.wtbar .wtdur{white-space:nowrap;flex:none}
 .tmt td>b,.htile .lbl{overflow-wrap:anywhere}.tmt th:last-child{white-space:normal}
 /* narrow Task Manager: names stay on one line, End task and Restart move into the ⋯ menu */
-@container (max-width:520px){.tmt.tmp{table-layout:fixed}.tmp th:nth-child(4){width:62px}.tmp th:nth-child(5){width:80px}.tmp th:nth-child(6),.tmp td:nth-child(6){display:none}.tmp th:last-child{width:46px}.tmp td:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tmt.tmp td:first-child>b{overflow-wrap:normal}.tmp .tmbig{display:none}}
+@container (max-width:520px){.tmt.tmp{table-layout:fixed}.tmp th.cpuc,.tmp th.gpuc{width:56px}.tmp th.memc{width:70px}.tmp .diskc{display:none}.tmp th.actc{width:40px}.tmt.tmp td,.tmt.tmp th{font-size:13px}.tmp td:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tmt.tmp td:first-child>b{overflow-wrap:normal}.tmp .tmbig{display:none}}
 /* Home: the device state line, and the one CPU tile */
 .dhead b{font-size:18px}
 .dhead .hline{display:flex;align-items:center;gap:8px;margin:0 6px}
@@ -977,6 +977,7 @@ if(window.AT_BASE){(function(B){
 <script src="/assets/views-settings.js"></script>
 <script src="/assets/views-monitor.js"></script>
 <script src="/assets/views-extra.js"></script>
+<script src="/assets/views-pcbk.js"></script>
 <script src="/assets/views-phonebk.js"></script>
 <script src="/assets/views-phonesms.js"></script>
 <script src="/assets/views-clip.js"></script>

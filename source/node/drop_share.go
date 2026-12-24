@@ -224,6 +224,10 @@ func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "path is outside your allowed folders")
 		return
 	}
+	if a.othersDiskPath(c, p, false) {
+		fail(w, 403, errOthersBackup.Error())
+		return
+	}
 	ents, err := os.ReadDir(p)
 	if err != nil {
 		fail(w, 404, err.Error())
@@ -243,6 +247,9 @@ func (a *App) hDropBrowse(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			continue
 		}
 		full := filepath.Join(p, name)
+		if e.IsDir() && a.othersDiskPath(c, full, false) {
+			continue
+		}
 		info, err := os.Stat(full)
 		if err != nil {
 			continue
@@ -344,6 +351,9 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		published := dropIsPubLoc(p)
 		if published {
 			l, err := dropPubLoc(c, p)
+			if err == nil && a.othersLoc(c, l, true) {
+				err = errOthersBackup
+			}
 			if err != nil {
 				fail(w, 403, err.Error())
 				return
@@ -385,6 +395,10 @@ func (a *App) hDropShareCreate(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		p = filepath.Clean(p)
 		if !filepath.IsAbs(p) {
 			fail(w, 400, "all selected paths must be absolute")
+			return
+		}
+		if a.othersDiskPath(c, p, true) {
+			fail(w, 403, errOthersBackup.Error())
 			return
 		}
 		if !isAdmin && !dropPathWithinRoots(p, allowed) {
@@ -1036,6 +1050,10 @@ func (a *App) hDropMkdir(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		fail(w, 403, "path is outside your allowed folders")
 		return
 	}
+	if a.othersDiskPath(c, p, false) {
+		fail(w, 403, errOthersBackup.Error())
+		return
+	}
 	n, err := mkdirName(in.Name)
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -1056,6 +1074,9 @@ func (a *App) hDropMkdir(w http.ResponseWriter, r *http.Request, c *Ctx) {
 // dropBrowsePub is hDropBrowse inside a published folder.
 func (a *App) dropBrowsePub(w http.ResponseWriter, c *Ctx, p string) {
 	l, err := dropPubLoc(c, p)
+	if err == nil && a.othersLoc(c, l, false) {
+		err = errOthersBackup
+	}
 	if err != nil {
 		fail(w, 403, err.Error())
 		return
@@ -1065,6 +1086,13 @@ func (a *App) dropBrowsePub(w http.ResponseWriter, c *Ctx, p string) {
 		fail(w, 404, err.Error())
 		return
 	}
+	shown := items[:0:0]
+	for _, it := range items {
+		if x, err := parseLoc(it.Path); err != nil || !a.othersLoc(c, x, false) {
+			shown = append(shown, it)
+		}
+	}
+	items = shown
 	a.mu.Lock()
 	name := a.node.Name
 	if n := decode[NodeRec](a.recGet("node", l.ID)); l.ID != a.node.NodeID && n != nil {

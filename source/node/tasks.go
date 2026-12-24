@@ -20,6 +20,7 @@ type Proc struct {
 	Mem     uint64  `json:"mem"`
 	CPUSec  float64 `json:"-"`
 	CPU     float64 `json:"cpu"`
+	GPU     float64 `json:"gpu"` // only measured when the list is asked for with gpu=1
 	IOBytes uint64  `json:"-"`
 	Disk    float64 `json:"disk"` // bytes/s
 	Session int     `json:"session"`
@@ -67,6 +68,17 @@ func (a *App) isProtected(p Proc) bool {
 
 func (a *App) hProcs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	list := procList()
+	// GPU use costs extra to measure, so only the Task Manager asks for it. hasGPU is false
+	// where the device cannot tell (no counters, or Linux without nvidia-smi).
+	hasGPU := false
+	if r.URL.Query().Get("gpu") == "1" {
+		topTouch()
+		use, err := gpuUsage()
+		hasGPU = err == nil
+		for i := range list {
+			list[i].GPU = min(use[list[i].PID], 100)
+		}
+	}
 	now := time.Now()
 	procState.Lock()
 	dt := now.Sub(procState.prevAt).Seconds()
@@ -94,7 +106,7 @@ func (a *App) hProcs(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 		return list[i].Mem > list[j].Mem
 	})
-	writeJSON(w, 200, map[string]any{"procs": list, "self": os.Getpid(), "count": len(list)})
+	writeJSON(w, 200, map[string]any{"procs": list, "self": os.Getpid(), "count": len(list), "hasGPU": hasGPU})
 }
 
 func (a *App) hProcAction(w http.ResponseWriter, r *http.Request, c *Ctx) {
