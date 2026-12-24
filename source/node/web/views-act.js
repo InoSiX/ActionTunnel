@@ -144,7 +144,7 @@ async function websitesView(el){const again=el.dataset.wv==="1";if(!again)el.inn
  wc.innerHTML=`<details class="card wsrc" ${busy||wasOpen||!copies.length?"open":""}><summary class="row between" style="cursor:pointer"><span><b>Websites to save</b> <span class="pill">${r.websites.length}</span>${busy?' <span class="pill acc">saving…</span>':""}</span><span class="xs muted">Addresses, where the copies go, Save now</span></summary><p class="small muted">A whole website saved so it opens and works from the copy: its pages and everything they use (scripts, styles, pictures, fonts, videos and sound). ${esc(mn)}, the Cluster Master, downloads unless you choose another device.</p>
   ${r.websites.length?`<div class="col" style="gap:8px;margin-top:8px">${r.websites.map(w=>{const x=w.site,j=last(w.id),st=j?j.status:"";
    return `<div class="card" style="padding:12px"><div class="row between nowrap"><div class="row nowrap" style="gap:10px;min-width:0">${svg("globe",22)}<div style="min-width:0"><b class="ell" style="display:block">${esc(x.name)}</b><a class="xs ell" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" style="display:block">${esc(x.url)}</a></div></div>
-    <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""}>${svg("download",14)}Save now</button><button class="btn sm icon ghost" data-act="webAssist" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} aria-label="Open in a visible browser and save" title="Open in a visible browser: use the page yourself first (a check, an age question), then save it">${svg("eye",14)}</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
+    <div class="row nowrap" style="gap:6px">${canAny("files.transfer")?`<button class="btn sm pri" data-act="webOpenRun" data-arg="${esc(w.id)}" title="Open it in your browser and press Download on the pages you want">${svg("download",14)}Save now</button><button class="btn sm" data-act="webRun" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} title="Download by itself, with this website's settings">In background</button><button class="btn sm icon ghost" data-act="webAssist" data-arg="${esc(w.id)}" ${st==="running"||st==="queued"||st==="waiting"?"disabled":""} aria-label="Open in a visible browser and save" title="Open in a visible browser: use the page yourself first (a check, an age question), then save it">${svg("eye",14)}</button><button class="btn sm icon ghost" data-act="webAdd" data-arg="${esc(w.id)}" aria-label="Edit" title="Edit">${svg("edit",14)}</button><button class="btn sm icon ghost danger" data-act="webDel" data-arg="${esc(w.id)}" aria-label="Remove" title="Remove">${svg("trash",14)}</button>`:""}</div></div>
     <p class="xs muted" style="margin-top:6px">Into ${esc(locLabel(x.dst))} · on ${esc(x.exec?nodeName(x.exec):mn)} · ${(x.depth??0)?(x.depth??0)+" links deep":"this page only"}, ${x.maxPages||500} pages and ${bytes((x.maxMb||4096)*1048576)} at most${x.subs?" · subdomains too":""}</p>
     ${j?webJobLine(j,x):""}</div>`}).join("")}</div>`
    :`<p class="small muted">None yet.</p>`}</details>`;
@@ -208,6 +208,34 @@ ACT.webAdd=async a=>{const w=a?((S.websites||[]).find(x=>x.id===a)||{}).site:nul
    const rec={url:u,name:v.name.trim(),dst,exec:v.exec,depth:+v.depth,maxPages:+v.maxPages,maxMb:+v.maxMb,subs:!!v.subs,noVideos:!v.vids,allQualities:!!v.allq,direct:!v.browser,noAdblock:!v.ads};
    const s=await api("/api/websites","POST",Object.assign({id:a||""},rec));return {id:s.id,rec}}});
  if(!r)return;if(!a)await webStart(r.id,r.rec);else route()};
+// Browse and download (1.0.7): the main way to save a page. The window opens on the computer
+// this page is on; elsewhere (a phone, another device's page) the background download is used.
+const browseInfo=async()=>{try{return await api("/api/webbrowse")}catch(e){return {available:false,reason:e.message,browsers:[]}}};
+const wbLast=()=>{try{return JSON.parse(localStorage.getItem("at_webbrowse")||"{}")}catch(e){return {}}};
+async function webBrowseGo(browser,dst,url){try{await api("/api/webbrowse","POST",{browser,dst,url});toast("The browser is open. Press Download on any page you want to keep.",6000)}catch(e){toast(e.message,8000)}}
+ACT.webOpenRun=async a=>{const w=(S.websites||[]).find(x=>x.id===a);if(!w)return;const i=await browseInfo();
+ if(!i.available){toast("Downloading in the background: "+i.reason,6000);return webStart(a,w.site)}
+ const last=wbLast().browser;await webBrowseGo(i.browsers.some(b=>b.id===last)?last:"",w.site.dst,w.site.url)};
+ACT.webBrowse=async()=>{const i=await browseInfo();
+ if(!i.available){await dialog({title:"Browse and download",cancel:"Close",body:`<p class="small">This opens a browser on the computer you are using: ${esc(i.reason)}.</p><p class="small muted">Open Action Tunnel on a Windows PC with Edge or Chrome, or use <b>Add a website</b> to download in the background.</p>`});return}
+ if(!F.roots)try{F.roots=await api("/api/fs/roots")}catch(e){toast(e.message);return}
+ // 1.0.7: it starts where the website backups already go (the list's folder), else the folder
+ // "Add a website" offers: "Website backups" on the Cluster Master
+ let sites=S.websites;if(!sites)try{sites=(await api("/api/websites")).websites}catch(e){}
+ const used=((sites||[]).find(w=>w.site.dst)||{}).site,m=F.roots.nodes.find(n=>n.id===roleId("websites")&&n.folders.length)||F.roots.nodes.find(n=>n.folders.length);
+ const def=used?used.dst:m?`n/${m.id}/${pickFolder(m)}/Website backups`:"";
+ const last=wbLast();let dst=def;
+ await dialog({title:"Browse and download",ok:"Open browser",
+  body:`<p class="small muted">Browse as usual and press <b>Download this page</b> on anything you want to keep. Each one is saved as you see it, as its own transfer, and you can browse on meanwhile.</p>`,
+  fields:[{key:"browser",label:"Browser",type:"select",value:last.browser||i.browsers[0].id,options:i.browsers.map(b=>[b.id,b.name])},{key:"url",label:"Start at (optional)",value:""}],
+  init:d=>{const f=document.createElement("label");f.className="f";f.style.marginTop="10px";
+   f.innerHTML=`Saves in folder<span class="row nowrap" style="gap:6px"><input type="text" readonly class="grow" data-dst><button type="button" class="btn" data-pick>${svg("folder",14)} Browse…</button></span>`;
+   d.querySelector("#dform").appendChild(f);const inp=f.querySelector("[data-dst]");
+   const show=()=>{inp.value=xfLocText(F.roots,dst);inp.title=inp.value};show();
+   f.querySelector("[data-pick]").onclick=async e=>{e.preventDefault();const v=await xfFolderDialog(F.roots,dst);if(v){dst=v;show()}}},
+  onOk:async v=>{if(!dst)throw new Error("Choose the folder to save in with Browse");
+   await api("/api/webbrowse","POST",{browser:v.browser,dst,url:v.url.trim()});
+   try{localStorage.setItem("at_webbrowse",JSON.stringify({browser:v.browser}))}catch(e){}return true}})};
 ACT.webRun=a=>{const w=(S.websites||[]).find(x=>x.id===a);if(w)webStart(a,w.site)};
 // runs it; when the Cluster Master cannot get the site, offers to download from this device
 // visible (1.0.3): the page opens in a browser the person sees and can use; it is saved when they say so
@@ -348,7 +376,11 @@ ACT.wcDel=async a=>{const c=(S.webcopies||[]).find(x=>x.id===a);if(!c)return;
   fields:[{key:"files",label:`Also delete its files in ${locLabel(c.copy.loc)} (${c.copy.files} files, ${bytes(c.copy.bytes)}). This cannot be undone.`,type:"check",value:true}]});
  if(!r)return;
  if(r.files){try{await api("/api/fs/op","POST",{op:"delete",loc:c.copy.loc})}catch(e){if(!/not found|no such|cannot find/i.test(e.message)){toast("The files could not be deleted: "+e.message,8000);return}}}
- await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");toast(r.files?"Deleted, with its files":"Removed from the list; the files stay");route()};
+ await api("/api/webcopies?id="+encodeURIComponent(a),"DELETE");toast(r.files?"Deleted, with its files":"Removed from the list; the files stay");
+ // only that card goes: drawing the page again would reload every other copy's picture
+ S.webcopies=(S.webcopies||[]).filter(x=>x.id!==a);const card=document.querySelector(`.wc[data-wc="${CSS.escape(a)}"]`);
+ if(!card||!S.webcopies.length){route();return}
+ const host=document.getElementById("wcview");if(host&&host.dataset.id===a)ACT.wcClose();card.remove()};
 
 ACT.chatJP=(v,t)=>{CH.showJP=t&&t.type==="checkbox"?t.checked:!CH.showJP;try{localStorage.setItem("at_chatjp",CH.showJP?"1":"0")}catch(e){}const b=$("#chjp");if(b!==NOWHERE)b.checked=CH.showJP;chatDraw()};
 IC.clip='<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>';

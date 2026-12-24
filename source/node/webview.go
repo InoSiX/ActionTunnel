@@ -392,7 +392,7 @@ function findPlayerWrapper(v){
  return best
 }
 var GEN_CSS="video{width:100%;height:auto;max-height:80vh;min-height:160px;display:block;background:#000}.at-gen-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111;border-top:1px solid rgba(255,255,255,.12);font-size:12px}.at-gen-bar select{background:#222;color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:4px;padding:3px 6px;max-width:100%;font-size:12px}";
-var HOST_CSS="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:2147483000!important;width:100%;max-width:100%;height:auto!important;min-width:240px;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;pointer-events:auto!important;transform:none!important;filter:none!important;font:13px/1.3 system-ui,sans-serif;color:#fff;text-align:left;outline:none";
+var HOST_CSS="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:0!important;width:100%;max-width:100%;height:auto!important;min-width:240px;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;pointer-events:auto!important;transform:none!important;filter:none!important;font:13px/1.3 system-ui,sans-serif;color:#fff;text-align:left;outline:none";
 function deepTarget(e){var p=e.composedPath&&e.composedPath();return p&&p.length?p[0]:e.target}
 function makeGenericWrap(src,poster,idx,origV){
  ensureGenStyle();
@@ -441,6 +441,31 @@ function makeGenericWrap(src,poster,idx,origV){
  }
  return {wrap:wrap,vid:gv}
 }
+// a page's player box often has a fixed height and cuts off what sticks out (a portrait video's
+// controls would be below it): our player then takes exactly that room, the video inside it
+function fitPlayer(g,h){
+ var w=g.wrap,p=w.parentElement;
+ if(!p||h<120||getComputedStyle(p).overflowY==="visible")return;
+ if(Math.abs(p.clientHeight-h)<=8||p.clientHeight<8){
+  if(getComputedStyle(p).position==="static")p.style.position="relative";
+  w.style.setProperty("position","absolute","important");w.style.left="0";w.style.top="0";w.style.setProperty("height","100%","important");
+ }else w.style.setProperty("height",h+"px","important");
+ w.style.setProperty("display","flex","important");w.style.flexDirection="column";w.style.minHeight="0";
+ g.vid.style.cssText="flex:1;min-height:0;height:100%;max-height:100%;object-fit:contain";
+}
+// a saved copy whose scripts are off has a player that cannot work: its bar stays hidden and its
+// buttons do nothing. The browser's own controls take over and the dead pieces are put away
+var DEAD=".vjs-control-bar,.vjs-poster,.vjs-big-play-button,.vjs-loading-spinner,.vjs-modal-dialog,.vjs-text-track-display,.plyr__controls,.plyr__poster,.plyr__control--overlaid,.jw-controls,.jw-preview,.fluid_controls_container,.fluid_initial_play,.fp-ui,.fp-controls,.mejs__controls,.mejs__overlay";
+function nativeControls(){
+ if(!still)return;
+ ownVideos().forEach(function(v){
+  if(v.dataset.atNative||!hasLocalSource(v))return;
+  v.dataset.atNative="1";v.controls=true;
+  v.style.setProperty("visibility","visible","important");v.style.setProperty("opacity","1","important");v.style.setProperty("pointer-events","auto","important");v.style.objectFit="contain";
+  var box=v.closest(PLAYERS);if(!box||box===v)return;
+  box.querySelectorAll(DEAD).forEach(function(e){e.style.setProperty("display","none","important")});
+ })
+}
 function playerSpot(){
  var l=document.querySelectorAll("#player,#video,#video-player,.player-container,.video-player,.video-container,[id*=player i],[class*=player i]");
  for(var i=0;i<l.length;i++){var e=l[i];if(/^(DIV|SECTION|FIGURE|ARTICLE)$/.test(e.tagName)&&!e.closest("a[href]")&&e.getBoundingClientRect().width>=280)return e}
@@ -463,8 +488,10 @@ function enableHTML5(){
    var wasPlaying=!v.paused;
    try{v.pause()}catch(e){}
    var g=makeGenericWrap(src,v.getAttribute("poster")||"",i,v);
+   var boxH=target.getBoundingClientRect().height;
    target.parentNode.insertBefore(g.wrap,target);
    target.classList.add("at-gen-hidden");
+   fitPlayer(g,boxH);
    genItems.push({orig:target,origV:v,wrap:g.wrap,vid:g.vid,wasPlaying:wasPlaying});
   }
  }else if(vids.length&&document.body){
@@ -619,8 +646,8 @@ window.addEventListener("message",function(e){
 });
 try{parent.postMessage({at:"ready",path:location.pathname,scripts:window.__AT_SCRIPTS||[],videos:Math.max(pageVideos().length,vids.length)},"*")}catch(err){}
 // Reattach captured local videos when a saved page's JS player fails to load or leaves <video> detached.
-setTimeout(function(){attachAll(false)},400);
-setTimeout(function(){attachAll(true)},1800);
+setTimeout(function(){attachAll(false);nativeControls()},400);
+setTimeout(function(){attachAll(true);nativeControls()},1800);
 if(window.MutationObserver&&document.documentElement){
  var mt=0;
  new MutationObserver(function(){
@@ -636,7 +663,7 @@ if(window.MutationObserver&&document.documentElement){
     }
     if(needNew&&pv.length){disableHTML5();enableHTML5()}
    }else{
-    attachAll(false);
+    attachAll(false);nativeControls();
    }
   },300);
  }).observe(document.documentElement,{childList:true,subtree:true});

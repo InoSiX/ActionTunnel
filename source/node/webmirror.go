@@ -123,10 +123,15 @@ type mirror struct {
 	videoIdx     map[string]int
 	refs         map[string]string
 	pieces       map[string]bool
+	claims    map[string]*videoClaim // videos by length and start: one address downloads each
+	same      map[string]*videoClaim // the local path another address would have had
+	pageFiles []string               // saved pages, as local paths
 	// 0.9.4: browser mode
 	br       *mirrorBrowser
 	brName   string
 	captured map[string][]*url.URL // page -> videos its players asked for
+	picked   map[string]bool       // pages chosen in the browsing window: saved and linked
+	pickList []*url.URL
 	moved    map[string]string     // redirected URL -> final signed URL seen by the browser
 	mains    map[string]string     // page -> the video its own player plays (1.0.3)
 	xfer     xferStats
@@ -388,7 +393,7 @@ func (m *mirror) rewriteHTML(body []byte, base *url.URL, self string, depth int,
 			return "data:,", true
 		}
 		if page {
-			if !m.inScope(u) || depth >= m.depth {
+			if (!m.inScope(u) || depth >= m.depth) && !m.picked[keyOf(u)] {
 				// outside what is saved: keep a full link to the live site
 				return u.String(), true
 			}
@@ -677,7 +682,15 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	// the first page answers first: a site that cannot be reached from here fails at once,
 	// so the app can offer to try from another device
 	// 0.9.4: through a hidden browser unless asked not to (or the device has none)
-	if !j.Direct {
+	if j.Capture != "" { // 1.0.7: a page sent from the browsing window
+		c := takeCapture(j.Capture, j.Owner)
+		if c == nil {
+			finish("failed", "the page is no longer held (Action Tunnel restarted); press Download on it again")
+			return
+		}
+		c.attach(m)
+		defer m.closeBrowser()
+	} else if !j.Direct {
 		if name, err := m.openBrowser(); err != nil {
 			if j.Assist {
 				finish("failed", "there is no window to open the page in on "+j.NodeName+": "+err.Error()+". Choose a Windows or Linux PC with Edge or Chrome in Download with")
@@ -764,6 +777,9 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	go m.watchProgress(rateStop)
 	defer stopRate()
 	add(m.root, 0, true)
+	for _, u := range m.pickList {
+		add(u, 1, true)
+	}
 	q.set(j, func() {
 		j.Status, j.Current = "running", m.root.String()
 		j.logf("saving %s into %s", m.root, folder)
@@ -853,6 +869,7 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 	close(next)
 	wg.Wait()
 	m.closeBrowser() // every page is captured: its tabs and the window go now, not after joining videos
+	m.linkSameVideos()
 	// 0.9.3: the videos found, on a page of their own, and streams joined into .mp4 files
 	nVideos := 0
 	if !q.isCanceled(j) {
@@ -925,6 +942,106 @@ func (q *JobQueue) execWebsite(j *Job, dstStore Store, dst Loc, finish func(stri
 		a.mu.Unlock()
 	}
 	finish("done", "")
+}
+
+// videoClaim: a video file being downloaded, or saved, that other addresses may turn out to be.
+type videoClaim struct {
+	done    chan struct{} // closed when the download ended
+	ok      bool          // it was saved (read after done)
+	url, lp string
+}
+
+// videoFingerprint: the length and the start of a video file, or "" when the answer is not one
+// that can be told apart so. The bytes read are put back.
+func (m *mirror) videoFingerprint(it mirrorItem, resp *http.Response) string {
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if it.page || resp.ContentLength < 1<<20 || (videoKind(it.u) != "file" && !strings.HasPrefix(ct, "video/")) || m.isVideoPiece(it.u) {
+		return ""
+	}
+	head := make([]byte, 256<<10)
+	n, err := io.ReadFull(resp.Body, head)
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head[:n]), resp.Body), resp.Body}
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d %x", resp.ContentLength, sha1.Sum(head))
+}
+
+func (m *mirror) claimVideo(key string) (*videoClaim, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.claims[key]; c != nil {
+		return c, false
+	}
+	if m.claims == nil {
+		m.claims = map[string]*videoClaim{}
+	}
+	c := &videoClaim{done: make(chan struct{})}
+	m.claims[key] = c
+	return c, true
+}
+
+func (m *mirror) releaseVideo(key string, c *videoClaim) {
+	m.mu.Lock()
+	if !c.ok {
+		delete(m.claims, key)
+	}
+	m.mu.Unlock()
+	close(c.done)
+}
+
+// sameVideo notes that u is the video already saved.
+func (m *mirror) sameVideo(u *url.URL, c *videoClaim) {
+	alias := m.localPath(u, "")
+	m.mu.Lock()
+	if m.same == nil {
+		m.same = map[string]*videoClaim{}
+	}
+	m.same[alias] = c
+	for page, main := range m.mains {
+		if main == keyOf(u) {
+			m.mains[page] = c.url
+		}
+	}
+	m.mu.Unlock()
+	m.q.set(m.j, func() {
+		m.j.Files--
+		m.j.logf("%s is the same video as %s: downloaded once", path.Base(alias), path.Base(c.lp))
+	})
+}
+
+// linkSameVideos points the saved pages' links to a second address of a video at the one file.
+func (m *mirror) linkSameVideos() {
+	if len(m.same) == 0 {
+		return
+	}
+	for _, lp := range m.pageFiles {
+		r, err := m.dst.Open(m.base+"/"+lp, 0)
+		if err != nil {
+			continue
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			continue
+		}
+		out := string(b)
+		for alias, c := range m.same {
+			from, to := rel(lp, alias), rel(lp, c.lp)
+			for _, end := range []string{`"`, `#`} {
+				out = strings.ReplaceAll(out, `"`+html.EscapeString(from)+end, `"`+html.EscapeString(to)+end)
+			}
+		}
+		if out != string(b) {
+			if w, err := m.dst.Create(m.base+"/"+lp, 0); err == nil {
+				io.WriteString(w, out)
+				w.Close()
+			}
+		}
+	}
 }
 
 // pageCheck reads a direct answer's page and says whether it is a check instead (the body
@@ -1013,6 +1130,24 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		m.skip(it.u.String(), why)
 		return
 	}
+	// one video often has several addresses (two signed links and a plain one): it is downloaded once
+	var claim *videoClaim
+	if key := m.videoFingerprint(it, resp); key != "" {
+		c, mine := m.claimVideo(key)
+		if !mine {
+			resp.Body.Close()
+			m.endItem(xi, 0)
+			<-c.done
+			if !c.ok { // the other download failed: this address gets its own try
+				m.one(it, add)
+				return
+			}
+			m.sameVideo(it.u, c)
+			return
+		}
+		claim = c
+		defer m.releaseVideo(key, c)
+	}
 	if resp.ContentLength > 0 {
 		m.mu.Lock()
 		xi.total = resp.ContentLength
@@ -1089,6 +1224,11 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 		}
 		if m.save(self, bytes.NewReader(body)) {
 			m.videoSaved(it.u, lp, ct)
+			if isHTML {
+				m.mu.Lock()
+				m.pageFiles = append(m.pageFiles, lp)
+				m.mu.Unlock()
+			}
 		}
 		return
 	}
@@ -1106,6 +1246,9 @@ func (m *mirror) one(it mirrorItem, add func(*url.URL, int, bool)) {
 	}
 	if m.saveResume(self, in, resume) {
 		m.videoSaved(it.u, lp, ct)
+		if claim != nil {
+			claim.url, claim.lp, claim.ok = keyOf(it.u), lp, true
+		}
 	}
 }
 
@@ -1383,6 +1526,7 @@ func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for _, s := range strings.Split(x.Start, "/") {
 		p = append(p, url.PathEscape(s))
 	}
+	a.webViewHere(c, t, x.Loc)
 	writeJSON(w, 200, map[string]any{
 		"url":            "/webcopy/" + t + "/" + strings.Join(p, "/"),
 		"title":          x.Title,
@@ -1549,6 +1693,43 @@ func walkCopyTree(st Store, base, relPath string, depth int, count *int, truncat
 		return node.Kids[i].Name < node.Kids[j].Name
 	})
 	return node
+}
+
+// webViews: by viewer ticket, the right to read a copy kept on another device. In memory
+// only: after a restart the other device serves the page, until the copy is opened again.
+var webViews sync.Map // [2]any{*App, ticket} -> webView
+
+type webView struct {
+	grant string
+	until time.Time
+}
+
+func (a *App) webViewHere(c *Ctx, ticket, loc string) {
+	l, err := parseLoc(loc)
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if err != nil || (l.Kind == "n" && l.ID == self) {
+		return
+	}
+	grant, err := a.makeGrant(c, JobSpec{Src: []string{loc}, Dst: loc}, 1, "job")
+	if err != nil {
+		return
+	}
+	webViews.Range(func(k, v any) bool {
+		if time.Now().After(v.(webView).until) {
+			webViews.Delete(k)
+		}
+		return true
+	})
+	webViews.Store([2]any{a, ticket}, webView{grant, time.Now().Add(12 * time.Hour)})
+}
+
+func (a *App) webViewGrant(ticket string) string {
+	if v, ok := webViews.Load([2]any{a, ticket}); ok && time.Now().Before(v.(webView).until) {
+		return v.(webView).grant
+	}
+	return ""
 }
 
 // GET /api/webcopies/tree?id=<copyID> returns a size-sorted tree of files in a saved copy.
@@ -1827,6 +2008,14 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	} else if via != "" && via != self {
 		target = via
 	}
+	// 1.0.7: the device being looked at prepares the page itself, reading the files from
+	// where they are, so what it shows and plays does not depend on that device's version
+	var auth func(string, string, string) string
+	if target != "" && r.Header.Get("X-AT-Hop") == "" {
+		if grant := a.webViewGrant(tok); grant != "" {
+			target, auth = "", func(string, string, string) string { return grant }
+		}
+	}
 	if target != "" {
 		if r.Header.Get("X-AT-Hop") != "" {
 			http.Error(w, "already forwarded", 400)
@@ -1861,7 +2050,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		io.Copy(w, resp.Body)
 		return
 	}
-	st, err := a.openStore(l, nil)
+	st, err := a.openStore(l, auth)
 	if err != nil {
 		http.Error(w, err.Error(), 404)
 		return
@@ -1959,6 +2148,16 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		}
 		body := enhanceSavedHTMLFull(raw, crel, siteHost, dirLister(st, cleanRel(l.Path)), readJS, hidden, blockedScripts, allowPopups, fallbackVideos)
 		body = injectUserScripts(body, a.userScripts())
+		if strings.EqualFold(crel, "Videos.html") {
+			body = sortableVideos(body, func(rel string) int64 {
+				if jp, ok := joinWebCopyPath(l.Path, rel); ok {
+					if fe, err := st.Stat(jp); err == nil && !fe.Dir {
+						return fe.Size
+					}
+				}
+				return 0
+			})
+		}
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Length", strconv.FormatInt(int64(len(body)), 10))
 		if r.Method != http.MethodHead {

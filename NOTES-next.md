@@ -19,6 +19,14 @@
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
 
+## Browse and download
+
+- Backups > Websites > **Browse and download**: opens Edge, Chrome, Brave or Chromium (your choice) on the computer you are using. Press **Download this page** on any page: it is saved as you see it, as its own transfer, with a panel showing progress, while you browse on. **Saves in folder** starts at the website backups folder; **Browse** opens a one-pane file window. **Choose linked pages** marks links (green, with a tick) to save those pages too; they open from the first page's copy. A saved copy's players show their controls and stay under the page's header. A copy kept on another device (a NAS) is prepared by the device you view it on. Extensions you install in that browser stay. Sites are not told the window is automated, so their videos play, and Download also looks for a page's videos the way a background download does. **Save now** on a website opens it there too; **In background** downloads it as before.
+- A saved copy's Videos page shows each video's size, largest first, and can be sorted.
+
+- A video that a site offers at several addresses is downloaded and kept once.
+- Deleting a saved copy takes out only that copy; the other ones no longer reload.
+
 ## PC backups: a default save folder
 - A new PC backup goes into **save folder / PC name**. Only the account that set it up, admins and the Master can see it, also after the backup job is deleted.
 - **Backups › Windows PCs** shows the default save folder, and admins can change it. Until one is set, the first backup an admin makes sets it.

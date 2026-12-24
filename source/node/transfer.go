@@ -53,6 +53,7 @@ type JobSpec struct {
 	NoAdblock    bool   `json:"noAdblock,omitempty"` // website: keep the ads (adblock.go)
 	Assist       bool   `json:"assist,omitempty"`    // 1.0.3: the browser opens where the person can see it, and waits for them before saving
 	Client       string `json:"client,omitempty"`    // requesting browser window (shows human check to requester)
+	Capture      string `json:"capture,omitempty"`   // 1.0.7: the page held from the browsing window (webbrowse.go)
 }
 
 // JobGate: a website backup met a page that wants something first (1.0.3): a bot check, the
