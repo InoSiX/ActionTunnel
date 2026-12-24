@@ -935,7 +935,13 @@ function go(v){location.hash="#/"+v}
 function route(){
  const raw=(location.hash||"#/home").slice(2),qi=raw.indexOf("?"),pathPart=qi<0?raw:raw.slice(0,qi),qPart=qi<0?"":raw.slice(qi+1);
  let h=pathPart.split("/");
- if(POP){popShell();h=[POP.kind];if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
+ if(POP){
+  // a pop-out stays on its own route. A link or tab that changes the hash is either a tab of
+  // this window (remembered in POP.sub) or another page, which opens in the main window.
+  if(!/^#\/pop\//.test(location.hash||"#/pop/")){history.replaceState(history.state,"","#/pop/"+POP.key);
+   if(h[0]!==POP.kind){popMain(raw);return}
+   POP.sub=h.slice(1).join("/")}
+  popShell();h=[POP.kind].concat(POP.sub?POP.sub.split("/"):[]);if(POP.arg&&S.node!==POP.arg&&nodeById(POP.arg))S.node=POP.arg}
  S.view=h[0]||"home";S.sub=h.slice(1).join("/");
  if(!POP&&qPart){const qn=new URLSearchParams(qPart).get("node");if(qn&&nodeById(qn)){S.node=qn;try{sessionStorage.setItem("at_node",qn)}catch(e){}}}
  // 0.7.4: opening a tab starts on an online device: this one if it is up, else the first one up
