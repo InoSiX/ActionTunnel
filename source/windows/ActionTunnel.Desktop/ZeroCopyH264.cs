@@ -51,7 +51,9 @@ namespace ActionTunnel.Desktop
         public bool IsBusy { get { lock (poolLock) return inFlightSlots.Count > 0 || pendingSlots.Count > 0; } }
 
         // D3D11 + DXGI (owned by this instance; created on DeskThread)
-        IntPtr device, context, dupl;
+        IntPtr device, context;
+        SharedDup dup; // the screen's one duplication, shared by everyone watching it
+        long seenFrame;
         IntPtr videoDev, videoCtx, videoCtx1, vpEnum, vp;
         IntPtr bgraClean, bgraCursor; // only allocated when DrawCursor is true
         IntPtr[] nv12Pool;
@@ -60,7 +62,7 @@ namespace ActionTunnel.Desktop
         long adapterLuid;
 
         // Scratch unmanaged buffers for hot-path calls (avoid per-frame AllocHGlobal)
-        IntPtr acqInfo, texDesc, ivdBuf, vpStreamBuf, outDataBuf;
+        IntPtr texDesc, ivdBuf, vpStreamBuf, outDataBuf;
 
         // Pool slot coordination between Capture() (DeskThread) and EventLoop() (MFT thread)
         readonly object poolLock = new object();
@@ -358,73 +360,9 @@ namespace ActionTunnel.Desktop
 
         void OpenDxgiAndDevice(Rectangle screen)
         {
-            IntPtr factory = IntPtr.Zero;
-            var outDesc = Marshal.AllocHGlobal(128);
-            var adapDesc = Marshal.AllocHGlobal(320);
-            try
-            {
-                var fiid = IID_IDXGIFactory1;
-                Check(CreateDXGIFactory1(ref fiid, out factory), "CreateDXGIFactory1");
-                for (int a = 0; ; a++)
-                {
-                    if (Fn<D_Idx>(factory, 12)(factory, a, out var adapter) < 0) break; // EnumAdapters1
-                    try
-                    {
-                        for (int o = 0; ; o++)
-                        {
-                            if (Fn<D_Idx>(adapter, 7)(adapter, o, out var output) < 0) break; // EnumOutputs
-                            try
-                            {
-                                if (Fn<D_Buf>(output, 7)(output, outDesc) < 0) continue; // GetDesc
-                                var r = Rectangle.FromLTRB(
-                                    Marshal.ReadInt32(outDesc, 64), Marshal.ReadInt32(outDesc, 68),
-                                    Marshal.ReadInt32(outDesc, 72), Marshal.ReadInt32(outDesc, 76));
-                                if (r != screen) continue;
-                                int rot = Marshal.ReadInt32(outDesc, 84);
-                                if (rot > 1) throw new InvalidOperationException("the screen is rotated");
-
-                                // Adapter LUID so MFTEnumEx picks the matching GPU on multi-GPU PCs
-                                if (Fn<D_Buf>(adapter, 8)(adapter, adapDesc) >= 0) // IDXGIAdapter::GetDesc
-                                    adapterLuid = Marshal.ReadInt64(adapDesc, 296);
-
-                                // D3D11_CREATE_DEVICE_BGRA_SUPPORT (0x20) | D3D11_CREATE_DEVICE_VIDEO_SUPPORT (0x800)
-                                int hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x820, IntPtr.Zero, 0, 7, out device, out _, out context);
-                                if (hr < 0) hr = D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out device, out _, out context);
-                                Check(hr, "D3D11CreateDevice");
-
-                                // Protect immediate context across DeskThread + MFT event thread
-                                var mtiid = IID_ID3D10Multithread;
-                                if (Marshal.QueryInterface(device, ref mtiid, out var mt) >= 0)
-                                {
-                                    try { Fn<D_SetBool>(mt, 5)(mt, 1); } // SetMultithreadProtected(TRUE)
-                                    finally { Marshal.Release(mt); }
-                                }
-
-                                var o1iid = IID_IDXGIOutput1;
-                                Check(Marshal.QueryInterface(output, ref o1iid, out var out1), "IDXGIOutput1");
-                                try
-                                {
-                                    hr = Fn<D_Dup>(out1, 22)(out1, device, out dupl); // DuplicateOutput
-                                    if (hr == unchecked((int)0x80070005))
-                                        throw new InvalidOperationException("DuplicateOutput access denied (secure desktop needs SYSTEM agent)");
-                                    Check(hr, "DuplicateOutput");
-                                }
-                                finally { Marshal.Release(out1); }
-                                return;
-                            }
-                            finally { Marshal.Release(output); }
-                        }
-                    }
-                    finally { Marshal.Release(adapter); }
-                }
-                throw new InvalidOperationException("no graphics output shows this screen");
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(adapDesc);
-                Marshal.FreeHGlobal(outDesc);
-                if (factory != IntPtr.Zero) Marshal.Release(factory);
-            }
+            dup = SharedDup.Open(screen);
+            device = dup.Device; context = dup.Context; adapterLuid = dup.AdapterLuid;
+            Marshal.AddRef(device); Marshal.AddRef(context);
         }
 
         void InitVideoProcessor(int srcW, int srcH, int dstW, int dstH)
@@ -760,22 +698,20 @@ namespace ActionTunnel.Desktop
 
         public int Capture(bool force, int acquireWaitMs = 0, bool repeatStatic = false)
         {
-            if (Failed || stopping || dupl == IntPtr.Zero) return -1;
+            if (Failed || stopping || dup == null) return -1;
             var t0 = clock.Elapsed.TotalMilliseconds;
-            var info = EnsureBuf(ref acqInfo, 64);
-            bool needReset = false;
             int acquiredSlot = -1;
 
             try
             {
-                int hr = Fn<D_Acq>(dupl, 8)(dupl, Math.Max(0, acquireWaitMs), info, out var res); // AcquireNextFrame
+                int got = dup.Next(ref seenFrame, acquireWaitMs);
                 var cp = System.Windows.Forms.Cursor.Position;
                 bool moved = DrawCursor && cp != lastCursor;
                 lastCursor = cp;
                 Fresh = force || moved;
                 bool keepalive = HasFrame && (DateTime.UtcNow - lastSubmit).TotalSeconds > 3;
 
-                if (hr == WAIT_TIMEOUT)
+                if (got == 0)
                 {
                     // Before the first desktop frame arrives, keep waiting rather than tearing down the pipeline.
                     if (!HasFrame) return 0;
@@ -793,61 +729,20 @@ namespace ActionTunnel.Desktop
                     CapMs = CapMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
                     return 1;
                 }
-                if (hr == ACCESS_LOST || hr < 0)
+                if (got < 0)
                 {
-                    Error = hr == ACCESS_LOST ? "desktop switched" : $"AcquireNextFrame 0x{hr:X8}";
+                    Error = dup.Error == "" ? "capture reset" : dup.Error;
                     return -1;
                 }
-                try
+                Fresh = true;
+                if (DrawCursor)
                 {
-                    long lastPresent = Marshal.ReadInt64(info, 0);
-                    // after 1.0.3: a pointer-only update before the first real picture carries a
-                    // texture that was never drawn (black): the sign-in screen stayed black, since a
-                    // still screen presents nothing new. Wait for a real picture instead.
-                    if (lastPresent == 0 && !HasFrame) return 0;
-                    if (lastPresent == 0 && HasFrame && !force && !moved && !keepalive && !repeatStatic) return 0;
-
-                    if (lastPresent == 0 && HasFrame)
-                    {
-                        if (DrawCursor && (moved || force))
-                            acquiredSlot = ConvertBgraToPool(bgraClean, cp);
-                        else if (lastReadySlot >= 0)
-                            acquiredSlot = QueueExistingSlot(lastReadySlot);
-                    }
-                    else
-                    {
-                        Fresh = true;
-                        var tiid = IID_ID3D11Texture2D;
-                        if (Marshal.QueryInterface(res, ref tiid, out var tex) < 0) return -1;
-                        try
-                        {
-                            var d = EnsureBuf(ref texDesc, 44);
-                            Fn<D_DescV>(tex, 10)(tex, d);
-                            int w = Marshal.ReadInt32(d, 0), h = Marshal.ReadInt32(d, 4), fmt = Marshal.ReadInt32(d, 16);
-                            if (fmt != 87 || w != texW || h != texH)
-                            {
-                                Error = fmt != 87 ? $"unsupported DXGI format {fmt}" : "desktop resolution changed";
-                                needReset = true;
-                                return -1;
-                            }
-                            if (DrawCursor)
-                            {
-                                Fn<D_Copy>(context, 47)(context, bgraClean, tex);
-                                acquiredSlot = ConvertBgraToPool(bgraClean, cp);
-                            }
-                            else
-                            {
-                                acquiredSlot = ConvertBgraToPool(tex, cp);
-                            }
-                        }
-                        finally { Marshal.Release(tex); }
-                    }
+                    Fn<D_Copy>(context, 47)(context, bgraClean, dup.Latest);
+                    acquiredSlot = ConvertBgraToPool(bgraClean, cp);
                 }
-                finally
+                else
                 {
-                    Marshal.Release(res);
-                    Fn<D_Void>(dupl, 14)(dupl); // ReleaseFrame
-                    if (needReset) { Failed = true; }
+                    acquiredSlot = ConvertBgraToPool(dup.Latest, cp);
                 }
             }
             catch (Exception e)
@@ -1236,11 +1131,10 @@ namespace ActionTunnel.Desktop
             Rel(ref videoCtx1);
             Rel(ref videoCtx);
             Rel(ref videoDev);
-            Rel(ref dupl);
             Rel(ref context);
             Rel(ref device);
+            if (dup != null) { dup.Release(); dup = null; }
 
-            FreeBuf(ref acqInfo);
             FreeBuf(ref texDesc);
             FreeBuf(ref ivdBuf);
             FreeBuf(ref vpStreamBuf);

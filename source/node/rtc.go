@@ -495,7 +495,7 @@ func (a *App) rtcOpen(in rtcOfferIn, who, play string) (map[string]any, int, str
 	}()
 	// waited for last: the capture helper above starts while the addresses are still being found
 	gathered()
-	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "soundOnly": in.SoundOnly}, 0, ""
+	return map[string]any{"sdp": pc.LocalDescription().SDP, "id": s.id, "dc265": s.vdc != nil, "codec": vcodec, "soundOnly": in.SoundOnly}, 0, ""
 }
 
 // rtcGathered waits for enough network addresses to answer with, not for every STUN and TURN

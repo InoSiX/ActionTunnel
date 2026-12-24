@@ -144,7 +144,7 @@ function ask(why){const d=document.createElement("div");d.className="dlg";
 
 function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. The PC's own controller is player 1, guests come next.`;connect()}
 
-// H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
+// H.265 then H.264 first, and two channels of sound (browsers decode Opus to mono unless their offer asks)
 const stereo=sdp=>sdp.replace(/a=fmtp:(\d+) (.*useinbandfec=1.*)/g,(m,pt,p)=>/stereo=1/.test(p)?m:`a=fmtp:${pt} ${p};stereo=1;sprop-stereo=1`);
 async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.close()}catch(_){}
  cover(`<span class="spin"></span><span>Connecting to ${esc(ST.j.host)}…</span>`);
@@ -156,7 +156,7 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.c
   else if(d[0]===82&&d.length>=4)rumble(d[1],d[2],d[3])};
  pad.onopen=()=>{for(const s of slots.values())s.last=""}; // everything goes out again
  try{const tr=pc.addTransceiver("video",{direction:"recvonly"});const caps=RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities("video");
-  if(caps&&tr.setCodecPreferences){const h=caps.codecs.filter(c=>/h264/i.test(c.mimeType)),o=caps.codecs.filter(c=>!/h264/i.test(c.mimeType));if(h.length)tr.setCodecPreferences(h.concat(o))}}catch(_){}
+  if(caps&&tr.setCodecPreferences){const rank=c=>/h265/i.test(c.mimeType)?0:/h264/i.test(c.mimeType)?1:2;tr.setCodecPreferences([...caps.codecs].sort((a,b)=>rank(a)-rank(b)))}}catch(_){}
  try{pc.addTransceiver("audio",{direction:"recvonly"})}catch(_){}
  pc.ontrack=e=>{// as little waiting as the browser allows before showing a picture (a game, not a film)
   try{e.receiver.jitterBufferTarget=0}catch(_){}try{e.receiver.playoutDelayHint=0}catch(_){}
@@ -169,17 +169,25 @@ async function connect(){const old=ST.pc;ST.pc=null;ST.up=false;if(old)try{old.c
   if(s==="disconnected")cover(`<span class="spin"></span><span>Reconnecting…</span>`)};
  const o=await pc.createOffer();o.sdp=stereo(o.sdp);await pc.setLocalDescription(o);
  await new Promise(res=>{if(pc.iceGatheringState==="complete")return res();const t=setTimeout(res,4000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(t);res()}})});
- try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp});ST.rid=a.id;if(pc!==ST.pc)return;await pc.setRemoteDescription({type:"answer",sdp:a.sdp})}
+ try{const a=await API("offer",{sid:ST.sid,sdp:pc.localDescription.sdp,nohevc:noHevc});ST.rid=a.id;if(pc!==ST.pc)return;ST.codec=a.codec;await pc.setRemoteDescription({type:"answer",sdp:a.sdp});if(a.codec==="h265")watchHevc(pc)}
  catch(e){if(e.status===410){sessionStorage.removeItem("at_play_sid");cover(`<b>${esc(e.message)}</b>`);return}
   cover(`<b>${esc(e.message)}</b><button class="btn pri" data-retry type="button">Try again</button>`,true);return}
  clearTimeout(ST.giveUp);ST.giveUp=setTimeout(()=>{if(!ST.up&&pc===ST.pc)cover(`<b>${esc(ST.j.host)} did not connect within 25 seconds.</b><button class="btn pri" data-retry type="button">Try again</button>`,true)},25000)}
+
+// Each guest gets H.265 when their browser offers it. Should it then show no picture (or the PC's
+// H.265 encoder fail, see onScreen), connect again asking for H.264.
+let noHevc=false;
+function useH264(){if(noHevc)return;noHevc=true;connect()}
+function watchHevc(pc){let waited=0;const t=setInterval(async()=>{if(pc!==ST.pc)return clearInterval(t);if(pc.connectionState!=="connected")return;
+ let n=0;try{(await pc.getStats()).forEach(r=>{if(r.type==="inbound-rtp"&&r.kind==="video")n=r.framesDecoded||0})}catch(_){return}
+ if(pc!==ST.pc||n>0)return clearInterval(t);if(++waited>=6){clearInterval(t);useH264()}},1000)}
 
 // the "screen" channel: notes (JSON) and, when the PC cannot send video, JPEG pictures in pieces
 let parts=[];
 function onScreen(e){if(typeof e.data==="string"){let m;try{m=JSON.parse(e.data)}catch(_){return}
   if(m.error)cover(`<b>${esc(m.error)}</b><button class="btn pri" data-retry type="button">Reconnect</button>`,true);
   if(m.padError){ST.padErr=m.padError;showLat()}
-  if(m.perf)ST.perf=m.perf;return}
+  if(m.perf)ST.perf=m.perf;if(m.video==="jpeg"&&ST.codec==="h265")useH264();return}
  const d=new Uint8Array(e.data);parts.push(d.subarray(1));if(d[0]===1)return;
  const blob=new Blob(parts,{type:"image/jpeg"});parts=[];createImageBitmap(blob).then(bm=>{const c=$("#cv");if(!c)return;if(VID().videoWidth)return;c.style.display="";VID().style.display="none";
   if(c.width!==bm.width||c.height!==bm.height){c.width=bm.width;c.height=bm.height}c.getContext("2d").drawImage(bm,0,0);cover("")}).catch(()=>{})}
