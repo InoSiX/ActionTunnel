@@ -77,7 +77,7 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  (single?`<section class="card pane" id="pane0"></section>`:`<div class="cols2"><section class="card pane" id="pane0"></section><section class="card pane" id="pane1"></section></div>`)+`<div id="fqueue"></div>`;
  const ps=single?[0]:[0,1];
  sysChkWire(V,()=>ps.forEach(i=>{if(F.panes[i].loc)loadPane(i)}));
- try{F.roots=await api("/api/fs/roots")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
+ try{F.roots=await api("/api/fs/roots?files=1")}catch(e){V.innerHTML+=`<div class="banner crit">${esc(e.message)}</div>`;return}
  for(const i of ps){if(!F.panes[i].loc){const self=F.roots.self||(S.me||{}).node,first=i===0?F.roots.nodes.find(n=>n.id===self&&n.folders.length)||F.roots.nodes.find(n=>n.id===S.node&&n.folders.length)||F.roots.nodes.find(n=>n.folders.some(f=>!isSysRoot(n,f)))||F.roots.nodes.find(n=>n.folders.length):null;
   // 0.7.1: a folder that is a whole system disk ("/" on a NAS) is never chosen by itself
   const all=[],roots=[];F.roots.nodes.forEach(n=>n.folders.forEach(f=>(isSysRoot(n,f)?roots:all).push(`n/${n.id}/${f}`)));F.roots.storage.forEach(s=>all.push(`s/${s.id}`));
@@ -88,7 +88,7 @@ VIEWS.files=async V=>{if(!filesClassic())return xfMount(V,false);
  // when something there changes; the selection is kept
  S.timers.push(setInterval(()=>{if(S.view!=="files"||document.hidden||FD.src)return;ps.forEach(watchPane)},4000))};
 async function watchPane(i){const P=F.panes[i];if(!P||!P.loc||P.cached||!P.stamp||P.loc.startsWith("p/")||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
- try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
+ try{const r=await api("/api/fs/list?files=1&stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const keep=new Set(P.sel),top=($("#pane"+i+" .filelist")||{}).scrollTop||0;
   await loadPane(i,true);if(P.loc===loc){P.sel=new Set([...keep].filter(n=>P.ents.some(e=>e.name===n)));drawPane(i);const fl=$("#pane"+i+" .filelist");if(fl!==NOWHERE)fl.scrollTop=top}}}catch(e){}finally{P.watching=false}}
 // a sleeping device's files come from the index the Cluster Master saved, which takes a moment
 function loadingLine(loc){const p=String(loc||"").split("/"),n=p[0]==="n"&&F.roots&&F.roots.nodes.find(x=>x.id===p[1]);
@@ -109,7 +109,7 @@ async function loadPane(i,quiet){const P=F.panes[i],el=$("#pane"+i);if(el===NOWH
  // 0.7.8: a refresh because the folder changed (a transfer writing into it) keeps the list on
  // screen until the new one is ready: it used to blank to "Loading…" every few seconds
  if(!quiet)el.innerHTML=paneHead(i)+`<div class="filelist">${loadingLine(loc)}</div>`;
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
+ try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;
   P.ents=r.entries.filter(sysFilter(locNas(loc)));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;const pp=loc.split("/");P.sysRoot=!!r.sysRoot||(pp[0]==="n"&&isSysRoot(F.roots.nodes.find(x=>x.id===pp[1]),pp[2]));
   // 0.7.6: the warning is for a NAS's system disk only; a Windows PC's C:\ is browsed like any folder
   if(P.sysRoot&&pp[0]==="n"){const nn=nodeById(pp[1]);if(!nn||!isNas(nn))P.sysRoot=false}drawPane(i)}
@@ -210,7 +210,7 @@ ACT.paneDelete=async a=>{const P=F.panes[+a];if(!await confirmDo(`Delete ${P.sel
 ACT.paneDownload=a=>{const P=F.panes[+a];P.ents.filter(e=>P.sel.has(e.name)&&!e.dir).forEach((e,k)=>setTimeout(()=>{const l=document.createElement("a");l.href="/api/fs/read?loc="+encodeURIComponent(joinLoc(P.loc,e.name));l.download=e.name;document.body.appendChild(l);l.click();l.remove()},k*400))};
 ACT.panePreview=a=>{const P=F.panes[+a],nm=[...P.sel][0];if(IN_DSM){dsmOpen(P,nm);return}open(fsReadUrl(joinLoc(P.loc,nm),true),"_blank","noopener,noreferrer")};
 ACT.paneSearch=async a=>{const P=F.panes[+a];await dialog({title:"Search in "+locLabel(P.loc),wide:true,fields:[{key:"q",label:"Name contains",required:true}],ok:"Search",
- onOk:async(v,d)=>{const r=await api("/api/fs/search?loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
+ onOk:async(v,d)=>{const r=await api("/api/fs/search?files=1&loc="+encodeURIComponent(P.loc)+"&q="+encodeURIComponent(v.q));
   d.querySelector("#sres")?.remove();d.querySelector(".db").insertAdjacentHTML("beforeend",`<div id="sres" class="filelist"><table><tbody>${r.results.map(x=>`<tr><td>${svg(x.dir?"folder":"file",16)} <a href="#" data-act="paneJump" data-pane="${a}" data-arg="${esc(joinLoc(P.loc,(x.path||"").replace(/^\//,"").split("/").slice(0,-1).join("/")))}">${esc(x.path)}</a></td><td class="r small muted">${x.dir?"":bytes(x.size)}</td></tr>`).join("")||'<tr><td class="empty">No matches</td></tr>'}</tbody></table></div>`);return false}})};
 ACT.paneJump=(a,b)=>{$("#dlg").close();F.panes[+b.dataset.pane].loc=a.replace(/\/$/,"");loadPane(+b.dataset.pane)};
 ACT.paneUpload=a=>{const inp=document.createElement("input");inp.type="file";inp.multiple=true;inp.onchange=()=>uploadFiles(+a,[...inp.files]);inp.click()};

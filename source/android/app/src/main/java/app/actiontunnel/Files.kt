@@ -249,7 +249,7 @@ fun loadPane(p: Pane) = AppState.scope.launchSafe {
     try {
         if (isPhoneLoc(p.loc)) { val l = listPhone(AppState.ctx, p.loc); p.entries.clear(); p.entries.addAll(l); p.cached = 0; return@launchSafe }
         if (isInbox(p.loc)) { p.entries.clear(); p.cached = 0; return@launchSafe }
-        val r = AppState.api("GET", "/api/fs/list?loc=" + enc(p.loc))
+        val r = AppState.api("GET", "/api/fs/list?files=1&loc=" + enc(p.loc))
         p.entries.clear(); p.entries.addAll(r.a("entries").objs()); p.cached = if (r.b("cached")) r.l("indexAt") else 0
     } catch (e: Exception) { p.entries.clear(); p.err = e.message ?: "" } finally { p.loading = false }
 }
@@ -290,7 +290,7 @@ fun FilesScreen() {
     val split = remember { Animatable(st.split) }
     LaunchedEffect(Unit) {
         try {
-            st.roots = AppState.api("GET", "/api/fs/roots")
+            st.roots = AppState.api("GET", "/api/fs/roots?files=1")
             val l = devices()
             if (st.src.dev.isEmpty() || devOf(st.src.dev) == null) l.firstOrNull { it.online }?.let { openDev(st.src, it) } ?: run { st.src.picking = true }
             else if (st.src.loc.isNotEmpty()) loadPane(st.src)

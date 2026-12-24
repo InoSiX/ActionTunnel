@@ -71,7 +71,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 		}
 		ok := map[string]bool{}
 		for _, f := range n.Folders {
-			if c.U.folderOK(rr.ID, f) && scopeCovers(c.Scope, Loc{Kind: "n", ID: rr.ID, Folder: f}) {
+			if !strings.HasPrefix(f, pcSourcePrefix) && c.U.folderOK(rr.ID, f) && scopeCovers(c.Scope, Loc{Kind: "n", ID: rr.ID, Folder: f}) {
 				ok[f] = true
 			}
 		}
@@ -80,6 +80,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 		}
 	}
 	hidden := a.hiddenBackupsLocked(c.U)
+	pcDests := a.pcDestsLocked() // browsed on the Backups page, not found by search
 	a.mu.Unlock()
 
 	out := []fileHit{}
@@ -92,7 +93,7 @@ func (a *App) searchFileIndexes(c *Ctx, q string, max int) []fileHit {
 				if !ok || rest == "" || e.H {
 					return true
 				}
-				if hidden(s.id, e.P) {
+				if hidden(s.id, e.P) || inPCDest(pcDests, "n/"+s.id+"/"+e.P) {
 					return true
 				}
 				name := path.Base(rest)

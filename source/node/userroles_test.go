@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +110,32 @@ func TestPCBackupFolders(t *testing.T) {
 	}
 	if !a.hiddenBackupsLocked(bob)("A", "Media/Saves/ROG/x.txt") {
 		t.Error("search showed another account's backup")
+	}
+}
+
+func TestPCBackupsLeftOutOfFiles(t *testing.T) {
+	a := &App{}
+	a.db.Recs = map[string]*Record{}
+	d, _ := json.Marshal(&UserRec{Name: "ann", Status: "active", PCBackups: []string{"n/A/Media/Saves/ROG"}})
+	a.db.Recs[rkey("user", "ann")] = &Record{Kind: "user", ID: "ann", Data: d}
+	// a job from before the save folder layout: its copies sit under a shared destination
+	d, _ = json.Marshal(&SavedJobRec{JobSpec: JobSpec{Name: "Backup: PC", Src: []string{"n/B/Games", "n/B/Backup · Docs"}, Dst: "n/A/Media/Old"}, Owner: "ann"})
+	a.db.Recs[rkey("savedjob", "s1")] = &Record{Kind: "savedjob", ID: "s1", Data: d}
+	got := []string{}
+	for _, x := range a.pcDestsLocked() {
+		got = append(got, x.dest)
+	}
+	want := []string{"n/A/Media/Old/Backup · Docs", "n/A/Media/Old/Games", "n/A/Media/Saves/ROG"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("destinations: %v", got)
+	}
+	l, _ := parseLoc("n/A/Media/Saves")
+	ents := []Entry{{Name: "ROG", Dir: true}, {Name: "Films", Dir: true}}
+	files := a.filesListing(httptest.NewRequest("GET", "/api/fs/list?files=1", nil), l, ents)
+	if len(files) != 1 || files[0].Name != "Films" || ents[0].Name != "ROG" {
+		t.Errorf("Files listing: %+v", files)
+	}
+	if all := a.filesListing(httptest.NewRequest("GET", "/api/fs/list", nil), l, ents); len(all) != 2 {
+		t.Errorf("a copy or the Backups page lost a folder: %+v", all)
 	}
 }

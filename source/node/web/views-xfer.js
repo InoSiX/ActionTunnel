@@ -103,7 +103,7 @@ async function xfMount(V,pop,single){XF.pop=pop;XF.single=!!single;if(single){XF
  // a file dropped outside a drop place must not open in the window
  if(!XF.guard){XF.guard=1;["dragover","drop"].forEach(t=>window.addEventListener(t,e=>{if(e.dataTransfer&&[...(e.dataTransfer.types||[])].includes("Files"))e.preventDefault()}))}
  V.innerHTML='<div class="xw"><p class="empty">Loading…</p></div>';
- try{XF.roots=await api("/api/fs/roots")}catch(e){V.innerHTML=`<div class="xw"><p class="empty">${esc(e.message)}</p></div>`;return}
+ try{XF.roots=await api("/api/fs/roots?files=1")}catch(e){V.innerHTML=`<div class="xw"><p class="empty">${esc(e.message)}</p></div>`;return}
  if(single){const f=xfOneTake();if(f)XF.panes[0].loc=f;
   if(!XF.focusEv){XF.focusEv=1;window.addEventListener("storage",e=>{if(e.key!=="at_folder_focus"||!e.newValue||!$("#xw").isConnected||!XF.roots)return;const l=xfOneTake();if(l){xfGo(0,l);try{window.focus()}catch(err){}}})}}
  else xfTakeFocus();
@@ -137,7 +137,7 @@ async function xfLoad(i,quiet){const P=XF.panes[i],loc=P.loc,gen=++P.gen;P.err="
  if(!loc){P.cached=false;P.stamp="";P.ents=XF.roots.nodes.map(n=>({name:n.name,dir:true,vloc:"n/"+n.id,dev:nodeById(n.id)||n,off:!n.online,none:!n.folders.length})).concat(XF.roots.storage.map(s=>({name:s.name,dir:true,vloc:"s/"+s.id,store:s,size:0})));xfPane(i);return}
  if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);P.cached=false;P.stamp="";P.ents=(n?n.folders:[]).map(f=>({name:f,dir:true,vloc:`n/${p[1]}/${f}`,share:1,sys:isSysRoot(n,f)}));if(!P.ents.length)P.err=(n?n.name:"This device")+" has no shared folders yet."+(xfCanPublish()?"":" An admin can publish one.");xfPane(i);return}
  if(!quiet){P.ents=[];P.loading=true;P.vidErr="";xfPane(i)}
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
+ try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));if(P.gen!==gen||P.loc!==loc)return;P.loading=false;
   P.ents=r.entries.filter(sysFilter(locNas(loc))).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));P.stamp=r.stamp||"";P.cached=!!r.cached;P.indexAt=r.indexAt;P.vthumbs=!!r.vthumbs;P.ffmpegState=r.ffmpegState||"";P.ffmpegError=r.ffmpegError||"";
   if(P.ffmpegState==="installing")xfWatchFfmpeg(i,loc,gen);
   if(quiet)P.sel=new Set([...P.sel].filter(n=>P.ents.some(e=>e.name===n)));if(!P.cached)xfMark(loc,false)
@@ -153,7 +153,7 @@ async function xfWatchFfmpeg(i,loc,gen){const P=XF.panes[i],node=loc.split("/")[
   if(!s.state)return;
   if(s.message&&s.message!==P.ffmpegMsg){P.ffmpegMsg=s.message;const n=$(`#xp${i} .xffm`);if(n.isConnected)n.textContent=s.message}}}catch(e){}finally{P.ffWatching=false}}
 async function xfWatch(i){const P=XF.panes[i];if(!xfLocRoot(P.loc)||P.cached||!P.stamp||P.watching)return;const loc=P.loc,gen=P.gen;P.watching=true;
- try{const r=await api("/api/fs/list?stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
+ try{const r=await api("/api/fs/list?files=1&stamp=1&loc="+encodeURIComponent(loc));if(r.stamp&&P.gen===gen&&P.loc===loc&&r.stamp!==P.stamp){const el=$(`#xp${i} .xbody`),top=el.isConnected?el.scrollTop:0;await xfLoad(i,true);const b=$(`#xp${i} .xbody`);if(b.isConnected)b.scrollTop=top}}catch(e){}finally{P.watching=false}}
 function xfGo(i,loc,noHist){const P=XF.panes[i];if(loc===P.loc){xfThumbRevoke(i);xfLoad(i);return}if(!noHist){P.hist.push(P.loc);if(P.hist.length>50)P.hist.shift();P.fwd=[]}xfThumbRevoke(i);P.loc=loc;P.filter="";if(XF.tree&&i===XF.act)xfTreeOpenPath(loc);if(i===XF.act){const q=$("#xq");if(q.isConnected)q.value=""}xfSave();xfLoad(i);xfSide()}
 function xfUp(i){const P=XF.panes[i],p=P.loc.split("/");if(!P.loc)return;if(p[0]==="n"&&p.length===3){xfGo(i,"n/"+p[1]);return}if(p[0]==="s"&&p.length===2||p[0]==="n"&&p.length===2){xfGo(i,"");return}xfGo(i,p.slice(0,-1).join("/"))}
 function xfFocusShow(i,name){const t=[...document.querySelectorAll(`#xp${i} [data-n]`)].find(e=>e.dataset.n===name);if(t){t.scrollIntoView({block:"center"});t.classList.add("xflash");setTimeout(()=>t.classList.remove("xflash"),2400)}if(i===0)xfInfo()}
@@ -504,7 +504,7 @@ function xfTreeShow(on){XF.tree=on;xfSave();const b=$("#xw [data-xf=tree]");if(b
 function xfTreeKids(loc){const p=loc.split("/");if(p[0]==="n"&&p.length===2){const n=XF.roots.nodes.find(x=>x.id===p[1]);return n?n.folders.map(f=>`n/${n.id}/${f}`):[]}
  const c=XF.tc.get(loc);return Array.isArray(c)?c.map(x=>joinLoc(loc,x)):null}
 async function xfTreeFetch(loc){if(loc.split("/").length<3||Array.isArray(XF.tc.get(loc))||XF.tc.get(loc)==="busy")return;XF.tc.set(loc,"busy");
- try{const r=await api("/api/fs/list?loc="+encodeURIComponent(loc));XF.tc.set(loc,r.entries.filter(e=>e.dir).filter(sysFilter(locNas(loc))).map(e=>e.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"})))}catch(e){XF.tc.set(loc,{err:e.message})}xfSide()}
+ try{const r=await api("/api/fs/list?files=1&loc="+encodeURIComponent(loc));XF.tc.set(loc,r.entries.filter(e=>e.dir).filter(sysFilter(locNas(loc))).map(e=>e.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"})))}catch(e){XF.tc.set(loc,{err:e.message})}xfSide()}
 function xfTreeToggle(loc){if(XF.tx.has(loc))XF.tx.delete(loc);else{XF.tx.add(loc);xfTreeFetch(loc)}xfSide()}
 // open every folder above loc (and loc's own device)
 function xfTreeOpenPath(loc){if(!loc)return;const p=loc.split("/");if(p[0]!=="n")return;for(let k=2;k<p.length;k++){const a=p.slice(0,k).join("/");XF.tx.add(a);xfTreeFetch(a)}}
@@ -720,7 +720,7 @@ ACT.xfPublish=async nid=>{if(!xfCanPublish()){toast("Only an admin can publish f
    await api("/api/folders","POST",{name,path,subfolders:!!v.subfolders},v.node);return {node:v.node,name}}});
  if(!r||!r.name)return;
  toast("Published "+r.name+" on "+nodeName(r.node));refreshSite();
- try{XF.roots=await api("/api/fs/roots")}catch(e){}
+ try{XF.roots=await api("/api/fs/roots?files=1")}catch(e){}
  const n=XF.roots.nodes.find(x=>x.id===r.node),f=n&&n.folders.find(x=>x===r.name||x.toLowerCase()===r.name.toLowerCase());
  if(!$("#xw").isConnected)return;const o=1-XF.act;if(!XF.panes[o].loc||XF.panes[o].loc==="n/"+r.node)xfLoad(o);if(f)xfGo(XF.act,`n/${r.node}/${f}`);else{xfLoad(XF.act);xfSide()}};
 // a default name from the folder's own name ("D:\Media\Films" → "Films", "C:\" → "C drive")

@@ -139,7 +139,8 @@ func (u *UserRec) readOnlyFolder(node, folder string) bool {
 
 // ---------- whose backup is where ----------
 
-type backupRoot struct{ owner, loc string }
+// dest is set (the location as written) for a folder PC backups are saved in.
+type backupRoot struct{ owner, loc, dest string }
 
 // pcBackupFolder is a PC's name as its backup folder (the web UI's pcbFolder).
 func pcBackupFolder(name string) string {
@@ -177,11 +178,16 @@ var rootsCache sync.Map
 
 func recBackupRoots(rr *Record) []backupRoot {
 	out := []backupRoot{}
-	add := func(owner, loc string) {
+	put := func(owner, loc string, dest bool) {
 		if l, err := parseLoc(strings.TrimRight(loc, "/")); err == nil {
-			out = append(out, backupRoot{strings.ToLower(owner), strings.ToLower(l.String())})
+			b := backupRoot{owner: strings.ToLower(owner), loc: strings.ToLower(l.String())}
+			if dest {
+				b.dest = l.String()
+			}
+			out = append(out, b)
 		}
 	}
+	add := func(owner, loc string) { put(owner, loc, false) }
 	switch rr.Kind {
 	case "user":
 		if u := decode[UserRec](rr); u != nil {
@@ -189,7 +195,7 @@ func recBackupRoots(rr *Record) []backupRoot {
 				add(rr.ID, b.Dst)
 			}
 			for _, d := range u.PCBackups {
-				add(rr.ID, d)
+				put(rr.ID, d, true)
 			}
 		}
 	case "savedjob":
@@ -197,7 +203,7 @@ func recBackupRoots(rr *Record) []backupRoot {
 			for _, s := range j.Src {
 				add(j.Owner, s)
 				if l, err := parseLoc(s); err == nil {
-					add(j.Owner, path.Join(j.Dst, l.Base()))
+					put(j.Owner, path.Join(j.Dst, l.Base()), true)
 				}
 			}
 		}
