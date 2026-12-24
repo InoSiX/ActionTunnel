@@ -67,6 +67,9 @@
 - When Disk usage has to read the disk, the web and desktop apps say why.
 - Changes are saved once a minute; **Measure again** saves them at once.
 
+## Task Manager: Disk is disk only
+- On Windows, the **Disk** column (and Top disk on Home and Monitor) counts only disk reads and writes. Pipe traffic no longer counts, so FFmpeg no longer shows hundreds of MB/s while the remote screen runs.
+
 ## Remote screen keeps your codec choice (Windows app)
 - With **Graphics card decodes video** on, the codec, picture size, sound and other choices made in a screen window are now kept. Before, the next window put the old ones back, which also stopped it from opening in H.265.
 - Remote screens start in **H.265 · Smooth** wherever both ends can do it. Codecs saved before this update are cleared once; what you choose afterwards stays.
