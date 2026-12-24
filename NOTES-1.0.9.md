@@ -31,3 +31,10 @@
 ## USB over IP
 - A controller the Windows app sends as a virtual Xbox 360 controller now shows as **Plugged in** in every device list (remote screen windows, Tools, phones), with **Unplug**. Before, the list still offered to plug it in.
 - The full screen drawer lists virtual controllers in use on the PC.
+
+## Window tabs
+- A tab of one window that drew nothing ("No picture") now shows that part of the screen instead, and a minimized or closed window is named as such.
+
+## All screens
+- **All** in the remote screen now captures and encodes on the graphics card like a single screen, with H.264 and H.265, when every screen runs from the same card and none is rotated. Otherwise it works as before.
+- In a browser or the Windows app, each screen in **All** now gets the full Quality width. H.264 stops at 4096 wide, so the viewer changes to H.265 for All when both ends have it and says why; otherwise it says how wide All is sent and why.

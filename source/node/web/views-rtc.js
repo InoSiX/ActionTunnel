@@ -238,7 +238,9 @@ function rtcTabs(n,cfg,first){let kept={};try{kept=JSON.parse(sessionStorage.get
  open(T.cur);T.draw()}
 function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(localStorage.getItem("at_rtc")||"{}")}catch(e){}
  // a window's tab is H.264 or H.265 (the other encoders take whole screens)
- const chosen=()=>tab&&tab.win&&/^(av1|vp)/.test(st.codec||"")?"vs":st.codec;
+ // All screens went over to H.265 for its width (this session only, the saved choice stays)
+ const all265=()=>{try{return sessionStorage.getItem("at_all265:"+n.id)==="1"}catch(e){return false}};
+ const chosen=()=>+q.mon===-1&&all265()?"hs":tab&&tab.win&&/^(av1|vp)/.test(st.codec||"")?"vs":st.codec;
  const q=Object.assign({q:"m",mon:0},st),Q={l:{fps:10,width:1280,quality:45},m:{fps:24,width:1600,quality:60},h:{fps:30,width:2560,quality:75}};
  if(fixed!=null)q.mon=fixed;const rkey=n.id+"/"+(tab&&tab.win?"w"+tab.win:fixed==null?"x":fixed);
  const w=document.createElement("div");w.className="awin rtcw"+(pop?" popfill":"");w.setAttribute("role","dialog");w.setAttribute("aria-label","Screen of "+n.name);
@@ -395,6 +397,13 @@ function rtcWindow(n,cfg,fixed,pop,phone,tabs,tab){let st={};try{st=JSON.parse(l
   if(j.video&&j.video!=="jpeg"){R.video=true;R.vcodecOn=R.inUse=j.video;R.venc=j.encoder||"";if(vid.videoWidth){vid.style.display="";cv.style.display="none"}if(R.asked!==j.video)toast(`Asked for ${RTC_CN[R.asked]}; ${n.name} sends ${RTC_CN[j.video]||j.video} instead.`,6000);return}
   if(j.video==="jpeg"){R.video=false;R.inUse="jpeg";R.venc="";vid.style.display="none";if(j.why)toast(j.why,8000);return}
   if(j.padError){toast(j.padError,10000);return}
+  if(j.allCap){const a=j.allCap,has=(cfg.codecs||[]).includes("h265"),here=rtcCanH265();
+   if(a.codec!=="h265"&&!a.why&&has&&here&&!all265()&&a.max>a.got){try{sessionStorage.setItem("at_all265:"+n.id,"1")}catch(e){return}
+    toast(`Switching to H.265 for All screens: each at this quality makes ${a.want} wide, more than ${RTC_CN[a.codec]||"JPEG"} carries here.`,10000);
+    if(tabs){const k=Object.keys(tabs.map).find(x=>tabs.map[x]===R);delete tabs.map[k];R.shut();tabs.to(k)}else reopen();return}
+   const why=a.why?a.why:a.got>=a.max-8?"that is the most this device shows":a.codec==="h265"?"H.265 goes no wider":!here?"this device has no H.265"+(window.chrome&&window.chrome.webview&&RTC_DC265_WHY?` (${RTC_DC265_WHY})`:""):!has?n.name+" has no H.265 encoder":(RTC_CN[a.codec]||"JPEG")+" goes no wider here";
+   toast(`All screens is ${a.got} wide instead of ${a.want}: ${why}.`,10000);return}
+  if(j.winGone){toast("That window is minimized or closed on "+n.name,8000);return}
   if(j.asking){R.asking=true;say(`<span class="spin"></span> Waiting for someone on ${esc(j.phone||n.name)} to allow it. The phone shows a request; Android then asks to start sharing the screen. The Action Tunnel app must be open on the phone.`);stEl.textContent="Asking the phone…";return}
   if(j.screen&&j.screen.phone){if(R.asking){R.asking=false;R.upAt=Date.now()}R.viewOnly=!j.screen.control;stEl.textContent=j.screen.control?"Sharing · control on":"Sharing · view only (turn on the Action Tunnel accessibility service on the phone to control it)";if(!j.screen.control)toast("View only: the phone's Action Tunnel accessibility service is off",7000)}
   if(j.perf){R.perf=j.perf;return}
@@ -463,6 +472,8 @@ if(document.querySelector("dialog[open]")&&!w.contains(document.activeElement))r
   const scr=pc.createDataChannel("screen",{ordered:true});scr.binaryType="arraybuffer";scr.onmessage=onData;
   R.inp=pc.createDataChannel("input",{ordered:true});
   if(tabs)R.inp.onopen=()=>send({t:"hold",on:R.held?1:0});
+  // All screens: each at the Quality width, as wide as this device's decoder is likely to take
+  if(!phone)R.inp.addEventListener("open",()=>send({t:"allwide",max:window.matchMedia&&!matchMedia("(any-pointer:fine)").matches?4096:8192}));
   // after 1.0.4: H.265 in the Windows app comes on a data channel (see rtcDc265). The video
   // transceiver below stays, for a PC or phone that sends H.264 or an older version there
   const useDc=RTC_DC265&&(phone?(RTC_PCAP[rtcPhoneCap(cfg.phoneH265)]||RTC_PCAP.vs)[0]:RTC_VC[rtcPcCap(cfg,chosen())])==="h265";
