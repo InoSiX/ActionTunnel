@@ -15,6 +15,9 @@
 - A sleeping device's tile says so when your account can't wake it, instead of showing a Wake button that does nothing.
 - The phone notifies you once when a newer app is available, whatever your role (with push alerts on).
 
+## Voice screen share
+- New setting for computers, **Sharper text when I share** (Voice settings): the shared screen is sent up to 2560 pixels wide instead of 1920. It uses more upload and applies the next time you share. Off by default.
+
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.
 - Device permissions (wake, files, monitoring, processes, services, power) can be limited to chosen devices, including ones a role includes. Devices added later are not in a chosen list.
