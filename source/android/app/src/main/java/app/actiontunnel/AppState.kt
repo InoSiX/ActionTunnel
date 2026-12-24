@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -253,6 +255,8 @@ object AppState {
             val m = api("GET", "/api/me")
             val s = api("GET", "/api/site")
             me = m; site = s
+            // kept for waking while the cluster does not answer ("-": no device)
+            Store.putStr("wakeOk.${Store.current}", if (m.b("master")) "*" else (m.o("perms").optJSONArray("power.wake")?.strs()?.joinToString(",") ?: "").ifEmpty { "-" })
             stale = false; freshAt = System.currentTimeMillis() / 1000
             path = conn?.path ?: ""
             prefs = (m.optJSONObject("layout") ?: JSONObject())
@@ -356,7 +360,11 @@ object AppState {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    /** Wake: the phone sends the magic packet itself when on the LAN, and asks the site to send it from every awake device too. */
+    /**
+     * Wake: the site is asked first, and it sends from every awake device. On the LAN the phone also sends the magic
+     * packet itself: after the site agrees, or, when the site gives no answer (everything asleep), if the last
+     * permissions seen allow it (1.0.9). A refusal sends nothing.
+     */
     /** The answer to the last wake-up sent from here: "avg" and "typical" say how long it usually takes (0.10.0). */
     var lastWake = JSONObject()
 
@@ -367,16 +375,26 @@ object AppState {
         // every remembered adapter: a PC last seen on Wi-Fi still has its wired card
         val targets = (entry?.macs ?: emptyList()).ifEmpty { listOf((entry?.mac ?: wd?.s("mac") ?: "") to (entry?.broadcast ?: wd?.s("broadcast") ?: "")) }
             .filter { it.first.isNotEmpty() }
-        if (onWifi() && targets.map { sendMagic(it.first, it.second) }.any { it }) senders += "this phone"
         lastWake = JSONObject()
-        try {
-            val r = api("POST", "/api/wake", jobj("id" to id))
-            lastWake = r
-            senders += r.a("senders").strs()
-        } catch (e: Exception) {
-            if (senders.isEmpty()) throw e
-        }
+        val ask = scope.async { runCatching { api("POST", "/api/wake", jobj("id" to id)) } }
+        var answer = withTimeoutOrNull(6000) { ask.await() }
+        if (answer == null && !onWifi()) answer = ask.await() // away from home only the site can send
+        val err = answer?.exceptionOrNull()
+        if (err is ApiError && err.code in 400..499) throw err
+        val ok = answer?.getOrNull()
+        if (ok != null) lastWake = ok
+        if (ok == null && !savedMayWake(id)) throw ApiError(403, "your account may not wake this device")
+        if (onWifi() && targets.map { sendMagic(it.first, it.second) }.any { it }) senders += "this phone"
+        if (ok != null) senders += ok.a("senders").strs()
+        else if (senders.isEmpty()) throw err ?: ApiError(0, "Could not send the wake")
         return senders.joinToString(", ")
+    }
+
+    /** By the account on screen, or the one saved at the last refresh; true when neither is known. */
+    private fun savedMayWake(id: String): Boolean {
+        if (me.length() > 0) return can("power.wake", id)
+        val s = Store.str("wakeOk.${Store.current}")
+        return s.isEmpty() || s.split(",").any { it == "*" || it == id }
     }
 
     suspend fun sendMagic(mac: String, bcast: String): Boolean = withContext(Dispatchers.IO) {
