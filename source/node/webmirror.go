@@ -1396,6 +1396,7 @@ func (a *App) hWebCopyOpen(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	for _, s := range strings.Split(x.Start, "/") {
 		p = append(p, url.PathEscape(s))
 	}
+	a.webViewHere(c, t, x.Loc)
 	writeJSON(w, 200, map[string]any{
 		"url":            "/webcopy/" + t + "/" + strings.Join(p, "/"),
 		"title":          x.Title,
@@ -1562,6 +1563,43 @@ func walkCopyTree(st Store, base, relPath string, depth int, count *int, truncat
 		return node.Kids[i].Name < node.Kids[j].Name
 	})
 	return node
+}
+
+// webViews: by viewer ticket, the right to read a copy kept on another device. In memory
+// only: after a restart the other device serves the page, until the copy is opened again.
+var webViews sync.Map // [2]any{*App, ticket} -> webView
+
+type webView struct {
+	grant string
+	until time.Time
+}
+
+func (a *App) webViewHere(c *Ctx, ticket, loc string) {
+	l, err := parseLoc(loc)
+	a.mu.Lock()
+	self := a.node.NodeID
+	a.mu.Unlock()
+	if err != nil || (l.Kind == "n" && l.ID == self) {
+		return
+	}
+	grant, err := a.makeGrant(c, JobSpec{Src: []string{loc}, Dst: loc}, 1, "job")
+	if err != nil {
+		return
+	}
+	webViews.Range(func(k, v any) bool {
+		if time.Now().After(v.(webView).until) {
+			webViews.Delete(k)
+		}
+		return true
+	})
+	webViews.Store([2]any{a, ticket}, webView{grant, time.Now().Add(12 * time.Hour)})
+}
+
+func (a *App) webViewGrant(ticket string) string {
+	if v, ok := webViews.Load([2]any{a, ticket}); ok && time.Now().Before(v.(webView).until) {
+		return v.(webView).grant
+	}
+	return ""
 }
 
 // GET /api/webcopies/tree?id=<copyID> returns a size-sorted tree of files in a saved copy.
@@ -1840,6 +1878,14 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 	} else if via != "" && via != self {
 		target = via
 	}
+	// 1.0.7: the device being looked at prepares the page itself, reading the files from
+	// where they are, so what it shows and plays does not depend on that device's version
+	var auth func(string, string, string) string
+	if target != "" && r.Header.Get("X-AT-Hop") == "" {
+		if grant := a.webViewGrant(tok); grant != "" {
+			target, auth = "", func(string, string, string) string { return grant }
+		}
+	}
 	if target != "" {
 		if r.Header.Get("X-AT-Hop") != "" {
 			http.Error(w, "already forwarded", 400)
@@ -1874,7 +1920,7 @@ func (a *App) hWebCopyServe(w http.ResponseWriter, r *http.Request) {
 		io.Copy(w, resp.Body)
 		return
 	}
-	st, err := a.openStore(l, nil)
+	st, err := a.openStore(l, auth)
 	if err != nil {
 		http.Error(w, err.Error(), 404)
 		return
