@@ -53,14 +53,7 @@ func (a *App) hTop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 	if len(want) == 0 {
 		want = map[string]bool{"cpu": true, "gpu": true, "net": true, "disk": true}
 	}
-	topState.Lock()
-	topState.asked = time.Now()
-	if topState.idle == nil {
-		topState.idle = time.AfterFunc(topIdle, topStop)
-	} else {
-		topState.idle.Reset(topIdle)
-	}
-	topState.Unlock()
+	topTouch()
 
 	// a first look (or one after a long pause) takes two samples half a second apart
 	fresh := false
@@ -72,7 +65,7 @@ func (a *App) hTop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 			topProcRates(procList())
 		}
 		if want["gpu"] {
-			gpuByPID()
+			gpuUsage()
 		}
 		if want["net"] {
 			netByPID()
@@ -99,7 +92,7 @@ func (a *App) hTop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		}
 	}
 	if want["gpu"] {
-		g, err := gpuByPID()
+		g, err := gpuUsage()
 		if err != nil {
 			out["gpuError"] = err.Error()
 		}
@@ -121,6 +114,37 @@ func (a *App) hTop(w http.ResponseWriter, r *http.Request, c *Ctx) {
 		out["netNote"] = netNote
 	}
 	writeJSON(w, 200, out)
+}
+
+// topTouch keeps the on-demand counters on for another minute.
+func topTouch() {
+	topState.Lock()
+	defer topState.Unlock()
+	topState.asked = time.Now()
+	if topState.idle == nil {
+		topState.idle = time.AfterFunc(topIdle, topStop)
+	} else {
+		topState.idle.Reset(topIdle)
+	}
+}
+
+var gpuLast struct {
+	sync.Mutex
+	at  time.Time
+	m   map[int]float64
+	err error
+}
+
+// gpuUsage is gpuByPID, sampled at most every half second: GPU use is measured between two
+// looks, so the Task Manager and the busiest-apps list must not cut each other's interval short.
+func gpuUsage() (map[int]float64, error) {
+	gpuLast.Lock()
+	defer gpuLast.Unlock()
+	if time.Since(gpuLast.at) >= 500*time.Millisecond {
+		gpuLast.m, gpuLast.err = gpuByPID()
+		gpuLast.at = time.Now()
+	}
+	return gpuLast.m, gpuLast.err
 }
 
 // topProcRates: CPU use (% of the whole processor) and disk bytes/s per process since the

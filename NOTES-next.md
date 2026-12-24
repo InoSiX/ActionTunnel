@@ -1,5 +1,8 @@
 # Action Tunnel (next release)
 
+## Task Manager: GPU %
+- **Processes** has a **GPU** column (web, Windows, Linux and DSM), sortable like the others, and the Android list shows GPU % under each process. Windows measures any GPU; Linux needs an NVIDIA card with nvidia-smi. A device that cannot measure it shows no GPU figure.
+
 ## Play Together: the room window
 - Making a link opens the room's window: pick a screen or a single window to share, and see four places. You are player 1; friends take the next open place with their first button press. **Edit** moves them (also to Unassigned), right-click removes them, and each shows the buttons pressed and their ping. Closing the window ends the link and stops the sharing.
 - The room window has the voice controls of the game's channel (join, hold to talk or open mic, mute).
