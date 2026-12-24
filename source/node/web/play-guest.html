@@ -150,6 +150,9 @@ const exitFs=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(
 addEventListener("keydown",e=>{if(e.key==="Escape")exitFs()});
 function cover(html,err){const c=$("#cover");if(!c)return;if(!html){c.hidden=true;return}c.hidden=false;c.innerHTML=html;if(err)c.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>connect())}
 
+// the room's name, when the host gave it one
+let ROOM="Play Together";
+function title(label){if(!label)return;ROOM="Play Together - "+label;document.title=ROOM;document.querySelectorAll("h1").forEach(h=>{if(h.textContent==="Play Together")h.textContent=ROOM})}
 function ask(why){const d=document.createElement("div");d.className="dlg";
  d.innerHTML=`<div><h1>Play Together</h1><p class="small muted" style="margin:0">${why?`<span class="crit">${esc(why)}</span><br>`:""}You are invited to play on someone's PC. You will see its screen and hear it, and your game controller works there as if it were plugged in. Nothing to install.</p>
  <label class="small" style="display:flex;flex-direction:column;gap:4px"><span class="muted">Your name</span><input type="text" id="nm" maxlength="40" value="${esc(ST.name)}" autocomplete="nickname"></label>
@@ -160,7 +163,7 @@ function ask(why){const d=document.createElement("div");d.className="dlg";
   catch(e){go.disabled=false;const p=d.querySelector("p");p.innerHTML=`<span class="crit">${esc(e.message)}</span>`}};
  go.onclick=join;nm.onkeydown=e=>{if(e.key==="Enter")join()}}
 
-function start(){shell();const j=ST.j;$("#sub").textContent=`On ${j.host}${j.label?" · "+j.label:""} · you are ${j.name}. Press a button on your controller to take a place; the host can move you.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
+function start(){shell();const j=ST.j;title(j.label);document.querySelectorAll("h1").forEach(h=>h.textContent=ROOM);$("#sub").textContent=`On ${j.host} · you are ${j.name}. Press a button on your controller to take a place; the host can move you.`;connect();voiceDraw();if(!VC.left)voiceJoin()}
 
 // ---------- the picture: drawn on a canvas, so no browser puts a video player on it ----------
 let view=null; // stops the picture that is being drawn
@@ -301,7 +304,7 @@ addEventListener("pagehide",()=>{if(ST.sid&&ST.pc)navigator.sendBeacon&&navigato
 
 if(!TOKEN)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This link is not complete. Ask the person who sent it for the whole link.</p></div>`;
 else if(!window.RTCPeerConnection)$("#app").innerHTML=`<div class="card" style="max-width:460px;margin:40px auto"><h1>Play Together</h1><p class="small muted">This browser cannot show the PC's screen. Use a recent Chrome, Edge or Firefox.</p></div>`;
-else ask()
+else{ask();API("info",{token:TOKEN}).then(j=>title(j.label)).catch(()=>{})}
 </script>
 <script>window.ATD&&ATD.foot("Play Together (guest)")</script>
 </body>

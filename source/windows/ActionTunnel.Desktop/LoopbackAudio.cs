@@ -26,6 +26,8 @@ namespace ActionTunnel.Desktop
         public int Bitrate = 128000;
         /// <summary>A process whose sound, with its children's (the app's WebView2 pages), is left out; 0 for none.</summary>
         public int LeaveOutApp;
+        /// <summary>Only this process tree's sound (a shared window's program); 0 for the PC's sound.</summary>
+        public int OnlyProcess;
 
         /// <summary>The Action Tunnel app of this session: this process, or for the service's capture process the tray app.</summary>
         public static int AppProcess(bool agent)
@@ -92,7 +94,8 @@ namespace ActionTunnel.Desktop
                     // left out: everything the PC plays except that process tree (Windows 10 2004 or newer);
                     // where Windows cannot, the whole speaker sound as before
                     cap = null;
-                    if (LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { }
+                    if (OnlyProcess != 0) try { cap = new Capture(OnlyProcess, true); } catch { }
+                    if (cap == null && LeaveOutApp != 0) try { cap = new Capture(LeaveOutApp); } catch { }
                     if (cap == null) cap = new Capture();
                     Error = "";
                     while (!stopping)
@@ -154,9 +157,10 @@ namespace ActionTunnel.Desktop
             readonly Stopwatch since = Stopwatch.StartNew();
 
             /// <summary>Everything played except by this process and its children (process loopback).</summary>
-            public Capture(int leaveOut)
+            /// <summary>Or, with <paramref name="only"/>, the sound of that process tree alone.</summary>
+            public Capture(int process, bool only = false)
             {
-                ac = ActivateWithout(leaveOut);
+                ac = ActivateProcess(process, only);
                 ch = 2; rate = Rate; bits = 32; isFloat = true;
                 var fmt = Marshal.AllocCoTaskMem(18);
                 try
@@ -176,14 +180,14 @@ namespace ActionTunnel.Desktop
                 Check(ac.Start());
             }
 
-            static IAudioClient ActivateWithout(int pid)
+            static IAudioClient ActivateProcess(int pid, bool only)
             {
                 // AUDIOCLIENT_ACTIVATION_PARAMS: process loopback, pid, leave that process tree out
                 var prm = Marshal.AllocCoTaskMem(12);
                 var pv = Marshal.AllocCoTaskMem(Marshal.SizeOf<PropVariant>());
                 try
                 {
-                    Marshal.WriteInt32(prm, 0, 1); Marshal.WriteInt32(prm, 4, pid); Marshal.WriteInt32(prm, 8, 1);
+                    Marshal.WriteInt32(prm, 0, 1); Marshal.WriteInt32(prm, 4, pid); Marshal.WriteInt32(prm, 8, only ? 0 : 1);
                     Marshal.StructureToPtr(new PropVariant { vt = 65 /* VT_BLOB */, p = (IntPtr)12, p2 = prm }, pv, false);
                     var iid = typeof(IAudioClient).GUID;
                     var done = new Activated();

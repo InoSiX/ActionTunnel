@@ -33,7 +33,7 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
  const R={st:null,v:"",tab:"",edit:false,pick:"",key:"",srcKey:"",me:0,over:false};
  try{R.me=+localStorage.getItem("at_playme")||0}catch(e){}
  V.innerHTML=`<style>${PLAY_CSS}</style><div class="col" style="gap:12px" id="plr">
-  <section class="card"><div class="row between"><h3 class="ell">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
+  <section class="card"><div class="row between"><h3 class="ell" id="pltitle">Play Together on ${esc(pc)}</h3></div><div id="pllink"><p class="small muted"><span class="spin"></span> Opening the room…</p></div>
    <p class="xs muted">This window is the room: closing it ends the link and stops the sharing.</p><p class="small warn hide" id="plwarn"></p><div id="plvoicebox"></div></section>
   <section class="card"><div class="row between"><h3>Shared with the room</h3><div class="row" style="gap:6px"><button class="btn sm" type="button" data-pltab="screen">Screens</button><button class="btn sm" type="button" data-pltab="window">Windows</button><button class="btn sm ghost" type="button" id="plsrcref" title="Look again" aria-label="Look again">${svg("refresh",14)}</button></div></div><div class="plsrc" id="plsrc"></div></section>
   <section class="card"><div class="row between"><h3>Players</h3><button class="btn sm" type="button" id="pledit">Edit</button></div><p class="xs muted" id="plhint"></p><div id="plpeople"></div></section></div>`;
@@ -48,21 +48,23 @@ VIEWS.playhost=V=>{const [node,link]=String(POP.arg).split("/"),pc=nodeName(node
 function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||!canAny("voice.use"))return;
   const on=MB.wantChan===ch&&MB.ws&&MB.ws.readyState<2,me=on&&MB.me?MB.users[MB.me]||{}:null,talking=MB.open?!!MB.vadOn||MB.held:MB.tx;
   const there=me?Object.values(MB.users).filter(u=>(u.channel||0)===(me.channel||0)&&u.session!==MB.me):[];
-  const k=JSON.stringify([on,!!me,MB.open,MB.muted,talking,there.map(u=>[u.name,mbTalking(u)])]);if(k===R.vk&&el.firstChild)return;
+  const k=JSON.stringify([R.anyway,R.st.window,on,!!me,MB.open,MB.muted,talking,there.map(u=>[u.name,mbTalking(u)])]);if(k===R.vk&&el.firstChild)return;
   if(R.talk)return; R.vk=k; // never rebuilt under a held talk button
-  el.innerHTML=!on?`<div class="row" style="gap:8px"><button class="btn sm pri" type="button" data-pv="join">${svg("mic",14)}Join voice</button><span class="xs muted">Talk with the people in this room.</span></div>`
+  const echo=!WV&&S.me&&node===S.me.node&&!R.st.window&&!R.anyway;
+  el.innerHTML=!on&&echo?`<p class="small warn" style="margin:0">To talk, open this room in the Action Tunnel app: from a browser on ${esc(pc)} the guests would hear themselves. <button class="btn sm ghost" type="button" data-pv="anyway">I am not at ${esc(pc)}</button></p>`
+   :!on?`<div class="row" style="gap:8px"><button class="btn sm pri" type="button" data-pv="join">${svg("mic",14)}Join voice</button><span class="xs muted">Talk with the people in this room.</span></div>`
    :`<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm${talking?" pri":""}" type="button" data-pv="talk"${MB.open?" disabled":""}>${svg("mic",14)}${MB.open?(talking?"Speaking…":"Open mic"):talking?"Talking…":"Hold to talk"}</button><button class="btn sm${MB.open?" pri":""}" type="button" data-pv="open">Open mic</button><button class="btn sm${MB.muted?" pri":""}" type="button" data-pv="mute">${MB.muted?"Unmute":"Mute"}</button><button class="btn sm" type="button" data-pv="set">Settings</button><button class="btn sm ghost" type="button" data-pv="leave">Leave voice</button></div>
      <p class="xs muted" style="margin:6px 0 0">${me?(there.length?there.map(u=>mbTalking(u)?`<b class="good">${esc(u.name)}</b>`:esc(u.name)).join(", "):"Nobody else is in voice yet."):"Connecting…"}</p>`;
-  if(on&&!WV)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
+  if(on&&!WV&&!R.st.window)el.insertAdjacentHTML("beforeend",'<p class="xs warn" style="margin:4px 0 0">In a browser on the sharing PC, voices are part of the PC\'s sound and the guests hear themselves. Use the Windows app to keep them out.</p>');
   el.querySelectorAll("[data-pv]").forEach(b=>{const a=b.dataset.pv;
    if(a==="talk"){b.onpointerdown=e=>{e.preventDefault();R.talk=true;b.setPointerCapture(e.pointerId);mbTalk(true)};b.onpointerup=b.onpointercancel=()=>{R.talk=false;mbTalk(false)};return}
-   b.onclick=()=>{if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
+   b.onclick=()=>{if(a==="anyway")R.anyway=true;else if(a==="join"){MB.wantChan=ch;mbConnect({server:""})}else if(a==="open")ACT.mbOpen(null,{checked:!MB.open});else if(a==="mute")ACT.mbMute();else if(a==="set")ACT.mbAudio();else{MB.wantChan="";ACT.mbBye()}R.vk="";drawVoice()}})}
  function drawSources(){const s=R.st.sources,win=R.st.window||0;if(!R.tab)R.tab=win?"window":"screen";
   V.querySelectorAll("[data-pltab]").forEach(b=>b.classList.toggle("pri",b.dataset.pltab===R.tab));
   const el=q("#plsrc");if(!s){el.innerHTML=`<p class="small muted"><span class="spin"></span> Asking ${esc(pc)} what can be shared…</p>`;return}
   const row=(on,attr,name,extra)=>`<label><input type="radio" name="plsrc" ${attr}${on?" checked":""}><span class="ell grow">${esc(name)}</span><span class="xs muted">${esc(extra)}</span></label>`;
   el.innerHTML=R.tab==="screen"?s.screens.map(x=>row(!win&&x.i===R.st.monitor,`data-mon="${x.i}"`,"Screen "+(x.i+1)+(x.primary?" (main)":""),x.w+" × "+x.h)).join("")
-   :(s.windows.map(x=>row(win===x.h,`data-win="${x.h}"`,x.title,x.app+(x.min?" · minimised":""))).join("")||'<p class="small muted">No window is open.</p>')+'<p class="xs muted">The part of the screen the window covers is shared: anything on top of it shows too. Minimised or closed, the picture stands still.</p>';
+   :(s.windows.map(x=>row(win===x.h,`data-win="${x.h}"`,x.title,x.app+(x.min?" · minimised":""))).join("")||'<p class="small muted">No window is open.</p>')+'<p class="xs muted">Only the window and its own sound are shared, also while other windows cover it. Minimised or closed, the picture stands still.</p>';
   el.querySelectorAll("input").forEach(i=>i.onchange=()=>post(i.dataset.win?{op:"source",window:+i.dataset.win}:{op:"source",monitor:+i.dataset.mon}))}
  // the players are only rebuilt when who sits where changes; buttons and pings update in place
  function drawPeople(){const gs=R.st.guests||[],mine=locals();
@@ -96,6 +98,7 @@ function drawVoice(){const el=q("#plvoicebox"),ch=R.st&&R.st.voice;if(!el||!ch||
   const me=locals().find(g=>g.index===R.me),el=q("#plme");
   if(me&&el){const s=new Set();me.buttons.forEach((b,i)=>{if(b.pressed||b.value>0.5)s.add(i)});playLight(el.querySelector("svg"),s,me.axes)}}
  function apply(st){R.st=st;R.v=String(st.v);
+  if(st.label){const n="Play Together - "+st.label;if(document.title!==n)document.title=n;if(q("#pltitle").textContent!==n)q("#pltitle").textContent=n}
   const w=q("#plwarn");w.classList.toggle("hide",!st.padError);w.textContent=st.padError||"";
   const lk=[url(),st.voice].join();if(lk!==R.lk){R.lk=lk;drawLink()}
   const sk=JSON.stringify([st.sources,st.monitor,st.window,R.tab]);if(sk!==R.srcKey){R.srcKey=sk;drawSources()}

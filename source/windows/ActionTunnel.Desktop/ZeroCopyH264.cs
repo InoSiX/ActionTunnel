@@ -39,6 +39,9 @@ namespace ActionTunnel.Desktop
         public Rectangle Bounds { get; private set; }
         /// <summary>The part of the screen (<see cref="Bounds"/>) that is encoded: all of it, or one window.</summary>
         public Rectangle Crop { get; private set; }
+        /// <summary>The window whose own picture is encoded (<see cref="WindowCapture"/>), 0 = the screen.</summary>
+        public long Window { get; private set; }
+        WindowCapture wc;
         public bool DrawCursor { get; private set; }
         public int Quality { get; private set; } = 75;
         public int Fps => fps;
@@ -309,7 +312,7 @@ namespace ActionTunnel.Desktop
         /// adapter showing <paramref name="bounds"/>. Must be called on DeskThread.
         /// Returns null (with <paramref name="why"/>) if hardware zero-copy isn't available here.
         /// </summary>
-        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle))
+        public static ZeroCopyH264 Open(Rectangle bounds, int monitor, int dstW, int dstH, int fps, int bitrate, bool drawCursor, out string why, int quality = 75, bool hevc = false, Rectangle crop = default(Rectangle), long window = 0)
         {
             why = "";
             if (monitor < 0) { why = "all screens mode uses software capture"; return null; }
@@ -320,7 +323,7 @@ namespace ActionTunnel.Desktop
             var zc = new ZeroCopyH264
             {
                 W = dstW, H = dstH, Monitor = monitor, Bounds = bounds, Crop = crop.IsEmpty ? bounds : crop,
-                DrawCursor = drawCursor, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc
+                DrawCursor = drawCursor && window == 0, Window = window, Quality = quality, fps = fps, bitrate = bitrate, Hevc = hevc
             };
             try
             {
@@ -343,6 +346,16 @@ namespace ActionTunnel.Desktop
             OpenDxgiAndDevice(screen);
 
             // 2. Allocate NV12 GPU pool & VideoProcessor (BGRA -> NV12 + scale)
+            if (Window != 0)
+            {
+                // a window's own picture instead of the screen's: its size is what gets scaled down
+                wc = new WindowCapture(Window, device, true);
+                Bounds = Crop = new Rectangle(0, 0, wc.Width, wc.Height);
+                double k = Math.Min(1.0, (double)W / wc.Width);
+                W = Math.Max(2, (int)(wc.Width * k) & ~1);
+                H = Math.Max(2, (int)(wc.Height * k) & ~1);
+                screen = Bounds;
+            }
             texW = screen.Width;
             texH = screen.Height;
             InitVideoProcessor(texW, texH, W, H);
@@ -362,7 +375,7 @@ namespace ActionTunnel.Desktop
 
         void OpenDxgiAndDevice(Rectangle screen)
         {
-            dup = SharedDup.Open(screen);
+            dup = SharedDup.Open(screen, Window == 0); // a window has its own picture: no duplication
             device = dup.Device; context = dup.Context; adapterLuid = dup.AdapterLuid;
             Marshal.AddRef(device); Marshal.AddRef(context);
         }
@@ -713,6 +726,7 @@ namespace ActionTunnel.Desktop
 
         public int Capture(bool force, int acquireWaitMs = 0, bool repeatStatic = false)
         {
+            if (wc != null) return CaptureWindow(force, acquireWaitMs, repeatStatic);
             if (Failed || stopping || dup == null) return -1;
             var t0 = clock.Elapsed.TotalMilliseconds;
             int acquiredSlot = -1;
@@ -771,6 +785,33 @@ namespace ActionTunnel.Desktop
             HasFrame = true;
             CapMs = CapMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
             return 1;
+        }
+
+        /// <summary><see cref="Capture"/> for one window's own picture.</summary>
+        int CaptureWindow(bool force, int waitMs, bool repeatStatic)
+        {
+            if (Failed || stopping) return -1;
+            var t0 = clock.Elapsed.TotalMilliseconds;
+            try
+            {
+                var tex = wc.Next();
+                while (tex == IntPtr.Zero && !wc.Resized && clock.Elapsed.TotalMilliseconds - t0 < waitMs) { Thread.Sleep(1); tex = wc.Next(); }
+                if (wc.Resized) { Error = "the window changed size"; Failed = true; return -1; }
+                int slot = -1;
+                Fresh = tex != IntPtr.Zero;
+                if (tex != IntPtr.Zero)
+                {
+                    try { slot = ConvertBgraToPool(tex, Point.Empty); }
+                    finally { Marshal.Release(tex); }
+                }
+                else if (HasFrame && lastReadySlot >= 0 && (force || repeatStatic || (DateTime.UtcNow - lastSubmit).TotalSeconds > 3))
+                    slot = QueueExistingSlot(lastReadySlot);
+                if (slot < 0) return 0;
+                HasFrame = true;
+                CapMs = CapMs * 0.9 + (clock.Elapsed.TotalMilliseconds - t0) * 0.1;
+                return 1;
+            }
+            catch (Exception e) { Error = e.Message; Failed = true; return -1; }
         }
 
         int PickFreeSlot()
@@ -1146,6 +1187,7 @@ namespace ActionTunnel.Desktop
             Rel(ref videoCtx1);
             Rel(ref videoCtx);
             Rel(ref videoDev);
+            wc?.Dispose(); wc = null;
             Rel(ref context);
             Rel(ref device);
             if (dup != null) { dup.Release(); dup = null; }

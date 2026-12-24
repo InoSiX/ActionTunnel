@@ -394,6 +394,18 @@ func (a *App) playServe(w http.ResponseWriter, r *http.Request, op, ip string) {
 		a.playPadHost(lid) // the controllers are ready before the first press
 		writeJSON(w, 200, map[string]any{"sid": g.sid, "name": name, "host": host, "label": label, "player": player,
 			"ice": a.rtcICE(), "ok": rtcOS})
+	case "info": // the room's name, for the page before anyone joins
+		sum := sha256.Sum256([]byte(strings.TrimSpace(in.Token)))
+		h := hex.EncodeToString(sum[:])
+		playHub.Lock()
+		defer playHub.Unlock()
+		for _, l := range playHub.links {
+			if l.Hash == h && playLinkLive(l) {
+				writeJSON(w, 200, map[string]any{"label": l.Label})
+				return
+			}
+		}
+		fail(w, 410, "This Play Together link has ended, or it is not a link of this PC.")
 	case "offer":
 		playHub.Lock()
 		playPruneLocked()

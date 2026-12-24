@@ -34,14 +34,25 @@ namespace ActionTunnel.Desktop
 
             SharedDup(Rectangle screen) { this.screen = screen; }
 
-            /// <summary>The duplication of this screen, opened on the first use. Call on DeskThread.</summary>
-            public static SharedDup Open(Rectangle screen)
+            /// <summary>
+            /// The duplication of this screen, opened on the first use. Call on DeskThread.
+            /// Without <paramref name="duplicate"/> (a window is shared, which has its own
+            /// picture) only a device on the screen's adapter, for this viewer alone.
+            /// </summary>
+            public static SharedDup Open(Rectangle screen, bool duplicate)
             {
+                if (!duplicate)
+                {
+                    var own = new SharedDup(screen) { users = 1 };
+                    try { own.Init(false); }
+                    catch { own.Free(); throw; }
+                    return own;
+                }
                 lock (all)
                 {
                     if (all.TryGetValue(screen, out var have) && !have.dead) { have.users++; return have; }
                     var s = new SharedDup(screen);
-                    try { s.Init(); }
+                    try { s.Init(true); }
                     catch { s.Free(); throw; }
                     s.users = 1;
                     all[screen] = s;
@@ -125,7 +136,7 @@ namespace ActionTunnel.Desktop
                 }
             }
 
-            void Init()
+            void Init(bool duplicate)
             {
                 IntPtr factory = IntPtr.Zero;
                 var outDesc = Marshal.AllocHGlobal(128);
@@ -169,6 +180,7 @@ namespace ActionTunnel.Desktop
                                         finally { Marshal.Release(mt); }
                                     }
 
+                                    if (!duplicate) return;
                                     var o1iid = IID_IDXGIOutput1;
                                     Check(Marshal.QueryInterface(output, ref o1iid, out var out1), "IDXGIOutput1");
                                     try
