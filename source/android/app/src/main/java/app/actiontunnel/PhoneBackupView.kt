@@ -326,7 +326,8 @@ fun KindItems(dst: String, kind: String, ver: Int, thread: JSONObject?, onThread
             val r = AppState.api("GET", "/api/phonebackup/items?loc=${enc(dst)}&kind=$kind&n=1000" + (if (file.isNotEmpty()) "&file=${enc(file)}" else "") +
                 (if (tk.isNotEmpty()) "&thread=${enc(tk)}" else "") + (if (q.isNotBlank()) "&q=${enc(q)}" else ""))
             items = r.a("items").objs(); total = r.optInt("total"); snaps = r.a("snapshots").objs(); shown = r.s("file")
-        } catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } // the next keystroke replaces this search
+        catch (e: Exception) { err = e.message ?: ""; items = emptyList() }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (thread == null) OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })

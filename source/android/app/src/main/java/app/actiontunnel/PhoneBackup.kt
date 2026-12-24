@@ -323,7 +323,9 @@ object PhoneBackup {
         return if (sent > 0) "$sent apps saved" else null
     }
 
+    /** Sends a file under a temporary name and renames it once it is all there, so that an interrupted upload never looks like a backed up file. */
     private suspend fun upload(ctx: Context, conn: SiteConn, uri: Uri, loc: String) {
+        val part = "$loc.at-part"
         ctx.contentResolver.openInputStream(uri)?.use { inp ->
             var off = 0L
             val buf = ByteArray(8 shl 20)
@@ -332,11 +334,12 @@ object PhoneBackup {
                 val n = inp.readNBytesCompat(buf)
                 if (n <= 0 && off > 0) break
                 val body = buf.copyOf(maxOf(n, 0)).toRequestBody("application/octet-stream".toMediaType())
-                conn.rawPut("/api/fs/write?loc=${enc(loc)}&off=$off", body).use { r -> if (!r.isSuccessful) throw ApiError(r.code, r.body?.string()?.let { s -> try { JSONObject(s).s("error") } catch (_: Exception) { s } } ?: "upload failed") }
+                conn.rawPut("/api/fs/write?loc=${enc(part)}&off=$off", body).use { r -> if (!r.isSuccessful) throw ApiError(r.code, r.body?.string()?.let { s -> try { JSONObject(s).s("error") } catch (_: Exception) { s } } ?: "upload failed") }
                 off += n
                 if (n < buf.size) break
             }
         } ?: throw Exception("cannot read $loc")
+        AppState.api("POST", "/api/fs/op", jobj("op" to "rename", "loc" to part, "name" to loc.substringAfterLast('/')))
     }
 
     /**
