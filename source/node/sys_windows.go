@@ -45,7 +45,6 @@ var (
 	pGetDiskFreeSpaceExW   = kernel32.NewProc("GetDiskFreeSpaceExW")
 	pGetTickCount64        = kernel32.NewProc("GetTickCount64")
 	pK32GetProcessMemInfo  = kernel32.NewProc("K32GetProcessMemoryInfo")
-	pGetProcessIoCounters  = kernel32.NewProc("GetProcessIoCounters")
 	pSetThreadExecState    = kernel32.NewProc("SetThreadExecutionState")
 	pGetSystemPowerStatus  = kernel32.NewProc("GetSystemPowerStatus")
 	pGetOEMCP              = kernel32.NewProc("GetOEMCP")
@@ -511,7 +510,28 @@ type procMemCounters struct {
 	PeakPagefileUsage          uintptr
 }
 
-type ioCounters struct{ ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes uint64 }
+// procDiskBytes is what each process has moved to and from disk. Windows answers only an
+// administrator or the service; otherwise the Disk column stays empty.
+func procDiskBytes() map[int]uint64 {
+	const systemFullProcessInformation = 148
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		return nil
+	}
+	size := uint32(1 << 20)
+	for range 5 {
+		buf := make([]byte, size)
+		var need uint32
+		err := windows.NtQuerySystemInformation(systemFullProcessInformation, unsafe.Pointer(&buf[0]), size, &need)
+		if err == nil {
+			return parseProcDisk(buf)
+		}
+		if err != windows.STATUS_INFO_LENGTH_MISMATCH {
+			break
+		}
+		size = max(need, size) + 1<<18
+	}
+	return nil
+}
 
 var userCache sync.Map // pid|created -> user
 
@@ -546,10 +566,11 @@ func procList() []Proc {
 	}
 	defer windows.CloseHandle(snap)
 	seen := make(map[string]struct{}, 256)
+	disk := procDiskBytes()
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:]), Threads: int(e.Threads)}
+		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:]), Threads: int(e.Threads), IOBytes: disk[int(e.ProcessID)]}
 		if e.ProcessID == 0 {
 			p.Name = "System Idle Process"
 		}
@@ -566,10 +587,6 @@ func procList() []Proc {
 			m.Cb = uint32(unsafe.Sizeof(m))
 			if r, _, _ := pK32GetProcessMemInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&m)), uintptr(m.Cb)); r != 0 {
 				p.Mem = uint64(m.WorkingSetSize)
-			}
-			var io ioCounters
-			if r, _, _ := pGetProcessIoCounters.Call(uintptr(h), uintptr(unsafe.Pointer(&io))); r != 0 {
-				p.IOBytes = io.ReadBytes + io.WriteBytes
 			}
 			if pc, err := windows.GetPriorityClass(h); err == nil {
 				p.Prio = prioNames[pc]

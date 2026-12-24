@@ -66,3 +66,6 @@
 - A published folder can hold 5 million files and folders (was 1.5 million).
 - When Disk usage has to read the disk, the web and desktop apps say why.
 - Changes are saved once a minute; **Measure again** saves them at once.
+
+## Task Manager: Disk is disk only
+- On Windows, the **Disk** column (and Top disk on Home and Monitor) counts only disk reads and writes. Pipe traffic no longer counts, so FFmpeg no longer shows hundreds of MB/s while the remote screen runs.
