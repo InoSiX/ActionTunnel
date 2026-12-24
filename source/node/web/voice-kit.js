@@ -8,7 +8,7 @@ const VK={prefs:{},gains:{},heardAt:0,rtt:0,srv:0,share:null,views:{},hidden:{},
 VK.noteErr=(src,msg)=>{try{VK.errs.push(`${new Date().toISOString()} [${src}] ${String(msg||"")}`);if(VK.errs.length>25)VK.errs.shift()}catch(_){}};
 try{VK.prefs=JSON.parse(localStorage.getItem("at_vkp")||"{}")||{}}catch(e){}
 // the settings of this browser: noise removal ("off" | "normal" | "strong") and the echo guard
-VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,sharp:false,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
+VK.cfg=Object.assign({ns:"normal",echo:true,echoDb:14,shareSound:true,preview:true,shareQ:"m",shareFps:0,stay:true},(()=>{try{return JSON.parse(localStorage.getItem("at_vkc")||"{}")}catch(e){return {}}})());
 VK.cfgSave=()=>{try{localStorage.setItem("at_vkc",JSON.stringify(VK.cfg))}catch(e){}};
 VK.asset=p=>window.AT_BASE?window.AT_BASE+"?p=/assets/"+p:"/assets/"+p;
 VK.esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -59,7 +59,8 @@ VK.micChain=async(ctx,stream,capture)=>{const src=ctx.createMediaStreamSource(st
 VK.cfgHTML=opt=>{const noShare=!!(opt&&opt.noShare);return (VK.isMobile()&&!noShare?`<label class="vkchk"><input type="checkbox" id="vkstay"${VK.cfg.stay!==false?" checked":""}> Stay connected when you leave this page (keeps the microphone ready; nothing is sent unless you talk)</label>`:"")+`<label class="fld vkf"><span>Noise removal</span><select id="vkns"><option value="off"${VK.cfg.ns==="off"?" selected":""}>Off</option><option value="normal"${VK.cfg.ns==="normal"?" selected":""}>Normal (the browser's own)</option><option value="strong"${VK.cfg.ns==="strong"?" selected":""}>Strong (RNNoise: keyboards, fans, background talk)</option></select></label>
  <label class="vkchk"><input type="checkbox" id="vkecho"${VK.cfg.echo?" checked":""}> Echo guard: while others are heard, the open microphone needs a louder voice, so their voice coming back from your speakers is not sent back to them</label>`+(noShare?"":`
  <label class="vkchk"><input type="checkbox" id="vkssnd"${VK.cfg.shareSound?" checked":""}> Send the sound of what I share (the voice chat itself is always left out, so nobody hears an echo)</label>
- ${VK.isMobile()?"":`<label class="vkchk"><input type="checkbox" id="vksharp"${VK.cfg.sharp?" checked":""}> Sharper text when I share: send up to 2560 pixels instead of 1920 (uses more upload; applies the next time you share)</label>`}
+ ${VK.isMobile()?"":`<label class="fld"><span>Quality of what I share</span><select id="vkshq">${[["l","Low (slow connection)"],["m","Medium"],["h","High (sharpest, uses the most upload)"]].map(o=>`<option value="${o[0]}"${VK.cfg.shareQ===o[0]?" selected":""}>${o[1]}</option>`).join("")}</select></label>
+ <label class="fld"><span>Frames per second I share</span><select id="vkshf"><option value="0">Auto</option>${[10,15,20,30,45,60].map(f=>`<option value="${f}"${+VK.cfg.shareFps===f?" selected":""}>${f} fps${f===30?" (games, video)":""}</option>`).join("")}</select></label>`}
  <label class="vkchk"><input type="checkbox" id="vksprev"${VK.cfg.preview?" checked":""}> Show a small preview of what I share</label>`)};
 // ---- staying connected on phones ----
 // A phone's browser puts a page to sleep once it is left, unless the page is using the
@@ -84,7 +85,7 @@ VK.micHold=async dev=>{if(!VK.keeps())return;try{await VK.micGet(dev,true)}catch
 // back on the page: a connection the phone cut may still look open, so ping it and wait
 VK.probe=(ws,send,dead)=>{if(!ws||ws.readyState!==1)return;const t=Date.now();send({t:"ping",ts:performance.now(),rtt:Math.round(VK.rtt)});
  setTimeout(()=>{if((ws.seen||0)<t&&ws.readyState<2)dead()},4000)};
-VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;const n=d.querySelector("#vkns"),e=d.querySelector("#vkecho"),ss=d.querySelector("#vkssnd"),sp=d.querySelector("#vksprev"),sh=d.querySelector("#vksharp");if(sh)VK.cfg.sharp=sh.checked;if(n)VK.cfg.ns=n.value;if(e)VK.cfg.echo=e.checked;if(ss)VK.cfg.shareSound=ss.checked;if(sp)VK.cfg.preview=sp.checked;VK.cfgSave()};
+VK.cfgRead=d=>{const st=d.querySelector("#vkstay");if(st)VK.cfg.stay=st.checked;const n=d.querySelector("#vkns"),e=d.querySelector("#vkecho"),ss=d.querySelector("#vkssnd"),sp=d.querySelector("#vksprev"),sq=d.querySelector("#vkshq"),sf=d.querySelector("#vkshf"),was=VK.cfg.shareQ+"/"+VK.cfg.shareFps;if(sq)VK.cfg.shareQ=sq.value;if(sf)VK.cfg.shareFps=+sf.value;if(n)VK.cfg.ns=n.value;if(e)VK.cfg.echo=e.checked;if(ss)VK.cfg.shareSound=ss.checked;if(sp)VK.cfg.preview=sp.checked;VK.cfgSave();if(was!==VK.cfg.shareQ+"/"+VK.cfg.shareFps)VK.shareApply()};
 
 // ---- latency: page to the device it is connected to (timed here), plus that device to the
 // voice server (it tells us) ----
@@ -143,7 +144,7 @@ VK.nativeShareStart=async(ws,send,onEnd)=>{if(VK.share)return;if(!VK.canNativeSh
     S2.ws.send(d);S2.lastSent=performance.now()}};
   S2.onNativeMsg=onMsg;VK.share=S2;
   window.chrome.webview.addEventListener("message",onMsg);
-  try{window.chrome.webview.postMessage(VK.cfg.sharp?"vshare:start:30:2560:6000000":"vshare:start:30:1920:4000000")}catch(e){VK.shareStop();reject(e)}})};
+  try{window.chrome.webview.postMessage((()=>{const q=VK.shareQ(),f=q.pick||(VK.cfg.shareQ==="l"?15:30);return `vshare:start:${f}:${q.w}:${f>30?Math.min(8e6,q.cap*1.5):q.cap}`})())}catch(e){VK.shareStop();reject(e)}})};
 VK.canView=()=>typeof VideoDecoder!=="undefined";
 // Worker-backed ticker avoids main-thread setInterval throttling when switching tabs on mobile browsers
 VK.mkTicker=(ms,fn)=>{try{const code=`let t=0;onmessage=e=>{if(e.data==="stop"){clearInterval(t);close()}else{clearInterval(t);t=setInterval(()=>postMessage(0),e.data)}};`;
@@ -187,11 +188,11 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
  const upright=cam&&VK.isMobile();VK.share=S2;
  if(noSnd)S2.sound=noSnd;else VK.shareSound(S2);VK.previewOpen(S2);
  // the WebAssembly encoder (Firefox for Android) runs on the phone's main thread: a smaller picture
- const maxEdge=window.AT_H264ENC_SHIM?640:cam?1280:VK.isMobile()?1280:VK.cfg.sharp?2560:1920;
- const fit=(rw,rh)=>{const mx=Math.max(rw,rh);const sc=Math.min(1,mx>maxEdge?maxEdge/mx:1)*(S2.scale||1);return [Math.max(2,Math.round(rw*sc)&~1),Math.max(2,Math.round(rh*sc)&~1)]};
- const pick=async(w,h)=>{const br=Math.min(VK.isMobile()?25e5:!cam&&VK.cfg.sharp?6e6:4e6,Math.max(6e5,w*h*1.4));
-  const codecs=[{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"avc1.42E028",avc:{format:"annexb"}},{codec:"avc1.42E01F",avc:{format:"annexb"}},{codec:"avc1.42001f",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"}];
-  for(const lat of ["realtime",null]){for(const c of codecs){const cfg=Object.assign({width:w,height:h,bitrate:br,framerate:15},lat?{latencyMode:lat}:{},c);
+ const maxEdge=window.AT_H264ENC_SHIM?640:cam||VK.isMobile()?1280:0;
+ const fit=(rw,rh)=>{const mx=Math.max(rw,rh),edge=maxEdge||VK.shareQ().w;const sc=Math.min(1,mx>edge?edge/mx:1)*(S2.scale||1);return [Math.max(2,Math.round(rw*sc)&~1),Math.max(2,Math.round(rh*sc)&~1)]};
+ const pick=async(w,h)=>{const q=VK.shareQ(),fps=cam?15:q.fps,br=Math.min(VK.isMobile()?25e5:cam?4e6:q.cap,Math.max(6e5,w*h*1.4*Math.pow(fps/15,.75)));
+  const codecs=[...(w*h*fps>15e7?[{codec:"avc1.42E034",avc:{format:"annexb"}}]:[]),{codec:"avc1.42E032",avc:{format:"annexb"}},{codec:"avc1.42E028",avc:{format:"annexb"}},{codec:"avc1.42E01F",avc:{format:"annexb"}},{codec:"avc1.42001f",avc:{format:"annexb"}},{codec:"vp8"},{codec:"vp09.00.10.08"}];
+  for(const lat of ["realtime",null]){for(const c of codecs){const cfg=Object.assign({width:w,height:h,bitrate:br,framerate:fps},lat?{latencyMode:lat}:{},c);
    try{const r=await VideoEncoder.isConfigSupported(cfg);if(r.supported)return cfg}catch(e){}}}return null};
  const setup=async(w,h)=>{w=Math.max(2,w&~1);h=Math.max(2,h&~1);const cfg=await pick(w,h);if(!cfg)throw new Error("This browser has no video encoder for screen sharing.");
   if(S2.stopped)return;
@@ -234,7 +235,7 @@ VK.shareStart=async(ws,send,onEnd,src)=>{if(VK.share)return;const cam=!!(src&&"c
   // Keep capture <video> attached in DOM (not display:none/detached) so iOS Safari keeps decoding frames across tab switches
   v.style.cssText="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1";
   document.body.appendChild(v);S2.vid=v;await v.play().catch(()=>{});
-  S2.stopTicker=VK.mkTicker(1000/(upright?15:12),()=>{if(S2.stopped)return;if(S2.track.readyState==="ended"){VK.shareStop();return}
+  S2.stopTicker=VK.mkTicker(1000/(upright?15:cam?12:VK.shareQ().fps),()=>{if(S2.stopped)return;if(S2.track.readyState==="ended"){VK.shareStop();return}
    if(v.paused&&document.visibilityState==="visible")v.play().catch(()=>{});
    if(v.readyState<2||!v.videoWidth||!v.videoHeight||S2.busy)return;
    const ts=Math.max(S2.lastTs+1,Math.round(performance.now()*1000));S2.lastTs=ts;
@@ -308,9 +309,19 @@ VK.previewCams=async S2=>{const el=VK.prev;if(!el)return;const b=el.querySelecto
 // must never be in it (everyone would hear themselves again): the browser's restrictOwnAudio
 // leaves this page's sound out of a whole-screen capture; a tab never has it (this tab cannot be
 // picked). When the browser cannot do that, the screen's sound is not sent at all.
+// Quality and frame rate of a computer's screen share, like the remote screen's. w: longest side
+// sent; fps: the rate on Auto; cap: most bits a second at 15 fps (more frames get half as much again).
+VK.shareQ=()=>{const P={l:{w:1280,h:800,fps:15,cap:2.5e6},m:{w:1920,h:1080,fps:15,cap:4e6},h:{w:2560,h:1600,fps:30,cap:6e6}};
+ const mob=VK.isMobile(),p=(!mob&&P[VK.cfg.shareQ])||P.m,pick=mob?0:+VK.cfg.shareFps||0,fps=pick||p.fps;
+ return Object.assign({},p,{pick,fps,cap:fps>15?Math.min(8e6,p.cap*1.5):p.cap})};
+// a change while sharing from a browser takes effect at once (the Windows app's Native GPU
+// capture picks it up the next time)
+VK.shareApply=()=>{const S2=VK.share;if(!S2||S2.cam||S2.native||VK.isMobile())return;
+ const again=()=>{if(S2.stopped)return;if(S2.enc){try{S2.enc.close()}catch(e){}S2.enc=null}S2.key=true;if(S2.vid){S2.unfeed();S2.feed()}};
+ S2.track.applyConstraints(VK.shareOpts().video).then(again,again)};
 VK.shareOpts=()=>{const sup=(navigator.mediaDevices.getSupportedConstraints&&navigator.mediaDevices.getSupportedConstraints())||{};
- const mob=VK.isMobile();
- const o={video:mob?{frameRate:{ideal:15,max:30}}:{frameRate:{ideal:15,max:30},width:{max:VK.cfg.sharp?2560:1920},height:{max:VK.cfg.sharp?1600:1080}},audio:false};
+ const mob=VK.isMobile(),q=VK.shareQ();
+ const o={video:mob?{frameRate:{ideal:15,max:30}}:{frameRate:q.pick?{ideal:q.pick,max:q.pick}:{ideal:q.fps,max:30},width:{max:q.w},height:{max:q.h}},audio:false};
  if(!mob)o.selfBrowserSurface="exclude";
  if(VK.cfg.shareSound&&typeof AudioEncoder!=="undefined"&&typeof MediaStreamTrackProcessor!=="undefined"){
   o.audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false};if(sup.restrictOwnAudio)o.audio.restrictOwnAudio=true;

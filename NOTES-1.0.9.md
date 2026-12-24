@@ -16,7 +16,7 @@
 - The phone notifies you once when a newer app is available, whatever your role (with push alerts on).
 
 ## Voice screen share
-- New setting for computers, **Sharper text when I share** (Voice settings): the shared screen is sent up to 2560 pixels wide instead of 1920. It uses more upload and applies the next time you share. Off by default.
+- Computers get **Quality** (Low, Medium, High) and **Frames per second** for what they share, in Voice settings. Low is 1280 pixels wide, Medium 1920 (as before), High 2560 at 30 frames a second. For games, pick 30 frames a second or more. A browser share changes at once; the Windows app's Native GPU capture at the next share.
 
 ## Roles
 - The role shown as "Member (family)" is now just **Member**.
