@@ -392,7 +392,7 @@ function findPlayerWrapper(v){
  return best
 }
 var GEN_CSS="video{width:100%;height:auto;max-height:80vh;min-height:160px;display:block;background:#000}.at-gen-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111;border-top:1px solid rgba(255,255,255,.12);font-size:12px}.at-gen-bar select{background:#222;color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:4px;padding:3px 6px;max-width:100%;font-size:12px}";
-var HOST_CSS="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:2147483000!important;width:100%;max-width:100%;height:auto!important;min-width:240px;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;pointer-events:auto!important;transform:none!important;filter:none!important;font:13px/1.3 system-ui,sans-serif;color:#fff;text-align:left;outline:none";
+var HOST_CSS="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:0!important;width:100%;max-width:100%;height:auto!important;min-width:240px;background:#000;border-radius:6px;overflow:hidden;margin:0 auto;box-sizing:border-box;pointer-events:auto!important;transform:none!important;filter:none!important;font:13px/1.3 system-ui,sans-serif;color:#fff;text-align:left;outline:none";
 function deepTarget(e){var p=e.composedPath&&e.composedPath();return p&&p.length?p[0]:e.target}
 function makeGenericWrap(src,poster,idx,origV){
  ensureGenStyle();
