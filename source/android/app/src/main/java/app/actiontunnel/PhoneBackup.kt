@@ -263,10 +263,13 @@ object PhoneBackup {
 
     private const val KEEP = KEEP_SHOWN
     private val stamp = SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US)
+    private val fineStamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US) // files that add up must not overwrite each other
 
     /**
-     * 0.9.2: contacts, messages or call log as one dated file in "<dst>/<Contacts|Messages|Call log>",
-     * written only when something changed; the newest [KEEP] stay, older ones are removed.
+     * 0.9.2: contacts, messages or call log as a dated file in "<dst>/<Contacts|Messages|Call log>",
+     * written only when something changed. Contacts are a full copy each time and the newest
+     * [KEEP] stay. A messages or call log file holds only what no earlier file has, and none is
+     * ever removed: what is deleted on the phone stays in the backup.
      */
     private suspend fun snapshot(ctx: Context, conn: SiteConn, dst: String, k: BackupKind, idx: JSONObject): String? {
         val snap = idx.optJSONObject("snap") ?: JSONObject().also { idx.put("snap", it) }
@@ -275,14 +278,37 @@ object PhoneBackup {
         val (folder, ext) = when (k) { BackupKind.CONTACTS -> "Contacts" to "vcf"; BackupKind.SMS -> "Messages" to "xml"; else -> "Call log" to "xml" }
         val f = File(ctx.cacheDir, "phone-backup-${k.key}.$ext")
         try {
-            val n = when (k) { BackupKind.CONTACTS -> PhoneData.contacts(ctx, f); BackupKind.SMS -> PhoneData.messages(ctx, f); else -> PhoneData.calls(ctx, f) }
-            val h = sha256(ctx, Uri.fromFile(f)) ?: return null
-            if (snap.optString(k.key + ".sha") == h) { snap.put(k.key + ".fp", fp); return null }
-            upload(ctx, conn, Uri.fromFile(f), "$dst/$folder/$folder ${stamp.format(Date())}.$ext")
-            snap.put(k.key + ".fp", fp).put(k.key + ".sha", h)
-            prune("$dst/$folder", "$folder ", ".$ext")
-            return "$n ${when (k) { BackupKind.CONTACTS -> "contacts"; BackupKind.SMS -> "messages"; else -> "calls" }} saved"
+            if (k == BackupKind.CONTACTS) {
+                val n = PhoneData.contacts(ctx, f)
+                val h = sha256(ctx, Uri.fromFile(f)) ?: return null
+                if (snap.optString(k.key + ".sha") == h) { snap.put(k.key + ".fp", fp); return null }
+                upload(ctx, conn, Uri.fromFile(f), "$dst/$folder/$folder ${stamp.format(Date())}.$ext")
+                snap.put(k.key + ".fp", fp).put(k.key + ".sha", h)
+                prune("$dst/$folder", "$folder ", ".$ext")
+                return "$n contacts saved"
+            }
+            // what earlier files hold; forgotten (so all is sent again) for another folder or when one of them is gone
+            val sentFile = File(ctx.filesDir, "phone-backup-sent-${k.key}.json")
+            var sent = try { JSONObject(sentFile.readText()) } catch (_: Exception) { JSONObject() }
+            if (sent.s("dst") != dst || !stillThere(dst, folder, sent.a("files").strs())) sent = JSONObject()
+            val have = sent.a("keys").strs().toHashSet()
+            val added = mutableListOf<String>()
+            val n = if (k == BackupKind.SMS) PhoneData.messages(ctx, f, have, added) else PhoneData.calls(ctx, f, have, added)
+            if (n == 0) { snap.put(k.key + ".fp", fp); return null }
+            val name = "$folder ${fineStamp.format(Date())}.$ext"
+            upload(ctx, conn, Uri.fromFile(f), "$dst/$folder/$name")
+            sentFile.writeText(JSONObject().put("dst", dst).put("files", org.json.JSONArray(sent.a("files").strs() + name))
+                .put("keys", org.json.JSONArray(have.toList() + added)).toString())
+            snap.put(k.key + ".fp", fp)
+            return "$n ${if (k == BackupKind.SMS) "messages" else "calls"} saved"
         } finally { f.delete() }
+    }
+
+    /** True when every one of [names] is still in the backup's [folder]. Throws when that cannot be asked. */
+    private suspend fun stillThere(dst: String, folder: String, names: List<String>): Boolean {
+        if (AppState.api("GET", "/api/fs/list?loc=${enc(dst)}").a("entries").objs().none { it.b("dir") && it.s("name") == folder }) return false
+        val there = AppState.api("GET", "/api/fs/list?loc=${enc("$dst/$folder")}").a("entries").objs().map { it.s("name") }.toSet()
+        return there.containsAll(names)
     }
 
     /** Removes all but the newest [KEEP] dated files whose names start with [prefix]. */
@@ -508,7 +534,7 @@ fun PhoneBackupScreen() {
                         }
                     }
                 }
-                Text("Contacts, messages and call log are saved as a new dated file whenever they change; the newest $KEEP_SHOWN of each are kept.", color = muted(), fontSize = 12.sp)
+                Text("Contacts are saved as a new dated file whenever they change; the newest $KEEP_SHOWN are kept. Messages and the call log add only what is new, and nothing is removed, also what you delete on the phone.", color = muted(), fontSize = 12.sp)
             }
             Card(padding = 12) {
                 CheckRow("Back up automatically", c.b("on")) { if (c.s("dst").isEmpty()) pick = true else save("on" to !c.b("on")) }

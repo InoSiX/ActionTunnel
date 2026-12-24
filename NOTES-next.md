@@ -16,6 +16,13 @@
 ## Cluster Masters update together
 - Updating the Primary or the Secondary Cluster Master updates both, one after the other, however the first was updated and even with automatic updates off. This starts with the first update after both run this version.
 
+## Phone backup messages
+- Messages open much faster: the backup is read once and kept, without the MMS pictures the list never shows, and only the backup's message and contact folders are looked at.
+- Conversations come 50 to a page and a conversation's messages 100 to a page, newest first, with **Older** and **Newer**.
+- Going back from a conversation returns to the page and place you opened it from.
+- Both sides of a conversation are in rounded boxes (web, Windows, Linux, DSM and Android).
+- Messages and call log backups now save only what is new. Nothing is removed from the backup, also what you delete on the phone; the viewer shows all files as one list, and **Restore to this phone** reads them all. Copies made before stay and are part of the list.
+
 ## Pop-out windows
 - The tabs of the popped-out **Transfers** window (Active, Saved and scheduled, PC backups, Done) can be selected again.
 - **Details** on a transfer opens again, in the pop-out, on Home and in the main window.
@@ -33,3 +40,7 @@
 - The full screen tab is bigger and less see-through.
 - The picture is no longer a web video player. Drag its sides or corners to resize it (double-click resets).
 - Guests are in a voice channel of their own, one per link (named "Play: …"). The shared PC sound leaves out what the Action Tunnel app itself plays, so voice is not sent twice (Windows 10 2004 or newer; voice used in another program on that PC is still picked up).
+
+## Play Together: H.265, and one screen capture for everyone
+- Each guest gets **H.265** (a sharper picture at the same data rate) when their browser and the PC's graphics card support it, and H.264 otherwise. If H.265 shows no picture, the page reconnects with H.264 by itself.
+- Everyone watching the same screen now shares one capture. Before, a second viewer could not capture it on the graphics card and fell back to a slower way.
